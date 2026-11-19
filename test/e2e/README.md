@@ -3098,3 +3098,15 @@ covered by `test/state/registry.test.ts` and onboarding messaging tests. The
 live target retains runtime credential isolation, policy denial, native
 Discord transport, config-export refusal, and cleanup. The native switch
 target owns post-rebuild inference and retained Discord settings.
+
+## Spark extra-arguments controller prerequisite
+
+The explicit-only `spark-vllm-extra-arguments` controller is separate from the candidate scenario it selects.
+The controller must land on trusted `main` before a candidate can use it for hosted qualification.
+It requires an explicit candidate `checkout_sha` and `checkout_repository=NVIDIA/NemoClaw`.
+Select a candidate that contains the extra-arguments scenario in `test/e2e/live/dgx-express.test.ts`.
+The controller does not add that scenario to `main` or qualify a runtime change by itself.
+
+Deploy and accept the dedicated Spark receiver before configuring `DGX_SPARK_DISPATCH_URL`.
+Follow [receiver acceptance and qualification evidence](docs/dgx-station-dispatch.md#receiver-acceptance-and-qualification-evidence).
+Preserve the complete hosted risk plan and all its required selectors after candidate publication.
