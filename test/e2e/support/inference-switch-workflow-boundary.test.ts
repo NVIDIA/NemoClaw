@@ -110,6 +110,17 @@ describe("inference-switch catalogue boundary", () => {
     },
   );
 
+  it("provisions the tunnel and rebuild window for both Hermes qualification runners", () => {
+    const plan = buildE2eWorkflowPlan(
+      { targets: "hermes-inference-switch" },
+      { gatewayRuntimes: ["docker", "podman"] },
+    );
+    expect(plan.catalogueMatrices["nvidia-api"]).toMatchObject([
+      { runtime_provider: "docker", cloudflared: true, timeout_minutes: 113 },
+      { runtime_provider: "podman", cloudflared: true, timeout_minutes: 113 },
+    ]);
+  });
+
   it("assigns Discord rebuild evidence to the native NVIDIA switch target (#13633)", () => {
     const discord = catalogueTarget("hermes-discord");
     const rebuild = catalogueTarget("hermes-inference-switch");
