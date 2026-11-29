@@ -2747,7 +2747,7 @@ function capturePreparedNativeState(
           '  rm -f -- "$stage/.hermes/gateway.pid"',
           '  rm -f -- "$stage/.hermes/runtime/gateway.pid"',
           '  rm -f -- "$stage/.hermes/runtime/gateway.lock"',
-          '  rm -f -- "$stage/.deepagents/.nemoclaw-observability-enabled"',
+          '  [ -L "$stage/.deepagents" ] || rm -f -- "$stage/.deepagents/.nemoclaw-observability-enabled"',
           '  tar -C "$stage" -cf - -- .',
           "fi",
         ].join("\n") + ' | head -c "$NEMOCLAW_NATIVE_CAPTURE_LIMIT_PLUS_ONE"',
@@ -3459,6 +3459,8 @@ async function restoreNativeSandboxState(
         "trap 'rm -rf -- \"$stage\"' EXIT HUP INT TERM",
         'tar --no-same-owner -xf - -C "$stage"',
         'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
+        // Older archives still carry this launch marker, so drop it before restoring.
+        '[ -L "$stage/.deepagents" ] || rm -f -- "$stage/.deepagents/.nemoclaw-observability-enabled"',
         'mkdir -p -- "$stage/.nemoclaw" "$stage/.openclaw/agents/main/sessions" "$stage/.hermes/runtime"',
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
