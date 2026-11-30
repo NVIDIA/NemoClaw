@@ -72,6 +72,7 @@ Their resources follow the provider's [lifecycle rules](provider.md#openshell-re
 Hand-written HCL runs under OpenTofu.
 CI also runs the providers' contract tests and the integration scenarios, including the two examples, under Terraform 1.12.2 as an advisory check, so Terraform is not yet a supported engine ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
 The bundle doesn't include Terraform, and the CLI and SDK always run the bundled OpenTofu.
+Terraform's test runner reports the refused deletion of retained storage as a failed run, which OpenTofu reports as a success, and it reads a variable that a module doesn't declare as an HCL expression, so CI skips the `gtc-dc-kubernetes-amd64-hcl` scenario under Terraform.
 Both engines resolve the providers' `nvidia.github.io/nemoclaw` addresses, so once the registry is published ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)) the same addresses serve either one.
 
 ## Written OpenTofu Projects
