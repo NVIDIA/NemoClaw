@@ -8,6 +8,8 @@ NVIDIA NeMo Fabric owns adapter identifiers, descriptors, native configuration s
 Use the descriptor installed in the selected image to establish what that adapter accepts.
 An SDK parser accepting a field doesn't establish native support.
 
+The sandbox commands below run through [`nemoclaw osh`](interfaces.md#selecting-the-gateway-and-workspace), which says when to use a standalone `openshell` instead.
+
 ## Configuring the Agent and the Harness
 
 Set `harness.kind` to the exact Fabric adapter identifier and select an image containing that adapter.
@@ -62,7 +64,7 @@ An agent's model choices don't restrict other processes within its sandbox beyon
 ### Running One Agent Request
 
 Every harness takes a request through the same Fabric command.
-The [headless OpenClaw request](#running-one-headless-openclaw-request) shows a complete example.
+For complete examples, follow the [headless OpenClaw request](#running-one-headless-openclaw-request) or [verifying a Hermes reply](../get-started/from-source.md#verifying-a-reply).
 Use the exact adapter's public Fabric input contract and inspect its public result contract.
 Inside the sandbox, `fabric-agent-ctl invoke --agent NAME --runtime-id ID --input FILE` sends one JSON value from a file to the running agent and returns Fabric's run result in `result`.
 `NAME` is the agent's YAML `agent.name`, and `ID` is its current runtime ID.
@@ -77,13 +79,49 @@ Don't assume a universal result shape.
 Check `result.status` as well as the outer `status`: the outer one only reports that `fabric-agent-ctl` completed the call, while a failed run reports `result.status: failed` with Fabric's error in `result.error`.
 `result.artifacts` names the files Fabric kept for that request, such as the adapter's output.
 
+To send a prompt from your machine, pipe it in on stdin and save the result in a file only you can read, with the same `--state-dir` and `--bundle` options as apply.
+`set -C` refuses to overwrite an earlier result:
+
+```sh
+(umask 077; set -C; printf '%s\n' '"Reply with exactly READY."' |
+  nemoclaw osh -- sandbox exec -n SANDBOX --no-tty -- fabric-agent-ctl invoke --agent NAME --runtime-id ID --input - > reply.json)
+```
+
+After exit 0, inspect the command and agent statuses:
+
+```sh
+jq '{status, result_status: .result.status, error: .result.error}' reply.json
+jq -e '.status == "succeeded" and .result.status == "succeeded"' reply.json
+```
+
+The prompt keeps its double quotes because it is a JSON string; empty stdin is not a prompt.
+Continue only if the command exits 0 and both statuses are `succeeded`, then read the reply from the fields that the adapter's result contract names.
+Keep `reply.json` private, and review it for credentials and personal data before sharing.
+
+### Diagnosing an Authentication Failure
+
+An HTTP 401 or 403 reported by the inference request is evidence of rejection for that request; a successful model listing does not establish permission to invoke the selected model.
+Check the YAML's inference base URL, exact model, and `credential.env` reference.
+The NVIDIA Endpoints preset uses `https://integrate.api.nvidia.com/v1` and a key from [NVIDIA API Catalog](https://build.nvidia.com/settings/api-keys).
+An SSO session at `inference.nvidia.com` does not supply that API key.
+Do not infer a key's issuer or validity from its prefix.
+
+If a request to the same model and base URL through the provider's supported client also returns 401 or 403 with the same key, resolve that rejection with the provider.
+If that request succeeds while the sandbox request fails, check the deployment's selected endpoint, credential registration, and running process revision.
+Without that comparison, retain both possibilities; a 401 alone does not identify which deployment setting is wrong.
+Do not put the key in command arguments or shared debug logs.
+Use [managed credential rotation](../security/credential-rotation.md#inference-web-search-and-api-keys-you-supply) to register a replacement value and restart affected agents through apply.
+That apply replaces affected sandboxes and deletes their files and conversations except on mounted volumes; preserve required data first.
+Do not recreate the whole deployment or run `hermes setup` as the credential-update procedure.
+
 ### Running One Headless OpenClaw Request
 
 Headless operation follows the same public Fabric invocation boundary.
 The [pinned OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/adapters/python/openclaw/README.md) takes a text prompt and sends it to the native OpenClaw agent selected by `harness.settings.agent_id`, which defaults to `default`.
 A request can incur inference charges and affect retained conversation history.
 
-With the [v0.1.0 OpenClaw example](../get-started/first-deployment.md) applied, use its sandbox key `assistant`, agent name `main`, and state directory. Run these steps from the directory that holds `deployment.yaml`:
+With the [external gateway OpenClaw example](../get-started/first-deployment.md#using-an-existing-gateway-and-inference-endpoint) applied, use its sandbox key `assistant`, agent name `main`, and state directory.
+Run these steps from the directory that holds `deployment.yaml`.
 
 1. [Select the deployment's gateway and workspace](interfaces.md#selecting-the-gateway-and-workspace) in this terminal.
 
@@ -99,7 +137,7 @@ With the [v0.1.0 OpenClaw example](../get-started/first-deployment.md) applied, 
 3. Send one JSON prompt string to the agent.
 
    ```sh
-   openshell sandbox exec -n assistant --no-tty -- fabric-agent-ctl invoke --agent main --runtime-id "$RUNTIME_ID" --input - <<'JSON'
+   nemoclaw osh -- sandbox exec -n assistant --no-tty -- fabric-agent-ctl invoke --agent main --runtime-id "$RUNTIME_ID" --input - <<'JSON'
    "Reply with exactly READY."
    JSON
    ```
@@ -369,7 +407,7 @@ sandboxes:
 The `assistant` agent loads `summarize`, `translate`, and the skill in `review-skill`.
 The `researcher` agent loads `summarize` and `translate`.
 
-In HCL, use `openshell_sandbox`'s [`driver_config`](../references/provider.md#openshell-resources-and-data-sources) and `fabric_agent`'s `skills` block, with one `directories` block per entry:
+In HCL, use `openshell_sandbox`'s [`driver_config`](../reference/provider.md#openshell-resources-and-data-sources) and `fabric_agent`'s `skills` block, with one `directories` block per entry:
 
 ```hcl
 resource "openshell_sandbox" "assistant" {
@@ -438,7 +476,7 @@ agent:
 Use `provider: tavily` for Tavily.
 The [web search example](../../examples/features/web-search.yaml) shows two agents sharing one definition.
 Set the referenced variable on the applying host through your secret-management mechanism.
-NemoClaw registers the search API as an [`openshell_api`](../references/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
+NemoClaw registers the search API as an [`openshell_api`](../reference/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
 The sandbox receives a placeholder, `BRAVE_API_KEY` or `TAVILY_API_KEY` even when the host reference has another name, and OpenShell substitutes the real key for authorized requests to the search API.
 Set `sandboxEnv` when the harness reads the key under another name.
 Hermes's Brave plugin, for example, reads `BRAVE_SEARCH_API_KEY`:

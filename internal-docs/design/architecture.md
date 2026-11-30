@@ -31,7 +31,7 @@ OpenTofu executes the graph with its default parallelism.
 The provider implements resource operations against SDK desired-state and observation contracts.
 Pure policy compilation stays in SDK configuration; OpenShell transport and mutation code belong to the provider.
 
-The [provider reference](../../docs/references/provider.md) owns resource-specific contracts and protocol details.
+The [provider reference](../../docs/reference/provider.md) owns resource-specific contracts and protocol details.
 Implementation starts at [Deployment](../../crates/nemoclaw-sdk/src/deployment/mod.rs), [graph compilation](../../crates/nemoclaw-sdk/src/compile.rs), and [backend contracts](../../crates/nemoclaw-backend/src/contract.rs).
 
 Ollama, vLLM, and explicit containers use one internal [container base](../../crates/nemoclaw-sdk/src/services/installers/container/base.rs) to assemble owned specifications, storage, process targets, and dependencies.
@@ -83,7 +83,7 @@ The connected implementation retains the SDK's raw API only for operations or fi
 The Rust SDK uses gRPC; adopting it does not remove the gateway RPC boundary.
 NemoClaw supplies the channel to preserve mutual TLS, lazy connection, and timeout settings that the pinned SDK configuration cannot express.
 
-At the pinned OpenShell revision `ce58cf8e9b953281352d98a637e41616295b1318`, the SDK has these integration limits:
+At the pinned OpenShell revision `152c59d3178039e3fbb4a5595f9fff7216a6be92`, the SDK has these integration limits:
 
 | Requirement | SDK limit | Consequence |
 |---|---|---|
@@ -97,7 +97,7 @@ At the pinned OpenShell revision `ce58cf8e9b953281352d98a637e41616295b1318`, the
 | Bounded exec against a verified identity | High-level exec addresses the sandbox by name, buffers output without a size cap, and does not reject every malformed event sequence | Verify identity before workspace-scoped exec; retain the local deadline, output limits, and event validation |
 | Secret-safe diagnostics | SDK bearer construction does not mark metadata sensitive; SDK errors can retain upstream diagnostic text | Preserve sensitive metadata and NemoClaw's redacted error mapping |
 
-These limits are verified against the pinned [SDK manifest](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/Cargo.toml), [configuration](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/config.rs), [client](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/client.rs), [types](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/types.rs), and [authentication interceptor](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/auth.rs).
+These limits are verified against the pinned [SDK manifest](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/Cargo.toml), [configuration](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/config.rs), [client](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/client.rs), [types](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/types.rs), and [authentication interceptor](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/auth.rs).
 The supported raw escape hatch provides an SDK integration point but still exposes protobuf compatibility risk.
 NemoClaw constructs the client without a token refresher; neither the selected high-level operations nor raw calls automatically retry mutations.
 A [telemetry test](../../crates/nemoclaw-sdk/tests/telemetry.rs) proves telemetry remains disabled even when the process environment requests it.
@@ -113,7 +113,7 @@ OpenTofu supplies resource operations and identities, while readiness and health
 The renderer tracks active work and elapsed time without treating animation as evidence of progress.
 It finishes before the CLI writes the final text or JSON result.
 Unsupported health, incomplete plans, and unconfirmed state after failure remain explicit in both formats.
-See [CLI output](../../docs/references/cli.md#output-and-failure) for the user contract.
+See [CLI output](../../docs/reference/cli.md#output-and-failure) for the user contract.
 
 ## Configuration
 
@@ -162,7 +162,7 @@ Onboarding does not use hardware advertisements yet.
 Gateway checks and existing-resource refresh retain their existing owners and failure rules.
 Credential availability and explicit host collectors remain direct operations; neither introduces a second provider-state owner.
 Observed model identifiers supplement suggestions without replacing accepted intent or proving inference behavior.
-See [provider discovery](../../docs/references/provider.md#engine-and-fabric-discovery) for observation status and planning policy.
+See [provider discovery](../../docs/reference/provider.md#engine-and-fabric-discovery) for observation status and planning policy.
 
 Native interface, tool-disclosure, and reasoning settings are authored through Fabric's configuration and adapter settings.
 Managed search credentials, endpoint protocols, and network grants remain SDK deployment behavior.

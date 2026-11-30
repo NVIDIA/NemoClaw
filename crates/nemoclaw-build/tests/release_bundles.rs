@@ -168,6 +168,24 @@ impl Github {
         self.root.path().join("runner-temp/signed")
     }
 
+    /// An installer the stage step put beside the archives before packing
+    /// them, and when its signing job passed, that job's signature check.
+    fn attach_installer(&self, platform: &str, extension: &str, signed: bool) -> String {
+        let file = format!("nemoclaw-{}-{platform}.{extension}", self.tag);
+        fs::create_dir_all(self.archives()).unwrap();
+        fs::write(self.archives().join(&file), format!("{platform} installer")).unwrap();
+        if signed {
+            fs::create_dir_all(self.signed()).unwrap();
+            fs::write(
+                self.signed()
+                    .join(format!("installer-{platform}.verification.txt")),
+                format!("Successfully verified: {file}\n"),
+            )
+            .unwrap();
+        }
+        file
+    }
+
     fn script(&self, name: &str, arguments: &[&Path]) -> Output {
         let bin = self.root.path().join("bin");
         let build = Path::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
@@ -763,6 +781,84 @@ fn the_evidence_records_each_archive_its_signed_executables_and_their_checks() {
     );
 }
 
+#[test]
+fn the_evidence_records_each_installer_and_its_signature_check() {
+    let github = final_release();
+    github.sign("windows_amd64", &cli(), "signed windows_amd64");
+    github.sign("darwin_arm64", &cli(), "signed darwin_arm64");
+    let package = github.attach_installer("darwin_arm64", "pkg", true);
+    let msi = github.attach_installer("windows_amd64", "msi", true);
+
+    let output = github.stage();
+    assert!(output.status.success(), "{}", report(&output));
+
+    let archives = github.archives();
+    let evidence = github.evidence();
+    let expected: Vec<_> = [("darwin_arm64", &package), ("windows_amd64", &msi)]
+        .into_iter()
+        .map(|(platform, file)| {
+            json!({
+                "platform": platform,
+                "file": file,
+                "sha256": sha256(&archives.join(file)),
+                "signed": true,
+                "signature_verification": format!("Successfully verified: {file}\n"),
+            })
+        })
+        .collect();
+    assert_eq!(evidence["installers"], json!(expected), "{evidence:#}");
+    let checks = evidence["verification"][0]["output"].as_str().unwrap();
+    for file in [&package, &msi] {
+        assert!(
+            checks.contains(&format!("{file}: OK")),
+            "SHA256SUMS lists {file}: {checks}"
+        );
+    }
+    let notes = github.notes();
+    assert!(
+        notes.contains(&format!(
+            "`{package}` installs the `darwin_arm64` CLI on macOS"
+        )) && notes.contains(&format!(
+            "`{msi}` installs the `windows_amd64` CLI on Windows"
+        )),
+        "the notes name both installers: {notes}"
+    );
+}
+
+#[test]
+fn a_final_release_refuses_an_unsigned_installer() {
+    let github = final_release();
+    github.sign("windows_amd64", &cli(), "signed windows_amd64");
+    github.sign("darwin_arm64", &cli(), "signed darwin_arm64");
+    github.attach_installer("windows_amd64", "msi", false);
+
+    let output = github.stage();
+    let report = report(&output);
+    assert!(!output.status.success(), "staging fails: {report}");
+    assert!(
+        errors(&report)
+            .iter()
+            .any(|line| line.contains("windows_amd64 installer")),
+        "the error names the unsigned installer: {report}"
+    );
+}
+
+#[test]
+fn a_release_without_installers_records_none_and_the_notes_say_so() {
+    let mut github = Github::new();
+    github.run(13, "push", VERSION, "success", &bundles("checked", 1));
+
+    let output = github.stage();
+    assert!(output.status.success(), "{}", report(&output));
+
+    assert_eq!(github.evidence()["installers"], json!([]));
+    let notes = github.notes();
+    assert!(
+        notes.contains("no macOS installer") && notes.contains("no Windows installer"),
+        "the notes say neither installer is attached: {notes}"
+    );
+}
+
 /// A bundle directory holding each program at its Windows path.
 fn windows_programs(extra: &[&str]) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
@@ -786,32 +882,32 @@ const WINDOWS_PROGRAMS: [(&str, &str); 9] = [
     ("nvidia", "bin/nemoclaw.exe"),
     ("none", "libexec/tofu.exe"),
     (
+        "nvidia",
+        "providers/nvidia.github.io/nemoclaw/fabric/0.1.0/windows_amd64/terraform-provider-fabric_v0.1.0.exe",
+    ),
+    (
+        "nvidia",
+        "providers/nvidia.github.io/nemoclaw/host/0.1.0/windows_amd64/terraform-provider-host_v0.1.0.exe",
+    ),
+    (
+        "nvidia",
+        "providers/nvidia.github.io/nemoclaw/ollama/0.1.0/windows_amd64/terraform-provider-ollama_v0.1.0.exe",
+    ),
+    (
+        "nvidia",
+        "providers/nvidia.github.io/nemoclaw/openshell/0.1.0/windows_amd64/terraform-provider-openshell_v0.1.0.exe",
+    ),
+    (
+        "nvidia",
+        "providers/nvidia.github.io/nemoclaw/vllm/0.1.0/windows_amd64/terraform-provider-vllm_v0.1.0.exe",
+    ),
+    (
         "hashicorp",
         "providers/registry.opentofu.org/hashicorp/helm/3.3.0/windows_amd64/terraform-provider-helm_v3.3.0_x5.exe",
     ),
     (
         "none",
         "providers/registry.opentofu.org/kreuzwerker/docker/4.7.0/windows_amd64/terraform-provider-docker_v4.7.0.exe",
-    ),
-    (
-        "nvidia",
-        "providers/registry.opentofu.org/nvidia/fabric/0.1.0/windows_amd64/terraform-provider-fabric_v0.1.0.exe",
-    ),
-    (
-        "nvidia",
-        "providers/registry.opentofu.org/nvidia/host/0.1.0/windows_amd64/terraform-provider-host_v0.1.0.exe",
-    ),
-    (
-        "nvidia",
-        "providers/registry.opentofu.org/nvidia/ollama/0.1.0/windows_amd64/terraform-provider-ollama_v0.1.0.exe",
-    ),
-    (
-        "nvidia",
-        "providers/registry.opentofu.org/nvidia/openshell/0.1.0/windows_amd64/terraform-provider-openshell_v0.1.0.exe",
-    ),
-    (
-        "nvidia",
-        "providers/registry.opentofu.org/nvidia/vllm/0.1.0/windows_amd64/terraform-provider-vllm_v0.1.0.exe",
     ),
 ];
 

@@ -169,10 +169,9 @@ jobs:
             echo "runtimes=$runtimes"
           } >> "$GITHUB_OUTPUT"
           "$tool" images fetch
-          # Only the Ollama and llama.cpp images have sources; vllm has none.
           # Tar keeps the mode and time that images fetch gave them, which the
           # images' layers retain and artifact transfer drops.
-          tar -cf "$RUNNER_TEMP/image-sources.tar" .build/image-sources/ollama .build/image-sources/llama-cpp
+          tar -cf "$RUNNER_TEMP/image-sources.tar" .build/image-sources/ollama .build/image-sources/llama-cpp .build/image-sources/vllm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.SOURCES }}
@@ -269,7 +268,7 @@ jobs:
           read -ra names <<< "$RUNTIMES"
           {
             for name in "${names[@]}"; do
-              { sed -n '1{/^# syntax=/p}; /^FROM /p' "image/$name/Dockerfile"; echo 'RUN true'; } |
+              { sed -n '1{/^# syntax=/p;}; /^ARG /p; /^FROM /p' "image/$name/Dockerfile"; echo 'RUN true'; } |
                 docker buildx build --quiet --output type=cacheonly - &&
                 echo "Pulled the $name base after ${SECONDS}s."
             done
@@ -379,6 +378,7 @@ jobs:
         run: '"$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture'
       # A cancelled or timed-out job still runs this step; the test's process does not survive.
       - name: Destroy
+        id: destroy
         if: always()
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
@@ -393,12 +393,23 @@ jobs:
           "$executable" hcl_live::docker_cleanup --exact --ignored --nocapture
           test "$destroyed" = true
       - name: Release this run's cached model mount
+        id: model_cache_cleanup
         if: always() && needs.cases.outputs.persistent == 'true'
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -f ${NEMOCLAW_HCL_DOCUMENT:-} ]] || exit 0
           executable="$GITHUB_WORKSPACE/.build/e2e"
           if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
           "$executable" hcl_live::model_cache_cleanup --exact --ignored --nocapture
+      - name: Remove this hardware run's retained Docker resources
+        if: >-
+          always() && steps.destroy.outcome == 'success' &&
+          steps.model_cache_cleanup.outcome == 'success' &&
+          (inputs.target == 'dgx-spark' || inputs.target == 'dgx-station')
+        run: |
+          [[ -n ${NEMOCLAW_HCL_RUN:-} && -d $NEMOCLAW_HCL_RUN/deployment ]] || exit 0
+          executable="$GITHUB_WORKSPACE/.build/e2e"
+          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture
       # Reports hold outcomes only; requests, replies, state, and credentials stay on the runner.
       - name: Upload observations and cleanup receipt
         if: always()

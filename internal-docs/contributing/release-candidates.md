@@ -14,11 +14,98 @@ The earlier `v0.1.0-rc1` through `v0.1.0-rc12` tags and their draft releases wer
 ## Product Changes
 
 The development branch provides desired-state YAML, a Rust SDK, the `onboard`/`plan`/`apply`/`export`/`destroy` CLI, and a bundled OpenTofu provider.
-Refer to [the overview](../../docs/about/overview.md) for implemented boundaries and [the CLI reference](../../docs/references/cli.md) for commands.
+Refer to [the overview](../../docs/about/overview.md) for implemented boundaries and [the CLI reference](../../docs/reference/cli.md) for commands.
 
-### Changes Since v0.1.0-rc12
+### Changes Since v0.1.0-rc.7
 
-These changes reached `v1` after `1636069b91`, the commit that `v0.1.0-rc12` tagged.
+No change since `fa6f2638c4`, the commit that `v0.1.0-rc.7` tagged, has reached `v1` yet.
+
+### Changes in v0.1.0-rc.7
+
+These changes reached `v1` between `ef68f94074` and `fa6f2638c4`, the commits that `v0.1.0-rc.6` and `v0.1.0-rc.7` tagged.
+None of them is a [breaking change](#breaking-changes-in-v010-rc7).
+
+OpenShell CLI:
+
+- `nemoclaw osh` runs against a managed `kubernetes` or `openshift` gateway with the `oidc` authentication profile, once `expose` publishes it, and refuses only the `development` profile, whose tokens only NemoClaw gets ([#14900](https://github.com/NVIDIA/NemoClaw/issues/14900)).
+  It links the gateway's CA, which apply keeps in the state directory, where OpenShell reads it.
+  Plan and apply print the `Register once:` command for such a gateway too, with the issuer and audience from `openshell.gateway.oidc` and OpenShell's default client ID, `openshell-cli`.
+  See [logging in to an OIDC gateway](../../docs/reference/cli.md#logging-in-to-an-oidc-gateway).
+  Before, `osh` refused every managed Kubernetes and OpenShift gateway, and signing in to one took a separately configured OpenShell CLI, a port forward, and a CA copied from the gateway's Secret.
+- For an OIDC gateway, plan and apply print `Sign in again:`, the `nemoclaw osh -- gateway login` command with the same `--state-dir` and `--bundle` options, under `Register once:` ([#14899](https://github.com/NVIDIA/NemoClaw/issues/14899)).
+  The CLI reference describes signing in without a browser, with `OPENSHELL_NO_BROWSER=1`, and from automation, with `OPENSHELL_OIDC_CLIENT_SECRET`.
+  Before, plan and apply printed only the registration.
+
+OpenTofu projects:
+
+- `nemoclaw compile FILE --output DIR` writes a configuration out once as a new OpenTofu project in HCL, for a team that wants to keep `.tf` files instead of the YAML ([#14898](https://github.com/NVIDIA/NemoClaw/issues/14898)).
+  The project holds the graph that apply would compile, with new ownership generations and the providers of the bundle that wrote it; variables for the deployment UID, images, an external gateway's endpoint, and `destroy`; and a README that installs the providers, lists the credential variables, and tears the deployment down while keeping retained storage.
+  It holds no credential values, and the CLI never reads or updates it.
+  The command reads no state or target, and refuses a managed Kubernetes or OpenShift gateway.
+  See [writing a configuration out as HCL](../../docs/reference/cli.md#writing-a-configuration-out-as-hcl) and [written OpenTofu projects](../../docs/reference/compatibility.md#written-opentofu-projects).
+
+Plan and apply:
+
+- Apply succeeds when an inference provider's or API's credential reference names a new variable: it updates the registration in place and replaces the sandboxes that attach it, as [rotating credentials](../../docs/security/credential-rotation.md) describes ([#14904](https://github.com/NVIDIA/NemoClaw/issues/14904)).
+  Before, apply deleted those sandboxes and their agents, then failed with `observation is incomplete`, and every later apply failed the same way.
+- When a gateway CA, client certificate, or client key file can't be read, plan and apply name its reference with `cannot read the CA file that tls.ca names`, `cannot read the client certificate file that tls.certificate names`, or `cannot read the client key file that tls.key names` ([#14905](https://github.com/NVIDIA/NemoClaw/issues/14905)).
+  Before, they reported `observation authentication failed`, as for a token that the gateway rejects.
+
+Documentation:
+
+- [Deploying your first OpenClaw agent](../../docs/get-started/first-deployment.md) runs each deployment in a new directory and takes it through preview, apply, a verification request, and cleanup as separate steps, and [installing the CLI](../../docs/get-started/install.md) gives the Linux and macOS archives one tab ([#14895](https://github.com/NVIDIA/NemoClaw/issues/14895)).
+  [Deploying to Kubernetes](../../docs/build-deploy/kubernetes.md#managed-cleanup-and-recovery) tells starting a destroy apart from resuming one, and stops at a preview that fails or whose `complete` isn't `true`.
+
+### Changes in v0.1.0-rc.6
+
+These changes reached `v1` between `6da649ac6c` and `ef68f94074`, the commits that `v0.1.0-rc.5` and `v0.1.0-rc.6` tagged.
+[Breaking changes](#breaking-changes-in-v010-rc6) are listed separately.
+
+OpenShell CLI:
+
+- The bundle carries the OpenShell CLI that matches its gateway version, on Linux AMD64, Linux ARM64, and macOS with Apple silicon, and `nemoclaw openshell`, or `nemoclaw osh`, runs it against the deployment's gateway and workspace ([#14864](https://github.com/NVIDIA/NemoClaw/issues/14864)).
+  Give it the state directory that apply used, as in `nemoclaw osh --state-dir .nemoclaw -- sandbox list`; NemoClaw passes the arguments after its own options to OpenShell unchanged, and the command's input, output, signals, and exit status are OpenShell's.
+  OpenShell keeps the deployment's configuration in `<state-dir>/openshell/`, apart from your own OpenShell profiles, so no separate OpenShell installation or profile setup is needed.
+  The next steps that plan and apply print are `nemoclaw osh` commands.
+  See [running OpenShell against a deployment](../../docs/reference/cli.md#running-openshell-against-a-deployment).
+  On Windows, `osh` reports that OpenShell publishes no CLI there and points to WSL 2 ([ai-openshell/openshell#5980](https://github.com/ai-openshell/openshell/issues/5980)).
+  It refuses managed Kubernetes and OpenShift gateways, and other gateways that need a bearer token without OIDC login settings, because the pinned CLI can't take one ([#14880](https://github.com/NVIDIA/NemoClaw/issues/14880)).
+  Before, users installed a matching `openshell` and set up its profile by hand.
+
+Plan and apply:
+
+- Plan, apply, and the SDK's `Document::parse` and `Document::validate` report every configuration error they find, in document order, and list the first 20 ([#14834](https://github.com/NVIDIA/NemoClaw/issues/14834)).
+  Each error names its document path in the schema's style, such as `spec.sandboxes.coding.agent.auth`, with its line and column when the document came from a file.
+  `-o json` lists the errors in `error.diagnostics` beside `error.message`, and the `nemoclaw onboard` review shows a semantic error under its field with its reason.
+  The checks after the schema run only on a document the schema accepts, and a sandbox's checks still stop at its first error.
+  See [correcting a document validation error](../../docs/observability/troubleshooting.md#correcting-a-document-validation-error).
+  Before, parsing stopped at the first error, most checks after the schema named no field, reference errors wrote paths such as `spec.sandboxes[bob].agent.inferenceRef`, and onboarding showed a semantic error as `: sdk-semantic`.
+- When `nemoclaw plan -` reads its document from standard input and suggests applying it, it suggests `nemoclaw apply -`, which applies the same input ([#14861](https://github.com/NVIDIA/NemoClaw/issues/14861)).
+  Before, it suggested `nemoclaw apply ./-`, which names a file called `-` and fails.
+- The OpenTofu configuration that NemoClaw writes leaves out an empty map block, which OpenTofu reads as an empty map ([#14871](https://github.com/NVIDIA/NemoClaw/issues/14871)).
+  An explicit sandbox policy with `network_policies: {}`, which grants no general egress, now plans and applies, and `nemoclaw export` returns it unchanged.
+  Before, plan failed with `Missing block label`.
+
+Onboarding:
+
+- The `nemoclaw onboard` review reports a sandbox whose `network.policyRef` selects a policy from `spec.policies` as running an explicit policy, and lists the grants that its `grantRefs` select with its inline grants, in name order ([#14860](https://github.com/NVIDIA/NemoClaw/issues/14860)).
+  Before, the review read only the sandbox's inline `network.policy` and `network.grants`, so it described such a sandbox as isolated and left out its referenced grants.
+- When no usable local image fits the selected harness, a release or release candidate build of `nemoclaw onboard` offers the release's own agent images whose Fabric metadata lists the harness's adapter ([#14877](https://github.com/NVIDIA/NemoClaw/issues/14877)).
+  It reads them from the release's `version-pins.json`, which now lists each agent image and its adapters as `agentImages`, selects a single image, and lists several as choices.
+  Usable local images still come first, and apply pulls and checks the chosen digest.
+  Other builds, and a release whose pins are unavailable or name another release or Fabric revision, offer local images and manual entry, as before.
+  See [target checks](../../docs/get-started/onboard.md#target-checks).
+
+Documentation:
+
+- [Deploying to Kubernetes](../../docs/build-deploy/kubernetes.md) describes a managed gateway and an external gateway as separate procedures, and [deploying to OpenShift](../../docs/build-deploy/openshift.md) covers what differs on OpenShift: the internal registry, `restricted-v2`, the pass-through Route, an external gateway on `openshift: {}`, and `Retain` volumes after destroy ([#14869](https://github.com/NVIDIA/NemoClaw/issues/14869)).
+  The Kubernetes guide now offers `expose.route` only on `openshift`, lists every setting that is fixed after the first apply, and runs its OIDC, OpenShell CLI, and registry commands in the example's namespace.
+- The [migration guide](../../docs/get-started/migration.md) and [current limits](../../docs/resources/limits.md) link the [roadmap milestones](https://github.com/NVIDIA/NemoClaw/milestones), which track planned work, including planned NemoClaw v0 features for Agent Configs ([#14872](https://github.com/NVIDIA/NemoClaw/issues/14872)).
+
+### Changes in v0.1.0-rc.5
+
+These changes reached `v1` between `1636069b91`, the commit that `v0.1.0-rc12` tagged, and the `v0.1.0-rc.5` tag, so they span `v0.1.0-rc.1` through `v0.1.0-rc.5`.
+[Breaking changes](#breaking-changes-in-v010-rc5) are listed separately.
 
 Bundles:
 
@@ -30,7 +117,7 @@ Bundles:
 Releases:
 
 - Each release attaches `version-pins.json`, which lists the version and digest or checksum of each component that a deployment of it uses, including the release's images ([#14722](https://github.com/NVIDIA/NemoClaw/issues/14722)).
-  See [compatibility](../../docs/references/compatibility.md#using-one-release-together).
+  See [compatibility](../../docs/reference/compatibility.md#using-one-release-together).
   A final release is published only when the file matches its tag's `versions.json` and the images it staged.
   Before, hand-written HCL copied `versions.json` from the release's tag.
 - Each release attaches `nemoclaw-<tag>-darwin_arm64.pkg`, a macOS installer for Macs with Apple silicon on macOS 15 or later ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
@@ -38,6 +125,11 @@ Releases:
   See [installing with the macOS installer](../../docs/get-started/install.md#installing-with-the-macos-installer).
   Until a Developer ID Installer certificate signs it, release candidates attach it unsigned and final releases leave it out; see [the macOS installer](releases.md#macos-installer).
   Before, macOS clients installed the CLI only from the archive.
+- Each release whose Windows executables are signed attaches `nemoclaw-<tag>-windows_amd64.msi`, a per-user Windows installer that needs no administrator rights ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
+  It installs the `windows_amd64` archive's bundle in `%LOCALAPPDATA%\Programs\NemoClaw` and adds its `bin` directory to the user `Path`; installing a newer release replaces the bundle, and an older release's installer refuses to replace a newer one.
+  See [installing with the Windows installer](../../docs/get-started/install.md#installing-with-the-windows-installer).
+  Staging signs it with the Windows executables and builds none without Windows signing; see [the Windows installer](releases.md#windows-installer).
+  Before, Windows clients installed the CLI only from the archive.
 
 Agents:
 
@@ -71,6 +163,37 @@ Gateways:
   Before, the volume took the cluster's default StorageClass, and the gateway always requested 250m CPU and 256Mi and was limited to 1 CPU and 2Gi.
 - On the `openshift` target, the shared supervisor that `supervisor_topology = "gateway"` selects also leaves its UID, group, and `fsGroup` to OpenShift, as the gateway does.
   Before, the chart ran it as UID and group 65534, which `restricted-v2` refuses.
+
+Model services:
+
+- The managed llama.cpp runtime image builds on llama.cpp's CUDA 13.5 server image from release b12679, with the same GPU architectures.
+  Its web interface, now Llama Chat, bundles a different set of npm packages, so the image's dependency notices change, and the image now also retains decimal.js's license and the llama-brand CSS license.
+  Rebuild it to use it.
+- The native NIM candidate builds on NIM for LLMs 2.1.7, which runs vLLM 0.33.0.
+  Rebuild it to use it.
+
+OpenShell 0.1.10:
+
+- OpenShell moved to [`ai-openshell/openshell`](https://github.com/ai-openshell/openshell): the pinned CLI downloads from that repository's releases, and the gateway, supervisor, and sandbox images and the gateway chart come from `quay.io/ai-openshell` instead of `ghcr.io/nvidia/openshell`.
+  A cluster that mirrors or allowlists OpenShell's images needs the new names.
+- A client that reconnects to an address that policy DNS answered after the answer's TTL has passed, as OpenClaw's Node.js does, connects again: OpenShell refreshes and checks the destination first.
+  Before, OpenShell refused the connection, so an OpenClaw agent's model request failed and its runtime stopped.
+- Restarting a sandbox no longer sometimes reports it as `Error` with `ContainerExited` while it's still starting.
+- On Kubernetes, deleting a sandbox and then creating one with the same name works reliably.
+- Sandboxed workloads can set their own CPU affinity, nice value, and resource limits, and signal themselves.
+- A proxy failure before a response starts returns `502 Bad Gateway` with a request ID, and HTTP clients learn promptly when an upstream closes an idle connection.
+
+OpenTofu 1.13.10:
+
+- The bundle's OpenTofu is 1.13.10, built with Go 1.27.4 for GO-2026-6859, an HTTP/1 server crash.
+  `tofu test` overrides resources in indexed modules correctly.
+
+Images:
+
+- The managed Ollama runtime image builds on Ollama 0.40.18, which bundles llama.cpp b12651.
+  Rebuild it to use it.
+- The OpenCode image builds with Bun 1.4.5, and the agent images with uv 0.13.10.
+- The agent, runtime, supervisor, and Ollama proxy images build on current digests of the same Node.js 26.13.1, Python 3.14.10, and Rust 1.100.0 tags.
 
 ### Changes in v0.1.0-rc12
 
@@ -165,7 +288,7 @@ Gateways:
   Omitting it selects Docker with its defaults.
   Editors offer only the selected target's fields, and an invalid field reports that target's rule.
   A managed `kubernetes` or `openshift` gateway without `expose` names no address or port: each command forwards a free local port to the gateway pod, and plan and apply report the gateway as `not published`.
-  The `openshift` target takes the fields of `kubernetes`, and only it takes [`expose.route`](../../docs/build-deploy/kubernetes.md#through-an-openshift-route), which publishes the gateway at `expose.endpoint`.
+  The `openshift` target takes the fields of `kubernetes`, and only it takes [`expose.route`](../../docs/build-deploy/openshift.md#publishing-the-gateway-through-a-route), which publishes the gateway at `expose.endpoint`.
   See [adapting a document to another target](../../docs/build-deploy/usage.md#adapting-a-document-to-another-target) and the [breaking change](#breaking-changes-in-v010-rc12).
 
 Recovery:
@@ -227,7 +350,7 @@ Kubernetes and OpenShift:
 - `gateway.target.openshift.expose.route` publishes a managed OpenShift gateway at `expose.endpoint` through the OpenShell chart's pass-through Route, for clients such as the OpenShell CLI.
   `expose.route`'s optional `annotations` reach the Route.
   The gateway certificate names the endpoint's host, and NemoClaw's own commands keep their port forward.
-  See [publishing through an OpenShift Route](../../docs/build-deploy/kubernetes.md#through-an-openshift-route).
+  See [publishing through an OpenShift Route](../../docs/build-deploy/openshift.md#publishing-the-gateway-through-a-route).
 
 Plan and apply:
 
@@ -312,7 +435,7 @@ Inference and models:
 - On dedicated-memory GPUs, `memory.hostReserveGiB` can be as low as 6 GiB, and a vLLM recipe's GPU budget is checked against the GPU's memory.
   See [hardware profiles](../../docs/agents-inference/models.md#choosing-a-hardware-profile).
 - In hand-written HCL, the vLLM and Ollama capacity data sources take `gpu_devices`, and `vllm_runtime` and `ollama_runtime` take `gpu_count`, which must be 1 for now, and report it in `requirements`.
-  See [service capacity](../../docs/references/provider.md#service-capacity).
+  See [service capacity](../../docs/reference/provider.md#service-capacity).
 - When vLLM exits during startup, the apply error includes the last 4 KiB of its output, with the service key redacted.
   An Ollama runtime's stop detail, such as a memory protection stop, also appears in its apply error.
 - Plan refuses a sandbox that attaches more than 32 providers, OpenShell's limit: its inference providers, its web search, and each `api` integration count one each.
@@ -380,13 +503,34 @@ Examples and builds:
 Earlier CLI commands, schemas, and state formats have no compatibility guarantees.
 See [migration](../../docs/get-started/migration.md) for where each earlier task lives now, and [state](../../docs/build-deploy/state.md) for data preservation.
 
-### Breaking Changes Since v0.1.0-rc12
+### Breaking Changes Since v0.1.0-rc.7
 
-These changes since `1636069b91`, the commit that `v0.1.0-rc12` tagged, affect existing deployments or documents:
+No change since `fa6f2638c4`, the commit that `v0.1.0-rc.7` tagged, affects existing deployments or documents yet.
+
+### Breaking Changes in v0.1.0-rc.7
+
+No change between `ef68f94074` and `fa6f2638c4`, the commits that `v0.1.0-rc.6` and `v0.1.0-rc.7` tagged, affects existing deployments or documents.
+
+### Breaking Changes in v0.1.0-rc.6
+
+These changes between `6da649ac6c` and `ef68f94074`, the commits that `v0.1.0-rc.5` and `v0.1.0-rc.6` tagged, affect existing deployments or documents:
+
+- The intent record is now version 34, so this release refuses any deployment that `v0.1.0-rc.5` or an earlier build of this branch created, without changing its state ([#14864](https://github.com/NVIDIA/NemoClaw/issues/14864)).
+  Destroy each one with the bundle that created it, then create it again with this release.
+  See [compatibility](../../docs/reference/compatibility.md#deployment-state).
+- The NemoClaw providers `openshell`, `fabric`, `vllm`, `ollama`, and `host` moved to the address `nvidia.github.io/nemoclaw/NAME` from `nvidia/NAME` on `registry.opentofu.org` ([#14873](https://github.com/NVIDIA/NemoClaw/issues/14873)).
+  OpenTofu state records each resource's provider address, so this release can't plan a deployment whose state records the earlier address.
+  Destroy each CLI deployment with the release that created it before upgrading, then create it again with this release.
+  For an HCL project, run `tofu state replace-provider nvidia/NAME nvidia.github.io/nemoclaw/NAME` for each NemoClaw provider in the state, where OpenTofu reads `nvidia/NAME` as the earlier address on `registry.opentofu.org`.
+  Then change each NemoClaw provider's `source` in `required_providers`, and the CLI configuration's `include` and `exclude` lists, to the new address, as [the OpenTofu project guide](../../docs/build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) shows, and run `tofu init`.
+
+### Breaking Changes in v0.1.0-rc.5
+
+These changes between `1636069b91`, the commit that `v0.1.0-rc12` tagged, and the `v0.1.0-rc.5` tag affect existing deployments or documents:
 
 - The intent record is now version 33, so this release refuses any deployment that `v0.1.0-rc12` or an earlier build of this branch created, without changing its state.
   Destroy each one with the bundle that created it, then create it again with this release.
-  See [compatibility](../../docs/references/compatibility.md#deployment-state).
+  See [compatibility](../../docs/reference/compatibility.md#deployment-state).
 - Agent images register the Fabric workflow targets they install, so plan checks a sandbox with a `workflow` against Fabric's compatibility check too ([#14600](https://github.com/NVIDIA/NemoClaw/issues/14600)).
   A document that sets a field the workflow's adapter doesn't accept, such as a route's `maxTokens` for NOOA, or a `workflow.target_id` the image doesn't register, now fails plan naming that field.
   Before, plan passed it and the agent failed to start after apply created resources.
@@ -398,6 +542,9 @@ These changes since `1636069b91`, the commit that `v0.1.0-rc12` tagged, affect e
   Before, the provider generated an owner that never matched the workspace's, so apply failed.
   Plan also rejects a sandbox policy that OpenShell's validator refuses, a sandbox that attaches more than 32 registrations, and an `openshell_inference` without a supported `api`, `server`, or `binaries`, while the workspace's owner or generation is still to be generated. Each error names the attribute and the reason.
   Before, these passed plan and failed during apply.
+- A managed `kubernetes` or `openshift` gateway reports no sandbox service URLs, so apply lists none: OpenShell 0.1.10's chart turns off gateway service routing.
+  To route services through the gateway, set `enable_gateway_service_routing: true` in the `openshell.gateway` table of `spec.gateway.config`, as [deploying with a managed gateway](../../docs/build-deploy/kubernetes.md#deploying-with-a-managed-gateway) describes, or reach them with `openshell forward service`.
+  Before, apply listed URLs that didn't open as printed ([#14316](https://github.com/NVIDIA/NemoClaw/issues/14316)).
 
 ### Breaking Changes in v0.1.0-rc12
 
@@ -405,7 +552,7 @@ These changes between the `v0.1.0-rc11` and `v0.1.0-rc12` tags affect existing d
 
 - The intent record is now version 31, so this release refuses any deployment that `v0.1.0-rc11` or an earlier build of this branch created, without changing its state.
   Destroy each one with the bundle that created it, then create it again with this release.
-  See [compatibility](../../docs/references/compatibility.md#deployment-state).
+  See [compatibility](../../docs/reference/compatibility.md#deployment-state).
 - OpenClaw's `harness.settings.plugins.entries` is now `plugins.bundled.entries`, for plugins that ship with OpenClaw, and `plugins.external.entries`, for plugins you provide; Fabric's OpenClaw adapter no longer accepts `plugins.entries`.
 - `spec.gateway.target` replaces `spec.gateway.runtime` and the gateway's flat settings.
   The parser rejects the old fields, and plan refuses a changed target on an existing deployment.
@@ -486,7 +633,7 @@ These changes between the `v0.1.0-rc10` and `v0.1.0-rc11` tags affect existing d
   An `openshell_api` with an `mcp` block takes exactly one URL.
 - The intent record is now version 25, so this release refuses any deployment that `v0.1.0-rc10` or an earlier build of this branch created, without changing its state.
   Destroy each one with the bundle that created it, then create it again with this release.
-  See [compatibility](../../docs/references/compatibility.md#deployment-state).
+  See [compatibility](../../docs/reference/compatibility.md#deployment-state).
 - `harness.config` is removed. Move each Fabric section to the agent or the harness, unchanged.
   The parser rejects `config` as an unknown field.
   `instructions`, `tools`, `skills`, `mcp`, and `workflow` move to the sandbox's `agent`.
@@ -550,7 +697,7 @@ These changes between the `v0.1.0-rc9` and `v0.1.0-rc10` tags affect existing de
   `v0.1.0-rc9` wrote version 15, and the record moved to 16, 17, 18, 19, 20, and 21 as later changes altered it.
   This release refuses any deployment whose intent record is an earlier version, including every one that `v0.1.0-rc9` created, without changing its state.
   Destroy each one with the bundle that created it, then create it again with this release.
-  See [compatibility](../../docs/references/compatibility.md#deployment-state).
+  See [compatibility](../../docs/reference/compatibility.md#deployment-state).
 - `spec.sandboxes`, `spec.inferenceProviders`, and a sandbox's `inferenceProviders` are maps keyed by name.
   The parser rejects the earlier lists.
   A provider declared inline on a route still takes `name`.
@@ -631,7 +778,7 @@ The agent and runtime images are built for `linux/arm64` and `linux/amd64`.
 
 ### Harnesses
 
-The image workflow builds and checks an image for each harness in the [Fabric harness table](../../docs/references/fabric-harnesses.md): OpenClaw, Hermes, Deep Agents, Claude, Codex, Mini SWE Agent, Nooa, Nooa Bench, Remote Agent, Pi, and OpenCode.
+The image workflow builds and checks an image for each harness in the [Fabric harness table](../../docs/reference/fabric-harnesses.md): OpenClaw, Hermes, Deep Agents, Claude, Codex, Mini SWE Agent, Nooa, Nooa Bench, Remote Agent, Pi, and OpenCode.
 The live tests deploy OpenClaw and Hermes.
 No live test deploys the others.
 Onboarding offers OpenClaw and Hermes.

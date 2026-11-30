@@ -36,6 +36,63 @@ fn pod_document() -> Document {
     Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap()
 }
 
+/// Only NemoClaw gets a development cluster's tokens, so plan and apply say
+/// why; a cluster with the oidc profile takes the user's own sign-in, and an
+/// external OIDC gateway gets the OpenShell arguments that register it once.
+#[test]
+fn bundled_openshell_access_follows_the_gateway_authentication() {
+    let (cluster, _) = kubernetes_context();
+    if crate::bundle::openshell_available() {
+        let reason = openshell_cli::unavailable(&cluster.spec.gateway).unwrap();
+        assert!(reason.contains("development"), "{reason}");
+        let mut oidc = serde_json::to_value(&cluster.spec.gateway).unwrap();
+        oidc["target"]["kubernetes"]["authentication"]["profile"] = json!("oidc");
+        assert_eq!(
+            openshell_cli::unavailable(&serde_json::from_value(oidc).unwrap()),
+            None
+        );
+    }
+    assert_eq!(openshell_cli::registration(&cluster), None);
+    let mut managed = serde_json::to_value(&cluster).unwrap();
+    let kubernetes = &mut managed["spec"]["gateway"]["target"]["kubernetes"];
+    kubernetes["authentication"] = json!({"profile":"oidc", "token":{"env":"GATEWAY_TOKEN"}});
+    kubernetes["expose"] =
+        json!({"endpoint":"https://gateway.example.com:30080", "service":{"type":"NodePort"}});
+    managed["spec"]["gateway"]["config"]["openshell.gateway.oidc"] =
+        json!({"issuer":"https://idp.example.com", "audience":"openshell"});
+    let args = openshell_cli::registration(&serde_json::from_value(managed).unwrap()).unwrap();
+    assert_eq!(
+        args[4..],
+        [
+            "--oidc-issuer=https://idp.example.com",
+            "--oidc-audience=openshell"
+        ]
+    );
+    let local =
+        Document::parse(include_bytes!("../../tests/fixtures/config/local.yaml").as_slice())
+            .unwrap();
+    assert_eq!(openshell_cli::registration(&local), None);
+    let mut value = serde_json::to_value(local).unwrap();
+    value["spec"]["gateway"]["endpoint"] = json!("https://gateway.example.com");
+    value["spec"]["gateway"]["oidc"] = json!({
+        "issuer":"https://idp.example.com/realms/openshell", "clientId":"openshell-cli",
+        "scopes":"openid profile"
+    });
+    let oidc = Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap();
+    assert_eq!(
+        openshell_cli::registration(&oidc),
+        Some(vec![
+            "gateway".to_owned(),
+            "add".to_owned(),
+            "https://gateway.example.com".to_owned(),
+            format!("--name={}", oidc.workspace()),
+            "--oidc-issuer=https://idp.example.com/realms/openshell".to_owned(),
+            "--oidc-client-id=openshell-cli".to_owned(),
+            "--oidc-scopes=openid profile".to_owned(),
+        ])
+    );
+}
+
 /// An applied deployment keeps the cluster access it was applied with: a plan
 /// whose recorded resource used the other access is refused, in both
 /// directions.

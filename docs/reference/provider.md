@@ -79,15 +79,18 @@ The bundle pins these providers:
 
 | Provider | Source Address | Version |
 |---|---|---|
-| OpenShell | `registry.opentofu.org/nvidia/openshell` | Source-derived, matching the bundle |
-| Fabric | `registry.opentofu.org/nvidia/fabric` | Source-derived, matching the bundle |
-| vLLM | `registry.opentofu.org/nvidia/vllm` | Source-derived, matching the bundle |
-| Ollama | `registry.opentofu.org/nvidia/ollama` | Source-derived, matching the bundle |
-| Host | `registry.opentofu.org/nvidia/host` | Source-derived, matching the bundle |
+| OpenShell | `nvidia.github.io/nemoclaw/openshell` | Source-derived, matching the bundle |
+| Fabric | `nvidia.github.io/nemoclaw/fabric` | Source-derived, matching the bundle |
+| vLLM | `nvidia.github.io/nemoclaw/vllm` | Source-derived, matching the bundle |
+| Ollama | `nvidia.github.io/nemoclaw/ollama` | Source-derived, matching the bundle |
+| Host | `nvidia.github.io/nemoclaw/host` | Source-derived, matching the bundle |
 | Docker | `registry.opentofu.org/kreuzwerker/docker` | 4.7.0 |
 | Helm | `registry.opentofu.org/hashicorp/helm` | 3.3.0 |
 
 None of them exposes ephemeral resources or provider functions.
+
+The NemoClaw providers' addresses are under `nvidia.github.io/nemoclaw`.
+The registry behind that address isn't published yet ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)): the CLI installs every provider only from the bundle's filesystem mirror, and [your own OpenTofu project](../build-deploy/opentofu-project.md#installing-the-providers-from-a-bundle) must install the NemoClaw providers the same way.
 
 ### OpenShell Resources and Data Sources
 
@@ -143,7 +146,7 @@ Other inputs are typed too:
   OpenShell merges that policy with the authored `policy` block and managed grants, and records the launch with the sandbox. It does not depend on the agent runtime that produced the launch.
   `fabric_harnesses` returns `launch_json` for its configured agent, and Fabric reads its agent name and runtime binding back from the launch metadata.
 - `openshell_sandbox`'s optional `driver_config` is OpenShell's per-driver sandbox configuration (`SandboxTemplate.driver_config`) as JSON text, usually from `jsonencode()`, keyed by driver, such as volume mounts.
-  It is passed through unchanged, so OpenShell's defaults apply. Refer to OpenShell's [driver configuration and mounts](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/docs/how-it-works/sandboxes/runtimes.mdx).
+  It is passed through unchanged, so OpenShell's defaults apply. Refer to OpenShell's [driver configuration and mounts](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/sandboxes/runtimes.mdx).
   The gateway accepts it only when its driver allows driver configuration, which OpenShell disables by default, NemoClaw-installed gateways included.
   It is part of the sandbox's immutable specification: changing it, or a different configuration observed on the gateway, replaces the sandbox, as for the image. Refer to [change paths](../build-deploy/usage.md#choosing-the-change-path).
 - `openshell_sandbox`'s optional `service` blocks are OpenShell's sandbox service exposures: `name`, `target_port`, and optional `authorization_mode` (`STRIP` or `BEARER_PASSTHROUGH`).
@@ -1066,7 +1069,7 @@ Ambient Helm and Kubernetes settings are excluded.
 Teardown removes the release before the issuer.
 The authentication resource must confirm through `release_present` that the Helm release records are absent before it deletes the issuer.
 The namespace, encryption key, and persistent volumes remain.
-[Managed Kubernetes ownership](../../internal-docs/design/architecture.md#managed-kubernetes-ownership) explains recovery when Helm loses its release binding, and [Deploying to Kubernetes or OpenShift](../build-deploy/kubernetes.md) gives the procedure.
+[Managed Kubernetes ownership](../../internal-docs/design/architecture.md#managed-kubernetes-ownership) explains recovery when Helm loses its release binding, and [Destroying a Managed Deployment](../build-deploy/kubernetes.md#destroying-a-managed-deployment) gives the procedure.
 
 ## Packaging and Qualification
 
