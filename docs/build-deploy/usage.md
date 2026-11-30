@@ -586,7 +586,8 @@ See [Diagnosing and Recovering a Stopped Runtime](../agents-inference/models.md#
 ### Replacing Workloads After an Unusable Runtime
 
 When OpenShell reports that a sandbox that ran was stopped without a main-process exit code, `nemoclaw plan` restarts that sandbox in place and says why, such as `sandbox stopped: SANDBOX_PHASE_ERROR, reason PodSucceeded, exit code unknown`.
-This happens after its Kubernetes Pod is deleted, after its gateway restarts without starting it again, or after `openshell sandbox stop`.
+This happens on Kubernetes after its Pod is deleted or evicted, as during a node drain, or after its container is killed for exceeding its [memory limit](../agents-inference/agents.md#cpu-and-memory-limits).
+It also happens after its gateway restarts without starting it again, or after `openshell sandbox stop`.
 Apply stops and starts the sandbox, which keeps its ID, and then starts its agent's runtime again, which begins a new conversation.
 On Kubernetes, the sandbox starts in a new Pod, so files outside mounted volumes don't survive.
 If the sandbox doesn't run again, the next plan replaces it.
