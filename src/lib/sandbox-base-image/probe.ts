@@ -20,11 +20,6 @@ export function captureBaseImageProbe(
   if (!result.error && result.status === 0 && output === expected) return output;
 
   // Only repository-generated names and numeric versions cross the log boundary.
-  const detail = result.stderr
-    ?.toString()
-    .match(
-      /^nemoclaw-probe-failure:(inventory-file|inventory-content|node-version|package-version)$/m,
-    );
   const safeRef =
     /^ghcr\.io\/nvidia\/nemoclaw\/[a-z0-9-]{1,80}(?::[a-zA-Z0-9_.-]{1,128}|@sha256:[a-f0-9]{64})$/.test(
       imageRef,
@@ -56,7 +51,7 @@ export function captureBaseImageProbe(
       ? ` expected=${expected} observed=${output}`
       : "";
   console.warn(
-    `  Base image probe failed: check=${check}${detail ? `/${detail[1]}` : ""} result=${failure} exit=${result.status} signal=${result.signal ?? "none"} image=${safeRef} image-id-after-probe=${identity}${mismatch}`,
+    `  Base image probe failed: check=${check} result=${failure} exit=${result.status} signal=${result.signal ?? "none"} image=${safeRef} image-id-after-probe=${identity}${mismatch}`,
   );
   return "";
 }

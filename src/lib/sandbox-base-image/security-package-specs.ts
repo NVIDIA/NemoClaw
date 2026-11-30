@@ -68,23 +68,18 @@ export function securityInventoryProbe(
     : expected(packageInventory);
   return [
     "set -eu",
-    "probe_check=inventory-file",
-    `trap 'status=$?; if [ "$status" -ne 0 ]; then printf "nemoclaw-probe-failure:%s\\n" "$probe_check" >&2; fi' EXIT`,
     "security_inventory=/usr/local/share/nemoclaw/security-packages.txt",
     'arch="$(dpkg --print-architecture)"',
     'test -f "$security_inventory"',
     'test ! -L "$security_inventory"',
     `test "$(stat -c '%u:%g:%a' "$security_inventory")" = "0:0:444"`,
-    "probe_check=inventory-content",
     comparison,
-    "probe_check=node-version",
     // Node's bundled native libraries are outside dpkg and npm audit coverage.
     `test "$(node -p 'process.versions.node')" = "${SANDBOX_BASE_NODE_VERSION}"`,
     // Check installed packages after authenticating the complete file contents.
     // A current manifest alongside an obsolete library must not admit a base.
     'while IFS="=" read -r package version; do',
     '  if [ "$package" = architecture ]; then continue; fi',
-    "  probe_check=package-version",
     '  test "$(dpkg-query -W -f=\'${Version}\' "$package")" = "$version"',
     'done < "$security_inventory"',
     `printf '%s\\n' "${SECURITY_INVENTORY_PROBE_OK}"`,
