@@ -696,14 +696,15 @@ fn add_platform_environment(environment: &mut BTreeMap<String, String>) {
     }
 }
 
-/// Run the bundle's OpenTofu in `directory` with only `environment`.
+/// Run the test engine, the bundle's OpenTofu unless `NEMOCLAW_TEST_TERRAFORM`
+/// names Terraform, in `directory` with only `environment`.
 async fn tofu<const N: usize>(
     bundle: &Bundle,
     directory: &Path,
     environment: &BTreeMap<String, String>,
     args: [&str; N],
 ) -> (bool, String) {
-    let mut command = tokio::process::Command::new(bundle.tofu());
+    let mut command = tokio::process::Command::new(bundle.test_engine());
     command
         .args(args)
         .current_dir(directory)
