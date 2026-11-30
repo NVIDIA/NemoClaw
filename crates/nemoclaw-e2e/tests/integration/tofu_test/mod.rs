@@ -538,6 +538,9 @@ async fn run_shard(shard: usize) {
     copy(&work, &hcl_work);
     render_projects(&bundle, &prepared, &hcl_work).await;
     for root in [&work, &hcl_work] {
+        if std::env::var_os("NEMOCLAW_TEST_TERRAFORM").is_some() {
+            allow_terraform(root);
+        }
         let (initialized, output) =
             tofu(&bundle, root, &base, ["init", "-input=false", "-no-color"]).await;
         assert!(initialized, "tofu init failed:\n{output}");
@@ -784,6 +787,44 @@ fn for_tofu_test(graph: &mut Value) {
     }
     graph["terraform"]["required_providers"]["fixture"] =
         json!({"source": "nvidia.github.io/nemoclaw/fixture", "version": "= 1.0.0"});
+}
+
+/// Replace the pinned OpenTofu version that the harness and compiled graphs
+/// require with a Terraform minimum, in each `.tf` and `.tf.json` file under
+/// `root`, because the two engines number their releases separately.
+fn allow_terraform(root: &Path) {
+    const MINIMUM: &str = ">= 1.12";
+    for path in walk(root) {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if !(name.ends_with(".tf") || name.ends_with(".tf.json")) {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        if !text.contains("required_version") {
+            continue;
+        }
+        let rewritten = if name.ends_with(".tf.json") {
+            let mut graph: Value = serde_json::from_str(&text).unwrap();
+            if let Some(version) = graph.pointer_mut("/terraform/required_version") {
+                *version = json!(MINIMUM);
+            }
+            graph.to_string()
+        } else {
+            text.lines()
+                .map(|line| {
+                    if line.trim_start().starts_with("required_version") {
+                        let indent = &line[..line.len() - line.trim_start().len()];
+                        format!("{indent}required_version = \"{MINIMUM}\"")
+                    } else {
+                        line.to_owned()
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n"
+        };
+        fs::write(&path, rewritten).unwrap();
+    }
 }
 
 fn copy(from: &Path, to: &Path) {

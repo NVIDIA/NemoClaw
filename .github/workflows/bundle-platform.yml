@@ -688,6 +688,8 @@ jobs:
     env:
       # The minimum supported version, which docs/reference/compatibility.md states.
       TERRAFORM_VERSION: 1.12.2
+      # terraform_1.12.2_linux_amd64.zip in HashiCorp's SHA256SUMS for that release.
+      TERRAFORM_SHA256: 1eaed12ca41fcfe094da3d76a7e9aa0639ad3409c43be0103ee9f5a1ff4b7437
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -708,10 +710,17 @@ jobs:
         run: |
           tar -xf .build/ci/lifecycle-inputs.tar
           tar -xf .build/ci/bundle.tar
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
-        with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
+      # The organization allows no third-party action that installs Terraform,
+      # so the job downloads HashiCorp's release and checks its pinned digest.
+      - name: Install Terraform
+        run: |
+          zip="terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip" \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/$zip"
+          echo "${TERRAFORM_SHA256}  $RUNNER_TEMP/$zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/terraform"
+          unzip -q "$RUNNER_TEMP/$zip" terraform -d "$RUNNER_TEMP/terraform"
+          echo "$RUNNER_TEMP/terraform" >> "$GITHUB_PATH"
       - name: Execute the partition with Terraform
         env:
           LAYER: ${{ matrix.layer }}
