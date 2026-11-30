@@ -117,10 +117,23 @@ fn write_report(reports: &Path, value: &Value) -> Result<(), String> {
     let mut temporary = tempfile::NamedTempFile::new_in(reports).map_err(|e| e.to_string())?;
     serde_json::to_writer(&mut temporary, value).map_err(|e| e.to_string())?;
     temporary.flush().map_err(|e| e.to_string())?;
+    temporary.as_file().sync_all().map_err(|e| e.to_string())?;
     temporary
         .persist(reports.join("model-cache.json"))
         .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    fs::File::open(reports)
+        .and_then(|directory| directory.sync_all())
+        .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Record that this fresh run did not attempt a cache attachment.
+pub fn record_unused(uid: &str, reports: &Path) -> Result<(), String> {
+    write_report(
+        reports,
+        &json!({"version":1,"uid":uid,"state":"unused","recovery_required":false}),
+    )
 }
 
 fn ready(backend: &impl Backend) -> Result<bool, String> {
@@ -153,6 +166,7 @@ impl<B: Backend> Session<B> {
             "--revision".into(),
             field(document, "/spec/services/super/model/revision")?,
         ];
+        let report = json!({"version":1,"uid":uid,"state":"unavailable","recovery_required":false});
         let mut session = Self {
             backend,
             reports: reports.into(),
@@ -160,7 +174,7 @@ impl<B: Backend> Session<B> {
             model_arguments,
             state: "unavailable".into(),
             closed: false,
-            report: json!({"version":1, "state":"unavailable"}),
+            report,
         };
         if ready(&session.backend)? {
             let recovered = session.backend.call("recover", &[])?;
@@ -169,12 +183,18 @@ impl<B: Backend> Session<B> {
             }
             let mut arguments = session.model_arguments.clone();
             arguments.extend(["--pid".into(), std::process::id().to_string()]);
+            // Persist before attach: a lost reply can leave a host mount even
+            // though the client never learned that it was a cache hit.
+            session.report["state"] = json!("attach-pending");
+            session.report["recovery_required"] = json!(true);
+            write_report(&session.reports, &session.report)?;
             let attached = session.backend.call("attach", &arguments)?;
             session.state = field(&attached, "/status")?;
             if !matches!(session.state.as_str(), "hit" | "miss" | "unavailable") {
                 return Err("Host cache did not establish a usable outcome".into());
             }
             session.report["state"] = json!(session.state);
+            session.report["recovery_required"] = json!(session.state == "hit");
         }
         write_report(&session.reports, &session.report)?;
         Ok(session)
@@ -193,6 +213,7 @@ impl<B: Backend> Session<B> {
             {
                 Ok(result) if result["status"] == "released" => {
                     self.report["cleanup"] = json!("released");
+                    self.report["recovery_required"] = json!(false);
                     self.closed = true;
                 }
                 _ => {
@@ -227,9 +248,22 @@ impl<B: Backend> Drop for Session<B> {
 }
 
 /// Called only after SDK destroy, including when the case process was killed.
-pub fn cleanup(backend: impl Backend, uid: &str) -> Result<(), String> {
+pub fn cleanup(backend: impl Backend, uid: &str, reports: &Path) -> Result<(), String> {
+    let receipt = fs::read(reports.join("model-cache.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     if !ready(&backend)? {
-        return Ok(());
+        // Absence of the helper proves nothing about a previous attachment.
+        // Only this run's durable no-mount/released receipt permits a no-op.
+        return if receipt.as_ref().is_some_and(|value| {
+            value["version"].as_u64() == Some(1)
+                && value["uid"] == uid
+                && value["recovery_required"] == false
+        }) {
+            Ok(())
+        } else {
+            Err("Host model cache helper unavailable; mount recovery is unconfirmed, preserve the run".into())
+        };
     }
     let value = backend.call("recover", &["--uid".into(), uid.into()])?;
     if value["status"] != "recovered"
@@ -239,7 +273,12 @@ pub fn cleanup(backend: impl Backend, uid: &str) -> Result<(), String> {
     {
         return Err("Cached model mount recovery is unconfirmed; preserve the run".into());
     }
-    Ok(())
+    let mut receipt = receipt
+        .filter(|value| value["version"].as_u64() == Some(1) && value["uid"] == uid)
+        .unwrap_or_else(|| json!({"version":1,"uid":uid,"state":"recovered"}));
+    receipt["recovery_required"] = json!(false);
+    receipt["cleanup"] = json!("released");
+    write_report(reports, &receipt)
 }
 
 #[cfg(test)]
@@ -256,6 +295,7 @@ mod tests {
         release_fails: bool,
         publication_fails: bool,
         recovery_active: bool,
+        attach_fails: bool,
     }
 
     impl Host {
@@ -268,6 +308,7 @@ mod tests {
                 release_fails: false,
                 publication_fails: false,
                 recovery_active: false,
+                attach_fails: false,
             }
         }
     }
@@ -279,10 +320,18 @@ mod tests {
         fn call(&self, operation: &str, _arguments: &[String]) -> Result<Value, String> {
             match operation {
                 "info" => Ok(json!({"version":1})),
-                "recover" => Ok(json!({"status":"recovered", "runs":
-                    if self.recovery_active { vec![json!({"status":"active"})] } else { vec![] }})),
+                "recover" => {
+                    if !self.recovery_active {
+                        self.mounted.set(false);
+                    }
+                    Ok(json!({"status":"recovered", "runs":
+                        if self.recovery_active { vec![json!({"status":"active"})] } else { vec![] }}))
+                }
                 "attach" => {
                     self.mounted.set(self.state == "hit");
+                    if self.attach_fails {
+                        return Err("fixture attach reply lost after mounting".into());
+                    }
                     Ok(json!({"status":self.state}))
                 }
                 "release" if !self.release_fails => {
@@ -415,6 +464,12 @@ mod tests {
         assert_eq!(report(reports.path())["state"], "unavailable");
         assert!(!host.mounted.get());
         assert!(!host.published.get());
+        cleanup(
+            host,
+            document()["metadata"]["uid"].as_str().unwrap(),
+            reports.path(),
+        )
+        .unwrap();
     }
 
     #[test]
@@ -449,10 +504,108 @@ mod tests {
 
     #[test]
     fn cleanup_cannot_confirm_release_while_a_holder_is_active() {
+        let reports = tempfile::tempdir().unwrap();
         let mut host = Host::new("hit");
         host.recovery_active = true;
-        assert!(cleanup(host.clone(), "12345678-1234-4234-8234-123456789abc").is_err());
+        assert!(
+            cleanup(
+                host.clone(),
+                "12345678-1234-4234-8234-123456789abc",
+                reports.path()
+            )
+            .is_err()
+        );
         host.recovery_active = false;
-        cleanup(host, "12345678-1234-4234-8234-123456789abc").unwrap();
+        cleanup(host, "12345678-1234-4234-8234-123456789abc", reports.path()).unwrap();
+    }
+
+    #[test]
+    fn a_missing_helper_cannot_confirm_cleanup_of_a_cache_hit() {
+        let reports = tempfile::tempdir().unwrap();
+        let mut host = Host::new("hit");
+        host.release_fails = true;
+        let _session = Session::start(host.clone(), &document(), reports.path()).unwrap();
+        host.available = false;
+        assert!(
+            cleanup(
+                host.clone(),
+                document()["metadata"]["uid"].as_str().unwrap(),
+                reports.path()
+            )
+            .is_err()
+        );
+        assert!(host.mounted.get(), "the helper never confirmed unmount");
+    }
+
+    #[test]
+    fn a_lost_attach_reply_retains_recovery_intent_before_the_hit_is_known() {
+        let reports = tempfile::tempdir().unwrap();
+        let mut host = Host::new("hit");
+        host.attach_fails = true;
+        assert!(Session::start(host.clone(), &document(), reports.path()).is_err());
+        assert!(host.mounted.get());
+        assert_eq!(report(reports.path())["recovery_required"], true);
+        host.available = false;
+        assert!(
+            cleanup(
+                host.clone(),
+                document()["metadata"]["uid"].as_str().unwrap(),
+                reports.path()
+            )
+            .is_err()
+        );
+        assert!(host.mounted.get());
+        host.available = true;
+        cleanup(
+            host.clone(),
+            document()["metadata"]["uid"].as_str().unwrap(),
+            reports.path(),
+        )
+        .unwrap();
+        assert!(!host.mounted.get());
+        host.available = false;
+        cleanup(
+            host,
+            document()["metadata"]["uid"].as_str().unwrap(),
+            reports.path(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_unused_or_released_run_can_finish_without_the_helper() {
+        for state in ["miss", "hit"] {
+            let reports = tempfile::tempdir().unwrap();
+            let mut host = Host::new(state);
+            let mut session = Session::start(host.clone(), &document(), reports.path()).unwrap();
+            session.finish(true).unwrap();
+            host.available = false;
+            cleanup(
+                host.clone(),
+                document()["metadata"]["uid"].as_str().unwrap(),
+                reports.path(),
+            )
+            .unwrap();
+            assert!(!host.mounted.get());
+        }
+    }
+
+    #[test]
+    fn a_missing_helper_requires_a_matching_explicit_safe_receipt() {
+        let reports = tempfile::tempdir().unwrap();
+        let mut host = Host::new("hit");
+        host.available = false;
+        let uid = document()["metadata"]["uid"].as_str().unwrap().to_owned();
+        assert!(cleanup(host.clone(), &uid, reports.path()).is_err());
+        for value in [
+            json!({"version":1,"state":"unavailable"}),
+            json!({"version":1,"uid":"another-run","recovery_required":false}),
+            json!({"version":1,"uid":uid,"recovery_required":true}),
+        ] {
+            write_report(reports.path(), &value).unwrap();
+            assert!(cleanup(host.clone(), &uid, reports.path()).is_err());
+        }
+        record_unused(&uid, reports.path()).unwrap();
+        cleanup(host, &uid, reports.path()).unwrap();
     }
 }

@@ -243,17 +243,21 @@ recovers this run's mount after SDK destroy and independent Docker cleanup. Its
 holders, container references, and mounts whose identity cannot be established.
 Retained mount claims remain recoverable even if their model is no longer
 eligible for new cache reuse or publication.
+If the helper disappears, cleanup needs this run's receipt confirming that no
+mount remains. An outstanding or unknown attachment fails cleanup and preserves
+the volumes; restore the trusted helper before retrying recovery.
 Do not remove their journals or force-unmount to bypass a failed cleanup.
 Qualify the coordinated controller and NemoClaw revisions on each owned target,
 including cancellation recovery, before unattended use; see
 [#13994](https://github.com/NVIDIA/NemoClaw/issues/13994).
 
 The [Spark scenario](../../crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-spark-openclaw-nemotron.tftest.hcl), including model download and load, must fit the existing 60-minute job budget with the downloads and cleanup; the model startup timeout does not extend that job budget. Do not reuse an existing deployment as evidence of a fresh run.
-To recover a failed DGX run, set `run` to its retained directory and use the original executables:
+To recover a failed DGX run, set `run` to its retained directory and `case_id` to
+its selected case ID. Use the original executables:
 
 ```bash
 "$run/bundle/bin/nemoclaw" destroy --output json --progress off --state-dir "$run/deployment"
-NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
+NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
   "$run/e2e" hcl_live::docker_cleanup --exact --ignored --nocapture
 ```
 
@@ -264,7 +268,7 @@ to its original bound configuration and E2E executable. DGX retains them at
 WSL guest once that lane is available:
 
 ```bash
-NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
+NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
   "$executable" hcl_live::model_cache_cleanup --exact --ignored --nocapture
 ```
 

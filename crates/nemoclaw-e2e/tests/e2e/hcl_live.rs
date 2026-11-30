@@ -87,10 +87,9 @@ async fn case() {
         fs::write(reports.join("identity.json"), json!({"candidate":var("GITHUB_SHA").unwrap(),"uid":document["metadata"]["uid"],"case":case}).to_string()).unwrap();
     }
     let document: Value = serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
-    let mut model_cache = if (var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true")
-        || var("NEMOCLAW_HCL_MODEL_CACHE").as_deref() == Ok("true"))
-        && nemoclaw_build::ci::model_cache::supports(&document)
-    {
+    let cache_enabled = var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true")
+        || var("NEMOCLAW_HCL_MODEL_CACHE").as_deref() == Ok("true");
+    let mut model_cache = if cache_enabled && nemoclaw_build::ci::model_cache::supports(&document) {
         Some(
             nemoclaw_build::ci::model_cache::Session::start(
                 nemoclaw_build::ci::model_cache::Installed,
@@ -100,6 +99,13 @@ async fn case() {
             .expect("host model cache preparation failed; preserve this run for recovery"),
         )
     } else {
+        if cache_enabled {
+            nemoclaw_build::ci::model_cache::record_unused(
+                document["metadata"]["uid"].as_str().unwrap(),
+                &reports,
+            )
+            .expect("cannot record that this run did not use the host model cache");
+        }
         None
     };
     // The dummy case's middleware and effect recorder listen on the ports its
@@ -217,10 +223,13 @@ fn model_cache_cleanup() {
         return;
     }
     let uid = document["metadata"]["uid"].as_str().unwrap();
-    let result =
-        nemoclaw_build::ci::model_cache::cleanup(nemoclaw_build::ci::model_cache::Installed, uid);
     let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
     fs::create_dir_all(run.join("reports")).unwrap();
+    let result = nemoclaw_build::ci::model_cache::cleanup(
+        nemoclaw_build::ci::model_cache::Installed,
+        uid,
+        &run.join("reports"),
+    );
     fs::write(
         run.join("reports/model-cache-cleanup.json"),
         json!({"succeeded": result.is_ok()}).to_string(),
