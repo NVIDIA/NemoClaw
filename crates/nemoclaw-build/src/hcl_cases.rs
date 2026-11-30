@@ -126,11 +126,14 @@ pub fn files(root: &Path, id: &str) -> Result<Vec<String>> {
         let resolve = |path: &Path| {
             fs::canonicalize(path).map_err(|error| format!("cannot read {linked}: {error}"))
         };
+        // A repository path, separated by `/` on every platform.
         let document = resolve(&root.join(&linked))?
             .strip_prefix(resolve(root)?)
             .map_err(|_| format!("{linked} names a file outside the repository"))?
-            .to_string_lossy()
-            .into_owned();
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
         let text = fs::read_to_string(root.join(&document))
             .map_err(|error| format!("cannot read {document}: {error}"))?;
         let serves_model = !crate::images::runtime_targets(&text)?.is_empty();
