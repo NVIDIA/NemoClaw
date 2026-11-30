@@ -86,6 +86,10 @@ spec:
 Write the empty map: a document without `sandboxes` is refused, so a file that lost the map can't delete every sandbox.
 Apply still creates the deployment's OpenShell workspace, whose name plan and apply print, such as `nc-0123456789abcdef`.
 `nemoclaw osh --state-dir STATE_DIR -- sandbox create` creates a sandbox in that workspace.
+On a managed Kubernetes or OpenShift gateway:
+
+- Use the `oidc` authentication profile, so that applications reach the gateway with their own tokens, as [Reaching the Gateway From the OpenShell CLI](kubernetes.md#reaching-the-gateway-from-the-openshell-cli) describes; only NemoClaw gets the `development` profile's tokens.
+- Name each sandbox's image, such as `--from nvcr.io/nvidia/base/ubuntu:24.04`, because the gateway's default image is OpenShell's sandbox runtime, which fails at startup when a sandbox runs it.
 
 NemoClaw doesn't adopt sandboxes it didn't create, so plan, apply, and export leave out the sandboxes that applications create.
 OpenShell refuses to delete a workspace that holds sandboxes.
