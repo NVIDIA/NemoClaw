@@ -644,3 +644,32 @@ impl OpenShell {
             .unwrap_or_else(Mutation::failed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sandbox that ran and that OpenShell reports stopped without a
+    /// main-process exit code restarts in place. One whose main process exited,
+    /// or one that never loaded its policy, is replaced.
+    #[test]
+    fn only_a_sandbox_that_ran_and_was_stopped_without_an_exit_restarts_in_place() {
+        let ran = Row::from([(crate::POLICY_HASH.to_owned(), "hash".to_owned())]);
+        let never_ran = Row::new();
+        let error = proto::SandboxPhase::Error.as_str_name();
+        let stopped = proto::SandboxPhase::Stopped.as_str_name();
+        for (prior, phase, exit_code, restarts) in [
+            (&ran, error, "unknown", true),
+            (&ran, stopped, "143", true),
+            (&ran, error, "1", false),
+            (&never_ran, error, "unknown", false),
+            (&never_ran, stopped, "143", false),
+        ] {
+            assert_eq!(
+                restarts_in_place(prior, phase, exit_code),
+                restarts,
+                "{phase} with exit code {exit_code}"
+            );
+        }
+    }
+}
