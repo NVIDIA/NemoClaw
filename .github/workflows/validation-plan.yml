@@ -203,7 +203,7 @@ jobs:
               gpu=$(jq '.runners.gpu | length > 0' "$RUNNER_TEMP/hcl-cases.json")
               amd64=$gpu
               arm64=$(jq '.runners["dgx-station"] | length > 0' "$RUNNER_TEMP/hcl-cases.json")
-              echo "recommendations=$(jq -c '{commit,cases,runners}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT" ;;
+              echo "recommendations=$(jq -c '{commit,cases,runners,scenarios}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT" ;;
             brev) amd64=true ;;
             hcl)
               case "$TARGET" in

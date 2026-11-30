@@ -107,6 +107,14 @@ fn page_cases(root: &Path) -> Result<BTreeMap<String, (crate::scenarios::Row, Ru
         .collect())
 }
 
+/// The Scenario text of each page row that is a live case, by case ID.
+pub fn page_rows(root: &Path) -> Result<BTreeMap<String, String>> {
+    Ok(page_cases(root)?
+        .into_iter()
+        .map(|(id, (row, _))| (id, row.title))
+        .collect())
+}
+
 /// A case's files, which select only that case when they change, and of which
 /// the first is its document and the second its scenario. A page row's case
 /// also owns the page, and shares its scenario with the page's other cases.

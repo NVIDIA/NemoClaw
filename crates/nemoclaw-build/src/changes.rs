@@ -219,6 +219,19 @@ pub struct CaseSelection {
     /// Every live HCL case's document, relative to the repository root, which
     /// the workflows bind and deploy.
     pub documents: BTreeMap<String, String>,
+    /// For each case that a row of `examples/scenarios.md` registers, what it
+    /// covers, for reviewers: the row's Scenario text and its example.
+    pub scenarios: BTreeMap<String, Scenario>,
+}
+
+/// What a page row's case covers.
+#[derive(Serialize)]
+pub struct Scenario {
+    /// The row's Scenario text, such as "Hermes with Nemotron 3.5 Super VL on
+    /// DGX Station".
+    pub title: String,
+    /// The case's document, the row's example, relative to the repository root.
+    pub example: String,
 }
 
 /// Select the live HCL cases that the changes since the merge base of `base`
@@ -291,10 +304,18 @@ pub fn cases(root: &Path, base: Option<&str>, requested: &[String]) -> Result<Ca
             nvidia_key.push(id.clone());
         }
     }
-    let documents = ids
+    let documents: BTreeMap<String, String> = ids
         .iter()
         .map(|id| Ok((id.clone(), hcl_cases::files(root, id)?.swap_remove(0))))
         .collect::<Result<_>>()?;
+    let scenarios = hcl_cases::page_rows(root)?
+        .into_iter()
+        .filter(|(id, _)| ids.contains(id))
+        .map(|(id, title)| {
+            let example = documents[&id].clone();
+            (id, Scenario { title, example })
+        })
+        .collect();
     Ok(CaseSelection {
         commit,
         selected,
@@ -302,6 +323,7 @@ pub fn cases(root: &Path, base: Option<&str>, requested: &[String]) -> Result<Ca
         runners,
         nvidia_key,
         documents,
+        scenarios,
     })
 }
 
