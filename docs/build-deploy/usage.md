@@ -70,6 +70,29 @@ Every declared service is installed and checked, even without an inference consu
 Services run on the gateway's Docker engine by default, or on another host through [SSH placement](../agents-inference/remote-service.md).
 See [service constraints](../agents-inference/inference.md#combining-local-and-hosted-providers) for multiple Ollama and vLLM services and [models](../agents-inference/models.md) for hardware contracts and optional [recipes](../agents-inference/recipes.md).
 
+### Deploying Only the Gateway and Services
+
+To have NemoClaw install the gateway and any services while applications create their own sandboxes through OpenShell's API, leave `sandboxes` empty, as the [gateway-only example](../../examples/platforms/docker/gateway-only.yaml) does:
+
+```yaml
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  sandboxes: {}
+```
+
+Write the empty map: a document without `sandboxes` is refused, so a file that lost the map can't delete every sandbox.
+Apply still creates the deployment's OpenShell workspace, whose name plan and apply print, such as `nc-0123456789abcdef`.
+`nemoclaw osh --state-dir STATE_DIR -- sandbox create` creates a sandbox in that workspace.
+
+NemoClaw doesn't adopt sandboxes it didn't create, so plan, apply, and export leave out the sandboxes that applications create.
+OpenShell refuses to delete a workspace that holds sandboxes.
+While applications' sandboxes are in the deployment's workspace, destroy stops there, before it removes a managed gateway, with an error such as `OpenShell DeleteWorkspace rejected (FailedPrecondition): workspace 'nc-0123456789abcdef' still contains resources: sandbox, sandbox policy`.
+Apply and export then refuse until destroy finishes: delete those sandboxes through OpenShell, and run destroy again.
+Destroy doesn't look for sandboxes in the gateway's other workspaces, so delete them before you destroy a managed gateway that serves them.
+
 ## Using a Managed Podman Gateway
 
 Use a local rootless Linux Podman engine through its Unix API socket.
@@ -728,6 +751,7 @@ The following procedure, which no test covers ([current limits](../resources/lim
 ## Destroying
 
 Destroy removes all bound sandboxes, provider registrations and profiles, the OpenShell workspace, and managed process containers.
+It doesn't delete sandboxes that applications created, and stops while the workspace holds any; see [Deploying Only the Gateway and Services](#deploying-only-the-gateway-and-services).
 **Sandbox writable layers and in-memory conversations are deleted.**
 Files on caller-supplied mounted volumes remain under the platform's control.
 The platform owns their backup and transfer.

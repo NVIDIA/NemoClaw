@@ -74,6 +74,8 @@ mod explicit_hardware;
 mod fabric_capabilities;
 #[path = "fabric_compatibility.rs"]
 mod fabric_compatibility;
+#[path = "gateway_only.rs"]
+mod gateway_only;
 #[path = "gpu_inventory.rs"]
 mod gpu_inventory;
 #[path = "hardware_discovery.rs"]
