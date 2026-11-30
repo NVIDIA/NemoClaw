@@ -237,8 +237,10 @@ stop/start and Windows reboot before claiming RTX Spark readiness.
 
 The case records cache availability and publication or release outcomes in
 `reports/model-cache.json`. Invalid entries fall back to acquisition before
-mounting; uncertain mount state fails the case. A separate always-run cleanup
-recovers this run's mount after SDK destroy and independent Docker cleanup. Its
+mounting; uncertain mount state fails the case. Cache-enabled attempts require a
+fresh reports directory so retries cannot overwrite pending recovery records.
+A separate always-run cleanup attempts mount recovery after SDK destroy and
+independent Docker cleanup have been attempted. Its
 `reports/model-cache-cleanup.json` must confirm success. Recovery preserves live
 holders, container references, and mounts whose identity cannot be established.
 Retained mount claims remain recoverable even if their model is no longer

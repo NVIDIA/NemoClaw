@@ -114,13 +114,28 @@ fn field(value: &Value, pointer: &str) -> Result<String, String> {
 }
 
 fn write_report(reports: &Path, value: &Value) -> Result<(), String> {
+    persist_report(reports, value, false)
+}
+
+fn create_report(reports: &Path, value: &Value) -> Result<(), String> {
+    persist_report(reports, value, true)
+}
+
+fn persist_report(reports: &Path, value: &Value, create: bool) -> Result<(), String> {
     let mut temporary = tempfile::NamedTempFile::new_in(reports).map_err(|e| e.to_string())?;
     serde_json::to_writer(&mut temporary, value).map_err(|e| e.to_string())?;
     temporary.flush().map_err(|e| e.to_string())?;
     temporary.as_file().sync_all().map_err(|e| e.to_string())?;
-    temporary
-        .persist(reports.join("model-cache.json"))
-        .map_err(|e| e.to_string())?;
+    let path = reports.join("model-cache.json");
+    if create {
+        // Atomically reserve a fresh receipt before any host operation. A retry
+        // must never replace an interrupted run's pending recovery intent.
+        temporary.persist_noclobber(path).map_err(|e| {
+            format!("Cannot create model cache receipt; use a fresh run directory: {e}")
+        })?;
+    } else {
+        temporary.persist(path).map_err(|e| e.to_string())?;
+    }
     #[cfg(unix)]
     fs::File::open(reports)
         .and_then(|directory| directory.sync_all())
@@ -130,7 +145,7 @@ fn write_report(reports: &Path, value: &Value) -> Result<(), String> {
 
 /// Record that this fresh run did not attempt a cache attachment.
 pub fn record_unused(uid: &str, reports: &Path) -> Result<(), String> {
-    write_report(
+    create_report(
         reports,
         &json!({"version":1,"uid":uid,"state":"unused","recovery_required":false}),
     )
@@ -167,6 +182,7 @@ impl<B: Backend> Session<B> {
             field(document, "/spec/services/super/model/revision")?,
         ];
         let report = json!({"version":1,"uid":uid,"state":"unavailable","recovery_required":false});
+        create_report(reports, &report)?;
         let mut session = Self {
             backend,
             reports: reports.into(),
@@ -247,7 +263,7 @@ impl<B: Backend> Drop for Session<B> {
     }
 }
 
-/// Called only after SDK destroy, including when the case process was killed.
+/// Recover after attempted SDK destroy; the helper retains live references.
 pub fn cleanup(backend: impl Backend, uid: &str, reports: &Path) -> Result<(), String> {
     let receipt = fs::read(reports.join("model-cache.json"))
         .ok()
@@ -573,6 +589,28 @@ mod tests {
     }
 
     #[test]
+    fn restarting_a_run_cannot_erase_its_pending_recovery() {
+        for retry_as_unused in [false, true] {
+            let reports = tempfile::tempdir().unwrap();
+            let mut host = Host::new("hit");
+            host.attach_fails = true;
+            assert!(Session::start(host.clone(), &document(), reports.path()).is_err());
+            let pending = report(reports.path());
+            host.available = false;
+            let uid = document()["metadata"]["uid"].as_str().unwrap().to_owned();
+            let retried = if retry_as_unused {
+                record_unused(&uid, reports.path())
+            } else {
+                Session::start(host.clone(), &document(), reports.path()).map(|_| ())
+            };
+            assert!(retried.is_err(), "retry must use a fresh run directory");
+            assert_eq!(report(reports.path()), pending);
+            assert!(cleanup(host.clone(), &uid, reports.path()).is_err());
+            assert!(host.mounted.get());
+        }
+    }
+
+    #[test]
     fn an_unused_or_released_run_can_finish_without_the_helper() {
         for state in ["miss", "hit"] {
             let reports = tempfile::tempdir().unwrap();
@@ -605,7 +643,8 @@ mod tests {
             write_report(reports.path(), &value).unwrap();
             assert!(cleanup(host.clone(), &uid, reports.path()).is_err());
         }
-        record_unused(&uid, reports.path()).unwrap();
-        cleanup(host, &uid, reports.path()).unwrap();
+        let unused_reports = tempfile::tempdir().unwrap();
+        record_unused(&uid, unused_reports.path()).unwrap();
+        cleanup(host, &uid, unused_reports.path()).unwrap();
     }
 }
