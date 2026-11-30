@@ -244,9 +244,11 @@ impl Row {
     }
 
     /// The row's example, relative to the repository root.
+    /// It is a repository path, separated by `/` on every platform, as git
+    /// names changed files and links name blobs.
     pub fn example_path(&self) -> String {
-        let directory = Path::new(PAGE).parent().unwrap();
-        directory.join(&self.example).to_string_lossy().into_owned()
+        let (directory, _) = PAGE.rsplit_once('/').unwrap();
+        format!("{directory}/{}", self.example)
     }
 }
 
