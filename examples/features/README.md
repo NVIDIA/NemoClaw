@@ -36,7 +36,7 @@ HCL projects keep their instructions and schemas beside the configuration. Use t
 | Project | Purpose |
 |---|---|
 | [Travel assistant](travel/hcl/main.tf) | One Pi agent with managed Ollama and a travel-site policy |
-| [Travel team](travel-team/hcl/README.md) | Six Hermes roles with explicit policies, booking authentication, instructions, and handoff schemas |
+| [Travel team](travel-team/hcl/README.md) | Six Hermes roles with explicit policies, booking authentication, instructions, and handoff schemas, in gateway, inference, and agents modules |
 | [Kubernetes hosted inference](../platforms/kubernetes/hosted-inference/hosted-nvidia.tf) | OpenClaw and Hermes with hosted inference and persistent storage; refer to the [setup guide](../guides/nemotron-super.md#amd64-kubernetes-with-nvidia-cloud-inference) |
 
 After apply, send explicit requests to each relevant agent and model route.

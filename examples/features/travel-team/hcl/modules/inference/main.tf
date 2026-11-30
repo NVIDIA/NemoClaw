@@ -1,6 +1,17 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+# The team's two models and their registrations in the workspace: a local model
+# that Ollama serves, and a hosted model.
+
+terraform {
+  required_providers {
+    docker    = { source = "registry.opentofu.org/kreuzwerker/docker" }
+    ollama    = { source = "nvidia.github.io/nemoclaw/ollama" }
+    openshell = { source = "nvidia.github.io/nemoclaw/openshell" }
+  }
+}
+
 # The researchers' model: local and fast. Ollama's runtime contract, placed
 # with Docker; a Kubernetes, Podman, or other resource can take the same launch
 # and requirements instead.
@@ -19,7 +30,7 @@ data "ollama_runtime" "local" {
     port = 11434
     # The researchers share this model and work at the same time; NemoClaw's
     # Ollama runtime serves at most two sequences at once.
-    max_sequences = min(length(local.researchers), 2)
+    max_sequences = min(length(var.callers.local.agents), 2)
   }
 }
 
@@ -90,4 +101,26 @@ locals {
     credential_env    = var.frontier.credential_env
     credential_source = ""
   }
+}
+
+# A registration allows only the executables of the harnesses that call its
+# model, which callers names.
+resource "openshell_inference" "local" {
+  gateway   = var.gateway
+  workspace = var.workspace
+  name      = "local"
+  server    = local.local_server
+  api       = "openai-completions"
+  binaries  = var.callers.local.binaries
+  # Registered once the model is ready.
+  depends_on = [data.ollama_readiness.local]
+}
+
+resource "openshell_inference" "frontier" {
+  gateway   = var.gateway
+  workspace = var.workspace
+  name      = "frontier"
+  server    = local.frontier_server
+  api       = "openai-completions"
+  binaries  = var.callers.frontier.binaries
 }

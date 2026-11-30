@@ -4,6 +4,7 @@
 # Travel Team
 
 A travel planning team of six agents, each in its own OpenShell sandbox, written as plain OpenTofu HCL against NemoClaw's providers.
+A root module calls a local module for each layer: the gateway, inference, and the agents.
 For a single agent, see [the travel example](../../travel/hcl).
 [`travel-team.yaml`](../travel-team.yaml) describes the same roles with shorter instructions. Use this HCL example for authenticated booking with an enforced MCP tool allowlist.
 
@@ -16,21 +17,39 @@ For a single agent, see [the travel example](../../travel/hcl).
 Each sandbox's policy grants exactly what its role needs, from the executables of its harness; OpenShell denies everything else.
 The researchers use a fast local model, and the scheduler and buyer use a hosted model for the parts that need the most reasoning.
 
+## Layers
+
+[`main.tf`](main.tf) calls a module for each layer, and passes each one the root's variables it needs and the other layers' outputs:
+
+| Module | Holds | Returns |
+|---|---|---|
+| [`gateway`](modules/gateway) | A read of the existing gateway, and the team's workspace on it | `gateway` and `workspace`, their refs |
+| [`inference`](modules/inference) | The local Ollama server, checked by its readiness read, and the inference registrations of it and the hosted model | `models`: each model's registration, name, endpoint, and key variable |
+| [`agents`](modules/agents) | The web search and booking registrations, and each role's sandbox and agent | `callers`: the agents that call each model, and their executables; `agents`: what invoking each agent needs |
+
+The inference and agents layers feed each other: each inference registration allows only the executables of its model's callers, which the agents module reads from their harnesses, and each sandbox attaches its model's registration.
+OpenTofu resolves each module input and output on its own, so this works while no value depends on itself: `callers` comes from the roles and their harnesses, never from `models`.
+
+The modules belong to this example and aren't published; copy them with it.
+
 ## Files
 
-[WALKTHROUGH.md](WALKTHROUGH.md) walks through the HCL file by file.
+[WALKTHROUGH.md](WALKTHROUGH.md) walks through the HCL module by module.
+Each module declares its inputs in `variables.tf` and its outputs in `outputs.tf`.
 
 | File | Contents |
 |---|---|
-| `versions.tf` | OpenTofu and provider requirements |
+| `versions.tf` | OpenTofu and provider requirements, and the providers' configuration, which the modules inherit |
 | `variables.tf` | Gateway, images, models, web search, sources, and the booking service |
-| `models.tf` | The local Ollama server, checked by its readiness read, and the hosted model |
-| `registrations.tf` | The workspace, inference and web search registrations, and the booking credential and tool rules |
-| `policies.tf` | Network grants for research sources |
-| `agents.tf` | Each role's sandbox and agent, from one table of roles |
+| `main.tf` | The three modules and their inputs |
 | `outputs.tf` | What invoking each agent needs |
-| `instructions/` | Each role's instructions, which embed the JSON Schemas of its input and reply |
-| `schemas/` | JSON Schemas of the trip request, research results, itinerary, and booking |
+| `modules/gateway/main.tf` | The gateway read and the workspace |
+| `modules/inference/main.tf` | The local Ollama server, checked by its readiness read, the hosted model, and both inference registrations |
+| `modules/agents/main.tf` | Each role's sandbox and agent, from one table of roles |
+| `modules/agents/integrations.tf` | The web search registration, and the booking credential and tool rules |
+| `modules/agents/policies.tf` | Network grants for research sources |
+| `modules/agents/instructions/` | Each role's instructions, which embed the JSON Schemas of its input and reply |
+| `modules/agents/schemas/` | JSON Schemas of the trip request, research results, itinerary, and booking |
 
 ## Run It
 
@@ -44,7 +63,7 @@ The researchers use a fast local model, and the scheduler and buyer use a hosted
 Hosted providers retire model names over time. If the scheduler or buyer fails with HTTP 404 or 410 from the hosted model, list the models your endpoint and key can use (`GET /v1/models`, then try one) and set `frontier.model`.
 
 An agent's configuration is fixed when its sandbox starts: Fabric runs one agent per sandbox.
-Changing any of an agent's settings, such as its instructions or model, therefore replaces its sandbox, and the plan shows `openshell_sandbox.agent["<role>"] must be replaced`.
+Changing any of an agent's settings, such as its instructions or model, therefore replaces its sandbox, and the plan shows `module.agents.openshell_sandbox.agent["<role>"] must be replaced`.
 Replacing a sandbox deletes its files; to keep files across replacements, mount a volume with `driver_config`, as `skills_volume` does for researchers.
 
 To tear everything down, run `tofu destroy -var destroy=true`.
@@ -70,7 +89,7 @@ Check `result.status` for that, and read the agent's reply from `result.output`:
 
 A trip then takes four steps:
 
-1. Give each researcher the trip request, which matches `schemas/trip-request.json`, and keep each reply's `result.output`.
+1. Give each researcher the trip request, which matches `modules/agents/schemas/trip-request.json`, and keep each reply's `result.output`.
 2. Give the scheduler one message with the request and all four results.
    It replies with an itinerary, and lists in `problems` any constraint it can't meet and any option it left out.
 3. Review the itinerary yourself; nothing is booked without your approval.
@@ -86,6 +105,8 @@ The team needs a few things NemoClaw and its components don't provide yet:
 - Each invocation must finish within `fabric-agent-ctl`'s 320-second deadline, which bounds how much one agent can do per call.
 
 ## Tried Live
+
+Both trials ran this configuration before it was split into modules.
 
 ### Booking Authentication
 
