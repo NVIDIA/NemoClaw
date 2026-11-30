@@ -265,9 +265,21 @@ impl<B: Backend> Drop for Session<B> {
 
 /// Recover after attempted SDK destroy; the helper retains live references.
 pub fn cleanup(backend: impl Backend, uid: &str, reports: &Path) -> Result<(), String> {
-    let receipt = fs::read(reports.join("model-cache.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let receipt = match fs::read(reports.join("model-cache.json")) {
+        Ok(bytes) => Some(serde_json::from_slice::<Value>(&bytes).map_err(|_| {
+            "Cannot read model cache receipt; preserve the original run for recovery".to_owned()
+        })?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return Err("Cannot read model cache receipt; preserve the run".into()),
+    };
+    if receipt
+        .as_ref()
+        .is_some_and(|value| value["version"].as_u64() != Some(1) || value["uid"] != uid)
+    {
+        return Err(
+            "Model cache receipt does not identify this run; use its original document and executable for recovery".into(),
+        );
+    }
     if !ready(&backend)? {
         // Absence of the helper proves nothing about a previous attachment.
         // Only this run's durable no-mount/released receipt permits a no-op.
@@ -289,12 +301,15 @@ pub fn cleanup(backend: impl Backend, uid: &str, reports: &Path) -> Result<(), S
     {
         return Err("Cached model mount recovery is unconfirmed; preserve the run".into());
     }
-    let mut receipt = receipt
-        .filter(|value| value["version"].as_u64() == Some(1) && value["uid"] == uid)
-        .unwrap_or_else(|| json!({"version":1,"uid":uid,"state":"recovered"}));
+    let new_receipt = receipt.is_none();
+    let mut receipt = receipt.unwrap_or_else(|| json!({"version":1,"uid":uid,"state":"recovered"}));
     receipt["recovery_required"] = json!(false);
     receipt["cleanup"] = json!("released");
-    write_report(reports, &receipt)
+    if new_receipt {
+        create_report(reports, &receipt)
+    } else {
+        write_report(reports, &receipt)
+    }
 }
 
 #[cfg(test)]
@@ -586,6 +601,18 @@ mod tests {
             reports.path(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn cleanup_cannot_replace_another_runs_recovery_record() {
+        let reports = tempfile::tempdir().unwrap();
+        let mut host = Host::new("hit");
+        host.attach_fails = true;
+        assert!(Session::start(host.clone(), &document(), reports.path()).is_err());
+        let pending = report(reports.path());
+        assert!(cleanup(host.clone(), "another-run", reports.path()).is_err());
+        assert_eq!(report(reports.path()), pending);
+        assert!(host.mounted.get());
     }
 
     #[test]
