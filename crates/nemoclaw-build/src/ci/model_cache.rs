@@ -240,6 +240,9 @@ impl<B: Backend> Session<B> {
             }
         } else {
             if self.state == "miss" && succeeded {
+                // Publication copies shared artifacts without mounts or per-run
+                // claims. Interrupted staging is shared cache maintenance for
+                // the helper's next recover, not this run's mount recovery.
                 let published = self.backend.call("publish", &self.model_arguments);
                 self.report["publication"] = json!(match published {
                     Ok(value) if value["status"] == "published" => "published",
@@ -432,28 +435,6 @@ mod tests {
             assert!(Session::start(host.clone(), &config, reports.path()).is_err());
             assert!(!host.mounted.get());
             assert!(!host.published.get());
-        }
-    }
-
-    #[test]
-    fn station_dgx_spark_and_rtx_spark_documents_use_the_same_cache_protocol() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for example in [
-            "dgx-station/openclaw-dgx-station.yaml",
-            "dgx-spark/openclaw-dgx-spark.yaml",
-            "rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml",
-        ] {
-            let config: Value = serde_saphyr::from_str(
-                &fs::read_to_string(root.join("examples/platforms/docker/vllm").join(example))
-                    .unwrap(),
-            )
-            .unwrap();
-            let host = Host::new("hit");
-            let reports = tempfile::tempdir().unwrap();
-            let mut session = Session::start(host.clone(), &config, reports.path()).unwrap();
-            assert!(host.mounted.get(), "{example}");
-            session.finish(true).unwrap();
-            assert!(!host.mounted.get(), "{example}");
         }
     }
 

@@ -42,7 +42,8 @@ async fn case() {
         fs::create_dir_all(directory).unwrap();
     }
     let config = var("NEMOCLAW_HCL_DOCUMENT").unwrap_or_else(|_| format!("cases/{case}.yaml"));
-    if var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true") {
+    let persistent = var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true");
+    if persistent {
         assert!(!run.join("deployment").exists(), "use a fresh run");
         assert_eq!(
             fs::canonicalize(&config).unwrap().parent().unwrap(),
@@ -87,9 +88,7 @@ async fn case() {
         fs::write(reports.join("identity.json"), json!({"candidate":var("GITHUB_SHA").unwrap(),"uid":document["metadata"]["uid"],"case":case}).to_string()).unwrap();
     }
     let document: Value = serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
-    let cache_enabled = var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true")
-        || var("NEMOCLAW_HCL_MODEL_CACHE").as_deref() == Ok("true");
-    let mut model_cache = if cache_enabled && nemoclaw_build::ci::model_cache::supports(&document) {
+    let mut model_cache = if persistent && nemoclaw_build::ci::model_cache::supports(&document) {
         Some(
             nemoclaw_build::ci::model_cache::Session::start(
                 nemoclaw_build::ci::model_cache::Installed,
@@ -99,7 +98,7 @@ async fn case() {
             .expect("host model cache preparation failed; preserve this run for recovery"),
         )
     } else {
-        if cache_enabled {
+        if persistent {
             nemoclaw_build::ci::model_cache::record_unused(
                 document["metadata"]["uid"].as_str().unwrap(),
                 &reports,
