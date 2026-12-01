@@ -95,7 +95,7 @@ function reviewedLockedGraphIdentity(value: Record<string, unknown>, graphId: st
     throw new Error(`npm audit configuration has an invalid identity for ${graphId}`);
   }
   const name = packageSpec.slice(0, packageSpec.lastIndexOf("@"));
-  return { lockSha256, name, packageSpec };
+  return { integrity, lockSha256, name, packageSpec, tarballUrl };
 }
 
 export function reviewedLockedGraphSha256s(contents: string, graphId: string): readonly string[] {
@@ -134,7 +134,11 @@ export function reviewedLockedGraphSha256s(contents: string, graphId: string): r
   }
   if (replacement === undefined) return [primary.lockSha256];
   const next = reviewedLockedGraphIdentity(replacement as Record<string, unknown>, graphId);
-  if (next.name !== primary.name || next.packageSpec === primary.packageSpec) {
+  if (
+    next.name !== primary.name ||
+    (next.packageSpec === primary.packageSpec &&
+      (next.integrity !== primary.integrity || next.tarballUrl !== primary.tarballUrl))
+  ) {
     throw new Error(`npm audit configuration has an invalid replacement for ${graphId}`);
   }
   if (next.lockSha256 === primary.lockSha256) {

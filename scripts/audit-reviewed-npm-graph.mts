@@ -276,7 +276,9 @@ export function parseAuditConfig(contents: string): AuditConfig {
           (!isLockedGraphIdentity(graph.replacement) ||
             exactPackageName(graph.replacement.packageSpec) !==
               exactPackageName(graph.packageSpec) ||
-            graph.replacement.packageSpec === graph.packageSpec ||
+            (graph.replacement.packageSpec === graph.packageSpec &&
+              (graph.replacement.integrity !== graph.integrity ||
+                graph.replacement.tarballUrl !== graph.tarballUrl)) ||
             graph.replacement.lockSha256 === graph.lockSha256)),
     ) ||
     new Set(parsed.lockedGraphs.map(({ id }) => id)).size !== parsed.lockedGraphs.length

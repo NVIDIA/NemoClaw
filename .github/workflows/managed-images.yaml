@@ -583,7 +583,7 @@ jobs:
           test "$(git -C "$trusted_root" rev-parse --verify HEAD)" = "$REVIEWED_AUDIT_SHA"
           audit_config="$RUNNER_TEMP/pr-mcporter-audit-config.json"
           # PR builds must accept an audited dependency repair before its lock
-          # identity reaches main. Retain all other base-owned policy fields.
+          # identity reaches main. Retain the base-owned primary artifact and audit policy.
           node --input-type=module - \
             "$trusted_root/ci/reviewed-npm-audit.json" \
             "$GITHUB_WORKSPACE/ci/reviewed-npm-audit.json" "$audit_config" <<'NODE'
@@ -594,12 +594,15 @@ jobs:
           const candidate = JSON.parse(readFileSync(candidatePath, "utf8"));
           const baseGraph = trusted.lockedGraphs.find((graph) => graph.id === "mcporter-runtime");
           const candidateGraph = candidate.lockedGraphs.find((graph) => graph.id === "mcporter-runtime");
+          const primaryPolicy = ({ replacement: _replacement, ...graph }) => graph;
           if (!baseGraph || !candidateGraph || !isDeepStrictEqual(
-            { ...candidateGraph, lockSha256: baseGraph.lockSha256 }, baseGraph,
+            { ...primaryPolicy(candidateGraph), lockSha256: baseGraph.lockSha256 }, primaryPolicy(baseGraph),
           )) {
             throw new Error("Candidate mcporter package identity differs from the trusted base");
           }
           baseGraph.lockSha256 = candidateGraph.lockSha256;
+          // Keep the temporary receipt policy limited to the audited lock.
+          delete baseGraph.replacement;
           writeFileSync(outputPath, JSON.stringify(trusted), { mode: 0o600 });
           NODE
           node --input-type=module - "$trusted_root" \
