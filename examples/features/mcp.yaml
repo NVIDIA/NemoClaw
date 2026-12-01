@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# Local Docker, an inference endpoint, and an unauthenticated MCP service.
+# Replace the UID, image digests, endpoints, model, and search_docs tool name.
+# See docs/agents-inference/agents.md#configuring-mcp-servers for authentication.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: mcp
+  uid: 403ea7cf-4557-46c9-941b-13bc52d5db27
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  inferences:
+    chat:
+      routes:
+        - name: primary
+          providerRef: local
+          overrides:
+            model: qwen3:4b
+  sandboxes:
+    openclaw:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+        grants:
+          docs:
+            endpoints:
+              - host: docs.example.com
+                port: 443
+                path: /mcp
+                protocol: mcp
+                enforcement: enforce
+                rules:
+                  - allow: {method: initialize}
+                  - allow: {method: notifications/initialized}
+                  - allow: {method: tools/list}
+                  - allow: {method: tools/call, tool: search_docs}
+      harness:
+        kind: nvidia.fabric.openclaw
+      agent:
+        name: openclaw
+        inferenceRef: chat
+        mcp:
+          servers:
+            docs:
+              transport: streamable-http
+              url: https://docs.example.com/mcp
+              exposure: harness_native
+    hermes:
+      image:
+        ref: nc-fabric-hermes@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+        grants:
+          docs:
+            endpoints:
+              - host: docs.example.com
+                port: 443
+                path: /mcp
+                protocol: mcp
+                enforcement: enforce
+                rules:
+                  - allow: {method: initialize}
+                  - allow: {method: notifications/initialized}
+                  - allow: {method: tools/list}
+                  - allow: {method: tools/call, tool: search_docs}
+      harness:
+        kind: nvidia.fabric.hermes
+      agent:
+        name: hermes
+        inferenceRef: chat
+        mcp:
+          servers:
+            docs:
+              transport: streamable-http
+              url: https://docs.example.com/mcp
+              exposure: harness_native
