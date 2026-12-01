@@ -174,8 +174,8 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          if [[ ! "$TAG" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::$TAG is not a final v0.<minor>.<patch> tag"
+          if [[ ! "$TAG" =~ ^v0\.[1-9][0-9]*\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::$TAG is not a final v0.<minor>.<patch> tag with minor 1 or later"
             exit 1
           fi
           git fetch --no-tags origin v1

@@ -117,15 +117,16 @@ impl Release {
         }
     }
 
-    /// The final release tag for the v1 branch's 0.1 series.
+    /// The final `v0.<minor>.<patch>` release tag for the v1 branch.
+    /// `v0.0` tags belong to the v0 product, which publishes its own guides.
     pub fn tag(&self) -> Result<&str> {
         let tag = self.ref_name.as_deref().unwrap_or("");
         let version = tag.strip_prefix('v').and_then(crate::version::core);
-        let valid = self.ref_type.as_deref() == Some("tag") && matches!(version, Some((0, 1, _)));
+        let valid = self.ref_type.as_deref() == Some("tag") && matches!(version, Some((0, minor, _)) if minor >= 1);
         if valid {
             Ok(tag)
         } else {
-            Err("public publication requires a v0.1 release tag".into())
+            Err("public publication requires a final v0.<minor>.<patch> release tag with minor 1 or later".into())
         }
     }
 }
