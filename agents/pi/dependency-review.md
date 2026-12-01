@@ -10,12 +10,11 @@ Update it whenever `agents/pi/pi-runtime/package-lock.json` changes.
 - npm integrity: `sha512-ncAqFrG+iybuPGOhMiZoEHkEzTpJgz3guYD32pD+M7ucc0WeHmauP6wa7qwP8V/KWvsZDVNa5XGsdZ7fkC7w7A==`
 - npm SHA-1: `e098cada629fdeeb9df6e77c6d480d43e1b2c553`
 - Lockfile: `agents/pi/pi-runtime/package-lock.json`
-- Lockfile SHA-256: `3987ef6aa03d92708c947d2c24ec44cf2c10317e5f393e38b1ad7f1aa9769f56`
+- Lockfile SHA-256: `335b13a815f861eb81f8a69c4a75f2cee56d39ec14ca90cc6ad66983880ce345`
 - Locked packages: 144
 - Audit command: `npm --prefix agents/pi/pi-runtime audit --registry=https://registry.yarnpkg.com --omit=dev`
-- Audit date: November 2, 2026
-- Audit result: 5 affected packages (2 high, 3 moderate); no Undici advisory remains.
-  The remaining brace-expansion, Zod, glob, and minimatch findings (including their Pi dependency effect) also occur on main at `97c8fb760565053bb8399eb8994bfb1dd464bd12` and are outside the supplied vulnerability list.
+- Audit date: December 1, 2026
+- The production lock audit reported two high, three moderate and two low findings. The two high findings affect brace-expansion and Zod.
 - Historical audit: August 14, 2026 reported `found 0 vulnerabilities` for the earlier lockfile.
 - Registry metadata independently queried from npm: August 14, 2026
 
@@ -34,6 +33,10 @@ The install is pinned to one exact version: a later Pi release requires a new de
 The base image, the final image, and the startup entrypoint each set `PI_OFFLINE=1` and `PI_TELEMETRY=0`.
 NemoClaw does not check what the Pi runtime does with those values; the deny-by-default network policy in `agents/pi/policy-additions.yaml` is the enforced control, and it allows only the managed inference route.
 The installed tree is owned by root and carries no group or other write bits, so the sandbox user cannot replace the runtime it executes.
+
+## December 2026 cross-spawn remediation
+
+The Pi production lock included `cross-spawn@7.0.6`, which could run unintended commands when starting a Windows batch file. The runtime now pins `7.1.0`. npm installed the patched version at Pi’s nested package path. The production audit no longer reports this advisory. [GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)
 
 ## November 2026 Undici remediation
 
