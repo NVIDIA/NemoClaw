@@ -147,12 +147,8 @@ jobs:
             CASES=$("$tool" changes cases --all | jq -c '{runners, nvidia_key}')
           fi
           runtimes=$("$tool" images runtimes)
-          if [[ $TARGET == dgx-station ]]; then
-            CASES=$(jq -c '.runners.gpu = .runners["dgx-station"] | .runners.hosted = []' <<< "$CASES")
-          elif [[ $TARGET == dgx-spark ]]; then
-            # Spark remains manual-only and is absent from automatic case discovery.
-            CASES="{\"runners\":{\"gpu\":[\"$TARGET-openclaw-nemotron\"]},\"nvidia_key\":[]}"
-            runtimes="{\"$TARGET-openclaw-nemotron\":[\"vllm\"]}"
+          if [[ $TARGET == dgx-station || $TARGET == dgx-spark ]]; then
+            CASES=$(jq -c '.runners.gpu = .runners[env.TARGET] | .runners.hosted = []' <<< "$CASES")
           fi
           if [[ -n $JOBS ]]; then
             CASES=$(jq -ce --arg jobs "$JOBS" '
@@ -232,6 +228,7 @@ jobs:
             dgx-station-openclaw-nemotron) document=examples/platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml ;;
             dgx-station-hermes-nemotron) document=examples/platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml primary=hermes ;;
             dgx-spark-openclaw-nemotron) document=examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml ;;
+            dgx-spark-hermes-nemotron) document=examples/platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml primary=hermes ;;
           esac
           printf 'document=%s\nprimary=%s\n' "$document" "$primary" >> "$GITHUB_OUTPUT"
           if grep -Eq 'nc-fabric-hermes@|kind: nvidia.fabric.hermes' "$document"; then

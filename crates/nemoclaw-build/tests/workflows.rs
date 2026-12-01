@@ -972,7 +972,7 @@ fn the_plan_runs_hardware_brev_and_hcl_suites_only_for_admitted_events() {
 
 #[cfg(unix)]
 #[test]
-fn station_cases_bind_their_own_harness_example_and_images() {
+fn hardware_cases_bind_their_own_harness_example_and_images() {
     use std::process::Command;
     let workflow: Value = serde_saphyr::from_str(
         &fs::read_to_string(repository().join(".github/workflows/hcl-e2e.yml")).unwrap(),
@@ -986,16 +986,16 @@ fn station_cases_bind_their_own_harness_example_and_images() {
         .unwrap()["run"]
         .as_str()
         .unwrap();
-    for harness in ["openclaw", "hermes"] {
+    for (target, harness) in ["dgx-station", "dgx-spark"]
+        .into_iter()
+        .flat_map(|target| ["openclaw", "hermes"].map(|harness| (target, harness)))
+    {
         let fixture = tempfile::tempdir().unwrap();
         let output_file = fixture.path().join("outputs");
         let output = Command::new("bash")
             .args(["-e", "-o", "pipefail", "-c", script])
             .current_dir(repository())
-            .env(
-                "NEMOCLAW_HCL_CASE",
-                format!("dgx-station-{harness}-nemotron"),
-            )
+            .env("NEMOCLAW_HCL_CASE", format!("{target}-{harness}-nemotron"))
             .env("GITHUB_OUTPUT", &output_file)
             .output()
             .unwrap();
@@ -1014,7 +1014,7 @@ fn station_cases_bind_their_own_harness_example_and_images() {
             .collect();
         assert_eq!(
             values["document"],
-            format!("examples/platforms/docker/vllm/dgx-station/{harness}-dgx-station.yaml")
+            format!("examples/platforms/docker/vllm/{target}/{harness}-{target}.yaml")
         );
         assert_eq!(values["primary"], harness);
         assert_eq!(

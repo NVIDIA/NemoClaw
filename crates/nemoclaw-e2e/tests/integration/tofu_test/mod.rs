@@ -177,6 +177,8 @@ fn every_scenario_test_names_its_inputs() {
                     .join("platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml"),
                 "dgx-spark-openclaw-nemotron" => Path::new(EXAMPLES)
                     .join("platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml"),
+                "dgx-spark-hermes-nemotron" => Path::new(EXAMPLES)
+                    .join("platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml"),
                 _ => Path::new(CASES).join(format!("{scenario}.yaml")),
             };
             (!case.is_file()).then(|| format!("e2e/hcl/tests/{name}"))

@@ -24,6 +24,8 @@ pub const STATION_CASES: [&str; 2] = [
     "dgx-station-openclaw-nemotron",
     "dgx-station-hermes-nemotron",
 ];
+/// Spark cases are selectable by manual dispatch on the GB10 runner.
+pub const SPARK_CASES: [&str; 2] = ["dgx-spark-openclaw-nemotron", "dgx-spark-hermes-nemotron"];
 
 /// Where a live case runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
@@ -39,6 +41,8 @@ pub enum Runner {
     Gpu,
     /// The qualified ARM64 GB300 runner, separate from the generic GPU runner.
     DgxStation,
+    /// The ARM64 GB10 runner, available only through manual dispatch.
+    DgxSpark,
     /// An OpenShift cluster, such as OpenShift Local, where the case runs by
     /// hand: no CI job has one.
     #[serde(rename = "openshift")]
@@ -54,16 +58,18 @@ impl Runner {
             Runner::Hosted => "hosted",
             Runner::Gpu => "gpu",
             Runner::DgxStation => "dgx-station",
+            Runner::DgxSpark => "dgx-spark",
             Runner::OpenShift => "openshift",
         }
     }
 
-    pub const ALL: [Runner; 6] = [
+    pub const ALL: [Runner; 7] = [
         Runner::LiveDocker,
         Runner::LiveKind,
         Runner::Hosted,
         Runner::Gpu,
         Runner::DgxStation,
+        Runner::DgxSpark,
         Runner::OpenShift,
     ];
 }
@@ -78,11 +84,18 @@ pub struct Needs {
 
 /// A case's document and scenario.
 pub fn files(id: &str) -> [String; 2] {
-    if STATION_CASES.contains(&id) {
+    let target = if STATION_CASES.contains(&id) {
+        Some("dgx-station")
+    } else if SPARK_CASES.contains(&id) {
+        Some("dgx-spark")
+    } else {
+        None
+    };
+    if let Some(target) = target {
         return [
             format!(
-                "examples/platforms/docker/vllm/dgx-station/{}-dgx-station.yaml",
-                if id == "dgx-station-hermes-nemotron" {
+                "examples/platforms/docker/vllm/{target}/{}-{target}.yaml",
+                if id.ends_with("-hermes-nemotron") {
                     "hermes"
                 } else {
                     "openclaw"
@@ -115,7 +128,7 @@ pub fn live(root: &Path) -> Result<BTreeSet<String>> {
             ids.insert(id.to_owned());
         }
     }
-    for id in STATION_CASES {
+    for id in STATION_CASES.into_iter().chain(SPARK_CASES) {
         if files(id).iter().all(|path| root.join(path).is_file()) {
             ids.insert(id.into());
         }
@@ -186,6 +199,8 @@ pub fn placements(root: &Path) -> Result<BTreeMap<String, Needs>> {
             let mut needed = needs(&document).map_err(|error| format!("the {id} case: {error}"))?;
             if STATION_CASES.contains(&id.as_str()) {
                 needed.runner = Runner::DgxStation;
+            } else if SPARK_CASES.contains(&id.as_str()) {
+                needed.runner = Runner::DgxSpark;
             }
             Ok((id, needed))
         })

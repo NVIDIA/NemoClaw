@@ -111,38 +111,47 @@ fn the_station_example_is_discovered_without_sending_it_to_the_generic_gpu_runne
 }
 
 #[test]
-fn station_harnesses_are_independently_selectable_only_on_station() {
-    let root = tempfile::tempdir().unwrap();
-    fs::create_dir_all(root.path().join("crates/nemoclaw-e2e/tests/e2e/hcl/tests")).unwrap();
-    for harness in ["openclaw", "hermes"] {
-        let id = format!("dgx-station-{harness}-nemotron");
-        for (path, contents) in [
-            (
-                format!("examples/platforms/docker/vllm/dgx-station/{harness}-dgx-station.yaml"),
-                document("docker", VLLM),
-            ),
-            (
-                format!("crates/nemoclaw-e2e/tests/e2e/hcl/manual/{id}.tftest.hcl"),
-                "\n".into(),
-            ),
-        ] {
-            let path = root.path().join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, contents).unwrap();
+fn hardware_harnesses_are_independently_selectable_only_on_their_target() {
+    for target in ["dgx-station", "dgx-spark"] {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("crates/nemoclaw-e2e/tests/e2e/hcl/tests")).unwrap();
+        for harness in ["openclaw", "hermes"] {
+            let id = format!("{target}-{harness}-nemotron");
+            for (path, contents) in [
+                (
+                    format!("examples/platforms/docker/vllm/{target}/{harness}-{target}.yaml"),
+                    document("docker", VLLM),
+                ),
+                (
+                    format!("crates/nemoclaw-e2e/tests/e2e/hcl/manual/{id}.tftest.hcl"),
+                    "\n".into(),
+                ),
+            ] {
+                let path = root.path().join(path);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, contents).unwrap();
+            }
         }
+        let runner = Runner::ALL
+            .into_iter()
+            .find(|runner| runner.name() == target)
+            .expect("the hardware target is registered");
+        let hermes = format!("{target}-hermes-nemotron");
+        let openclaw = format!("{target}-openclaw-nemotron");
+        for ids in [
+            vec![hermes.clone()],
+            vec![openclaw.clone()],
+            vec![hermes, openclaw],
+        ] {
+            assert_eq!(on(root.path(), runner, Some(&ids)).unwrap(), ids);
+            assert!(on(root.path(), Runner::Gpu, Some(&ids)).is_err());
+            let other = if target == "dgx-spark" {
+                Runner::DgxStation
+            } else {
+                Runner::DgxSpark
+            };
+            assert!(on(root.path(), other, Some(&ids)).is_err());
+        }
+        assert!(on(root.path(), runner, Some(&["unknown".into()])).is_err());
     }
-    let hermes = "dgx-station-hermes-nemotron".to_owned();
-    let openclaw = "dgx-station-openclaw-nemotron".to_owned();
-    for ids in [
-        vec![hermes.clone()],
-        vec![openclaw.clone()],
-        vec![hermes, openclaw],
-    ] {
-        assert_eq!(
-            on(root.path(), Runner::DgxStation, Some(&ids)).unwrap(),
-            ids
-        );
-        assert!(on(root.path(), Runner::Gpu, Some(&ids)).is_err());
-    }
-    assert!(on(root.path(), Runner::DgxStation, Some(&["unknown".into()])).is_err());
 }

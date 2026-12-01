@@ -1300,7 +1300,7 @@ fn the_selection_names_where_each_selected_case_runs() {
     let (_, selection) = repo.selected(&base, &[]);
     assert_eq!(
         selection["runners"],
-        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "hosted": [], "live-docker": [], "live-kind": [], "openshift": []}),
+        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "hosted": [], "live-docker": [], "live-kind": [], "openshift": []}),
         "{selection}"
     );
     assert_eq!(
@@ -1333,7 +1333,7 @@ fn all_selects_every_case_without_analysis() {
     );
     assert_eq!(
         selection["runners"],
-        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "hosted": [], "live-docker": [], "live-kind": ["kind-two"], "openshift": []}),
+        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "hosted": [], "live-docker": [], "live-kind": ["kind-two"], "openshift": []}),
         "{selection}"
     );
 }
@@ -1493,15 +1493,20 @@ fn changing_the_station_example_selects_only_its_qualified_hardware_case() {
 }
 
 #[test]
-fn station_harness_inputs_select_independently_and_shared_runtime_selects_both() {
-    for changed in [
-        "examples/platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml",
-        "examples/platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml",
-        "crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-station-hermes-nemotron.tftest.hcl",
-        "crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-station-openclaw-nemotron.tftest.hcl",
-        "image/vllm/Dockerfile",
-        "docs/guide.md",
-    ] {
+fn hardware_harness_inputs_select_independently_and_shared_runtime_selects_both() {
+    for (target, changed) in ["dgx-station", "dgx-spark"].into_iter().flat_map(|target| {
+        [
+            format!("examples/platforms/docker/vllm/{target}/hermes-{target}.yaml"),
+            format!("examples/platforms/docker/vllm/{target}/openclaw-{target}.yaml"),
+            format!("crates/nemoclaw-e2e/tests/e2e/hcl/manual/{target}-hermes-nemotron.tftest.hcl"),
+            format!(
+                "crates/nemoclaw-e2e/tests/e2e/hcl/manual/{target}-openclaw-nemotron.tftest.hcl"
+            ),
+            "image/vllm/Dockerfile".into(),
+            "docs/guide.md".into(),
+        ]
+        .map(|changed| (target, changed))
+    }) {
         let repo = Repo::new();
         let document = fs::read_to_string(
             repo.0
@@ -1512,43 +1517,42 @@ fn station_harness_inputs_select_independently_and_shared_runtime_selects_both()
         let mut files = Vec::new();
         for harness in ["openclaw", "hermes"] {
             files.push((
-                format!("examples/platforms/docker/vllm/dgx-station/{harness}-dgx-station.yaml"),
+                format!("examples/platforms/docker/vllm/{target}/{harness}-{target}.yaml"),
                 document.clone(),
             ));
-            files.push((format!("crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-station-{harness}-nemotron.tftest.hcl"), "\n".into()));
+            files.push((format!("crates/nemoclaw-e2e/tests/e2e/hcl/manual/{target}-{harness}-nemotron.tftest.hcl"), "\n".into()));
         }
         let entries: Vec<_> = files
             .iter()
             .map(|(path, text)| (path.as_str(), Some(text.as_str())))
             .collect();
         let base = repo.commit(&entries);
-        let previous = fs::read_to_string(repo.0.path().join(changed)).unwrap();
-        repo.commit(&[(changed, Some(&format!("{previous}\n# changed\n")))]);
+        let previous = fs::read_to_string(repo.0.path().join(&changed)).unwrap();
+        repo.commit(&[(&changed, Some(&format!("{previous}\n# changed\n")))]);
         let (_, selection) = repo.selected(&base, &[]);
+        let hermes = format!("{target}-hermes-nemotron");
+        let openclaw = format!("{target}-openclaw-nemotron");
         let expected = if changed.contains("hermes") {
-            vec!["dgx-station-hermes-nemotron"]
+            vec![hermes.as_str()]
         } else if changed.contains("openclaw") {
-            vec!["dgx-station-openclaw-nemotron"]
+            vec![openclaw.as_str()]
         } else if changed == "image/vllm/Dockerfile" {
-            vec![
-                "dgx-station-hermes-nemotron",
-                "dgx-station-openclaw-nemotron",
-            ]
+            vec![hermes.as_str(), openclaw.as_str()]
         } else {
             vec![]
         };
         assert_eq!(
-            selection["runners"]["dgx-station"],
+            selection["runners"][target],
             serde_json::json!(expected),
             "{changed}"
         );
-        let (_, added) = repo.selected(&base, &["dgx-station-hermes-nemotron"]);
+        let (_, added) = repo.selected(&base, &[&hermes]);
         let mut expected = expected;
-        if !expected.contains(&"dgx-station-hermes-nemotron") {
-            expected.insert(0, "dgx-station-hermes-nemotron");
+        if !expected.contains(&hermes.as_str()) {
+            expected.insert(0, hermes.as_str());
         }
         assert_eq!(
-            added["runners"]["dgx-station"],
+            added["runners"][target],
             serde_json::json!(expected),
             "add preserves {changed}"
         );
