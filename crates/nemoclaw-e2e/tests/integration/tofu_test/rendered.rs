@@ -381,10 +381,11 @@ async fn compiled_projects_select_publication_for_the_requested_engine() {
         ),
     )
     .unwrap();
-    let environment = BTreeMap::from([(
+    let mut environment = BTreeMap::from([(
         "TF_CLI_CONFIG_FILE".into(),
         configuration.to_string_lossy().into_owned(),
     )]);
+    super::add_platform_environment(&mut environment);
     for (desktop, bind, endpoint) in [
         (true, "127.0.0.1", "http://host.openshell.internal:18898/v1"),
         (false, "172.30.121.1", "http://172.30.121.1:18898/v1"),
