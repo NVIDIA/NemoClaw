@@ -34,6 +34,7 @@
     "nemoclaw-openclaw-override-music-metadata": "npm:music-metadata@11.16.0"
   },
   "overrides": {
+    "cross-spawn": "7.1.0",
     "@modelcontextprotocol/sdk": "1.32.0",
     "@openclaw/discord@2026.10.5": {
       "uuid": "14.0.2"
