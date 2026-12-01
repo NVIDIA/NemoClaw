@@ -9,6 +9,11 @@ import {
   parseOpenShellPolicy,
   stripProviderComposedPolicies,
 } from "../../adapters/openshell/policy-boundary";
+import type { NativeProviderAttachment } from "../../inference/native-provider/contract";
+import {
+  buildNativeHostedSandboxPolicy,
+  usesAttachedCustomNvidiaPolicy,
+} from "../../inference/native-provider/network-policy";
 import { isReviewedMessagingChannelPolicyUpgrade } from "../../messaging/channels/policy";
 import { reconcileTeamsOutlookLoginCredentialBinding } from "../../policy/microsoft-login-credential-binding";
 import { parseAndValidateSandboxPolicy } from "../../policy/sandbox-policy-validation";
@@ -245,7 +250,7 @@ function mergeRequestedReplacementNetworkPolicies(
           continue;
         }
         throw new Error(
-          `Cannot prepare rebuild policy handoff: live network policy '${key}' does not match the enabled channel requirement.`,
+          `Cannot prepare rebuild policy handoff: live network policy '${key}' does not match the selected runtime requirement.`,
         );
       }
       continue;
@@ -261,8 +266,8 @@ function mergeRequestedReplacementNetworkPolicies(
 /**
  * Build one replacement-create input from OpenShell's live policy. Host edits
  * win completely outside missing non-root process identity, filesystem access,
- * and network keys required by an explicit active messaging command. A live
- * collision on an enabled channel key must already match the selected channel
+ * and network keys required by the selected inference or messaging runtime. A live
+ * collision on a required key must already match the selected runtime
  * policy or rebuild stops before deletion. Those bounded image/command
  * requirements are added only to the replacement create input; they are never
  * persisted as a NemoClaw-owned policy shadow.
@@ -315,6 +320,7 @@ export function mergeReplacementPolicyAccess(
 /** Materialize the single ephemeral policy input consumed by an explicit rebuild. */
 export function materializeRebuildPolicyHandoff(input: {
   readonly sandboxName?: string;
+  readonly agentName?: string | null;
   readonly livePolicyPath: string;
   readonly livePolicySource?: string;
   readonly replacementPolicy: InitialSandboxPolicy;
@@ -322,20 +328,37 @@ export function materializeRebuildPolicyHandoff(input: {
   readonly removedNetworkPolicyKeys?: readonly string[];
   readonly requiredNetworkPolicySources?: readonly string[];
   readonly authorizedCredentialBindingProviders?: readonly string[];
+  readonly inferenceProvider?: string | null;
+  readonly nativeHostedProviderAttachment?: NativeProviderAttachment;
 }): InitialSandboxPolicy {
   const liveSource = input.livePolicySource ?? fs.readFileSync(input.livePolicyPath, "utf8");
   const replacementSource =
     input.replacementPolicy.sourceBytes?.toString("utf8") ??
     fs.readFileSync(input.replacementPolicy.policyPath, "utf8");
+  // Compare only base grants; OpenShell recreates provider-composed rules from attachments.
+  const reconciledSource =
+    input.inferenceProvider &&
+    usesAttachedCustomNvidiaPolicy(
+      input.inferenceProvider,
+      input.nativeHostedProviderAttachment,
+      input.agentName,
+    )
+      ? buildNativeHostedSandboxPolicy(
+          stripProviderComposedPolicies(liveSource),
+          input.inferenceProvider,
+          input.nativeHostedProviderAttachment,
+          input.agentName,
+        )
+      : liveSource;
   const merged = mergeReplacementPolicyAccess(
-    liveSource,
+    reconciledSource,
     replacementSource,
     input.requiredNetworkPolicyKeys,
     input.removedNetworkPolicyKeys,
     input.requiredNetworkPolicySources,
     input.sandboxName,
   );
-  if (!merged.changed && input.livePolicySource === undefined) {
+  if (!merged.changed && reconciledSource === liveSource && input.livePolicySource === undefined) {
     return {
       ...input.replacementPolicy,
       policyPath: input.livePolicyPath,

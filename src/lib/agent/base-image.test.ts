@@ -226,7 +226,7 @@ describe("agent base image provisioning", () => {
               rootDir: root,
               validateImage: expect.any(Function),
               validationDescription:
-                "the required MCP Streamable HTTP and ACP runtimes and the immutable security package inventory",
+                "Hermes 0.21.3 with the required MCP Streamable HTTP and ACP runtimes and the immutable security package inventory",
             }),
           );
           expect(dockerImageInspectMock).not.toHaveBeenCalled();
@@ -494,10 +494,13 @@ describe("agent base image provisioning", () => {
           inputPaths: [
             "/test/root/agents/langchain-deepagents-code/manifest.yaml",
             "/test/root/agents/langchain-deepagents-code/requirements.lock",
+            "/test/root/agents/langchain-deepagents-code/dependency-overrides.in",
+            "/test/root/agents/langchain-deepagents-code/patch-dependency-compatibility.py",
+            "src/lib/agent/deep-agents-code-runtime-identity.json",
           ],
           validateImage: expect.any(Function),
           validationDescription:
-            "deepagents-code==0.1.55, dos2unix, and the immutable security package inventory",
+            "deepagents-code==0.1.55, sandbox identity, dos2unix, and the immutable security package inventory",
         }),
       );
     });
@@ -656,7 +659,7 @@ describe("agent base image provisioning", () => {
             }),
             validateImage: expect.any(Function),
             validationDescription:
-              "the required MCP Streamable HTTP and ACP runtimes and the immutable security package inventory",
+              "Hermes 0.21.3 with the required MCP Streamable HTTP and ACP runtimes and the immutable security package inventory",
             trustedLocalOverride: { ref: result.imageTag, provenance },
           }),
         );

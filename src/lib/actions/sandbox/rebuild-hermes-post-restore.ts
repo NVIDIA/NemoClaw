@@ -3,6 +3,13 @@
 
 import { CLI_NAME } from "../../cli/branding";
 import type { OpenShellRuntimeSelection } from "../../adapters/openshell/runtime";
+import { fingerprintOpenShellSandboxLiveIdentity } from "../../adapters/openshell/sandbox-identity";
+import { captureSanitizedResolvedOpenshell } from "../../adapters/openshell/sanitized-capture";
+import {
+  createInitialHermesInferenceRoute,
+  type InitialHermesInferenceRouteDeps,
+} from "../../onboard/hermes/initial-inference-route";
+import { createRegisteredSandboxIdentityRevalidation } from "../../onboard/sandbox-recreate-transaction";
 import { isDirectSandboxFallbackUnavailableError } from "../../sandbox/privileged-exec";
 import type { GatewayRestartResult } from "./gateway-restart";
 import {
@@ -71,7 +78,12 @@ export type HermesCronRestoreRecoveryOutcome =
   | "not-required"
   | "unsupported";
 
-export type HermesCronRestorePreparationOutcome = "gate-prepared" | "not-required" | "unsupported";
+export type HermesCronRestorePreparationOutcome =
+  | {
+      disposition: "gate-prepared" | "not-required";
+      gatewayRecoveryRequested: boolean;
+    }
+  | "unsupported";
 
 export class HermesCronRestoreIncompleteError extends Error {
   constructor() {
@@ -89,6 +101,7 @@ export type HermesPostRestoreGatewayState =
 export type HermesPostRestoreGatewayRestartState =
   | "not-applicable"
   | "restarted"
+  | "restart-health-timeout"
   | "restart-failed";
 
 type GatewayRecoveryObservation = {
@@ -157,6 +170,12 @@ export async function restartHermesGatewayAfterStateRestore(
     ...(deps.runtimeSelection ? { runtimeSelection: deps.runtimeSelection } : {}),
   });
   if (result.ok) return "restarted";
+  // A health timeout is emitted only after the native restart command was
+  // accepted. The final post-restore check can therefore still prove the new
+  // process if it crosses the readiness boundary just after the restart
+  // helper's bounded wait. Other failures provide no replacement evidence and
+  // must remain fail-closed when the old process merely stayed healthy.
+  if (result.failureLayer === "health timeout") return "restart-health-timeout";
   return "restart-failed";
 }
 
@@ -202,7 +221,7 @@ async function verifyHermesGatewayAfterStateRestoreImpl(
   originalIdentity?: HermesCronRestoreIdentity,
 ): Promise<HermesPostRestoreGatewayVerification> {
   if (agentName !== "hermes") return { state: "not-applicable" };
-  const restarted = restartState === "restarted";
+  const restarted = restartState === "restarted" || restartState === "restart-health-timeout";
   const checkAndRecover = deps.checkAndRecoverSandboxProcesses ?? checkAndRecoverSandboxProcesses;
   const observeReplacement = deps.observeHermesCronReplacement ?? observeHermesCronReplacement;
   const maxAttempts = originalIdentity
@@ -441,12 +460,22 @@ function parseCronRestorePreparationReceipt(stdout: string): HermesCronRestorePr
   if (
     receipt.version !== 1 ||
     receipt.action !== "prepare-recover" ||
+    typeof receipt.gateway_recovery_requested !== "boolean" ||
     !validDisposition ||
-    !hasExactReceiptFields(receipt, ["version", "action", "drain_acquired", "disposition"])
+    !hasExactReceiptFields(receipt, [
+      "version",
+      "action",
+      "drain_acquired",
+      "gateway_recovery_requested",
+      "disposition",
+    ])
   ) {
     throw new Error("Hermes cron prepare-recover receipt failed validation");
   }
-  return receipt.disposition as "gate-prepared" | "not-required";
+  return {
+    disposition: receipt.disposition as "gate-prepared" | "not-required",
+    gatewayRecoveryRequested: receipt.gateway_recovery_requested,
+  };
 }
 
 function parseCronRestoreControlError(stderr: string): { code: string; message: string } | null {
@@ -476,10 +505,12 @@ function parseCronRestoreControlError(stderr: string): { code: string; message: 
 
 class HermesCronRestoreControlFailure extends Error {
   readonly action: HermesCronRestoreAction;
+  readonly status: number;
+  readonly stdout: string;
   readonly stderr: string;
   readonly controlCode?: string;
 
-  constructor(action: HermesCronRestoreAction, stderr: string) {
+  constructor(action: HermesCronRestoreAction, status: number, stdout: string, stderr: string) {
     const controlError = parseCronRestoreControlError(stderr);
     const detail =
       controlError?.message ??
@@ -491,6 +522,8 @@ class HermesCronRestoreControlFailure extends Error {
     super(`Hermes cron ${action} failed${detail ? `: ${detail}` : ""}`);
     this.name = "HermesCronRestoreControlFailure";
     this.action = action;
+    this.status = status;
+    this.stdout = stdout;
     this.stderr = stderr;
     this.controlCode = controlError?.code;
   }
@@ -544,7 +577,7 @@ function executeCronRestoreControl(
     throw new Error(`Hermes cron ${action} transport was unavailable`);
   }
   if (result.status !== 0) {
-    throw new HermesCronRestoreControlFailure(action, result.stderr);
+    throw new HermesCronRestoreControlFailure(action, result.status, result.stdout, result.stderr);
   }
   return result.stdout;
 }
@@ -654,6 +687,16 @@ function isLegacyCronRestoreControl(
   );
 }
 
+function isAmbiguousPrepareRecoveryTransportFailure(error: unknown): boolean {
+  return (
+    error instanceof HermesCronRestoreControlFailure &&
+    error.action === "prepare-recover" &&
+    error.status === 1 &&
+    error.stdout === "" &&
+    error.stderr === ""
+  );
+}
+
 export function prepareHermesCronRestoreRecovery(
   sandboxName: string,
 ): HermesCronRestorePreparationOutcome {
@@ -662,7 +705,14 @@ export function prepareHermesCronRestoreRecovery(
     stdout = executeCronRestoreControl(sandboxName, "prepare-recover");
   } catch (error) {
     if (isLegacyCronRestoreControl(error, "prepare-recover")) return "unsupported";
-    throw error;
+    if (!isAmbiguousPrepareRecoveryTransportFailure(error)) throw error;
+
+    // The controller publishes its recovery request before it exits. Under
+    // Docker exec, the supervisor can consume that request and replace the
+    // gateway before the buffered status and receipt reach the host. Reconcile
+    // that ambiguous post-commit result once through prepare-recover's
+    // idempotent contract, then require an ordinary validated receipt.
+    stdout = executeCronRestoreControl(sandboxName, "prepare-recover");
   }
   return parseCronRestorePreparationReceipt(stdout);
 }
@@ -698,4 +748,56 @@ export async function runHermesCronRestoreTransaction<T extends { restoreSucceed
   }
   validateHermesCronRestore(sandboxName, identity);
   return { result, identity };
+}
+
+/** Rebind restored native references; the post-restore phase owns the restart. */
+export async function refreshRestoredHermesInferenceRoute(
+  sandboxName: string,
+  runtimeSelection: OpenShellRuntimeSelection | undefined,
+  getSandbox: InitialHermesInferenceRouteDeps["getSandbox"],
+  commandEnvironment: NodeJS.ProcessEnv,
+): Promise<void> {
+  const entry = getSandbox(sandboxName);
+  if (!entry) throw new Error("Restored Hermes inference requires a registered sandbox.");
+  const revalidate = createRegisteredSandboxIdentityRevalidation(entry, {
+    readRegistration: (name) => getSandbox(name) ?? null,
+    observe: (name, gatewayName) => {
+      const result = captureSanitizedResolvedOpenshell(
+        ["sandbox", "get", "-g", gatewayName, name],
+        {
+          ignoreError: true,
+          includeStderr: true,
+          includeStreams: true,
+          maxBuffer: 1024 * 1024,
+          timeout: 30_000,
+          env: Object.fromEntries(
+            Object.entries(commandEnvironment).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          ),
+          replaceEnv: true,
+        },
+      );
+      if (result.status !== 0 || result.error || result.signal) {
+        throw new Error("Restored Hermes live identity could not be verified.");
+      }
+      return {
+        state: "not_ready",
+        liveIdentityFingerprint: fingerprintOpenShellSandboxLiveIdentity(result.stdout ?? ""),
+      };
+    },
+  });
+  // The lifecycle lock is reentrant: rebuild's active lease remains the sole
+  // lock owner while the shared writer checks selection and live identity.
+  const project = createInitialHermesInferenceRoute(
+    { getSandbox },
+    { activation: "deferred", workload: "registered", projection: "credential" },
+  );
+  await project(
+    sandboxName,
+    entry.model ?? "",
+    entry.provider ?? "",
+    runtimeSelection?.gatewayName ?? entry.gatewayName ?? "",
+    revalidate,
+  );
 }

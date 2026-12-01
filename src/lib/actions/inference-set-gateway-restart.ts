@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CLI_NAME } from "../cli/branding";
+import { OPENSHELL_DEFAULT_WORKSPACE } from "../adapters/openshell/sandbox-ssh-host";
 import type { OperationalAuditEntry } from "../state/audit/operational";
 import { InferenceSetError } from "./inference-set-error";
 import {
@@ -12,6 +13,8 @@ import {
 import type { GatewayRestartResult } from "./sandbox/gateway-restart";
 import {
   observeOpenClawPairingSettlement,
+  OpenClawPairingQualificationError,
+  type OpenClawPairingObservationFailureReason,
   type OpenClawPairingSettlementObservation,
 } from "./sandbox/launch-readiness/openclaw-pairing-qualification";
 
@@ -25,6 +28,8 @@ export type InferenceSetOpenClawPairingTarget = {
 export type InferenceSetOpenClawPairingFailureLayer =
   | "initial-state-unavailable"
   | "final-state-unavailable"
+  | `initial-state-unavailable:${OpenClawPairingObservationFailureReason}`
+  | `final-state-unavailable:${OpenClawPairingObservationFailureReason}`
   | "final-state-unsettled"
   | "pairing-operation-failed"
   | "pairing-target-unavailable"
@@ -81,8 +86,14 @@ export function settleInferenceSetOpenClawPairing(
   let initial: OpenClawPairingSettlementObservation;
   try {
     initial = deps.observePairing(target);
-  } catch {
-    return { ok: false, failureLayer: "initial-state-unavailable" };
+  } catch (error) {
+    return {
+      ok: false,
+      failureLayer:
+        error instanceof OpenClawPairingQualificationError && error.failureReason
+          ? `initial-state-unavailable:${error.failureReason}`
+          : "initial-state-unavailable",
+    };
   }
   if (initial.state === "settled") return { ok: true };
 
@@ -97,8 +108,14 @@ export function settleInferenceSetOpenClawPairing(
   let final: OpenClawPairingSettlementObservation;
   try {
     final = deps.observePairing(target);
-  } catch {
-    return { ok: false, failureLayer: "final-state-unavailable" };
+  } catch (error) {
+    return {
+      ok: false,
+      failureLayer:
+        error instanceof OpenClawPairingQualificationError && error.failureReason
+          ? `final-state-unavailable:${error.failureReason}`
+          : "final-state-unavailable",
+    };
   }
   if (final.state === "settled") return { ok: true };
   return {
@@ -110,7 +127,10 @@ export function settleInferenceSetOpenClawPairing(
 export interface InferenceGatewayRestartDeps {
   appendAuditEntry: (entry: OperationalAuditEntry) => void;
   log: (message: string) => void;
-  restartSandboxGateway: (sandboxName: string) => Promise<GatewayRestartResult>;
+  restartSandboxGateway: (
+    sandboxName: string,
+    gatewayName?: string,
+  ) => Promise<GatewayRestartResult>;
   settleOpenClawPairing: (
     target: InferenceSetOpenClawPairingTarget,
   ) => InferenceSetOpenClawPairingResult;
@@ -122,18 +142,12 @@ interface InferenceResultForGateway {
   model: string;
   primaryModelRef: string;
   inSandboxConfigSynced: boolean;
-  /**
-   * Hermes only: whether the isolated Web Dashboard profile converged onto the
-   * switched model (#6893). `undefined` for agents/switches with no Dashboard to
-   * converge (treated as converged). When explicitly `false` the "Inference route
-   * synced" line is withheld and the caller raises a post-commit failure so the
-   * command cannot claim a route it did not fully apply.
-   */
-  dashboardConverged?: boolean;
 }
 
 export interface InferenceMutation<T extends InferenceResultForGateway> {
   result: T;
+  openClawConfigSyncPending?: boolean;
+  hermesGatewayRestart?: { gatewayName: string };
   openClawGatewayRestartRequired: boolean;
   openClawPairing:
     | { readonly state: "not-required" }
@@ -145,7 +159,8 @@ export interface InferenceMutation<T extends InferenceResultForGateway> {
 }
 
 // SOURCE_OF_TRUTH_REVIEW (OpenClaw post-switch convergence; gateway regressions
-// #4504 and #9527): generated OpenClaw config pins gateway.reload.mode to off.
+// #4504 and #9527): hybrid reload applies agent-entry changes, but does not
+// establish inference-route and device-scope convergence.
 // NemoClaw restarts after every changed route, config, and integrity-hash commit
 // so the running gateway cannot retain the prior model or request shaping. Every
 // changed OpenClaw route then requires exact local device-scope convergence
@@ -155,15 +170,30 @@ export interface InferenceMutation<T extends InferenceResultForGateway> {
 // post-commit recovery behavior. The openclaw-inference-switch live target
 // proves gateway health and forwarding. Remove the restart only when the
 // minimum supported OpenClaw applies all generated inference config changes
-// while reload mode remains off. Remove pairing settlement when OpenClaw no
+// and proves live route convergence. Remove pairing settlement when OpenClaw no
 // longer requires a separate allowlisted device-scope upgrade after a route
 // change.
 
 export async function defaultInferenceGatewayRestart(
   sandboxName: string,
+  gatewayName?: string,
 ): Promise<GatewayRestartResult> {
   const recovery: typeof import("./sandbox/process-recovery") = require("./sandbox/process-recovery");
-  return recovery.restartSandboxGateway(sandboxName, { quiet: true });
+  return recovery.restartSandboxGateway(sandboxName, {
+    quiet: true,
+    ...(gatewayName
+      ? {
+          runtimeSelection: {
+            gatewayName,
+            // Preserve the workspace and TLS context used by the named inference route mutation.
+            workspace: process.env.OPENSHELL_WORKSPACE || OPENSHELL_DEFAULT_WORKSPACE,
+            ...(process.env.OPENSHELL_LOCAL_TLS_DIR
+              ? { localTlsDir: process.env.OPENSHELL_LOCAL_TLS_DIR }
+              : {}),
+          },
+        }
+      : {}),
+  });
 }
 
 function appendPostCommitInferenceAudit(
@@ -187,6 +217,7 @@ export function finalizeInferenceMutation<T extends InferenceResultForGateway>(
     agentName: string;
     configChanged: boolean;
     openClawPairingTarget?: InferenceSetOpenClawPairingTarget;
+    hermesGatewayRestart?: { gatewayName: string };
     result: T;
   },
   deps: Pick<InferenceGatewayRestartDeps, "appendAuditEntry" | "log">,
@@ -197,6 +228,11 @@ export function finalizeInferenceMutation<T extends InferenceResultForGateway>(
   const openClawPairingConvergenceRequired =
     agentName === "openclaw" && configChanged && result.inSandboxConfigSynced;
 
+  const hermesGatewayRestart = result.inSandboxConfigSynced
+    ? options.hermesGatewayRestart
+    : undefined;
+  const gatewayRestartRequired = openClawGatewayRestartRequired || Boolean(hermesGatewayRestart);
+
   const auditEntry: OperationalAuditEntry = {
     action: "inference_set",
     sandbox: result.sandboxName,
@@ -206,25 +242,23 @@ export function finalizeInferenceMutation<T extends InferenceResultForGateway>(
         ? " (in-sandbox sync incomplete)"
         : openClawGatewayRestartRequired
           ? " (gateway restart and pairing convergence pending)"
-          : openClawPairingConvergenceRequired
-            ? " (pairing convergence pending)"
-            : ""
+          : hermesGatewayRestart
+            ? " (gateway restart pending)"
+            : openClawPairingConvergenceRequired
+              ? " (pairing convergence pending)"
+              : ""
     }`,
   };
-  if (openClawGatewayRestartRequired || openClawPairingConvergenceRequired) {
+  if (gatewayRestartRequired || openClawPairingConvergenceRequired) {
     appendPostCommitInferenceAudit(deps, auditEntry);
   } else {
     deps.appendAuditEntry(auditEntry);
   }
 
-  // A Hermes switch whose Web Dashboard profile did not converge is not fully
-  // applied, so withhold the success line (the caller already warned) (#6893).
-  const hermesDashboardStale = agentName === "hermes" && result.dashboardConverged === false;
   if (
     result.inSandboxConfigSynced &&
-    !openClawGatewayRestartRequired &&
-    !openClawPairingConvergenceRequired &&
-    !hermesDashboardStale
+    !gatewayRestartRequired &&
+    !openClawPairingConvergenceRequired
   ) {
     deps.log(
       agentName === "hermes"
@@ -236,6 +270,7 @@ export function finalizeInferenceMutation<T extends InferenceResultForGateway>(
   return {
     result,
     openClawGatewayRestartRequired,
+    ...(hermesGatewayRestart ? { hermesGatewayRestart } : {}),
     openClawPairing: !openClawPairingConvergenceRequired
       ? { state: "not-required" }
       : openClawPairingTarget
@@ -249,13 +284,21 @@ export async function completeInferencePostCommit<T extends InferenceResultForGa
   deps: InferenceGatewayRestartDeps,
 ): Promise<void> {
   const { result } = mutation;
-  if (mutation.openClawGatewayRestartRequired) {
+  if (mutation.openClawGatewayRestartRequired || mutation.hermesGatewayRestart) {
+    const agentName = mutation.hermesGatewayRestart ? "hermes" : "openclaw";
+    const agentLabel = agentName === "hermes" ? "Hermes" : "OpenClaw";
     deps.log(
-      `  Restarting the OpenClaw gateway in '${result.sandboxName}' to apply the updated inference configuration...`,
+      `  Restarting the ${agentLabel} gateway in '${result.sandboxName}' to apply the updated inference configuration...`,
     );
     let restartFailure: string | null = null;
     try {
-      const restart = await deps.restartSandboxGateway(result.sandboxName);
+      const restart = await deps.restartSandboxGateway(
+        result.sandboxName,
+        mutation.hermesGatewayRestart?.gatewayName ??
+          (mutation.openClawPairing.state === "required"
+            ? mutation.openClawPairing.target.gatewayName
+            : undefined),
+      );
       if (!restart.ok) restartFailure = restart.failureLayer;
     } catch {
       restartFailure = "restart exception";
@@ -265,13 +308,22 @@ export async function completeInferencePostCommit<T extends InferenceResultForGa
         action: "inference_set",
         sandbox: result.sandboxName,
         timestamp: new Date().toISOString(),
-        reason: `inference set openclaw:${result.provider}:${result.model} (config committed; gateway restart failed: ${restartFailure})`,
+        reason: `inference set ${agentName}:${result.provider}:${result.model} (config committed; gateway restart failed: ${restartFailure})`,
       });
       throw new InferenceSetError(
-        `Inference route and config were updated for '${result.sandboxName}', but the managed OpenClaw gateway restart/recovery did not complete successfully. ` +
+        `Inference route and config were updated for '${result.sandboxName}', but the managed ${agentLabel} gateway restart/recovery did not complete successfully (${restartFailure}). ` +
           `The committed route was not rolled back. Retry with '${CLI_NAME} ${result.sandboxName} gateway restart'.`,
       );
     }
+  }
+  if (mutation.hermesGatewayRestart) {
+    appendPostCommitInferenceAudit(deps, {
+      action: "inference_set",
+      sandbox: result.sandboxName,
+      timestamp: new Date().toISOString(),
+      reason: `inference set hermes:${result.provider}:${result.model} (gateway restart completed)`,
+    });
+    deps.log(`  Inference route synced for '${result.sandboxName}': ${result.model}`);
   }
   const pairingMutation = mutation.openClawPairing;
   if (pairingMutation.state === "not-required") return;

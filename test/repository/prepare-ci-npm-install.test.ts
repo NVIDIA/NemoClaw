@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   truncateSync,
@@ -18,6 +19,11 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseSingleNpmPackResult } from "../helpers/npm-pack-result";
+import {
+  candidateSdkCheckout,
+  candidateSdkFixture,
+  sdkCandidateIdentity,
+} from "../support/candidate-openshell-sdk";
 
 import {
   prepareCiNpmInstallWithReviewedConfig,
@@ -27,6 +33,7 @@ import {
 
 const temporaryRoots: string[] = [];
 const archiveBytes = Buffer.from("reviewed OpenShell SDK fixture");
+const replacementArchiveBytes = Buffer.from("reviewed replacement OpenShell SDK fixture");
 const artifactName = "nvidia-openshell-sdk-0.0.106.tgz";
 const reviewed: ReviewedSourceRegistryPackage = {
   artifactName,
@@ -37,6 +44,7 @@ const reviewed: ReviewedSourceRegistryPackage = {
 };
 const replacement: ReviewedSourceRegistryPackage = {
   ...reviewed,
+  integrity: `sha512-${createHash("sha512").update(replacementArchiveBytes).digest("base64")}`,
   artifactName: "nvidia-openshell-sdk-0.0.116.tgz",
   label: "OpenShell TypeScript SDK 0.0.116",
   packageSpec: "@nvidia/openshell-sdk@0.0.116",
@@ -92,7 +100,7 @@ function reviewedConfigSource(
     artifactDirectory: "artifacts/reviewed-npm-audit",
     exceptionFile: "ci/npm-audit-exceptions.json",
     lockedGraphs: [],
-    nodeVersion: "24.18.1",
+    nodeVersion: "24.22.1",
     npmArchiveSha256: "5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1",
     npmIntegrity:
       "sha512-uIXokLlBj6FpNUTQX1PmT5pz7BlIN9QlixX+zdaSNHsd0qUXsbDLr50xzY6Sw7cJVr0uzHKDOle0swmPW/p5Qw==",
@@ -115,7 +123,12 @@ function fixture(packageIdentity: ReviewedSourceRegistryPackage = reviewed) {
   const lockfilePath = join(root, "package-lock.json");
   mkdirSync(artifactDirectory);
   mkdirSync(cacheDirectory);
-  writeFileSync(join(artifactDirectory, packageIdentity.artifactName), archiveBytes);
+  writeFileSync(
+    join(artifactDirectory, packageIdentity.artifactName),
+    packageIdentity.packageSpec === replacement.packageSpec
+      ? replacementArchiveBytes
+      : archiveBytes,
+  );
   writeFileSync(lockfilePath, JSON.stringify(reviewedLock(packageIdentity)));
   return { artifactDirectory, cacheDirectory, lockfilePath, root };
 }
@@ -199,6 +212,90 @@ afterEach(() => {
 });
 
 describe("trusted OpenShell SDK archive preparation", () => {
+  it.each([
+    [
+      "workflow_dispatch",
+      "123",
+      sdkCandidateIdentity.candidateSha,
+      "Candidate SDK admission requires a GitHub API token",
+    ],
+    [
+      "pull_request",
+      "123",
+      sdkCandidateIdentity.candidateSha,
+      "Candidate SDK admission requires a GitHub API token",
+    ],
+    [
+      "workflow_dispatch",
+      "123",
+      sdkCandidateIdentity.baseSha,
+      "reviewed npm lock package must use the reviewed registry",
+    ],
+    [
+      "workflow_dispatch",
+      "",
+      sdkCandidateIdentity.candidateSha,
+      "reviewed npm lock package must use the reviewed registry",
+    ],
+    [
+      "push",
+      "123",
+      sdkCandidateIdentity.candidateSha,
+      "reviewed npm lock package must use the reviewed registry",
+    ],
+  ])(
+    "rejects an unreviewed SDK without credentials for %s, PR %s, revision %s",
+    (event, pr, revision, error) => {
+      const root = mkdtempSync(join(tmpdir(), "nemoclaw-sdk-admission-selection-"));
+      temporaryRoots.push(root);
+      const source = candidateSdkCheckout(root, candidateSdkFixture());
+      const result = spawnSync(process.execPath, ["scripts/checks/prepare-ci-npm-install.mts"], {
+        encoding: "utf8",
+        timeout: 10_000,
+        env: {
+          PATH: process.env.PATH,
+          HOME: root,
+          TMPDIR: root,
+          GITHUB_EVENT_NAME: event,
+          UPGRADE_PR_NUMBER: pr,
+          CANDIDATE_SHA: revision,
+          UPGRADE_BASE_SHA: sdkCandidateIdentity.baseSha,
+          NEMOCLAW_CI_NPM_PACKAGE_MODE: "artifact",
+          NEMOCLAW_CI_TARGET_ROOT: root,
+          NEMOCLAW_CI_NPM_CACHE: source.cacheDirectory,
+          NEMOCLAW_OPEN_SHELL_SDK_ARTIFACT_DIRECTORY: source.artifactDirectory,
+        },
+      });
+      expect(result.status, result.error?.message).toBe(1);
+      expect(result.stderr).toContain(error);
+      expect(result.stdout).toBe("");
+      expect(readdirSync(source.cacheDirectory)).toEqual([]);
+    },
+  );
+
+  it("does not pass API or package credentials to the offline cache process", async () => {
+    const source = fixture();
+    const bin = join(source.root, "bin");
+    mkdirSync(bin);
+    const trace = join(source.root, "environment.json");
+    writeFileSync(
+      join(bin, "npm"),
+      `#!/usr/bin/env node\nrequire('node:fs').writeFileSync(${JSON.stringify(trace)}, JSON.stringify(process.env));\n`,
+    );
+    chmodSync(join(bin, "npm"), 0o700);
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH ?? ""}`);
+    vi.stubEnv("GITHUB_TOKEN", "fixture-credential-sentinel");
+    vi.stubEnv("GH_TOKEN", "fixture-credential-sentinel");
+    vi.stubEnv("NODE_AUTH_TOKEN", "fixture-credential-sentinel");
+    vi.stubEnv("NPM_TOKEN", "fixture-credential-sentinel");
+    vi.stubEnv("NPM_CONFIG__AUTH_TOKEN", "fixture-credential-sentinel");
+    await seedReviewedSourceRegistryArtifact(request(source));
+    const environment = JSON.parse(readFileSync(trace, "utf8"));
+    expect(environment.PATH).toBe(process.env.PATH);
+    expect(environment.NPM_CONFIG_UPDATE_NOTIFIER).toBe("false");
+    expect(readFileSync(trace, "utf8")).not.toContain("fixture-credential-sentinel");
+  });
+
   it("reports a bounded redacted npm cache-stage failure", async () => {
     const source = fixture();
     const executableDirectory = join(source.root, "bin");
@@ -286,19 +383,92 @@ describe("trusted OpenShell SDK archive preparation", () => {
     expect(stage).toHaveBeenCalledOnce();
   });
 
-  it("selects and stages one base-approved replacement SDK identity", async () => {
+  it.each([
+    ["root", reviewed, archiveBytes],
+    ["root", replacement, replacementArchiveBytes],
+    ["nemoclaw", reviewed, archiveBytes],
+    ["nemoclaw", replacement, replacementArchiveBytes],
+  ] as const)(
+    "stages only the SDK selected by the %s lock from a dual archive",
+    async (location, selected, selectedBytes) => {
+      const source = installFixture(location, selected);
+      const stage = cacheStageMock();
+      writeFileSync(join(source.artifactDirectory, reviewed.artifactName), archiveBytes);
+      writeFileSync(
+        join(source.artifactDirectory, replacement.artifactName),
+        replacementArchiveBytes,
+      );
+      await prepareCiNpmInstallWithReviewedConfig(
+        installRequest(source, "artifact"),
+        reviewedConfigSource(reviewed, replacement),
+        stage,
+      );
+      expect(stage).toHaveBeenCalledExactlyOnceWith({
+        archive: selectedBytes,
+        artifactName: selected.artifactName,
+        cacheDirectory: source.cacheDirectory,
+      });
+    },
+  );
+
+  it("accepts a single reviewed replacement archive", async () => {
     const source = installFixture("root", replacement);
     const stage = cacheStageMock();
-
     await prepareCiNpmInstallWithReviewedConfig(
       installRequest(source, "artifact"),
       reviewedConfigSource(reviewed, replacement),
       stage,
     );
-
-    expect(stage).toHaveBeenCalledOnce();
-    expect(stage.mock.calls[0]?.[0]).toMatchObject({ artifactName: replacement.artifactName });
+    expect(stage).toHaveBeenCalledExactlyOnceWith({
+      archive: replacementArchiveBytes,
+      artifactName: replacement.artifactName,
+      cacheDirectory: source.cacheDirectory,
+    });
   });
+
+  it.each([
+    ["corrupt", (other: string) => writeFileSync(other, "changed archive"), "integrity mismatch"],
+    [
+      "symlink",
+      (other: string, selected: string) => {
+        rmSync(other);
+        symlinkSync(selected, other);
+      },
+      "non-symlink regular file",
+    ],
+    [
+      "oversized",
+      (other: string) => truncateSync(other, 32 * 1024 * 1024 + 1),
+      "bounded regular file",
+    ],
+    [
+      "unreviewed",
+      (other: string) => writeFileSync(`${other}.unexpected`, archiveBytes),
+      "unexpected contents",
+    ],
+    [
+      "missing-selected",
+      (_other: string, selected: string) => rmSync(selected),
+      "unexpected contents",
+    ],
+  ] as const)(
+    "rejects %s content in a dual SDK artifact before staging",
+    async (_name, mutate, message) => {
+      const source = installFixture("root");
+      const stage = cacheStageMock();
+      const other = join(source.artifactDirectory, replacement.artifactName);
+      writeFileSync(other, replacementArchiveBytes);
+      mutate(other, join(source.artifactDirectory, artifactName));
+      await expect(
+        prepareCiNpmInstallWithReviewedConfig(
+          installRequest(source, "artifact"),
+          reviewedConfigSource(reviewed, replacement),
+          stage,
+        ),
+      ).rejects.toThrow(message);
+      expect(stage).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects a candidate that mixes active and replacement SDK identities", async () => {
     const source = installFixture("root", reviewed);

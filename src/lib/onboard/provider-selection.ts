@@ -1,12 +1,46 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  readHermesSwitchyardRoutingEnvironment,
+  switchyardClientProfile,
+} from "../hermes-switchyard-routing";
+import type { ProviderSelectionResult } from "./machine/handlers/provider-inference";
+
+/** A routing file supplies the model selection; do not run the ordinary provider picker. */
+export function resolveSwitchyardProviderSelection(
+  environment: NodeJS.ProcessEnv,
+  agent: string | null | undefined,
+): ProviderSelectionResult | null {
+  const routing = readHermesSwitchyardRoutingEnvironment(environment);
+  if (!routing) return null;
+  if (agent !== "hermes") throw new Error("Switchyard provider selection requires Hermes.");
+  const profile = switchyardClientProfile(routing.capable.provider);
+  return {
+    model: routing.capable.model,
+    provider: routing.capable.provider,
+    endpointUrl: profile.baseUrl,
+    credentialEnv: profile.apiKeyEnv,
+    hermesAuthMethod: null,
+    hermesToolGateways: [],
+    preferredInferenceApi: null,
+    compatibleEndpointReasoning: null,
+    compatibleEndpointReasoningEffort: null,
+    nimContainer: null,
+  };
+}
+
+import {
+  selectedModelProvenance,
+  type ModelSelectionProvenance,
+} from "../domain/telemetry/provenance";
 import { isBedrockRuntimeEndpoint } from "../inference/bedrock-runtime";
 import { type ProviderOption, resolveProviderKeyFallback } from "./provider-key-fallback";
 import { providerNameToOptionKey, type RemoteProviderConfigEntryLike } from "./provider-recovery";
 
 export {
   applyVllmInstallResumeDefaults,
+  checkpointPendingNvidiaModel,
   readVllmInstallResumeModel,
   vllmInstallRecoveryOptions,
 } from "./provider-recovery";
@@ -288,4 +322,33 @@ export function resolveRequestedProviderSelection<T extends ProviderOption>(
       providerKey,
     },
   };
+}
+
+export interface SelectedModelOrigin {
+  model: string;
+  provider: string;
+  source: ModelSelectionProvenance["modelSource"];
+}
+
+/** Bind a proven picker origin, explicit request, or selected local runtime to its route. */
+export function selectedProviderModelProvenance(
+  input: Parameters<typeof selectedModelProvenance>[0] & {
+    requestedModel?: string | null;
+    selectedModelOrigin?: SelectedModelOrigin;
+  },
+): { modelSelectionProvenance?: ModelSelectionProvenance } {
+  const { requestedModel, selectedModelOrigin, ...route } = input;
+  const modelSource = ["ollama-local", "vllm-local", "llama-cpp-local", "nvidia-nim"].includes(
+    route.provider ?? "",
+  )
+    ? "local"
+    : selectedModelOrigin &&
+        selectedModelOrigin.provider === route.provider &&
+        selectedModelOrigin.model === route.model
+      ? selectedModelOrigin.source
+      : requestedModel === route.model
+        ? "custom"
+        : undefined;
+  const provenance = modelSource ? selectedModelProvenance({ ...route, modelSource }) : undefined;
+  return provenance ? { modelSelectionProvenance: provenance } : {};
 }

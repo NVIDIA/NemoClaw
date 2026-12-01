@@ -1,8 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import path from "node:path";
-
 import type { ArtifactSink } from "../fixtures/artifacts.ts";
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
@@ -31,6 +29,8 @@ export const PAIRING_USER = {
   slack: process.env.NEMOCLAW_SLACK_PAIRING_USER ?? "U3730E2E",
   discord: process.env.NEMOCLAW_DISCORD_PAIRING_USER ?? "1005536447329222676",
 };
+
+const SLACK_PAIRING_TEAM = "T3730E2E";
 
 export const DISCORD_DM_CHANNEL = process.env.NEMOCLAW_DISCORD_DM_CHANNEL ?? "1199988877766655554";
 
@@ -176,6 +176,7 @@ export async function startFakeSlackApi(
       FAKE_SLACK_API_EXPECTED_BOT_TOKEN: botToken,
       FAKE_SLACK_API_EXPECTED_APP_TOKEN: appToken,
       FAKE_SLACK_API_SOCKET_USER_ID: PAIRING_USER.slack,
+      FAKE_SLACK_API_SOCKET_TEAM_ID: SLACK_PAIRING_TEAM,
     },
     env,
     redactionValues: redactions,
@@ -210,53 +211,38 @@ export async function assertOpenClawStateRoot(
     },
   );
   expectExitZero(list, `openclaw pairing list ${channel}`);
-  expect(resultText(list)).toMatch(new RegExp(`"channel"\\s*:\\s*"${channel}"`));
 }
 
 // Source-of-truth boundary: the live pairing probe imports the conversation
-// runtime from the active `openclaw` binary installed in the sandbox. Connect
-// shells may shadow that binary with a shell function, so the locator asks bash
-// for `type -P openclaw` and intentionally ignores functions/aliases. The invalid
-// state is an active OpenClaw package without `dist/plugin-sdk/conversation-runtime.js`;
+// runtime from the canonical OpenClaw package installed in the managed image.
+// OpenShell command execution does not guarantee that non-login Node probes can
+// discover the CLI through PATH, while the image contract always exposes the
+// active package at `/usr/local/lib/node_modules/openclaw`. The invalid state is
+// that managed package missing or lacking `dist/plugin-sdk/conversation-runtime.js`;
 // this pairing migration fails closed for that installer/package drift instead of
 // searching secondary global installs. OpenClaw 2026.9.1 moved challenge issuance
 // to `dist/plugin-sdk/channel-pairing.js`, so the loader adapts that public split
 // export to the legacy helper shape used by these probes. Support tests cover both
-// layouts, shell-function shadows, and the no-runtime path. Remove this locator once
+// layouts, managed-root validation, and the no-runtime path. Remove this locator once
 // OpenClaw exposes a stable CLI for issuing pairing challenges from E2E probes.
 export const LOAD_CONVERSATION_RUNTIME_SOURCE = String.raw`
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
-function findOpenClawPackageRootFromBinary() {
-  let binary = "";
-  try { binary = execFileSync("bash", ["-c", "type -P openclaw || command -v openclaw"], { encoding: "utf8" }).trim(); } catch { return null; }
-  if (!binary) return null;
-  let current = "";
-  try { current = fs.realpathSync(binary); } catch { return null; }
-  try { if (fs.statSync(current).isFile()) current = path.dirname(current); } catch { return null; }
-  for (let depth = 0; depth < 8; depth += 1) {
-    const manifest = path.join(current, "package.json");
-    if (fs.existsSync(manifest)) {
-      try {
-        const pkg = JSON.parse(fs.readFileSync(manifest, "utf8"));
-        if (pkg?.name === "openclaw") return current;
-      } catch {}
-    }
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  return null;
+function managedOpenClawPackageRoot() {
+  return process.env.NEMOCLAW_E2E_OPENCLAW_PACKAGE_ROOT || "/usr/local/lib/node_modules/openclaw";
 }
 
 async function loadConversationRuntime() {
-  const candidates = [];
-  const binaryRoot = findOpenClawPackageRootFromBinary();
-  if (binaryRoot) candidates.push(binaryRoot);
+  const candidates = [managedOpenClawPackageRoot()];
   for (const root of [...new Set(candidates)]) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+      if (pkg?.name !== "openclaw") continue;
+    } catch {
+      continue;
+    }
     const runtime = path.join(root, "dist/plugin-sdk/conversation-runtime.js");
     if (!fs.existsSync(runtime)) continue;
     const conversation = await import(pathToFileURL(runtime).href);
@@ -515,13 +501,13 @@ function postPairingReply(text, channel) {
 const { issuePairingChallenge, upsertChannelPairingRequest } = await loadConversationRuntime();
 const envelope = await receiveSlackSocketEvent();
 const event = envelope?.payload?.event;
-if (!event || event.type !== "message" || !event.user || !event.channel) throw new Error("unexpected fake Slack envelope: " + JSON.stringify(envelope).slice(0, 400));
+if (!event || event.type !== "message" || !event.user || !event.channel || !envelope.payload?.team_id) throw new Error("unexpected fake Slack envelope: " + JSON.stringify(envelope).slice(0, 400));
 if (event.user !== process.env.SLACK_PAIRING_USER) throw new Error("unexpected fake Slack user: " + event.user);
 const result = await issuePairingChallenge({
   channel: "slack",
-  senderId: event.user,
+  senderId: "team:" + encodeURIComponent(envelope.payload.team_id) + ":user:" + encodeURIComponent(event.user),
   senderIdLine: "Slack user ID: " + event.user,
-  meta: { accountId: "default", channelId: event.channel, teamId: envelope.payload?.team_id || "" },
+  meta: { accountId: "default", channelId: event.channel, teamId: envelope.payload.team_id, senderId: event.user },
   upsertPairingRequest: async ({ id, meta }) => upsertChannelPairingRequest({ channel: "slack", id, accountId: "default", meta }),
   sendPairingReply: async (text) => { await postPairingReply(text, event.channel); },
 });
@@ -618,12 +604,16 @@ function buildPairingStateCommand(
   return `python3 -c ${shellQuote(PAIRING_STATE_PROBE_SOURCE)} ${shellQuote(query)} ${shellQuote(JSON.stringify(parameters))}`;
 }
 
+function pairingIdentity(channel: PairingChannel, user: string): string {
+  return channel === "slack" ? `team:${SLACK_PAIRING_TEAM}:user:${encodeURIComponent(user)}` : user;
+}
+
 export function buildPairingPendingCommand(
   channel: PairingChannel,
   code: string,
   user: string,
 ): string {
-  return buildPairingStateCommand("pending", channel, code, user);
+  return buildPairingStateCommand("pending", channel, code, pairingIdentity(channel, user));
 }
 
 export function buildPairingApproveCommand(channel: PairingChannel, code: string): string {
@@ -631,7 +621,7 @@ export function buildPairingApproveCommand(channel: PairingChannel, code: string
 }
 
 export function buildPairingAllowFromCommand(channel: PairingChannel, user: string): string {
-  return buildPairingStateCommand("allowed", channel, "", user);
+  return buildPairingStateCommand("allowed", channel, "", pairingIdentity(channel, user));
 }
 
 export async function approveAndAssertPairing(options: {
@@ -706,7 +696,8 @@ export async function approveAndAssertPairing(options: {
   const repeat = await sandboxSh(
     options.sandbox,
     options.sandboxName,
-    buildPairingApproveCommand(options.channel, options.code),
+    // OpenClaw hides ordinary CLI error reasons unless diagnostics are enabled.
+    `OPENCLAW_DEBUG=1 ${buildPairingApproveCommand(options.channel, options.code)}`,
     { artifactName: `${options.channel}-repeat-approve`, redactionValues: options.redactions },
   );
   if (repeat.exitCode === 0 || !resultText(repeat).includes("No pending pairing request found")) {

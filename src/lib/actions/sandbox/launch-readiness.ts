@@ -33,12 +33,14 @@ import { assertNoOpenShellGatewayEndpointOverride } from "../../openshell-gatewa
 import { parseAndValidateSandboxPolicy } from "../../policy/sandbox-policy-validation";
 import {
   checkLaunchReadinessMutationAuthority,
+  classifyLaunchReadinessStoreFailure,
   fenceLaunchReadinessLease,
   type LaunchReadinessFence,
   LaunchReadinessFenceError,
   type LaunchReadinessIdentity,
   type LaunchReadinessLeaseRead,
   type LaunchReadinessStoreOptions,
+  type LaunchReadinessUnsafeAuthorityEvidence,
   publishLaunchReadinessLease,
   readLaunchReadinessLease,
 } from "../../state/launch-readiness-lease";
@@ -63,16 +65,21 @@ import {
   type LaunchReadinessObservationStage,
   LaunchReadinessObservationError as ObservationError,
   recordLaunchReadinessObservationFailure,
+  getNativeProviderAttachment,
   requireLaunchSemanticHealth,
   resolveLaunchInteractiveCommand,
   resolveTrustedLaunchAgent,
 } from "./launch-readiness/health";
 import {
+  formatOpenClawPairingMismatchField,
+  OpenClawPairingIncompatibleError,
+  observeOpenClawStartupFailure,
   observeOpenClawPairingQualification,
   observeOpenClawPairingRepairSettlement,
   observeOpenClawPairingSettlement,
   OpenClawPairingObservationRetryableError,
   OpenClawPairingQualificationError,
+  type OpenClawPairingObservationFailureReason,
   OPENCLAW_ONBOARDING_PAIRING_FINAL_OBSERVATION_TIMEOUT_MS,
   OPENCLAW_ONBOARDING_PAIRING_POLL_MS,
   OPENCLAW_ONBOARDING_PAIRING_SETTLEMENT_TIMEOUT_MS,
@@ -83,7 +90,12 @@ import {
 } from "./launch-readiness/openclaw-pairing-qualification";
 
 export { createProbeTimingRecorder, type ProbeTimingRecorder } from "./probe/timing";
-export { createBoundLaunchReadinessDeps };
+export { createBoundLaunchReadinessDeps, formatOpenClawPairingMismatchField };
+export {
+  getNativeProviderAttachment,
+  hasRecordedNativeNvidiaAttachment,
+  requireNativeInferenceHealth,
+} from "./launch-readiness/health";
 
 const LIVE_POLICY_MAX_BYTES = 2 * 1_024 * 1_024;
 const LIVE_AGENT_VERSION_MAX_BYTES = 4 * 1_024;
@@ -137,6 +149,7 @@ export interface LaunchReadinessDeps extends LaunchReadinessHealthDeps {
   observeOpenClawPairingQualification?: typeof observeOpenClawPairingQualification;
   observeOpenClawPairingRepairSettlement?: typeof observeOpenClawPairingRepairSettlement;
   observeOpenClawPairingSettlement?: typeof observeOpenClawPairingSettlement;
+  observeOpenClawStartupFailure?: typeof observeOpenClawStartupFailure;
   runPortablePairingProducer?: typeof runPortableOpenClawPairingRequestProducer;
   runPortablePairingApproval?: typeof runPortableOpenClawPairingApproval;
   classifyPortableLifecycleReceipt?: typeof classifyPortableLifecycleReceipt;
@@ -162,12 +175,57 @@ export type LaunchReadinessPublicationResult =
       failedCheck?: LaunchReadinessFailedCheck;
     }
   | { kind: "policy-observation-failed"; error: OpenShellSandboxError }
-  | { kind: "evidence-failed" };
+  | {
+      kind: "evidence-failed";
+      diagnostic?: {
+        stage:
+          | "publication-input"
+          | "publication-validation"
+          | "publication-store"
+          | "publication-lock";
+        reason:
+          | ReturnType<typeof classifyLaunchReadinessStoreFailure>
+          | "missing-authority"
+          | "pairing-observation-failed"
+          | "pairing-state-incompatible"
+          | "runtime-observation-failed";
+        pairingFailureReason?: OpenClawPairingObservationFailureReason;
+        pairingMismatchField?: string;
+      };
+    };
 
 export type LaunchReadinessMutationGateResult<T> =
   | { kind: "entered"; value: T }
   | { kind: "changed" }
-  | { kind: "unsafe" };
+  | { kind: "unsafe"; evidence?: LaunchReadinessUnsafeAuthorityEvidence };
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'"'"'`)}'`;
+}
+
+/** Render only structured authority metadata; never include receipt contents or OS error messages. */
+export function formatLaunchReadinessUnsafeAuthorityEvidence(
+  evidence: LaunchReadinessUnsafeAuthorityEvidence | undefined,
+): string {
+  if (!evidence) {
+    return " Repair the current user's secure OS runtime authority and NemoClaw state permissions, then retry.";
+  }
+  const displayPath = JSON.stringify(evidence.path);
+  const observedUid = evidence.observedUid === null ? "unavailable" : String(evidence.observedUid);
+  const observedMode = evidence.observedMode ?? "unavailable";
+  const repair =
+    evidence.repair === "chmod"
+      ? `Repair it with: chmod ${evidence.expectedMode} -- ${shellQuote(evidence.path)}.`
+      : "Repair this path only after verifying it is owned by the current user and has no links.";
+  const writeGuidance =
+    evidence.operation === "write"
+      ? " Check that the containing directory and filesystem allow writes and have free space."
+      : "";
+  const errorCode = evidence.errorCode
+    ? ` (${evidence.operation} error ${evidence.errorCode})`
+    : "";
+  return ` ${evidence.resource} ${displayPath} is unsafe: expected current-user UID ${evidence.expectedUid}, observed owner UID ${observedUid}; expected mode ${evidence.expectedMode}, observed mode ${observedMode}${errorCode}. ${repair}${writeGuidance} Then retry.`;
+}
 
 export type PortableOpenClawPairingSettlementResult =
   | { readonly kind: "not-portable" }
@@ -179,7 +237,9 @@ export type PortableOpenClawPairingSettlementResult =
         | "portable-receipt-invalid"
         | "portable-policy-incomplete"
         | "portable-runtime-identity-invalid"
-        | "portable-pairing-incomplete";
+        | "portable-pairing-incomplete"
+        | "startup-timeout"
+        | "startup-gateway-exited";
     };
 
 export interface OpenClawPairingSettlementTarget {
@@ -341,6 +401,16 @@ function projectWorkload(workload: SandboxWorkloadReceipt | undefined): unknown 
       corporateCaSha256: workload.corporateCaB64
         ? exactContentDigest(workload.corporateCaB64)
         : null,
+      shared: workload.shared,
+    };
+  }
+  if (workload.kind === "external-image") {
+    return {
+      schemaVersion: workload.schemaVersion,
+      kind: workload.kind,
+      reference: workload.reference,
+      platform: workload.platform,
+      runtimeImageContentId: workload.runtimeImageContentId,
       shared: workload.shared,
     };
   }
@@ -510,6 +580,7 @@ export function buildLaunchReadinessRegistryProjection(
     throw new ObservationError("config");
   }
   const inference = normalizeInferenceSelection(entry);
+  const nativeAttachment = getNativeProviderAttachment(entry);
   if (
     inference.credentialEnv !== null &&
     !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(inference.credentialEnv)
@@ -585,6 +656,7 @@ export function buildLaunchReadinessRegistryProjection(
         }
       : null,
     inference,
+    ...(nativeAttachment ? { nativeProviderAttachment: nativeAttachment } : {}),
     ...(portableRuntimeAuthoritySha256
       ? {
           portableLifecycleReceipt: "current",
@@ -767,49 +839,61 @@ async function captureLaunchIdentity(
   }
   const inferenceSelection = normalizeInferenceSelection(entry);
   const inference = registry.getSandboxEntryInference(entry);
-  const inferenceGetStartedAt = performance.now();
-  let inferenceResult: Awaited<
-    ReturnType<NonNullable<LaunchReadinessDeps["inferenceRouteObserver"]>["observeInferenceRoute"]>
-  >;
-  try {
-    const observer =
-      deps.inferenceRouteObserver ??
-      createLaunchReadinessInferenceRouteObserver(
-        deps.capture ?? ((args, options) => captureLaunchReadiness(args, options)),
-      );
-    inferenceResult = await observer.observeInferenceRoute({
-      target: namedOpenShellGateway(gatewayName),
-    });
-  } catch (error) {
-    recordLaunchReadinessObservationFailure(deps, "inference-get");
-    throw error;
-  } finally {
-    recordObservationTiming(deps, "inference-get", inferenceGetStartedAt);
+  if (entry.hermesSwitchyard !== undefined && inference.kind !== "configured") {
+    throw new ObservationError("config");
   }
-  if (!inferenceResult.ok) {
-    recordLaunchReadinessObservationFailure(deps, "inference-get");
-    throw new LaunchReadinessEvidenceError();
-  }
-  const liveInference =
-    inferenceResult.value.state === "configured" ? inferenceResult.value.route : null;
-  const liveInferenceAbsent = inferenceResult.value.state === "unconfigured";
-  if (inference.kind === "configured") {
-    if (!liveInference && !liveInferenceAbsent) {
+  const nativeProvider =
+    Boolean(getNativeProviderAttachment(entry)) ||
+    entry.nativeLocalProviderAttachment !== undefined ||
+    entry.hermesSwitchyard !== undefined;
+  let liveInference: { provider: string; model: string } | null = null;
+  if (!nativeProvider) {
+    const inferenceGetStartedAt = performance.now();
+    let inferenceResult: Awaited<
+      ReturnType<
+        NonNullable<LaunchReadinessDeps["inferenceRouteObserver"]>["observeInferenceRoute"]
+      >
+    >;
+    try {
+      const observer =
+        deps.inferenceRouteObserver ??
+        createLaunchReadinessInferenceRouteObserver(
+          deps.capture ?? ((args, options) => captureLaunchReadiness(args, options)),
+        );
+      inferenceResult = await observer.observeInferenceRoute({
+        target: namedOpenShellGateway(gatewayName),
+      });
+    } catch (error) {
+      recordLaunchReadinessObservationFailure(deps, "inference-get");
+      throw error;
+    } finally {
+      recordObservationTiming(deps, "inference-get", inferenceGetStartedAt);
+    }
+    if (!inferenceResult.ok) {
       recordLaunchReadinessObservationFailure(deps, "inference-get");
       throw new LaunchReadinessEvidenceError();
     }
-    if (planInferenceRouteReconcile(liveInference, inference).kind !== "aligned") {
-      recordLaunchReadinessObservationFailure(deps, "inference-get");
-      throw new ObservationError("config");
-    }
-  } else {
-    if (liveInference) {
-      recordLaunchReadinessObservationFailure(deps, "inference-get");
-      throw new ObservationError("config");
-    }
-    if (!liveInferenceAbsent) {
-      recordLaunchReadinessObservationFailure(deps, "inference-get");
-      throw new LaunchReadinessEvidenceError();
+    liveInference =
+      inferenceResult.value.state === "configured" ? inferenceResult.value.route : null;
+    const liveInferenceAbsent = inferenceResult.value.state === "unconfigured";
+    if (inference.kind === "configured") {
+      if (!liveInference && !liveInferenceAbsent) {
+        recordLaunchReadinessObservationFailure(deps, "inference-get");
+        throw new LaunchReadinessEvidenceError();
+      }
+      if (planInferenceRouteReconcile(liveInference, inference).kind !== "aligned") {
+        recordLaunchReadinessObservationFailure(deps, "inference-get");
+        throw new ObservationError("config");
+      }
+    } else {
+      if (liveInference) {
+        recordLaunchReadinessObservationFailure(deps, "inference-get");
+        throw new ObservationError("config");
+      }
+      if (!liveInferenceAbsent) {
+        recordLaunchReadinessObservationFailure(deps, "inference-get");
+        throw new LaunchReadinessEvidenceError();
+      }
     }
   }
 
@@ -849,7 +933,8 @@ async function captureLaunchIdentity(
         openclawVersion,
         stateDirectory,
       );
-    } catch {
+    } catch (error) {
+      if (error instanceof OpenClawPairingQualificationError) throw error;
       throw new OpenClawPairingQualificationError();
     }
   }
@@ -1184,7 +1269,11 @@ export async function settlePortableOpenClawPairing(
         sleep,
       );
       if (initial.kind !== "observed") {
-        return incompletePortablePairing("portable-pairing-incomplete");
+        const startupFailure = (
+          deps.observeOpenClawStartupFailure ?? observeOpenClawStartupFailure
+        )(sandboxName, target.gatewayName);
+        revalidateSandboxIdentity?.(`read the startup diagnosis for sandbox '${sandboxName}'`);
+        return incompletePortablePairing(startupFailure ?? "portable-pairing-incomplete");
       }
       const first = initial.value;
       if (first.state === "settled") {
@@ -1243,6 +1332,13 @@ export function portableOpenClawPairingIncompleteMessage(
   sandboxName: string,
   reason: Extract<PortableOpenClawPairingSettlementResult, { kind: "incomplete" }>["reason"],
 ): string {
+  if (reason === "startup-timeout" || reason === "startup-gateway-exited") {
+    const cause =
+      reason === "startup-timeout"
+        ? "the native gateway startup deadline expired"
+        : "the native gateway exited";
+    return `Portable onboarding for '${sandboxName}' is incomplete because ${cause} before pairing could start. Read the startup log with \`nemoclaw ${shellQuote(sandboxName)} exec -- tail -n 100 /sandbox/.openclaw/logs/gateway-persistent.log\`. Correct the reported error, then run \`nemoclaw ${shellQuote(sandboxName)} gateway restart\`. After the restart succeeds, resume onboarding.`;
+  }
   const cause =
     reason === "portable-policy-incomplete"
       ? "its policy preset step is not finalized"
@@ -1375,7 +1471,8 @@ export async function withLaunchReadinessMutationGate<T>(
         epochId,
         deps.storeOptions,
       );
-      if (authority !== "current") return { kind: authority };
+      if (authority === "changed") return { kind: "changed" };
+      if (authority !== "current") return { kind: "unsafe", evidence: authority.evidence };
       return { kind: "entered", value: await operation() };
     });
   });
@@ -1387,7 +1484,11 @@ export async function publishLaunchReadiness(
   deps: LaunchReadinessDeps = {},
 ): Promise<LaunchReadinessPublicationResult> {
   const { sandboxName, gatewayName, gatewayPort, epochId } = publication;
-  if (!gatewayName || !gatewayPort || !epochId) return { kind: "evidence-failed" };
+  if (!gatewayName || !gatewayPort || !epochId)
+    return {
+      kind: "evidence-failed",
+      diagnostic: { stage: "publication-input", reason: "missing-authority" },
+    };
   const withSandboxLock = deps.withSandboxLock ?? withSandboxMutationLock;
   const withGatewayLock = deps.withGatewayLock ?? withGatewayRouteMutationLock;
   try {
@@ -1423,12 +1524,33 @@ export async function publishLaunchReadiness(
           const validation = publicationValidationCategory(error);
           return validation
             ? ({ kind: "validation-failed", ...validation } as const)
-            : ({ kind: "evidence-failed" } as const);
+            : ({
+                kind: "evidence-failed",
+                diagnostic: {
+                  stage: "publication-validation",
+                  reason:
+                    error instanceof OpenClawPairingIncompatibleError
+                      ? "pairing-state-incompatible"
+                      : error instanceof OpenClawPairingQualificationError
+                        ? "pairing-observation-failed"
+                        : error instanceof LaunchReadinessEvidenceError
+                          ? "runtime-observation-failed"
+                          : classifyLaunchReadinessStoreFailure(error),
+                  ...(error instanceof OpenClawPairingIncompatibleError &&
+                  error.field &&
+                  formatOpenClawPairingMismatchField(error.field)
+                    ? { pairingMismatchField: error.field }
+                    : {}),
+                  ...(error instanceof OpenClawPairingQualificationError && error.failureReason
+                    ? { pairingFailureReason: error.failureReason }
+                    : {}),
+                },
+              } as const);
         } finally {
           recordPerformanceStage("publication-validation", validationStartedAt);
         }
         const publicationStartedAt = performance.now();
-        let publicationFailed = false;
+        let publicationFailure: ReturnType<typeof classifyLaunchReadinessStoreFailure> | undefined;
         try {
           deps.assertPublicationCurrent?.();
           (deps.publishLease ?? publishLaunchReadinessLease)(
@@ -1440,17 +1562,30 @@ export async function publishLaunchReadiness(
             deps.storeOptions,
             deps.assertPublicationCurrent,
           );
-        } catch {
-          publicationFailed = true;
+        } catch (error) {
+          publicationFailure = classifyLaunchReadinessStoreFailure(error);
         } finally {
           recordPerformanceStage("publication-store", publicationStartedAt);
         }
-        if (publicationFailed) return { kind: "evidence-failed" } as const;
+        if (publicationFailure)
+          return {
+            kind: "evidence-failed",
+            diagnostic: {
+              stage: "publication-store",
+              reason: publicationFailure,
+            },
+          } as const;
         return { kind: "published" } as const;
       });
     });
-  } catch {
-    return { kind: "evidence-failed" };
+  } catch (error) {
+    return {
+      kind: "evidence-failed",
+      diagnostic: {
+        stage: "publication-lock",
+        reason: classifyLaunchReadinessStoreFailure(error),
+      },
+    };
   }
 }
 

@@ -4,9 +4,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { resolveSandboxHealthProbeUrl } from "../../../src/lib/actions/sandbox/forward-recovery.ts";
 import { shellQuote } from "../../../src/lib/core/shell-quote.ts";
 import { resolveGatewayLogPathForPort } from "../../../src/lib/onboard/gateway/state-dir.ts";
 import {
+  type ManagedImagePlatform,
   type ManagedImageContractCatalog,
   type ManagedImageContractV1,
   managedImagePlatformForNodeArchitecture,
@@ -14,7 +17,12 @@ import {
   SHIPPED_MANAGED_IMAGE_AGENTS,
   type ShippedManagedImageAgent,
 } from "../../../src/lib/onboard/managed-image/contract.ts";
+import {
+  EXTERNAL_IMAGE_AGENTS,
+  type ExternalImageAgent,
+} from "../../../src/lib/onboard/workload/source.ts";
 import type { ArtifactSink } from "../fixtures/artifacts.ts";
+import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
   assertExitZero,
@@ -27,11 +35,15 @@ import {
 } from "../fixtures/clients/index.ts";
 import { expect } from "../fixtures/e2e-test.ts";
 import {
-  type DockerBuildGuard,
-  assertNoDockerfileBuild,
-  createDockerBuildGuard,
+  type ContainerBuildGuard,
+  assertNoLocalImageBuild,
+  countLocalImageBuildCommands,
+  createContainerBuildGuard,
 } from "../fixtures/docker-build-guard.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  startFakeOpenAiCompatibleServer,
+  type FakeOpenAiCompatibleRequest,
+} from "../fixtures/fake-openai-compatible.ts";
 import { captureIssue4462FailureDiagnostics } from "../fixtures/issue-4462-diagnostics.ts";
 import { initializeGatewayForCleanup } from "../fixtures/gateway-runtime-start.ts";
 import type { LifecyclePhaseFixture } from "../fixtures/phases/lifecycle.ts";
@@ -48,9 +60,13 @@ const OPENCLAW_POST_RESTART_READY_TIMEOUT_MS =
   (OPENCLAW_POST_RESTART_READY_TIMEOUT_SECONDS + 10) * 1_000;
 const HERMES_BOUNDARY_SENTINEL = "SENTINEL_MANAGED_RESTART_RAW_SECRET";
 const HERMES_BOUNDARY_BACKUP = "/tmp/nemoclaw-hermes-env-before-restart-refusal";
+const MANAGED_ACTIVATION_DELETE_SETTLEMENT_DELAYS_MS = [1_000, 1_000, 1_000] as const;
 const ONBOARD_FAILURE_STARTUP_SIGNALS = {
   setupStarted: "Setting up NemoClaw",
 } as const;
+export const ONBOARD_FAILURE_LOG_ARTIFACT_OPTIONS = Object.freeze({
+  persistArtifacts: true as const,
+});
 type OnboardFailureStartupSignal = keyof typeof ONBOARD_FAILURE_STARTUP_SIGNALS;
 
 export function summarizeOnboardFailureStartupSignals(
@@ -83,6 +99,11 @@ const SANDBOX_NAMES: Record<ShippedManagedImageAgent, string> = {
   hermes: "mi-act-hermes",
   "langchain-deepagents-code": "mi-act-dcode",
 };
+const EXTERNAL_IMAGE_SANDBOX_NAMES: Record<ExternalImageAgent, string> = {
+  openclaw: "ext-img-openclaw",
+  hermes: "ext-img-hermes",
+};
+type ContainerEngine = "docker" | "podman";
 type RuntimeFixtures = {
   readonly artifacts: ArtifactSink;
   readonly cleanup: CleanupRegistry;
@@ -101,6 +122,33 @@ export function managedActivationOnboardArgs(
     "onboard",
     "--temp-managed-runtime-catalog",
     catalogPath,
+    "--fresh",
+    "--recreate-sandbox",
+    "--non-interactive",
+    "--yes",
+    "--no-gpu",
+    "--agent",
+    agent,
+    "--name",
+    sandboxName,
+  ];
+}
+
+export function externalImageActivationAgents(
+  _containerEngine: ContainerEngine,
+): readonly ExternalImageAgent[] {
+  return EXTERNAL_IMAGE_AGENTS;
+}
+
+export function externalImageActivationOnboardArgs(
+  reference: string,
+  agent: ExternalImageAgent,
+  sandboxName: string,
+): string[] {
+  return [
+    "onboard",
+    "--from-image",
+    reference,
     "--fresh",
     "--recreate-sandbox",
     "--non-interactive",
@@ -155,10 +203,11 @@ function exactCatalog(
 }
 
 function commandEnv(
-  guard: DockerBuildGuard,
+  guard: ContainerBuildGuard,
   catalogPath: string,
   endpointUrl: string,
 ): NodeJS.ProcessEnv {
+  const gatewayRuntime = process.env.NEMOCLAW_GATEWAY_RUNTIME === "podman" ? "podman" : "docker";
   return {
     ...guard.env,
     COMPATIBLE_API_KEY: API_KEY,
@@ -166,13 +215,14 @@ function commandEnv(
     NEMOCLAW_COMPAT_MODEL: MODEL,
     NEMOCLAW_ENDPOINT_URL: endpointUrl,
     NEMOCLAW_IGNORE_RUNTIME_RESOURCES: "1",
+    NEMOCLAW_GATEWAY_RUNTIME: gatewayRuntime,
     NEMOCLAW_MANAGED_ACTIVATION_CATALOG: catalogPath,
     NEMOCLAW_MODEL: MODEL,
     NEMOCLAW_NON_INTERACTIVE: "1",
     NEMOCLAW_PREFERRED_API: "openai-completions",
     NEMOCLAW_PROVIDER: "custom",
     NEMOCLAW_RECREATE_SANDBOX: "1",
-    OPENSHELL_DRIVERS: "docker",
+    OPENSHELL_DRIVERS: gatewayRuntime,
     OPENSHELL_GATEWAY: GATEWAY,
   };
 }
@@ -204,6 +254,7 @@ export function managedActivationPostRestartAgentTurnScript(
   agent: ShippedManagedImageAgent,
   phase: "before" | "boundary" | "after",
   command: readonly string[],
+  healthProbeUrl = "http://127.0.0.1:18789/health",
 ): TrustedSandboxShellScript | null {
   if (agent !== "openclaw" || phase !== "after") return null;
 
@@ -211,7 +262,7 @@ export function managedActivationPostRestartAgentTurnScript(
 deadline=$(( $(date +%s) + ${OPENCLAW_POST_RESTART_READY_TIMEOUT_SECONDS} ))
 last_status=000
 while [ "$(date +%s)" -lt "$deadline" ]; do
-  last_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 2 http://127.0.0.1:18789/health || true)"
+  last_status="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --max-time 2 ${shellQuote(healthProbeUrl)} || true)"
   case "$last_status" in
     200|401) break ;;
   esac
@@ -228,14 +279,77 @@ exec ${command.map((argument) => shellQuote(argument)).join(" ")}
 `);
 }
 
-function registryDocument(): {
-  sandboxes?: Record<string, { workload?: Record<string, unknown> }>;
-} {
-  const registryPath = path.join(os.homedir(), ".nemoclaw", "sandboxes.json");
+interface ExternalImageRegistryDocument {
+  sandboxes?: Record<
+    string,
+    { toolDisclosure?: "progressive" | "direct"; workload?: Record<string, unknown> }
+  >;
+}
+
+function externalImageRegistryPath(): string {
+  return path.join(os.homedir(), ".nemoclaw", "sandboxes.json");
+}
+
+function registryDocument(): ExternalImageRegistryDocument {
+  const registryPath = externalImageRegistryPath();
   if (!fs.existsSync(registryPath)) return {};
-  return JSON.parse(fs.readFileSync(registryPath, "utf8")) as {
-    sandboxes?: Record<string, { workload?: Record<string, unknown> }>;
+  return JSON.parse(fs.readFileSync(registryPath, "utf8")) as ExternalImageRegistryDocument;
+}
+
+function replaceExternalImageReceipt(sandboxName: string, workload: Record<string, unknown>): void {
+  const registryPath = externalImageRegistryPath();
+  const registry = registryDocument();
+  const entry = registry.sandboxes?.[sandboxName];
+  if (!entry) return;
+  entry.workload = workload;
+  fs.writeFileSync(registryPath, `${JSON.stringify(registry, null, 2)}\n`, "utf8");
+}
+
+export function normalizeExternalImageRuntimeId(
+  containerEngine: ContainerEngine,
+  value: string,
+): string {
+  const normalized = value.trim();
+  if (containerEngine === "podman" && /^[a-f0-9]{64}$/u.test(normalized)) {
+    return `sha256:${normalized}`;
+  }
+  return normalized;
+}
+
+async function inspectRuntimeImageId(
+  host: HostCliClient,
+  containerEngine: ContainerEngine,
+  reference: string,
+  artifactName: string,
+  env: NodeJS.ProcessEnv,
+): Promise<Awaited<ReturnType<HostCliClient["command"]>>> {
+  const result = await host.command(
+    containerEngine,
+    ["image", "inspect", "--format", "{{.Id}}", reference],
+    {
+      artifactName,
+      env,
+      timeoutMs: 30_000,
+    },
+  );
+  return {
+    ...result,
+    stdout: normalizeExternalImageRuntimeId(containerEngine, result.stdout),
   };
+}
+
+async function inspectRuntimeSandboxContainerId(
+  host: HostCliClient,
+  containerEngine: ContainerEngine,
+  sandboxName: string,
+  artifactName: string,
+  env: NodeJS.ProcessEnv,
+): Promise<Awaited<ReturnType<HostCliClient["command"]>>> {
+  return await host.command(
+    containerEngine,
+    ["ps", "-aq", "--filter", `label=openshell.ai/sandbox-name=${sandboxName}`],
+    { artifactName, env, timeoutMs: 30_000 },
+  );
 }
 
 function expectManagedReceipt(sandboxName: string, contract: ManagedImageContractV1): void {
@@ -250,15 +364,58 @@ function expectManagedReceipt(sandboxName: string, contract: ManagedImageContrac
   });
 }
 
-async function runAgentTurn(
+export function externalImageActivationMatches(input: {
+  readonly agent: ExternalImageAgent;
+  readonly reference: string;
+  readonly platform: ManagedImagePlatform;
+  readonly onboardExitCode: number | null;
+  readonly destroyExitCode: number | null;
+  readonly beforeInspectExitCode: number | null;
+  readonly afterInspectExitCode: number | null;
+  readonly beforeImageId: string;
+  readonly afterImageId: string;
+  readonly toolDisclosure: unknown;
+  readonly receipt: unknown;
+}): boolean {
+  const receipt = input.receipt;
+  return (
+    input.onboardExitCode === 0 &&
+    input.destroyExitCode === 0 &&
+    input.beforeInspectExitCode === 0 &&
+    input.afterInspectExitCode === 0 &&
+    /^sha256:[0-9a-f]{64}$/u.test(input.beforeImageId) &&
+    input.afterImageId === input.beforeImageId &&
+    input.toolDisclosure === "progressive" &&
+    typeof receipt === "object" &&
+    receipt !== null &&
+    !Array.isArray(receipt) &&
+    (receipt as Record<string, unknown>).schemaVersion === 1 &&
+    (receipt as Record<string, unknown>).kind === "external-image" &&
+    (receipt as Record<string, unknown>).reference === input.reference &&
+    (receipt as Record<string, unknown>).platform === input.platform &&
+    (receipt as Record<string, unknown>).runtimeImageContentId === input.beforeImageId &&
+    (receipt as Record<string, unknown>).shared === true
+  );
+}
+
+export async function runManagedActivationAgentTurn(
   sandbox: SandboxClient,
   agent: ShippedManagedImageAgent,
   sandboxName: string,
   phase: "before" | "boundary" | "after",
   env: NodeJS.ProcessEnv,
+  observeRequests?: () => readonly FakeOpenAiCompatibleRequest[],
 ): Promise<void> {
+  const requestStart = observeRequests?.().length ?? 0;
   const command = agentTurnCommand(agent, `managed-${agent}-${phase}-${Date.now()}`);
-  const postRestartScript = managedActivationPostRestartAgentTurnScript(agent, phase, command);
+  const postRestartScript = managedActivationPostRestartAgentTurnScript(
+    agent,
+    phase,
+    command,
+    agent === "openclaw" && phase === "after"
+      ? resolveSandboxHealthProbeUrl(sandboxName)
+      : undefined,
+  );
   const options = {
     artifactName: `${agent}-agent-turn-${phase}-restart`,
     env,
@@ -273,6 +430,19 @@ async function runAgentTurn(
   expect(result.exitCode === 0 && /\bPONG\b/iu.test(resultText(result)), resultText(result)).toBe(
     true,
   );
+  observeRequests &&
+    expect(
+      observeRequests()
+        .slice(requestStart)
+        .some(
+          (request) =>
+            request.auth === "ok" &&
+            request.method === "POST" &&
+            request.path === "/v1/chat/completions" &&
+            request.model === MODEL,
+        ),
+      `${sandboxName} ${phase} turn must send a new authenticated completion to its selected endpoint and model`,
+    ).toBe(true);
 }
 
 export function managedOpenClawSubagentCommand(sessionId: string): string[] {
@@ -281,6 +451,24 @@ export function managedOpenClawSubagentCommand(sessionId: string): string[] {
       ? "NEMOCLAW_MANAGED_SUBAGENT: use sessions_spawn once with task 'Reply with exactly one word: PONG', wait for its result, then reply PONG"
       : value,
   );
+}
+
+export function managedOpenClawSubagentSucceeded(stdout: string): boolean {
+  try {
+    const response = JSON.parse(stdout);
+    const meta = response?.result?.meta;
+    return (
+      response?.status === "ok" &&
+      meta?.aborted === false &&
+      meta?.toolSummary?.failures === 0 &&
+      Array.isArray(meta?.agentMeta?.terminalReceipt?.successfulToolNames) &&
+      meta.agentMeta.terminalReceipt.successfulToolNames.includes("sessions_spawn") &&
+      Array.isArray(response?.result?.payloads) &&
+      response.result.payloads.some((payload: { text?: string }) => payload?.text === "PONG")
+    );
+  } catch {
+    return false;
+  }
 }
 
 async function runOpenClawSubagentTurn(
@@ -298,12 +486,13 @@ async function runOpenClawSubagentTurn(
       timeoutMs: AGENT_TIMEOUT_MS,
     },
   );
-  expect(result.exitCode === 0 && /\bPONG\b/iu.test(resultText(result)), resultText(result)).toBe(
-    true,
-  );
+  expect(
+    result.exitCode === 0 && managedOpenClawSubagentSucceeded(result.stdout),
+    resultText(result),
+  ).toBe(true);
 }
 
-export function managedActivationOpenClawPluginScript(): string {
+export function managedActivationOpenClawPluginScript(home = "/sandbox"): string {
   const packageJson = JSON.stringify({
     name: "@nemoclaw/managed-activation-native-plugin",
     version: "1.0.0",
@@ -322,14 +511,19 @@ export function managedActivationOpenClawPluginScript(): string {
   });
   const entrypoint =
     'export default { id: "managed-activation-native", name: "Managed Activation Native Plugin", version: "1.0.0", register() {} };\n';
+  const dotenv = shellQuote(path.posix.join(home, ".openclaw", ".env"));
   return [
-    "source_dir=/sandbox/managed-activation-native-plugin",
+    `source_dir=${shellQuote(path.posix.join(home, "managed-activation-native-plugin"))}`,
     'rm -rf -- "$source_dir"',
     'mkdir -p -- "$source_dir"',
     `printf '%s' ${shellQuote(packageJson)} > "$source_dir/package.json"`,
     `printf '%s' ${shellQuote(manifest)} > "$source_dir/openclaw.plugin.json"`,
     `printf '%s' ${shellQuote(entrypoint)} > "$source_dir/index.js"`,
-    'HOME=/sandbox openclaw plugins install --force --accept-capabilities "$source_dir"',
+    // This fixture uses synthetic credentials. Retain native bootstrap errors
+    // across restart without replacing an existing native dotenv file.
+    `(umask 077; printf 'OPENCLAW_DEBUG=1\\n' > "$source_dir/bootstrap.env")`,
+    `mv --update=none -T -- "$source_dir/bootstrap.env" ${dotenv}`,
+    `HOME=${shellQuote(home)} openclaw plugins install --force --accept-capabilities "$source_dir"`,
   ].join("\n");
 }
 
@@ -409,7 +603,7 @@ async function proveHermesRestartSecretBoundary(
       !output.includes(HERMES_BOUNDARY_SENTINEL),
     output,
   ).toBe(true);
-  await runAgentTurn(sandbox, "hermes", sandboxName, "boundary", env);
+  await runManagedActivationAgentTurn(sandbox, "hermes", sandboxName, "boundary", env);
 }
 
 export async function preclean(
@@ -442,13 +636,69 @@ export async function preclean(
   });
 }
 
+function outputContainsDeletingSandbox(
+  result: Parameters<typeof outputContainsSandbox>[0],
+  sandboxName: string,
+): boolean {
+  return resultText(result)
+    .replace(/\u001b\[[0-9;]*m/gu, "")
+    .split(/\r?\n/u)
+    .some((line) => {
+      const fields = line.trim().split(/\s+/u);
+      return fields[0] === sandboxName && fields.at(-1) === "Deleting";
+    });
+}
+
+/** Wait only for OpenShell's accepted delete to leave its read-only Deleting phase. */
+export async function waitForManagedActivationSandboxDeletion(
+  sandbox: Pick<SandboxClient, "list">,
+  sandboxName: string,
+  env: NodeJS.ProcessEnv,
+  options: { readonly sleep?: (delayMs: number) => Promise<void> } = {},
+): Promise<Awaited<ReturnType<SandboxClient["list"]>>> {
+  const wait = options.sleep ?? (async (delayMs: number) => await sleep(delayMs));
+  for (let attempt = 1; ; attempt += 1) {
+    const observation = await sandbox.list({
+      artifactName: `post-destroy-openshell-list-${sandboxName}-attempt-${attempt}`,
+      env,
+      timeoutMs: 30_000,
+    });
+    if (observation.exitCode !== 0) return observation;
+    if (!outputContainsSandbox(observation, sandboxName)) return observation;
+    const delayMs = MANAGED_ACTIVATION_DELETE_SETTLEMENT_DELAYS_MS[attempt - 1];
+    if (delayMs === undefined || !outputContainsDeletingSandbox(observation, sandboxName)) {
+      return observation;
+    }
+    await wait(delayMs);
+  }
+}
+
+export async function waitForManagedActivationSandboxAbsence(
+  sandbox: SandboxClient,
+  sandboxName: string,
+  env: NodeJS.ProcessEnv,
+): Promise<void> {
+  await pollUntil({
+    artifactPrefix: `post-destroy-openshell-list-${sandboxName}`,
+    deadlineMs: 30_000,
+    delayMs: 1_000,
+    probe: async (_attempt, artifactName) => sandbox.list({ artifactName, env, timeoutMs: 10_000 }),
+    terminal: (result) =>
+      result.exitCode === 0
+        ? undefined
+        : `list OpenShell sandboxes after managed activation destroy failed: ${resultText(result)}`,
+    accept: (result) => !outputContainsSandbox(result, sandboxName),
+  });
+}
+
 async function verifyExactCleanup(
   host: HostCliClient,
   sandbox: SandboxClient,
   sandboxName: string,
   env: NodeJS.ProcessEnv,
 ): Promise<void> {
-  const settled = await pollUntil({
+  const containerEngine = env.NEMOCLAW_GATEWAY_RUNTIME === "podman" ? "podman" : "docker";
+  await pollUntil({
     artifactPrefix: `post-destroy-absence-${sandboxName}`,
     deadlineMs: 60_000,
     delayMs: 1_000,
@@ -459,10 +709,10 @@ async function verifyExactCleanup(
         timeoutMs: 30_000,
       });
       const containers = await host.command(
-        "docker",
+        containerEngine,
         ["ps", "-aq", "--filter", `label=openshell.ai/sandbox-name=${sandboxName}`],
         {
-          artifactName: `${artifactName}-docker-inventory`,
+          artifactName: `${artifactName}-${containerEngine}-inventory`,
           env,
           timeoutMs: 30_000,
         },
@@ -474,18 +724,15 @@ async function verifyExactCleanup(
         return `list OpenShell sandboxes after managed activation destroy failed: ${resultText(openshellList)}`;
       }
       if (containers.exitCode !== 0) {
-        return `inspect Docker inventory after managed activation destroy failed: ${resultText(containers)}`;
+        return `inspect ${containerEngine} inventory after managed activation destroy failed: ${resultText(containers)}`;
       }
       return undefined;
     },
     accept: ({ containers, openshellList }) =>
       !outputContainsSandbox(openshellList, sandboxName) && containers.stdout.trim() === "",
   });
-  const { containers, openshellList } = settled.value;
-  assertExitZero(openshellList, "list OpenShell sandboxes after managed activation destroy");
-  expect(outputContainsSandbox(openshellList, sandboxName), resultText(openshellList)).toBe(false);
-  assertExitZero(containers, "inspect Docker inventory after managed activation destroy");
-  expect(containers.stdout.trim(), resultText(containers)).toBe("");
+  // pollUntil returns only after both successful inventory commands prove
+  // absence. Its terminal and deadline failures already reject this cleanup.
 }
 
 function enterOnboardPhase(progress: TestProgress, agent: ShippedManagedImageAgent): void {
@@ -502,16 +749,16 @@ function enterOnboardPhase(progress: TestProgress, agent: ShippedManagedImageAge
   }
 }
 
-function enterGatewayRestartPhase(progress: TestProgress, agent: ShippedManagedImageAgent): void {
+function enterPublicLifecyclePhase(progress: TestProgress, agent: ShippedManagedImageAgent): void {
   switch (agent) {
     case "openclaw":
-      progress.phase("restart OpenShell gateway and recheck OpenClaw");
+      progress.phase("stop and start OpenClaw through public NemoClaw lifecycle");
       return;
     case "hermes":
-      progress.phase("restart OpenShell gateway and recheck Hermes");
+      progress.phase("stop and start Hermes through public NemoClaw lifecycle");
       return;
     case "langchain-deepagents-code":
-      progress.phase("restart OpenShell gateway and recheck Deep Agents Code");
+      progress.phase("stop and start Deep Agents Code through public NemoClaw lifecycle");
       return;
   }
 }
@@ -530,13 +777,18 @@ function enterCleanupPhase(progress: TestProgress, agent: ShippedManagedImageAge
   }
 }
 
-async function collectOnboardFailureDockerDiagnostics(
+export async function collectOnboardFailureRuntimeDiagnostics(
   artifacts: ArtifactSink,
   host: HostCliClient,
   agent: ShippedManagedImageAgent,
   sandboxName: string,
   env: NodeJS.ProcessEnv,
+  artifactRedactionValues: readonly string[] = [API_KEY],
 ): Promise<void> {
+  artifacts.addRedactionValues(artifactRedactionValues);
+  const containerEngine = env.NEMOCLAW_GATEWAY_RUNTIME === "podman" ? "podman" : "docker";
+  const managedLabel =
+    containerEngine === "podman" ? "openshell.managed=true" : "openshell.ai/managed-by=openshell";
   try {
     await host.command(
       "tail",
@@ -558,13 +810,13 @@ async function collectOnboardFailureDockerDiagnostics(
       },
     );
     const inventory = await host.command(
-      "docker",
+      containerEngine,
       [
         "ps",
         "--all",
         "--no-trunc",
         "--filter",
-        "label=openshell.ai/managed-by=openshell",
+        `label=${managedLabel}`,
         "--filter",
         `label=openshell.ai/sandbox-name=${sandboxName}`,
         "--format",
@@ -584,7 +836,7 @@ async function collectOnboardFailureDockerDiagnostics(
     await Promise.allSettled(
       containerIds.map((containerId, index) =>
         host.command(
-          "docker",
+          containerEngine,
           [
             "inspect",
             "--format",
@@ -602,11 +854,11 @@ async function collectOnboardFailureDockerDiagnostics(
     );
     await Promise.allSettled(
       containerIds.map(async (containerId, index) => {
-        const logs = await host.command("docker", ["logs", "--tail", "1000", containerId], {
+        const logs = await host.command(containerEngine, ["logs", "--tail", "1000", containerId], {
           artifactName: `managed-activation-onboard-failure-${agent}-container-${index + 1}-logs`,
           captureLimitBytes: 2 * 1024 * 1024,
           env,
-          persistArtifacts: false,
+          ...ONBOARD_FAILURE_LOG_ARTIFACT_OPTIONS,
           redactionValues: [API_KEY],
           timeoutMs: 30_000,
         });
@@ -616,6 +868,37 @@ async function collectOnboardFailureDockerDiagnostics(
           `managed-activation-onboard-failure-${agent}-container-${index + 1}-startup-signals.json`,
           summarizeOnboardFailureStartupSignals(output),
         );
+        const copyRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-managed-startup-log-"));
+        const copiedLog = path.join(copyRoot, "nemoclaw-start.log");
+        try {
+          const copy = await host.command(
+            containerEngine,
+            ["cp", `${containerId}:/tmp/nemoclaw-start.log`, copiedLog],
+            {
+              artifactName: `managed-activation-onboard-failure-${agent}-container-${index + 1}-startup-log-copy`,
+              env,
+              redactionValues: [API_KEY],
+              timeoutMs: 30_000,
+            },
+          );
+          if (copy.exitCode !== 0) return;
+          const descriptor = fs.openSync(
+            copiedLog,
+            fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+          );
+          try {
+            const stat = fs.fstatSync(descriptor);
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2 * 1024 * 1024) return;
+            await artifacts.writeText(
+              `managed-activation-onboard-failure-${agent}-container-${index + 1}-nemoclaw-start.log`,
+              fs.readFileSync(descriptor, "utf8"),
+            );
+          } finally {
+            fs.closeSync(descriptor);
+          }
+        } finally {
+          fs.rmSync(copyRoot, { recursive: true, force: true });
+        }
       }),
     );
   } catch {
@@ -623,13 +906,14 @@ async function collectOnboardFailureDockerDiagnostics(
   }
 }
 
-async function qualifyAgent(
+export async function qualifyAgent(
   fixtures: RuntimeFixtures,
-  guard: DockerBuildGuard,
+  guard: ContainerBuildGuard,
   catalogPath: string,
   endpointUrl: string,
   agent: ShippedManagedImageAgent,
   contract: ManagedImageContractV1,
+  observeRequests?: () => readonly FakeOpenAiCompatibleRequest[],
 ): Promise<void> {
   const { artifacts, cleanup, host, lifecycle, progress, sandbox } = fixtures;
   const sandboxName = SANDBOX_NAMES[agent];
@@ -652,18 +936,20 @@ async function qualifyAgent(
   );
   if (onboard.exitCode !== 0) {
     await captureManagedImageOnboardPairingDiagnostics(sandbox, agent, sandboxName, env);
-    await collectOnboardFailureDockerDiagnostics(artifacts, host, agent, sandboxName, env);
+    await collectOnboardFailureRuntimeDiagnostics(artifacts, host, agent, sandboxName, env);
   }
   expect(onboard.exitCode, resultText(onboard)).toBe(0);
-  expectManagedReceipt(sandboxName, contract);
-  await runAgentTurn(sandbox, agent, sandboxName, "before", env);
+  if (agent === "openclaw") {
+    await approveOpenClawAdminScope(host, sandbox, sandboxName, env, [API_KEY]);
+  }
+  await runManagedActivationAgentTurn(sandbox, agent, sandboxName, "before", env, observeRequests);
   if (agent === "openclaw") await runOpenClawSubagentTurn(sandbox, sandboxName, env);
   if (agent === "hermes") {
     progress.phase("prove Hermes secret-boundary refusal before native restart");
     await proveHermesRestartSecretBoundary(host, sandbox, sandboxName, env);
   }
   const marker = `managed-activation-${agent}-${Date.now()}`;
-  const writeMarker = await sandbox.execShell(
+  await sandbox.execShell(
     sandboxName,
     trustedSandboxShellScript(
       [
@@ -680,13 +966,32 @@ async function qualifyAgent(
       timeoutMs: 30_000,
     },
   );
-  expect(writeMarker.exitCode, resultText(writeMarker)).toBe(0);
 
-  enterGatewayRestartPhase(progress, agent);
-  await lifecycle.restartGatewayRuntime({ delayMs: 2_000, sandboxName });
-  await lifecycle.waitForGatewayConnected({ attempts: 60, intervalMs: 5_000 });
-  await lifecycle.assertSandboxReadyAfterGatewayRestart(sandboxName, {
-    artifactNamePrefix: `${agent}-post-restart-ready`,
+  enterPublicLifecyclePhase(progress, agent);
+  const stop = await host.nemoclaw([sandboxName, "stop"], {
+    artifactName: `${agent}-public-stop`,
+    env,
+    redactionValues: [API_KEY],
+    timeoutMs: 120_000,
+  });
+  if (stop.exitCode !== 0) {
+    await collectOnboardFailureRuntimeDiagnostics(artifacts, host, agent, sandboxName, env);
+  }
+  const start = await host.nemoclaw([sandboxName, "start"], {
+    artifactName: `${agent}-public-start`,
+    env,
+    redactionValues: [API_KEY],
+    timeoutMs: 10 * 60_000,
+  });
+  if (stop.exitCode === 0 && start.exitCode !== 0) {
+    await collectOnboardFailureRuntimeDiagnostics(artifacts, host, agent, sandboxName, env);
+  }
+  expect(
+    stop.exitCode === 0 && start.exitCode === 0,
+    `${resultText(stop)}\n${resultText(start)}`,
+  ).toBe(true);
+  await lifecycle.waitForSandboxReadyAfterGatewayRestart(sandboxName, {
+    artifactNamePrefix: `${agent}-post-public-start-ready`,
     env,
   });
   expectManagedReceipt(sandboxName, contract);
@@ -703,7 +1008,7 @@ async function qualifyAgent(
         .join("\n"),
     ),
     {
-      artifactName: `${agent}-read-durable-marker`,
+      artifactName: `${agent}-read-durable-marker-after-public-lifecycle`,
       env,
       timeoutMs: 30_000,
     },
@@ -712,7 +1017,7 @@ async function qualifyAgent(
     readMarker.exitCode === 0 && readMarker.stdout.trim() === marker,
     resultText(readMarker),
   ).toBe(true);
-  await runAgentTurn(sandbox, agent, sandboxName, "after", env);
+  await runManagedActivationAgentTurn(sandbox, agent, sandboxName, "after", env, observeRequests);
 
   enterCleanupPhase(progress, agent);
   await sandbox.cleanupSandbox(sandboxName, {
@@ -723,36 +1028,220 @@ async function qualifyAgent(
   await verifyExactCleanup(host, sandbox, sandboxName, env);
 }
 
+async function qualifyExternalImage(
+  fixtures: RuntimeFixtures,
+  guard: ContainerBuildGuard,
+  containerEngine: ContainerEngine,
+  catalogPath: string,
+  endpointUrl: string,
+  agent: ExternalImageAgent,
+  contract: ManagedImageContractV1,
+  observeRequests?: () => readonly FakeOpenAiCompatibleRequest[],
+): Promise<{
+  readonly agent: ExternalImageAgent;
+  readonly reference: string;
+  readonly platform: ManagedImagePlatform;
+  readonly runtimeImageContentId: string;
+  readonly ready: true;
+  readonly retainedAfterDestroy: boolean;
+  readonly rebuilt: boolean;
+  readonly verified: boolean;
+}> {
+  const { artifacts, cleanup, host, lifecycle, sandbox } = fixtures;
+  const sandboxName = EXTERNAL_IMAGE_SANDBOX_NAMES[agent];
+  const env = commandEnv(guard, catalogPath, endpointUrl);
+  cleanup.trackDisposable(`delete external-image sandbox ${sandboxName}`, () =>
+    sandbox.cleanupSandbox(sandboxName, { env, timeoutMs: 60_000 }),
+  );
+  cleanup.trackSandbox(host, sandboxName, { env, timeoutMs: 3 * 60_000 });
+  await preclean(host, lifecycle, sandbox, sandboxName, env);
+
+  const onboard = await host.nemoclaw(
+    externalImageActivationOnboardArgs(contract.reference, agent, sandboxName),
+    {
+      artifactName: `external-image-onboard-${agent}`,
+      env,
+      redactionValues: [API_KEY],
+      timeoutMs: ONBOARD_TIMEOUT_MS,
+    },
+  );
+  if (onboard.exitCode !== 0) {
+    await captureManagedImageOnboardPairingDiagnostics(sandbox, agent, sandboxName, env);
+    await collectOnboardFailureRuntimeDiagnostics(artifacts, host, agent, sandboxName, env);
+    return Promise.reject(
+      new Error(`external image onboard ${agent} failed:\n${resultText(onboard)}`),
+    );
+  }
+  await lifecycle.waitForSandboxReadyAfterGatewayRestart(sandboxName, {
+    artifactNamePrefix: `external-image-${agent}-ready`,
+    env,
+  });
+  await runManagedActivationAgentTurn(sandbox, agent, sandboxName, "before", env, observeRequests);
+
+  const beforeInspection = await inspectRuntimeImageId(
+    host,
+    containerEngine,
+    contract.reference,
+    `external-image-${agent}-identity-before-lifecycle`,
+    env,
+  );
+  let registryEntry = registryDocument().sandboxes?.[sandboxName];
+  let receipt = registryEntry?.workload;
+  let rebuilt = false;
+  let identityDriftRejected = false;
+
+  if (agent === "openclaw" && !receipt) {
+    return Promise.reject(
+      new Error("external-image OpenClaw receipt missing before identity drift validation"),
+    );
+  }
+  if (agent === "openclaw" && receipt) {
+    const sourceContainer = await inspectRuntimeSandboxContainerId(
+      host,
+      containerEngine,
+      sandboxName,
+      "external-image-openclaw-container-before-drifted-rebuild",
+      env,
+    );
+    replaceExternalImageReceipt(sandboxName, {
+      ...receipt,
+      runtimeImageContentId: `sha256:${"0".repeat(64)}`,
+    });
+    try {
+      const rejectedRebuild = await host.nemoclaw([sandboxName, "rebuild", "--yes"], {
+        artifactName: "external-image-openclaw-rebuild-rejects-identity-drift",
+        env,
+        redactionValues: [API_KEY],
+        timeoutMs: 10 * 60_000,
+      });
+      const retainedContainer = await inspectRuntimeSandboxContainerId(
+        host,
+        containerEngine,
+        sandboxName,
+        "external-image-openclaw-container-after-drifted-rebuild",
+        env,
+      );
+      identityDriftRejected =
+        rejectedRebuild.exitCode !== 0 &&
+        resultText(rejectedRebuild).includes(
+          "the inspected image identity does not match the durable external-image receipt",
+        ) &&
+        sourceContainer.exitCode === 0 &&
+        retainedContainer.exitCode === 0 &&
+        /^[a-f0-9]{12,64}$/u.test(sourceContainer.stdout.trim()) &&
+        retainedContainer.stdout.trim() === sourceContainer.stdout.trim();
+    } finally {
+      replaceExternalImageReceipt(sandboxName, receipt);
+    }
+  }
+
+  const rebuild = await host.nemoclaw([sandboxName, "rebuild", "--yes"], {
+    artifactName: `external-image-${agent}-rebuild`,
+    env,
+    redactionValues: [API_KEY],
+    timeoutMs: ONBOARD_TIMEOUT_MS,
+  });
+  if (rebuild.exitCode === 0) {
+    await lifecycle.waitForSandboxReadyAfterGatewayRestart(sandboxName, {
+      artifactNamePrefix: `external-image-${agent}-ready-after-rebuild`,
+      env,
+    });
+    if (agent === "openclaw") {
+      // Rebuild rotates the machine-local pairing authority instead of
+      // restoring it. Explicitly approve the replacement's fresh admin scope
+      // before exercising the same privileged CLI boundary again.
+      await approveOpenClawAdminScope(host, sandbox, sandboxName, env, [API_KEY]);
+    }
+    await runManagedActivationAgentTurn(sandbox, agent, sandboxName, "after", env, observeRequests);
+    rebuilt = true;
+  } else {
+    await collectOnboardFailureRuntimeDiagnostics(artifacts, host, agent, sandboxName, env);
+  }
+  registryEntry = registryDocument().sandboxes?.[sandboxName];
+  receipt = registryEntry?.workload;
+
+  const destroy = await host.destroySandbox(sandboxName, {
+    artifactName: `external-image-destroy-${agent}`,
+    env,
+    redactionValues: [API_KEY],
+    timeoutMs: 15 * 60_000,
+  });
+  await verifyExactCleanup(host, sandbox, sandboxName, env);
+  const afterInspection = await inspectRuntimeImageId(
+    host,
+    containerEngine,
+    contract.reference,
+    `external-image-${agent}-identity-after-destroy`,
+    env,
+  );
+  const imageId = beforeInspection.stdout.trim();
+  const retainedImageId = afterInspection.stdout.trim();
+  const verified = externalImageActivationMatches({
+    agent,
+    reference: contract.reference,
+    platform: contract.platform,
+    onboardExitCode: onboard.exitCode,
+    destroyExitCode: destroy.exitCode,
+    beforeInspectExitCode: beforeInspection.exitCode,
+    afterInspectExitCode: afterInspection.exitCode,
+    beforeImageId: imageId,
+    afterImageId: retainedImageId,
+    toolDisclosure: registryEntry?.toolDisclosure,
+    receipt,
+  });
+
+  return {
+    agent,
+    reference: contract.reference,
+    platform: contract.platform,
+    runtimeImageContentId: imageId,
+    ready: true,
+    retainedAfterDestroy:
+      afterInspection.exitCode === 0 && retainedImageId !== "" && retainedImageId === imageId,
+    rebuilt,
+    verified: verified && rebuilt && (agent !== "openclaw" || identityDriftRejected),
+  };
+}
+
 export async function qualifyManagedImageActivation(fixtures: RuntimeFixtures): Promise<void> {
   const { artifacts, cleanup, host, progress } = fixtures;
   progress.phase("validate exact candidate catalog and host runtime");
   const catalogPath = requiredCatalogPath();
   const contracts = exactCatalog(catalogPath);
-  const guard = createDockerBuildGuard();
-  cleanup.trackDisposable("remove managed activation Docker guard", guard.dispose);
+  const containerEngine: ContainerEngine =
+    process.env.NEMOCLAW_GATEWAY_RUNTIME === "podman" ? "podman" : "docker";
+  const guard = createContainerBuildGuard(containerEngine);
+  cleanup.trackDisposable(
+    `remove managed activation ${containerEngine} build guard`,
+    guard.dispose,
+  );
   cleanup.trackGateway(host, GATEWAY, { env: guard.env, timeoutMs: 60_000 });
-  const docker = await host.command("docker", ["info"], {
-    artifactName: "managed-activation-docker-info",
+  const runtimeInfo = await host.command(containerEngine, ["info"], {
+    artifactName: `managed-activation-${containerEngine}-info`,
     env: guard.env,
     timeoutMs: 30_000,
   });
-  expect(docker.exitCode, resultText(docker)).toBe(0);
+  expect(runtimeInfo.exitCode, resultText(runtimeInfo)).toBe(0);
   const inference = await startFakeOpenAiCompatibleServer({
     apiKey: API_KEY,
     chatContent: "PONG",
     host: "0.0.0.0",
     model: MODEL,
+    port: 8000,
     progress,
     publicHost: "host.openshell.internal",
     requireAuth: true,
     requireAuthModels: true,
     requestCanaryMarker: "NEMOCLAW_MANAGED_SUBAGENT",
     toolCallOnCanary: {
-      name: "sessions_spawn",
+      name: "tool_call",
       arguments: JSON.stringify({
-        task: "Reply with exactly one word: PONG",
-        mode: "run",
-        cleanup: "delete",
+        id: "sessions_spawn",
+        args: {
+          task: "Reply with exactly one word: PONG",
+          mode: "run",
+          cleanup: "delete",
+        },
       }),
     },
   });
@@ -769,26 +1258,53 @@ export async function qualifyManagedImageActivation(fixtures: RuntimeFixtures): 
       inference.baseUrl,
       agent,
       contracts.get(agent)!,
+      agent === "hermes" ? inference.requests : undefined,
     );
   }
 
-  progress.phase("prove buildless all-agent activation");
+  progress.phase(
+    "prove buildless external-image onboarding, drift rejection, rebuild, and retention",
+  );
+  const externalImages = [];
+  for (const agent of externalImageActivationAgents(containerEngine)) {
+    externalImages.push(
+      await qualifyExternalImage(
+        fixtures,
+        guard,
+        containerEngine,
+        catalogPath,
+        inference.baseUrl,
+        agent,
+        contracts.get(agent)!,
+        agent === "hermes" ? inference.requests : undefined,
+      ),
+    );
+  }
   const trace = fs.existsSync(guard.tracePath) ? fs.readFileSync(guard.tracePath, "utf8") : "";
-  assertNoDockerfileBuild(trace);
+  const buildCommands = countLocalImageBuildCommands(trace);
+  assertNoLocalImageBuild(trace, containerEngine);
+  await artifacts.writeText(`${containerEngine}-argv.log`, trace);
+  await artifacts.writeJson("external-image-activation-summary.json", {
+    agents: externalImages,
+    buildCommands,
+    containerEngine,
+  });
   const chatRequests = inference
     .requests()
     .filter((request) => request.method === "POST" && request.path === "/v1/chat/completions");
-  expect(chatRequests.length).toBeGreaterThanOrEqual(SHIPPED_MANAGED_IMAGE_AGENTS.length * 2);
   expect(
-    chatRequests.every((request) => request.auth === "ok" && request.model === MODEL) &&
+    chatRequests.length >= SHIPPED_MANAGED_IMAGE_AGENTS.length * 2 &&
+      chatRequests.every((request) => request.auth === "ok" && request.model === MODEL) &&
       chatRequests.some((request) => request.requestCanaryPresent === true) &&
-      chatRequests.some((request) => request.toolResultPresent === true),
+      chatRequests.some((request) => request.toolResultPresent === true) &&
+      externalImages.every((image) => image.verified),
+    JSON.stringify({ chatRequests, externalImages }, null, 2),
   ).toBe(true);
-  await artifacts.writeText("docker-argv.log", trace);
   await artifacts.writeJson("managed-image-activation-summary.json", {
     agents: SHIPPED_MANAGED_IMAGE_AGENTS,
     agentTurns: chatRequests.length,
-    buildCommands: 0,
+    buildCommands,
+    containerEngine,
     catalog: [...contracts.values()].map((contract) => ({
       agent: contract.agent,
       reference: contract.reference,
@@ -798,16 +1314,24 @@ export async function qualifyManagedImageActivation(fixtures: RuntimeFixtures): 
     lifecycle: [
       "onboard",
       "agent-turn",
-      "openshell-gateway-restart",
+      "nemoclaw-stop",
+      "nemoclaw-start",
       "native-readiness",
+      "durable-marker",
       "agent-turn",
       "openshell-delete",
+      "external-image-onboard",
+      "external-image-identity-drift-rejection",
+      "external-image-rebuild",
+      "external-image-agent-turn",
+      "external-image-destroy",
     ],
   });
   await artifacts.target.complete({
     id: "managed-image-activation",
     agents: SHIPPED_MANAGED_IMAGE_AGENTS,
-    buildCommands: 0,
+    buildCommands,
     exactPublishedDigests: [...contracts.values()].map((contract) => contract.reference),
+    externalImageDigests: externalImages.map((image) => image.reference),
   });
 }

@@ -30,6 +30,12 @@ export const buildContextFingerprint = requireDist(
   "../../adapters/fs/build-context-fingerprint.js",
 );
 export const destroy = requireDist("./destroy.js");
+export const destroyPresence = requireDist(
+  "./destroy-presence.js",
+) as typeof import("../../src/lib/actions/sandbox/destroy-presence");
+export const dockerRuntime = requireDist(
+  "../../adapters/docker/run.js",
+) as typeof import("../../src/lib/adapters/docker/run");
 export const dockerImage = requireDist("../../adapters/docker/image.js");
 export const dockerInspect = requireDist("../../adapters/docker/inspect.js");
 export const gatewayDrift = requireDist("../../adapters/openshell/gateway-drift.js");
@@ -47,8 +53,23 @@ export const mcpBridgeSource = requireDist("./mcp-bridge-source.js");
 export const messaging = requireDist("../../messaging/index.js");
 export const messagingHostForwardLifecycle = requireDist("./messaging-host-forward-lifecycle.js");
 export const mutableConfigPerms = requireDist("../../sandbox/mutable-config-perms.js");
+export const nativeLocalProfile = requireDist(
+  "../../inference/native-local/profile.js",
+) as typeof import("../../src/lib/inference/native-local/profile");
 export const nim = requireDist("../../inference/nim.js");
 export const onboardCredentialEnv = requireDist("../../onboard/credential-env.js");
+export const managedWorkloadRebuild = requireDist(
+  "../../onboard/workload/rebuild.js",
+) as typeof import("../../src/lib/onboard/workload/rebuild");
+export const rebuildBackupPhase = requireDist(
+  "./rebuild-backup-phase.js",
+) as typeof import("../../src/lib/actions/sandbox/rebuild-backup-phase");
+export const rebuildDestroyPhase = requireDist(
+  "./rebuild-destroy-phase.js",
+) as typeof import("../../src/lib/actions/sandbox/rebuild-destroy-phase");
+export const rebuildRecreateJournal = requireDist(
+  "./rebuild-recreate-journal.js",
+) as typeof import("../../src/lib/actions/sandbox/rebuild-recreate-journal");
 export const onboardSession = requireDist("../../state/onboard-session.js");
 export const removedImmutabilityMigration = requireDist(
   "../../state/migrations/removed-immutability.js",
@@ -64,18 +85,33 @@ export const portableRetirementAuthority = requireDist(
 export const portableAgentLifecycle = requireDist(
   "../../onboard/experimental/portable-agent-lifecycle.js",
 );
+export const commandTransport = requireDist("../../adapters/sandbox/command-transport.js");
 export const processRecovery = requireDist("./process-recovery.js");
+export const portableReceiptReadiness = requireDist(
+  "../../onboard/experimental/portable-runtime-receipt-readiness.js",
+) as typeof import("../../src/lib/onboard/experimental/portable-runtime-receipt-readiness");
+export const pairingSettlement = requireDist(
+  "../../onboard/machine/finalization-deps.js",
+) as typeof import("../../src/lib/onboard/machine/finalization-deps");
+export const launchReadiness = requireDist(
+  "./launch-readiness.js",
+) as typeof import("../../src/lib/actions/sandbox/launch-readiness");
 export const openClawLifecycle = requireDist(
   "./runtime/openclaw-lifecycle.js",
 ) as typeof import("../../src/lib/actions/sandbox/runtime/openclaw-lifecycle");
 export const { rebuildOnboardDependencies } = requireDist("./rebuild-onboard-dependencies.js");
 export const rebuildCustomImagePreflight = requireDist("./rebuild-custom-image-preflight.js");
 export const rebuildFlowHelpers = requireDist("./rebuild-flow-helpers.js");
+export const snapshotBackup = requireDist("./snapshot/backup-authority.js");
 export const rebuildInference = requireDist("./inference-invocation-probe.js");
+export const rebuildProviderPreflight = requireDist("./rebuild-provider-preflight.js");
 export const rebuildManagedImage = requireDist("./rebuild-managed-image-preflight.js");
 export const rebuildMessagingConflict = requireDist("./rebuild-messaging-conflict-preflight.js");
 export const rebuildPreparedImageContext = requireDist("./rebuild-prepared-image-context.js");
 export const rebuildRoutePreflight = requireDist("./rebuild-preflight-guards.js");
+export const rebuildPreflightPhase = requireDist(
+  "./rebuild-preflight-phase.js",
+) as typeof import("../../src/lib/actions/sandbox/rebuild-preflight-phase");
 export const rebuildUsageNotice = requireDist("./rebuild-usage-notice.js");
 export const registry = requireDist("../../state/registry.js");
 export const crossPortRegistry = requireDist("../../state/registry/cross-port.js");
@@ -163,10 +199,14 @@ export type RebuildFlowTestHookOptions = {
 
 export function installRebuildFlowTestHooks(options: RebuildFlowTestHookOptions = {}): void {
   const restoreRebuildFlowEnv = snapshotEnv([
+    "HOME",
+    "NEMOCLAW_TEST_BASE_HOME",
     "NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE",
     "NEMOCLAW_SANDBOX_NAME",
   ]);
   beforeEach(() => {
+    process.env.HOME = createHarnessTempDir("nemoclaw-rebuild-home-");
+    process.env.NEMOCLAW_TEST_BASE_HOME = process.env.HOME;
     harnessRebuildBackups.splice(0);
     delete process.env.NEMOCLAW_SANDBOX_NAME;
     if (options.acceptThirdPartySoftware) {

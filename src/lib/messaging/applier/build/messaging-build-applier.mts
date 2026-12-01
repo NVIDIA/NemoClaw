@@ -19,8 +19,18 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { remediateReviewedOpenClawPluginArchive } from "../../../../../scripts/lib/openclaw-npm-remediation.mts";
+import {
+  describeOpenClawNpmRemediationTimeout,
+  OpenClawNpmRemediationCommandError,
+  OpenClawNpmPackageRecoveryError,
+  remediateInstalledOfficialOpenClawPlugin,
+  remediateReviewedOpenClawPluginArchive,
+} from "../../../../../scripts/lib/openclaw-npm-remediation.mts";
 import { packReviewedNpmArchive } from "../../../../../scripts/lib/reviewed-npm-archive.mts";
+import {
+  inspectOfficialOpenClawPluginInstall,
+  OfficialPluginProvenanceError,
+} from "../../../../../scripts/lib/verify-openclaw-official-plugin.mts";
 import { BUILT_IN_CHANNEL_MANIFESTS } from "../../channels/built-ins.ts";
 import type { ChannelAgentPackageRuntimeLockSpec, ChannelManifest } from "../../manifest/types.ts";
 import {
@@ -139,18 +149,9 @@ type OpenClawPluginInstall = {
   readonly pin: boolean;
 };
 
-// OpenClaw 2026.9.1 grants the channel-ingress queue only to bundled plugins or
-// installs whose record has official registry provenance. A reviewed npm-pack
-// archive records sourcePath/artifactKind and therefore cannot become a trusted
-// official install even when its package identity and SRI are correct. Keep this
-// list narrow: these packages require the privileged API and must be installed
-// through their exact `npm:` spec after the reviewed archive proof succeeds.
-const OPENCLAW_OFFICIAL_NPM_PLUGIN_IDS: Readonly<Record<string, string>> = Object.freeze({
-  "@openclaw/googlechat": "googlechat",
-});
-
 // Every trusted messaging plugin binds exact package identity, registry SRI,
-// registry tarball URL, and packed-byte SRI before local archive installation.
+// registry tarball URL, and packed-byte SRI before installation. Only third-party
+// plugins install from the local archive; official channels need npm provenance.
 // Keep these checks together when #5896 consolidates the archive installers.
 export const OPENCLAW_MESSAGING_PLUGIN_ARCHIVE_PROVENANCE_POLICY = Object.freeze({
   schemaVersion: 1,
@@ -174,6 +175,23 @@ function isPinnedHermesUvPackageSpec(spec: string): boolean {
 export class MessagingBuildApplierError extends Error {}
 
 class MessagingBuildCommandError extends MessagingBuildApplierError {}
+
+export class OfficialPluginRemediationError extends MessagingBuildApplierError {
+  readonly pluginId: string;
+  readonly couldNotStart: boolean;
+  readonly operation: OpenClawNpmRemediationCommandError["operation"];
+  readonly timedOut: boolean;
+  readonly timeoutMs: number;
+
+  constructor(pluginId: string, error: OpenClawNpmRemediationCommandError) {
+    super("Official OpenClaw plugin remediation command failed.");
+    this.pluginId = pluginId;
+    this.couldNotStart = error.couldNotStart;
+    this.operation = error.operation;
+    this.timedOut = error.timedOut;
+    this.timeoutMs = error.timeoutMs;
+  }
+}
 
 export const DEFAULT_MESSAGING_RUNTIME_PLAN_PATH =
   "/usr/local/share/nemoclaw/messaging-runtime-plan.json";
@@ -761,12 +779,16 @@ export function installOpenClawMessagingPlugins(plan: MessagingBuildPlan | null,
   installOpenClawPluginPackages(collectOpenClawMessagingPluginInstalls(plan, env), env);
 }
 
-function installOpenClawPluginPackages(installs: readonly OpenClawPluginInstall[], env: Env): void {
+function installOpenClawPluginPackages(
+  installs: readonly OpenClawPluginInstall[],
+  env: Env,
+  preserveEnablement = false,
+): void {
   for (const install of installs) {
     const installCache = install.runtimeLock
       ? requireWritableRuntimeInstallCache(install.runtimeLock, env)
       : undefined;
-    const installEnv = {
+    const installEnv: Env = {
       ...env,
       NPM_CONFIG_IGNORE_SCRIPTS: "true",
       npm_config_ignore_scripts: "true",
@@ -783,31 +805,63 @@ function installOpenClawPluginPackages(installs: readonly OpenClawPluginInstall[
     // fetched bytes in HOME/.npm in an earlier image layer.
     const packed = packVerifiedOpenClawPluginArchive(install, installEnv);
     try {
-      const packageName = exactNpmPackageName(install.spec);
-      const officialPluginId = packageName
-        ? OPENCLAW_OFFICIAL_NPM_PLUGIN_IDS[packageName]
-        : undefined;
-      // Most reviewed plugins install through `npm-pack:` so OpenClaw records
-      // exact resolved identity/integrity for the already-verified archive.
-      // Google Chat is the narrow exception above: 2026.9.1's ingress queue
-      // requires an official npm record with no sourcePath/artifactKind. npm
-      // pack has already verified and warmed the exact pinned artifact; prefer
-      // that cache while OpenClaw performs its registry-shaped install.
+      const officialPluginId = officialPluginIdFromManifest(install.spec, env);
+      // Official channels need registry provenance for the ingress queue.
+      // The verified archive warms the cache before the exact npm install.
+      // Third-party plugins retain their reviewed local archive installation.
       const installTarget = officialPluginId ? install.spec : `npm-pack:${packed.archivePath}`;
-      const commandEnv = officialPluginId
-        ? { ...installEnv, NPM_CONFIG_PREFER_OFFLINE: "true" }
+      const commandEnv: Env = officialPluginId
+        ? { ...installEnv, NPM_CONFIG_OFFLINE: "true", npm_config_offline: "true" }
         : installEnv;
       runCommand(
-        ["openclaw", "plugins", "install", "--force", "--accept-capabilities", installTarget],
+        [
+          "openclaw",
+          "plugins",
+          "install",
+          "--force",
+          "--accept-capabilities",
+          ...(preserveEnablement ? ["--no-enable"] : []),
+          installTarget,
+        ],
         commandEnv,
       );
       if (officialPluginId) {
-        const inspection = runCommand(
-          ["openclaw", "plugins", "inspect", officialPluginId, "--json"],
+        const packageDirectory = inspectOfficialOpenClawPluginInstall(
+          {
+            pluginId: officialPluginId,
+            packageSpec: install.npmPackageSpec!,
+            integrity: install.integrity!,
+          },
           commandEnv,
-          { emitOutput: false },
         );
-        verifyTrustedOfficialNpmInstall(install, officialPluginId, inspection);
+        const homeValue = (value: string | undefined) =>
+          value?.trim() && value.trim() !== "undefined" && value.trim() !== "null"
+            ? value.trim()
+            : undefined;
+        const osHome = homeValue(env.HOME) ?? homeValue(env.USERPROFILE) ?? homedir();
+        const expand = (value: string, home: string) =>
+          resolve(value.trim().replace(/^~(?=$|[\\/])/, () => home));
+        const home = expand(homeValue(env.OPENCLAW_HOME) ?? osHome, osHome);
+        const stateRoot = env.OPENCLAW_STATE_DIR?.trim()
+          ? expand(env.OPENCLAW_STATE_DIR, home)
+          : env.OPENCLAW_CONFIG_PATH?.trim()
+            ? dirname(expand(env.OPENCLAW_CONFIG_PATH, home))
+            : join(home, ".openclaw");
+        try {
+          remediateInstalledOfficialOpenClawPlugin({
+            archivePath: packed.archivePath,
+            env: installEnv as NodeJS.ProcessEnv,
+            packageSpec: install.npmPackageSpec!,
+            packageDirectory,
+            trustedStateRoot: resolve(stateRoot),
+            workingDirectory: packed.rootDir,
+          });
+        } catch (error) {
+          if (error instanceof OpenClawNpmRemediationCommandError) {
+            throw new OfficialPluginRemediationError(officialPluginId, error);
+          }
+          throw error;
+        }
       }
       if (install.runtimeLock) {
         const openClawVersion = sanitizeOptionalString(env.OPENCLAW_VERSION);
@@ -1372,50 +1426,56 @@ function runCommand(
     maxBuffer: 64 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  if ((result.error || result.status !== 0) && options.emitOutput !== false) {
+    const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+    const knownCodes = new Set(
+      "ENOTCACHED EALLOWREMOTE EALLOWGIT ERESOLVE ETARGET E404 E403 E401 EINTEGRITY EBADPLATFORM EACCES EPERM ENOENT ENOSPC ETIMEDOUT".split(
+        " ",
+      ),
+    );
+    const npmCodes = [...output.matchAll(/\bnpm (?:ERR!|error) code (E[A-Z0-9_]+)\b/g)]
+      .map((match) => match[1]!)
+      .filter((code) => knownCodes.has(code));
+    // Emit only fixed status fields and public registry paths. Child output can
+    // contain credentials or configuration and must never be printed verbatim.
+    const registryPaths = [
+      ...output.matchAll(/https:\/\/registry\.npmjs\.org(\/[@a-zA-Z0-9%._/-]+)/g),
+    ]
+      .map((match) => match[1]!)
+      .filter((value) => value.length <= 250);
+    console.error(
+      `Messaging build command diagnostic: ${JSON.stringify({
+        command: args[0],
+        exitCode: result.status,
+        signal: result.signal,
+        errorCode: (result.error as NodeJS.ErrnoException | undefined)?.code ?? null,
+        npmCodes: [...new Set(npmCodes)],
+        timedOut: /\b(?:timed out|ETIMEDOUT|termination (?:no-output-)?timeout)\b/i.test(output),
+        registryPaths: [...new Set(registryPaths)].slice(0, 8),
+      })}`,
+    );
+  }
   if (result.error) throw new MessagingBuildCommandError();
   if (result.status !== 0) {
     throw new MessagingBuildCommandError();
   }
   if (result.stdout && options.emitOutput !== false) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.stderr && options.emitOutput !== false) process.stderr.write(result.stderr);
   return result.stdout ?? "";
 }
 
-function exactNpmPackageName(spec: string): string | undefined {
-  const parsed = parseNpmPackageSpec(spec);
-  if (!parsed?.version) return undefined;
-  return parsed.packageSpec.slice(0, -(parsed.version.length + 1));
-}
-
-function verifyTrustedOfficialNpmInstall(
-  install: OpenClawPluginInstall,
-  pluginId: string,
-  inspectOutput: string,
-): void {
-  let inspected: unknown;
-  try {
-    inspected = JSON.parse(inspectOutput);
-  } catch {
-    throw new MessagingBuildApplierError(
-      `OpenClaw official npm plugin ${install.npmPackageSpec ?? install.spec} inspection did not return JSON`,
-    );
-  }
-  const inspectedRecord = isObject(inspected) ? inspected : {};
-  const record = isObject(inspectedRecord.install) ? inspectedRecord.install : {};
-  const plugin = isObject(inspectedRecord.plugin) ? inspectedRecord.plugin : {};
-  if (
-    plugin.id !== pluginId ||
-    plugin.trustedOfficialInstall !== true ||
-    record.source !== "npm" ||
-    record.sourcePath !== undefined ||
-    record.artifactKind !== undefined ||
-    record.resolvedSpec !== install.npmPackageSpec ||
-    record.integrity !== install.integrity
-  ) {
-    throw new MessagingBuildApplierError(
-      `OpenClaw official npm plugin ${install.npmPackageSpec ?? install.spec} did not retain trusted exact registry provenance`,
-    );
-  }
+function officialPluginIdFromManifest(spec: string, env: Env): string | undefined {
+  if (!spec.startsWith("npm:@openclaw/")) return undefined;
+  const manifest: ChannelManifest | undefined = BUILT_IN_CHANNEL_MANIFESTS.find(
+    (manifest: ChannelManifest) =>
+      manifest.agentPackages?.some(
+        (pkg) =>
+          pkg.agent === "openclaw" &&
+          pkg.manager === "openclaw-plugin" &&
+          resolveOpenClawPackageSpec(pkg.spec, env) === spec,
+      ),
+  );
+  return manifest?.runtime?.openclaw?.channelName;
 }
 
 function packVerifiedOpenClawPluginArchive(
@@ -1444,6 +1504,9 @@ function packVerifiedOpenClawPluginArchive(
     packageSpec: install.npmPackageSpec,
     tarballUrl: install.tarballUrl,
   });
+  if (officialPluginIdFromManifest(install.spec, env)) {
+    return { archivePath: archive.archivePath, rootDir: archive.rootDirectory };
+  }
   const exactPackage = requireExactNpmPackageSpec(install.spec, install.npmPackageSpec);
   const remediated = remediateReviewedOpenClawPluginArchive({
     archivePath: archive.archivePath,
@@ -1975,7 +2038,9 @@ export function installManagedImageCapabilityUnion(
     );
   }
   if (agent === "openclaw") {
-    installOpenClawPluginPackages(collectManagedImageOpenClawPluginInstalls(env), env);
+    // Preinstallation must retain the neutral image's disabled plugin policy.
+    // Enabling every channel makes native inspection import unrelated setup trees.
+    installOpenClawPluginPackages(collectManagedImageOpenClawPluginInstalls(env), env, true);
     return;
   }
   installHermesUvPackages(collectManagedImageHermesUvPackages(), env);
@@ -2150,7 +2215,24 @@ function isMainModule(): boolean {
   return process.argv[1] ? import.meta.url === pathToFileURL(resolve(process.argv[1])).href : false;
 }
 
-function fatalMessagingBuildDiagnostic(error: unknown): string {
+export function fatalMessagingBuildDiagnostic(error: unknown): string {
+  if (error instanceof OpenClawNpmPackageRecoveryError) {
+    return error.replacementActive
+      ? `OpenClaw dependency '${error.packageName}' was replaced, but recovery-directory cleanup failed at '${error.recoveryPath}'. Rerun the original onboarding or rebuild command so the managed plugin-install phase can reconcile recovery state.`
+      : `OpenClaw dependency '${error.packageName}' could not be replaced. The previous package is preserved at '${error.recoveryPath}'. Rerun the original onboarding or rebuild command; its managed plugin-install phase restores the previous package before retrying the replacement.`;
+  }
+  if (error instanceof OfficialPluginRemediationError) {
+    if (error.couldNotStart) {
+      return `Official OpenClaw plugin '${error.pluginId}' remediation operation '${error.operation}' could not start a required command.`;
+    }
+    if (error.timedOut) {
+      return `Official OpenClaw plugin '${error.pluginId}' remediation operation '${error.operation}' timed out after ${describeOpenClawNpmRemediationTimeout(error.timeoutMs)}.`;
+    }
+    return `Official OpenClaw plugin '${error.pluginId}' remediation operation '${error.operation}' failed.`;
+  }
+  if (error instanceof OfficialPluginProvenanceError) {
+    return `Official OpenClaw plugin '${error.pluginId}' ${error.condition}. NemoClaw manages the package pins and build cache. Report this failure, the plugin name and your NemoClaw version to a maintainer.`;
+  }
   if (error instanceof MessagingBuildCommandError) {
     return "Messaging build applier command failed.";
   }

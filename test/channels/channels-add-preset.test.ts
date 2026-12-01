@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import * as commandTransport from "../../src/lib/adapters/sandbox/command-transport";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { addSandboxChannel } from "../../src/lib/actions/sandbox/policy-channel";
 import { policyChannelDependencies } from "../../src/lib/actions/sandbox/policy-channel-dependencies";
-import * as processRecovery from "../../src/lib/actions/sandbox/process-recovery";
 import * as httpProbe from "../../src/lib/adapters/http/probe";
 import * as runtime from "../../src/lib/adapters/openshell/runtime";
 import * as store from "../../src/lib/credentials/store";
@@ -167,6 +167,10 @@ function setSession(sandboxName: string | null = "test-sb"): void {
 let stdinIsTty: PropertyDescriptor | undefined;
 
 beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ id: "1", bot: true })),
+  );
   for (const key of TEST_ENV_KEYS) delete process.env[key];
   stdinIsTty = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
   Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
@@ -294,7 +298,7 @@ beforeEach(() => {
   });
 
   execSpy = vi
-    .spyOn(processRecovery, "executeSandboxExecCommand")
+    .spyOn(commandTransport, "executeSandboxExecCommand")
     .mockImplementation(async (_name, command) => {
       return command.includes("/sandbox/.openclaw/openclaw.json")
         ? { status: 0, stdout: JSON.stringify(testConfig), stderr: "" }
@@ -302,7 +306,6 @@ beforeEach(() => {
           ? { status: 0, stdout: testLog, stderr: "" }
           : { status: 0, stdout: "", stderr: "" };
     });
-  vi.spyOn(processRecovery, "executeSandboxCommand").mockResolvedValue(null);
 
   buildPlanSpy = vi
     .spyOn(MessagingWorkflowPlanner.prototype, "buildPlan")
@@ -446,6 +449,26 @@ describe("channels add applies a matching policy preset (#3437)", () => {
     expect(deleteCredentialSpy).not.toHaveBeenCalled();
     expect(rebuildSpy).not.toHaveBeenCalled();
   });
+
+  it.each([401, 429, 500])(
+    "leaves Hermes Discord unchanged after HTTP %s (#13809)",
+    async (status) => {
+      sandboxAgent = "hermes";
+      registryEntry = makeRegistryEntry([], [], "hermes");
+      process.env.DISCORD_BOT_TOKEN = "invalid-token-for-test";
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("rejected", { status })),
+      );
+      await expectExit(() => addSandboxChannel("test-sb", { channel: "discord" }));
+      expect(providerSpy).not.toHaveBeenCalled();
+      expect(applyPresetSpy).not.toHaveBeenCalled();
+      expect(updateSandboxSpy).not.toHaveBeenCalled();
+      expect(rebuildSpy).not.toHaveBeenCalled();
+      expect(printedText()).toContain("Discord remains inactive");
+      expect(printedText()).not.toContain("invalid-token-for-test");
+    },
+  );
 
   it("applies the tokenless WhatsApp preset for Hermes before triggering rebuild", async () => {
     sandboxAgent = "hermes";
@@ -786,7 +809,7 @@ describe("channels add verifies bridge startup after rebuild (#4314, #4390)", ()
   it("confirms the startup breadcrumb when the bridge logs the starting-provider line", async () => {
     testLog = [
       "[telegram] [default] starting provider",
-      "[telegram] [default] provider ready (Bot API reachable; agent replies use inference.local)",
+      "[telegram] [default] provider ready (Bot API reachable)",
     ].join("\n");
 
     await addSandboxChannel("test-sb", { channel: "telegram" });
@@ -795,12 +818,12 @@ describe("channels add verifies bridge startup after rebuild (#4314, #4390)", ()
     expect(printedText()).toContain("'telegram' bridge startup detected");
   });
 
-  it("warns when the baked config does not mark the channel enabled", async () => {
+  it("warns when the current config does not mark the channel enabled", async () => {
     testConfig = { channels: { telegram: { accounts: { default: {} } } } };
 
     await addSandboxChannel("test-sb", { channel: "telegram" });
 
-    expect(printedText()).toContain("was not marked enabled in baked");
+    expect(printedText()).toContain("was not marked enabled in the current");
   });
 
   it("warns when the gateway log shows no bridge breadcrumb yet", async () => {
@@ -846,7 +869,7 @@ describe("channels add verifies bridge startup after rebuild (#4314, #4390)", ()
     await addSandboxChannel("test-sb", { channel: "whatsapp" });
 
     expect(execSpy).not.toHaveBeenCalled();
-    expect(printedText()).not.toContain("was not marked enabled in baked openclaw.json");
+    expect(printedText()).not.toContain("was not marked enabled in the current openclaw.json");
   });
 });
 

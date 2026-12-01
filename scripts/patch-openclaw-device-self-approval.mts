@@ -30,18 +30,66 @@
  * descriptor-backed preflight before one canonical approval can run. Then let
  * the gateway's canonical approveDevicePairing path reload, lock, rotate the
  * token, persist, broadcast, and respond.
+ * Ordinary local CLI agent turns also force operator.admin in 2026.9.1.
+ * Let those turns use OpenClaw's method-specific scope selection, as remote
+ * CLI turns already do. Keep the explicit admin branch for model overrides
+ * and session resets, and leave gateway authorization and approval unchanged.
+ * After explicit admin approval of this CLI's own device, confirm that grant
+ * through the same gateway before exiting. This refreshes its rotated token with
+ * admin connection scopes before an ordinary turn can cache narrower scopes.
  * The ordinary patch tests and pinned real-dist proof cover this paired
  * pre-convergence transition separately from a cold clone, which has no paired
  * record and must not select stored device authentication.
  *
+ * Both gateway and local-fallback approvals can leave handles open after the
+ * command prints Approved. Exit 0 only after stdout and stderr report that
+ * output drained. Exit 1 when either callback fails or does not complete
+ * within one second (#12064).
+ *
  * Remove this patch when upstream OpenClaw supports same-device, operator-only
  * scope approval through the gateway using the already-approved pairing scope
  * and publishes the pending/paired transition atomically or with equivalent
- * durable restart recovery.
+ * durable restart recovery, and when `devices approve` exits after Approved.
  */
 
 import fs from "node:fs";
 import path from "node:path";
+// Docker installs runtime patch scripts flat; source checkouts keep helpers in lib/.
+const {
+  CALL_FORCE_IDENTITY_MARKER,
+  CALL_STORED_IDENTITY_MARKER,
+  AUTH_LOCAL_PAIRING_REPLACEMENT,
+  CALL_EXPECTED_IDENTITY_MARKER,
+  DEVICE_IDENTITY_FD_MARKER,
+  AUTH_SCOPE_UPGRADE_MARKER,
+  AUTH_DEFER_SILENT_SCOPE_UPGRADE_MARKER,
+  AUTH_REQUIRE_EXPLICIT_ADMIN_UPGRADE_MARKER,
+  STATE_TRANSACTION_MARKER,
+  CALL_STORED_IDENTITY_TARGET,
+  CALL_IDENTITY_RESOLVER_SQLITE_REPLACEMENT,
+  AUTH_DEVICE_TOKEN_SQLITE_TARGET,
+  AUTH_DEVICE_TOKEN_SQLITE_REPLACEMENT_PREVIOUS,
+  AUTH_DEVICE_TOKEN_SQLITE_REPLACEMENT,
+  AUTH_INLINE_APPROVAL_REPLACEMENT_PREVIOUS,
+  AUTH_INLINE_APPROVAL_REPLACEMENT,
+  HANDLER_DEVICE_TOKEN_TARGET,
+  HANDLER_DEVICE_TOKEN_REPLACEMENT,
+  HANDLER_HELPER,
+  STATE_HELPER,
+  STATE_SQLITE_PERSISTENCE_TARGET,
+  STATE_SQLITE_PERSISTENCE_REPLACEMENT,
+  STATE_SQLITE_AUTH_UPDATE_TARGET,
+  STATE_SQLITE_AUTH_UPDATE_REPLACEMENT,
+  ASYNC_IDENTITY_TARGET,
+  ASYNC_IDENTITY_REPLACEMENT,
+  ASYNC_CALL_PAIRS,
+  AUTH_INLINE_APPROVAL_105_TARGET,
+  AUTH_INLINE_APPROVAL_105_REPLACEMENT,
+} = await import(
+  fs.existsSync(path.join(import.meta.dirname, "lib", "openclaw-device-patch-payloads.mts"))
+    ? "./lib/openclaw-device-patch-payloads.mts"
+    : "./openclaw-device-patch-payloads.mts"
+);
 
 const AUDIT_FLAG = "--audit";
 const EXIT_APPLY_FAILURE = 1;
@@ -56,15 +104,10 @@ const CLI_LIST_MARKER = "nemoclaw: preflight bounded stored device auth before l
 const CLI_SETTLEMENT_LIST_MARKER = "nemoclaw: use stored device auth for pairing settlement list";
 const CLI_BOOTSTRAP_AUTH_STORE_MARKER = "nemoclaw: persist canonical CLI bootstrap credential";
 const CLI_PAIRED_TOKEN_MARKER = "nemoclaw: preflight bounded paired token before live pairing list";
-const CALL_FORCE_IDENTITY_MARKER = "nemoclaw: force device identity for loopback pairing bootstrap";
-const CALL_STORED_IDENTITY_MARKER =
-  "nemoclaw: retain stored CLI device identity for loopback shared-token scope enforcement";
-const CALL_EXPECTED_IDENTITY_MARKER =
-  "nemoclaw: require the pinned clone identity for forced pairing";
+const CLI_APPROVE_EXIT_MARKER =
+  "nemoclaw: exit after devices approve so leftover gateway handles cannot hang";
 const CALL_DISABLE_STORED_AUTH_MARKER =
   "nemoclaw: disable pathname-backed device auth for forced pairing";
-const DEVICE_IDENTITY_FD_MARKER =
-  "nemoclaw: load the forced clone identity from its inherited descriptor";
 const CLI_APPLIED_MARKERS = [
   CLI_MARKER,
   CLI_APPROVE_MARKER,
@@ -75,14 +118,10 @@ const CLI_APPLIED_MARKERS = [
   CLI_BOOTSTRAP_AUTH_STORE_MARKER,
   CLI_PAIRED_TOKEN_MARKER,
 ] as const;
-const AUTH_SCOPE_UPGRADE_MARKER =
-  "nemoclaw: route bounded CLI device-token scope upgrade into pairing";
-const AUTH_DEFER_SILENT_SCOPE_UPGRADE_MARKER =
-  "nemoclaw: defer bounded silent CLI scope upgrade to pairing watcher";
 const HANDLER_MARKER = "nemoclaw: bounded same-device scope approval";
 const STATE_MARKER = "nemoclaw: validate bounded self-approval inside pairing lock";
-const STATE_TRANSACTION_MARKER = "nemoclaw: recover bounded self-approval state transaction";
 const STATE_APPLIED_MARKERS = [STATE_MARKER, STATE_TRANSACTION_MARKER] as const;
+
 const CLI_SELECTOR_DEPENDENCIES = [
   "normalizeDeviceRoles",
   "resolvePairedOperatorScopes",
@@ -113,8 +152,6 @@ const CALL_OMIT_IDENTITY_REPLACEMENT = [
   CALL_OMIT_IDENTITY_MODE_LINE,
   "\tconst mode = params.opts.mode ?? GATEWAY_CLIENT_MODES.CLI;",
 ].join("\n");
-const CALL_STORED_IDENTITY_TARGET =
-  "\tconst isLocalCliSharedAuth = mode === GATEWAY_CLIENT_MODES.CLI && clientName === GATEWAY_CLIENT_NAMES.CLI && hasSharedSecretAuth && isLoopback;";
 const CALL_STORED_IDENTITY_REPLACEMENT = [
   "\tconst isLocalCliSharedAuth =",
   "\t\tmode === GATEWAY_CLIENT_MODES.CLI &&",
@@ -151,62 +188,6 @@ const CALL_IDENTITY_RESOLVER_TARGET = [
 ].join("\n");
 const CALL_IDENTITY_RESOLVER_SQLITE_TARGET = [
   "function resolveDeviceIdentityForGatewayCall(sharedStateMode) {",
-  "\ttry {",
-  '\t\treturn sharedStateMode === "read-only" ? loadDeviceIdentityIfPresent() : loadOrCreateDeviceIdentity();',
-  "\t} catch {",
-  "\t\treturn null;",
-  "\t}",
-  "}",
-].join("\n");
-const CALL_IDENTITY_RESOLVER_SQLITE_REPLACEMENT = [
-  "function resolveNemoClawCanonicalIdentityDescriptor() {",
-  "\tconst nemoclawRawDescriptor = process.env.NEMOCLAW_OPENCLAW_IDENTITY_FD;",
-  '\tif (typeof nemoclawRawDescriptor !== "string" || !/^[1-9]\\d*$/.test(nemoclawRawDescriptor)) return null;',
-  "\tconst nemoclawDescriptor = Number(nemoclawRawDescriptor);",
-  "\treturn Number.isSafeInteger(nemoclawDescriptor) && nemoclawDescriptor >= 3 && nemoclawDescriptor <= 2147483647 && String(nemoclawDescriptor) === nemoclawRawDescriptor ? nemoclawDescriptor : null;",
-  "}",
-  "function loadNemoClawForcedDeviceIdentity() {",
-  "\tconst nemoclawDescriptor = resolveNemoClawCanonicalIdentityDescriptor();",
-  '\tif (nemoclawDescriptor === null) throw new Error("forced pairing identity descriptor is unavailable");',
-  "\tlet nemoclawParsedIdentity;",
-  "\ttry {",
-  '\t\tconst nemoclawFs = process.getBuiltinModule("node:fs");',
-  "\t\tconst nemoclawBefore = nemoclawFs.fstatSync(nemoclawDescriptor);",
-  "\t\tif (!nemoclawBefore.isFile() || (nemoclawBefore.nlink !== 0 && nemoclawBefore.nlink !== 1) || !Number.isSafeInteger(nemoclawBefore.size) || nemoclawBefore.size < 2 || nemoclawBefore.size > 1048576) throw new Error();",
-  "\t\tconst nemoclawBuffer = Buffer.alloc(nemoclawBefore.size);",
-  "\t\tlet nemoclawOffset = 0;",
-  "\t\twhile (nemoclawOffset < nemoclawBuffer.length) {",
-  "\t\t\tconst nemoclawRead = nemoclawFs.readSync(nemoclawDescriptor, nemoclawBuffer, nemoclawOffset, nemoclawBuffer.length - nemoclawOffset, nemoclawOffset);",
-  "\t\t\tif (nemoclawRead <= 0) throw new Error();",
-  "\t\t\tnemoclawOffset += nemoclawRead;",
-  "\t\t}",
-  "\t\tconst nemoclawAfter = nemoclawFs.fstatSync(nemoclawDescriptor);",
-  "\t\tif (!nemoclawAfter.isFile() || (nemoclawAfter.nlink !== 0 && nemoclawAfter.nlink !== 1) || nemoclawAfter.nlink !== nemoclawBefore.nlink || nemoclawAfter.dev !== nemoclawBefore.dev || nemoclawAfter.ino !== nemoclawBefore.ino || nemoclawAfter.size !== nemoclawBefore.size || nemoclawAfter.mtimeMs !== nemoclawBefore.mtimeMs) throw new Error();",
-  '\t\tnemoclawParsedIdentity = JSON.parse(nemoclawBuffer.toString("utf8"));',
-  "\t\tconst nemoclawIdentityKeys = Object.keys(nemoclawParsedIdentity ?? {}).toSorted();",
-  '\t\tif (nemoclawParsedIdentity?.version !== 1 || nemoclawIdentityKeys.join("\\0") !== ["deviceId", "privateKeyPem", "publicKeyPem", "version"].join("\\0")) throw new Error();',
-  '\t\tif (typeof nemoclawParsedIdentity.deviceId !== "string" || !/^[a-f0-9]{64}$/.test(nemoclawParsedIdentity.deviceId) || typeof nemoclawParsedIdentity.publicKeyPem !== "string" || typeof nemoclawParsedIdentity.privateKeyPem !== "string") throw new Error();',
-  '\t\tconst nemoclawCrypto = process.getBuiltinModule("node:crypto");',
-  "\t\tconst nemoclawPublicKey = nemoclawCrypto.createPublicKey(nemoclawParsedIdentity.publicKeyPem);",
-  "\t\tconst nemoclawPrivateKey = nemoclawCrypto.createPrivateKey(nemoclawParsedIdentity.privateKeyPem);",
-  '\t\tif (nemoclawPublicKey.asymmetricKeyType !== "ed25519" || nemoclawPrivateKey.asymmetricKeyType !== "ed25519") throw new Error();',
-  '\t\tconst nemoclawPublicDer = nemoclawPublicKey.export({ type: "spki", format: "der" });',
-  '\t\tconst nemoclawDerivedPublicDer = nemoclawCrypto.createPublicKey(nemoclawPrivateKey).export({ type: "spki", format: "der" });',
-  '\t\tif (!Buffer.from(nemoclawPublicDer).equals(Buffer.from(nemoclawDerivedPublicDer)) || nemoclawCrypto.createHash("sha256").update(Buffer.from(nemoclawPublicDer).subarray(-32)).digest("hex") !== nemoclawParsedIdentity.deviceId) throw new Error();',
-  "\t} catch {",
-  '\t\tthrow new Error("forced pairing identity descriptor is invalid");',
-  "\t}",
-  `\treturn { deviceId: nemoclawParsedIdentity.deviceId, publicKeyPem: nemoclawParsedIdentity.publicKeyPem, privateKeyPem: nemoclawParsedIdentity.privateKeyPem }; // ${DEVICE_IDENTITY_FD_MARKER} (#4462)`,
-  "}",
-  "function resolveDeviceIdentityForGatewayCall(sharedStateMode) {",
-  '\tif (process.env.NEMOCLAW_OPENCLAW_RESTORED_CLONE_PAIRING === "1") {',
-  "\t\tconst nemoclawExpectedDeviceId = normalizeOptionalString(process.env.NEMOCLAW_OPENCLAW_EXPECTED_DEVICE_ID);",
-  '\t\tif (!nemoclawExpectedDeviceId) throw new Error("forced pairing expected device identity is unavailable");',
-  "\t\tconst nemoclawDeviceIdentity = loadNemoClawForcedDeviceIdentity();",
-  `\t\tif (nemoclawDeviceIdentity.deviceId !== nemoclawExpectedDeviceId) throw new Error("forced pairing device identity does not match the clone"); // ${CALL_EXPECTED_IDENTITY_MARKER} (#4462)`,
-  "\t\treturn nemoclawDeviceIdentity;",
-  "\t}",
-  '\tif (process.env.NEMOCLAW_OPENCLAW_FORCE_DEVICE_PAIRING === "1") return loadOrCreateDeviceIdentity();',
   "\ttry {",
   '\t\treturn sharedStateMode === "read-only" ? loadDeviceIdentityIfPresent() : loadOrCreateDeviceIdentity();',
   "\t} catch {",
@@ -316,6 +297,7 @@ interface FileSpec {
   id: string;
   label: string;
   marker: string;
+  directory?: string;
   selector(source: string): boolean;
   patch(source: string, file: string): PatchResult;
 }
@@ -343,7 +325,7 @@ function fail(message: string): never {
 function listJsFiles(dir: string): string[] {
   return fs
     .readdirSync(dir, { withFileTypes: true })
-    .filter((entry: import("node:fs").Dirent) => entry.isFile() && entry.name.endsWith(".js"))
+    .filter((entry: import("node:fs").Dirent) => entry.isFile() && /\.m?js$/u.test(entry.name))
     .map((entry: import("node:fs").Dirent) => path.join(dir, entry.name));
 }
 
@@ -374,6 +356,102 @@ function replaceExactlyOnce(
   return { source: source.replace(needle, replacement) };
 }
 
+const CLI_APPROVE_EXIT_TARGET = [
+  "\tif (opts.json) {",
+  "\t\tdefaultRuntime.writeJson(result);",
+  "\t\treturn;",
+  "\t}",
+  "\tconst resultRequestId = result?.requestId;",
+  '\tconst approvedRequestId = typeof resultRequestId === "string" && resultRequestId.trim().length > 0 ? resultRequestId : resolvedRequestId;',
+  "\tconst deviceId = result?.device?.deviceId;",
+  '\tdefaultRuntime.log(`${theme.success("Approved")} ${theme.command(deviceId ?? "ok")} ${theme.muted(`(${approvedRequestId})`)}`);',
+  "}",
+].join("\n");
+const CLI_APPROVE_EXIT_REPLACEMENT_UNBOUNDED = [
+  "\tconst exitAfterDevicesApproveOutput = () => {",
+  "\t\tlet remaining = 2;",
+  "\t\tconst done = () => {",
+  "\t\t\tremaining -= 1;",
+  "\t\t\tif (remaining === 0) defaultRuntime.exit(0);",
+  "\t\t};",
+  "\t\tfor (const stream of [process.stdout, process.stderr]) {",
+  "\t\t\ttry {",
+  '\t\t\t\tstream.write("", done);',
+  "\t\t\t} catch {",
+  "\t\t\t\tdone();",
+  "\t\t\t}",
+  "\t\t}",
+  `\t}; // ${CLI_APPROVE_EXIT_MARKER} (#12064)`,
+  "\tif (opts.json) {",
+  "\t\tdefaultRuntime.writeJson(result);",
+  "\t\texitAfterDevicesApproveOutput();",
+  "\t\treturn;",
+  "\t}",
+  "\tconst resultRequestId = result?.requestId;",
+  '\tconst approvedRequestId = typeof resultRequestId === "string" && resultRequestId.trim().length > 0 ? resultRequestId : resolvedRequestId;',
+  "\tconst deviceId = result?.device?.deviceId;",
+  '\tdefaultRuntime.log(`${theme.success("Approved")} ${theme.command(deviceId ?? "ok")} ${theme.muted(`(${approvedRequestId})`)}`);',
+  "\texitAfterDevicesApproveOutput();",
+  "}",
+].join("\n");
+const CLI_APPROVE_EXIT_REPLACEMENT = CLI_APPROVE_EXIT_REPLACEMENT_UNBOUNDED.replace(
+  [
+    "\t\tlet remaining = 2;",
+    "\t\tconst done = () => {",
+    "\t\t\tremaining -= 1;",
+    "\t\t\tif (remaining === 0) defaultRuntime.exit(0);",
+    "\t\t};",
+  ].join("\n"),
+  [
+    "\t\tlet remaining = 2;",
+    "\t\tlet exited = false;",
+    "\t\tconst exit = (code) => {",
+    "\t\t\tif (exited) return;",
+    "\t\t\texited = true;",
+    "\t\t\tdefaultRuntime.exit(code);",
+    "\t\t};",
+    "\t\tconst timeout = setTimeout(() => exit(1), 1000); // nemoclaw: report uncertain approval output as failure (#12064)",
+    "\t\tconst done = (error) => {",
+    "\t\t\tif (error) {",
+    "\t\t\t\tclearTimeout(timeout);",
+    "\t\t\t\texit(1);",
+    "\t\t\t\treturn;",
+    "\t\t\t}",
+    "\t\t\tremaining -= 1;",
+    "\t\t\tif (remaining === 0) {",
+    "\t\t\t\tclearTimeout(timeout);",
+    "\t\t\t\texit(0);",
+    "\t\t\t}",
+    "\t\t};",
+  ].join("\n"),
+).replace(
+  "\t\t\t} catch {\n\t\t\t\tdone();",
+  "\t\t\t} catch {\n\t\t\t\tclearTimeout(timeout);\n\t\t\t\texit(1);",
+);
+
+function applyDevicesApproveExitPatch(source: string, file: string): ReplacementResult {
+  const exitMarkerCount = countOccurrences(source, CLI_APPROVE_EXIT_MARKER);
+  if (exitMarkerCount === 1 && source.includes(CLI_APPROVE_EXIT_REPLACEMENT)) {
+    return { source };
+  }
+  const isFresh = exitMarkerCount === 0 && source.includes(CLI_APPROVE_EXIT_TARGET);
+  const isUnbounded =
+    exitMarkerCount === 1 && source.includes(CLI_APPROVE_EXIT_REPLACEMENT_UNBOUNDED);
+  if (!isFresh && !isUnbounded) {
+    return {
+      source,
+      error: `devices CLI approve exit patch in ${file}: partial, duplicate, or structurally changed patch (${exitMarkerCount} markers)`,
+    };
+  }
+  return replaceExactlyOnce(
+    source,
+    isUnbounded ? CLI_APPROVE_EXIT_REPLACEMENT_UNBOUNDED : CLI_APPROVE_EXIT_TARGET,
+    CLI_APPROVE_EXIT_REPLACEMENT,
+    "devices CLI approve success exit target",
+    file,
+  );
+}
+
 const CLI_TARGET = [
   "\tfor (const scope of operatorScopes) {",
   "\t\tif (!isKnownNonAdminOperatorScope(scope)) return [ADMIN_SCOPE];",
@@ -383,6 +461,19 @@ const CLI_TARGET = [
 ].join("\n");
 
 const CLI_HELPER_ANCHOR = "function resolveApprovePairingScopesForRequest(request, paired) {";
+const CLI_SPLIT_SCOPE_ANCHOR = "function resolvePairingCallScopes(operatorScopes) {";
+const CLI_SPLIT_SCOPE_ADAPTER = [
+  "function isKnownNonAdminOperatorScope(scope) {",
+  '\treturn scope !== "operator.admin" && isOperatorScope(scope);',
+  "}",
+  CLI_HELPER_ANCHOR,
+  "\tconst operatorScopes = resolvePendingOperatorApprovalScopes(request, paired);",
+  "\tif (operatorScopes.length === 0) return;",
+  "\tconst out = new Set([PAIRING_SCOPE]);",
+  CLI_TARGET,
+  "}",
+  "",
+].join("\n");
 const CLI_HELPER = [
   "function resolveNemoClawCanonicalPairingDescriptor(name) {",
   "\tconst nemoclawRawDescriptor = process.env[name];",
@@ -800,7 +891,7 @@ const AUTH_DEVICE_TOKEN_TARGET = [
   "\t\t\tauthOk = true;",
   '\t\t\tauthMethod = "device-token";',
 ].join("\n");
-const AUTH_DEVICE_TOKEN_REPLACEMENT = [
+const AUTH_DEVICE_TOKEN_REPLACEMENT_PREVIOUS = [
   '\t\tconst nemoclawAllowedUpgradeScopes = new Set(["operator.pairing", "operator.read", "operator.write"]);',
   '\t\tconst nemoclawScopeUpgradeScopes = Array.isArray(params.scopes) ? params.scopes.map((scope) => typeof scope === "string" ? scope.trim() : "") : [];',
   "\t\tconst nemoclawCliScopeUpgrade =",
@@ -816,116 +907,14 @@ const AUTH_DEVICE_TOKEN_REPLACEMENT = [
   "\t\t\tauthOk = true;",
   '\t\t\tauthMethod = "device-token";',
 ].join("\n");
-const AUTH_DEVICE_TOKEN_SQLITE_TARGET = [
-  "\t\tasync verifyDeviceToken(paramsLocal) {",
-  "\t\t\treturn await verifyDeviceToken({",
-  "\t\t\t\t...paramsLocal,",
-  "\t\t\t\trequiredSharedGatewaySessionGeneration: getRequiredSharedGatewaySessionGeneration?.()",
-  "\t\t\t});",
-  "\t\t}",
-].join("\n");
-const AUTH_DEVICE_TOKEN_SQLITE_REPLACEMENT = [
-  "\t\tasync verifyDeviceToken(paramsLocal) {",
-  "\t\t\tconst nemoclawTokenCheck = await verifyDeviceToken({",
-  "\t\t\t\t...paramsLocal,",
-  "\t\t\t\trequiredSharedGatewaySessionGeneration: getRequiredSharedGatewaySessionGeneration?.()",
-  "\t\t\t});",
-  '\t\t\tconst nemoclawAllowedUpgradeScopes = new Set(["operator.pairing", "operator.read", "operator.write"]);',
-  '\t\t\tconst nemoclawScopeUpgradeScopes = Array.isArray(paramsLocal.scopes) ? paramsLocal.scopes.map((scope) => typeof scope === "string" ? scope.trim() : "") : [];',
-  "\t\t\tconst nemoclawCliScopeUpgrade =",
-  "\t\t\t\t!nemoclawTokenCheck.ok &&",
-  '\t\t\t\t(nemoclawTokenCheck.reason === "scope-mismatch" || nemoclawTokenCheck.reason === "scope_mismatch") &&',
-  "\t\t\t\tconnectParams.client.id === GATEWAY_CLIENT_IDS.CLI &&",
-  "\t\t\t\tconnectParams.client.mode === GATEWAY_CLIENT_MODES.CLI &&",
-  '\t\t\t\tparamsLocal.role === "operator" &&',
-  "\t\t\t\tnemoclawScopeUpgradeScopes.length > 0 &&",
-  "\t\t\t\tnemoclawScopeUpgradeScopes.length === new Set(nemoclawScopeUpgradeScopes).size &&",
-  "\t\t\t\tnemoclawScopeUpgradeScopes.every((scope) => scope && nemoclawAllowedUpgradeScopes.has(scope));",
-  `\t\t\treturn nemoclawCliScopeUpgrade ? { ...nemoclawTokenCheck, ok: true } : nemoclawTokenCheck; // ${AUTH_SCOPE_UPGRADE_MARKER} (#4462)`,
-  "\t\t}",
-].join("\n");
+const AUTH_DEVICE_TOKEN_REPLACEMENT = AUTH_DEVICE_TOKEN_REPLACEMENT_PREVIOUS.replace(
+  'new Set(["operator.pairing", "operator.read", "operator.write"])',
+  'new Set(["operator.pairing", "operator.read", "operator.write", "operator.admin"])',
+);
 
 const AUTH_INLINE_APPROVAL_TARGET =
   "\t\t\tconst inlineApprovalAttempted = trustedProxyApprovalScopes !== null || pairing.request.silent === true;";
-const AUTH_INLINE_APPROVAL_REPLACEMENT = [
-  "\t\t\tconst nemoclawExistingScopes = normalizeSortedUniqueTrimmedStringList(existingPairedDevice ? resolvePairedAccessScopes(existingPairedDevice) : []);",
-  "\t\t\tconst nemoclawRequestedScopes = normalizeSortedUniqueTrimmedStringList(scopes);",
-  '\t\t\tconst nemoclawAllowedUpgradeScopes = new Set(["operator.pairing", "operator.read", "operator.write"]);',
-  "\t\t\tconst nemoclawDeferSilentCliScopeUpgrade =",
-  '\t\t\t\treason === "scope-upgrade" &&',
-  "\t\t\t\tpairing.request.isRepair === true &&",
-  "\t\t\t\tpairing.request.silent === true &&",
-  "\t\t\t\tplan.allowSilentLocalPairing === true &&",
-  '\t\t\t\t(authMethod === "device-token" || authMethod === "token") &&',
-  "\t\t\t\tconnectParams.client.id === GATEWAY_CLIENT_IDS.CLI &&",
-  "\t\t\t\tconnectParams.client.mode === GATEWAY_CLIENT_MODES.CLI &&",
-  '\t\t\t\trole === "operator" &&',
-  "\t\t\t\texistingPairedDevice?.publicKey === devicePublicKey &&",
-  "\t\t\t\tnemoclawExistingScopes.length === 1 &&",
-  '\t\t\t\tnemoclawExistingScopes[0] === "operator.pairing" &&',
-  "\t\t\t\tArray.isArray(scopes) &&",
-  "\t\t\t\tnemoclawRequestedScopes.length > 0 &&",
-  "\t\t\t\tnemoclawRequestedScopes.length === scopes.length &&",
-  "\t\t\t\tnemoclawRequestedScopes.every((scope) => nemoclawAllowedUpgradeScopes.has(scope));",
-  `\t\t\tconst inlineApprovalAttempted = trustedProxyApprovalScopes !== null || pairing.request.silent === true && !nemoclawDeferSilentCliScopeUpgrade; // ${AUTH_DEFER_SILENT_SCOPE_UPGRADE_MARKER} (#9844)`,
-].join("\n");
-
-const HANDLER_HELPER = [
-  "function resolveNemoClawSelfApprovalIdentity(pending, authz, client) {",
-  "\tif (authz.isAdminCaller || client?.isDeviceTokenAuth !== true) return null;",
-  '\tconst callerDeviceId = typeof authz.callerDeviceId === "string" ? authz.callerDeviceId.trim() : "";',
-  '\tconst clientDeviceId = typeof client?.connect?.device?.id === "string" ? client.connect.device.id.trim() : "";',
-  '\tconst pendingDeviceId = typeof pending?.deviceId === "string" ? pending.deviceId.trim() : "";',
-  '\tconst clientPublicKey = typeof client?.connect?.device?.publicKey === "string" ? client.connect.device.publicKey.trim() : "";',
-  '\tconst pendingPublicKey = typeof pending?.publicKey === "string" ? pending.publicKey.trim() : "";',
-  '\tconst clientRole = typeof client?.connect?.role === "string" ? client.connect.role.trim() : "";',
-  '\tconst clientId = typeof client?.connect?.client?.id === "string" ? client.connect.client.id.trim() : "";',
-  '\tconst clientMode = typeof client?.connect?.client?.mode === "string" ? client.connect.client.mode.trim() : "";',
-  '\tconst deviceToken = typeof client?.connect?.auth?.token === "string" ? client.connect.auth.token.trim() : "";',
-  '\tconst pendingClientId = typeof pending?.clientId === "string" ? pending.clientId.trim() : "";',
-  '\tconst pendingClientMode = typeof pending?.clientMode === "string" ? pending.clientMode.trim() : "";',
-  "\tif (",
-  "\t\t!callerDeviceId ||",
-  "\t\tcallerDeviceId !== clientDeviceId ||",
-  "\t\tcallerDeviceId !== pendingDeviceId ||",
-  "\t\t!clientPublicKey ||",
-  "\t\t!deviceToken ||",
-  "\t\tclientPublicKey !== pendingPublicKey ||",
-  '\t\tclientRole !== "operator" ||',
-  '\t\tclientId !== "cli" ||',
-  '\t\tclientMode !== "cli" ||',
-  "\t\tpendingClientId !== clientId ||",
-  "\t\tpendingClientMode !== clientMode ||",
-  "\t\t!Array.isArray(authz.callerScopes) ||",
-  '\t\t!authz.callerScopes.includes("operator.pairing") ||',
-  '\t\tauthz.callerScopes.some((scope) => !["operator.pairing", "operator.read", "operator.write"].includes(scope))',
-  "\t) return null;",
-  "\tconst roles = new Set();",
-  "\tif (pending.role !== void 0) {",
-  '\t\tif (typeof pending.role !== "string" || !pending.role.trim()) return null;',
-  "\t\troles.add(pending.role.trim());",
-  "\t}",
-  "\tif (pending.roles !== void 0) {",
-  "\t\tif (!Array.isArray(pending.roles)) return null;",
-  "\t\tfor (const role of pending.roles) {",
-  '\t\t\tif (typeof role !== "string" || !role.trim()) return null;',
-  "\t\t\troles.add(role.trim());",
-  "\t\t}",
-  "\t}",
-  '\tif (roles.size !== 1 || !roles.has("operator")) return null;',
-  "\tif (!Array.isArray(pending.scopes) || pending.scopes.length === 0) return null;",
-  "\tconst nemoclawPendingScopes = new Set();",
-  "\tfor (const scope of pending.scopes) {",
-  '\t\tif (typeof scope !== "string") return null;',
-  "\t\tconst normalized = scope.trim();",
-  '\t\tif (!normalized || !["operator.pairing", "operator.read", "operator.write"].includes(normalized) || nemoclawPendingScopes.has(normalized)) return null;',
-  "\t\tnemoclawPendingScopes.add(normalized);",
-  "\t}",
-  '\tif (pending.isRepair !== true && (pending.isRepair !== false || !nemoclawPendingScopes.has("operator.write"))) return null;',
-  "\treturn { deviceId: callerDeviceId, publicKey: clientPublicKey, role: clientRole, clientId, clientMode, deviceToken };",
-  "} // nemoclaw: bounded same-device scope approval (#4462)",
-  "",
-].join("\n");
+const AUTH_LOCAL_PAIRING_TARGET = "\t\t\t\tplan.allowSilentLocalPairing === true &&";
 
 const HANDLER_HELPER_ANCHOR =
   "/** Gateway request handlers for device pair approval, removal, token rotation, and revocation. */";
@@ -1250,60 +1239,6 @@ const STATE_TRANSACTION_HELPER = [
   "",
 ].join("\n");
 
-const STATE_HELPER = [
-  'const NEMOCLAW_SELF_APPROVAL_SCOPE_ORDER = ["operator.pairing", "operator.read", "operator.write"];',
-  "const NEMOCLAW_SELF_APPROVAL_ALLOWED_SCOPES = new Set(NEMOCLAW_SELF_APPROVAL_SCOPE_ORDER);",
-  "function resolveNemoClawSelfApprovalScopes(pending, callerScopes, identity) {",
-  '\tif (!identity || !Array.isArray(callerScopes) || !callerScopes.includes("operator.pairing")) return null;',
-  '\tconst expectedDeviceId = typeof identity.deviceId === "string" ? identity.deviceId.trim() : "";',
-  '\tconst expectedPublicKey = typeof identity.publicKey === "string" ? identity.publicKey.trim() : "";',
-  '\tconst expectedRole = typeof identity.role === "string" ? identity.role.trim() : "";',
-  '\tconst expectedClientId = typeof identity.clientId === "string" ? identity.clientId.trim() : "";',
-  '\tconst expectedClientMode = typeof identity.clientMode === "string" ? identity.clientMode.trim() : "";',
-  "\tif (",
-  "\t\t!expectedDeviceId ||",
-  "\t\t!expectedPublicKey ||",
-  '\t\texpectedRole !== "operator" ||',
-  '\t\texpectedClientId !== "cli" ||',
-  '\t\texpectedClientMode !== "cli" ||',
-  '\t\ttypeof pending?.deviceId !== "string" ||',
-  "\t\tpending.deviceId.trim() !== expectedDeviceId ||",
-  '\t\ttypeof pending.publicKey !== "string" ||',
-  "\t\tpending.publicKey.trim() !== expectedPublicKey ||",
-  '\t\ttypeof pending.clientId !== "string" ||',
-  "\t\tpending.clientId.trim() !== expectedClientId ||",
-  '\t\ttypeof pending.clientMode !== "string" ||',
-  "\t\tpending.clientMode.trim() !== expectedClientMode ||",
-  "\t\tcallerScopes.some((scope) => !NEMOCLAW_SELF_APPROVAL_ALLOWED_SCOPES.has(scope))",
-  "\t) return null;",
-  "\tconst roles = new Set();",
-  "\tif (pending.role !== void 0) {",
-  '\t\tif (typeof pending.role !== "string" || !pending.role.trim()) return null;',
-  "\t\troles.add(pending.role.trim());",
-  "\t}",
-  "\tif (pending.roles !== void 0) {",
-  "\t\tif (!Array.isArray(pending.roles)) return null;",
-  "\t\tfor (const role of pending.roles) {",
-  '\t\t\tif (typeof role !== "string" || !role.trim()) return null;',
-  "\t\t\troles.add(role.trim());",
-  "\t\t}",
-  "\t}",
-  '\tif (roles.size !== 1 || !roles.has("operator")) return null;',
-  "\tif (!Array.isArray(pending.scopes) || pending.scopes.length === 0) return null;",
-  "\tconst scopes = new Set();",
-  "\tfor (const scope of pending.scopes) {",
-  '\t\tif (typeof scope !== "string") return null;',
-  "\t\tconst normalized = scope.trim();",
-  "\t\tif (!normalized || !NEMOCLAW_SELF_APPROVAL_ALLOWED_SCOPES.has(normalized) || scopes.has(normalized)) return null;",
-  "\t\tscopes.add(normalized);",
-  "\t}",
-  '\tif (scopes.has("operator.write")) scopes.add("operator.read");',
-  '\tif (pending.isRepair !== true && (pending.isRepair !== false || !scopes.has("operator.write"))) return null;',
-  '\tif (scopes.has("operator.read") || scopes.has("operator.write")) scopes.add("operator.pairing");',
-  "\treturn NEMOCLAW_SELF_APPROVAL_SCOPE_ORDER.filter((scope) => scopes.has(scope));",
-  "} // nemoclaw: validate bounded self-approval inside pairing lock (#4462)",
-  "",
-].join("\n");
 const STATE_LOAD_TARGET = [
   "async function loadState(baseDir) {",
   '\tconst { pendingPath, pairedPath } = resolvePairingPaths(baseDir, "devices");',
@@ -1496,6 +1431,8 @@ const STATE_SQLITE_PENDING_REPLACEMENT = [
   "\t\tconst nemoclawSelfApprovalScopes = resolveNemoClawSelfApprovalScopes(pendingRecord, options?.callerScopes, options?.nemoclawSelfApprovalIdentity);",
   "\t\tconst autoApproveScopes = options?.autoApproveNewDeviceScopes;",
 ].join("\n");
+const STATE_SQLITE_APPROVAL_CALLBACK =
+  "\treturn await withPendingDevicePairingApproval(requestId, options, baseDir, (state, pendingRecord, existing) => {";
 const STATE_SQLITE_CALLER_REPLACEMENT = STATE_CALLER_REPLACEMENT;
 const STATE_SQLITE_COMMIT_TARGET = [
   "\t\t\t}),",
@@ -1522,76 +1459,32 @@ const STATE_SQLITE_PERSIST_CALL_REPLACEMENT = [
   "\t\tnemoclawSelfApproval: { requestId, identity: params.nemoclawSelfApprovalIdentity }",
   "\t} : installationIdentityChanged ? { clearApnsNodeIds: [device.deviceId] } : void 0);",
 ].join("\n");
-const STATE_SQLITE_PERSISTENCE_TARGET = [
-  "\t\tconst kysely = getNodeSqliteKysely(db);",
-  '\t\tif (target !== "paired") {',
-].join("\n");
-const STATE_SQLITE_PERSISTENCE_REPLACEMENT = [
-  "\t\tconst kysely = getNodeSqliteKysely(db);",
-  "\t\tconst nemoclawApproval = options?.nemoclawSelfApproval;",
-  "\t\tlet nemoclawAuthTransition = null;",
-  "\t\tif (nemoclawApproval) {",
-  '\t\t\tif (target !== "both") throw new Error("bounded self-approval requires one complete SQLite transaction");',
-  "\t\t\tconst nemoclawIdentity = nemoclawApproval.identity;",
-  "\t\t\tconst nemoclawRequestId = nemoclawApproval.requestId;",
-  '\t\t\tif (!nemoclawIdentity || typeof nemoclawRequestId !== "string" || !nemoclawRequestId.trim() || nemoclawRequestId !== nemoclawRequestId.trim()) throw new Error("invalid bounded self-approval transaction identity");',
-  "\t\t\tconst nemoclawPendingRow = db.prepare(`SELECT device_id, public_key, client_id, client_mode FROM device_pairing_pending WHERE request_id = ?`).get(nemoclawRequestId);",
-  "\t\t\tconst nemoclawPairedRow = db.prepare(`SELECT public_key, tokens_json FROM device_pairing_paired WHERE device_id = ?`).get(nemoclawIdentity.deviceId);",
-  "\t\t\tconst nemoclawAuthRow = db.prepare(`SELECT token, scopes_json FROM device_auth_tokens WHERE device_id = ? AND role = 'operator'`).get(nemoclawIdentity.deviceId);",
-  "\t\t\tlet nemoclawPairedTokens;",
-  "\t\t\tlet nemoclawAuthScopes;",
-  "\t\t\ttry {",
-  "\t\t\t\tnemoclawPairedTokens = JSON.parse(nemoclawPairedRow?.tokens_json);",
-  "\t\t\t\tnemoclawAuthScopes = JSON.parse(nemoclawAuthRow?.scopes_json);",
-  "\t\t\t} catch {}",
-  "\t\t\tconst nemoclawBeforeToken = nemoclawPairedTokens?.operator;",
-  "\t\t\tconst nemoclawNextDevice = state.pairedByDeviceId[nemoclawIdentity.deviceId];",
-  "\t\t\tconst nemoclawNextToken = nemoclawNextDevice?.tokens?.operator;",
-  '\t\t\tconst nemoclawNormalizeScopes = (value) => Array.isArray(value) && value.length === new Set(value).size && value.every((scope) => typeof scope === "string" && ["operator.pairing", "operator.read", "operator.write"].includes(scope)) ? [...value].toSorted() : null;',
-  "\t\t\tconst nemoclawBeforeScopes = nemoclawNormalizeScopes(nemoclawBeforeToken?.scopes);",
-  "\t\t\tconst nemoclawStoredScopes = nemoclawNormalizeScopes(nemoclawAuthScopes);",
-  "\t\t\tconst nemoclawAfterScopes = nemoclawNormalizeScopes(nemoclawNextToken?.scopes);",
-  "\t\t\tif (",
-  "\t\t\t\tnemoclawPendingRow?.device_id !== nemoclawIdentity.deviceId ||",
-  "\t\t\t\tnemoclawPendingRow.public_key !== nemoclawIdentity.publicKey ||",
-  "\t\t\t\tnemoclawPendingRow.client_id !== nemoclawIdentity.clientId ||",
-  "\t\t\t\tnemoclawPendingRow.client_mode !== nemoclawIdentity.clientMode ||",
-  "\t\t\t\tnemoclawPairedRow?.public_key !== nemoclawIdentity.publicKey ||",
-  '\t\t\t\tnemoclawBeforeToken?.role !== "operator" ||',
-  "\t\t\t\tnemoclawBeforeToken.token !== nemoclawIdentity.deviceToken ||",
-  "\t\t\t\tnemoclawAuthRow?.token !== nemoclawIdentity.deviceToken ||",
-  '\t\t\t\tJSON.stringify(nemoclawBeforeScopes) !== JSON.stringify(["operator.pairing"]) ||',
-  "\t\t\t\tJSON.stringify(nemoclawStoredScopes) !== JSON.stringify(nemoclawBeforeScopes) ||",
-  "\t\t\t\tnemoclawNextDevice?.publicKey !== nemoclawIdentity.publicKey ||",
-  '\t\t\t\tnemoclawNextToken?.role !== "operator" ||',
-  '\t\t\t\ttypeof nemoclawNextToken.token !== "string" ||',
-  "\t\t\t\t!nemoclawNextToken.token ||",
-  "\t\t\t\tnemoclawNextToken.token === nemoclawIdentity.deviceToken ||",
-  '\t\t\t\tJSON.stringify(nemoclawAfterScopes) !== JSON.stringify(["operator.pairing", "operator.read", "operator.write"])',
-  '\t\t\t) throw new Error("bounded self-approval SQLite state changed before publication");',
-  "\t\t\tnemoclawAuthTransition = { deviceId: nemoclawIdentity.deviceId, beforeToken: nemoclawIdentity.deviceToken, afterToken: nemoclawNextToken.token, scopes: nemoclawNextToken.scopes };",
-  `\t\t} // ${STATE_TRANSACTION_MARKER} (#4462)`,
-  '\t\tif (target !== "paired") {',
-].join("\n");
-const STATE_SQLITE_AUTH_UPDATE_TARGET = [
-  "\t\tfor (const nodeId of new Set(options?.clearApnsNodeIds ?? [])) clearApnsRegistrationFromDatabase(db, nodeId);",
-].join("\n");
-const STATE_SQLITE_AUTH_UPDATE_REPLACEMENT = [
-  "\t\tif (nemoclawAuthTransition) {",
-  "\t\t\tconst nemoclawUpdatedAtMs = Date.now();",
-  "\t\t\tconst nemoclawUpdate = db.prepare(`UPDATE device_auth_tokens SET token = ?, scopes_json = ?, updated_at_ms = ? WHERE device_id = ? AND role = 'operator' AND token = ?`).run(nemoclawAuthTransition.afterToken, JSON.stringify(nemoclawAuthTransition.scopes), nemoclawUpdatedAtMs, nemoclawAuthTransition.deviceId, nemoclawAuthTransition.beforeToken);",
-  '\t\t\tif (nemoclawUpdate.changes !== 1) throw new Error("bounded self-approval stored-auth fence failed");',
-  "\t\t\tconst nemoclawOriginRows = db.prepare(`SELECT token FROM gateway_origin_device_tokens WHERE device_id = ? AND role = 'operator'`).all(nemoclawAuthTransition.deviceId);",
-  '\t\t\tif (nemoclawOriginRows.some((row) => row.token !== nemoclawAuthTransition.beforeToken)) throw new Error("bounded self-approval origin-auth precondition failed");',
-  "\t\t\tconst nemoclawOriginUpdate = db.prepare(`UPDATE gateway_origin_device_tokens SET token = ?, scopes_json = ?, updated_at_ms = ? WHERE device_id = ? AND role = 'operator' AND token = ?`).run(nemoclawAuthTransition.afterToken, JSON.stringify(nemoclawAuthTransition.scopes), nemoclawUpdatedAtMs, nemoclawAuthTransition.deviceId, nemoclawAuthTransition.beforeToken);",
-  '\t\t\tif (nemoclawOriginUpdate.changes !== nemoclawOriginRows.length) throw new Error("bounded self-approval origin-auth fence failed");',
-  "\t\t}",
-  "\t\tfor (const nodeId of new Set(options?.clearApnsNodeIds ?? [])) clearApnsRegistrationFromDatabase(db, nodeId);",
-].join("\n");
 
 function patchCurrentDevicesCli(source: string, file: string): PatchResult {
+  // 2026.9.2 shares its native scope resolver with token management. Keep that
+  // resolver intact and attach bounded self-approval only to the approval path.
+  let normalized = source;
+  if (!source.includes(CLI_HELPER_ANCHOR) && source.includes(CLI_SPLIT_SCOPE_ANCHOR)) {
+    for (const [target, replacement] of [
+      [CLI_SPLIT_SCOPE_ANCHOR, `${CLI_SPLIT_SCOPE_ADAPTER}${CLI_SPLIT_SCOPE_ANCHOR}`],
+      [
+        "scopes: resolvePairingCallScopes(resolvePendingOperatorApprovalScopes(request, lookupPairedDevice(indexPairedDevices(list.paired), request)))",
+        "scopes: resolveApprovePairingScopesForRequest(request, lookupPairedDevice(indexPairedDevices(list.paired), request))",
+      ],
+    ] as const) {
+      const adapted = replaceExactlyOnce(
+        normalized,
+        target,
+        replacement,
+        "split approval-scope adapter",
+        file,
+      );
+      if (adapted.error) return { source, status: "no-match", error: adapted.error };
+      normalized = adapted.source;
+    }
+  }
   let result: ReplacementResult = replaceExactlyOnce(
-    source,
+    normalized,
     CLI_HELPER_ANCHOR,
     `${CLI_HELPER_SQLITE}${CLI_HELPER_ANCHOR}`,
     "bounded SQLite devices CLI classifier anchor",
@@ -1635,7 +1528,10 @@ function patchCurrentDevicesCli(source: string, file: string): PatchResult {
     result = replaceExactlyOnce(result.source, target, replacement, label, file);
     if (result.error) return { source, status: "no-match", error: result.error };
   }
-  return { source: result.source, status: "would-apply" };
+  result = applyDevicesApproveExitPatch(result.source, file);
+  return result.error
+    ? { source, status: "no-match", error: result.error }
+    : { source: result.source, status: "would-apply" };
 }
 
 function patchCurrentPairingState(source: string, file: string): PatchResult {
@@ -1647,8 +1543,14 @@ function patchCurrentPairingState(source: string, file: string): PatchResult {
     file,
   );
   if (result.error) return { source, status: "no-match", error: result.error };
+  const pendingTarget = source.includes(STATE_SQLITE_APPROVAL_CALLBACK)
+    ? `${STATE_SQLITE_APPROVAL_CALLBACK}\n\t\tconst autoApproveScopes = options?.autoApproveNewDeviceScopes;`
+    : STATE_SQLITE_PENDING_TARGET;
+  const pendingReplacement = source.includes(STATE_SQLITE_APPROVAL_CALLBACK)
+    ? `${STATE_SQLITE_APPROVAL_CALLBACK}\n\t\tconst nemoclawSelfApprovalScopes = resolveNemoClawSelfApprovalScopes(pendingRecord, options?.callerScopes, options?.nemoclawSelfApprovalIdentity);\n\t\tconst autoApproveScopes = options?.autoApproveNewDeviceScopes;`
+    : STATE_SQLITE_PENDING_REPLACEMENT;
   for (const [target, replacement, label] of [
-    [STATE_SQLITE_PENDING_TARGET, STATE_SQLITE_PENDING_REPLACEMENT, "SQLite pending target"],
+    [pendingTarget, pendingReplacement, "SQLite pending target"],
     [STATE_CALLER_TARGET, STATE_SQLITE_CALLER_REPLACEMENT, "SQLite caller-scope target"],
     [STATE_SQLITE_COMMIT_TARGET, STATE_SQLITE_COMMIT_REPLACEMENT, "SQLite approval target"],
     [
@@ -1663,12 +1565,67 @@ function patchCurrentPairingState(source: string, file: string): PatchResult {
   return { source: result.source, status: "would-apply" };
 }
 
+// 2026.10.5 resolves identities asynchronously and keeps identity failures fatal.
+
+function patchReviewed105Pairs(
+  source: string,
+  file: string,
+  marker: string,
+  pairs: readonly (readonly [string, string])[],
+): PatchResult {
+  const version = JSON.parse(
+    fs.readFileSync(path.join(distDir, "..", "package.json"), "utf8"),
+  ).version;
+  if (version !== "2026.10.5")
+    return {
+      source,
+      status: "no-match",
+      error: `Unreviewed async device runtime version: ${version}`,
+    };
+  const already = source.includes(marker);
+  if (already && countOccurrences(source, marker) !== 1)
+    return { source, status: "no-match", error: `${file}: duplicate device patch marker` };
+  let result = source;
+  for (const [target, replacement] of pairs) {
+    const remainder = already ? result.replace(replacement, "") : result;
+    if (
+      already
+        ? countOccurrences(result, replacement) !== 1 || countOccurrences(remainder, target) !== 0
+        : countOccurrences(result, target) !== 1 || result.includes(replacement)
+    ) {
+      return {
+        source,
+        status: "no-match",
+        error: `${file}: reviewed 2026.10.5 device patch shape changed`,
+      };
+    }
+    if (!already) result = result.replace(target, replacement);
+  }
+  return { source: result, status: already ? "already-applied" : "would-apply" };
+}
+
+const HANDLER_105_TARGET =
+  '\t\tif (!authz.isAdminCaller) {\n\t\t\tif (!authorizePairingDecision("approve", requestId, await getPendingDevicePairing(requestId), authz, {\n\t\t\t\trespond,\n\t\t\t\tcontext\n\t\t\t})) return;\n\t\t}';
+const HANDLER_105_REPLACEMENT =
+  '\t\tlet nemoclawSelfApprovalIdentity = null;\n\t\tif (!authz.isAdminCaller) {\n\t\t\tconst pending = await getPendingDevicePairing(requestId);\n\t\t\tif (!authorizePairingDecision("approve", requestId, pending, authz, {\n\t\t\t\trespond,\n\t\t\t\tcontext\n\t\t\t})) return;\n\t\t\tnemoclawSelfApprovalIdentity = resolveNemoClawSelfApprovalIdentity(pending, authz, client);\n\t\t}';
+const STATE_105_ANCHOR = "function approveDevicePairingInWorker(requestId, options, nowMs) {";
+const STATE_105_CALLBACK =
+  "\treturn withPendingDevicePairingApproval(requestId, nowMs, (state, pendingRecord, existing) => {";
+const STATE_105_COMMIT =
+  '\t\treturn commitApprovedDevicePairing({\n\t\t\tstate,\n\t\t\trequestId,\n\t\t\tdevice: buildApprovedPairedDevice({\n\t\t\t\tpending,\n\t\t\t\texisting,\n\t\t\t\troles,\n\t\t\t\tapprovedScopes,\n\t\t\t\ttokens,\n\t\t\t\tnow,\n\t\t\t\tapprovedVia: options?.approvedVia ?? "owner",\n\t\t\t\taccessMetadata: options?.accessMetadata\n\t\t\t})\n\t\t});';
+const STATE_105_COMMIT_REPLACEMENT =
+  '\t\treturn commitApprovedDevicePairing({\n\t\t\tstate,\n\t\t\trequestId,\n\t\t\tdevice: buildApprovedPairedDevice({\n\t\t\t\tpending,\n\t\t\t\texisting,\n\t\t\t\troles,\n\t\t\t\tapprovedScopes,\n\t\t\t\ttokens,\n\t\t\t\tnow,\n\t\t\t\tapprovedVia: options?.approvedVia ?? "owner",\n\t\t\t\taccessMetadata: options?.accessMetadata\n\t\t\t}),\n\t\t\tnemoclawSelfApprovalIdentity: nemoclawSelfApprovalScopes ? options?.nemoclawSelfApprovalIdentity : null\n\t\t});';
+const AGENT_IDENTITY_105_TARGET =
+  "\tconst needsAdminGatewayIdentity = Boolean(modelOverride) || isSessionResetCommand(body);\n\tconst gatewayIdentity = {\n\t\tclientName: needsAdminGatewayIdentity ? GATEWAY_CLIENT_NAMES.GATEWAY_CLIENT : GATEWAY_CLIENT_NAMES.CLI,\n\t\tmode: needsAdminGatewayIdentity ? GATEWAY_CLIENT_MODES.BACKEND : GATEWAY_CLIENT_MODES.CLI,\n\t\t...needsAdminGatewayIdentity || !remoteGateway ? { scopes: [ADMIN_SCOPE] } : {}\n\t};";
+
 const BASE_FILE_SPECS: FileSpec[] = [
   {
     id: "device-identity",
     label: "device identity runtime",
     marker: DEVICE_IDENTITY_FD_MARKER,
     selector(source) {
+      if (source.includes("async function resolveDeviceIdentityForGatewayCall(sharedStateMode) {"))
+        return true;
       return (
         (source.includes("function normalizeStoredIdentity(parsed) {") &&
           (source.includes(DEVICE_IDENTITY_LOAD_TARGET) ||
@@ -1679,6 +1636,14 @@ const BASE_FILE_SPECS: FileSpec[] = [
       );
     },
     patch(source, file) {
+      if (
+        source.includes("async function resolveDeviceIdentityForGatewayCall(sharedStateMode) {")
+      ) {
+        return patchReviewed105Pairs(source, file, DEVICE_IDENTITY_FD_MARKER, [
+          [ASYNC_IDENTITY_TARGET, ASYNC_IDENTITY_REPLACEMENT],
+        ]);
+      }
+
       if (source.includes(DEVICE_IDENTITY_FD_MARKER)) {
         if (source.includes(DEVICE_IDENTITY_LOAD_LEGACY_FORCE_LINE)) {
           const result = replaceExactlyOnce(
@@ -1714,6 +1679,8 @@ const BASE_FILE_SPECS: FileSpec[] = [
     label: "gateway call device-identity runtime",
     marker: CALL_STORED_IDENTITY_MARKER,
     selector(source) {
+      if (source.includes("async function resolveGatewayCallDeviceAuth(params) {")) return true;
+
       const sqliteLayout = source.includes(
         "function resolveDeviceIdentityForGatewayCall(sharedStateMode) {",
       );
@@ -1733,6 +1700,10 @@ const BASE_FILE_SPECS: FileSpec[] = [
       );
     },
     patch(source, file) {
+      if (source.includes("async function resolveGatewayCallDeviceAuth(params) {")) {
+        return patchReviewed105Pairs(source, file, CALL_STORED_IDENTITY_MARKER, ASYNC_CALL_PAIRS);
+      }
+
       let result: ReplacementResult = { source };
       let changed = false;
       const sqliteLayout = result.source.includes(
@@ -1830,10 +1801,17 @@ const BASE_FILE_SPECS: FileSpec[] = [
       return (
         (source.includes("async function approvePairingWithFallback(opts, requestId)") ||
           source.includes("async function approvePairingWithFallback(opts, requestId, context)")) &&
-        source.includes("function resolveApprovePairingScopesForRequest(request, paired)") &&
+        (source.includes(CLI_HELPER_ANCHOR) ||
+          (sqliteLayout &&
+            source.includes(CLI_SPLIT_SCOPE_ANCHOR) &&
+            source.includes("function resolvePendingOperatorApprovalScopes(request, paired)"))) &&
         source.includes('callGatewayCli("device.pair.approve"') &&
         (sqliteLayout ? CLI_SELECTOR_SQLITE_DEPENDENCIES : CLI_SELECTOR_DEPENDENCIES).every(
-          (dependency) => source.includes(dependency),
+          (dependency) =>
+            source.includes(dependency) ||
+            (dependency === "isKnownNonAdminOperatorScope" &&
+              source.includes(CLI_SPLIT_SCOPE_ANCHOR) &&
+              source.includes("isOperatorScope")),
         )
       );
     },
@@ -1898,6 +1876,13 @@ const BASE_FILE_SPECS: FileSpec[] = [
             upgradedSource = result.source;
             changed = true;
           }
+          const approvalExitSource = upgradedSource;
+          const approvalExitResult = applyDevicesApproveExitPatch(upgradedSource, file);
+          if (approvalExitResult.error) {
+            return { source, status: "no-match", error: approvalExitResult.error };
+          }
+          upgradedSource = approvalExitResult.source;
+          changed ||= upgradedSource !== approvalExitSource;
           return {
             source: upgradedSource,
             status: changed ? "would-apply" : "already-applied",
@@ -1990,6 +1975,8 @@ const BASE_FILE_SPECS: FileSpec[] = [
         "devices CLI stored-auth fail-closed retry target",
         file,
       );
+      if (result.error) return { source, status: "no-match", error: result.error };
+      result = applyDevicesApproveExitPatch(result.source, file);
       return result.error
         ? { source, status: "no-match", error: result.error }
         : { source: result.source, status: "would-apply" };
@@ -2000,6 +1987,12 @@ const BASE_FILE_SPECS: FileSpec[] = [
     label: "device-token scope-upgrade gateway auth runtime",
     marker: AUTH_SCOPE_UPGRADE_MARKER,
     selector(source) {
+      if (
+        source.includes(AUTH_INLINE_APPROVAL_105_TARGET) ||
+        source.includes(AUTH_INLINE_APPROVAL_105_REPLACEMENT)
+      )
+        return source.includes("async verifyDeviceToken(paramsLocal)");
+
       return source.includes(AUTH_DEVICE_TOKEN_SQLITE_TARGET) ||
         source.includes(AUTH_SCOPE_UPGRADE_MARKER)
         ? source.includes("connectParams.client.id") &&
@@ -2014,12 +2007,65 @@ const BASE_FILE_SPECS: FileSpec[] = [
               source.includes(AUTH_SCOPE_UPGRADE_MARKER));
     },
     patch(source, file) {
+      if (
+        source.includes(AUTH_INLINE_APPROVAL_105_TARGET) ||
+        source.includes(AUTH_INLINE_APPROVAL_105_REPLACEMENT)
+      ) {
+        return patchReviewed105Pairs(source, file, AUTH_SCOPE_UPGRADE_MARKER, [
+          [AUTH_DEVICE_TOKEN_SQLITE_TARGET, AUTH_DEVICE_TOKEN_SQLITE_REPLACEMENT],
+          [AUTH_INLINE_APPROVAL_105_TARGET, AUTH_INLINE_APPROVAL_105_REPLACEMENT],
+        ]);
+      }
+
       let result: ReplacementResult = { source };
       let changed = false;
       const sqliteLayout =
         result.source.includes(AUTH_DEVICE_TOKEN_SQLITE_TARGET) ||
         result.source.includes(AUTH_INLINE_APPROVAL_TARGET) ||
         result.source.includes(AUTH_DEFER_SILENT_SCOPE_UPGRADE_MARKER);
+      // 2026.9.2 returns a localApproval policy instead of the former boolean.
+      // Keep the deferral limited to silent local approval, excluding trusted CIDRs.
+      if (
+        sqliteLayout &&
+        result.source.includes(AUTH_DEFER_SILENT_SCOPE_UPGRADE_MARKER) &&
+        result.source.includes(AUTH_LOCAL_PAIRING_TARGET)
+      ) {
+        result = replaceExactlyOnce(
+          result.source,
+          AUTH_LOCAL_PAIRING_TARGET,
+          AUTH_LOCAL_PAIRING_REPLACEMENT,
+          "gateway silent local approval policy",
+          file,
+        );
+        if (result.error) return { source, status: "no-match", error: result.error };
+        changed = true;
+      }
+      if (result.source.includes(AUTH_SCOPE_UPGRADE_MARKER)) {
+        const appliedReplacement = sqliteLayout
+          ? AUTH_DEVICE_TOKEN_SQLITE_REPLACEMENT
+          : AUTH_DEVICE_TOKEN_REPLACEMENT;
+        const previousReplacement = sqliteLayout
+          ? AUTH_DEVICE_TOKEN_SQLITE_REPLACEMENT_PREVIOUS
+          : AUTH_DEVICE_TOKEN_REPLACEMENT_PREVIOUS;
+        if (!result.source.includes(appliedReplacement)) {
+          if (!result.source.includes(previousReplacement)) {
+            return {
+              source,
+              status: "no-match",
+              error: `gateway device-token scope-upgrade patch in ${file}: structurally changed patch`,
+            };
+          }
+          result = replaceExactlyOnce(
+            result.source,
+            previousReplacement,
+            appliedReplacement,
+            "gateway device-token admin scope-upgrade target",
+            file,
+          );
+          if (result.error) return { source, status: "no-match", error: result.error };
+          changed = true;
+        }
+      }
       if (!result.source.includes(AUTH_SCOPE_UPGRADE_MARKER) && sqliteLayout) {
         result = replaceExactlyOnce(
           result.source,
@@ -2042,6 +2088,37 @@ const BASE_FILE_SPECS: FileSpec[] = [
         if (result.error) return { source, status: "no-match", error: result.error };
         changed = true;
       }
+      const explicitAdminMarkerCount = countOccurrences(
+        result.source,
+        AUTH_REQUIRE_EXPLICIT_ADMIN_UPGRADE_MARKER,
+      );
+      if (
+        sqliteLayout &&
+        explicitAdminMarkerCount > 0 &&
+        (explicitAdminMarkerCount !== 1 ||
+          !result.source.includes(AUTH_INLINE_APPROVAL_REPLACEMENT))
+      ) {
+        return {
+          source,
+          status: "no-match",
+          error: `SQLite gateway explicit admin scope-upgrade patch in ${file}: duplicate or structurally changed patch`,
+        };
+      }
+      if (
+        sqliteLayout &&
+        result.source.includes(AUTH_DEFER_SILENT_SCOPE_UPGRADE_MARKER) &&
+        explicitAdminMarkerCount === 0
+      ) {
+        result = replaceExactlyOnce(
+          result.source,
+          AUTH_INLINE_APPROVAL_REPLACEMENT_PREVIOUS,
+          AUTH_INLINE_APPROVAL_REPLACEMENT,
+          "SQLite gateway explicit admin scope-upgrade target",
+          file,
+        );
+        if (result.error) return { source, status: "no-match", error: result.error };
+        changed = true;
+      }
       if (sqliteLayout) {
         return {
           source: result.source,
@@ -2049,7 +2126,10 @@ const BASE_FILE_SPECS: FileSpec[] = [
         };
       }
       if (result.source.includes(AUTH_SCOPE_UPGRADE_MARKER)) {
-        return { source, status: "already-applied" };
+        return {
+          source: result.source,
+          status: changed ? "would-apply" : "already-applied",
+        };
       }
       result = replaceExactlyOnce(
         result.source,
@@ -2076,6 +2156,9 @@ const BASE_FILE_SPECS: FileSpec[] = [
     label: "device pairing gateway handler",
     marker: HANDLER_MARKER,
     selector(source) {
+      if (source.includes(HANDLER_105_TARGET) || source.includes(HANDLER_105_REPLACEMENT))
+        return true;
+
       return (
         source.includes('"device.pair.approve": async') &&
         source.includes("resolveDeviceSessionAuthz(client)") &&
@@ -2084,7 +2167,28 @@ const BASE_FILE_SPECS: FileSpec[] = [
       );
     },
     patch(source, file) {
-      if (source.includes(HANDLER_MARKER)) return { source, status: "already-applied" };
+      if (source.includes(HANDLER_105_TARGET) || source.includes(HANDLER_105_REPLACEMENT)) {
+        return patchReviewed105Pairs(source, file, HANDLER_MARKER, [
+          ["const deviceHandlers = {", `${HANDLER_HELPER}const deviceHandlers = {`],
+          [HANDLER_105_TARGET, HANDLER_105_REPLACEMENT],
+          [HANDLER_APPROVE_TARGET, HANDLER_APPROVE_REPLACEMENT],
+        ]);
+      }
+
+      if (source.includes(HANDLER_MARKER)) {
+        if (!source.includes(HANDLER_DEVICE_TOKEN_TARGET))
+          return { source, status: "already-applied" };
+        const upgraded = replaceExactlyOnce(
+          source,
+          HANDLER_DEVICE_TOKEN_TARGET,
+          HANDLER_DEVICE_TOKEN_REPLACEMENT,
+          "gateway authenticated device credential",
+          file,
+        );
+        return upgraded.error
+          ? { source, status: "no-match", error: upgraded.error }
+          : { source: upgraded.source, status: "would-apply" };
+      }
       let result = replaceExactlyOnce(
         source,
         HANDLER_HELPER_ANCHOR,
@@ -2093,10 +2197,13 @@ const BASE_FILE_SPECS: FileSpec[] = [
         file,
       );
       if (result.error) return { source, status: "no-match", error: result.error };
+      const requestIdDeclaration = source.includes("const requestId = params.requestId.trim();")
+        ? "const requestId = params.requestId.trim();"
+        : "const { requestId } = params;";
       result = replaceExactlyOnce(
         result.source,
-        HANDLER_AUTHZ_TARGET,
-        HANDLER_AUTHZ_REPLACEMENT,
+        HANDLER_AUTHZ_TARGET.replace("const { requestId } = params;", requestIdDeclaration),
+        HANDLER_AUTHZ_REPLACEMENT.replace("const { requestId } = params;", requestIdDeclaration),
         "gateway authz target",
         file,
       );
@@ -2126,16 +2233,38 @@ const BASE_FILE_SPECS: FileSpec[] = [
     label: "canonical device pairing state runtime",
     marker: STATE_MARKER,
     selector(source) {
+      if (source.includes(STATE_105_ANCHOR)) return true;
+
       return (
         source.includes(STATE_FUNCTION_ANCHOR) &&
         ((source.includes("const withLock = createAsyncLock();") &&
           source.includes('await persistState(state, baseDir, "both")')) ||
           source.includes(STATE_SQLITE_PERSIST_CALL_TARGET) ||
-          (source.includes(STATE_MARKER) && source.includes("approveDevicePairingWithOptions")))
+          (source.includes(STATE_MARKER) &&
+            (source.includes("approveDevicePairingWithOptions") ||
+              source.includes(STATE_SQLITE_APPROVAL_CALLBACK))))
       );
     },
     patch(source, file) {
-      const sqliteLayout = source.includes("approveDevicePairingWithOptions");
+      if (source.includes(STATE_105_ANCHOR)) {
+        return patchReviewed105Pairs(source, file, STATE_MARKER, [
+          [STATE_105_ANCHOR, `${STATE_HELPER}${STATE_105_ANCHOR}`],
+          [
+            STATE_105_CALLBACK,
+            `${STATE_105_CALLBACK}\n\t\tconst nemoclawSelfApprovalScopes = resolveNemoClawSelfApprovalScopes(pendingRecord, options?.callerScopes, options?.nemoclawSelfApprovalIdentity);`,
+          ],
+          [STATE_CALLER_TARGET, STATE_SQLITE_CALLER_REPLACEMENT],
+          [STATE_105_COMMIT, STATE_105_COMMIT_REPLACEMENT],
+          [
+            STATE_SQLITE_PERSIST_CALL_TARGET.replace("state, baseDir,", "state, void 0,"),
+            STATE_SQLITE_PERSIST_CALL_REPLACEMENT.replaceAll("state, baseDir,", "state, void 0,"),
+          ],
+        ]);
+      }
+
+      const sqliteLayout =
+        source.includes("approveDevicePairingWithOptions") ||
+        source.includes(STATE_SQLITE_APPROVAL_CALLBACK);
       if (sqliteLayout) {
         const markerCount = countOccurrences(source, STATE_MARKER);
         if (markerCount === 1) return { source, status: "already-applied" };
@@ -2269,6 +2398,240 @@ const SQLITE_PERSISTENCE_SPEC: FileSpec = {
   },
 };
 
+const AGENT_SCOPE_MARKER = "nemoclaw: use method scopes for ordinary CLI agent turns";
+const AGENT_IDENTITY_TARGET = [
+  "\tconst gatewayIdentity = Boolean(modelOverride) || isSessionResetCommand(body) ? {",
+  "\t\tclientName: GATEWAY_CLIENT_NAMES.GATEWAY_CLIENT,",
+  "\t\tmode: GATEWAY_CLIENT_MODES.BACKEND,",
+  "\t\tscopes: [ADMIN_SCOPE]",
+  "\t} : {",
+  "\t\tclientName: GATEWAY_CLIENT_NAMES.CLI,",
+  "\t\tmode: GATEWAY_CLIENT_MODES.CLI,",
+  "\t\t...remoteGateway ? {} : { scopes: [ADMIN_SCOPE] }",
+  "\t};",
+].join("\n");
+const AGENT_IDENTITY_REPLACEMENT = AGENT_IDENTITY_TARGET.replace(
+  "\t\t...remoteGateway ? {} : { scopes: [ADMIN_SCOPE] }",
+  `\t\t// ${AGENT_SCOPE_MARKER}`,
+);
+const AGENT_SCOPE_SPEC: FileSpec = {
+  id: "agent-cli-method-scopes",
+  label: "ordinary CLI agent method scopes",
+  marker: AGENT_SCOPE_MARKER,
+  selector(source) {
+    return source.includes(
+      "async function agentViaGatewayCommand(opts, runtime, signalBridge, runContext) {",
+    );
+  },
+  patch(source, file) {
+    if (
+      source.includes(
+        "const needsAdminGatewayIdentity = Boolean(modelOverride) || isSessionResetCommand(body);",
+      )
+    ) {
+      return patchReviewed105Pairs(source, file, AGENT_SCOPE_MARKER, [
+        [
+          AGENT_IDENTITY_105_TARGET,
+          AGENT_IDENTITY_105_TARGET.replace(
+            "...needsAdminGatewayIdentity || !remoteGateway ?",
+            "...needsAdminGatewayIdentity ?",
+          ) + ` // ${AGENT_SCOPE_MARKER}`,
+        ],
+      ]);
+    }
+
+    if (source.includes(AGENT_SCOPE_MARKER)) {
+      return countOccurrences(source, AGENT_IDENTITY_REPLACEMENT) === 1 &&
+        countOccurrences(source, AGENT_SCOPE_MARKER) === 1 &&
+        !source.includes(AGENT_IDENTITY_TARGET)
+        ? { source, status: "already-applied" }
+        : {
+            source,
+            status: "no-match",
+            error: `ordinary CLI agent scope patch in ${file}: structurally changed patch`,
+          };
+    }
+    const result = replaceExactlyOnce(
+      source,
+      AGENT_IDENTITY_TARGET,
+      AGENT_IDENTITY_REPLACEMENT,
+      "ordinary CLI agent scope selection",
+      file,
+    );
+    return result.error
+      ? { source, status: "no-match", error: result.error }
+      : { source: result.source, status: "would-apply" };
+  },
+};
+
+const ADMIN_CONFIRM_MARKER = "nemoclaw: confirm explicitly approved admin token before exit";
+const ADMIN_CONFIRM_TARGET = "\tconst exitAfterDevicesApproveOutput = () => {";
+// 10.5 returns directly after JSON output. Confirm the private token before either output path.
+const ADMIN_CONFIRM_105_TARGET = [
+  "\tif (opts.json) {",
+  "\t\tdefaultRuntime.writeJson(result);",
+  "\t\treturn;",
+  "\t}",
+  "\tconst resultRequestId = result?.requestId;",
+].join("\n");
+const ADMIN_CONFIRM_PREVIOUS_REPLACEMENT = [
+  "\tif (Array.isArray(result?.device?.scopes) && result.device.scopes.includes(ADMIN_SCOPE)) {",
+  '\t\tawait callGatewayCli("device.pair.list", opts, {}, { scopes: [ADMIN_SCOPE] });',
+  `\t} // ${ADMIN_CONFIRM_MARKER}`,
+  ADMIN_CONFIRM_TARGET,
+].join("\n");
+const ADMIN_CONFIRM_SILENT_IDENTITY_REPLACEMENT = [
+  "\tif (Array.isArray(result?.device?.scopes) && result.device.scopes.includes(ADMIN_SCOPE)) {",
+  "\t\tlet nemoclawApprovingIdentity;",
+  "\t\ttry { nemoclawApprovingIdentity = loadDeviceIdentityIfPresent(); } catch {}",
+  "\t\tif (nemoclawApprovingIdentity && result.device.deviceId === nemoclawApprovingIdentity.deviceId) {",
+  '\t\t\tawait callGatewayCli("device.pair.list", opts, {}, { scopes: [ADMIN_SCOPE] });',
+  "\t\t}",
+  `\t} // ${ADMIN_CONFIRM_MARKER}`,
+  ADMIN_CONFIRM_TARGET,
+].join("\n");
+const ADMIN_CONFIRM_READONLY_REPLACEMENT = ADMIN_CONFIRM_SILENT_IDENTITY_REPLACEMENT.replace(
+  "catch {}",
+  'catch { throw new Error("Admin approval completed, but its token handoff could not read the local device identity. Repair local OpenClaw state, then retry the intended admin command."); }',
+);
+const ADMIN_CONFIRM_TRANSPORT_REPLACEMENT = ADMIN_CONFIRM_READONLY_REPLACEMENT.replace(
+  'await callGatewayCli("device.pair.list", opts, {}, { scopes: [ADMIN_SCOPE] });',
+  'await callGatewayFromCliWithTransport("device.pair.list", opts, {}, { label: "Devices device.pair.list", defaultTimeoutMs: DEFAULT_DEVICES_TIMEOUT_MS, scopes: [ADMIN_SCOPE] });',
+);
+const ADMIN_CONFIRM_REPLACEMENT = ADMIN_CONFIRM_TRANSPORT_REPLACEMENT.replace(
+  '\t\t\tawait callGatewayFromCliWithTransport("device.pair.list", opts, {},',
+  [
+    "\t\t\tconst nemoclawApprovedDevice = approvalContext.nemoclawLocallyApprovedDevice;",
+    "\t\t\tconst nemoclawApprovedOperator = nemoclawApprovedDevice?.tokens?.operator;",
+    '\t\t\tconst nemoclawApprovedToken = nemoclawApprovedDevice?.deviceId === nemoclawApprovingIdentity.deviceId && nemoclawApprovedOperator?.role === "operator" && !nemoclawApprovedOperator.revokedAtMs && nemoclawApprovedOperator.scopes?.includes(ADMIN_SCOPE) && typeof nemoclawApprovedOperator.token === "string" ? nemoclawApprovedOperator.token.trim() : void 0;',
+    '\t\t\tawait callGatewayFromCliWithTransport("device.pair.list", nemoclawApprovedToken ? { ...opts, token: nemoclawApprovedToken, password: void 0 } : opts, {},',
+  ].join("\n"),
+);
+const ADMIN_APPROVAL_RESULT_TARGET =
+  'if (approved.status === "forbidden") throw new Error(formatDevicePairingForbiddenMessage(approved), { cause: error });';
+const ADMIN_APPROVAL_RESULT_REPLACEMENT = `${ADMIN_APPROVAL_RESULT_TARGET}\n\t\tcontext.nemoclawLocallyApprovedDevice = approved.device; // nemoclaw: retain approved token privately for confirmation`;
+const ADMIN_CONFIRM_FUNCTION = "async function runDevicesApproveCommand(requestId, opts) {";
+const ADMIN_CONFIRM_SPEC: FileSpec = {
+  id: "explicit-admin-token-confirmation",
+  label: "explicit admin approval token handoff",
+  marker: ADMIN_CONFIRM_MARKER,
+  selector(source) {
+    return source.includes(ADMIN_CONFIRM_FUNCTION);
+  },
+  patch(source, file) {
+    const asyncIdentity = listJsFiles(distDir).some((candidate) =>
+      fs
+        .readFileSync(candidate, "utf8")
+        .includes("async function resolveDeviceIdentityForGatewayCall(sharedStateMode) {"),
+    );
+    const expectedRetained = asyncIdentity ? 1 : 2;
+    const identityName = asyncIdentity
+      ? "loadDeviceIdentityIfPresentAsync"
+      : "loadDeviceIdentityIfPresent";
+    const confirmationTarget =
+      asyncIdentity && !source.includes(ADMIN_CONFIRM_TARGET)
+        ? ADMIN_CONFIRM_105_TARGET
+        : ADMIN_CONFIRM_TARGET;
+    const confirmation = asyncIdentity
+      ? ADMIN_CONFIRM_REPLACEMENT.replace(
+          "loadDeviceIdentityIfPresent()",
+          "await loadDeviceIdentityIfPresentAsync()",
+        ).replace(ADMIN_CONFIRM_TARGET, confirmationTarget)
+      : ADMIN_CONFIRM_REPLACEMENT;
+    const retained = countOccurrences(source, ADMIN_APPROVAL_RESULT_REPLACEMENT);
+    if (
+      countOccurrences(source, ADMIN_APPROVAL_RESULT_TARGET) !== expectedRetained ||
+      (retained !== 0 && retained !== expectedRetained)
+    )
+      return {
+        source,
+        status: "no-match",
+        error: `explicit admin token handoff in ${file}: local approval result changed`,
+      };
+    const retainedSource =
+      retained === expectedRetained
+        ? source
+        : source.replaceAll(ADMIN_APPROVAL_RESULT_TARGET, ADMIN_APPROVAL_RESULT_REPLACEMENT);
+    const gatewayCall = listJsFiles(distDir)
+      .map((candidate) => fs.readFileSync(candidate, "utf8"))
+      .find((candidate) =>
+        candidate.includes("function resolveDeviceIdentityForGatewayCall(sharedStateMode) {"),
+      );
+    const identityImport = gatewayCall?.match(
+      new RegExp(
+        String.raw`^import \{ ([^}\n]*\b${identityName}\b[^}\n]*) \} from "(\./[^"\n]+)";`,
+        "m",
+      ),
+    );
+    const binding = identityImport?.[1]
+      ?.split(", ")
+      .find((entry) => entry === identityName || entry.endsWith(` as ${identityName}`));
+    if (!binding || !identityImport)
+      return {
+        source,
+        status: "no-match",
+        error: `explicit admin token handoff in ${file}: canonical identity import is unavailable`,
+      };
+    const importedFunction = `import { ${binding} } from "${identityImport[2]}";\n${ADMIN_CONFIRM_FUNCTION}`;
+    const previous = countOccurrences(source, ADMIN_CONFIRM_PREVIOUS_REPLACEMENT) === 1;
+    const previousIdentity = [
+      ADMIN_CONFIRM_SILENT_IDENTITY_REPLACEMENT,
+      ADMIN_CONFIRM_READONLY_REPLACEMENT,
+      ADMIN_CONFIRM_TRANSPORT_REPLACEMENT,
+    ].find((replacement) => countOccurrences(source, replacement) === 1);
+    if (source.includes(ADMIN_CONFIRM_MARKER)) {
+      if (
+        countOccurrences(source, ADMIN_CONFIRM_MARKER) === 1 &&
+        countOccurrences(source, confirmation) === 1 &&
+        countOccurrences(source, importedFunction) === 1
+      )
+        return {
+          source: retainedSource,
+          status: retained === expectedRetained ? "already-applied" : "would-apply",
+        };
+      if (
+        countOccurrences(source, ADMIN_CONFIRM_MARKER) === 1 &&
+        previousIdentity &&
+        countOccurrences(source, importedFunction) === 1
+      )
+        return {
+          source: retainedSource.replace(previousIdentity, confirmation),
+          status: "would-apply",
+        };
+      if (!previous || countOccurrences(source, ADMIN_CONFIRM_MARKER) !== 1)
+        return {
+          source,
+          status: "no-match",
+          error: `explicit admin token handoff in ${file}: structurally changed patch`,
+        };
+    }
+    if (source.includes(importedFunction))
+      return {
+        source,
+        status: "no-match",
+        error: `explicit admin token handoff in ${file}: partial identity import`,
+      };
+    const imported = replaceExactlyOnce(
+      retainedSource,
+      ADMIN_CONFIRM_FUNCTION,
+      importedFunction,
+      "explicit admin token identity reader",
+      file,
+    );
+    if (imported.error) return { source, status: "no-match", error: imported.error };
+    const result = replaceExactlyOnce(
+      imported.source,
+      previous ? ADMIN_CONFIRM_PREVIOUS_REPLACEMENT : confirmationTarget,
+      confirmation,
+      "explicit admin token handoff",
+      file,
+    );
+    return result.error
+      ? { source, status: "no-match", error: result.error }
+      : { source: result.source, status: "would-apply" };
+  },
+};
+
 const hasSqlitePairingPersistence = listJsFiles(distDir).some((file) => {
   const source = fs.readFileSync(file, "utf8");
   return source.includes(
@@ -2277,11 +2640,32 @@ const hasSqlitePairingPersistence = listJsFiles(distDir).some((file) => {
 });
 const FILE_SPECS: FileSpec[] = [
   ...BASE_FILE_SPECS,
-  ...(hasSqlitePairingPersistence ? [SQLITE_PERSISTENCE_SPEC] : []),
+  ...(hasSqlitePairingPersistence
+    ? [SQLITE_PERSISTENCE_SPEC, AGENT_SCOPE_SPEC, ADMIN_CONFIRM_SPEC]
+    : []),
 ];
+// The native-hook fallback invokes the gateway as the ordinary CLI identity.
+// Keep its separately bundled resolver under the same identity/scope policy.
+const nativeHookRelayDirectory = path.join(distDir, "native-hook-relay");
+if (
+  fs.existsSync(nativeHookRelayDirectory) &&
+  JSON.parse(fs.readFileSync(path.join(distDir, "..", "package.json"), "utf8")).version ===
+    "2026.10.5"
+) {
+  FILE_SPECS.push(
+    ...BASE_FILE_SPECS.filter(
+      (spec) => spec.id === "device-identity" || spec.id === "gateway-call-device-identity",
+    ).map((spec) => ({
+      ...spec,
+      id: `native-hook-relay-${spec.id}`,
+      label: `native hook relay ${spec.label}`,
+      directory: nativeHookRelayDirectory,
+    })),
+  );
+}
 
 function resolveSpecFile(spec: FileSpec, dryRun: boolean): ResolvedSpecFile {
-  const candidates = listJsFiles(distDir).filter((file) =>
+  const candidates = listJsFiles(spec.directory ?? distDir).filter((file) =>
     spec.selector(fs.readFileSync(file, "utf8")),
   );
   if (candidates.length !== 1) {

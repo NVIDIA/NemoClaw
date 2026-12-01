@@ -8,8 +8,8 @@
 //     used different vocabularies for the same provider.
 //   Facet 3 — `inference set` on a Deep Agents (dcode /
 //     langchain-deepagents-code) sandbox refused with a blunt message and no
-//     next step. dcode bakes its model at image-build time, so the fix is an
-//     actionable error pointing at re-onboard.
+//     next step. Selection changes need a new sandbox name because recreation
+//     restores saved native preferences.
 
 import { describe, expect, it, vi } from "vitest";
 import { shellQuote } from "../core/shell-quote";
@@ -17,7 +17,7 @@ import { shellQuote } from "../core/shell-quote";
 // stay in sync with. Imported here (test only — not into the inference-set hot
 // path) to drive the parity check below. providers.ts is a CJS module.
 import * as onboardProvidersNs from "../onboard/providers";
-import type { ConfigValue } from "../security/credential-filter";
+import type { ConfigObject, ConfigValue } from "../security/credential-filter";
 import {
   INFERENCE_SET_INSTALLER_PROVIDER_ALIASES,
   INFERENCE_SET_SUPPORTED_PROVIDER_NAMES,
@@ -28,7 +28,7 @@ import {
   baseSession,
   createCompatibleProviderCapture,
   createDeps,
-} from "./inference-set.test-support";
+} from "../../../test/helpers/inference-set";
 import type { EnsureHttpsPinRuntimeAdapterOptions } from "./inference-set-route-containment";
 
 const onboardProviders: any =
@@ -41,12 +41,21 @@ function expectNoInferenceMutation(calls: ReturnType<typeof createDeps>["calls"]
   expect(calls.captureOpenshell).not.toHaveBeenCalled();
   expect(calls.updateSandbox).not.toHaveBeenCalled();
   expect(calls.writeSandboxConfig).not.toHaveBeenCalled();
-  expect(calls.recomputeSandboxConfigHash).not.toHaveBeenCalled();
   expect(calls.updateSession).not.toHaveBeenCalled();
+  expect(calls.recomputeSandboxConfigHash).not.toHaveBeenCalled();
   expect(calls.restartSandboxGateway).not.toHaveBeenCalled();
 }
 
 describe("normalizeInferenceSetProvider — facet 1 provider-name drift (#6321)", () => {
+  it.each(["routed", "nvidia-router", "NVIDIA_ROUTER"])(
+    "rejects retired selection %s",
+    (provider) => {
+      expect(() => normalizeInferenceSetProvider(provider)).toThrow(
+        "Model Router has been removed",
+      );
+    },
+  );
+
   it("maps the installer name onboard uses to its OpenShell provider name", () => {
     expect(normalizeInferenceSetProvider("anthropicCompatible")).toBe(
       "compatible-anthropic-endpoint",
@@ -73,9 +82,48 @@ describe("normalizeInferenceSetProvider — facet 1 provider-name drift (#6321)"
     },
   );
 
-  it("passes an unrecognized provider through unchanged (validation still rejects it later)", () => {
+  it("passes an unrecognized provider through unchanged for gateway validation", () => {
     expect(normalizeInferenceSetProvider("totally-made-up")).toBe("totally-made-up");
   });
+
+  // #11369: underscore-spelled provider inputs (installer-style) must normalize
+  // to the canonical hyphenated OpenShell provider name, instead of being
+  // rejected as unsupported.
+  it("normalizes the underscore spelling of a canonical local provider name", () => {
+    expect(normalizeInferenceSetProvider("ollama_local")).toBe("ollama-local");
+    expect(normalizeInferenceSetProvider("vllm_local")).toBe("vllm-local");
+  });
+
+  it("normalizes underscore spellings of other canonical provider names", () => {
+    expect(normalizeInferenceSetProvider("nvidia_prod")).toBe("nvidia-prod");
+    expect(normalizeInferenceSetProvider("llama_cpp_local")).toBe("llama-cpp-local");
+  });
+
+  it("normalizes underscore spellings of installer alias keys", () => {
+    expect(normalizeInferenceSetProvider("open_router")).toBe("openrouter-api");
+    expect(normalizeInferenceSetProvider("nim_local")).toBe("nvidia-nim");
+    expect(normalizeInferenceSetProvider("llama_cpp")).toBe("llama-cpp-local");
+    expect(normalizeInferenceSetProvider("nous_portal")).toBe("hermes-provider");
+  });
+
+  it("is case-insensitive and trims whitespace on underscore spellings", () => {
+    expect(normalizeInferenceSetProvider("  Ollama_Local  ")).toBe("ollama-local");
+    expect(normalizeInferenceSetProvider("VLLM_LOCAL")).toBe("vllm-local");
+  });
+
+  it("passes an unsupported underscore spelling through unchanged (validation still rejects it)", () => {
+    // A made-up name is not rescued by underscore folding; it passes through so
+    // downstream validation still rejects it.
+    expect(normalizeInferenceSetProvider("totally_made_up")).toBe("totally_made_up");
+  });
+
+  it.each([...INFERENCE_SET_SUPPORTED_PROVIDER_NAMES])(
+    "normalizes the underscore spelling of canonical name %s back to the hyphenated form",
+    (name) => {
+      const underscored = name.replaceAll("-", "_");
+      expect(normalizeInferenceSetProvider(underscored)).toBe(name);
+    },
+  );
 
   it.each(Object.entries(INFERENCE_SET_INSTALLER_PROVIDER_ALIASES))(
     "resolves the %s installer alias to the supported %s provider",
@@ -127,10 +175,11 @@ describe("runInferenceSet accepts the installer provider name — facet 1 (#6321
 
     // The persisted provider must be the normalized OpenShell name, not the
     // installer alias, so the sandbox registry stays canonical.
-    expect(deps.calls.updateSandbox.mock.calls.at(-1)).toEqual([
-      "alpha",
-      expect.objectContaining({ provider: "compatible-anthropic-endpoint" }),
-    ]);
+    expect(
+      deps.calls.updateSandbox.mock.calls
+        .filter(([, fields]) => fields.provider !== undefined)
+        .at(-1),
+    ).toEqual(["alpha", expect.objectContaining({ provider: "compatible-anthropic-endpoint" })]);
   });
 
   it("still rejects a genuinely unsupported provider name", async () => {
@@ -150,7 +199,7 @@ describe("runInferenceSet accepts the installer provider name — facet 1 (#6321
       runInferenceSet({ provider: "totally-made-up", model: "nvidia/model-a" }, deps),
     ).rejects.toThrow(
       "Unsupported provider 'totally-made-up'. Selectable providers registered on gateway " +
-        "'nemoclaw-18080': compatible-endpoint, llama-cpp-local, nvidia-prod, ollama-local.",
+        "'nemoclaw-18080': compatible-endpoint, llama-cpp-local, nvidia-prod, ollama-local, qa-non-inference.",
     );
     expect(captureOpenshell).toHaveBeenCalledWith(
       ["provider", "list", "-g", "nemoclaw-18080", "--names"],
@@ -158,9 +207,93 @@ describe("runInferenceSet accepts the installer provider name — facet 1 (#6321
     );
     expect(deps.calls.updateSandbox).not.toHaveBeenCalled();
     expect(deps.calls.writeSandboxConfig).not.toHaveBeenCalled();
-    expect(deps.calls.recomputeSandboxConfigHash).not.toHaveBeenCalled();
     expect(deps.calls.updateSession).not.toHaveBeenCalled();
+    expect(deps.calls.recomputeSandboxConfigHash).not.toHaveBeenCalled();
     expect(deps.calls.restartSandboxGateway).not.toHaveBeenCalled();
+  });
+
+  it("accepts an additional registered provider without replacing its native config", async () => {
+    const provider = "native-extra";
+    const nativeProviderConfig = {
+      api: "openai-completions",
+      apiKey: "native-owned-reference",
+      baseUrl: "https://native.example/v1",
+      models: [{ id: "vendor/model-a", name: "vendor/model-a" }],
+    };
+    const output = `nvidia-prod\n${provider}\n`;
+    const captureOpenshell = vi.fn(() => ({ status: 0, output, stdout: output, stderr: "" }));
+    const config: ConfigObject = {
+      agents: { defaults: { model: { primary: "inference/nvidia/model-a" } } },
+      models: {
+        providers: {
+          inference: { api: "openai-completions", models: [] },
+          [provider]: nativeProviderConfig,
+        },
+      },
+    };
+    const deps = createDeps({
+      config,
+      entry: {
+        name: "alpha",
+        agent: "openclaw",
+        gatewayName: "nemoclaw-18080",
+        provider: "nvidia-prod",
+        model: "nvidia/model-a",
+      },
+      captureOpenshell,
+    });
+
+    await expect(
+      runInferenceSet({ provider, model: "vendor/model-b", noVerify: true }, deps),
+    ).resolves.toMatchObject({ provider, model: "vendor/model-b" });
+
+    expect(captureOpenshell).toHaveBeenNthCalledWith(
+      1,
+      ["provider", "list", "-g", "nemoclaw-18080", "--names"],
+      expect.objectContaining({ ignoreError: true, timeout: 5_000 }),
+    );
+    expect(captureOpenshell).toHaveBeenNthCalledWith(
+      2,
+      [
+        "inference",
+        "set",
+        "-g",
+        "nemoclaw-18080",
+        "--no-verify",
+        "--provider",
+        provider,
+        "--model",
+        "vendor/model-b",
+      ],
+      expect.objectContaining({ ignoreError: true }),
+    );
+    expect(captureOpenshell).toHaveBeenCalledTimes(2);
+    expect(deps.calls.writeSandboxConfig).not.toHaveBeenCalled();
+    expect(deps.calls.setOpenClawConfigValues).toHaveBeenCalledOnce();
+    expect(deps.calls.setOpenClawConfigValues).toHaveBeenCalledWith(
+      "alpha",
+      expect.arrayContaining([
+        expect.objectContaining({
+          dotpath: "models.providers.inference",
+          value: expect.objectContaining({
+            models: expect.arrayContaining([expect.objectContaining({ id: "vendor/model-b" })]),
+          }),
+        }),
+      ]),
+      "nemoclaw-18080",
+    );
+    expect(
+      deps.calls.updateSandbox.mock.calls
+        .filter(([, fields]) => fields.provider !== undefined)
+        .at(-1),
+    ).toEqual([
+      "alpha",
+      expect.objectContaining({
+        provider,
+        endpointUrl: null,
+        credentialEnv: null,
+      }),
+    ]);
   });
 
   it("hands OpenShell the exact `compatible-anthropic-endpoint` name, never the `anthropicCompatible` alias (#6321)", async () => {
@@ -207,27 +340,30 @@ describe("runInferenceSet accepts the installer provider name — facet 1 (#6321
 });
 
 describe("runInferenceSet dcode refusal message — facet 3 (#6321)", () => {
-  it("points Deep Agents users at re-onboard instead of a dead-end refusal", async () => {
+  it("guides Deep Agents selection changes through named recreation and default recovery", async () => {
     const deps = createDeps({
       config: { agents: { defaults: { model: { primary: "inference/nvidia/model-a" } } } },
       entry: { name: "dcode-sb", agent: "langchain-deepagents-code" },
     });
+    const error = await runInferenceSet(
+      { provider: "nvidia-prod", model: "nvidia/model-a", sandboxName: "dcode-sb" },
+      deps,
+    ).catch((error: Error) => error);
 
-    await expect(
-      runInferenceSet(
-        { provider: "nvidia-prod", model: "nvidia/model-a", sandboxName: "dcode-sb" },
-        deps,
-      ),
-    ).rejects.toThrow(/re-onboard with the new selection/);
-
-    // The message keeps the original "supports OpenClaw and Hermes" statement
-    // for compatibility with anything matching on it, and adds the dcode hint.
-    await expect(
-      runInferenceSet(
-        { provider: "nvidia-prod", model: "nvidia/model-a", sandboxName: "dcode-sb" },
-        deps,
-      ),
-    ).rejects.toThrow(/supports OpenClaw and Hermes sandboxes/);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("supports OpenClaw and Hermes sandboxes");
+    expect((error as Error).message).toContain("backup retains the previous config");
+    expect((error as Error).message).toContain("record the current default");
+    expect((error as Error).message).toContain(
+      "onboard --agent dcode --name <sandbox-name> --fresh --recreate-sandbox",
+    );
+    expect((error as Error).message).toContain("After any onboarding attempt");
+    expect((error as Error).message).toContain("use <previous-default-sandbox-name>");
+    expect((error as Error).message).toContain("After successful onboarding");
+    expect((error as Error).message).toContain("<sandbox-name> status");
+    expect((error as Error).message).toContain("<sandbox-name> inference get");
+    expect((error as Error).message).toContain("use <sandbox-name>");
+    expectNoInferenceMutation(deps.calls);
   });
 
   it("does NOT add the dcode hint for other unsupported agents", async () => {
@@ -243,13 +379,7 @@ describe("runInferenceSet dcode refusal message — facet 3 (#6321)", () => {
     ).rejects.toThrow(/supports OpenClaw and Hermes sandboxes; 'spark-sb' uses 'spark'\.$/);
   });
 
-  it("shell-quotes the sandbox name in the dcode re-onboard hint (#6321)", async () => {
-    // The hint embeds the sandbox name inside a copy-pasteable `onboard` command.
-    // validateName currently restricts names to a metacharacter-free shape, so
-    // shellQuote is defense-in-depth: it must still wrap the name so the command
-    // stays safe if a name ever reaches this path unvalidated or the name policy
-    // loosens. Lock in that the wrapper is applied (single-quoted form present),
-    // not raw interpolation.
+  it("recommends explicit named recreation without mutating inference", async () => {
     const name = "dcode-sb";
     const deps = createDeps({
       config: { agents: { defaults: { model: { primary: "inference/nvidia/model-a" } } } },
@@ -260,12 +390,10 @@ describe("runInferenceSet dcode refusal message — facet 3 (#6321)", () => {
       deps,
     );
 
-    // shellQuote always single-quotes, so the hint carries the quoted form.
-    // `toThrow(string)` does a substring match on the error message.
-    expect(shellQuote(name)).toBe("'dcode-sb'");
-    await expect(attempt).rejects.toThrow(`--name ${shellQuote(name)} --fresh`);
-    // The bare, unquoted name must not sit directly after --name.
-    await expect(attempt).rejects.not.toThrow(`--name ${name} --fresh`);
+    await expect(attempt).rejects.toThrow("--name <sandbox-name> --fresh --recreate-sandbox");
+    await expect(attempt).rejects.not.toThrow(`--name ${shellQuote(name)}`);
+    await expect(attempt).rejects.not.toThrow(`--name ${name}`);
+    expectNoInferenceMutation(deps.calls);
   });
 
   // PRA-2: validateName blocks metacharacter names before the recovery hint, so
@@ -408,10 +536,11 @@ describe("runInferenceSet SSRF-block guidance — facet 2 (#6321)", () => {
     ).resolves.toBeTruthy();
     expect(guard).not.toHaveBeenCalled();
     expect(adapterGuard).not.toHaveBeenCalled();
-    expect(deps.calls.updateSandbox.mock.calls.at(-1)).toEqual([
-      "alpha",
-      expect.objectContaining({ endpointSource: "onboard" }),
-    ]);
+    expect(
+      deps.calls.updateSandbox.mock.calls
+        .filter(([, fields]) => fields.provider !== undefined)
+        .at(-1),
+    ).toEqual(["alpha", expect.objectContaining({ endpointSource: "onboard" })]);
   });
 
   it("accepts the same onboard-provenanced internal endpoint after canonicalization (#6321)", async () => {

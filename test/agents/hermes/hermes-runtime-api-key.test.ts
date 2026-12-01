@@ -248,6 +248,8 @@ function runExtractedProviderPlaceholderRefresh(opts: {
       `_HERMES_RUNTIME_CONFIG_GUARD=${shellQuote(RUNTIME_CONFIG_GUARD)}`,
       `_HERMES_BOUNDARY_VALIDATOR=${shellQuote(SECRET_BOUNDARY_VALIDATOR)}`,
       "refresh_hermes_provider_placeholders strict",
+      `cp ${shellQuote(logPath)} ${shellQuote(`${logPath}.first`)}`,
+      "refresh_hermes_provider_placeholders strict",
     ].join("\n"),
     { mode: 0o700 },
   );
@@ -260,7 +262,8 @@ function runExtractedProviderPlaceholderRefresh(opts: {
     });
     return {
       result,
-      args: fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf-8").trim().split("\n") : [],
+      args: fs.readFileSync(`${logPath}.first`, "utf-8").trim().split("\n"),
+      restartArgs: fs.readFileSync(logPath, "utf-8").trim().split("\n"),
       runtimePlanPath,
     };
   } finally {
@@ -414,7 +417,7 @@ describe("agents/hermes/start.sh runtime API server key", () => {
         `PPID_FILE=${shellQuote(ppidFile)}`,
         `ARGS_FILE=${shellQuote(argsFile)}`,
         "export PPID_FILE ARGS_FILE",
-        "EXPECTED_PARENT=$BASHPID",
+        "EXPECTED_PARENT=$$",
         "ensure_hermes_runtime_api_server_key strict",
         'ACTUAL_PARENT="$(cat "$PPID_FILE")"',
         'printf "expected=%s actual=%s\\n" "$EXPECTED_PARENT" "$ACTUAL_PARENT"',
@@ -948,6 +951,8 @@ describe("agents/hermes/start.sh runtime API server key", () => {
     expect(absent.result.status, absent.result.stderr).toBe(0);
     expect(brokenSymlink.result.status, brokenSymlink.result.stderr).toBe(0);
     expect(present.args.slice(0, 2)).toEqual(["-I", RUNTIME_CONFIG_GUARD]);
+    expect(present.args).toContain("--refresh-native-local");
+    expect(present.restartArgs).not.toContain("--refresh-native-local");
     expect(absent.args.slice(0, 2)).toEqual(["-I", RUNTIME_CONFIG_GUARD]);
     expect(brokenSymlink.args.slice(0, 2)).toEqual(["-I", RUNTIME_CONFIG_GUARD]);
     expect(present.args).toContain("--runtime-plan");

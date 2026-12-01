@@ -13,11 +13,12 @@ import {
 export {
   abortOpenClawPostRestoreDoctor,
   abortUnregisteredOpenClawPostRestoreDoctor,
+  beginUnregisteredOpenClawBackupQuiesce,
   beginOpenClawPostRestoreDoctor,
-  beginUnregisteredOpenClawPostRestoreDoctor,
+  finishOpenClawBackupQuiesce,
   finishOpenClawPostRestoreDoctor,
   finishUnregisteredOpenClawPostRestoreDoctor,
-  promoteOpenClawBackupQuiesceToPostRestoreDoctor,
+  prepareUnregisteredOpenClawPostRestoreDoctor,
   releaseOpenClawPostRestoreDoctorForDelete,
 } from "../process-recovery";
 export type { OpenClawPostRestoreDoctorWindow } from "../process-recovery";

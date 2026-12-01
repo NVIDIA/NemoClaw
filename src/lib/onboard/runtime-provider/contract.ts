@@ -2,12 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SandboxEntry, SandboxWorkloadReceipt } from "../../state/registry/types";
-import type {
-  ManagedBootstrapRuntimeCreateLifecycle,
-  ManagedBootstrapRuntimeCreateLifecycleInput,
-  ManagedBootstrapRuntimeOnboardRouting,
-  ManagedBootstrapRuntimeOnboardRoutingInput,
-} from "../managed-bootstrap/runtime-create";
 import type { NativeArtifactWorkloadReceiptV1 } from "../workload/native-artifact";
 import type { PortableAgentRuntimeProviderSupport } from "../workload/portable-agent-runtime";
 import type { ManagedImageSelectionPolicy } from "../workload/source";
@@ -37,8 +31,6 @@ export type RuntimeProviderLifecycleAction = "start" | "stop";
 export type RuntimeProviderChannelStopTransport = "docker-kubectl-first" | "openshell";
 export type RuntimeProviderMutationOperation =
   | "registration"
-  | "start"
-  | "stop"
   | "inference-set"
   | "rebuild"
   | "clone"
@@ -47,10 +39,16 @@ export type RuntimeProviderMutationOperation =
   | "workload-cleanup";
 export type RuntimeProviderContainerEngineOperation =
   | "host-doctor"
+  | "external-image-preparation"
   | "gateway-inspection"
   | "host-local-inference"
   | "sandbox-lifecycle"
   | "workload-cleanup";
+
+export function normalizeRuntimeProviderIdentity(driverName: string | null | undefined): string {
+  const normalized = driverName?.trim().toLowerCase();
+  return !normalized || normalized === "vm" ? "docker" : normalized;
+}
 
 export interface RuntimeProviderIdentity {
   readonly contractVersion: typeof RUNTIME_PROVIDER_BUNDLE_CONTRACT_VERSION;
@@ -116,6 +114,7 @@ export interface RuntimeProviderOwnedGatewayReadinessInput {
   readonly gatewayName: string;
   readonly gatewayPort: number;
   readonly expectedEndpoint: string;
+  readonly runtimeSocketPath: string | null;
   readonly managedGatewayEndpoints: readonly (string | null)[];
   readonly portAvailable: boolean;
   readonly installedOpenShellVersion: string | null;
@@ -160,6 +159,7 @@ export interface RuntimeProviderGatewayHostRuntime {
     readonly sandboxNamespace: "scoped" | "omitted";
     readonly hostGatewayIp: string | null;
     readonly includeSupervisorBin: boolean;
+    readonly driverConfigLayout: "split-supervisor" | "inline-supervisor";
     readonly processOwnership: "scoped-namespace" | "runtime-marker";
   };
   readonly network: {
@@ -170,7 +170,10 @@ export interface RuntimeProviderGatewayHostRuntime {
     run(
       args: readonly string[],
       timeoutMs: number,
-      options?: { maxOutputBytes: number; environment?: Record<string, string> },
+      options?: {
+        maxOutputBytes: number;
+        environment?: Record<string, string>;
+      },
     ): RuntimeProviderGatewayCommandResult;
     ensureProbeImageCached(image: string): RuntimeProviderGatewayImageCacheResult;
   };
@@ -188,7 +191,6 @@ export type RuntimeProviderReadOnlyHostMountCapability =
 
 export interface RuntimeProviderNormalizedCapabilities {
   readonly hostLocalInference: boolean;
-  readonly directLifecycle: boolean;
   readonly legacyGatewayContainerInspection: boolean;
   readonly workloadImageCleanup: boolean;
   readonly readOnlyHostMounts: RuntimeProviderReadOnlyHostMountCapability;
@@ -318,6 +320,12 @@ export type RuntimeProviderManagedImageSupport = {
   readonly capabilityContractVersions: readonly number[];
 };
 
+export type RuntimeProviderExternalImageSupport = {
+  readonly exactDigestReferences: boolean;
+  readonly platforms: readonly ("linux/amd64" | "linux/arm64")[];
+  readonly agents: readonly ("openclaw" | "hermes")[];
+};
+
 export type RuntimeProviderNativeArtifactSupport = {
   readonly exactDigestReferences: boolean;
   readonly platforms: readonly "windows/x64"[];
@@ -328,6 +336,8 @@ export type RuntimeProviderNativeArtifactSupport = {
 
 export interface RuntimeProviderWorkloadProfile {
   readonly support: RuntimeProviderManagedImageSupport | null;
+  /** Missing or null until this provider supports user-supplied immutable images. */
+  readonly externalImageSupport?: RuntimeProviderExternalImageSupport | null;
   readonly nativeArtifactSupport?: RuntimeProviderNativeArtifactSupport | null;
   /** Missing or null until this provider has complete, reviewed portable runtime qualification. */
   readonly portableAgentRuntimeSupport?: PortableAgentRuntimeProviderSupport | null;
@@ -355,6 +365,8 @@ export interface RuntimeProviderLifecycleInput {
   /** Required by portable lifecycle operations to recheck authority after awaiting observations. */
   readonly readRegistry?: (sandboxName: string) => SandboxEntry | null;
   readonly environment: NodeJS.ProcessEnv;
+  /** Canonical gateway name resolved by the action that owns the persisted row. */
+  readonly gatewayName?: string;
   readonly log: (message: string) => void;
   readonly sandbox: SandboxEntry;
   readonly sandboxName: string;
@@ -429,27 +441,50 @@ export interface RuntimeProviderStoppedSandboxStateCleanupInput {
   readonly paths: readonly string[];
 }
 
+export interface RuntimeProviderStoppedNativeHomeCleanupInput {
+  readonly sandbox: SandboxEntry;
+  readonly sandboxName: string;
+  readonly registeredSandboxNames: readonly string[];
+  readonly expectedResourceHandle?: string;
+  readonly root: string;
+  readonly protectedPaths: readonly string[];
+}
+
 export interface RuntimeProviderPrivilegedSandboxControl {
+  /** Restore only the declared workspace-directory metadata before managed bootstrap. */
+  prepareManagedStartupWorkspace?(
+    input: Pick<
+      RuntimeProviderPrivilegedSandboxCommandInput,
+      "sandbox" | "sandboxName" | "registeredSandboxNames" | "timeoutMs"
+    > & {
+      readonly expectedResourceHandle: string;
+      readonly workspace: { readonly uid: number; readonly gid: number; readonly mode: number };
+    },
+  ): void;
+
   resolveTarget(
     input: Pick<
       RuntimeProviderPrivilegedSandboxCommandInput,
       "registeredSandboxNames" | "sandbox" | "sandboxName"
-    >,
+    > & { readonly timeoutMs?: number },
   ): RuntimeProviderPrivilegedSandboxTarget;
   execute(
     input: RuntimeProviderPrivilegedSandboxCommandInput,
   ): RuntimeProviderPrivilegedSandboxCommandResult;
+  /** Provider-owned execution as the pinned native-home sandbox user. */
+  executeAsSandboxUser?(
+    input: RuntimeProviderPrivilegedSandboxCommandInput & { readonly sandboxUser: string },
+  ): RuntimeProviderPrivilegedSandboxCommandResult;
   clearStoppedStateRoots?(
     input: RuntimeProviderStoppedSandboxStateCleanupInput,
+  ): RuntimeProviderStoppedSandboxStateCleanupResult;
+  clearStoppedNativeHome?(
+    input: RuntimeProviderStoppedNativeHomeCleanupInput,
   ): RuntimeProviderStoppedSandboxStateCleanupResult;
   /** Docker-only compatibility for E2E probes that invoke the Docker CLI directly. */
   buildLegacyDockerArgv?(
     input: Omit<RuntimeProviderPrivilegedSandboxCommandInput, "timeoutMs">,
   ): string[];
-}
-
-export interface RuntimeProviderLifecycleStopHooks {
-  readonly beforeStop: () => void;
 }
 
 export type RuntimeProviderProviderDetachResult = {
@@ -561,6 +596,22 @@ export interface RuntimeProviderSnapshotRestoreSource {
   readonly runtime: RuntimeProviderRuntimeReceipt;
 }
 
+export interface RuntimeProviderStoppedStateProjection {
+  /** Canonical complete native home/workspace root owned by the stopped runtime. */
+  readonly nativeRoot: string;
+  readonly managedStateRoots?: readonly {
+    readonly mountTarget: string;
+    readonly resourceIdentity: string;
+    readonly ownershipLabels: Readonly<Record<string, string>>;
+  }[];
+}
+
+export interface RuntimeProviderStoppedStateCapture {
+  /** The caller owns the private destination fd and archive validation. */
+  capture(archiveFd: number, maxBytes: number): Promise<void>;
+  assertCurrent(): void;
+}
+
 export interface RuntimeProviderSnapshotRestoreReceipt {
   readonly schemaVersion: 1;
   readonly providerId: string;
@@ -631,20 +682,9 @@ export type RuntimeProviderHostLocalInferenceSurface =
 export type RuntimeProviderLifecycleSurface =
   | RuntimeProviderSupportedSurface<{
       readonly channelStopTransport: RuntimeProviderChannelStopTransport;
-      /** Provider-owned timeout for direct container lifecycle mutations. */
+      /** Provider-owned timeout for exact privileged container mutations. */
       readonly containerMutationTimeoutMs?: number;
       readonly privilegedSandboxControl: RuntimeProviderPrivilegedSandboxControl;
-      start(
-        input: RuntimeProviderLifecycleInput,
-      ): RuntimeProviderLifecycleResult | Promise<RuntimeProviderLifecycleResult>;
-      verifyStarted(
-        input: RuntimeProviderLifecycleInput,
-        verifyGateway: (sandboxName: string) => Promise<void>,
-      ): Promise<void>;
-      stop(
-        input: RuntimeProviderLifecycleInput,
-        hooks: RuntimeProviderLifecycleStopHooks,
-      ): RuntimeProviderLifecycleStopOutcome | Promise<RuntimeProviderLifecycleStopOutcome>;
     }>
   | RuntimeProviderUnsupportedSurface;
 
@@ -653,19 +693,6 @@ export type RuntimeProviderMutationAuthoritySurface =
       readonly operations: readonly RuntimeProviderMutationOperation[];
     }>
   | RuntimeProviderUnsupportedSurface;
-
-export type RuntimeProviderManagedImageBootstrapSurface = RuntimeProviderSupportedSurface<{
-  readonly bootstrapKind: "managed-image";
-  createAuthorityStore(input: {
-    readonly stateRoot: string;
-  }): import("../managed-bootstrap/adapter").ManagedBootstrapAuthorityStore;
-  createLifecycle(
-    input: ManagedBootstrapRuntimeCreateLifecycleInput,
-  ): ManagedBootstrapRuntimeCreateLifecycle;
-  createOnboardRouting(
-    input: ManagedBootstrapRuntimeOnboardRoutingInput,
-  ): ManagedBootstrapRuntimeOnboardRouting;
-}>;
 
 export type RuntimeProviderNativeArtifactBootstrapSurface = RuntimeProviderSupportedSurface<{
   readonly bootstrapKind: "native-artifact";
@@ -680,7 +707,6 @@ export type RuntimeProviderNativeArtifactBootstrapSurface = RuntimeProviderSuppo
 }>;
 
 export type RuntimeProviderBootstrapSurface =
-  | RuntimeProviderManagedImageBootstrapSurface
   | RuntimeProviderNativeArtifactBootstrapSurface
   | RuntimeProviderUnsupportedSurface;
 
@@ -700,15 +726,29 @@ export type RuntimeProviderSnapshotSurface =
       preflight(
         operation: RuntimeProviderSnapshotOperation,
         sandbox: SandboxEntry,
+        timeoutMs?: number,
       ): RuntimeProviderSnapshotPreflightReceipt;
       capture(
         sandbox: SandboxEntry,
         preflight: RuntimeProviderSnapshotPreflightReceipt,
+        timeoutMs?: number,
       ): RuntimeProviderRuntimeReceipt;
+      /** Optional read-only filesystem capture from an identified stopped runtime. */
+      prepareStoppedStateCapture?(
+        sandbox: SandboxEntry,
+        source: RuntimeProviderSnapshotRestoreSource,
+        projection: RuntimeProviderStoppedStateProjection,
+      ): RuntimeProviderStoppedStateCapture | null;
       /** Compare provider-owned acceleration encodings without widening central authority. */
       canRepresentAcceleration?(
         source: RuntimeProviderRuntimeReceipt["acceleration"],
         target: RuntimeProviderRuntimeReceipt["acceleration"],
+      ): boolean;
+      /** An explicit provider-owned transition for restoring captured filesystem state. */
+      canRestoreLifecycle?(
+        sandbox: SandboxEntry,
+        source: RuntimeProviderSnapshotLifecycleState,
+        target: RuntimeProviderSnapshotLifecycleState,
       ): boolean;
       validateRestore(
         sandbox: SandboxEntry,
@@ -793,6 +833,23 @@ export interface RuntimeProviderNvidiaContainerSurface {
   ): RuntimeProviderOwnedContainerCleanupResult;
 }
 
+export type RuntimeProviderExternalImageLocalInspection =
+  | {
+      readonly status: "present";
+      readonly inspection: RuntimeProviderCommandCapture;
+    }
+  | { readonly status: "absent" }
+  | { readonly status: "failed"; readonly error?: Error };
+
+/** Provider-owned commands and identity normalization for immutable external images. */
+export interface RuntimeProviderExternalImagePreparationSurface {
+  readonly displayName: string;
+  inspectLocal(reference: string, timeoutMs: number): RuntimeProviderExternalImageLocalInspection;
+  pull(reference: string, timeoutMs: number): RuntimeProviderCommandCapture;
+  inspectPulled(reference: string, timeoutMs: number): RuntimeProviderCommandCapture;
+  normalizeContentId(value: unknown): string | null;
+}
+
 export type RuntimeProviderContainerEngineSurface =
   | RuntimeProviderSupportedSurface<{
       readonly identities: readonly {
@@ -805,6 +862,7 @@ export type RuntimeProviderContainerEngineSurface =
         args: readonly string[],
         timeoutMs?: number,
       ): RuntimeProviderCommandCapture;
+      readonly externalImagePreparation?: RuntimeProviderExternalImagePreparationSurface;
       readonly nvidiaContainer?: RuntimeProviderNvidiaContainerSurface;
     }>
   | RuntimeProviderUnsupportedSurface;

@@ -187,9 +187,13 @@ if (args[0] === "ci" && !fs.existsSync("package-lock.json")) {
 }
 if (args[0] === "ci") {
   const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
+  const workspace = ${JSON.stringify(graphFixture.workspace ?? null)};
   for (const [location, entry] of Object.entries(lock.packages)) {
     if (!location) continue;
     fs.mkdirSync(location, { recursive: true });
+    if (workspace !== null && location === "node_modules/openclaw") {
+      fs.writeFileSync(location + "/pnpm-workspace.yaml", workspace);
+    }
     fs.writeFileSync(location + "/package.json", JSON.stringify({
       name: location.slice(location.lastIndexOf("node_modules/") + 13),
       version: entry.version,
@@ -200,6 +204,7 @@ if (args[0] === "ci") {
   }
 }
 if (args[0] === "install" && !fs.existsSync("package-lock.json")) {
+  fs.mkdirSync("node_modules", { recursive: true });
   const manifest = JSON.parse(fs.readFileSync("package.json", "utf8"));
   fs.writeFileSync("package-lock.json", JSON.stringify({ ...manifest, lockfileVersion: 3, packages: { "": manifest } }));
 }
@@ -342,21 +347,20 @@ describe("trusted npm audit workflow (#5896)", () => {
   });
 
   it("records the selected replacement identity in locked-graph audit provenance", () => {
-    const graph = REVIEWED_AUDIT_CONFIG.lockedGraphs.find(({ id }) => id === "openclaw-runtime")!;
     const fixture = runConsolidatedAuditFixture(
       () => {},
       undefined,
       0,
       0,
       REVIEWED_AUDIT_CONFIG.npmVersion,
-      openClawReplacementGraphFixture(REPO_ROOT, graph),
+      openClawReplacementGraphFixture(REPO_ROOT),
     );
 
     expect(fixture.result.status, fixture.result.stderr.toString()).toBe(0);
     expect(fixture.lockedProvenance).toMatchObject({
       graph: {
-        label: "OpenClaw 2026.9.1 locked runtime graph",
-        packageSpecs: ["openclaw@2026.9.1"],
+        label: "OpenClaw 2026.9.5 locked runtime graph",
+        packageSpecs: ["openclaw@2026.9.5"],
       },
       scanner: {
         name: "npm audit",
@@ -366,10 +370,10 @@ describe("trusted npm audit workflow (#5896)", () => {
     });
     expect(fixture.lockedReceipt).toBeDefined();
     expect(fixture.npmCalls).toContain(
-      JSON.stringify(["view", "openclaw@2026.9.1", "dist.integrity"]),
+      JSON.stringify(["view", "openclaw@2026.9.5", "dist.integrity"]),
     );
     expect(fixture.npmCalls).toContain(
-      JSON.stringify(["view", "openclaw@2026.9.1", "dist.tarball"]),
+      JSON.stringify(["view", "openclaw@2026.9.5", "dist.tarball"]),
     );
     expect(fixture.npmCalls).toContain(JSON.stringify(NPM_AUDIT_SIGNATURE_ARGV));
   });
@@ -511,13 +515,16 @@ describe("trusted npm audit workflow (#5896)", () => {
     }
   });
 
-  it("keeps the WeChat archive and reviewed locked graph distinct", () => {
+  it("reviews Google Chat and keeps the WeChat archive and locked graph distinct", () => {
     const config = parseAuditConfig(
       fs.readFileSync(path.join(REPO_ROOT, "ci", "reviewed-npm-audit.json"), "utf-8"),
     );
+    expect(config.archivePackages.map(({ packageSpec }) => packageSpec)).toContain(
+      "@openclaw/googlechat@2026.10.5",
+    );
     expect(
       config.archivePackages.some(
-        ({ packageSpec }) => packageSpec === "@tencent-weixin/openclaw-weixin@2.4.3",
+        ({ packageSpec }) => packageSpec === "@tencent-weixin/openclaw-weixin@2.4.10",
       ),
     ).toBe(true);
     expect(config.lockedGraphs).toContainEqual(
@@ -525,7 +532,7 @@ describe("trusted npm audit workflow (#5896)", () => {
         id: "wechat-runtime",
         inputValidation: "wechat-runtime",
         installMode: "legacy-peer-deps",
-        lockSha256: "09a91cabd559ed2294fb263602009f9f79259e765281992e56961eed0e8c1ed9",
+        lockSha256: "128880428a7929f4dccec034418ff4290513ad728f8af12fbf1d3536cb468803",
         severityThreshold: "low",
         signatureAudit: "retry-download-failures",
       }),

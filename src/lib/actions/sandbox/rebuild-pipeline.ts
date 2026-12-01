@@ -13,6 +13,7 @@ import { MESSAGING_SETUP_APPLIER_ENV_KEY } from "../../messaging/applier/types";
 import { MESSAGING_CHANNEL_CONFIG_ENV_KEYS } from "../../messaging-channel-config";
 import { hydrateCredentialEnv } from "../../onboard/credential-env";
 import { DOCKER_GPU_PATCH_NETWORK_ENV } from "../../onboard/docker-gpu-patch";
+import { HERMES_API_PORT_ENV } from "../../onboard/hermes-api-port";
 import { withPortableOnboardRetirementBoundary } from "../../onboard/portable-retirement-authority";
 import { cleanupTempDir } from "../../onboard/temp-files";
 import { withMcpLifecycleLock } from "../../state/mcp-lifecycle-lock";
@@ -26,27 +27,23 @@ import {
   captureRebuildPolicyDocument,
   bindRebuildSnapshotGpuAuthority,
   clearRebuildMcpHandoff,
-  clearHermesOperatorConfigHandoff,
   clearRebuildPolicyHandoff,
   readRebuildPolicyHandoff,
   readRebuildMcpHandoff,
   type RebuildBackupManifest,
   type RebuildBackupPhaseResult,
   releaseRebuildSourceOpenClawWindow,
+  releaseRebuildSourceAfterRecoveryMarker,
   retireRebuildSourceOpenClawWindowForDelete,
   runRebuildBackupPhase,
   writeRebuildMcpHandoff,
-  writeHermesOperatorConfigHandoff,
   writeRebuildPolicyHandoff,
 } from "./rebuild-backup-phase";
-import { buildRefreshMutableOpenClawConfigHashCommand } from "./rebuild-config-hash";
 import { runRebuildDestroyPhase } from "./rebuild-destroy-phase";
+import { REBUILD_HERMES_DASHBOARD_ENV_KEYS } from "./rebuild-durable-config";
 import {
-  captureHermesOperatorConfigSnapshot,
-  REBUILD_HERMES_DASHBOARD_ENV_KEYS,
-  serializeHermesOperatorConfigSnapshot,
-} from "./rebuild-durable-config";
-import {
+  delegateRebuildToOwningRegistry,
+  withRebuildHostFence,
   disposeRebuildAgentBaseImagePreflight,
   removeStaleRebuildDockerOrphan,
   snapshotOpenShellEnv,
@@ -60,15 +57,19 @@ import {
   recoverHermesCronRestore,
   runHermesCronRestoreTransaction,
   runRebuildPostRestorePhase,
+  recordRebuildCompletion,
 } from "./rebuild-post-restore-phase";
-import { printRebuildPreflightFailure } from "./rebuild-preflight-error";
+import {
+  DeferredRebuildCliExit,
+  printRebuildPreflightFailure,
+  type RebuildBail,
+} from "./rebuild/cli-exit";
 import {
   assertSandboxRebuildCommandAvailable,
   revalidateManagedWorkloadRebuildBeforeDelete,
   revalidateRebuildRouteBeforeDelete,
 } from "./rebuild-preflight-guards";
 import {
-  finalizePreparedRebuildImageMessagingPlan,
   runHermesCronRestoreBackupPreflight,
   runRebuildPreflightPhase,
 } from "./rebuild-preflight-phase";
@@ -82,6 +83,8 @@ import {
 } from "./rebuild-prepared-recovery";
 import {
   inspectRebuildGatewayProviderRegistration,
+  validateRebuildHostInferenceCredential,
+  verifyRebuildNativeLocalProviderBeforeDelete,
   shouldVerifyRebuildGatewayProvider,
 } from "./rebuild-provider-preflight";
 import {
@@ -98,18 +101,47 @@ import { runRebuildRecreatePhase } from "./rebuild-recreate-phase";
 import { createRebuildRegistryRollback } from "./rebuild-registry-rollback";
 import { runRebuildRestorePhase } from "./rebuild-restore-phase";
 
-export { buildRefreshMutableOpenClawConfigHashCommand, stageMessagingManifestPlanForRebuild };
+export { stageMessagingManifestPlanForRebuild };
 
-function runBestEffortRebuildCleanup(cleanup: () => boolean | void, warning: string): void {
+function runBestEffortRebuildCleanup(cleanup: () => boolean | void, warning: string): boolean {
   try {
-    if (cleanup() === false) console.warn(warning);
+    if (cleanup() !== false) return true;
   } catch {
-    console.warn(warning);
+    // Retain the existing non-fatal cleanup behavior.
   }
+  console.warn(warning);
+  return false;
 }
 
 function rebuildFailureDetail(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+async function completeRebuildSourceWindowCleanup(
+  window: RebuildBackupPhaseResult["sourceOpenClawDoctorWindow"] | null,
+  marker: Parameters<typeof clearRebuildRecoveryBackup>[0] | null,
+  unwinding: boolean,
+): Promise<{ complete: boolean; retainPolicyHandoff: boolean; failure?: unknown }> {
+  if (!window) return { complete: true, retainPolicyHandoff: false };
+  const released = await releaseRebuildSourceAfterRecoveryMarker(
+    window,
+    marker,
+    releaseRebuildSourceOpenClawWindow,
+  );
+  if (released.ok) return { complete: true, retainPolicyHandoff: false };
+  const error = released.error ?? new Error(released.detail);
+  if (unwinding) {
+    console.error(
+      `  Warning: OpenClaw source maintenance cleanup failed: ${rebuildFailureDetail(error)}`,
+    );
+  }
+  return {
+    complete: false,
+    // A failed release needs its policy and MCP evidence for manual reconciliation,
+    // even when the old backup marker was retired before the source could reopen.
+    retainPolicyHandoff: true,
+    ...(unwinding ? {} : { failure: error }),
+  };
 }
 
 /**
@@ -124,53 +156,83 @@ export async function rebuildSandbox(
   opts: RebuildSandboxExecutionOptions = {},
 ): Promise<void> {
   const homeDir = process.env.HOME || os.homedir();
-  assertSandboxRebuildCommandAvailable(sandboxName);
-  return withPortableOnboardRetirementBoundary(
-    {
+  const normalizedOptions = normalizeRebuildSandboxOptions(options);
+  if (
+    await delegateRebuildToOwningRegistry(
+      { sandboxName, options: normalizedOptions, executionOptions: opts },
       homeDir,
-      registryFile: registry.REGISTRY_FILE,
-      sessionFile: onboardSession.SESSION_FILE,
-      stateDir: path.dirname(onboardSession.SESSION_FILE),
-    },
-    () =>
-      withMcpLifecycleLock(sandboxName, async () => {
-        const removedImmutabilityMigration = enforceRemovedImmutabilityMigrationBoundary(
-          sandboxName,
-          {
-            allowStateRecord: true,
-          },
-        );
-        assertSandboxRebuildCommandAvailable(sandboxName);
-        const restoreOpenShellEnv = snapshotOpenShellEnv();
-        const scopedEnvKeys = [
-          BRAVE_API_KEY_ENV,
-          TAVILY_API_KEY_ENV,
-          MESSAGING_SETUP_APPLIER_ENV_KEY,
-          DOCKER_GPU_PATCH_NETWORK_ENV,
-          ...REBUILD_HERMES_DASHBOARD_ENV_KEYS,
-          ...MESSAGING_CHANNEL_CONFIG_ENV_KEYS,
-        ];
-        const savedEnv = scopedEnvKeys.map((key) => [key, process.env[key]] as const);
-        try {
-          await rebuildSandboxUnlocked(
+      registry.REGISTRY_FILE,
+    )
+  ) {
+    return;
+  }
+  assertSandboxRebuildCommandAvailable(sandboxName);
+  const runRebuild = () =>
+    withPortableOnboardRetirementBoundary(
+      {
+        homeDir,
+        registryFile: registry.REGISTRY_FILE,
+        sessionFile: onboardSession.SESSION_FILE,
+        stateDir: path.dirname(onboardSession.SESSION_FILE),
+      },
+      () =>
+        withMcpLifecycleLock(sandboxName, async () => {
+          const removedImmutabilityMigration = enforceRemovedImmutabilityMigrationBoundary(
             sandboxName,
-            options,
-            opts,
-            removedImmutabilityMigration.stateRecord !== null,
+            {
+              allowStateRecord: true,
+            },
           );
-        } finally {
-          restoreOpenShellEnv();
-          for (const key of scopedEnvKeys) delete process.env[key];
-          Object.assign(
-            process.env,
-            Object.fromEntries(
-              savedEnv.filter((entry): entry is [string, string] => entry[1] !== undefined),
-            ),
-          );
-        }
-      }),
-    { loadRegistry: registry.load, withLifecycleLock: withMcpLifecycleLock },
-  );
+          assertSandboxRebuildCommandAvailable(sandboxName);
+          const restoreOpenShellEnv = snapshotOpenShellEnv();
+          const scopedEnvKeys = [
+            BRAVE_API_KEY_ENV,
+            TAVILY_API_KEY_ENV,
+            MESSAGING_SETUP_APPLIER_ENV_KEY,
+            DOCKER_GPU_PATCH_NETWORK_ENV,
+            "NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR",
+            // Port selection publishes here; keep it from pinning the next rebuild (#13628).
+            HERMES_API_PORT_ENV,
+            ...REBUILD_HERMES_DASHBOARD_ENV_KEYS,
+            ...MESSAGING_CHANNEL_CONFIG_ENV_KEYS,
+          ];
+          const savedEnv = scopedEnvKeys.map((key) => [key, process.env[key]] as const);
+          try {
+            await rebuildSandboxUnlocked(
+              sandboxName,
+              normalizedOptions,
+              opts,
+              removedImmutabilityMigration.stateRecord !== null,
+            );
+          } finally {
+            restoreOpenShellEnv();
+            for (const key of scopedEnvKeys) delete process.env[key];
+            Object.assign(
+              process.env,
+              Object.fromEntries(
+                savedEnv.filter((entry): entry is [string, string] => entry[1] !== undefined),
+              ),
+            );
+          }
+        }),
+      { loadRegistry: registry.load, withLifecycleLock: withMcpLifecycleLock },
+    );
+  return withRebuildHostFence(homeDir, runRebuild, opts).catch((error: unknown) => {
+    if (!(error instanceof DeferredRebuildCliExit)) throw error;
+    return error.code === undefined
+      ? error.exit(error.message)
+      : error.exit(error.message, error.code);
+  });
+}
+
+function deferRebuildCliExit(
+  exitBail: RebuildBail,
+  throwOnError: boolean | undefined,
+): RebuildBail {
+  if (throwOnError) return exitBail;
+  return (message, code) => {
+    throw new DeferredRebuildCliExit(message, code, exitBail);
+  };
 }
 
 async function rebuildSandboxUnlocked(
@@ -181,7 +243,7 @@ async function rebuildSandboxUnlocked(
 ): Promise<void> {
   let executionOptions = opts;
   if (!executionOptions.recoveryManifest) {
-    const transaction = onboardSession.loadSession()?.checkpoint?.sandboxRecreate;
+    const transaction = onboardSession.loadRebuildSession(sandboxName)?.checkpoint?.sandboxRecreate;
     const registryEntry = registry.load().sandboxes[sandboxName];
     if (transaction?.sandboxName === sandboxName && registryEntry) {
       const retainedRecovery = findRebuildRecoveryBackup({
@@ -214,9 +276,10 @@ async function rebuildSandboxUnlocked(
     dcodePreflight,
     preparedImage: initiallyPreparedImage,
     routePreflightReceipt,
+    stoppedSource,
     releaseOnboardLock,
     log,
-    bail,
+    bail: exitBail,
   } = preflight;
   const {
     resumeConfig,
@@ -230,6 +293,10 @@ async function rebuildSandboxUnlocked(
   } = targetConfig;
   let recreateOptions = stagedRecreateOptions;
   const { staleRecovery } = liveState;
+  let telemetryVerified = false;
+  let telemetryMutated = false;
+  let telemetryCleanupOnly = false;
+  let telemetryCleanupComplete = true;
   let preparedImage = initiallyPreparedImage;
   let recoveryManifest = validatedRecoveryManifest;
   let rebuildPolicySourcePath: string | null = null;
@@ -237,7 +304,15 @@ async function rebuildSandboxUnlocked(
   let rebuildPolicyHandoffManifest: NonNullable<RebuildBackupManifest> | null = null;
   const preparedBackupRecovery = recoveryManifest !== null;
   const recoveryRecreate = staleRecovery || preparedBackupRecovery;
+  // The CLI exit must occur after rebuild and facade cleanup have unwound.
+  const bail = deferRebuildCliExit(exitBail, opts.throwOnError);
+  // A stopped source has no live DCode route to probe. Keep the replacement,
+  // registry, image, and gateway-schema checks, but use the same route-probe
+  // exemption at every destructive-boundary revalidation that preflight used.
+  const skipLiveDcodeRouteProbe = recoveryRecreate || stoppedSource != null;
   try {
+    if (stoppedSource)
+      log("Captured the identified stopped agent source without starting its container.");
     let recoveryRegistrySnapshot = preparedBackupRecovery
       ? JSON.parse(JSON.stringify(registry.load()))
       : liveState.staleRegistrySnapshot;
@@ -258,6 +333,8 @@ async function rebuildSandboxUnlocked(
     let sourceOpenClawDoctorWindow: NonNullable<
       RebuildBackupPhaseResult["sourceOpenClawDoctorWindow"]
     > | null = null;
+    let preDeleteRecoveryMarker: Parameters<typeof clearRebuildRecoveryBackup>[0] | null = null;
+    let unwinding = false;
 
     try {
       const preDeleteRecovery = revalidatePreparedRecoveryBeforeDelete(
@@ -277,8 +354,7 @@ async function rebuildSandboxUnlocked(
             backupManifest: recoveryManifest,
           }) ||
           recoveryManifest.rebuildPolicyHandoff?.retired === true ||
-          recoveryManifest.rebuildMcpHandoff?.retired === true ||
-          recoveryManifest.hermesOperatorConfigHandoff?.retired === true
+          recoveryManifest.rebuildMcpHandoff?.retired === true
         : false;
       const activeRecoverySession = onboardSession.loadSession();
       const activeRecoveryTransaction = activeRecoverySession?.checkpoint?.sandboxRecreate;
@@ -289,9 +365,10 @@ async function rebuildSandboxUnlocked(
         recoveryManifest &&
         recoveryManifest.rebuildMcpHandoff === undefined &&
         !staleRecovery &&
-        activeRecoveryTransaction?.sandboxName === sandboxName &&
-        (activeRecoveryTransaction.phase === "planned" ||
-          activeRecoveryTransaction.phase === "deleting"),
+        (preparedBackupRecovery ||
+          (activeRecoveryTransaction?.sandboxName === sandboxName &&
+            (activeRecoveryTransaction.phase === "planned" ||
+              activeRecoveryTransaction.phase === "deleting"))),
       );
       if (
         recoveryManifest &&
@@ -326,12 +403,23 @@ async function rebuildSandboxUnlocked(
       }
       const observedMcp =
         retainedMcpHandoff ??
-        (await observeMcpStateForRebuild(
-          sandboxEntry,
-          recreateOptions.runtimeSelection,
-          (recoveryManifest === null && activeRecoveryTransaction?.sandboxName !== sandboxName) ||
-            canRecapturePreparedRecoveryMcp,
-        ));
+        (stoppedSource
+          ? await observeMcpStateForRebuild(
+              sandboxEntry,
+              recreateOptions.runtimeSelection,
+              (recoveryManifest === null &&
+                activeRecoveryTransaction?.sandboxName !== sandboxName) ||
+                canRecapturePreparedRecoveryMcp,
+              undefined,
+              stoppedSource,
+            )
+          : await observeMcpStateForRebuild(
+              sandboxEntry,
+              recreateOptions.runtimeSelection,
+              (recoveryManifest === null &&
+                activeRecoveryTransaction?.sandboxName !== sandboxName) ||
+                canRecapturePreparedRecoveryMcp,
+            ));
       const mcpEntries = observedMcp.entries;
       const mcpRuntimeSelectionRequired = mcpEntries.length > 0;
       const mcpRuntimeSelection = mcpRuntimeSelectionRequired
@@ -348,6 +436,7 @@ async function rebuildSandboxUnlocked(
           return null;
         }
         return openRebuildRecreateJournal({
+          retainedBackupPath: recoveryManifest?.backupPath,
           target: {
             sandboxName,
             gatewayName: recreateOptions.targetGatewayName,
@@ -459,16 +548,6 @@ async function rebuildSandboxUnlocked(
             "A retired rebuild policy handoff cannot be cleaned up until the journaled replacement is accepted.",
           );
         }
-        if (
-          cleanupManifest.hermesOperatorConfigHandoff &&
-          !clearHermesOperatorConfigHandoff(cleanupManifest)
-        ) {
-          reportIncompletePolicyHandoffCleanup(
-            cleanupManifest,
-            "The retired Hermes operator config handoff artifact or metadata could not be removed.",
-          );
-          return;
-        }
         if (!completePolicyHandoffCleanup(cleanupJournal.id, cleanupManifest)) return;
         if (!clearRecoveryMarker(cleanupJournal.id, cleanupManifest)) return;
         cleanupJournal.completeAcceptedTarget();
@@ -476,10 +555,13 @@ async function rebuildSandboxUnlocked(
         console.log(`  Completed retained recovery cleanup for '${sandboxName}'.`);
         console.log(`  Backup is preserved at: ${cleanupManifest.backupPath}`);
         log(`Completed retained recovery cleanup ${cleanupJournal.id} for '${sandboxName}'`);
+        telemetryVerified = true;
+        telemetryCleanupOnly = true;
         return;
       }
 
       const backup = await runRebuildBackupPhase({
+        ...(stoppedSource ? { stoppedNativeState: stoppedSource } : {}),
         sandboxName,
         gatewayName: recreateOptions.targetGatewayName,
         gatewayPort: recreateOptions.targetGatewayPort,
@@ -491,6 +573,7 @@ async function rebuildSandboxUnlocked(
           observabilityEnabled: recreateOptions.observabilityEnabled,
         },
         staleRecovery,
+        requestedDcodeAutoApprovalMode: durableConfig.dcodeAutoApprovalMode,
         preparedRecoveryManifest: recoveryManifest,
         ...(activeRecoveryTransaction?.sandboxName === sandboxName
           ? { recoveryTransactionId: activeRecoveryTransaction.id }
@@ -548,66 +631,17 @@ async function rebuildSandboxUnlocked(
         );
       };
 
-      if (
-        rebuildAgent === "hermes" &&
-        backup.backupManifest?.agentType === "hermes" &&
-        !backup.backupManifest.hermesOperatorConfigHandoff &&
-        !preparedBackupRecovery &&
-        !staleRecovery
-      ) {
-        try {
-          const operatorConfig = captureHermesOperatorConfigSnapshot(sandboxName);
-          backup.backupManifest = writeHermesOperatorConfigHandoff(
-            backup.backupManifest,
-            serializeHermesOperatorConfigSnapshot(operatorConfig),
-            [...operatorConfig.entries.map((entry) => entry.key), ...operatorConfig.droppedKeys],
-          );
-          rebuildPolicyHandoffManifest = backup.backupManifest;
-          log(
-            `Captured Hermes operator config: restorable=${operatorConfig.entries.map((entry) => entry.key).join(",") || "none"}; managed=${operatorConfig.droppedKeys.join(",") || "none"}`,
-          );
-        } catch (error) {
-          return bail(
-            `Hermes operator configuration could not be captured before rebuild: ${rebuildFailureDetail(error)}`,
-          );
-        }
-      }
-
       // Validate the completed backup artifact produced above, not the mutable live
       // tree. This gate therefore follows backup creation and precedes every
       // destructive rebuild phase.
       const hermesCronRestorePreflight = runHermesCronRestoreBackupPreflight({
         rebuildAgent,
-        backupPath: backup.backupManifest?.backupPath ?? null,
-        backedUpDirs: backup.backupManifest?.backedUpDirs ?? [],
+        backupManifest: backup.backupManifest,
         log,
         bail,
       });
       if (!hermesCronRestorePreflight) return;
       const hermesCronRestorePlan = hermesCronRestorePreflight.plan;
-
-      const preservedEnv = backup.backupManifest?.preservedEnv ?? [];
-      if (preparedImage && messagingPlan?.agent === "hermes" && preservedEnv.length > 0) {
-        const finalizedImage = finalizePreparedRebuildImageMessagingPlan(
-          preparedImage,
-          messagingPlan,
-          preservedEnv,
-        );
-        if (!finalizedImage.ok) {
-          printRebuildPreflightFailure(
-            `the retained replacement image could not include preserved Hermes messaging state: ${finalizedImage.detail}`,
-            "The existing sandbox is untouched. Retry the rebuild after checking the replacement image inputs.",
-            "Replacement sandbox image finalization failed",
-            bail,
-          );
-          return;
-        }
-        preparedImage = finalizedImage.prepared;
-        recreateOptions.preparedImageRebuild = {
-          buildContext: preparedImage,
-          gatewayName: recreateOptions.targetGatewayName,
-        };
-      }
 
       // The post-delete create must consume the exact context that passed the
       // image preflight. Revalidate at the last safe point so mutation of the
@@ -630,9 +664,10 @@ async function rebuildSandboxUnlocked(
           resumeConfig,
           durableConfig.toolDisclosure,
           durableConfig.dcodeAutoApprovalMode,
-          recoveryRecreate,
+          skipLiveDcodeRouteProbe,
           recreateOptions.targetGatewayPort,
           recreateOptions.runtimeSelection,
+          bail,
         ))
       ) {
         return;
@@ -660,6 +695,12 @@ async function rebuildSandboxUnlocked(
         transactionId: recreateJournal.id,
       };
       if (!recreateJournal.acceptedTarget && backup.backupManifest) {
+        if (sourceOpenClawDoctorWindow) {
+          preDeleteRecoveryMarker = {
+            ...rebuildRecoveryIdentity,
+            backupManifest: backup.backupManifest,
+          };
+        }
         recordRebuildRecoveryBackup({
           ...rebuildRecoveryIdentity,
           gatewayName: recreateOptions.targetGatewayName,
@@ -683,15 +724,6 @@ async function rebuildSandboxUnlocked(
           );
         }
         if (
-          backup.backupManifest?.hermesOperatorConfigHandoff &&
-          backup.backupManifest.backupPath !== recoveryBackup.backupPath &&
-          !clearHermesOperatorConfigHandoff(backup.backupManifest)
-        ) {
-          return bail(
-            "The unused current-run Hermes operator config handoff could not be retired during recovery.",
-          );
-        }
-        if (
           (backup.backupManifest?.rebuildPolicyHandoff ||
             backup.backupManifest?.rebuildMcpHandoff) &&
           backup.backupManifest.backupPath !== recoveryBackup.backupPath &&
@@ -709,10 +741,10 @@ async function rebuildSandboxUnlocked(
             `Sandbox '${sandboxName}' was recovered, but NemoClaw could not clear its intentional-stop record. Retry 'nemoclaw ${sandboxName} rebuild --yes' before another lifecycle command.`,
           );
         }
+        telemetryMutated = true;
         const restored = await runRebuildRestorePhase({
           sandboxName,
           targetAgentType: rebuildAgent || "openclaw",
-          targetImageIsCustom: Boolean(fromDockerfile),
           backupManifest: recoveryBackup,
           ...(recreateJournal.runtimeSelection
             ? { runtimeSelection: recreateJournal.runtimeSelection }
@@ -731,7 +763,6 @@ async function rebuildSandboxUnlocked(
             : {}),
           restoreSucceeded: restored.restoreSucceeded,
           openClawDoctorWindow: restored.openClawDoctorWindow,
-          hermesOperatorConfigRestore: restored.hermesOperatorConfigRestore,
           preparedBackupRecovery: true,
           versionCheck,
           log,
@@ -762,6 +793,7 @@ async function rebuildSandboxUnlocked(
             }
             log(`Hermes cron restore recovery for accepted replacement: ${outcome}`);
           } catch (error) {
+            if (error instanceof DeferredRebuildCliExit) throw error;
             console.error("");
             console.error(
               `  Hermes cron restore could not validate and release the accepted replacement: ${rebuildFailureDetail(error)}`,
@@ -772,12 +804,6 @@ async function rebuildSandboxUnlocked(
               "Hermes cron restore recovery failed; the replacement journal was retained.",
             );
           }
-        }
-        if (
-          recoveryBackup.hermesOperatorConfigHandoff &&
-          !clearHermesOperatorConfigHandoff(recoveryBackup)
-        ) {
-          return bail("The Hermes operator config handoff could not be retired after recovery.");
         }
         if (retireRemovedImmutabilityState) {
           if (!postRestoreVerification?.mutableConfigPermissionsVerified) {
@@ -796,12 +822,18 @@ async function rebuildSandboxUnlocked(
         log(
           `Recovered and restored journaled replacement ${recreateJournal.id} for '${sandboxName}'`,
         );
+        telemetryVerified = postRestoreVerification?.complete === true;
         return;
       }
 
       let preservedMcpPolicyHandoff = false;
       const sourceWindowForDelete = sourceOpenClawDoctorWindow;
+      const retainRecoveryHandoffs = (): void => {
+        telemetryMutated = true;
+        retainPolicyHandoffForRecovery = true;
+      };
       const mcpPreparation = await runRebuildDestroyPhase({
+        ...(stoppedSource ? { stoppedNativeState: stoppedSource } : {}),
         sandboxName,
         sandboxEntry,
         recheckMessagingConflicts,
@@ -875,15 +907,43 @@ async function rebuildSandboxUnlocked(
             resumeConfig,
             durableConfig.toolDisclosure,
             durableConfig.dcodeAutoApprovalMode,
-            recoveryRecreate,
+            skipLiveDcodeRouteProbe,
             recreateOptions.targetGatewayPort,
             preparation.runtimeSelection,
           );
         },
         validateAtDeleteEdge: async (runtimeSelection) => {
+          stoppedSource?.assertCurrent();
+          const hostCredential = resumeConfig.credentialEnv
+            ? hydrateCredentialEnv(resumeConfig.credentialEnv)
+            : null;
+          let indeterminate = false;
+          const valid =
+            !hostCredential ||
+            (await validateRebuildHostInferenceCredential(
+              resumeConfig,
+              hostCredential,
+              undefined,
+              () => {
+                indeterminate = true;
+              },
+            ));
+          if (!valid) {
+            return {
+              ok: false,
+              message: indeterminate
+                ? "NVIDIA upstream inference was temporarily unavailable before sandbox deletion. The sandbox is untouched; retry rebuild when inference recovers."
+                : "Host inference credential could not be validated before sandbox deletion. Check the credential and recorded endpoint, then retry rebuild.",
+            };
+          }
+          const nativeAttachment =
+            resumeConfig.nativeNvidiaProviderAttachment ??
+            resumeConfig.nativeHostedProviderAttachment;
           if (
             !recreateOptions.rebuildProviderReconfigure &&
-            shouldVerifyRebuildGatewayProvider(resumeConfig.provider)
+            resumeConfig.nativeLocalProviderAttachment === undefined &&
+            resumeConfig.provider &&
+            (nativeAttachment || shouldVerifyRebuildGatewayProvider(resumeConfig.provider))
           ) {
             const registration = await inspectRebuildGatewayProviderRegistration(
               resumeConfig.provider,
@@ -892,6 +952,7 @@ async function rebuildSandboxUnlocked(
               runtimeSelection,
               undefined,
               resumeConfig.credentialEnv,
+              nativeAttachment,
             );
             if (registration !== "registered") {
               return {
@@ -909,40 +970,64 @@ async function rebuildSandboxUnlocked(
               recreateOptions.managedWorkloadRebuild,
             ) ?? revalidateRebuildRouteBeforeDelete(routePreflightReceipt);
           if (!validation.ok) return validation;
-          // Live MCP teardown temporarily removes credential-bound rules from
-          // the source sandbox. Its preparation returned the complete
-          // pre-teardown OpenShell document above and independently revalidates
-          // the stripped source policy. Do not overwrite that handoff with the
-          // temporary teardown state at the delete edge.
-          if (preservedMcpPolicyHandoff) return validation;
-          // A stale-recovery sandbox is already absent. Preflight admitted this
-          // path only after digest-verifying the policy handoff bound to the
-          // prepared recovery manifest, so there is no live policy to recapture.
-          if (staleRecovery) return validation;
-          // Prepared legacy recovery freezes source policy before the gateway upgrade.
-          // Revalidate that handoff instead of recapturing unreadable live state.
-          if (preparedBackupRecovery) {
-            return backup.backupManifest && readRebuildPolicyHandoff(backup.backupManifest)
-              ? validation
-              : {
-                  ok: false,
-                  message: "The prepared recovery policy handoff changed before sandbox deletion.",
-                };
-          }
-          try {
-            return (await capturePolicyHandoff(runtimeSelection))
-              ? validation
-              : {
-                  ok: false,
-                  message:
-                    "The current OpenShell policy became unavailable before sandbox deletion.",
-                };
-          } catch (error) {
+          const policyValidation = await (async () => {
+            // Live MCP teardown temporarily removes credential-bound rules from
+            // the source sandbox. Its preparation returned the complete
+            // pre-teardown OpenShell document above and independently revalidates
+            // the stripped source policy. Do not overwrite that handoff with the
+            // temporary teardown state at the delete edge.
+            if (preservedMcpPolicyHandoff) return validation;
+            // A stale-recovery sandbox is already absent. Preflight admitted this
+            // path only after digest-verifying the policy handoff bound to the
+            // prepared recovery manifest, so there is no live policy to recapture.
+            if (staleRecovery) return validation;
+            // Prepared legacy recovery freezes source policy before the gateway upgrade.
+            // Revalidate that handoff instead of recapturing unreadable live state.
+            if (preparedBackupRecovery) {
+              return backup.backupManifest && readRebuildPolicyHandoff(backup.backupManifest)
+                ? validation
+                : {
+                    ok: false,
+                    message:
+                      "The prepared recovery policy handoff changed before sandbox deletion.",
+                  };
+            }
+            try {
+              return (await capturePolicyHandoff(runtimeSelection))
+                ? validation
+                : {
+                    ok: false,
+                    message:
+                      "The current OpenShell policy became unavailable before sandbox deletion.",
+                  };
+            } catch (error) {
+              return {
+                ok: false,
+                message: error instanceof Error ? error.message : String(error),
+              };
+            }
+          })();
+          if (!policyValidation.ok || resumeConfig.nativeLocalProviderAttachment === undefined)
+            return policyValidation;
+          if (
+            !(await verifyRebuildNativeLocalProviderBeforeDelete(
+              sandboxName,
+              recreateOptions.targetGatewayName,
+              resumeConfig,
+              runtimeSelection,
+            ))
+          ) {
             return {
               ok: false,
-              message: error instanceof Error ? error.message : String(error),
+              message: "Native local provider authority changed before sandbox deletion.",
             };
           }
+          return (
+            revalidateManagedWorkloadRebuildBeforeDelete(
+              sandboxName,
+              recreateOptions.managedWorkloadRebuild,
+            ) ?? revalidateRebuildRouteBeforeDelete(routePreflightReceipt)
+          );
         },
         prepareSourceForDelete: sourceWindowForDelete
           ? async () => {
@@ -960,12 +1045,9 @@ async function rebuildSandboxUnlocked(
           : undefined,
         cleanupDockerOrphanAfterDelete: () =>
           removeStaleRebuildDockerOrphan(sandboxName, sandboxEntry.openshellDriver, log),
-        onDeleted: () => {
-          retainPolicyHandoffForRecovery = true;
-        },
-        onDeleteStateAmbiguous: () => {
-          retainPolicyHandoffForRecovery = true;
-        },
+        onDeleted: retainRecoveryHandoffs,
+        onDeleteStateAmbiguous: retainRecoveryHandoffs,
+        onMcpRecoveryFailed: retainRecoveryHandoffs,
       });
       if (mcpPreparation) sourceOpenClawDoctorWindow = null;
       if (!mcpPreparation) return;
@@ -1014,7 +1096,6 @@ async function rebuildSandboxUnlocked(
         runRebuildRestorePhase({
           sandboxName,
           targetAgentType: rebuildAgent || "openclaw",
-          targetImageIsCustom: Boolean(fromDockerfile),
           backupManifest: backup.backupManifest,
           ...(mcpPreparation.runtimeSelection
             ? { runtimeSelection: mcpPreparation.runtimeSelection }
@@ -1037,6 +1118,7 @@ async function rebuildSandboxUnlocked(
               hermesCronRestoreIdentity = transaction.identity;
               return transaction.result;
             } catch (error) {
+              if (error instanceof DeferredRebuildCliExit) throw error;
               console.error("");
               console.error(
                 error instanceof HermesCronRestoreIncompleteError
@@ -1059,7 +1141,6 @@ async function rebuildSandboxUnlocked(
         mcpRuntimeSelection: mcpPreparation.runtimeSelection,
         restoreSucceeded: restored.restoreSucceeded,
         openClawDoctorWindow: restored.openClawDoctorWindow,
-        hermesOperatorConfigRestore: restored.hermesOperatorConfigRestore,
         hermesCronRestoreIdentity,
         preparedBackupRecovery,
         versionCheck,
@@ -1075,61 +1156,80 @@ async function rebuildSandboxUnlocked(
         retireRemovedImmutabilityStateRecord(sandboxName, "mutable-rebuild");
       }
       if (backup.backupManifest) {
-        if (
-          backup.backupManifest.hermesOperatorConfigHandoff &&
-          !clearHermesOperatorConfigHandoff(backup.backupManifest)
-        ) {
-          return bail("The Hermes operator config handoff could not be retired after rebuild.");
-        }
         if (!completePolicyHandoffCleanup(recreateJournal.id, backup.backupManifest)) return;
         if (!clearRecoveryMarker(recreateJournal.id, backup.backupManifest)) return;
       }
       retainPolicyHandoffForRecovery = false;
+      telemetryVerified = postRestoreVerification?.complete === true;
+    } catch (error) {
+      unwinding = true;
+      throw error;
     } finally {
-      if (sourceOpenClawDoctorWindow) {
-        const finished = await releaseRebuildSourceOpenClawWindow(sourceOpenClawDoctorWindow);
-        if (!finished.ok) {
-          console.error(
-            `  Warning: OpenClaw source maintenance cleanup did not return the retained sandbox healthy (${finished.stage}: ${finished.detail}).`,
-          );
-        }
-        sourceOpenClawDoctorWindow = null;
-      }
+      const sourceCleanup = await completeRebuildSourceWindowCleanup(
+        sourceOpenClawDoctorWindow,
+        preDeleteRecoveryMarker,
+        unwinding,
+      );
+      sourceOpenClawDoctorWindow = null;
+      telemetryCleanupComplete = sourceCleanup.complete && telemetryCleanupComplete;
+      retainPolicyHandoffForRecovery =
+        sourceCleanup.retainPolicyHandoff || retainPolicyHandoffForRecovery;
+      const releaseFailed = sourceCleanup.failure !== undefined;
+      const releaseFailure = sourceCleanup.failure;
       const handoffManifest = rebuildPolicyHandoffManifest;
       if (
         handoffManifest &&
         (handoffManifest.rebuildPolicyHandoff || handoffManifest.rebuildMcpHandoff) &&
         !retainPolicyHandoffForRecovery
       ) {
-        runBestEffortRebuildCleanup(
-          () =>
-            clearRebuildPolicyHandoff(handoffManifest) && clearRebuildMcpHandoff(handoffManifest),
-          "  Warning: bounded rebuild recovery handoff could not be removed.",
-        );
+        telemetryCleanupComplete =
+          runBestEffortRebuildCleanup(
+            () =>
+              clearRebuildPolicyHandoff(handoffManifest) && clearRebuildMcpHandoff(handoffManifest),
+            "  Warning: bounded rebuild recovery handoff could not be removed.",
+          ) && telemetryCleanupComplete;
       } else if (rebuildPolicySourcePath && rebuildPolicySourceIsEphemeral) {
         const retainedPolicySourcePath = rebuildPolicySourcePath;
-        runBestEffortRebuildCleanup(
-          () => cleanupTempDir(retainedPolicySourcePath, "nemoclaw-rebuild-policy"),
-          `  Warning: temporary rebuild policy handoff could not be removed. Remove ${retainedPolicySourcePath} before retrying.`,
-        );
+        telemetryCleanupComplete =
+          runBestEffortRebuildCleanup(
+            () => cleanupTempDir(retainedPolicySourcePath, "nemoclaw-rebuild-policy"),
+            `  Warning: temporary rebuild policy handoff could not be removed. Remove ${retainedPolicySourcePath} before retrying.`,
+          ) && telemetryCleanupComplete;
       }
+      if (releaseFailed) throw releaseFailure;
     }
   } finally {
-    runBestEffortRebuildCleanup(
-      dcodePreflight.cleanup,
-      "  Warning: temporary DCode rebuild inputs could not be fully removed.",
-    );
-    runBestEffortRebuildCleanup(
-      () => disposeRebuildAgentBaseImagePreflight(baseImagePreflight),
-      "  Warning: temporary rebuild base-image handoff could not be removed.",
-    );
+    if (stoppedSource)
+      telemetryCleanupComplete =
+        runBestEffortRebuildCleanup(
+          stoppedSource.dispose,
+          `  Warning: private stopped-state capture files could not be fully removed. Remove ${JSON.stringify(stoppedSource.cleanupDirectory)} before retrying.`,
+        ) && telemetryCleanupComplete;
+    telemetryCleanupComplete =
+      runBestEffortRebuildCleanup(
+        dcodePreflight.cleanup,
+        "  Warning: temporary DCode rebuild inputs could not be fully removed.",
+      ) && telemetryCleanupComplete;
+    telemetryCleanupComplete =
+      runBestEffortRebuildCleanup(
+        () => disposeRebuildAgentBaseImagePreflight(baseImagePreflight),
+        "  Warning: temporary rebuild base-image handoff could not be removed.",
+      ) && telemetryCleanupComplete;
     if (preparedImage) {
       const retainedPreparedImage = preparedImage;
-      runBestEffortRebuildCleanup(
-        () => disposePreparedBuildContext(retainedPreparedImage),
-        "  Warning: temporary rebuild image inputs could not be fully removed.",
-      );
+      telemetryCleanupComplete =
+        runBestEffortRebuildCleanup(
+          () => disposePreparedBuildContext(retainedPreparedImage),
+          "  Warning: temporary rebuild image inputs could not be fully removed.",
+        ) && telemetryCleanupComplete;
     }
+    await recordRebuildCompletion(
+      sandboxName,
+      telemetryVerified && telemetryCleanupComplete,
+      telemetryCleanupOnly,
+      sandboxEntry,
+      telemetryMutated,
+    );
     process.removeListener("exit", releaseOnboardLock);
     releaseOnboardLock();
   }

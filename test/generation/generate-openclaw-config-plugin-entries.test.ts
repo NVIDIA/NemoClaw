@@ -39,6 +39,7 @@ const EXPECTED_MANAGED_IMAGE_OPENCLAW_MESSAGING_CAPABILITIES = [
 const EXPECTED_MANAGED_IMAGE_OPENCLAW_BUNDLED_INERT_CAPABILITIES = [
   { channelId: "a2a", pluginId: "a2a" },
   { channelId: "reef", pluginId: "reef" },
+  { channelId: "x", pluginId: "x" },
 ] as const;
 const EXPECTED_MANAGED_IMAGE_OPENCLAW_NEUTRAL_CAPABILITIES = [
   ...EXPECTED_MANAGED_IMAGE_OPENCLAW_MESSAGING_CAPABILITIES,
@@ -77,8 +78,17 @@ function messagingPlanner(): MessagingWorkflowPlanner {
 describe("generate-openclaw-config.mts: default plugin entries", () => {
   it("adds the installed NemoClaw plugin to the default OpenClaw allowlist (#8975)", () => {
     const config = buildConfig({ ...BASE_ENV });
+    expect(config.plugins.entries.nemoclaw).toEqual({
+      enabled: true,
+      hooks: { allowConversationAccess: true },
+    });
     expect(config.plugins.allow).toBeUndefined();
     expect(config.tools.alsoAllow).toEqual(["bundle-mcp"]);
+  });
+
+  it("omits stale disabled entries for optional bundled plugins", () => {
+    const config = buildConfig({ ...BASE_ENV, NEMOCLAW_PROVIDER_KEY: "inference" });
+    expect(Object.keys(config.plugins.entries)).toEqual(["bonjour", "nemoclaw"]);
   });
 
   it("allows the enabled diagnostics plugin (#8975)", () => {
@@ -121,10 +131,9 @@ describe("generate-openclaw-config.mts: default plugin entries", () => {
       expect(config.plugins.entries[pluginId], pluginId).toEqual({ enabled: false });
       expect(config.channels[channelId], channelId).toEqual({ enabled: false });
     });
-    ["diagnostics-otel", "brave"].forEach((pluginId) => {
+    ["diagnostics-otel", "brave", "tavily"].forEach((pluginId) => {
       expect(config.plugins.entries[pluginId], pluginId).toEqual({ enabled: false });
     });
-    expect(config.plugins.entries.tavily).toBeUndefined();
     expect(config.tools.web.search).toEqual({ enabled: false });
   });
 

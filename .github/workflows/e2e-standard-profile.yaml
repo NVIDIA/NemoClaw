@@ -12,6 +12,14 @@ on:
       candidate_sha:
         required: true
         type: string
+      upgrade_pr_number:
+        required: false
+        type: string
+        default: ""
+      upgrade_base_sha:
+        required: false
+        type: string
+        default: ""
       runtime_provider:
         required: true
         type: string
@@ -48,6 +56,10 @@ on:
       credential_boundary:
         required: true
         type: string
+      hosted_inference_model:
+        required: false
+        type: string
+        default: ""
       catalogue_id:
         required: true
         type: string
@@ -114,11 +126,12 @@ on:
         required: false
       NVIDIA_INFERENCE_API_KEY:
         required: false
-      BRAVE_API_KEY:
+      HOSTED_INFERENCE_API_KEY:
         required: false
 
 permissions:
   contents: read
+  pull-requests: read
 
 jobs:
   run:
@@ -126,6 +139,9 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
+      UPGRADE_PR_NUMBER: ${{ inputs.upgrade_pr_number }}
+      CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+      UPGRADE_BASE_SHA: ${{ inputs.upgrade_base_sha }}
       E2E_JOB: "1"
       E2E_EXECUTION_ID: ${{ inputs.execution_id }}
       E2E_MANAGED_IMAGE_REVISION: ${{ inputs.managed_image_revision }}
@@ -178,7 +194,7 @@ jobs:
           [[ "$TEST_FILE" =~ ^test/e2e/live/[A-Za-z0-9._-]+\.test\.ts$ ]] || fail "test file"
           [[ "$ARTIFACT_LAYOUT" == "target-shard" || "$ARTIFACT_LAYOUT" == "flat-shard" ]] || fail "artifact layout"
           [[ "$HOST_PREPARATION" == "none" || "$HOST_PREPARATION" == "hermes-swap" ]] || fail "host preparation"
-          [[ "$HOST_PACKAGES" == "" || "$HOST_PACKAGES" == "expect" || "$HOST_PACKAGES" == "iptables" || "$HOST_PACKAGES" == "expect iptables" ]] || fail "host packages"
+          [[ "$HOST_PACKAGES" == "" || "$HOST_PACKAGES" == "expect" || "$HOST_PACKAGES" == "iptables" || "$HOST_PACKAGES" == "expect iptables" || "$HOST_PACKAGES" == "conmon fuse-overlayfs golang-github-containers-common iptables nftables slirp4netns uidmap" ]] || fail "host packages"
           [[ "$INSTALL_MODE" == "none" || "$INSTALL_MODE" == "authenticated" || "$INSTALL_MODE" == "credential-free" ]] || fail "install mode"
           if [[ "$ARTIFACT_LAYOUT" == "flat-shard" && "$SHARD" == "default" ]]; then
             fail "flat shard layout requires a named shard"
@@ -396,6 +412,10 @@ jobs:
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
 
+      - name: Set up the pinned v1 protoc
+        if: ${{ inputs.catalogue_id == 'security-posture-hermes' }}
+        uses: NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.candidate_repository }}
@@ -412,14 +432,9 @@ jobs:
 
       - name: Install target host dependencies
         if: ${{ inputs.host_packages != '' }}
-        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@4def1501b34ce586f83b91af50a66b5d22b31d75
+        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           packages: ${{ inputs.host_packages }}
-
-      - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
-        with:
-          build-cli: "false"
 
       - name: Download reviewed OpenShell SDK archive
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -427,17 +442,23 @@ jobs:
           name: ${{ inputs.openshell_sdk_artifact_name }}
           path: ${{ runner.temp }}/openshell-sdk
 
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
+        with:
+          build-cli: "false"
+          install-dependencies: "false"
+
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@f880dd17b871a9a9440aa8468b55e96a4541dfd6
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
         if: ${{ inputs.restore_cli }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ inputs.cli_artifact_provenance }}
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ inputs.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -445,7 +466,7 @@ jobs:
         if: ${{ inputs.target_id == 'channels-stop-start' && (inputs.runtime_provider == 'docker' || inputs.runtime_provider == 'podman') }}
         shell: /bin/bash --noprofile --norc -e -o pipefail {0}
         env:
-          CLEANUP_IMAGE: node:24.18.1-trixie-slim@sha256:ac39e4b5fcb2b1b34b20364fd58b2e898f3bb80731ee6f62a7536f9df3d6aadc
+          CLEANUP_IMAGE: node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
           RUNTIME_PROVIDER: ${{ inputs.runtime_provider }}
         run: |
           set -euo pipefail
@@ -510,15 +531,35 @@ jobs:
             -u NVIDIA_API_KEY -u NVIDIA_INFERENCE_API_KEY -u BRAVE_API_KEY -u GITHUB_TOKEN \
             -u COMPATIBLE_API_KEY bash scripts/install-openshell.sh
 
+      - name: Prepare GPU launch-readiness runtime directory
+        id: gpu_runtime_directory
+        if: ${{ inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' }}
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          uid="$(/usr/bin/id -u)"
+          unit="user@${uid}.service"
+          prior_state="$(/usr/bin/systemctl show "$unit" --property=ActiveState --value)"
+          if [[ "$prior_state" != "active" ]]; then
+            [[ "$prior_state" == "inactive" ]]
+            printf 'started=true\n' >> "$GITHUB_OUTPUT"
+            /usr/bin/sudo -n /usr/bin/systemctl start "$unit"
+          fi
+          /usr/bin/systemctl is-active --quiet "$unit"
+          runtime_directory="/run/user/$uid"
+          [[ -d "$runtime_directory" && ! -L "$runtime_directory" ]]
+          [[ "$(/usr/bin/stat -c '%u:%a' "$runtime_directory")" == "${uid}:700" ]]
+
       - name: Run catalogue E2E target
         env:
           INSTALL_MODE: ${{ inputs.install_mode }}
           CATALOGUE_ID: ${{ inputs.catalogue_id }}
+          HOSTED_INFERENCE_API_KEY: ${{ inputs.trusted_main && secrets.HOSTED_INFERENCE_API_KEY || '' }}
+          HOSTED_INFERENCE_MODEL: ${{ inputs.hosted_inference_model }}
           TEST_FILE: ${{ inputs.test_file }}
           NVIDIA_API_KEY: ${{ inputs.trusted_main && secrets.NVIDIA_API_KEY || '' }}
           NVIDIA_INFERENCE_API_KEY: ${{ inputs.trusted_main && secrets.NVIDIA_INFERENCE_API_KEY || '' }}
           COMPATIBLE_API_KEY: ${{ inputs.compatible_api_key && inputs.trusted_main && secrets.NVIDIA_INFERENCE_API_KEY || '' }}
-          BRAVE_API_KEY: ${{ inputs.trusted_main && secrets.BRAVE_API_KEY || '' }}
           GITHUB_TOKEN: ${{ inputs.github_token && inputs.trusted_main && github.token || '' }}
         run: |
           set -euo pipefail
@@ -634,9 +675,17 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && inputs.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
+
+      - name: Restore GPU launch-readiness runtime directory
+        if: ${{ always() && inputs.catalogue_id == 'gpu-e2e' && inputs.runtime_provider == 'docker' && steps.gpu_runtime_directory.outputs.started == 'true' }}
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          uid="$(/usr/bin/id -u)"
+          /usr/bin/sudo -n /usr/bin/systemctl stop "user@${uid}.service"
 
       - name: Clean up Docker auth
         if: always()

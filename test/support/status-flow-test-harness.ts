@@ -14,6 +14,7 @@ import type {
 import type { LlamaCppRouteDetails } from "../../src/lib/inference/config";
 import type { ProviderHealthStatus } from "../../src/lib/inference/health";
 import type { SandboxHostMount } from "../../src/lib/state/registry";
+import type { McpLifecycleLockOptions } from "../../src/lib/state/mcp-lifecycle-lock-acquisition";
 
 type ShowSandboxStatus =
   (typeof import("../../src/lib/actions/sandbox/status"))["showSandboxStatus"];
@@ -24,6 +25,8 @@ type PortableAgentReceiptDisposition = ReturnType<
 >;
 type WithMcpLifecycleLock =
   (typeof import("../../src/lib/state/mcp-lifecycle-lock-acquisition"))["withMcpLifecycleLock"];
+type WithUnlockedSandboxStatusRead =
+  (typeof import("../../src/lib/actions/sandbox/status-snapshot"))["withUnlockedSandboxStatusRead"];
 
 const requireDist = createRequire(import.meta.url);
 const statusModulePath = "../../src/lib/actions/sandbox/status.js";
@@ -39,12 +42,15 @@ export type StatusFlowHarness = {
   getActiveSandboxSessionsSpy: MockInstance;
   getSandboxDockerRuntimeSpy: MockInstance;
   getSandboxStatusReport: GetSandboxStatusReport;
+  inspectManagedLlamaCppStatusSpy: MockInstance;
   qualifyPortableAgentLifecycleAuthoritySpy: MockInstance;
   isSandboxGatewayRunningForStatusSpy: MockInstance;
   logSpy: MockInstance;
   removeSandboxSpy: MockInstance;
   showSandboxStatus: ShowSandboxStatus;
   withMcpLifecycleLockSpy: MockInstance;
+  withUnlockedSandboxStatusRead: WithUnlockedSandboxStatusRead;
+  ensureHermesToolGatewayBrokerSpy: MockInstance | null;
 };
 
 const baseSandboxEntry = {
@@ -83,7 +89,9 @@ export type StatusFlowHarnessOptions = {
     | Error
     | (() => PortableAgentReceiptDisposition | Error);
   registryEntry?: "present" | "missing";
+  publishedAcrossGatewayRoots?: boolean;
   withMcpLifecycleLock?: WithMcpLifecycleLock;
+  mockHermesToolGatewayBroker?: boolean;
   lookup?: SandboxGatewayState;
   lookupState?: "present" | "missing";
   gatewayRunning?: boolean;
@@ -99,6 +107,7 @@ export type StatusFlowHarnessOptions = {
         compatibleEndpointReasoningEffort?: "low" | "medium" | "high" | null;
         hostMounts?: SandboxHostMount[];
         dashboardRemoteBindPrepared?: boolean;
+        gatewayPort?: number | null;
       })
     | null;
   versionCheck?: {
@@ -113,6 +122,15 @@ export type StatusFlowHarnessOptions = {
 
 export function resetStatusFlowModuleCache(): void {
   delete require.cache[requireDist.resolve(statusModulePath)];
+}
+
+export function createRealMcpLifecycleLock(
+  options: McpLifecycleLockOptions = {},
+): WithMcpLifecycleLock {
+  const lockModule = requireDist("../../src/lib/state/mcp-lifecycle-lock-acquisition.js");
+  const acquire = lockModule.withMcpLifecycleLock as WithMcpLifecycleLock;
+  return (sandboxName, operation, overrides = {}) =>
+    acquire(sandboxName, operation, { ...options, ...overrides });
 }
 
 export function createStatusFlowHarness(options: StatusFlowHarnessOptions = {}): StatusFlowHarness {
@@ -131,12 +149,14 @@ export function createStatusFlowHarness(options: StatusFlowHarnessOptions = {}):
     "../../src/lib/onboard/experimental/portable-agent-lifecycle.js",
   );
   const lifecycleLock = requireDist("../../src/lib/state/mcp-lifecycle-lock-acquisition.js");
+  const managedLlamaCppStatus = requireDist("../../src/lib/inference/llama-cpp/managed-status.js");
   const resolve = requireDist("../../src/lib/adapters/openshell/resolve.js");
   const agentRuntime = requireDist("../../src/lib/agent/runtime.js");
   const nim = requireDist("../../src/lib/inference/nim.js");
   const policy = requireDist("../../src/lib/policy/index.js");
   const sandboxVersion = requireDist("../../src/lib/sandbox/version.js");
   const registry = requireDist("../../src/lib/state/registry.js");
+  const crossPortRegistry = requireDist("../../src/lib/state/registry/cross-port.js");
   const sandboxSession = requireDist("../../src/lib/state/sandbox-session.js");
 
   const lookup: SandboxGatewayState =
@@ -184,6 +204,17 @@ export function createStatusFlowHarness(options: StatusFlowHarnessOptions = {}):
 
   vi.spyOn(registry, "getSandbox").mockReturnValue(
     options.registryEntry === "missing" ? null : sandboxEntry,
+  );
+  vi.spyOn(crossPortRegistry, "findSandboxAcrossGatewayRoots").mockReturnValue(
+    options.registryEntry === "missing" && !options.publishedAcrossGatewayRoots
+      ? null
+      : sandboxEntry
+        ? {
+            entry: sandboxEntry,
+            gatewayPort: null,
+            registryFile: "/test/sandboxes.json",
+          }
+        : null,
   );
   const removeSandboxSpy = vi.spyOn(registry, "removeSandbox").mockImplementation(() => undefined);
   vi.spyOn(statusPreflight, "getSandboxStatusPreflight").mockResolvedValue(
@@ -250,6 +281,8 @@ export function createStatusFlowHarness(options: StatusFlowHarnessOptions = {}):
       containerName: "openshell-alpha",
       health: "unhealthy",
       paused: false,
+      running: true,
+      containerAbsenceConfirmed: false,
     });
   const isSandboxGatewayRunningForStatusSpy = vi
     .spyOn(statusProcessRecovery, "isSandboxGatewayRunningForStatus")
@@ -289,7 +322,18 @@ export function createStatusFlowHarness(options: StatusFlowHarnessOptions = {}):
 
   logSpy.mockClear();
 
+  const inspectManagedLlamaCppStatusSpy = vi
+    .spyOn(managedLlamaCppStatus, "inspectManagedLlamaCppStatus")
+    .mockReturnValue(null);
   const statusModule = requireDist(statusModulePath);
+  const ensureHermesToolGatewayBrokerSpy = options.mockHermesToolGatewayBroker
+    ? vi
+        .spyOn(
+          requireDist("../../src/lib/hermes-tool-gateway-broker.js"),
+          "ensureHermesToolGatewayBrokerForSandboxEntry",
+        )
+        .mockImplementation(() => undefined)
+    : null;
 
   return {
     checkAgentVersionSpy,
@@ -297,11 +341,14 @@ export function createStatusFlowHarness(options: StatusFlowHarnessOptions = {}):
     getActiveSandboxSessionsSpy,
     getSandboxDockerRuntimeSpy,
     getSandboxStatusReport: statusModule.getSandboxStatusReport,
+    inspectManagedLlamaCppStatusSpy,
     qualifyPortableAgentLifecycleAuthoritySpy,
     isSandboxGatewayRunningForStatusSpy,
     logSpy,
     removeSandboxSpy,
     showSandboxStatus: statusModule.showSandboxStatus,
     withMcpLifecycleLockSpy,
+    withUnlockedSandboxStatusRead: statusSnapshot.withUnlockedSandboxStatusRead,
+    ensureHermesToolGatewayBrokerSpy,
   } satisfies StatusFlowHarness;
 }

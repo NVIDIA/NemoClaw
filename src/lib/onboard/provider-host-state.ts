@@ -15,6 +15,7 @@ import {
   setResolvedOllamaHost as defaultSetResolvedOllamaHost,
   type RunCaptureFn,
 } from "../inference/local";
+import { buildModelListProbeCommand } from "../inference/serving/model-inventory";
 import type { NvidiaPlatform } from "../inference/nim";
 import { detectVllmProfile, type VllmProfile } from "../inference/vllm";
 import { buildVllmDockerEnv } from "../inference/vllm-docker-env";
@@ -33,6 +34,7 @@ import { warnAboutArm64NimImageCompatibility } from "./nim-image-compat-warning"
 import { type OllamaInstallMenuResult, resolveOllamaInstallMenuEntry } from "./ollama-install-menu";
 import { buildVllmMenuEntries, type VllmMenuEntry } from "./vllm-menu";
 import { detectWindowsHostOllama, type WindowsHostOllamaState } from "./windows-host-ollama";
+import { NEMOCLAW_GATEWAY_RUNTIME_ENV } from "./runtime-provider/configured-runtime";
 
 type DockerCapture = RunCaptureFn;
 
@@ -140,15 +142,16 @@ function probeVllmRunning(deps: DetectInferenceProviderHostStateDeps): boolean {
     return false;
   }
   if (!endpoint) return false;
-  const writeOut = endpoint.endsWith("/health")
-    ? ["--noproxy", "*", "--write-out", "%{http_code}"]
-    : [];
-  const output = deps.runCapture(
-    ["curl", "-sf", ...LOCAL_PROVIDER_PROBE_CURL_ARGS, ...writeOut, endpoint],
-    {
-      ignoreError: true,
-    },
-  );
+  const command = endpoint.endsWith("/models")
+    ? buildModelListProbeCommand([...LOCAL_PROVIDER_PROBE_CURL_ARGS], endpoint)
+    : [
+        "curl",
+        "-sf",
+        ...LOCAL_PROVIDER_PROBE_CURL_ARGS,
+        ...(endpoint.endsWith("/health") ? ["--noproxy", "*", "--write-out", "%{http_code}"] : []),
+        endpoint,
+      ];
+  const output = deps.runCapture(command, { ignoreError: true });
   return isLocalProviderProbeOutputHealthy(endpoint, output);
 }
 
@@ -187,7 +190,10 @@ export function detectInferenceProviderHostState(
   let discoveredOllamaHost = input.probeOllama === false ? null : deps.findReachableOllamaHost();
   const vllmRunning = input.probeVllm === false ? false : probeVllmRunning(deps);
   const vllmProfile = deps.detectVllmProfile(input.gpu);
-  const dockerAvailable = deps.hostCommandExists("docker");
+  const dockerAvailable =
+    input.env?.[NEMOCLAW_GATEWAY_RUNTIME_ENV]?.trim().toLowerCase() === "podman"
+      ? false
+      : deps.hostCommandExists("docker");
   const hasVllmImage = !!(
     dockerAvailable &&
     vllmProfile &&

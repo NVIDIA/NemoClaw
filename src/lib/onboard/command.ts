@@ -29,8 +29,19 @@ import {
   TOOL_DISCLOSURE_ENV,
   type ToolDisclosure,
 } from "../tool-disclosure";
-import { applyAgentsManifestEnv, assertNoPerAgentMaxSpawnDepthJson } from "./agents-manifest";
-import type { OnboardFlags } from "./command-support";
+import {
+  applyAgentsManifestEnv,
+  assertNoPerAgentMaxSpawnDepthJson,
+  takeSelectedAgentsManifest,
+} from "./agents-manifest";
+import {
+  encodeHermesSwitchyardRoutingIntent,
+  HERMES_SWITCHYARD_ROUTING_ENV,
+  HERMES_SWITCHYARD_BINDINGS_ENV,
+  type HermesSwitchyardRoutingIntent,
+  loadSwitchyardOnboardConfig,
+  type OnboardFlags,
+} from "./command-support";
 import { handleOnboardCommandError, reportOnboardCommandError } from "./command/error-reporting";
 import {
   type ExperimentalOnboardProfile,
@@ -47,9 +58,15 @@ import {
   resolveLocalModelProfilePlan,
 } from "./local-model-profile/plan";
 import { managedSandboxFeatureIssue } from "./managed-sandbox-feature";
+import type { DcodeAutoApprovalMode } from "./dcode-auto-approval";
 import { parseReadOnlyHostMounts, requireReadOnlyHostMountRuntimeSupport } from "./host-mount";
-import { DCODE_OBSERVABILITY_FEATURE } from "./observability-policy-presets";
-import { isOpenclawAgent } from "./openclaw-otel-policy-presets";
+import {
+  DCODE_AGENT_NAME,
+  DCODE_OBSERVABILITY_FEATURE,
+  isDcodeAgent,
+  isOpenclawAgent,
+} from "./observability-policy-presets";
+import { parseExactExternalImageReference } from "./workload/external-image";
 import { NOTICE_ACCEPT_ENV, NOTICE_ACCEPT_FLAG_NAME } from "./usage-notice";
 import {
   OnboardResumeIntentError,
@@ -69,6 +86,7 @@ export interface OnboardCommandOptions {
   recreateSandbox: boolean;
   apfInterceptorRequested: boolean | null;
   fromDockerfile: string | null;
+  fromImage?: string | null;
   sandboxName: string | null;
   hostMounts?: import("../state/registry/types").SandboxHostMount[];
   sandboxGpu: "enable" | "disable" | null;
@@ -78,6 +96,7 @@ export interface OnboardCommandOptions {
   agent: string | null;
   agentsManifest: string | null;
   toolDisclosure: ToolDisclosure | null;
+  dcodeAutoApprovalMode: DcodeAutoApprovalMode | null;
   observabilityEnabled: boolean | null;
   controlUiPort: number | null;
   gpu: boolean;
@@ -90,6 +109,7 @@ export interface OnboardCommandOptions {
   resumeIntentSnapshot: OnboardResumeIntentSnapshot | null;
   servingProfile: string | null;
   servingProfileProvenance: ServingProfileProvenance | null;
+  switchyardRouting?: HermesSwitchyardRoutingIntent;
 }
 
 export interface ResolveOnboardOptionsDeps {
@@ -263,6 +283,29 @@ function validateObservabilityAgent(
     }) === "unsupported-request"
   ) {
     fail(deps, "  --observability is supported only with --agent langchain-deepagents-code.");
+  }
+}
+
+function validateDcodeAutoApprovalInput(
+  flags: OnboardFlags,
+  agent: string | null,
+  deps: ResolveOnboardOptionsDeps,
+): void {
+  if (flags["dcode-auto-approval"] !== "thread-opt-in") return;
+  const recorded = deps.resumeIntent?.snapshot;
+  const selectedAgent =
+    agent ??
+    (deps.env.NEMOCLAW_AGENT?.trim() || (recorded ? (recorded.recordedAgent ?? "openclaw") : null));
+  const customImage =
+    flags.from !== undefined || flags["from-image"] !== undefined || recorded?.recordedCustomImage;
+  // Fresh interactive selection can resolve an unspecified agent later.
+  if (!selectedAgent && !customImage) return;
+  const resolvedAgent = resolveAgentNameAlias(selectedAgent, [DCODE_AGENT_NAME]) ?? selectedAgent;
+  if (customImage || !isDcodeAgent(resolvedAgent)) {
+    fail(
+      deps,
+      "  --dcode-auto-approval thread-opt-in is supported only with the managed --agent langchain-deepagents-code image.",
+    );
   }
 }
 
@@ -466,6 +509,54 @@ function resolveOnboardToolDisclosure(
   }
 }
 
+function resolveExternalImageReference(
+  value: string | undefined,
+  deps: ResolveOnboardOptionsDeps,
+): string | null {
+  if (value === undefined) return null;
+  try {
+    return parseExactExternalImageReference(value);
+  } catch (error) {
+    fail(deps, `  ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function resolveSwitchyardRouting(
+  flags: OnboardFlags,
+  agent: string | null,
+  experimentalProfile: ExperimentalOnboardProfile | null,
+  deps: ResolveOnboardOptionsDeps,
+): HermesSwitchyardRoutingIntent | null {
+  const requested = flags["switchyard-config"];
+  if (requested === undefined) return null;
+  const recorded = deps.resumeIntent?.snapshot;
+  const selectedAgent =
+    agent ??
+    (deps.env.NEMOCLAW_AGENT?.trim() || (recorded ? (recorded.recordedAgent ?? "openclaw") : ""));
+  const effectiveAgent = resolveAgentNameAlias(selectedAgent, ["hermes"]) ?? selectedAgent;
+  if (effectiveAgent !== "hermes") {
+    fail(deps, "  --switchyard-config is supported only for Hermes onboarding.");
+  }
+  if (
+    flags.from !== undefined ||
+    flags["from-image"] !== undefined ||
+    recorded?.recordedCustomImage
+  ) {
+    fail(deps, "  --switchyard-config requires the managed Hermes image.");
+  }
+  if (experimentalProfile === PORTABLE_EXPERIMENTAL_PROFILE) {
+    fail(deps, "  --switchyard-config is not supported by the Portable profile.");
+  }
+  if (flags["apf-interceptor"] === true) {
+    fail(deps, "  --switchyard-config requires configured inference providers.");
+  }
+  try {
+    return loadSwitchyardOnboardConfig(path.resolve(requested));
+  } catch (error) {
+    fail(deps, `  ${error instanceof Error ? error.message : "Invalid --switchyard-config."}`);
+  }
+}
+
 export function resolveOnboardOptions(
   flags: OnboardFlags,
   deps: ResolveOnboardOptionsDeps,
@@ -473,11 +564,20 @@ export function resolveOnboardOptions(
   const experimentalProfile = resolveExperimentalProfile(flags, deps.resumeIntent);
   const resume = deps.resumeIntent?.effectiveResume ?? flags.resume === true;
   const agent = resolveAgent(flags.agent, deps);
+  const switchyardRouting = resolveSwitchyardRouting(flags, agent, experimentalProfile, deps);
   const servingProfileProvenance = resolveServingProfileLifecycle(flags, deps, resume);
   const vllmGpuDevice = resolveVllmGpuDevice(flags["vllm-gpu-device"], resume, deps);
   validateObservabilityAgent(flags.observability, agent, deps);
   const toolDisclosure = resolveOnboardToolDisclosure(flags, experimentalProfile, resume, deps);
   const hostMounts = resolveHostMounts(flags["host-mount"], experimentalProfile, deps);
+  if (flags.from !== undefined && flags["from-image"] !== undefined) {
+    fail(deps, "  --from and --from-image cannot both be set.");
+  }
+  const fromImage = resolveExternalImageReference(flags["from-image"], deps);
+  if (experimentalProfile === PORTABLE_EXPERIMENTAL_PROFILE && fromImage) {
+    fail(deps, "  --from-image cannot be used with the Portable profile.");
+  }
+  validateDcodeAutoApprovalInput(flags, agent, deps);
   return {
     tempManagedRuntime: flags["temp-managed-runtime"] === true,
     tempManagedRuntimeCatalog: resolveFileOption(
@@ -492,6 +592,7 @@ export function resolveOnboardOptions(
     recreateSandbox: flags["recreate-sandbox"] === true,
     apfInterceptorRequested: flags["apf-interceptor"] === true ? true : null,
     fromDockerfile: resolveFileOption("--from", flags.from, deps, true),
+    ...(fromImage ? { fromImage } : {}),
     sandboxName: flags.name ?? null,
     ...(hostMounts.length > 0 ? { hostMounts } : {}),
     sandboxGpu: resolveSandboxGpu(flags),
@@ -502,6 +603,7 @@ export function resolveOnboardOptions(
     agent,
     agentsManifest: resolveAgentsManifest(flags.agents, agent, deps),
     toolDisclosure,
+    dcodeAutoApprovalMode: flags["dcode-auto-approval"] ?? null,
     observabilityEnabled: typeof flags.observability === "boolean" ? flags.observability : null,
     controlUiPort: flags["control-ui-port"] ?? null,
     gpu: flags.gpu === true,
@@ -514,6 +616,7 @@ export function resolveOnboardOptions(
     resumeIntentSnapshot: deps.resumeIntent?.snapshot ?? null,
     servingProfile: activeServingProfileId(servingProfileProvenance),
     servingProfileProvenance,
+    ...(switchyardRouting ? { switchyardRouting } : {}),
   };
 }
 
@@ -633,6 +736,8 @@ interface OnboardCommandEnvironmentSnapshot {
   toolDisclosure: string | undefined;
   vllmGpuDevice: string | undefined;
   ollamaAutostart: { present: boolean; value: string | undefined };
+  switchyardRouting: string | undefined;
+  switchyardBindings: string | undefined;
 }
 
 function resolveCommandResumeIntent(deps: RunOnboardCommandDeps): ResolvedOnboardResumeIntent {
@@ -669,6 +774,15 @@ function handleOnboardCommandAttemptError(
   return handleOnboardCommandError(error, deps, promptCancellationCode(error)) ?? "complete";
 }
 
+function restoreOptionalEnvironmentValue(
+  env: NodeJS.ProcessEnv,
+  name: string,
+  value: string | undefined,
+): void {
+  if (value === undefined) delete env[name];
+  else env[name] = value;
+}
+
 function restoreOnboardCommandEnvironment(
   env: NodeJS.ProcessEnv,
   options: OnboardCommandOptions,
@@ -676,19 +790,19 @@ function restoreOnboardCommandEnvironment(
   restoreServingProfileEnvironment: () => void,
 ): void {
   if (options.agentsManifest) {
-    if (snapshot.agentsManifest === undefined) delete env.NEMOCLAW_EXTRA_AGENTS_JSON;
-    else env.NEMOCLAW_EXTRA_AGENTS_JSON = snapshot.agentsManifest;
+    takeSelectedAgentsManifest(env);
+    restoreOptionalEnvironmentValue(env, "NEMOCLAW_EXTRA_AGENTS_JSON", snapshot.agentsManifest);
   }
   restoreServingProfileEnvironment();
-  if (snapshot.toolDisclosure === undefined) delete env[TOOL_DISCLOSURE_ENV];
-  else env[TOOL_DISCLOSURE_ENV] = snapshot.toolDisclosure;
-  if (snapshot.vllmGpuDevice === undefined) delete env[NEMOCLAW_VLLM_GPU_DEVICE_ENV];
-  else env[NEMOCLAW_VLLM_GPU_DEVICE_ENV] = snapshot.vllmGpuDevice;
+  restoreOptionalEnvironmentValue(env, TOOL_DISCLOSURE_ENV, snapshot.toolDisclosure);
+  restoreOptionalEnvironmentValue(env, NEMOCLAW_VLLM_GPU_DEVICE_ENV, snapshot.vllmGpuDevice);
   if (snapshot.ollamaAutostart.present) {
     env.NEMOCLAW_OLLAMA_NO_AUTOSTART = snapshot.ollamaAutostart.value ?? "";
   } else {
     delete env.NEMOCLAW_OLLAMA_NO_AUTOSTART;
   }
+  restoreOptionalEnvironmentValue(env, HERMES_SWITCHYARD_ROUTING_ENV, snapshot.switchyardRouting);
+  restoreOptionalEnvironmentValue(env, HERMES_SWITCHYARD_BINDINGS_ENV, snapshot.switchyardBindings);
 }
 
 async function runOnboardCommandAttempt(
@@ -710,6 +824,8 @@ async function runOnboardCommandAttempt(
       present: Object.prototype.hasOwnProperty.call(env, "NEMOCLAW_OLLAMA_NO_AUTOSTART"),
       value: env.NEMOCLAW_OLLAMA_NO_AUTOSTART,
     },
+    switchyardRouting: env[HERMES_SWITCHYARD_ROUTING_ENV],
+    switchyardBindings: env[HERMES_SWITCHYARD_BINDINGS_ENV],
   };
   let options = resolvedOptions;
   try {
@@ -729,6 +845,14 @@ async function runOnboardCommandAttempt(
     else delete env[NEMOCLAW_VLLM_GPU_DEVICE_ENV];
     if (options.noOllamaAutostart && !options.experimentalProfile) {
       env.NEMOCLAW_OLLAMA_NO_AUTOSTART = "1";
+    }
+    delete env[HERMES_SWITCHYARD_BINDINGS_ENV];
+    if (options.switchyardRouting) {
+      env[HERMES_SWITCHYARD_ROUTING_ENV] = encodeHermesSwitchyardRoutingIntent(
+        options.switchyardRouting,
+      );
+    } else {
+      delete env[HERMES_SWITCHYARD_ROUTING_ENV];
     }
     await withCredentialOverrides(activation.credentialOverrides, () => deps.runOnboard(options));
     return "complete";

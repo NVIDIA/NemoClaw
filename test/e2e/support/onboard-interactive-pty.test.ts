@@ -69,6 +69,30 @@ describe("interactive PTY driver", () => {
     }
   });
 
+  it("delivers paced raw-mode key sequences in order", async () => {
+    const progress = observedProgress("onboard-interactive-pty key sequence");
+    try {
+      const result = await driveInteractiveCommand({
+        activityLabel: "command: onboard-interactive-pty-key-sequence",
+        cmd: [
+          "python3",
+          "-c",
+          "import os, sys, tty\ntty.setraw(sys.stdin.fileno())\nprint('RAW_PROMPT', flush=True)\nkeys = [os.read(sys.stdin.fileno(), 1).decode() for _ in range(4)]\nprint('KEYS=' + ','.join(str(ord(key)) for key in keys), flush=True)",
+        ],
+        env: process.env,
+        progress,
+        rules: [{ trigger: "RAW_PROMPT", response: ["j", "j", " ", "\r"] }],
+        timeoutMs: 10_000,
+      });
+
+      expect(result.timedOut).toBe(false);
+      expect(result.exitCode).toBe(0);
+      expect(result.visibleOutput).toContain("KEYS=106,106,32,13");
+    } finally {
+      progress.stop();
+    }
+  });
+
   it("restarts the settling period when output arrives after the trigger", async () => {
     const progress = observedProgress("onboard-interactive-pty settled trigger");
     try {
@@ -148,6 +172,46 @@ describe("interactive PTY driver", () => {
       const childPid = Number(fs.readFileSync(pidFile, "utf8").trim());
       expect(() => process.kill(childPid, 0)).toThrow();
     } finally {
+      progress.stop();
+      fs.rmSync(pidDir, { recursive: true, force: true });
+    }
+  });
+
+  it("terminates the driver and its forked PTY child when aborted", async () => {
+    const progress = observedProgress("onboard-interactive-pty abort cleanup");
+    const pidDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-pty-abort-"));
+    const pidFile = path.join(pidDir, "child.pid");
+    const controller = new AbortController();
+    const pending = driveInteractiveCommand({
+      activityLabel: "command: onboard-interactive-pty-abort-cleanup",
+      cmd: [
+        "python3",
+        "-c",
+        "import os, signal, sys, time\nsignal.signal(signal.SIGHUP, signal.SIG_IGN)\nopen(sys.argv[1], 'w').write(str(os.getpid()))\ntime.sleep(30)",
+        pidFile,
+      ],
+      env: process.env,
+      progress,
+      rules: [],
+      signal: controller.signal,
+      timeoutMs: 10_000,
+    });
+    try {
+      await vi.waitFor(() => expect(fs.existsSync(pidFile)).toBe(true), {
+        interval: 50,
+        timeout: 1_000,
+      });
+      const childPid = Number(fs.readFileSync(pidFile, "utf8").trim());
+      controller.abort();
+      controller.abort();
+      const result = await pending;
+      expect(result.timedOut).toBe(false);
+      expect(result.exitCode).not.toBe(0);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(() => process.kill(childPid, 0)).toThrow();
+    } finally {
+      controller.abort();
+      await pending;
       progress.stop();
       fs.rmSync(pidDir, { recursive: true, force: true });
     }

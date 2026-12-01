@@ -95,12 +95,24 @@ function expectNemoclawScopedRunner(
 }
 
 describe("setupInference dependency failures", () => {
+  it.each(["routed", "nvidia-router"])(
+    "rejects retired %s before provider or sandbox mutations",
+    async (provider) => {
+      const upsertProvider = vi.fn(async () => ({ ok: true }));
+      const harness = createDirectSetupInferenceHarness({ overrides: { upsertProvider } });
+      await expect(
+        harness.setupInference("test-box", "old-router-model", provider),
+      ).rejects.toThrow("Model Router has been removed");
+      expect(upsertProvider).not.toHaveBeenCalled();
+      expectNoPostFailureSideEffects(harness);
+    },
+  );
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
-  it("fails through the injected exit boundary when a known remote provider has no config", async () => {
+  it("fails through the injected exit boundary when a known legacy remote provider has no config", async () => {
     const exitProcess = createInjectedExit();
     const hydrateCredentialEnv = vi.fn();
     const setupBedrockRuntimeInference = vi.fn(async () => ({ handled: false as const }));
@@ -113,11 +125,11 @@ describe("setupInference dependency failures", () => {
       },
     });
 
-    await expect(harness.setupInference("test-box", "gpt-test", "openai-api")).rejects.toThrow(
+    await expect(harness.setupInference("test-box", "gpt-test", "nvidia-nim")).rejects.toThrow(
       "EXIT_CALLED:1",
     );
 
-    expect(harness.errors).toEqual(["  Unsupported provider configuration: openai-api"]);
+    expect(harness.errors).toEqual(["  Unsupported provider configuration: nvidia-nim"]);
     expect(exitProcess).toHaveBeenCalledOnce();
     expect(exitProcess).toHaveBeenCalledWith(1);
     expect(setupBedrockRuntimeInference).not.toHaveBeenCalled();
@@ -125,7 +137,7 @@ describe("setupInference dependency failures", () => {
     expectNoPostFailureSideEffects(harness);
   });
 
-  it("fails through the injected exit boundary when a remote credential is missing", async () => {
+  it("fails through the injected exit boundary when a legacy remote credential is missing", async () => {
     const exitProcess = createInjectedExit();
     const hydrateCredentialEnv = vi.fn(() => null);
     const upsertProvider = vi.fn(async () => ({ ok: true }));
@@ -142,29 +154,29 @@ describe("setupInference dependency failures", () => {
       },
     });
 
-    await expect(harness.setupInference("test-box", "gpt-test", "openai-api")).rejects.toThrow(
+    await expect(harness.setupInference("test-box", "gpt-test", "nvidia-nim")).rejects.toThrow(
       "EXIT_CALLED:1",
     );
 
     expect(setupBedrockRuntimeInference).toHaveBeenCalledOnce();
-    expect(hydrateCredentialEnv).toHaveBeenCalledWith("OPENAI_API_KEY");
+    expect(hydrateCredentialEnv).toHaveBeenCalledWith("NVIDIA_INFERENCE_API_KEY");
     expect(upsertProvider).not.toHaveBeenCalled();
     expect(promptValidationRecovery).not.toHaveBeenCalled();
     expect(exitProcess).toHaveBeenCalledOnce();
     expect(exitProcess).toHaveBeenCalledWith(1);
     expect(harness.errors).toEqual([
-      "  A host credential is required to configure provider 'openai-api'.",
+      "  A host credential is required to configure provider 'nvidia-nim'.",
     ]);
     expectNoPostFailureSideEffects(harness);
   });
 
-  it("preserves a remote provider upsert status through the injected exit boundary", async () => {
+  it("preserves a legacy remote provider upsert status through the injected exit boundary", async () => {
     const exitProcess = createInjectedExit();
     const hydrateCredentialEnv = vi.fn(() => "openai-secret");
     const upsertProvider = vi.fn(async () => ({
       ok: false,
       status: 23,
-      message: "remote provider registration rejected",
+      message: "legacy remote provider registration rejected",
     }));
     const promptValidationRecovery = vi.fn(async () => "selection" as const);
     const setupBedrockRuntimeInference = vi.fn(async () => ({ handled: false as const }));
@@ -179,30 +191,30 @@ describe("setupInference dependency failures", () => {
       },
     });
 
-    await expect(harness.setupInference("test-box", "gpt-test", "openai-api")).rejects.toThrow(
+    await expect(harness.setupInference("test-box", "gpt-test", "nvidia-nim")).rejects.toThrow(
       "EXIT_CALLED:23",
     );
 
     expect(setupBedrockRuntimeInference).toHaveBeenCalledOnce();
-    expect(hydrateCredentialEnv).toHaveBeenCalledWith("OPENAI_API_KEY");
+    expect(hydrateCredentialEnv).toHaveBeenCalledWith("NVIDIA_INFERENCE_API_KEY");
     expect(upsertProvider).toHaveBeenCalledOnce();
     expect(upsertProvider).toHaveBeenCalledWith(
-      "openai-api",
-      "openai",
-      "OPENAI_API_KEY",
+      "nvidia-nim",
+      "nvidia",
+      "NVIDIA_INFERENCE_API_KEY",
       expect.any(String),
-      { OPENAI_API_KEY: "openai-secret" },
+      { NVIDIA_INFERENCE_API_KEY: "openai-secret" },
       "nemoclaw",
       { revalidateSandboxIdentity: expect.any(Function) },
     );
     expect(promptValidationRecovery).not.toHaveBeenCalled();
     expect(exitProcess).toHaveBeenCalledOnce();
     expect(exitProcess).toHaveBeenCalledWith(23);
-    expect(harness.errors).toEqual(["  remote provider registration rejected"]);
+    expect(harness.errors).toEqual(["  legacy remote provider registration rejected"]);
     expectNoPostFailureSideEffects(harness);
   });
 
-  it("redacts a remote inference-set failure and preserves its status at the exit boundary", async () => {
+  it("redacts a legacy remote inference-set failure and preserves its status at the exit boundary", async () => {
     const exitProcess = createInjectedExit();
     const hydrateCredentialEnv = vi.fn(() => "openai-secret");
     const upsertProvider = vi.fn(async () => ({ ok: true }));
@@ -227,7 +239,7 @@ describe("setupInference dependency failures", () => {
       },
     });
 
-    await expect(harness.setupInference("test-box", "gpt-test", "openai-api")).rejects.toThrow(
+    await expect(harness.setupInference("test-box", "gpt-test", "nvidia-nim")).rejects.toThrow(
       "EXIT_CALLED:37",
     );
 
@@ -240,7 +252,7 @@ describe("setupInference dependency failures", () => {
     expect(harness.errors.join("\n")).toContain("route failed");
     expect(harness.errors.join("\n")).not.toContain(NVIDIA_REDACTION_CANARY);
     expectNoPostFailureSideEffects(harness, [
-      "inference set -g nemoclaw --no-verify --provider openai-api --model gpt-test",
+      "inference set -g nemoclaw --no-verify --provider nvidia-nim --model gpt-test",
     ]);
   });
 
@@ -254,7 +266,13 @@ describe("setupInference dependency failures", () => {
     const getLocalProviderHealthCheck = vi.fn(() => ["curl", "-sf", "http://127.0.0.1:8000"]);
     const run = vi.fn(() => directRunResult({ status: 7 }));
     const harness = createDirectSetupInferenceHarness({
-      overrides: { exitProcess, validateLocalProvider, getLocalProviderHealthCheck, run },
+      overrides: {
+        exitProcess,
+        getManagedVllmProviderBinding: () => null,
+        validateLocalProvider,
+        getLocalProviderHealthCheck,
+        run,
+      },
     });
 
     await expect(harness.setupInference("test-box", "meta-llama", "vllm-local")).rejects.toThrow(
@@ -285,6 +303,7 @@ describe("setupInference dependency failures", () => {
     const harness = createDirectSetupInferenceHarness({
       overrides: {
         exitProcess,
+        getManagedVllmProviderBinding: () => null,
         validateLocalProvider: () => ({ ok: false, message: "vLLM is unreachable" }),
         getLocalProviderHealthCheck,
         run,
@@ -491,13 +510,14 @@ describe("setupInference dependency failures", () => {
 
     const runGatewayOpenshell = checkHermesProviderStoreReachable.mock.calls[0][0];
     expectNemoclawScopedRunner(harness, runGatewayOpenshell);
-    expect(isHermesProviderRegistered).toHaveBeenCalledWith(runGatewayOpenshell);
+    expect(isHermesProviderRegistered).not.toHaveBeenCalled();
     expect(providerExistsInGateway).not.toHaveBeenCalled();
     expect(ensureHermesProviderApiKeyCredentials).toHaveBeenCalledOnce();
     expect(ensureHermesProviderApiKeyCredentials).toHaveBeenCalledWith("test-box", {
       apiKey: "nous-secret",
       runOpenshell: runGatewayOpenshell,
-      baseUrl: undefined,
+      baseUrl: "https://inference-api.nousresearch.com/v1",
+      registerInferenceCredential: expect.any(Function),
     });
     expect(ensureHermesProviderOAuthCredentials).not.toHaveBeenCalled();
     expect(exitProcess).toHaveBeenCalledOnce();
@@ -552,7 +572,7 @@ describe("setupInference dependency failures", () => {
 
     const runGatewayOpenshell = checkHermesProviderStoreReachable.mock.calls[0][0];
     expectNemoclawScopedRunner(harness, runGatewayOpenshell);
-    expect(isHermesProviderRegistered).toHaveBeenCalledWith(runGatewayOpenshell);
+    expect(isHermesProviderRegistered).not.toHaveBeenCalled();
     expect(providerExistsInGateway).not.toHaveBeenCalled();
     expect(resolveHermesNousApiKey).not.toHaveBeenCalled();
     expect(ensureHermesProviderApiKeyCredentials).not.toHaveBeenCalled();
@@ -560,7 +580,8 @@ describe("setupInference dependency failures", () => {
     expect(ensureHermesProviderOAuthCredentials).toHaveBeenCalledWith("test-box", {
       allowInteractiveLogin: false,
       runOpenshell: runGatewayOpenshell,
-      baseUrl: undefined,
+      baseUrl: "https://inference-api.nousresearch.com/v1",
+      registerInferenceCredential: expect.any(Function),
       toolGatewayPresets: [],
     });
     expect(exitProcess).toHaveBeenCalledOnce();
@@ -601,6 +622,7 @@ describe("setupInference dependency failures", () => {
     const ensureAdapter = vi.fn(async () => successfulBedrockAdapter());
     const upsertProvider = vi.fn(async () => ({ ok: true }));
     const harness = createDirectSetupInferenceHarness({
+      legacyCustomRoute: true,
       overrides: {
         isNonInteractive: () => true,
         exitProcess,
@@ -638,6 +660,7 @@ describe("setupInference dependency failures", () => {
     });
     const upsertProvider = vi.fn(async () => ({ ok: true }));
     const harness = createDirectSetupInferenceHarness({
+      legacyCustomRoute: true,
       overrides: {
         exitProcess,
         upsertProvider,
@@ -673,6 +696,7 @@ describe("setupInference dependency failures", () => {
     });
     const upsertProvider = vi.fn(async () => ({ ok: true }));
     const harness = createDirectSetupInferenceHarness({
+      legacyCustomRoute: true,
       overrides: {
         isNonInteractive: () => true,
         exitProcess,
@@ -712,6 +736,7 @@ describe("setupInference dependency failures", () => {
       message: "Bedrock provider registration failed",
     }));
     const harness = createDirectSetupInferenceHarness({
+      legacyCustomRoute: true,
       overrides: {
         isNonInteractive: () => true,
         exitProcess,
@@ -749,6 +774,7 @@ describe("setupInference dependency failures", () => {
       message: "Bedrock provider registration failed without status",
     }));
     const harness = createDirectSetupInferenceHarness({
+      legacyCustomRoute: true,
       overrides: {
         isNonInteractive: () => true,
         exitProcess,
@@ -782,6 +808,7 @@ describe("setupInference dependency failures", () => {
     const ensureAdapter = vi.fn(async () => successfulBedrockAdapter());
     const upsertProvider = vi.fn(async () => ({ ok: true }));
     const harness = createDirectSetupInferenceHarness({
+      legacyCustomRoute: true,
       runOpenshell: (args) =>
         args.slice(0, 2).join(" ") === "inference set"
           ? { status: 37, stdout: "", stderr: "route denied" }
@@ -823,6 +850,7 @@ describe("setupInference dependency failures", () => {
     const ensureAdapter = vi.fn(async () => successfulBedrockAdapter());
     const upsertProvider = vi.fn(async () => ({ ok: true }));
     const harness = createDirectSetupInferenceHarness({
+      legacyCustomRoute: true,
       runOpenshell: (args) =>
         args.slice(0, 2).join(" ") === "inference set"
           ? { status: null, stdout: "", stderr: "" }
@@ -850,7 +878,7 @@ describe("setupInference dependency failures", () => {
     expect(exitProcess).toHaveBeenCalledOnce();
     expect(exitProcess).toHaveBeenCalledWith(1);
     expect(harness.errors).toContain(
-      "  Failed to configure inference provider 'compatible-anthropic-endpoint'.",
+      "  OpenShell inference route update returned an inconclusive result.",
     );
     expect(harness.logs).toEqual([
       "  Bedrock Runtime adapter ready: region us-east-1, sandbox route http://host.openshell.internal:11436/v1, host log /tmp/bedrock-adapter.log",
@@ -879,215 +907,5 @@ describe("setupInference dependency failures", () => {
     expect(lookup).toHaveBeenCalledWith("api.public.example.test", { all: true });
     expect(exitProcess).not.toHaveBeenCalled();
     expectNoPostFailureSideEffects(harness);
-  });
-
-  it("fails closed before routed-provider registration when model-router reconciliation fails", async () => {
-    const exitProcess = createInjectedExit();
-    const reconcileModelRouter = vi.fn(async () => {
-      throw new Error("router unavailable");
-    });
-    const upsertRoutedProvider = vi.fn(() => ({ ok: true, result: {} }));
-    const harness = createDirectSetupInferenceHarness({
-      overrides: {
-        isRoutedInferenceProvider: (provider) => provider === "nvidia-router",
-        exitProcess,
-        reconcileModelRouter,
-        routedInference: { upsertRoutedProvider },
-      },
-    });
-
-    await expect(
-      harness.setupInference(
-        "test-box",
-        "router/model",
-        "nvidia-router",
-        "http://host.openshell.internal:4000/v1",
-        "NVIDIA_INFERENCE_API_KEY",
-      ),
-    ).rejects.toThrow("EXIT_CALLED:1");
-
-    expect(reconcileModelRouter).toHaveBeenCalledOnce();
-    expect(upsertRoutedProvider).not.toHaveBeenCalled();
-    expect(exitProcess).toHaveBeenCalledOnce();
-    expect(exitProcess).toHaveBeenCalledWith(1);
-    expect(harness.errors).toEqual(["  ✗ Failed to start model router: router unavailable"]);
-    expectNoPostFailureSideEffects(harness);
-  });
-
-  it("preserves a routed-provider upsert status through the injected exit boundary", async () => {
-    const exitProcess = createInjectedExit();
-    const reconcileModelRouter = vi.fn(async () => {});
-    const upsertProvider = vi.fn(async () => ({ ok: true }));
-    const hydrateCredentialEnv = vi.fn(() => "unused-secret");
-    const upsertRoutedProvider = vi.fn<
-      SetupInferenceDeps["routedInference"]["upsertRoutedProvider"]
-    >(() => ({
-      ok: false,
-      result: { status: 29, message: "routed provider registration rejected" },
-    }));
-    const harness = createDirectSetupInferenceHarness({
-      overrides: {
-        isRoutedInferenceProvider: (provider) => provider === "nvidia-router",
-        exitProcess,
-        reconcileModelRouter,
-        upsertProvider,
-        hydrateCredentialEnv,
-        routedInference: { upsertRoutedProvider },
-      },
-    });
-
-    await expect(
-      harness.setupInference(
-        "test-box",
-        "router/model",
-        "nvidia-router",
-        "http://host.openshell.internal:4000/v1",
-        "NVIDIA_INFERENCE_API_KEY",
-      ),
-    ).rejects.toThrow("EXIT_CALLED:29");
-
-    expect(reconcileModelRouter).toHaveBeenCalledOnce();
-    expect(upsertRoutedProvider).toHaveBeenCalledOnce();
-    expect(upsertRoutedProvider).toHaveBeenCalledWith(
-      "nvidia-router",
-      "http://host.openshell.internal:4000/v1",
-      "NVIDIA_INFERENCE_API_KEY",
-      {
-        upsertProvider: expect.any(Function),
-        hydrateCredentialEnv,
-      },
-    );
-    const routedUpsertProvider = upsertRoutedProvider.mock.calls[0][3].upsertProvider;
-    expect(routedUpsertProvider).not.toBe(upsertProvider);
-    expect(upsertProvider).not.toHaveBeenCalled();
-    expect(hydrateCredentialEnv).not.toHaveBeenCalled();
-    routedUpsertProvider(
-      "nvidia-router",
-      "openai",
-      "NVIDIA_INFERENCE_API_KEY",
-      "http://host.openshell.internal:4000/v1",
-      { NVIDIA_INFERENCE_API_KEY: "test-secret" },
-    );
-    expect(upsertProvider).toHaveBeenCalledWith(
-      "nvidia-router",
-      "openai",
-      "NVIDIA_INFERENCE_API_KEY",
-      "http://host.openshell.internal:4000/v1",
-      { NVIDIA_INFERENCE_API_KEY: "test-secret" },
-      "nemoclaw",
-      { revalidateSandboxIdentity: expect.any(Function) },
-    );
-    expect(exitProcess).toHaveBeenCalledOnce();
-    expect(exitProcess).toHaveBeenCalledWith(29);
-    expect(harness.errors).toEqual(["  routed provider registration rejected"]);
-    expectNoPostFailureSideEffects(harness);
-  });
-
-  it("redacts a routed inference-set failure and preserves its status at the exit boundary", async () => {
-    const exitProcess = createInjectedExit();
-    const reconcileModelRouter = vi.fn(async () => {});
-    const upsertRoutedProvider = vi.fn(() => ({ ok: true, result: {} }));
-    const commandRouter = createDirectCommandRouter([
-      {
-        name: "routed-inference-set",
-        matches: (command) => command.startsWith("inference set"),
-        results: [
-          { status: 41, stdout: "", stderr: `routed apply failed ${NVIDIA_REDACTION_CANARY}` },
-        ],
-      },
-    ]);
-    const harness = createDirectSetupInferenceHarness({
-      runOpenshell: commandRouter.runOpenshell,
-      overrides: {
-        isRoutedInferenceProvider: (provider) => provider === "nvidia-router",
-        exitProcess,
-        reconcileModelRouter,
-        routedInference: { upsertRoutedProvider },
-      },
-    });
-
-    await expect(
-      harness.setupInference(
-        "test-box",
-        "router/model",
-        "nvidia-router",
-        "http://host.openshell.internal:4000/v1",
-        "NVIDIA_INFERENCE_API_KEY",
-      ),
-    ).rejects.toThrow("EXIT_CALLED:41");
-
-    expect(reconcileModelRouter).toHaveBeenCalledOnce();
-    expect(upsertRoutedProvider).toHaveBeenCalledOnce();
-    expect(commandRouter.callCount("routed-inference-set")).toBe(1);
-    expect(harness.commands.at(-1)).toMatchObject({ ignoreError: true });
-    expect(exitProcess).toHaveBeenCalledOnce();
-    expect(exitProcess).toHaveBeenCalledWith(41);
-    expect(harness.errors.join("\n")).toContain("routed apply failed");
-    expect(harness.errors.join("\n")).not.toContain(NVIDIA_REDACTION_CANARY);
-    expectNoPostFailureSideEffects(harness, [
-      "inference set -g nemoclaw --no-verify --provider nvidia-router --model router/model",
-    ]);
-  });
-
-  it("runs shared finalization after routed inference setup succeeds", async () => {
-    const exitProcess = createInjectedExit();
-    const reconcileModelRouter = vi.fn(async () => {});
-    const upsertRoutedProvider = vi.fn(() => ({ ok: true, result: {} }));
-    const harness = createDirectSetupInferenceHarness({
-      overrides: {
-        isRoutedInferenceProvider: (provider) => provider === "nvidia-router",
-        exitProcess,
-        reconcileModelRouter,
-        routedInference: { upsertRoutedProvider },
-      },
-    });
-
-    await expect(
-      harness.setupInference(
-        "test-box",
-        "router/model",
-        "nvidia-router",
-        "http://host.openshell.internal:4000/v1",
-        "NVIDIA_INFERENCE_API_KEY",
-      ),
-    ).resolves.toEqual({ ok: true });
-
-    expect(reconcileModelRouter).toHaveBeenCalledOnce();
-    expect(upsertRoutedProvider).toHaveBeenCalledOnce();
-    expect(harness.commands).toEqual([
-      {
-        command:
-          "inference set -g nemoclaw --no-verify --provider nvidia-router --model router/model",
-        ignoreError: true,
-        env: undefined,
-      },
-    ]);
-    expect(harness.verifyInferenceRoute).toHaveBeenCalledOnce();
-    expect(harness.verifyInferenceRoute).toHaveBeenCalledWith(
-      "nemoclaw",
-      "nvidia-router",
-      "router/model",
-    );
-    expect(harness.verifyOnboardInferenceSmoke).toHaveBeenCalledOnce();
-    expect(harness.verifyOnboardInferenceSmoke).toHaveBeenCalledWith({
-      provider: "nvidia-router",
-      model: "router/model",
-      endpointUrl: "http://host.openshell.internal:4000/v1",
-      credentialEnv: "NVIDIA_INFERENCE_API_KEY",
-    });
-    expect(harness.updateSandbox).toHaveBeenCalledOnce();
-    expect(harness.updateSandbox).toHaveBeenCalledWith("test-box", {
-      model: "router/model",
-      provider: "nvidia-router",
-      endpointUrl: "http://host.openshell.internal:4000/v1",
-      endpointSource: "onboard",
-      credentialEnv: "NVIDIA_INFERENCE_API_KEY",
-      preferredInferenceApi: null,
-      gatewayName: "nemoclaw",
-      hostLocalInferenceReceipt: null,
-    });
-    expect(harness.logs).toEqual(["  ✓ Inference route set: nvidia-router / router/model"]);
-    expect(harness.errors).toEqual([]);
-    expect(exitProcess).not.toHaveBeenCalled();
   });
 });

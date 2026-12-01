@@ -8,8 +8,14 @@ import {
   expectExportRefusal,
 } from "../../../../test/support/config-export-harness";
 import { createHash } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
+import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
+
+import YAML from "yaml";
+import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { runConfigExport } from "../../actions/config/export";
+import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import {
   parseNemoClawConfigDocumentName,
   EXPORTED_VLLM_PROFILE_ID,
@@ -37,7 +43,6 @@ import {
   startupInput,
   entry,
   inventory,
-  openAiProviderProfile,
 } from "./live-export-source-test-fixture";
 import { managedBraveProfile } from "../../../../test/fixtures/openshell-provider-profile";
 
@@ -82,6 +87,7 @@ function mockManagedVllmSource(
   });
   const source: SandboxEntry = {
     ...entry,
+    messaging: { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(entry.name) },
     provider: "vllm-local",
     model,
     endpointUrl: "http://host.openshell.internal:18000/v1",
@@ -126,22 +132,26 @@ function mockManagedVllmSource(
   Object.assign(liveSandbox.sandbox.spec, { providers: ["vllm-local"] });
   raw.getSandbox.mockResolvedValue(liveSandbox);
   const credentials = { NEMOCLAW_VLLM_LOCAL_TOKEN: readFailureCanary };
-  raw.getProvider.mockResolvedValue({
-    provider: {
-      metadata: {
-        id: "provider-id",
-        name: "vllm-local",
-        workspace: "default",
-        resourceVersion: 8n,
-      },
-      type: "openai",
-      profileWorkspace: "default",
-      credentials,
-      config: { OPENAI_BASE_URL: source.endpointUrl },
+  const localProvider = {
+    metadata: {
+      id: "provider-id",
+      name: "vllm-local",
+      workspace: "default",
+      resourceVersion: 8n,
     },
+    type: "openai",
+    credentials,
+    config: { OPENAI_BASE_URL: source.endpointUrl },
+    // `openshell provider create` binds the selected workspace explicitly.
+    profileWorkspace: "default",
+  };
+  raw.getProvider.mockResolvedValue({
+    provider: localProvider,
   });
-  raw.getProviderProfile.mockResolvedValue(openAiProviderProfile());
-  return { source, observed };
+  raw.getProviderProfile.mockImplementation(async () => {
+    throw new Error(readFailureCanary);
+  });
+  return { source, observed, localProvider };
 }
 
 describe("managed vLLM export pipeline", () => {
@@ -150,7 +160,7 @@ describe("managed vLLM export pipeline", () => {
     { count: 2, names: ["researcher", "reviewer"] },
     { count: 128, names: Array.from({ length: 128 }, (_, index) => `reader-${index}`) },
   ])(
-    "admits all $count fixed-profile secondaries before the deferred target mapping (#11859)",
+    "refuses all $count fixed-profile secondaries that current v1 cannot represent (#11859, #12012)",
     async ({ names }) => {
       mockManagedVllmSource({
         NEMOCLAW_EXTRA_AGENTS_JSON: JSON.stringify(
@@ -173,18 +183,17 @@ describe("managed vLLM export pipeline", () => {
           writeStdout: output,
         },
       );
-      expect(result).toEqual({
+      expect(result).toMatchObject({
         ok: false,
         failure: {
           kind: "observation",
-          attempts: 1,
           findings: [
-            {
-              field: "spec.inferenceProviders",
+            expect.objectContaining({
+              field: "spec.sandboxes[].agent",
               category: "unsupported",
               diagnostic:
-                "V1alpha1 export currently supports hosted inference; managed vLLM and Ollama compatibility are deferred.",
-            },
+                "V1alpha1 export does not support an OpenClaw sandbox with secondary agents.",
+            }),
           ],
         },
       });
@@ -219,21 +228,26 @@ describe("managed vLLM export pipeline", () => {
     Object.assign(liveSandbox.sandbox.spec, { providers: ["vllm-local", "alpha-brave-search"] });
     raw.getSandbox.mockResolvedValue(liveSandbox);
     const { result, writeStdout, publish } = await exportLiveSource();
-    expect(result).toMatchObject({
-      ok: false,
-      failure: {
-        kind: "observation",
-        findings: [
-          {
-            field: "spec.inferenceProviders",
-            category: "unsupported",
-            diagnostic:
-              "V1alpha1 export currently supports hosted inference; managed vLLM and Ollama compatibility are deferred.",
-          },
-        ],
+    expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+    const document = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
+    expect(document.spec.services?.vllm).toMatchObject({
+      kind: "vllm",
+      image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
+    });
+    expect(writeStdout.mock.calls[0]![0]).toContain("\n# placeholder services.vllm.image: ");
+    expect(document.spec.integrations).toEqual({
+      "brave-search": {
+        kind: "webSearch",
+        provider: "brave",
+        credential: { env: "BRAVE_API_KEY" },
       },
     });
-    expect(writeStdout).not.toHaveBeenCalled();
+    // OTLP settings and tool disclosure have no confirmed v1 equivalent, so they are not exported.
+    expect(document.spec.sandboxes.alpha!.harness).not.toHaveProperty("observability");
+    expect(document.spec.sandboxes.alpha!.agent).not.toHaveProperty("tools");
+    expect(document.spec.sandboxes.alpha!.agent).toMatchObject({
+      integrationRefs: ["brave-search"],
+    });
     expect(search.readCredential).not.toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalled();
   });
@@ -242,8 +256,8 @@ describe("managed vLLM export pipeline", () => {
     {
       label: "execution",
       environment: { NEMOCLAW_AGENT_TIMEOUT: "900", NEMOCLAW_AGENT_HEARTBEAT_EVERY: "5m" },
-      execution: { timeoutSeconds: 900, heartbeatEvery: "5m" },
-      overrides: {},
+      timeoutSeconds: 900,
+      maxTokens: 4096,
     },
     {
       label: "tuning with execution",
@@ -254,10 +268,10 @@ describe("managed vLLM export pipeline", () => {
         NEMOCLAW_REASONING: "true",
         NEMOCLAW_REASONING_EFFORT: "high",
       },
-      execution: { timeoutSeconds: 900, heartbeatEvery: "5m" },
-      overrides: { maxTokens: 8192, reasoning: true, reasoningEffort: "high" },
+      timeoutSeconds: 900,
+      maxTokens: 8192,
     },
-    { label: "defaults", environment: {}, execution: undefined, overrides: {} },
+    { label: "defaults", environment: {}, timeoutSeconds: 600, maxTokens: 4096 },
     {
       label: "explicit defaults and disabled heartbeat",
       environment: {
@@ -266,42 +280,66 @@ describe("managed vLLM export pipeline", () => {
         NEMOCLAW_REASONING: "false",
         NEMOCLAW_REASONING_EFFORT: "default",
       },
-      execution: { heartbeatEvery: "0m" },
-      overrides: {},
+      timeoutSeconds: 600,
+      maxTokens: 4096,
     },
     {
       label: "tuning with reasoning disabled",
       environment: { NEMOCLAW_MAX_TOKENS: "8192", NEMOCLAW_REASONING: "false" },
-      execution: undefined,
-      overrides: { maxTokens: 8192 },
+      timeoutSeconds: 600,
+      maxTokens: 8192,
     },
   ])(
     "exports retained $label with the fixed managed deployment (#11855, #11856)",
-    async ({ environment }) => {
+    async ({ environment, timeoutSeconds, maxTokens }) => {
       mockManagedVllmSource(environment);
       vi.stubEnv("NEMOCLAW_AGENT_TIMEOUT", "1200");
       vi.stubEnv("NEMOCLAW_AGENT_HEARTBEAT_EVERY", "1h");
       vi.stubEnv("NEMOCLAW_MAX_TOKENS", "42");
       vi.stubEnv("NEMOCLAW_REASONING", "true");
       const { result, writeStdout, publish } = await exportLiveSource();
-      expect(result).toMatchObject({
-        ok: false,
-        failure: {
-          kind: "observation",
-          findings: [
-            {
-              field: "spec.inferenceProviders",
-              category: "unsupported",
-              diagnostic:
-                "V1alpha1 export currently supports hosted inference; managed vLLM and Ollama compatibility are deferred.",
-            },
-          ],
-        },
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+      const document = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
+      // v1 keeps the timeout and maxTokens; heartbeat, reasoning and context window are reported.
+      expect(document.spec.sandboxes.alpha!.harness.runtime).toEqual({
+        timeout_seconds: timeoutSeconds,
       });
-      expect(writeStdout).not.toHaveBeenCalled();
+      expect(document.spec.sandboxes.alpha!.agent.inference.routes[0]!.overrides).toEqual({
+        model: "nvidia-nemotron-3.5-lightning-30b-a3b-nvfp4",
+        maxTokens,
+      });
+      expect(document.spec.services?.vllm).toMatchObject({
+        kind: "vllm",
+        image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
+      });
+      expect(raw.getProviderProfile).not.toHaveBeenCalled();
       expect(publish).not.toHaveBeenCalled();
     },
   );
+
+  it("qualifies the fixed vLLM runtime when the registry omits profile provenance", async () => {
+    const fixture = mockManagedVllmSource();
+    const source: SandboxEntry = { ...fixture.source };
+    delete source.servingProfileProvenance;
+    vi.mocked(loadRegistry).mockReturnValue({
+      sandboxes: { alpha: source },
+      defaultSandbox: null,
+    });
+
+    await expect(createLiveExportSnapshotReader().read("alpha")).resolves.toMatchObject({
+      kind: "observed",
+      inference: {
+        provider: "vllm-local",
+        credentialEnv: null,
+        endpointEvidence: {
+          provider: { name: "vllm-local", workspace: "default" },
+          source: { kind: "provider-config", key: "OPENAI_BASE_URL" },
+        },
+      },
+    });
+    expect(observeManagedVllmForExport).toHaveBeenCalledWith(undefined);
+    expect(raw.getProviderProfile).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["agentConfig", { agentTimeoutSeconds: 0 }],
@@ -353,7 +391,6 @@ describe("managed vLLM export pipeline", () => {
 
   it.each([
     { workload: undefined },
-    { servingProfileProvenance: undefined },
     { lifecycleLiveIdentityFingerprint: "f".repeat(64) },
     { compatibleEndpointReasoning: "false" },
     { model: "another-model" },
@@ -386,8 +423,9 @@ describe("managed vLLM export pipeline", () => {
     expectExportRefusal(await exportLiveSource(), { category: "unstable-source" });
   });
 
-  it("rejects a shadowed OpenAI profile with additional endpoint behavior", async () => {
-    mockManagedVllmSource();
+  it("rejects a cross-workspace OpenAI profile binding without reading the profile", async () => {
+    const { localProvider } = mockManagedVllmSource();
+    Object.assign(localProvider, { profileWorkspace: "other-workspace" });
     raw.getProviderProfile.mockResolvedValue({
       profile: {
         id: "openai",
@@ -404,21 +442,28 @@ describe("managed vLLM export pipeline", () => {
       kind: "read-failed",
       stage: "provider-metadata",
     });
+    expect(raw.getProviderProfile).not.toHaveBeenCalled();
   });
 
-  it("detects resolved provider profile revision changes", async () => {
-    mockManagedVllmSource();
-    let revision = 4n;
-    raw.getProviderProfile.mockImplementation(async () => ({
-      profile: {
-        id: "openai",
-        source: "user",
-        scope: "workspace",
-        resourceVersion: revision++,
-        credentials: [],
-        endpoints: [],
-        binaries: [],
-        inferenceCapable: true,
+  it("refuses endpoint drift from the verified managed runtime", async () => {
+    const { source, localProvider } = mockManagedVllmSource();
+    const endpointUrl = "http://host.openshell.internal:18001/v1";
+    vi.mocked(loadRegistry).mockReturnValue({
+      sandboxes: { alpha: { ...source, endpointUrl } },
+      defaultSandbox: null,
+    });
+    Object.assign(localProvider.config, { OPENAI_BASE_URL: endpointUrl });
+
+    expectExportRefusal(await exportLiveSource(), { category: "missing-provenance" });
+  });
+
+  it("detects direct provider revision changes", async () => {
+    const { localProvider } = mockManagedVllmSource();
+    let revision = 8n;
+    raw.getProvider.mockImplementation(async () => ({
+      provider: {
+        ...localProvider,
+        metadata: { ...localProvider.metadata, resourceVersion: revision++ },
       },
     }));
     expect(
@@ -428,6 +473,7 @@ describe("managed vLLM export pipeline", () => {
       attempts: 2,
       findings: [expect.objectContaining({ category: "unstable-source" })],
     });
+    expect(raw.getProviderProfile).not.toHaveBeenCalled();
   });
 
   it("contains runtime failures before provider metadata or publication", async () => {
@@ -441,4 +487,21 @@ describe("managed vLLM export pipeline", () => {
     });
     expect(raw.getProvider).not.toHaveBeenCalled();
   });
+});
+
+describe("managed vLLM export on the pinned v1 SDK (#14580)", () => {
+  const consumer = createV1ParseConsumer();
+  afterAll(consumer.dispose);
+
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
+    "parses with Document::parse",
+    testTimeoutOptions(15 * 60_000),
+    async () => {
+      mockManagedVllmSource();
+      const { result, writeStdout } = await exportLiveSource();
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+      const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
+      expect(Object.values(document.spec.services)).toHaveLength(1);
+    },
+  );
 });

@@ -18,7 +18,10 @@ import { selectedOpenShellGateway } from "../../adapters/openshell/sandbox-obser
 import { OPENSHELL_DEFAULT_WORKSPACE } from "../../adapters/openshell/sandbox-ssh-host";
 import { getDockerDriverGatewayLocalTlsDir } from "../../onboard/docker-driver-gateway-local-tls";
 import { resolveGatewayStateDirForPort } from "../../onboard/gateway/state-dir";
-import { resolveGatewayCredentialMutationAuthority } from "../../onboard/gateway-teardown-authority";
+import {
+  resolveGatewayCredentialMutationAuthority,
+  resolveGatewayObservationAuthority,
+} from "../../onboard/gateway-teardown-authority";
 import {
   evaluateGatewayAttachmentConfiguration,
   isExternallySupervised,
@@ -28,7 +31,7 @@ import { replayTrustedPrivateEndpoint } from "../../security/trusted-private-end
 import { listExtraProviders } from "../../state/registry/extra-providers";
 import type { SandboxEntry } from "../../state/registry/types";
 import type { McpSourceEntry } from "./mcp-bridge-contracts";
-import { getPersistedSandboxTargetGateway } from "./gateway-target";
+import { getKnownSandboxTarget, getPersistedSandboxTargetGateway } from "./gateway-target";
 import { McpBridgeError } from "./mcp-bridge-contracts";
 import type { McpBridgeTargetValidation } from "./mcp-bridge-url-validation";
 import {
@@ -135,10 +138,13 @@ function providerRuntimeLocalTlsDir(
 
 export function getMcpProviderInspectionRuntimeSelection(
   sandbox: SandboxEntry,
+  options: { observationOnly?: boolean } = {},
 ): McpProviderInspectionRuntimeSelection {
   const providerRuntimeGateway = getPersistedSandboxTargetGateway(sandbox);
   const { gatewayName, gatewayPort } = providerRuntimeGateway;
-  const owner = resolveGatewayCredentialMutationAuthority({ gatewayName, gatewayPort });
+  const owner = options.observationOnly
+    ? resolveGatewayObservationAuthority({ gatewayName, gatewayPort })
+    : resolveGatewayCredentialMutationAuthority({ gatewayName, gatewayPort });
   const localTlsDir = providerRuntimeLocalTlsDir(owner, providerRuntimeGateway.selectedInProcess);
   return {
     gatewayName,
@@ -147,10 +153,20 @@ export function getMcpProviderInspectionRuntimeSelection(
   };
 }
 
+export function resolveSandboxConfigRuntimeSelection(
+  sandboxName: string,
+  options: { observationOnly?: boolean } = {},
+): OpenShellRuntimeSelection {
+  const sandbox = getKnownSandboxTarget(sandboxName);
+  if (!sandbox) throw new Error(`Sandbox '${sandboxName}' has no recorded runtime target.`);
+  return getMcpProviderInspectionRuntimeSelection(sandbox, options);
+}
+
 export async function inspectMcpProvider(
   providerName: string | undefined,
   runtimeSelection?: McpProviderInspectionRuntimeSelection,
   providerAdapter?: OpenShellProviderAdapter,
+  timeoutMs?: number,
 ): Promise<McpProviderInspection> {
   if (!providerName) {
     return {
@@ -165,7 +181,11 @@ export async function inspectMcpProvider(
     throw new McpBridgeError("MCP provider inspection requires an OpenShell runtime target.");
   }
   const { adapter, target } = createMcpProviderAdapterBoundary(runtimeSelection, providerAdapter);
-  const result = await adapter.getProvider({ providerName, target });
+  const result = await adapter.getProvider({
+    providerName,
+    target,
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  });
   if (!result.ok) {
     if (result.error.kind === "command" && result.error.reason === "not_found") {
       return {
@@ -198,6 +218,7 @@ export async function inspectMcpProviderAttachments(
   sandboxName: string,
   runtimeSelection?: McpProviderInspectionRuntimeSelection,
   providerAdapter?: OpenShellProviderAdapter,
+  timeoutMs?: number,
 ): Promise<McpProviderAttachmentInspection> {
   if (!runtimeSelection) {
     return {
@@ -206,12 +227,28 @@ export async function inspectMcpProviderAttachments(
     };
   }
   const { adapter, target } = createMcpProviderAdapterBoundary(runtimeSelection, providerAdapter);
-  const result = await adapter.listProviderAttachments({ sandboxName, target });
+  const deadlineMs = timeoutMs === undefined ? undefined : performance.now() + timeoutMs;
+  const remainingTimeoutMs = (): number | undefined => {
+    if (deadlineMs === undefined) return undefined;
+    const remainingMs = Math.floor(deadlineMs - performance.now());
+    if (remainingMs <= 0) throw new Error("Provider attachment inspection deadline expired");
+    return remainingMs;
+  };
+  const result = await adapter.listProviderAttachments({
+    sandboxName,
+    target,
+    ...(timeoutMs === undefined ? {} : { timeoutMs: remainingTimeoutMs() }),
+  });
   if (!result.ok) return { attachments: null, error: result.error.message };
   try {
     const attachments = await Promise.all(
       result.value.names.map(async (name) => {
-        const provider = await inspectMcpProvider(name, runtimeSelection, adapter);
+        const provider = await inspectMcpProvider(
+          name,
+          runtimeSelection,
+          adapter,
+          remainingTimeoutMs(),
+        );
         if (
           provider.exists !== true ||
           !provider.id ||

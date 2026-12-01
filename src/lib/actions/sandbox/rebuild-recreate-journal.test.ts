@@ -40,6 +40,7 @@ import {
   observeRebuildSandbox,
   openRebuildRecreateJournal,
   recordRebuildRecoveryBackup,
+  RebuildRecoveryMarkerSyncError,
   retireRebuildRecoveryBackup,
 } from "./rebuild-recreate-journal";
 
@@ -140,11 +141,15 @@ describe("rebuild replacement target fingerprint", () => {
     { recreateProvider: "compatible-endpoint" },
     { recreateModel: "model-b" },
     { recreatePreferredInferenceApi: "anthropic" },
+    { fromImage: `ghcr.io/example/openclaw@sha256:${"a".repeat(64)}` },
     { reinstallDeferredN1xManagedVllm: true },
   ] as const)("changes when a recorded replacement input changes [case %#]", (drift) => {
-    expect(fingerprintRebuildRecreateTargetIntent({ ...recreateOptions, ...drift })).not.toBe(
-      fingerprintRebuildRecreateTargetIntent(recreateOptions),
-    );
+    expect(
+      fingerprintRebuildRecreateTargetIntent({
+        ...recreateOptions,
+        ...drift,
+      }),
+    ).not.toBe(fingerprintRebuildRecreateTargetIntent(recreateOptions));
   });
 
   it("changes when the replacement targets another gateway", () => {
@@ -158,9 +163,12 @@ describe("rebuild replacement target fingerprint", () => {
   });
 
   it("preserves the previous fingerprint for a replacement without host mounts (#9451)", () => {
-    expect(fingerprintRebuildRecreateTargetIntent({ ...recreateOptions, hostMounts: [] })).toBe(
-      PRE_HOST_MOUNT_FINGERPRINT,
-    );
+    expect(
+      fingerprintRebuildRecreateTargetIntent({
+        ...recreateOptions,
+        hostMounts: [],
+      }),
+    ).toBe(PRE_HOST_MOUNT_FINGERPRINT);
   });
 
   it("separates a mounted replacement from the pre-binding fingerprint (#9451)", () => {
@@ -284,9 +292,10 @@ describe("rebuild replacement journal", () => {
     vi.restoreAllMocks();
   });
 
-  function open(target = NON_DEFAULT_TARGET) {
+  function open(target = NON_DEFAULT_TARGET, retainedBackupPath?: string) {
     return openRebuildRecreateJournal({
       target,
+      retainedBackupPath,
       expectedGatewayAuthority: STANDALONE_GATEWAY_AUTHORITY,
       agentName: "langchain-deepagents-code",
       targetIntentFingerprint: fingerprintRebuildRecreateTargetIntent(recreateOptions),
@@ -436,13 +445,42 @@ describe("rebuild replacement journal", () => {
     } as registry.SandboxEntry);
 
     expect(() =>
-      open({ sandboxName: "alpha", gatewayName: "nemoclaw-7070", gatewayPort: 7070 }),
+      open({
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw-7070",
+        gatewayPort: 7070,
+      }),
     ).toThrow(/different recreate transaction in progress/);
     expect(session.checkpoint?.sandboxRecreate).toMatchObject({
       id: stranded.id,
       gatewayName: "nemoclaw-9090",
       phase: "deleted",
     });
+  });
+
+  it("refuses a retained backup if the original source reappears before deletion (#14073)", () => {
+    open();
+    mocks.captureOpenshell.mockReturnValue(absentProbe());
+    const resumed = open(NON_DEFAULT_TARGET, "/tmp/retained-backup");
+    const checkpoint = structuredClone(session.checkpoint);
+
+    mocks.captureOpenshell.mockReturnValue(livePresentProbe());
+    expect(() => resumed.beginDelete()).toThrow("The original sandbox still exists");
+    expect(session.checkpoint).toEqual(checkpoint);
+  });
+
+  it("preserves a retained transaction when source observation fails (#14073)", () => {
+    open();
+    const checkpoint = structuredClone(session.checkpoint);
+    mocks.captureOpenshell.mockReturnValue({
+      status: 1,
+      output: "",
+      stdout: "",
+      stderr: "connection refused",
+    });
+
+    expect(() => open(NON_DEFAULT_TARGET, "/tmp/retained-backup")).toThrow();
+    expect(session.checkpoint).toEqual(checkpoint);
   });
 
   it("records the delete boundary before and after the destructive command", () => {
@@ -721,8 +759,6 @@ describe("rebuild replacement recovery backup", () => {
       agentType: "openclaw",
       agentVersion: null,
       expectedVersion: null,
-      stateDirs: [],
-      dir: "/sandbox/.openclaw",
       backupPath,
       blueprintDigest: null,
     };
@@ -733,7 +769,7 @@ describe("rebuild replacement recovery backup", () => {
   });
 
   const deps = () => ({
-    listBackups: () => [{ ...manifest, snapshotVersion: 1 }],
+    listBackups: () => [manifest],
     validateManifest: (_name: string, _agent: string | null | undefined, value: RebuildManifest) =>
       ({ ok: true, manifest: value }) as const,
   });
@@ -787,6 +823,19 @@ describe("rebuild replacement recovery backup", () => {
     );
 
     clearRebuildRecoveryBackup({ ...identity(), backupManifest: manifest }, deps());
+    expect(fs.existsSync(recordPath)).toBe(false);
+  });
+
+  it("reports marker removal when the directory sync fails afterward", () => {
+    recordRebuildRecoveryBackup({ ...recordedIdentity(), backupManifest: manifest }, deps());
+    const recordPath = path.join(backupPath, ".nemoclaw-rebuild-recovery.json");
+    vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
+      throw new Error("injected backup directory sync failure");
+    });
+
+    expect(() =>
+      clearRebuildRecoveryBackup({ ...identity(), backupManifest: manifest }, deps()),
+    ).toThrow(RebuildRecoveryMarkerSyncError);
     expect(fs.existsSync(recordPath)).toBe(false);
   });
 

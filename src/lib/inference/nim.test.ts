@@ -428,14 +428,14 @@ describe("nim", () => {
   });
 
   describe("detectGpu", () => {
-    const proveArm64ContainerGpu = vi.fn(() => ({
+    const proveArm64ContainerGpu = vi.fn((names: readonly string[]) => ({
       providerId: "docker",
       passed: true,
       timedOut: false,
       exitCode: 0,
       diagnostic: "",
+      verifiedDevices: [{ name: names[0], totalMemoryMB: 65471, availableMemoryMB: 65000 }],
     }));
-
     function withGenericLinuxFirmware(fn: () => void): void {
       const fs = require("fs");
       const origReadFileSync = fs.readFileSync;
@@ -1568,7 +1568,7 @@ describe("nim", () => {
       const runCapture = vi.fn((cmd: string | string[]) => {
         if (!Array.isArray(cmd)) throw new Error("expected argv array");
         if (cmd[0] === "curl" && hasArg(cmd, "http://127.0.0.1:9000/v1/models"))
-          return '{"data":[]}';
+          return '{"data":[]}\n200';
         return "";
       });
       const { nimModule, restore } = loadNimWithMockedRunner(runCapture);
@@ -1587,7 +1587,7 @@ describe("nim", () => {
       const runCapture = vi.fn((cmd: string | string[]) => {
         if (!Array.isArray(cmd)) throw new Error("expected argv array");
         if (cmd[0] === "curl" && hasArg(cmd, "http://127.0.0.1:9000/v1/models"))
-          return '{"data":[]}';
+          return '{"data":[]}\n200';
         return "";
       });
       const { nimModule, restore } = loadNimWithMockedRunner(runCapture);
@@ -1680,7 +1680,7 @@ describe("nim", () => {
     }
 
     it("passes NGC_API_KEY and NIM_NGC_API_KEY through spawn env, not argv", () => {
-      const run = vi.fn();
+      const run = vi.fn(() => ({ status: 0, stdout: Buffer.from("a".repeat(64)) }));
       const { nimModule, restore } = loadNimWithMockedRunner(
         vi.fn(() => ""),
         run,
@@ -1710,7 +1710,7 @@ describe("nim", () => {
     it("falls back to process.env.NGC_API_KEY when no opts key is supplied", () => {
       const envSnapshot = clearNimApiKeyEnv();
       process.env.NGC_API_KEY = "nvapi-env-ngc";
-      const run = vi.fn();
+      const run = vi.fn(() => ({ status: 0, stdout: Buffer.from("a".repeat(64)) }));
       const { nimModule, restore } = loadNimWithMockedRunner(
         vi.fn(() => ""),
         run,
@@ -1735,7 +1735,7 @@ describe("nim", () => {
     it("falls back to process.env.NVIDIA_INFERENCE_API_KEY when NGC_API_KEY is unset", () => {
       const envSnapshot = clearNimApiKeyEnv();
       process.env.NVIDIA_INFERENCE_API_KEY = "nvapi-env-nvidia";
-      const run = vi.fn();
+      const run = vi.fn(() => ({ status: 0, stdout: Buffer.from("a".repeat(64)) }));
       const { nimModule, restore } = loadNimWithMockedRunner(
         vi.fn(() => ""),
         run,
@@ -1756,7 +1756,7 @@ describe("nim", () => {
 
     it("omits env flags when no key is available", () => {
       const envSnapshot = clearNimApiKeyEnv();
-      const run = vi.fn();
+      const run = vi.fn(() => ({ status: 0, stdout: Buffer.from("a".repeat(64)) }));
       const { nimModule, restore } = loadNimWithMockedRunner(
         vi.fn(() => ""),
         run,
@@ -1784,7 +1784,7 @@ describe("nim", () => {
         if (!Array.isArray(cmd)) throw new Error("expected argv array");
         if (cmd[0] === "docker" && cmd.includes("inspect")) return "running";
         if (cmd[0] === "curl" && hasArg(cmd, "http://127.0.0.1:9000/v1/models"))
-          return '{"data":[]}';
+          return '{"data":[]}\n200';
         return "";
       });
       const { nimModule, restore } = loadNimWithMockedRunner(runCapture);
@@ -1828,7 +1828,7 @@ describe("nim", () => {
           if (cmd[0] === "docker" && cmd.includes("inspect")) return "running";
           if (cmd[0] === "docker" && cmd.includes("port")) return mapping;
           if (cmd[0] === "curl" && hasArg(cmd, "http://127.0.0.1:9000/v1/models"))
-            return '{"data":[]}';
+            return '{"data":[]}\n200';
           return "";
         });
         const { nimModule, restore } = loadNimWithMockedRunner(runCapture);
@@ -1869,7 +1869,7 @@ describe("nim", () => {
         if (cmd[0] === "docker" && cmd.includes("inspect")) return "running";
         if (cmd[0] === "docker" && cmd.includes("port")) return "";
         if (cmd[0] === "curl" && hasArg(cmd, "http://127.0.0.1:8000/v1/models"))
-          return '{"data":[]}';
+          return '{"data":[]}\n200';
         return "";
       });
       const { nimModule, restore } = loadNimWithMockedRunner(runCapture);

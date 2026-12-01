@@ -64,7 +64,6 @@ describe("checks runner", () => {
   it.each([
     ["src/lib/security/credential-env.ts", "direct-credential-env"],
     ["docs/resources/local-credential-form.html", "local-credential-helper-pin"],
-    ["src/lib/domain/sandbox/connect-env.ts", "hermes-light-skin-boundary"],
     ["agents/hermes/Dockerfile.base", "dependency-pins"],
     ["src/lib/onboard.ts", "onboard-entry-composition"],
     ["src/lib/removed.test.ts", "test-create-require-budget"],
@@ -72,6 +71,7 @@ describe("checks runner", () => {
     ["nemoclaw/src/example.spec.ts", "test-title-style"],
     ["test/e2e/fixtures/example.ts", "e2e-assertion-census"],
     [".github/actions/ci-static-checks/action.yaml", "growth-guardrails-workflow-boundary"],
+    [".github/workflows/managed-images.yaml", "managed-image-discord-workflow-boundary"],
   ])("selects the owning check for %s", (file, name) => {
     expect(selectChecks(CHECKS, [file]).map((check) => check.name)).toContain(name);
   });
@@ -102,6 +102,7 @@ describe("checks runner", () => {
       [
         fileURLToPath(import.meta.resolve("tsx/cli")),
         "scripts/checks/pi-qualification-receipt-refresh.mts",
+        "--publication",
       ],
       expect.objectContaining({ stdio: "inherit" }),
     );

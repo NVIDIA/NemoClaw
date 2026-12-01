@@ -35,6 +35,7 @@ export LANGCHAIN_TRACING_V2=false
 export DEEPAGENTS_CODE_OFFLINE=1
 export DEEPAGENTS_CODE_RIPGREP_INSTALLER=system
 export DEEPAGENTS_CODE_OPENAI_API_KEY="${DEEPAGENTS_CODE_OPENAI_API_KEY:-nemoclaw-managed-inference}"
+unset NEMOCLAW_ATTACHED_PROVIDER_API_KEY
 export OPENAI_BASE_URL="${OPENAI_BASE_URL:-https://inference.local/v1}"
 unset PYTHONHOME PYTHONPATH
 
@@ -45,10 +46,13 @@ readonly DEEPAGENTS_AUTH_FILE="/sandbox/.deepagents/.state/auth.json"
 readonly DEEPAGENTS_CODEX_AUTH_FILE="/sandbox/.deepagents/.state/chatgpt-auth.json"
 readonly MANAGED_DCODE_AUTO_APPROVAL_FILE="/usr/local/share/nemoclaw/dcode-auto-approval"
 readonly MANAGED_DCODE_AUTO_APPROVAL_OWNER_UID=0
+readonly MANAGED_DCODE_PROVIDER_ROUTE_FILE="/usr/local/share/nemoclaw/dcode-provider-route"
+readonly MANAGED_DCODE_UPSTREAM_PROVIDER_FILE="/usr/local/share/nemoclaw/dcode-upstream-provider"
+readonly MANAGED_DCODE_IDENTITY_OWNER_UID=0
 # Shared bound for canonical credential prefixes and OpenShell env identifiers.
 readonly CREDENTIAL_NAME_PREFIX_MAX_LENGTH=128
 
-managed_auto_approval_file_metadata() {
+managed_file_metadata() {
   local file="$1"
   local metadata
   if metadata="$(stat -c '%u:%a:%s' "$file" 2>/dev/null)"; then
@@ -65,7 +69,7 @@ read_managed_auto_approval_mode() {
     printf '%s' 'disabled'
     return 0
   fi
-  metadata="$(managed_auto_approval_file_metadata "$file")" || {
+  metadata="$(managed_file_metadata "$file")" || {
     printf '%s' 'disabled'
     return 0
   }
@@ -237,6 +241,9 @@ is_managed_token_value_for_name() {
   case "$name" in
     DEEPAGENTS_CODE_OPENAI_API_KEY)
       [ "$value" = "nemoclaw-managed-inference" ] && return 0
+      ;;
+    NEMOCLAW_ATTACHED_PROVIDER_API_KEY)
+      [ "$value" = "nemoclaw-openshell-provider" ] && return 0
       ;;
     SLACK_BOT_TOKEN)
       case "$value" in
@@ -440,6 +447,11 @@ is_openshell_env_placeholder_for_name() {
   local value="$2"
   local canonical revision_prefix stable_prefix generation_suffix versioned revision stable handle
 
+  if [ "$name" = "NEMOCLAW_ATTACHED_PROVIDER_API_KEY" ]; then
+    [ "$value" = "${NVIDIA_INFERENCE_API_KEY:-}" ] || return 1
+    name=NVIDIA_INFERENCE_API_KEY
+  fi
+
   # OPENSHELL_TLS_KEY is supervisor infrastructure, not a provider credential.
   # Never let a provider placeholder bypass that supervisor-only boundary.
   [ "$name" != "OPENSHELL_TLS_KEY" ] || return 1
@@ -453,7 +465,10 @@ is_openshell_env_placeholder_for_name() {
   esac
 
   canonical="${OPENSHELL_ENV_PLACEHOLDER_PREFIX}${name}"
-  [ "$value" = "$canonical" ] && return 0
+  if [ "$value" = "$canonical" ]; then
+    [ "$name" != "NEMOCLAW_LOCAL_INFERENCE_TOKEN" ]
+    return $?
+  fi
 
   revision_prefix="${OPENSHELL_ENV_PLACEHOLDER_PREFIX}v"
   stable_prefix="${OPENSHELL_ENV_PLACEHOLDER_PREFIX}s"
@@ -651,7 +666,7 @@ try:
 except Exception:
     sys.exit(1)
 # Schema pin: detection assumes a truthy top-level "credentials" key,
-# matching the auth.json shape reviewed for deepagents-code==0.1.55. Nested or
+# matching the auth.json shape reviewed for deepagents-code==0.1.87. Nested or
 # renamed shapes ({"auth":{...}}, {"state":{"credentials":...}}, top-level
 # list) are not detected. When bumping the upstream pin, re-review this
 # assumption against the new auth.json schema.
@@ -674,6 +689,17 @@ assert_no_codex_auth_credentials() {
     refuse_auth_store_credentials "$auth_file"
   fi
 }
+
+# Restored native config.toml files can still reference the old environment key.
+# Keep that consumer on the current supervisor placeholder, never a fixed token.
+# Remove this alias when supported restored configs no longer use the old key.
+if is_openshell_env_placeholder_for_name NVIDIA_INFERENCE_API_KEY "${NVIDIA_INFERENCE_API_KEY:-}"; then
+  export NEMOCLAW_ATTACHED_PROVIDER_API_KEY="$NVIDIA_INFERENCE_API_KEY"
+fi
+
+if [ "${NEMOCLAW_LOCAL_INFERENCE_TOKEN+x}" = x ] && ! is_openshell_env_placeholder_for_name NEMOCLAW_LOCAL_INFERENCE_TOKEN "$NEMOCLAW_LOCAL_INFERENCE_TOKEN"; then
+  refuse_invalid_openshell_placeholder "runtime environment variable" NEMOCLAW_LOCAL_INFERENCE_TOKEN
+fi
 
 assert_no_secret_runtime_env
 assert_no_secret_env_file
@@ -753,6 +779,29 @@ toml_provider_metadata() {
   return 0
 }
 
+managed_provider_metadata() {
+  local field="$1" file metadata size
+  case "$field" in
+    route) file="$MANAGED_DCODE_PROVIDER_ROUTE_FILE" ;;
+    provider) file="$MANAGED_DCODE_UPSTREAM_PROVIDER_FILE" ;;
+  esac
+  # Use the generated comment only when an older image lacks the managed file.
+  # Managed files stay outside native-home restores.
+  if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+    toml_provider_metadata "$field"
+    return 0
+  fi
+  [ -f "$file" ] && [ ! -L "$file" ] && [ -r "$file" ] || return 0
+  metadata="$(managed_file_metadata "$file")" || return 0
+  case "$metadata" in
+    "${MANAGED_DCODE_IDENTITY_OWNER_UID}:444:"*) ;;
+    *) return 0 ;;
+  esac
+  size="${metadata##*:}"
+  [ "$size" -gt 0 ] && [ "$size" -le 257 ] || return 0
+  printf '%s' "$(<"$file")"
+}
+
 is_safe_dcode_agent_name() {
   local value="$1"
   local pattern='^[A-Za-z0-9_ -]+$'
@@ -782,7 +831,7 @@ terminal_safe_identity_value() {
   local value="$1"
   local fallback="${2:-}"
   local LC_ALL=C
-  if [ ${#value} -gt 256 ] || [[ "$value" =~ [[:cntrl:]] ]] || is_secret_shaped_value "$value"; then
+  if [ ${#value} -gt 256 ] || [[ "$value" =~ [^[:print:]] ]] || is_secret_shaped_value "$value"; then
     printf '%s' "$fallback"
   else
     printf '%s' "$value"
@@ -824,8 +873,8 @@ print_identity() {
   [ -n "$model" ] || model="$(terminal_safe_identity_value "$(toml_section_scalar models recent)")"
   endpoint="$(toml_section_scalar models.providers.openai base_url)"
   [ -n "$endpoint" ] || endpoint="$(toml_section_scalar models.providers.openrouter base_url)"
-  route="$(terminal_safe_identity_value "$(toml_provider_metadata route)")"
-  provider="$(terminal_safe_identity_value "$(toml_provider_metadata provider)")"
+  route="$(terminal_safe_identity_value "$(managed_provider_metadata route)")"
+  provider="$(terminal_safe_identity_value "$(managed_provider_metadata provider)")"
   case "$model" in
     openrouter:*) provider="openrouter" ;;
   esac

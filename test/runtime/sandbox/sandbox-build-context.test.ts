@@ -117,6 +117,9 @@ describe("sandbox build context staging", () => {
     }
 
     writeFixture("Dockerfile");
+    writeFixture("scripts/security/security-package-inventory.mts");
+    writeFixture("scripts/security/standalone-security-package-inventory.mts");
+    writeFixture("src/lib/sandbox-base-image/security-package-specs.ts");
     writeFixture("tsconfig.runtime-preloads.json", "{}\n");
     writeFixture(
       path.join("ci", "npm-audit-exceptions.json"),
@@ -134,6 +137,8 @@ describe("sandbox build context staging", () => {
       "managed-image-messaging-runtime",
       "mcporter-runtime",
       "openclaw-runtime",
+      "openclaw-migration-2026.9.5-runtime",
+      "openclaw-migration-2026.9.7-runtime",
       "wechat-runtime",
     ]) {
       for (const fileName of ["package.json", "package-lock.json"]) {
@@ -173,7 +178,7 @@ describe("sandbox build context staging", () => {
       writeFixture(path.join("tools", "mcp-tool-discovery-runtime", seedDirectory, ".gitkeep"));
     }
     for (const relativePath of [
-      "managed-startup-image-runtime.bundle",
+      "managed-startup-direct-image-runtime.bundle",
       path.join("mcp-tool-discovery", "BUNDLED_PACKAGES.json"),
       path.join("mcp-tool-discovery", "THIRD_PARTY_LICENSES.txt"),
       path.join("mcp-tool-discovery", "mcp-tool-discovery.bundle"),
@@ -206,7 +211,6 @@ describe("sandbox build context staging", () => {
     writeFixture(path.join("nemoclaw-blueprint", "private-networks.yaml"));
     writeFixture(path.join("nemoclaw-blueprint", "policies", "openclaw-sandbox.yaml"));
     writeFixture(path.join("nemoclaw-blueprint", "provider-profiles", "okta-runtime-v1.yaml"));
-    writeFixture(path.join("nemoclaw-blueprint", "router", "pool-config.yaml"));
     writeFixture(path.join("nemoclaw-blueprint", "scripts", "http-proxy-fix.js"));
     writeFixture(
       path.join(
@@ -235,12 +239,9 @@ describe("sandbox build context staging", () => {
     fs.chmodSync(path.join(sourceRoot, "nemoclaw-blueprint", "model-specific-setup"), 0o700);
     fs.chmodSync(blueprintManifestDir, 0o700);
     writeFixture(path.join("scripts", "nemoclaw-start.sh"));
-    writeFixture(path.join("scripts", "managed-startup-hold.sh"));
-    writeFixture(path.join("scripts", "managed-bootstrap-entrypoint.c"));
-    writeFixture(path.join("scripts", "managed-bootstrap-trampoline.sh"));
+    writeFixture(path.join("scripts", "managed-startup-hold.sh"), "#!/bin/sh\n", 0o755);
     writeFixture(path.join("scripts", "gateway-control.sh"));
     writeFixture(path.join("scripts", "managed-gateway-control.py"));
-    writeFixture(path.join("scripts", "openclaw-config-guard.py"));
     writeFixture(path.join("scripts", "openclaw-cli-wrapper.sh"));
     writeFixture(path.join("scripts", "codex-acp-wrapper.sh"));
     writeFixture(path.join("scripts", "generate-openclaw-config.mts"));
@@ -257,7 +258,6 @@ describe("sandbox build context staging", () => {
     writeFixture(path.join("scripts", "lib", "sandbox-rlimits.sh"));
     writeFixture(path.join("scripts", "lib", "openclaw_device_approval_policy.py"));
     writeFixture(path.join("scripts", "lib", "openclaw_pairing_state.py"));
-    writeFixture(path.join("scripts", "lib", "normalize_mutable_config_perms.py"));
     writeFixture(path.join("scripts", "lib", "refresh-openclaw-wechat-placeholder.py"));
     writeFixture(
       path.join("src", "lib", "messaging", "applier", "build", "messaging-build-applier.mts"),
@@ -267,12 +267,16 @@ describe("sandbox build context staging", () => {
     );
     writeFixture(path.join("src", "lib", "tool-disclosure.ts"));
     writeFixture(path.join("src", "lib", "providerless-inference.ts"));
+    for (const fileName of ["agent-config.ts", "hosted.ts", "contract.ts"]) {
+      writeFixture(path.join("src", "lib", "inference", "native-provider", fileName));
+    }
     for (const relativePath of [
       "extra-agents-validation.ts",
+      "inference-credential.ts",
       path.join("core", "json-types.ts"),
       path.join("core", "ports.ts"),
-      path.join("onboard", "managed-bootstrap", "envelope.ts"),
-      path.join("onboard", "managed-bootstrap", "image-runtime.ts"),
+      path.join("core", "endpoint-url-safety.ts"),
+      path.join("inference", "native-local", "agent-config.ts"),
       path.join("onboard", "managed-startup", "image-runtime.ts"),
       path.join("security", "credential-hash.ts"),
       path.join("state", "paths.ts"),
@@ -282,7 +286,33 @@ describe("sandbox build context staging", () => {
     }
     writeFixture(path.join("scripts", "patch-openclaw-tool-catalog.mts"));
     writeFixture(path.join("scripts", "lib", "patch-openclaw-npm12-pack-json.mts"));
-    writeFixture(path.join("scripts", "patch-openclaw-chat-send.mts"));
+    writeFixture(path.join("scripts", "lib", "patch-openclaw-dependency-overrides.mts"));
+    writeFixture(path.join("scripts", "lib", "patch-openclaw-container-restart.mts"));
+    writeFixture(path.join("scripts", "lib", "patch-openclaw-worker-proxy.mts"));
+    for (const name of [
+      "patch-openclaw-node-compile-cache.mts",
+      "patch-openclaw-plugin-source-root.mts",
+      "verify-openclaw-official-plugin.mts",
+      "patch-bundled-npm-undici.mts",
+      "remediate-openclaw-runtime-dependencies.mts",
+      "openclaw-legacy-migrations.mts",
+      "openclaw-legacy-session-admission.mts",
+      "openclaw-gateway-owner.mts",
+      "install-openclaw-optional-plugins.sh",
+      "install-openclaw-migration-runtimes.sh",
+      "patch-openclaw-worker-archive.py",
+      "patch-openclaw-worker-device-approval.mts",
+      "openclaw-device-patch-payloads.mts",
+      "openclaw-mcp-retry-payloads.mts",
+      "patch-openclaw-worker-mcp-reliability.mts",
+    ])
+      writeFixture(path.join("scripts", "lib", name));
+    writeFixture(path.join("scripts", "lib", "patch-openclaw-explicit-proxy.mts"));
+    writeFixture(
+      path.join("scripts", "lib", "patch-openclaw-agent-message-input.mts"),
+      "// agent message input patch fixture\n",
+      0o700,
+    );
     writeFixture(path.join("scripts", "patch-openclaw-mcp-npx.mts"));
     writeFixture(path.join("scripts", "patch-openclaw-mcp-reliability.mts"));
     writeFixture(path.join("scripts", "patch-openclaw-mcp-tools-list-timeout.mts"));
@@ -292,12 +322,19 @@ describe("sandbox build context staging", () => {
     writeFixture(path.join("scripts", "lib", "patch-openclaw-secondary-main-session-delete.mts"));
     writeFixture(path.join("scripts", "extract-semver.sh"));
     writeFixture(path.join("scripts", "patch-openclaw-shared-state-permissions.mts"));
+    writeFixture(path.join("scripts", "lib", "patch-openclaw-webhook-completion.mts"));
     writeFixture(path.join("scripts", "patch-bundled-npm-brace-expansion.mts"));
     writeFixture(path.join("scripts", "lib", "patch-bundled-npm-ip-address.mts"));
+    writeFixture(path.join("scripts", "lib", "patch-bundled-npm-undici.mts"));
     writeFixture(path.join("scripts", "patch-bundled-npm-tar.mts"));
     writeFixture(path.join("scripts", "upgrade-bundled-npm.mts"));
     writeFixture(path.join("scripts", "verify-wechat-runtime-lock.mts"));
     writeFixture(path.join("scripts", "lib", "reviewed-npm-archive.mts"), "fixture\n", 0o700);
+    writeFixture(
+      path.join("scripts", "lib", "verify-openclaw-official-plugin.mts"),
+      "fixture\n",
+      0o700,
+    );
     writeFixture(path.join("scripts", "lib", "reviewed-npm-identity.mts"), "fixture\n", 0o700);
     writeFixture(path.join("scripts", "lib", "bundled-npm-package.mts"), "fixture\n", 0o700);
     writeFixture(path.join("scripts", "lib", "seed-reviewed-npm-cache.mts"), "fixture\n", 0o700);
@@ -348,6 +385,7 @@ describe("sandbox build context staging", () => {
       "index.js",
     );
 
+    expect(fs.existsSync(path.join(stagedBlueprint, "router"))).toBe(false);
     const stagedManifestDirMode = fs.statSync(stagedManifestDir).mode & 0o777;
     expect(stagedManifestDirMode & 0o555).toBe(0o555);
     expect(stagedManifestDirMode & 0o002).toBe(0);
@@ -356,7 +394,6 @@ describe("sandbox build context staging", () => {
     for (const relativePath of [
       "private-networks.yaml",
       path.join("provider-profiles", "okta-runtime-v1.yaml"),
-      path.join("router", "pool-config.yaml"),
     ]) {
       const stagedPath = path.join(stagedBlueprint, relativePath);
       expect(fs.readFileSync(stagedPath, "utf8"), relativePath).toBe("fixture\n");
@@ -365,7 +402,13 @@ describe("sandbox build context staging", () => {
   }
 
   function expectStagedOpenClawRuntimeGraphs(buildCtx: string, sourceRoot: string) {
-    for (const runtimeName of ["mcporter-runtime", "openclaw-runtime", "wechat-runtime"]) {
+    for (const runtimeName of [
+      "mcporter-runtime",
+      "openclaw-runtime",
+      "openclaw-migration-2026.9.5-runtime",
+      "openclaw-migration-2026.9.7-runtime",
+      "wechat-runtime",
+    ]) {
       const runtimeDir = path.join(buildCtx, "agents", "openclaw", runtimeName);
       expect(fs.readdirSync(runtimeDir).sort()).toEqual(["package-lock.json", "package.json"]);
       for (const fileName of ["package.json", "package-lock.json"]) {
@@ -475,11 +518,11 @@ describe("sandbox build context staging", () => {
 
     const reviewedRuntimeDir = path.join(runtimeDir, "reviewed-runtime-bundle");
     expect(fs.readdirSync(reviewedRuntimeDir).sort()).toEqual([
-      "managed-startup-image-runtime.bundle",
+      "managed-startup-direct-image-runtime.bundle",
       "mcp-tool-discovery",
     ]);
     const reviewedRuntimeFiles = [
-      "managed-startup-image-runtime.bundle",
+      "managed-startup-direct-image-runtime.bundle",
       path.join("mcp-tool-discovery", "BUNDLED_PACKAGES.json"),
       path.join("mcp-tool-discovery", "THIRD_PARTY_LICENSES.txt"),
       path.join("mcp-tool-discovery", "mcp-tool-discovery.bundle"),
@@ -518,11 +561,15 @@ describe("sandbox build context staging", () => {
 
   function expectStagedManagedStartupRuntimeSources(buildCtx: string, sourceRoot: string) {
     for (const relativePath of [
+      "scripts/security/security-package-inventory.mts",
+      "scripts/security/standalone-security-package-inventory.mts",
+      "src/lib/sandbox-base-image/security-package-specs.ts",
       path.join("src", "lib", "extra-agents-validation.ts"),
+      path.join("src", "lib", "inference-credential.ts"),
       path.join("src", "lib", "core", "json-types.ts"),
       path.join("src", "lib", "core", "ports.ts"),
-      path.join("src", "lib", "onboard", "managed-bootstrap", "envelope.ts"),
-      path.join("src", "lib", "onboard", "managed-bootstrap", "image-runtime.ts"),
+      path.join("src", "lib", "core", "endpoint-url-safety.ts"),
+      path.join("src", "lib", "inference", "native-local", "agent-config.ts"),
       path.join("src", "lib", "onboard", "managed-startup", "image-runtime.ts"),
       path.join("src", "lib", "security", "credential-hash.ts"),
       path.join("src", "lib", "state", "paths.ts"),
@@ -539,10 +586,41 @@ describe("sandbox build context staging", () => {
   function expectStagedScriptModes(buildCtx: string, sourceRoot: string) {
     const stagedScripts = path.join(buildCtx, "scripts");
     const stagedLib = path.join(stagedScripts, "lib");
+    for (const name of [
+      "patch-openclaw-node-compile-cache.mts",
+      "patch-openclaw-plugin-source-root.mts",
+      "verify-openclaw-official-plugin.mts",
+      "patch-bundled-npm-undici.mts",
+      "remediate-openclaw-runtime-dependencies.mts",
+      "openclaw-legacy-migrations.mts",
+      "openclaw-legacy-session-admission.mts",
+      "openclaw-gateway-owner.mts",
+      "install-openclaw-optional-plugins.sh",
+      "install-openclaw-migration-runtimes.sh",
+      "patch-openclaw-worker-archive.py",
+      "patch-openclaw-worker-device-approval.mts",
+      "openclaw-device-patch-payloads.mts",
+      "openclaw-mcp-retry-payloads.mts",
+      "patch-openclaw-worker-mcp-reliability.mts",
+    ]) {
+      expect(fs.readFileSync(path.join(stagedLib, name), "utf8")).toBe(
+        fs.readFileSync(path.join(sourceRoot, "scripts", "lib", name), "utf8"),
+      );
+    }
     const stagedHelper = path.join(stagedLib, "reviewed-npm-archive.mts");
     const stagedIdentity = path.join(stagedLib, "reviewed-npm-identity.mts");
     const stagedPackageHelper = path.join(stagedLib, "bundled-npm-package.mts");
     const stagedSeed = path.join(stagedLib, "seed-reviewed-npm-cache.mts");
+    const stagedMessageInputPatch = path.join(stagedLib, "patch-openclaw-agent-message-input.mts");
+
+    expect(fs.existsSync(stagedMessageInputPatch)).toBe(true);
+    expect(fs.readFileSync(stagedMessageInputPatch, "utf8")).toBe(
+      fs.readFileSync(
+        path.join(sourceRoot, "scripts", "lib", "patch-openclaw-agent-message-input.mts"),
+        "utf8",
+      ),
+    );
+    expect((fs.statSync(stagedMessageInputPatch).mode & 0o777).toString(8)).toBe("755");
 
     expect((fs.statSync(stagedScripts).mode & 0o777).toString(8)).toBe("755");
     expect((fs.statSync(stagedLib).mode & 0o777).toString(8)).toBe("755");
@@ -890,7 +968,12 @@ describe("sandbox build context staging", () => {
                 path.join("opt", "mcp-tool-discovery-runtime", "dist", "mcp-tool-discovery.mjs"),
               ],
               [
-                "managed-startup-image-runtime.bundle",
+                name === "hermes"
+                  ? path.relative(
+                      reviewedRuntimeSource,
+                      path.join(repoRoot, "agents/hermes/managed-startup-image-runtime.bundle"),
+                    )
+                  : "managed-startup-direct-image-runtime.bundle",
                 path.join("out", "managed-startup-image-runtime.cjs"),
               ],
             ] as const) {

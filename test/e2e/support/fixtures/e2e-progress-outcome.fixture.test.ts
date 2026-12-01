@@ -7,7 +7,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { test } from "../../fixtures/e2e-test.ts";
 
 const outcome = process.env.NEMOCLAW_E2E_PROGRESS_OUTCOME_FIXTURE;
-
 test.runIf(outcome === "failed")(
   "records failed phase outcome",
   {

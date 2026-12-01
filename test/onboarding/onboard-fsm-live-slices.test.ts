@@ -10,6 +10,8 @@ import {
   type OnboardProcessResult,
   runOnboardProcessAsync,
 } from "../helpers/onboard-child-process-harness";
+import { createWslHostReadinessReport as wslReadinessReport } from "../helpers/wsl-host-readiness-report";
+import type { SystemReadinessReport } from "../../src/lib/readiness/types";
 
 const repoRoot = path.join(import.meta.dirname, "../..");
 const probeTimeoutMs = 60_000;
@@ -18,6 +20,7 @@ vi.setConfig({ maxConcurrency: 4, testTimeout: probeTimeoutMs });
 
 type SliceName = "initial" | "core" | "final";
 type ProbeMode =
+  | "revoked-tavily-planner"
   | "fresh"
   | "endpoint-override"
   | "resume-initial"
@@ -34,6 +37,8 @@ type ProbeMode =
   | "stale-recovery-admission"
   | "stale-session-decision"
   | "active-cancellation"
+  | "wsl-vllm-fresh"
+  | "wsl-vllm-resume"
   | "ahead-core";
 
 interface ProbeOptions {
@@ -41,6 +46,7 @@ interface ProbeOptions {
   slice: SliceName;
   mode?: ProbeMode;
   policyTier?: "balanced" | "restricted";
+  readinessReport?: SystemReadinessReport;
   workspaceRoot?: string;
 }
 
@@ -195,6 +201,7 @@ async function runSliceProbe(
   const scenario = {
     launchMarkerPath: options.launchMarkerPath,
     mode: options.mode ?? "fresh",
+    readinessReport: options.readinessReport,
     slice: options.slice,
   };
   const tmpDir = fs.mkdtempSync(
@@ -223,6 +230,9 @@ async function runSliceProbe(
     );
     const preflightHandlerPath = JSON.stringify(
       path.join(repoRoot, "src", "lib", "onboard", "machine", "handlers", "preflight.ts"),
+    );
+    const setupNimFlowPath = JSON.stringify(
+      path.join(repoRoot, "src", "lib", "onboard", "setup-nim-flow.ts"),
     );
     const providerHandlerPath = JSON.stringify(
       path.join(repoRoot, "src", "lib", "onboard", "machine", "handlers", "provider-inference.ts"),
@@ -284,6 +294,9 @@ if (scenario.mode === "active-cancellation") {
 if (scenario.mode === "dashboard-spawn-failure") {
   require(${gatewayServicePath}).hasOpenShellGatewayUserService = () => false;
 }
+if (scenario.mode.startsWith("wsl-vllm-")) {
+  require(${gatewayServicePath}).hasOpenShellGatewayUserService = () => false;
+}
 const dashboardScenario = scenario.mode.startsWith("dashboard-");
 // Slice dispatch uses fixture gateway bindings and must not observe host listeners.
 require(${JSON.stringify(path.join(repoRoot, "src", "lib", "onboard", "preflight.ts"))})
@@ -305,12 +318,44 @@ const onboardEntryOptions = require(${entryOptionsPath});
 const lockedRuntime = require(${lockedRuntimePath});
 const preflightHandlers = require(${preflightHandlerPath});
 const providerHandlers = require(${providerHandlerPath});
+const setupNimFlow = require(${setupNimFlowPath});
 const gatewayHandlers = require(${gatewayHandlerPath});
 const coreFlowPhases = require(${coreFlowPhasesPath});
 const registry = require(${registryPath});
 const called = [];
+let boundExtraProviderPlanner;
+if (scenario.mode === "revoked-tavily-planner") {
+  require(${gatewayServicePath}).hasOpenShellGatewayUserService = () => false;
+  const coreComposition = require(${JSON.stringify(path.join(repoRoot, "src/lib/onboard/machine/core-flow-composition.ts"))});
+  const extraProviders = require(${JSON.stringify(path.join(repoRoot, "src/lib/onboard/extra-provider-reconciliation.ts"))});
+  extraProviders.planRegisteredExtraProviders = (gatewayName, options) => {
+    called.push("extra-plan:" + gatewayName + ":" + String(options.webSearchProvider) + ":" + typeof options.runOpenshell);
+    return { extraProviders: [], staleExtraProviders: [] };
+  };
+  const createCore = coreComposition.createCoreOnboardFlowPhases;
+  coreComposition.createCoreOnboardFlowPhases = (options) => {
+    boundExtraProviderPlanner = options.sandbox.deps.planRegisteredExtraProviders;
+    return createCore(options);
+  };
+}
 const sentinel = new Error("slice-called");
 const staleAdmissionExit = new Error("stale recovery admission refused");
+
+if (scenario.mode.startsWith("wsl-vllm-")) {
+  const readiness = require(${JSON.stringify(path.join(repoRoot, "src", "lib", "onboard", "fatal-runtime-preflight.ts"))});
+  readiness.assertOnboardHostReadiness = () => scenario.readinessReport;
+  setupNimFlow.createSetupNim = () => async (...args) => {
+    const report = args[10];
+    const selection = require(${JSON.stringify(path.join(repoRoot, "src", "lib", "inference", "serving", "host-local-vllm-selection.ts"))})
+      .resolveHostLocalVllmSelection(
+        { name: "N1x", platform: "n1x" },
+        {},
+        { automatic: true, readinessReports: report ? [{ nodeId: "wsl-host", report }] : undefined },
+      );
+    called.push("wsl-managed-vllm:" + selection.kind + ":" + String(report === scenario.readinessReport));
+    throw sentinel;
+  };
+}
 
 if (scenario.mode === "providerless-external-component") {
   require(${externalComponentPath}).loadExternalComponentDeclaration = () => {
@@ -418,12 +463,17 @@ function machine(state, revision = 1) {
   return { version: 1, state, stateEnteredAt: null, revision };
 }
 
-function seedResumeSession(state, sandboxComplete = true) {
+function seedResumeSession(
+  state,
+  sandboxComplete = true,
+  provider = "openai-api",
+  model = "gpt-test",
+) {
   const session = onboardSession.createSession({
     mode: "non-interactive",
     sandboxName: "fsm-sandbox",
-    provider: "openai-api",
-    model: "gpt-test",
+    provider,
+    model,
     machine: machine(state),
     metadata: { gatewayName: "nemoclaw", fromDockerfile: null },
   });
@@ -461,6 +511,21 @@ function baseContext(context, overrides = {}) {
 }
 
 preflightHandlers.handlePreflightState = async (options) => {
+  if (scenario.mode.startsWith("wsl-vllm-")) {
+    options.deps.assertOnboardHostReadiness({ platform: "linux", architecture: "arm64" }, null, {});
+    return {
+      gpu: null,
+      sandboxGpuConfig: { sandboxGpuEnabled: false, mode: "0" },
+      resumePreflight: scenario.mode === "wsl-vllm-resume",
+      resumeHasResolvedGpuIntent: scenario.mode === "wsl-vllm-resume",
+      requestedGpuPassthrough: false,
+      gpuPassthrough: false,
+      effectiveSandboxGpuFlag: "disable",
+      effectiveSandboxGpuDevice: null,
+      session: options.session,
+      stateResult: advanceTo("gateway", { metadata: { state: "preflight" } }),
+    };
+  }
   if (scenario.mode === "providerless-external-component") {
     called.push("preflight-effect");
     return {
@@ -494,6 +559,14 @@ preflightHandlers.handlePreflightState = async (options) => {
 };
 
 gatewayHandlers.handleGatewayState = async (options) => {
+  if (scenario.mode.startsWith("wsl-vllm-")) {
+    called.push("gateway:" + options.gatewayName);
+    return {
+      gatewayReuseState: "healthy",
+      session: options.session,
+      stateResult: advanceTo("provider_selection", { metadata: { state: "gateway" } }),
+    };
+  }
   if (scenario.mode === "providerless-external-component") {
     called.push("gateway-effect");
     return { gatewayReuseState: "healthy", session: options.session, stateResult: advanceTo("provider_selection", { metadata: { state: "gateway" } }) };
@@ -510,6 +583,10 @@ gatewayHandlers.handleGatewayState = async (options) => {
 };
 
 providerHandlers.handleProviderInferenceState = async (options) => {
+  if (scenario.mode.startsWith("wsl-vllm-")) {
+    called.push("provider-selection");
+    return options.deps.setupNim(options.gpu, options.sandboxName, options.agent);
+  }
   if (scenario.mode !== "ahead-core" && !scenario.mode.includes("core-gateway")) {
     throw new Error("unexpected provider compatibility handler");
   }
@@ -520,7 +597,23 @@ providerHandlers.handleProviderInferenceState = async (options) => {
 };
 
 if (scenario.mode !== "providerless-external-component") {
-  flowSlices.runInitialOnboardFlowSequence = async ({ context, runtime }) => {
+flowSlices.runInitialOnboardFlowSequence = async ({ context, runtime, phases }) => {
+  if (scenario.mode.startsWith("wsl-vllm-")) {
+    const initialSession = await runtime.session();
+    if (initialSession.machine.state === "init") {
+      await runtime.applyResult(advanceTo("preflight", { metadata: { state: "init" } }));
+    }
+    let nextContext = context;
+    for (const state of ["preflight", "gateway"]) {
+      const phase = phases.find((candidate) => candidate.state === state);
+      if (!phase) throw new Error("missing " + state + " onboarding phase");
+      const phaseResult = await phase.run(nextContext);
+      await runtime.applyResult(phaseResult.result);
+      nextContext = phaseResult.context;
+    }
+    const session = await runtime.session();
+    return { context: baseContext(nextContext, { session }), session };
+  }
     const initialSession = await runtime.session();
     called.push("initial:" + initialSession.machine.state);
     if (scenario.slice === "initial") throw sentinel;
@@ -537,7 +630,11 @@ if (scenario.mode !== "providerless-external-component") {
   };
 }
 
-flowSlices.runCoreOnboardFlowSequence = async ({ context, runtime }) => {
+flowSlices.runCoreOnboardFlowSequence = async ({ context, runtime, phases }) => {
+  if (scenario.mode === "revoked-tavily-planner") {
+    await boundExtraProviderPlanner("nemoclaw", { webSearchProvider: null });
+    throw sentinel;
+  }
   if (scenario.mode === "providerless-external-component") {
     called.push("sandbox-effect");
     throw sentinel;
@@ -546,7 +643,13 @@ flowSlices.runCoreOnboardFlowSequence = async ({ context, runtime }) => {
   if (scenario.mode === "ahead-core") {
     throw new Error("strict core runner should not run after an ahead-state handoff");
   }
-  if (scenario.slice === "core") throw sentinel;
+  if (scenario.mode.startsWith("wsl-vllm-")) {
+    const providerPhase = phases.find((phase) => phase.state === "provider_selection");
+    if (!providerPhase) throw new Error("missing provider-selection onboarding phase");
+    await providerPhase.run(context);
+    throw new Error("managed vLLM setup unexpectedly returned");
+  }
+  if (scenario.slice === "core" && !scenario.mode.startsWith("wsl-vllm-")) throw sentinel;
   await runtime.applyResult(advanceTo("inference", { metadata: { state: "provider_selection" } }));
   await runtime.applyResult(advanceTo("sandbox", { metadata: { state: "inference" } }));
   await runtime.applyResult(
@@ -597,6 +700,9 @@ flowSlices.runFinalOnboardFlowSequence = async ({ context, phases }) => {
 
 if (scenario.mode === "resume-initial") {
   seedResumeSession("preflight");
+}
+if (scenario.mode === "wsl-vllm-resume") {
+  seedResumeSession("preflight", true, "install-vllm", "N1x");
 }
 if (scenario.mode.includes("core-gateway")) {
   seedResumeSession("inference", scenario.mode !== "resume-incomplete-core-gateway");
@@ -694,6 +800,7 @@ const { onboard } = require(${onboardPath});
         scenario.mode === "providerless-staged-messaging" ||
         scenario.mode === "providerless-external-component",
       resume: scenario.mode === "resume-initial" || scenario.mode.includes("core-gateway"),
+      ...(scenario.mode === "wsl-vllm-resume" ? { resume: true } : {}),
       ...(scenario.mode.startsWith("authoritative-")
         ? {
             authoritativeResumeConfig: true,
@@ -744,6 +851,9 @@ const { onboard } = require(${onboardPath});
           ...probeEnvironment(tmpDir),
           ...(scenario.mode === "endpoint-override"
             ? { OPENSHELL_GATEWAY_ENDPOINT: "http://127.0.0.1:65535" }
+            : {}),
+          ...(scenario.mode.startsWith("wsl-vllm-")
+            ? { NEMOCLAW_PROVIDER: "install-vllm", NEMOCLAW_MODEL: "N1x" }
             : {}),
           ...(options.policyTier ? { NEMOCLAW_POLICY_TIER: options.policyTier } : {}),
           ...(scenario.mode === "providerless-staged-messaging"
@@ -940,6 +1050,26 @@ describe.concurrent("live onboard FSM slice boundaries", () => {
     assert.deepEqual(await runSliceProbe({ slice: "core" }, context), ["initial:init", "core"]);
   });
 
+  it.for(["fresh", "resume"] as const)(
+    "passes current WSL GPU readiness to the managed vLLM setup boundary on %s onboard runs (#12218)",
+    async (run, context) => {
+      const called = await runSliceProbe(
+        {
+          slice: "core",
+          mode: `wsl-vllm-${run}`,
+          readinessReport: wslReadinessReport(),
+        },
+        context,
+      );
+      assert.deepEqual(called, [
+        "gateway:nemoclaw",
+        "core",
+        "provider-selection",
+        "wsl-managed-vllm:rejected:true",
+      ]);
+    },
+  );
+
   it("enters the final slice after the core slice reaches the branch state", async (context) => {
     assert.deepEqual(await runSliceProbe({ slice: "final" }, context), [
       "initial:init",
@@ -985,6 +1115,13 @@ describe.concurrent("live onboard FSM slice boundaries", () => {
       "initial:init",
       "provider-compat",
     ]);
+  });
+
+  it("forwards revoked Tavily intent through the production planner binding (#13082)", async (context) => {
+    assert.deepEqual(
+      await runSliceProbe({ slice: "core", mode: "revoked-tavily-planner" }, context),
+      ["initial:init", "extra-plan:nemoclaw:null:function"],
+    );
   });
 
   it("routes ordinary resume through the sandbox's recorded gateway", async (context) => {

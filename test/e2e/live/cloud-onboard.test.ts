@@ -4,6 +4,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import type { SandboxEntry } from "../../../src/lib/state/registry/types.ts";
+import { recordedNativeProviderAttachment } from "../../../src/lib/inference/native-provider/recorded-selection.ts";
+import { readRegistrySandboxEntry } from "../fixtures/phases/state-validation.ts";
 import { execTimeout } from "../../helpers/timeouts.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { resultText, shellQuote } from "../fixtures/clients/command.ts";
@@ -19,6 +22,11 @@ import { expect, test } from "../fixtures/e2e-test.ts";
 import { requireHostedInferenceConfig } from "../fixtures/hosted-inference.ts";
 import { assertStockManagedImageReceipt } from "../fixtures/managed-image-receipt.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
+import {
+  captureLifecycleInstallFailureDiagnostics,
+  captureSandboxFailureDiagnostics,
+} from "../fixtures/sandbox-failure-diagnostics.ts";
+import { createPublicInstallWorkspace } from "../fixtures/public-install-workspace.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 
 const SANDBOX_NAME = process.env.NEMOCLAW_SANDBOX_NAME ?? "e2e-cloud-onboard";
@@ -27,7 +35,7 @@ const LIVE_TIMEOUT_MS = 60 * 60_000;
 const REASONING_PROPAGATION_PROBE = String.raw`
 const fs = require("node:fs");
 const expectedModel = process.argv[1];
-const runtimeEnvironmentPath = "/run/nemoclaw/managed-startup-runtime.env";
+const runtimeEnvironmentPath = "/tmp/nemoclaw-managed-startup-runtime.env";
 const runtimeEnvironmentStat = fs.lstatSync(runtimeEnvironmentPath);
 if (
   !runtimeEnvironmentStat.isFile() ||
@@ -138,20 +146,47 @@ test(
     const installUrl =
       process.env.NEMOCLAW_INSTALL_SCRIPT_URL ??
       `https://raw.githubusercontent.com/NVIDIA/NemoClaw/${ref}/install.sh`;
-    const installCwd = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-public-install-"));
+    // Native SDK lifecycle operations require trusted ancestors for gateway state.
+    // Keep the disposable HOME outside the world-writable system temporary root.
+    const installCwd = createPublicInstallWorkspace(cleanupRegistry);
     const testHome = path.join(installCwd, "home");
+    const privateBin = path.join(testHome, ".local", "bin");
     const legacyDir = path.join(testHome, ".nemoclaw");
     const legacyFile = path.join(legacyDir, "credentials.json");
     const testEnv = (extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv =>
-      env({ HOME: testHome, ...extra });
+      env({
+        HOME: testHome,
+        XDG_BIN_HOME: privateBin,
+        NPM_CONFIG_PREFIX: path.join(testHome, ".npm-global"),
+        ...extra,
+      });
     const hostedEnvWithoutCredentials = { ...hosted.env };
     delete hostedEnvWithoutCredentials[hosted.sourceSecretName];
     delete hostedEnvWithoutCredentials[hosted.credentialEnv];
     fs.mkdirSync(testHome, { recursive: true, mode: 0o700 });
-    const corporateCa = createCorporateCaFixture("explicit", "nemoclaw-cloud-corporate-ca-");
-    cleanupRegistry.trackDisposable("remove public installer workspace", () =>
-      fs.rmSync(installCwd, { recursive: true, force: true }),
+    fs.mkdirSync(privateBin, { recursive: true, mode: 0o700 });
+    const installedBin = path.dirname(
+      fs.realpathSync(
+        await host.resolveOpenShellCommandPath({
+          artifactName: "resolve-runner-openshell-command",
+          env: env({ HOME: testHome }),
+        }),
+      ),
     );
+    // Keep the CLI and its driver binaries together so a fallback install writes only to this workspace.
+    fs.copyFileSync(path.join(installedBin, "openshell"), path.join(privateBin, "openshell"));
+    fs.copyFileSync(
+      path.join(installedBin, "openshell-gateway"),
+      path.join(privateBin, "openshell-gateway"),
+    );
+    fs.copyFileSync(
+      path.join(installedBin, "openshell-sandbox"),
+      path.join(privateBin, "openshell-sandbox"),
+    );
+    fs.chmodSync(path.join(privateBin, "openshell"), 0o755);
+    fs.chmodSync(path.join(privateBin, "openshell-gateway"), 0o755);
+    fs.chmodSync(path.join(privateBin, "openshell-sandbox"), 0o755);
+    const corporateCa = createCorporateCaFixture("explicit", "nemoclaw-cloud-corporate-ca-");
     cleanupRegistry.trackDisposable("remove corporate CA fixture", () =>
       cleanupCorporateCaFixture(corporateCa),
     );
@@ -171,12 +206,12 @@ test(
           : []),
         "ordinary cloud onboard migrates an allowlisted legacy credential through the real gateway",
         "tampered non-credential legacy fields do not become gateway providers",
-        "successful onboard removes plaintext credentials.json",
+        "successful onboard retires migrated plaintext and preserves unrelated legacy entries",
         "sandbox appears healthy after cloud onboarding",
         "explicit corporate CA source is baked and merged with OpenShell trust inside the sandbox",
         "validated compatible-endpoint reasoning reaches the authenticated runtime handoff and OpenClaw model metadata",
         "installed CLI creates a non-empty diagnostics archive for the registered sandbox",
-        "cloud split checks cover inference.local, security leak checks, and Landlock/read-only behavior",
+        "cloud split checks cover the selected inference route, security leak checks, and Landlock/read-only behavior",
         "cleanup verifies sandbox removal",
       ],
     });
@@ -192,14 +227,17 @@ test(
     await cleanup(host, { home: testHome, label: "pre-cleanup", verify: false });
 
     progress.phase("stage legacy plaintext credential");
+    const retainedLegacyEntries = {
+      OPENSHELL_GATEWAY: "evil-gw-from-tampered-file",
+      NODE_OPTIONS: "--require=/tmp/evil.js",
+    };
     fs.mkdirSync(legacyDir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(
       legacyFile,
       JSON.stringify(
         {
           [hosted.credentialEnv]: hosted.apiKey,
-          OPENSHELL_GATEWAY: "evil-gw-from-tampered-file",
-          NODE_OPTIONS: "--require=/tmp/evil.js",
+          ...retainedLegacyEntries,
         },
         null,
         2,
@@ -228,6 +266,13 @@ test(
         timeoutMs: execTimeout(25 * 60_000),
       },
     );
+    await captureLifecycleInstallFailureDiagnostics(host, runtimeProvider, install, {
+      sandboxName: SANDBOX_NAME,
+      gatewayName: "nemoclaw",
+      artifactPrefix: "cloud-install-failure",
+      env: testEnv(),
+      redactionValues,
+    });
     expect(install.exitCode, resultText(install)).toBe(0);
     assertStockManagedImageReceipt({
       environment: testEnv(),
@@ -243,9 +288,9 @@ test(
 
     progress.phase("verify migrated gateway credential");
     expect(
-      fs.existsSync(legacyFile),
-      "successful onboard must remove legacy credentials.json",
-    ).toBe(false);
+      JSON.parse(secrets.redact(fs.readFileSync(legacyFile, "utf8"), redactionValues)),
+      "successful onboard must retire migrated credentials and preserve unrelated entries",
+    ).toEqual(retainedLegacyEntries);
     const providers = await host.command(
       "openshell",
       ["-g", "nemoclaw", "provider", "list", "--names"],
@@ -260,7 +305,12 @@ test(
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => /^[a-zA-Z][a-zA-Z0-9_-]*$/.test(line));
-    expect(providerNames).toContain(hosted.providerName);
+    const registered = readRegistrySandboxEntry(SANDBOX_NAME, {
+      registryPath: path.join(testHome, ".nemoclaw", "sandboxes.json"),
+    }) as unknown as SandboxEntry;
+    const nativeRoute = recordedNativeProviderAttachment(registered);
+    const expectedGatewayProvider = nativeRoute?.providerName ?? hosted.providerName;
+    expect(providerNames).toContain(expectedGatewayProvider);
     expect(providerNames).not.toContain("OPENSHELL_GATEWAY");
     expect(providerNames).not.toContain("NODE_OPTIONS");
 
@@ -346,6 +396,8 @@ test(
         env: testEnv({
           ...hosted.env,
           CLOUD_EXPERIMENTAL_MODEL: hosted.model,
+          NEMOCLAW_E2E_CLOUD_INFERENCE_URL: nativeRoute?.endpointUrl,
+          NEMOCLAW_E2E_CLOUD_NATIVE_INFERENCE: nativeRoute ? "1" : "0",
           COMPATIBLE_API_KEY: hosted.apiKey,
           NEMOCLAW_E2E_CLOUD_API_KEY_ENV: "COMPATIBLE_API_KEY",
           REPO: REPO_ROOT,
@@ -353,6 +405,13 @@ test(
         }),
         redactionValues,
         timeoutMs: 180_000,
+      });
+      await captureSandboxFailureDiagnostics(host, result, {
+        sandboxName: SANDBOX_NAME,
+        artifactPrefix: `cloud-check-${scriptName.replace(/\.sh$/, "")}-failure`,
+        redactionValues,
+        captureGatewayLog: true,
+        env: testEnv(),
       });
       expect(result.exitCode, `${scriptName}: ${resultText(result)}`).toBe(0);
     }
@@ -364,7 +423,7 @@ test(
       status: "passed",
       credentialMigration: {
         legacyFileRemoved: !fs.existsSync(legacyFile),
-        migratedProviderRegistered: providerNames.includes(hosted.providerName),
+        migratedProviderRegistered: providerNames.includes(expectedGatewayProvider),
         tamperedKeysExcluded:
           !providerNames.includes("OPENSHELL_GATEWAY") && !providerNames.includes("NODE_OPTIONS"),
       },

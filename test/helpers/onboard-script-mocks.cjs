@@ -7,6 +7,13 @@
 const Module = require("node:module");
 const path = require("node:path");
 
+// Onboarding fixtures use synthetic Discord tokens and must not contact Discord.
+const fixtureFetch = global.fetch;
+global.fetch = (url, options) =>
+  String(url) === "https://discord.com/api/v10/users/@me"
+    ? Promise.resolve(Response.json({ id: "1", bot: true }))
+    : fixtureFetch(url, options);
+
 function installForwardAdapterReachabilityFixture(forwardCli, isReachable) {
   const originalCreate = forwardCli.createCliOpenShellForwardAdapter;
   if (typeof originalCreate !== "function") {
@@ -98,6 +105,8 @@ function registerSourceRequire() {
   const bootstrapTypeScriptFiles = new Set([
     path.resolve(sourceLoader),
     path.resolve(__dirname, "source-require-cache.ts"),
+    path.resolve(__dirname, "source-require-compiler.ts"),
+    path.resolve(__dirname, "source-coverage.cts"),
   ]);
   const previousTypeScriptLoader = Module._extensions[".ts"];
 
@@ -124,6 +133,7 @@ function registerSourceRequire() {
     });
     targetModule._compile(outputText, filename);
   };
+  Module._extensions[".cts"] = Module._extensions[".ts"];
   require(sourceLoader);
 }
 
@@ -432,9 +442,14 @@ const OPENCLAW_SECURITY_INVENTORY_PROBE = [
   'test -f "$security_inventory"',
   'test ! -L "$security_inventory"',
   `test "$(stat -c '%u:%g:%a' "$security_inventory")" = "0:0:444"`,
-  `printf '%s\\n' "architecture=$arch" "libexpat1=2.8.3-1" "libonig5=6.9.9-1+b1" "libjq1=1.8.2-1" "jq=1.8.2-1" "vim-common=2:9.2.0858-1" "vim-tiny=2:9.2.0858-1" "libssh2-1t64=1.11.1-1+deb13u1+nemoclaw2" "libssl3t64=3.5.7-1~deb13u2" "nemoclaw-python3.13-htmlparser-fix=3.13.5-2+deb13u5+nemoclaw1" "perl-base=5.44.0-1nemoclaw1" "perl=5.44.0-1nemoclaw1" "libevent-core-2.1-7t64=2.1.13-stable-1" | cmp -s - "$security_inventory"`,
+  `printf '%s\\n' "architecture=$arch" "zlib1g=1:1.3.dfsg+really1.3.1-1+b1+nemoclaw1" "libc6=2.41-12+deb13u5" "libc-bin=2.41-12+deb13u5" "bsdutils=1:2.41.5-0+deb13u1" "login=1:4.16.0-2+really2.41.5-0+deb13u1" "mount=2.41.5-0+deb13u1" "util-linux=2.41.5-0+deb13u1" "libblkid1=2.41.5-0+deb13u1" "liblastlog2-2=2.41.5-0+deb13u1" "libmount1=2.41.5-0+deb13u1" "libsmartcols1=2.41.5-0+deb13u1" "libuuid1=2.41.5-0+deb13u1" "libpcre2-8-0=10.46-1~deb13u3" "libsqlite3-0=3.46.1-7+deb13u2" "gzip=1.13-1+deb13u1" "libexpat1=2.8.3-1" "libonig5=6.9.9-1+b1" "libjq1=1.8.2-1" "jq=1.8.2-1" "vim-common=2:9.2.0858-1" "vim-tiny=2:9.2.0858-1" "libssh2-1t64=1.11.1-1+deb13u2+nemoclaw2" "libssl3t64=3.5.7-1~deb13u3" "nemoclaw-python3.13-htmlparser-fix=3.13.5-2+deb13u5+nemoclaw1" "perl-base=5.44.0-1nemoclaw1" "perl=5.44.0-1nemoclaw1" "libevent-core-2.1-7t64=2.1.13-stable-1" | cmp -s - "$security_inventory"`,
+  `test "$(node -p 'process.versions.node')" = "24.22.1"`,
+  'while IFS="=" read -r package version; do',
+  '  if [ "$package" = architecture ]; then continue; fi',
+  '  test "$(dpkg-query -W -f=\'${Version}\' "$package")" = "$version"',
+  'done < "$security_inventory"',
   `printf '%s\\n' "nemoclaw-security-inventory-ok"`,
-].join("; ");
+].join("\n");
 
 const ONBOARD_SANDBOX_OLD_CONTAINER_ID = "a".repeat(64);
 const ONBOARD_SANDBOX_NEW_CONTAINER_ID = "b".repeat(64);
@@ -1258,11 +1273,20 @@ function mockManagedStateVolumeOnboardLifecycle() {
   const managedWorkloadOnboard = require(
     path.resolve(__dirname, "../../src/lib/onboard/managed-workload/onboard-orchestration.ts"),
   );
+  const managedStartupRootApply = require(
+    path.resolve(__dirname, "../../src/lib/onboard/managed-startup/provider-root-apply.ts"),
+  );
   managedWorkloadOnboard.createManagedStateVolumeOnboardLifecycle = ({ roots }) => ({
     roots,
     materializeSandboxCreatePlan: (input, materialize) => materialize(input),
     commit: () => {},
   });
+  managedStartupRootApply.applyProviderManagedStartupRootRequest = () => null;
+  managedStartupRootApply.finalizeProviderManagedStartupSharedState = ({ supervisorReady }) => ({
+    supervisorReady,
+    failure: null,
+  });
+  managedStartupRootApply.releaseProviderManagedStartupHold = () => {};
 }
 
 function mockIsolatedDockerSandboxLifecycleFromRunner() {
@@ -1284,10 +1308,11 @@ function mockDockerSandboxLifecycleReleaseFromRunner() {
       normalized.includes("label=openshell.ai/sandbox-name=my-assistant") &&
       normalized.includes("openshell.ai/sandbox-id")
     ) {
-      const row = `${ONBOARD_SANDBOX_NEW_CONTAINER_ID}\topenshell\talpha\t${state.sandboxId || ONBOARD_READY_SANDBOX_ID}\n`;
-      return state.finalCommitReleased || state.legacyRecoverySandboxId
-        ? row
-        : `${ONBOARD_SANDBOX_OLD_CONTAINER_ID}\topenshell\talpha\t${state.sandboxId || ONBOARD_READY_SANDBOX_ID}\n${row}`;
+      const containerId =
+        state.finalCommitReleased || state.legacyRecoverySandboxId
+          ? ONBOARD_SANDBOX_NEW_CONTAINER_ID
+          : ONBOARD_SANDBOX_OLD_CONTAINER_ID;
+      return `${containerId}\topenshell\tdefault\t${state.sandboxId || ONBOARD_READY_SANDBOX_ID}\n`;
     }
     if (
       (state.finalCommitReleased || state.legacyRecoverySandboxId) &&
@@ -1403,163 +1428,8 @@ function mockManagedImageCatalog() {
     );
 }
 
-function mockManagedImageBootstrap() {
-  const crypto = require("node:crypto");
-  const adapter = require(
-    path.resolve(__dirname, "../../src/lib/onboard/managed-bootstrap/adapter.ts"),
-  );
-  const bootstrap = require(
-    path.resolve(__dirname, "../../src/lib/onboard/managed-bootstrap/docker.ts"),
-  );
-  const authorityStore = require(
-    path.resolve(__dirname, "../../src/lib/onboard/managed-bootstrap/docker-authority-store.ts"),
-  );
-
-  authorityStore.createDockerManagedBootstrapAuthorityStore = () => ({
-    async recordPreparedAuthority(authority) {
-      return {
-        schemaVersion: authority.schemaVersion,
-        sandbox: authority.sandbox,
-        bootstrapIdentity: authority.bootstrapIdentity,
-        authorityFingerprint: authority.authorityFingerprint,
-        recordId: "test-managed-onboard-authority",
-        recordedAt: "2026-08-04T12:00:00.000Z",
-      };
-    },
-  });
-  bootstrap.createDockerManagedBootstrapAdapter = () => {
-    const runtimeId = "a".repeat(64);
-    const replacementRuntimeId = "c".repeat(64);
-    const runtimeImageContentId = `sha256:${"b".repeat(64)}`;
-    const originalSpecCanonicalJson = '{"runtime":"original"}\n';
-    const preparedSpecCanonicalJson = '{"runtime":"prepared"}\n';
-    const replacementSpecCanonicalJson = '{"runtime":"replacement"}\n';
-    const digest = (value) => crypto.createHash("sha256").update(value, "utf8").digest("hex");
-    const originalSpecHash = digest(originalSpecCanonicalJson);
-    const preparedSpecHash = digest(preparedSpecCanonicalJson);
-    const replacementSpecHash = digest(replacementSpecCanonicalJson);
-    return {
-      async recoverUnfinishedTransactions() {
-        return { receipts: [], failures: [] };
-      },
-      async createHeldWorkload(input) {
-        const bootstrapIdentity = input.bootstrapIdentity;
-        const heldWorkloadArgv = adapter.renderManagedBootstrapHeldCommand(
-          input.request,
-          bootstrapIdentity,
-          input.plan.intendedWorkloadArgv,
-        );
-        const createReceipt = await input.launch({ heldWorkloadArgv, bootstrapIdentity });
-        return {
-          schemaVersion: 1,
-          sandbox: createReceipt.sandbox,
-          bootstrapIdentity,
-          heldWorkloadArgv,
-          intendedWorkloadArgv: input.plan.intendedWorkloadArgv,
-          plan: input.plan,
-          createReceipt,
-        };
-      },
-      async cleanupIncompleteCreate({ createReceipt, bootstrapIdentity }) {
-        return {
-          schemaVersion: 1,
-          sandbox: createReceipt.sandbox,
-          bootstrapIdentity,
-          outcome: "rolled-back",
-          restoredRuntimeId: null,
-          restoredSpecHash: null,
-          heldWorkloadRemoved: true,
-          alreadyRolledBack: false,
-          finalizedAt: "2026-08-04T12:00:00.000Z",
-        };
-      },
-      async discoverHeldWorkload(input) {
-        return { sandbox: input.sandbox, runtimeId, bootstrapIdentity: input.bootstrapIdentity };
-      },
-      async inspectHeldWorkload({ handle, discovered }) {
-        return {
-          schemaVersion: 1,
-          sandbox: handle.sandbox,
-          runtimeId: discovered.runtimeId,
-          bootstrapIdentity: handle.bootstrapIdentity,
-          image: handle.plan.image,
-          runtimeImageContentId,
-          specHash: originalSpecHash,
-          specCanonicalJson: originalSpecCanonicalJson,
-          agentIdentity: handle.plan.agentIdentity,
-          supervisorArgv: handle.plan.expectedSupervisorArgv,
-          heldWorkloadArgv: handle.heldWorkloadArgv,
-          metadata: handle.plan.metadata,
-        };
-      },
-      async prepareBootstrapReplacement({ handle, snapshot, request }) {
-        return {
-          schemaVersion: 1,
-          sandbox: handle.sandbox,
-          bootstrapIdentity: handle.bootstrapIdentity,
-          originalRuntimeId: snapshot.runtimeId,
-          preparedRuntimeId: replacementRuntimeId,
-          image: handle.plan.image,
-          runtimeImageContentId,
-          originalSpecHash,
-          preparedSpecHash,
-          preparedSpecCanonicalJson,
-          expectedActivatedSpecHash: replacementSpecHash,
-          expectedActivatedSpecCanonicalJson: replacementSpecCanonicalJson,
-          profileFingerprint: request.profileFingerprint,
-          rollbackAuthority: "test-managed-onboard-rollback-authority",
-        };
-      },
-      async activateBootstrapReplacement({ handle, prepared }) {
-        return {
-          schemaVersion: 1,
-          sandbox: handle.sandbox,
-          bootstrapIdentity: handle.bootstrapIdentity,
-          originalRuntimeId: prepared.originalRuntimeId,
-          replacementRuntimeId: prepared.preparedRuntimeId,
-          image: prepared.image,
-          runtimeImageContentId: prepared.runtimeImageContentId,
-          originalSpecHash: prepared.originalSpecHash,
-          replacementSpecHash,
-          replacementSpecCanonicalJson,
-          profileFingerprint: prepared.profileFingerprint,
-        };
-      },
-      async awaitBootstrap({ handle, replacement }) {
-        return {
-          schemaVersion: 1,
-          sandbox: handle.sandbox,
-          runtimeId: replacement.replacementRuntimeId,
-          image: handle.plan.image,
-          runtimeImageContentId,
-          originalSpecHash,
-          replacementSpecHash,
-          profileFingerprint: handle.plan.profile.fingerprint,
-          bootstrapIdentity: handle.bootstrapIdentity,
-          transactionPending: true,
-          completedAt: "2026-07-29T12:01:00.000Z",
-        };
-      },
-      async finalizeBootstrap({ outcome, handle, snapshot }) {
-        return {
-          schemaVersion: 1,
-          sandbox: handle.sandbox,
-          bootstrapIdentity: handle.bootstrapIdentity,
-          outcome: outcome === "commit" ? "committed" : "rolled-back",
-          restoredRuntimeId: outcome === "rollback" ? (snapshot?.runtimeId ?? null) : null,
-          restoredSpecHash: outcome === "rollback" ? (snapshot?.specHash ?? null) : null,
-          heldWorkloadRemoved: false,
-          alreadyRolledBack: false,
-          finalizedAt: "2026-07-29T12:02:00.000Z",
-        };
-      },
-    };
-  };
-}
-
 if (process.env.NEMOCLAW_TEST_MANAGED_IMAGE_CATALOG === "1") {
   mockManagedImageCatalog();
-  mockManagedImageBootstrap();
 }
 
 module.exports = {

@@ -24,6 +24,75 @@ describe("sandbox inference route reservation security", () => {
     vi.resetModules();
   });
 
+  it.each([
+    ["changed", "/srv/nemoclaw/custom-a", "/srv/nemoclaw/custom-b"],
+    ["omitted", "/srv/nemoclaw/custom-a", undefined],
+    ["invented", undefined, "/srv/nemoclaw/custom-b"],
+  ] as const)(
+    "rejects final registration when its gateway directory is %s",
+    async (_scenario, recorded, requested) => {
+      const home = await fs.mkdtemp(path.join(os.tmpdir(), "nemoclaw-state-dir-registration-"));
+      vi.stubEnv("HOME", home);
+      vi.resetModules();
+      try {
+        const registry = await import("./registry");
+        const authority = {
+          sandboxName: "alpha",
+          gatewayName: "nemoclaw",
+          sessionId: "session-owner",
+          selection: EXACT_ROUTE_SELECTION,
+        };
+        registry.reserveSandboxInferenceRoute("alpha", {
+          ...EXACT_ROUTE_SELECTION,
+          gatewayName: authority.gatewayName,
+          reservationSessionId: authority.sessionId,
+        });
+        const create = registry.qualifyPendingSandboxCreateReservation(
+          authority,
+          registry.getSandbox("alpha"),
+        );
+        const checkpoint = {
+          schemaVersion: 1,
+          state: "verified-create",
+          sandboxName: "alpha",
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+          lifecycleGeneration: "generation-1",
+          sandboxIdentityFingerprint: "a".repeat(64),
+          route: "none",
+          openshellGatewayStateDir: recorded,
+        } as const;
+        registry.recordPendingSandboxCreateIdentity(create, checkpoint);
+        const before = await fs.readFile(registry.REGISTRY_FILE, "utf8");
+        const registration = {
+          name: "alpha",
+          ...EXACT_ROUTE_SELECTION,
+          gatewayName: "nemoclaw",
+          gatewayPort: 8080,
+          lifecycleGeneration: checkpoint.lifecycleGeneration,
+          lifecycleLiveIdentityFingerprint: checkpoint.sandboxIdentityFingerprint,
+          openshellGatewayStateDir: requested,
+        };
+        const options = { verifiedCreate: { reservation: create, checkpoint } };
+        expect(() => registry.registerSandbox(registration, undefined, options)).toThrow(
+          /gateway state directory/u,
+        );
+        expect(await fs.readFile(registry.REGISTRY_FILE, "utf8")).toBe(before);
+        expect(registry.getDefault()).toBeNull();
+        const registered = registry.registerSandbox(
+          { ...registration, openshellGatewayStateDir: recorded },
+          undefined,
+          options,
+        );
+        expect(registered.openshellGatewayStateDir).toBe(recorded);
+        expect(registered.pendingCreateIdentity).toBeUndefined();
+        expect(registry.getSandbox("alpha")).toEqual(registered);
+      } finally {
+        await fs.rm(home, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("keeps a live reservation immutable until its row is explicitly abandoned (#9833)", async () => {
     const home = await fs.mkdtemp(path.join(os.tmpdir(), "nemoclaw-route-reservation-"));
     vi.stubEnv("HOME", home);
@@ -97,6 +166,48 @@ describe("sandbox inference route reservation security", () => {
       expect(() => registry.reserveSandboxInferenceRoute("alpha", ownerless)).toThrow(
         /cannot change before the owning create transaction completes/u,
       );
+    } finally {
+      await fs.rm(home, { recursive: true, force: true });
+    }
+  });
+
+  it("reuses a published model's reservation without treating selection provenance as route drift", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "nemoclaw-provenance-reservation-"));
+    vi.stubEnv("HOME", home);
+    vi.resetModules();
+    try {
+      const registry = await import("./registry");
+      const route = {
+        ...EXACT_ROUTE_SELECTION,
+        gatewayName: "nemoclaw",
+        reservationSessionId: "session-owner",
+      } as const;
+      const provenance = {
+        schemaVersion: 1,
+        provider: route.provider,
+        model: route.model,
+        providerProfile: "ollama",
+        modelSource: "local",
+        apiFamily: "openai-completions",
+      } as const;
+      registry.registerSandbox({ name: "alpha", ...route, modelSelectionProvenance: provenance });
+      expect(registry.reserveSandboxInferenceRoute("alpha", route)).toBe(true);
+      const before = await fs.readFile(registry.REGISTRY_FILE, "utf8");
+      expect(registry.reserveSandboxInferenceRoute("alpha", route)).toBe(true);
+      expect(registry.getSandbox("alpha")?.modelSelectionProvenance).toEqual(provenance);
+      expect(() =>
+        registry.reserveSandboxInferenceRoute("alpha", {
+          ...route,
+          endpointUrl: "http://127.0.0.1:11435/v1",
+        }),
+      ).toThrow(/cannot change before the owning create transaction completes/u);
+      expect(() =>
+        registry.reserveSandboxInferenceRoute("alpha", {
+          ...route,
+          preferredInferenceApi: "openai-responses",
+        }),
+      ).toThrow(/cannot change before the owning create transaction completes/u);
+      expect(await fs.readFile(registry.REGISTRY_FILE, "utf8")).toBe(before);
     } finally {
       await fs.rm(home, { recursive: true, force: true });
     }

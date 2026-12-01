@@ -25,7 +25,8 @@ import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
 
 export interface InteractiveCommandRule {
   readonly trigger: string;
-  readonly response: string;
+  readonly response: string | readonly string[];
+  readonly responseIntervalMs?: number;
   readonly settleMs?: number;
 }
 
@@ -44,6 +45,7 @@ export interface DriveInteractiveCommandOptions {
   readonly env: NodeJS.ProcessEnv;
   readonly progress: ChildProcessProgress;
   readonly rules: readonly InteractiveCommandRule[];
+  readonly signal?: AbortSignal;
   readonly timeoutMs: number;
 }
 
@@ -154,7 +156,11 @@ while time.monotonic() < deadline:
             continue
         settle_s = rule.get("settleMs", 0) / 1000
         if (rule["trigger"] in text or rule["trigger"] in visible_text) and time.monotonic() - last_output_at >= settle_s:
-            os.write(fd, rule["response"].encode())
+            responses = rule["response"] if isinstance(rule["response"], list) else [rule["response"]]
+            interval_s = rule.get("responseIntervalMs", 50) / 1000
+            for response_index, response in enumerate(responses):
+                os.write(fd, response.encode())
+                time.sleep(interval_s * (response_index + 1 < len(responses)))
             sys.stderr.write("FIRED\\t" + rule["trigger"] + "\\n")
             fired[i] = True
     waited = os.waitpid(pid, os.WNOHANG)
@@ -225,6 +231,7 @@ export function driveInteractiveCommand(
     rules: options.rules.map((rule) => ({
       trigger: rule.trigger,
       response: rule.response,
+      responseIntervalMs: rule.responseIntervalMs,
       settleMs: rule.settleMs,
     })),
     // Comfortably longer than the Node-side hard timeout below so the
@@ -255,9 +262,11 @@ export function driveInteractiveCommand(
     let settled = false;
     let ptyChildPid: number | null = null;
     let forceKillTimer: ReturnType<typeof setTimeout> | null = null;
+    let terminationRequested = false;
 
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const terminate = (): void => {
+      if (terminationRequested) return;
+      terminationRequested = true;
       // pty.fork() puts the onboard command in its own session. Kill that
       // exact process group, then let the driver reap it through its SIGTERM
       // handler. The delayed driver-group SIGKILL is only a hard fallback.
@@ -280,7 +289,12 @@ export function driveInteractiveCommand(
           child.kill("SIGKILL");
         }
       }, 1_000);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      terminate();
     }, options.timeoutMs);
+    const onAbort = (): void => terminate();
 
     // Additional listeners alongside spawnObservedChild's own content-free
     // observer; this module needs the real transcript to match rule
@@ -306,6 +320,7 @@ export function driveInteractiveCommand(
       settled = true;
       clearTimeout(timer);
       if (forceKillTimer) clearTimeout(forceKillTimer);
+      options.signal?.removeEventListener("abort", onAbort);
       reject(error);
     });
     child.once("close", (code) => {
@@ -313,6 +328,7 @@ export function driveInteractiveCommand(
       settled = true;
       clearTimeout(timer);
       if (forceKillTimer) clearTimeout(forceKillTimer);
+      options.signal?.removeEventListener("abort", onAbort);
       const fired = stderrRest.match(/^FIRED\t(.*)$/);
       if (fired) firedTriggers.push(fired[1]);
       resolve({
@@ -323,5 +339,7 @@ export function driveInteractiveCommand(
         timedOut,
       });
     });
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    if (options.signal?.aborted) onAbort();
   });
 }

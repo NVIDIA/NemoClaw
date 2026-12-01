@@ -3,6 +3,43 @@
 
 # Publish the Branch and PR
 
+## Select the source repository
+
+Choose the source repository before declaring the immutable publication inputs or writing a branch.
+Do not default to a fork merely because it is the usual contributor location.
+
+Read the canonical base copies of the pull-request workflows. Treat manual PR E2E applicability and
+selector choice as immutable publication inputs owned by the explicit authorized task. Do not infer
+that manual E2E is required from advisory recommendations, an implementation handoff, or the
+publication skill itself. When the authorized task does not require manual PR E2E, it is not a
+publication requirement. For required manual PR E2E, read its canonical contract. Use the trusted
+diff, the task-owned applicability input, and those canonical rules to determine whether every
+required CI and E2E path supports a fork head. In particular:
+
+- a candidate whose required reviewed OpenShell SDK package job rejects a non-canonical head must use
+  a branch in `NVIDIA/NemoClaw`;
+- a PR that requires the manual PR E2E workflow must use a branch in `NVIDIA/NemoClaw` unless the
+  canonical contract explicitly supports another source repository.
+
+Treat this as a pre-publication hard stop. If any required path is same-repository-only:
+
+1. Read `viewerPermission` for `NVIDIA/NemoClaw`. Use a same-repository source branch only when the
+   authenticated actor has `WRITE`, `MAINTAIN`, or `ADMIN` and the requested task authorizes the
+   repository branch write.
+2. Otherwise stop before pushing or creating a PR. Name the exact required path and request adoption
+   or publication by a maintainer with repository branch-write authority. Name an individual only when
+   the task or checked-in repository evidence identifies that maintainer. Do not create a fork PR that
+   cannot complete its required gates and do not describe its known failure as pending evidence.
+
+When all required paths support fork heads, use the declared authorized fork. Record the selected
+source repository, the canonical rule that permits it, and the permission observation with the other
+publication inputs. Re-read the relevant source-repository identity immediately before the branch
+write and PR creation.
+
+An existing PR cannot change its head repository. If this gate discovers that an open fork PR must be
+same-repository, do not rerun the impossible check or silently create a duplicate. Report the invalid
+source choice and obtain explicit authorization before closing and replacing the PR.
+
 ## Guarded publication
 
 Use a configured GitHub method allowed by the access hard stop. This skill owns the publication
@@ -36,9 +73,12 @@ Apply these steps before every branch publication:
    PR identity and source branch, and require both its `headRefOid` and the remote branch to equal the
    local publication SHA. Classify an unchanged prior branch and PR state separately. Treat every
    other combination, including a missing, closed, replaced, or mismatched PR, as unknown.
-6. Continue only from the expected-commit classification. From unchanged prior state, stop, report
-   the observed branch and PR SHAs, and do not retry the push in this invocation. Stop without
-   retrying from an unknown state.
+6. Continue only from the expected-commit classification. From unchanged prior state, record the
+   observed branch and PR SHAs and diagnose the failure. For a confirmed transient failure, the
+   shared bounded retry policy permits one automatic push retry without renewed approval. Record
+   its intent and repeat every guard above before retrying. Do not retry an access denial, policy
+   rejection, failed validation, active equivalent push, or unknown state. If the retry fails,
+   preserve the observations and investigate or report the blocker.
 7. Read GitHub verification for every published commit. Continue only when every commit is
    `Verified`.
 
@@ -125,6 +165,8 @@ After a successful creation response, treat zero or mismatched PRs as unknown st
 retry. Only when the response was inconclusive and no PR exists, repeat the remote-branch and open-PR
 checks immediately before one creation retry. Stop when either state changed or cannot be read. Do not
 make a second retry.
+
+Complete the [opening-report publication and readback](../SKILL.md) after creating the PR. Preserve the original evidence and cutoff when updating its format; later activity belongs in optional separate reports.
 
 ### Assignment
 

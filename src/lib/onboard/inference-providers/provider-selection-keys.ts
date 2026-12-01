@@ -29,7 +29,6 @@ export const NON_INTERACTIVE_PROVIDER_KEYS: ReadonlySet<string> = new Set([
   "custom",
   "nim-local",
   "vllm",
-  "routed",
   "install-vllm",
   "install-ollama",
   "install-windows-ollama",
@@ -42,7 +41,6 @@ export const NON_INTERACTIVE_PROVIDER_VALID_VALUES = `Valid values: ${Array.from
 ).join(", ")}`;
 
 const PERSISTED_PROVIDER_SELECTION_KEYS: Readonly<Record<string, string>> = {
-  "nvidia-router": "routed",
   "ollama-local": "ollama",
   "vllm-local": "vllm",
   // This legacy name identifies NVIDIA Endpoints, not Local NVIDIA NIM.
@@ -50,6 +48,18 @@ const PERSISTED_PROVIDER_SELECTION_KEYS: Readonly<Record<string, string>> = {
 };
 
 export type RemoteProviderConfigEntryLike = { providerName?: string };
+
+/** Resolve onboarding metadata from the concrete provider name persisted at runtime. */
+export function getRemoteProviderConfigForName<T extends RemoteProviderConfigEntryLike>(
+  providerName: string | null | undefined,
+  remoteProviderConfig: Readonly<Record<string, T>>,
+): T | null {
+  if (!providerName) return null;
+  if (providerName === "nvidia-nim") return remoteProviderConfig.build ?? null;
+  return (
+    Object.values(remoteProviderConfig).find((entry) => entry.providerName === providerName) ?? null
+  );
+}
 
 export function normalizeNonInteractiveProviderKey(
   value: string | null | undefined,

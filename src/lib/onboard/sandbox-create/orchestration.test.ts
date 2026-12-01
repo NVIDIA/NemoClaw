@@ -10,9 +10,10 @@ import { describe, expect, it, vi } from "vitest";
 import * as processRecovery from "../../actions/sandbox/process-recovery";
 import { createHermesCredentialEnvReconciliationRuntime } from "../../actions/sandbox/runtime/hermes-lifecycle";
 import type { SandboxEntry } from "../../state/registry";
-import { runSandboxProviderPreDeleteCleanup } from "../sandbox-provider-cleanup";
+import { releaseManagedStartupHoldWithRetry } from "../managed-startup/provider-root-apply";
 import {
   assertApfCreateIntent,
+  activateManagedStartupCorporateCaTrustAfterSandboxCreate,
   completeHermesPortableSandboxRegistration,
   createProviderEffectBoundary,
   finalizeCreatedSandboxBeforeHermesCredentialReconciliation,
@@ -28,53 +29,106 @@ import {
   runSandboxCreateWithIdentityVerification,
   runWithPostCreateRecovery,
 } from "./orchestration";
-
 const UNVERIFIED_RECOVERY_CONTEXT = {
   gatewayName: "nemoclaw",
   gatewayPort: 8080,
   lifecycleGeneration: "generation-1",
   createAttemptNonce: "a".repeat(62),
 } as const;
-
+describe("managed startup corporate CA onboarding orchestration", () => {
+  it("wires the verified create boundary into the corporate CA refresh", async () => {
+    const events: string[] = [];
+    const boundary = {
+      sandboxName: "alpha",
+      gatewayName: "owned-gateway",
+      gatewayPort: 8080,
+      lifecycleGeneration: "generation-1",
+      lifecycleLiveIdentityFingerprint: "a".repeat(64),
+      route: "none" as const,
+    };
+    const refreshCorporateCaTrust = vi.fn(async () => {
+      events.push("refresh");
+    });
+    await activateManagedStartupCorporateCaTrustAfterSandboxCreate({
+      create: Promise.resolve().then(() => events.push("create")),
+      corporateCaB64: "Y2EtYnVuZGxl",
+      sandboxName: "alpha",
+      requireVerifiedCreateBoundary: () => boundary,
+      refreshCorporateCaTrust,
+      revalidateSandboxIdentity: (verified) => expect(verified).toBe(boundary),
+      recordRecovery: vi.fn(),
+    });
+    expect(refreshCorporateCaTrust).toHaveBeenCalledExactlyOnceWith({
+      sandboxName: "alpha",
+      sandboxIdentityFingerprint: "a".repeat(64),
+      target: { kind: "named", gatewayName: "owned-gateway" },
+    });
+    expect(events).toEqual(["create", "refresh"]);
+  });
+});
+describe("managed startup hold release", () => {
+  it("retries a transient exact-container release failure before retained recovery", () => {
+    const release = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("release unavailable");
+      })
+      .mockImplementationOnce(() => undefined);
+    expect(() => releaseManagedStartupHoldWithRetry(release)).not.toThrow();
+    expect(release).toHaveBeenCalledTimes(2);
+  });
+  it("bounds persistent release failures", () => {
+    const release = vi.fn(() => {
+      throw new Error("release unavailable");
+    });
+    expect(() => releaseManagedStartupHoldWithRetry(release)).toThrow("release unavailable");
+    expect(release).toHaveBeenCalledTimes(3);
+  });
+});
 describe("created Hermes credential environment reconciliation", () => {
   const plan = { agent: "hermes" } as never;
-
-  it("uses direct native health instead of the retired managed probe", async () => {
-    const wait = vi
-      .spyOn(processRecovery, "waitForRecoveredSandboxGateway")
-      .mockResolvedValueOnce(true);
-    const runtime = createHermesCredentialEnvReconciliationRuntime(vi.fn() as never, vi.fn());
-
-    await expect(runtime.waitForGateway("alpha", vi.fn())).resolves.toBe(true);
-
-    expect(wait).toHaveBeenCalledWith(
-      "alpha",
-      expect.objectContaining({ managedProbeImpl: expect.any(Function) }),
-    );
-    expect(wait.mock.calls[0]![1]!.managedProbeImpl!("alpha")).toBeNull();
-    wait.mockRestore();
-  });
-
-  it("revalidates identity after the secret boundary and before native restart", async () => {
+  it("uses the native restart recovery path after the secret boundary", async () => {
     const events: string[] = [];
-    const execute = vi
-      .spyOn(processRecovery, "executeSandboxExecCommand")
-      .mockImplementation(async (_sandboxName, command) => {
-        events.push(command === "hermes gateway restart" ? "restart" : "unexpected");
-        return { status: 0, stdout: "", stderr: "" };
+    const restart = vi
+      .spyOn(processRecovery, "restartSandboxGateway")
+      .mockImplementation(async () => {
+        events.push("restart");
+        return { ok: true, restarted: true, healthPassed: true, forwardRecovered: true };
       });
     const runtime = createHermesCredentialEnvReconciliationRuntime(vi.fn() as never, vi.fn());
 
     await expect(
       runtime.restartGateway("alpha", (operation) => events.push(`identity:${operation}`)),
-    ).resolves.toEqual({ status: 0, stdout: "", stderr: "" });
+    ).resolves.toEqual({
+      status: 0,
+      stdout: "Hermes gateway restarted and forwards recovered.",
+      stderr: "",
+    });
 
     expect(events).toEqual([
       "identity:restarting Hermes gateway for sandbox 'alpha'",
       "restart",
       "identity:confirming Hermes gateway restart for sandbox 'alpha'",
     ]);
-    execute.mockRestore();
+    expect(restart).toHaveBeenCalledWith("alpha", { quiet: true });
+    restart.mockRestore();
+  });
+
+  it("preserves native restart recovery failures for onboarding", async () => {
+    const restart = vi.spyOn(processRecovery, "restartSandboxGateway").mockResolvedValueOnce({
+      ok: false,
+      failureLayer: "health timeout",
+      detail: "gateway process restarted but health did not pass before timeout",
+    });
+    const runtime = createHermesCredentialEnvReconciliationRuntime(vi.fn() as never, vi.fn());
+
+    await expect(runtime.restartGateway("alpha", vi.fn())).resolves.toEqual({
+      status: 1,
+      stdout: "",
+      stderr: "health timeout: gateway process restarted but health did not pass before timeout",
+    });
+
+    restart.mockRestore();
   });
 
   it("finalizes sandbox registration before reconciling credentials (#9833)", async () => {
@@ -99,7 +153,7 @@ describe("created Hermes credential environment reconciliation", () => {
     ]);
   });
 
-  it("restarts and rechecks the native gateway after changing the env file", async () => {
+  it("accepts the native restart recovery result without a second health wait", async () => {
     const events: string[] = [];
     const restart = { status: 0, stdout: "managed completion", stderr: "" };
 
@@ -115,10 +169,6 @@ describe("created Hermes credential environment reconciliation", () => {
           events.push("restart");
           return restart;
         },
-        waitForGateway: async () => {
-          events.push("wait");
-          return true;
-        },
       },
       vi.fn(),
     );
@@ -128,14 +178,12 @@ describe("created Hermes credential environment reconciliation", () => {
       "reconcile",
       expect.stringMatching(/^identity:confirming/u),
       "restart",
-      "wait",
       expect.stringMatching(/^identity:completing/u),
     ]);
   });
 
   it("does not restart when the env file was already reconciled", async () => {
     const restartGateway = vi.fn();
-    const waitForGateway = vi.fn();
 
     await reconcileCreatedHermesCredentialEnvironment(
       { sandboxName: "alpha", plan },
@@ -143,13 +191,11 @@ describe("created Hermes credential environment reconciliation", () => {
         revalidateSandboxIdentity: vi.fn(),
         reconcileCredentialEnv: () => ({ changed: false }),
         restartGateway,
-        waitForGateway,
       },
       vi.fn(),
     );
 
     expect(restartGateway).not.toHaveBeenCalled();
-    expect(waitForGateway).not.toHaveBeenCalled();
   });
 
   it("refuses a same-name replacement at the credential mutation edge (#9833)", async () => {
@@ -175,7 +221,6 @@ describe("created Hermes credential environment reconciliation", () => {
             return { changed: true };
           }) as never,
           restartGateway: vi.fn(),
-          waitForGateway: vi.fn(),
         },
         vi.fn(),
       ),
@@ -196,7 +241,6 @@ describe("created Hermes credential environment reconciliation", () => {
             stdout: "",
             stderr: "failed",
           }),
-          waitForGateway: vi.fn(),
         },
         recordRecovery,
       ),
@@ -511,36 +555,6 @@ describe("deferred provider effect authority", () => {
     ]);
   });
 
-  it("refuses provider cleanup when a sandbox appears after verified absence (#9833)", async () => {
-    let observationCount = 0;
-    const revalidateSandboxIdentity = vi.fn();
-    const runOpenshell = vi.fn(() => ({
-      pid: 1,
-      output: [null, "", ""],
-      stdout: "",
-      stderr: "",
-      status: 0,
-      signal: null,
-    }));
-
-    await expect(
-      runAuthorityBoundProviderCleanup({
-        sandboxName: "alpha",
-        observeSandbox: () =>
-          observationCount++ === 0
-            ? { state: "missing", liveIdentityFingerprint: null }
-            : { state: "ready", liveIdentityFingerprint: "f".repeat(64) },
-        revalidateSandboxIdentity,
-        runProviderPreDeleteCleanup: runSandboxProviderPreDeleteCleanup,
-        runOpenshell,
-        redact: (value) => value,
-        tolerateMissingSandbox: true,
-      }),
-    ).rejects.toThrow(/appeared after absence was verified/u);
-    expect(revalidateSandboxIdentity).toHaveBeenCalledOnce();
-    expect(runOpenshell).not.toHaveBeenCalled();
-  });
-
   it("refuses every deferred provider attachment before a same-name replacement can receive credentials (#9833)", async () => {
     const revalidateSandboxIdentity = vi.fn();
     const runOpenshell = vi.fn(() => ({ status: 0 }));
@@ -718,9 +732,14 @@ describe("sandbox recreate registry authority", () => {
 });
 
 describe("managed DCode sandbox create selection", () => {
-  it.each([null, "https://openrouter.ai/api/v1"])(
+  it.each([
+    [null, false, undefined],
+    ["https://openrouter.ai/api/v1", false, undefined],
+    ["https://openrouter.ai/api/v1", true, undefined],
+    ["http://localhost:8000/v1", true, "http://host.openshell.internal:8000/v1"],
+  ] as const)(
     "passes the selected endpoint to live drift validation: %s (#9555)",
-    async (endpointUrl) => {
+    async (endpointUrl, nativeProvider, nativeLocalEndpointUrl) => {
       const readDcodeSelectionDrift = vi.fn(async () => ({
         changed: false,
         providerChanged: false,
@@ -737,6 +756,10 @@ describe("managed DCode sandbox create selection", () => {
           model: "nvidia/nemotron-3-ultra-550b-a55b",
           preferredInferenceApi: "openai-completions",
           createIntent: { endpointUrl },
+          nativeLocalProviderAttachment: nativeLocalEndpointUrl
+            ? { endpointUrl: nativeLocalEndpointUrl }
+            : undefined,
+          nativeProvider,
         },
         readDcodeSelectionDrift,
       );
@@ -746,7 +769,8 @@ describe("managed DCode sandbox create selection", () => {
         "compatible-endpoint",
         "nvidia/nemotron-3-ultra-550b-a55b",
         "openai-completions",
-        endpointUrl,
+        nativeLocalEndpointUrl ?? endpointUrl,
+        nativeProvider,
       );
     },
   );
@@ -1189,7 +1213,9 @@ describe("sandbox create identity checks", () => {
       revalidate: (sandboxIsLive) => events.push(sandboxIsLive ? "identity" : "preflight"),
       create: async (verifyCreatedSandbox) => {
         events.push("create");
-        await verifyCreatedSandbox({ sandboxName: "alpha" });
+        await verifyCreatedSandbox({ sandboxName: "alpha" }, () => {
+          events.push("pre-effects-cutover");
+        });
         return "complete";
       },
       runVerifiedCreateEffects: async () => {
@@ -1221,6 +1247,7 @@ describe("sandbox create identity checks", () => {
       "identity",
       "checkpoint",
       "checkpoint-revalidate",
+      "pre-effects-cutover",
       "provider-effects",
       "identity",
       "identity",

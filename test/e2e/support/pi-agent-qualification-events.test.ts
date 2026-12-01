@@ -8,7 +8,9 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { directDockerfileCopySources } from "../../../scripts/lib/dockerfile-copy-sources.mts";
+import { directDockerfileContextSources } from "../../../scripts/lib/dockerfile-copy-sources.mts";
+import { DEFAULT_CLOUD_MODEL } from "../../../src/lib/inference/config.ts";
+import { runBoundedRetry } from "../../../tools/e2e/retry-evidence.mts";
 import {
   catalogueTarget,
   catalogueTargetsForChangedFiles,
@@ -19,6 +21,7 @@ import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
   buildPiReadTask,
   classifyPiReadTaskAttempt,
+  hasCompletedPiTurn,
   isTransientPiInferenceFailure,
   parsePiJsonEvents,
   parsePiInferenceEvidence,
@@ -75,7 +78,7 @@ describe("Pi qualification task construction", () => {
   it.each(["before-rebuild", "after-rebuild", "after-recovery"])(
     "constructs a context-free headless read for %s",
     (phase) => {
-      const taskName = `pi-read-v2-${phase}`;
+      const taskName = `pi-read-v3-${phase}`;
       const task = buildPiReadTask("pi-qual", "/sandbox/task root/workspace", taskName, TOKEN);
 
       expect(task.remotePath).toBe("/sandbox/task root/workspace/task.txt");
@@ -98,7 +101,7 @@ describe("Pi qualification task construction", () => {
         "read",
         "--name",
         taskName,
-        "Use the read tool exactly once to read /sandbox/task root/workspace/task.txt. Reply with exactly the file contents and no other text.",
+        "Use the read tool exactly once to read /sandbox/task root/workspace/task.txt. Reply with exactly the file contents as plain text. Do not add Markdown, code fences, backticks, explanations, or any other text.",
       ]);
     },
   );
@@ -109,7 +112,7 @@ describe("Pi qualification task construction", () => {
     const token = "literal 'quotes' and $HOME";
 
     try {
-      const task = buildPiReadTask("pi-qual", workdir, "pi-read-v2-before-rebuild", token);
+      const task = buildPiReadTask("pi-qual", workdir, "pi-read-v3-before-rebuild", token);
       const result = runReadTaskSeed(root, task.seedScript);
 
       expect(result.error).toBeUndefined();
@@ -134,7 +137,7 @@ describe("Pi qualification task construction", () => {
 
     try {
       fs.writeFileSync(workdir, "occupied");
-      const task = buildPiReadTask("pi-qual", workdir, "pi-read-v2-before-rebuild", TOKEN);
+      const task = buildPiReadTask("pi-qual", workdir, "pi-read-v3-before-rebuild", TOKEN);
       const result = runReadTaskSeed(root, task.seedScript);
 
       expect(result.error).toBeUndefined();
@@ -159,28 +162,295 @@ function failedProbe(): ShellProbeResult {
   };
 }
 describe("Pi qualification event oracle", () => {
+  it.each([
+    ["pending Pi turn", ""],
+    ["truncated final event", '\n{"type":"message_update","message":{"role":"assistant"}'],
+  ])("retries a timed-out %s once and records both attempts (#13755)", async (_label, suffix) => {
+    const pendingEvents = parsePiJsonEvents(
+      events({ type: "agent_start" }, { type: "message_start", message: { role: "assistant" } }) +
+        suffix,
+      { allowTruncatedFinalLine: true },
+    );
+    let failure: unknown;
+    try {
+      qualifyPiReadTask(pendingEvents, PATH, TOKEN);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(hasCompletedPiTurn(pendingEvents)).toBe(false);
+    const proof = qualifyPiReadTask(parsePiJsonEvents(eventStream()), PATH, TOKEN);
+    const attempts: number[] = [];
+    const execution = await runBoundedRetry({
+      operation: "pi-agent-qualification.read-after-recovery",
+      owner: "inference-provider",
+      idempotence: "read-only",
+      maxAttempts: 2,
+      run: async (attempt) => {
+        attempts.push(attempt);
+        return attempt === 1
+          ? {
+              failure,
+              proof: undefined,
+              result: { ...failedProbe(), exitCode: 143, timedOut: true },
+              turnCompleted: false,
+            }
+          : {
+              failure: undefined,
+              proof,
+              result: { ...failedProbe(), exitCode: 0 },
+              turnCompleted: true,
+            };
+      },
+      classify: classifyPiReadTaskAttempt,
+    });
+
+    expect(attempts).toEqual([1, 2]);
+    expect(execution.evidence).toMatchObject({
+      outcome: "passed-after-retry",
+      attempts: [
+        { failureClass: "transient-external", retryScheduled: true },
+        { outcome: "passed", retryScheduled: false },
+      ],
+    });
+    expect(
+      classifyPiReadTaskAttempt(
+        {
+          failure: undefined,
+          proof,
+          result: { ...failedProbe(), exitCode: 0, timedOut: true },
+          turnCompleted: true,
+        },
+        undefined,
+      ),
+    ).toEqual({ outcome: "failed", failureClass: "deterministic" });
+  });
+
+  it("keeps completed and malformed final Pi events strict on timeout (#13755)", () => {
+    const completeEvents = eventStream();
+    const truncated = `${completeEvents}\n{"type":"message_update","message":{"role":"assistant"}`;
+    const parsed = parsePiJsonEvents(truncated, { allowTruncatedFinalLine: true });
+    expect(hasCompletedPiTurn(parsed)).toBe(true);
+    expect(qualifyPiReadTask(parsed, PATH, TOKEN)).toBeDefined();
+    expect(() => parsePiJsonEvents(truncated)).toThrow();
+    expect(() => parsePiJsonEvents(`${truncated}\n`, { allowTruncatedFinalLine: true })).toThrow();
+    expect(() =>
+      parsePiJsonEvents(`${completeEvents}\n{"type":bogus}`, {
+        allowTruncatedFinalLine: true,
+      }),
+    ).toThrow();
+  });
+
+  it("accepts a truncated final event with whitespace after its type key (#13755)", () => {
+    const prefix = events({ type: "agent_start" });
+    expect(
+      parsePiJsonEvents(`${prefix}\n{"type": "message_update", "message":`, {
+        allowTruncatedFinalLine: true,
+      }),
+    ).toEqual([{ type: "agent_start" }]);
+  });
+
+  it("retries a timed-out valid read and reply awaiting agent_end (#13755)", async () => {
+    const partialEvents = parsePiJsonEvents(eventStream().split("\n").slice(0, -1).join("\n"));
+    const proof = qualifyPiReadTask(partialEvents, PATH, TOKEN);
+    expect(hasCompletedPiTurn(partialEvents)).toBe(false);
+
+    const attempts: number[] = [];
+    const execution = await runBoundedRetry({
+      operation: "pi-agent-qualification.read-after-recovery",
+      owner: "inference-provider",
+      idempotence: "read-only",
+      maxAttempts: 2,
+      run: async (attempt) => {
+        attempts.push(attempt);
+        return {
+          failure: undefined,
+          proof,
+          result: { ...failedProbe(), exitCode: attempt === 1 ? 143 : 0, timedOut: attempt === 1 },
+          turnCompleted: attempt === 2,
+        };
+      },
+      classify: classifyPiReadTaskAttempt,
+    });
+
+    expect(attempts).toEqual([1, 2]);
+    expect(execution.evidence).toMatchObject({
+      outcome: "passed-after-retry",
+      attempts: [
+        { failureClass: "transient-external", retryScheduled: true },
+        { outcome: "passed", retryScheduled: false },
+      ],
+    });
+  });
+
+  it.each(['{"type":bogus', '{"type":true,"message":', '{"type":"message_update","message":bogus'])(
+    "does not retry a malformed timed-out final event %s (#13755)",
+    async (malformedFinalLine) => {
+      const stdout = `${events({ type: "agent_start" })}\n${malformedFinalLine}`;
+      const attempts: number[] = [];
+      const execution = await runBoundedRetry({
+        operation: "pi-agent-qualification.read-after-recovery",
+        owner: "inference-provider",
+        idempotence: "read-only",
+        maxAttempts: 2,
+        run: async (attempt) => {
+          attempts.push(attempt);
+          let failure: unknown;
+          try {
+            parsePiJsonEvents(stdout, { allowTruncatedFinalLine: true });
+          } catch (error) {
+            failure = error;
+          }
+          return {
+            failure,
+            proof: undefined,
+            result: { ...failedProbe(), exitCode: 143, timedOut: true },
+            turnCompleted: false,
+          };
+        },
+        classify: classifyPiReadTaskAttempt,
+      });
+      expect(attempts).toEqual([1]);
+      expect(execution.evidence).toMatchObject({
+        outcome: "failed-no-retry",
+        attempts: [{ failureClass: "deterministic", retryScheduled: false }],
+      });
+    },
+  );
+
+  it.each([
+    ["disallowed tool", { toolName: "bash" }],
+    ["wrong read path", { args: { path: "/sandbox/other" } }],
+  ])("does not retry a timed-out partial stream with a %s (#13755)", async (_label, override) => {
+    const partialEvents = parsePiJsonEvents(
+      events(
+        { type: "agent_start" },
+        {
+          type: "tool_execution_start",
+          toolCallId: "call-read",
+          toolName: "read",
+          args: { path: PATH },
+          ...override,
+        },
+      ) + '\n{"type":"message_update","message":{"role":"assistant"}',
+      { allowTruncatedFinalLine: true },
+    );
+    let failure: unknown;
+    try {
+      qualifyPiReadTask(partialEvents, PATH, TOKEN);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(hasCompletedPiTurn(partialEvents)).toBe(false);
+
+    const attempts: number[] = [];
+    const execution = await runBoundedRetry({
+      operation: "pi-agent-qualification.read-after-recovery",
+      owner: "inference-provider",
+      idempotence: "read-only",
+      maxAttempts: 2,
+      run: async (attempt) => {
+        attempts.push(attempt);
+        return {
+          failure,
+          proof: undefined,
+          result: { ...failedProbe(), exitCode: 143, timedOut: true },
+          turnCompleted: false,
+        };
+      },
+      classify: classifyPiReadTaskAttempt,
+    });
+    expect(attempts).toEqual([1]);
+    expect(execution.evidence).toMatchObject({
+      outcome: "failed-no-retry",
+      attempts: [{ failureClass: "deterministic", retryScheduled: false }],
+    });
+  });
+
+  it("does not retry a completed Pi response without a read call (#13755)", async () => {
+    const completedEvents = parsePiJsonEvents(
+      events(
+        { type: "agent_start" },
+        {
+          type: "message_end",
+          message: { role: "assistant", content: [{ type: "text", text: TOKEN }] },
+        },
+        { type: "agent_end", messages: [], willRetry: false },
+      ),
+    );
+    let failure: unknown;
+    try {
+      qualifyPiReadTask(completedEvents, PATH, TOKEN);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(hasCompletedPiTurn(completedEvents)).toBe(true);
+
+    expect(
+      classifyPiReadTaskAttempt(
+        {
+          failure,
+          proof: undefined,
+          result: { ...failedProbe(), exitCode: 0 },
+          turnCompleted: true,
+        },
+        undefined,
+      ),
+    ).toEqual({ outcome: "failed", failureClass: "deterministic" });
+    expect(
+      classifyPiReadTaskAttempt(
+        {
+          failure,
+          proof: undefined,
+          result: { ...failedProbe(), exitCode: 143, timedOut: true },
+          turnCompleted: true,
+        },
+        undefined,
+      ),
+    ).toEqual({ outcome: "failed", failureClass: "deterministic" });
+    const attempts: number[] = [];
+    const execution = await runBoundedRetry({
+      operation: "pi-agent-qualification.read-after-recovery",
+      owner: "inference-provider",
+      idempotence: "read-only",
+      maxAttempts: 2,
+      run: async (attempt) => {
+        attempts.push(attempt);
+        return {
+          failure,
+          proof: undefined,
+          result: { ...failedProbe(), exitCode: 143, timedOut: true },
+          turnCompleted: hasCompletedPiTurn(completedEvents),
+        };
+      },
+      classify: classifyPiReadTaskAttempt,
+    });
+    expect(attempts).toEqual([1]);
+    expect(execution.evidence).toMatchObject({
+      outcome: "failed-no-retry",
+      attempts: [{ failureClass: "deterministic", retryScheduled: false }],
+    });
+  });
+
   it("keeps every Pi image source in the AMD64 lifecycle target ownership boundary (#7926)", () => {
-    const imageSources = new Set([
+    const imageSources = new Set<string>([
       ".dockerignore",
       ...["agents/pi/Dockerfile", "agents/pi/Dockerfile.base"].flatMap((dockerfile) =>
-        directDockerfileCopySources(path.join(REPO_ROOT, dockerfile), dockerfile).map(
-          ({ source }) => {
-            const normalized = source.replace(/\/+$/u, "");
-            return normalized.startsWith("agents/pi/") ? "agents/pi" : normalized;
-          },
+        directDockerfileContextSources(path.join(REPO_ROOT, dockerfile), dockerfile).map(
+          ({ source }) => source,
         ),
       ),
     ]);
-    const target = catalogueTarget("pi-agent-qualification-amd64");
     const uncovered = [...imageSources].filter(
       (source) =>
-        !target.owningPaths.some((owner) => {
-          const normalizedOwner = owner.replace(/\/$/u, "");
-          return source === normalizedOwner || source.startsWith(`${normalizedOwner}/`);
-        }),
+        !catalogueTargetsForChangedFiles([source]).some(
+          (target) => target.id === "pi-agent-qualification-amd64",
+        ),
     );
 
-    expect(uncovered, `${target.id} must own every Pi Docker COPY input`).toEqual([]);
+    expect(uncovered, "the AMD64 lifecycle target must own every Pi Docker COPY input").toEqual([]);
   });
 
   it("selects only AMD64 lifecycle qualification for a copied Pi image source (#7926)", () => {
@@ -192,6 +462,30 @@ describe("Pi qualification event oracle", () => {
     expect(targetIds).not.toContain("pi-agent-qualification-arm64");
   });
 
+  it("qualifies the AMD64 target against public Super VL", () => {
+    expect(DEFAULT_CLOUD_MODEL).toBe("nvidia/nemotron-3.5-super-vl-120b-a12b");
+    expect(catalogueTarget("pi-agent-qualification-amd64").environment).toMatchObject({
+      NEMOCLAW_E2E_INFERENCE_MODE: "public-nvidia",
+      NEMOCLAW_MODEL: DEFAULT_CLOUD_MODEL,
+    });
+    const config = (model: string) =>
+      JSON.stringify({
+        providers: {
+          openshell: {
+            api: "openai-completions",
+            baseUrl: "https://integrate.api.nvidia.com/v1",
+            models: [{ id: model }],
+          },
+        },
+      });
+    expect(parsePiInferenceEvidence(config(DEFAULT_CLOUD_MODEL), DEFAULT_CLOUD_MODEL).model).toBe(
+      DEFAULT_CLOUD_MODEL,
+    );
+    expect(() =>
+      parsePiInferenceEvidence(config("nvidia/nemotron-3-super-120b-a12b"), DEFAULT_CLOUD_MODEL),
+    ).toThrow("does not match the qualified route");
+  });
+
   it("accepts one successful read and an exact final response", () => {
     const events = parsePiJsonEvents(eventStream());
 
@@ -200,6 +494,51 @@ describe("Pi qualification event oracle", () => {
       eventCount: 5,
       toolCallId: "call-read",
     });
+  });
+
+  it("rejects the observed trailing Markdown fence without retrying (#13364)", () => {
+    const recordedReply = `${TOKEN}\n\`\`\``;
+    const stream = parsePiJsonEvents(eventStream());
+    stream[3] = {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        content: [{ type: "text", text: recordedReply }],
+      },
+    };
+    let failure: unknown;
+    try {
+      qualifyPiReadTask(stream, PATH, TOKEN);
+    } catch (error) {
+      failure = error;
+    }
+
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toContain("instead of exact file contents");
+    expect(hasCompletedPiTurn(stream)).toBe(true);
+    expect(
+      classifyPiReadTaskAttempt(
+        {
+          failure,
+          proof: undefined,
+          result: { ...failedProbe(), exitCode: 0 },
+          turnCompleted: true,
+        },
+        undefined,
+      ),
+    ).toEqual({ outcome: "failed", failureClass: "deterministic" });
+    expect(
+      classifyPiReadTaskAttempt(
+        {
+          failure,
+          proof: undefined,
+          result: { ...failedProbe(), exitCode: 143, timedOut: true },
+          turnCompleted: true,
+        },
+        undefined,
+      ),
+    ).toEqual({ outcome: "failed", failureClass: "deterministic" });
   });
 
   it("rejects malformed JSON, another tool, a failed read, and altered output", () => {
@@ -272,7 +611,21 @@ describe("Pi qualification event oracle", () => {
 
     expect(failure).toBeInstanceOf(PiInferenceFailure);
     expect(
-      classifyPiReadTaskAttempt({ failure, proof: undefined, result: failedProbe() }, undefined),
+      classifyPiReadTaskAttempt(
+        { failure, proof: undefined, result: failedProbe(), turnCompleted: true },
+        undefined,
+      ),
+    ).toEqual({ outcome: "failed", failureClass: "transient-external" });
+    expect(
+      classifyPiReadTaskAttempt(
+        {
+          failure,
+          proof: undefined,
+          result: { ...failedProbe(), exitCode: 143, timedOut: true },
+          turnCompleted: hasCompletedPiTurn(eventValues),
+        },
+        undefined,
+      ),
     ).toEqual({ outcome: "failed", failureClass: "transient-external" });
   });
 
@@ -316,7 +669,10 @@ describe("Pi qualification event oracle", () => {
 
     expect(failure).toBeInstanceOf(PiInferenceFailure);
     expect(
-      classifyPiReadTaskAttempt({ failure, proof: undefined, result: failedProbe() }, undefined),
+      classifyPiReadTaskAttempt(
+        { failure, proof: undefined, result: failedProbe(), turnCompleted: true },
+        undefined,
+      ),
     ).toEqual({ outcome: "failed", failureClass: "transient-external" });
   });
 
@@ -420,14 +776,14 @@ describe("Pi qualification event oracle", () => {
     ).toThrow("after the read completed");
   });
 
-  it("accepts the managed Pi inference route", () => {
+  it("accepts the native NVIDIA route used by Pi qualification", () => {
     expect(
       parsePiInferenceEvidence(
         JSON.stringify({
           providers: {
             openshell: {
               api: "openai-completions",
-              baseUrl: "https://inference.local/v1",
+              baseUrl: "https://integrate.api.nvidia.com/v1",
               models: [{ id: "nvidia/test-model" }],
             },
           },
@@ -437,11 +793,14 @@ describe("Pi qualification event oracle", () => {
     ).toEqual({
       api: "openai-completions",
       model: "nvidia/test-model",
-      route: "https://inference.local/v1",
+      route: "https://integrate.api.nvidia.com/v1",
     });
   });
 
-  it("rejects missing or inconsistent Pi qualification evidence", () => {
+  it.each([
+    ["https://inference.local/v1", "nvidia/test-model"],
+    ["https://integrate.api.nvidia.com/v1", "nvidia/other-model"],
+  ])("rejects a mismatched route %s or model %s", (baseUrl, model) => {
     expect(() => parsePiInferenceEvidence("{}", "nvidia/test-model")).toThrow(
       "Pi managed inference providers must be an object",
     );
@@ -451,8 +810,8 @@ describe("Pi qualification event oracle", () => {
           providers: {
             openshell: {
               api: "openai-completions",
-              baseUrl: "https://inference.local/v1",
-              models: [{ id: "nvidia/other-model" }],
+              baseUrl,
+              models: [{ id: model }],
             },
           },
         }),

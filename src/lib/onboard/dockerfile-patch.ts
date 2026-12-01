@@ -19,10 +19,6 @@ import {
   type SandboxBaseImageResolutionMetadata,
 } from "../sandbox-base-image";
 import {
-  mergeHermesPreservedEnvIntoMessagingPlan,
-  type PreservedEnvFile,
-} from "../state/preserved-env/index";
-import {
   DEFAULT_TOOL_DISCLOSURE,
   normalizeToolDisclosure,
   type ToolDisclosure,
@@ -42,6 +38,7 @@ import { isValidDcodeUpstreamProvider } from "./managed-startup/dcode-upstream-p
 import * as remoteDashboardBindContract from "./dockerfile-remote-dashboard-bind-contract";
 import {
   type DockerfileInstruction,
+  type DockerfilePatchSnapshot,
   dockerfileInstructions,
   readDockerfilePatchSnapshot,
   replaceDockerfilePatchSnapshot,
@@ -66,6 +63,8 @@ function sanitizeDockerArg(value: unknown): string {
 }
 
 export interface HermesPortableDockerfileBuildSettings {
+  readonly nativeEndpointUrl?: string;
+  readonly baseImageRef?: string;
   readonly model: string;
   readonly provider: string | null;
   readonly preferredInferenceApi: string | null;
@@ -77,11 +76,18 @@ function replaceExactHermesPortableDockerArg(source: string, name: string, value
   if (sanitized !== value || /[\p{Cc}\p{Cf}]/u.test(value)) {
     throw new Error(`Hermes portable ${name} build setting is invalid.`);
   }
-  const pattern = new RegExp(`^ARG ${name}=.*$`, "gmu");
-  if ((source.match(pattern) ?? []).length !== 1) {
+  const declarationPrefix = `ARG ${name}=`;
+  const lines = source.split("\n");
+  const matches = lines.flatMap((line, index) =>
+    line.startsWith(declarationPrefix) ? [index] : [],
+  );
+  if (matches.length !== 1) {
     throw new Error(`Hermes Dockerfile must declare exactly one ${name} build argument.`);
   }
-  return source.replace(pattern, `ARG ${name}=${sanitized}`);
+  const matchIndex = matches[0] as number;
+  const suffix = lines[matchIndex]?.endsWith("\r") ? "\r" : "";
+  lines[matchIndex] = `${declarationPrefix}${sanitized}${suffix}`;
+  return lines.join("\n");
 }
 
 function pinHermesPortableTargetArchitecture(source: string): string {
@@ -124,6 +130,9 @@ export function renderHermesPortableDockerfileBuildSettings(
     input.model,
     input.provider,
     input.preferredInferenceApi,
+    input.nativeEndpointUrl ? true : undefined,
+    input.nativeEndpointUrl,
+    "hermes",
   );
   const replacements = [
     ["NEMOCLAW_MODEL", input.model],
@@ -134,10 +143,19 @@ export function renderHermesPortableDockerfileBuildSettings(
     ["NEMOCLAW_TOOL_DISCLOSURE", toolDisclosure],
     ["CHAT_UI_URL", ""],
   ] as const;
-  return replacements.reduce(
+  const rendered = replacements.reduce(
     (rendered, [name, value]) => replaceExactHermesPortableDockerArg(rendered, name, value),
     pinHermesPortableTargetArchitecture(source),
   );
+  if (input.baseImageRef === undefined) return rendered;
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]{0,127}|@sha256:[a-f0-9]{64})$/u.test(
+      input.baseImageRef,
+    )
+  ) {
+    throw new Error("Hermes portable base image reference is invalid.");
+  }
+  return replaceExactHermesPortableDockerArg(rendered, "BASE_IMAGE", input.baseImageRef);
 }
 
 function encodeSanitizedDockerJsonArg(value: unknown): string {
@@ -171,6 +189,7 @@ function normalizeOptionalEndpointUrlArg(value: string | null | undefined, name:
 export type DockerfileBuildIdPolicy = "preserve" | "rewrite";
 
 export interface PatchStagedDockerfileOptions {
+  sourceSnapshot?: DockerfilePatchSnapshot;
   agentName?: string;
   buildIdPolicy?: DockerfileBuildIdPolicy;
   toolDisclosure?: ToolDisclosure;
@@ -179,9 +198,9 @@ export interface PatchStagedDockerfileOptions {
   baseImageResolutionMetadata?: SandboxBaseImageResolutionMetadata | null;
   dcodeAutoApprovalMode?: DcodeAutoApprovalMode;
   upstreamEndpointUrl?: string | null;
+  nativeProvider?: boolean;
   compatibleEndpointReasoning?: "true" | "false";
   wslDashboardExposure?: boolean;
-  rebuildPreservedEnv?: readonly PreservedEnvFile[];
 }
 
 function openClawRuntimeUserArg(dockerfile: string): DockerfileInstruction | null {
@@ -260,17 +279,9 @@ export type PatchedDockerfileMetadata = { dashboardRemoteBindPrepared: boolean }
 
 export { hasPreparedRemoteDashboardBind } from "./dockerfile-remote-dashboard-bind-contract";
 
-function patchMessagingPlanDockerArg(
-  dockerfile: string,
-  plan: SandboxMessagingPlan,
-  preservedEnv: readonly PreservedEnvFile[] | undefined,
-): string {
-  const baseMessagingPlan = hydrateDerivedSandboxMessagingPlanFields(
+function patchMessagingPlanDockerArg(dockerfile: string, plan: SandboxMessagingPlan): string {
+  const imageMessagingPlan = hydrateDerivedSandboxMessagingPlanFields(
     parseSandboxMessagingPlan(plan) ?? plan,
-  );
-  const imageMessagingPlan = mergeHermesPreservedEnvIntoMessagingPlan(
-    baseMessagingPlan,
-    preservedEnv,
   );
   const messagingPlanArgPattern = /^ARG NEMOCLAW_MESSAGING_PLAN_B64=.*$/m;
   if (!messagingPlanArgPattern.test(dockerfile)) {
@@ -284,14 +295,12 @@ function patchMessagingPlanDockerArg(
   );
 }
 
-export function patchStagedDockerfileMessagingPlan(
-  dockerfilePath: string,
-  plan: SandboxMessagingPlan,
-  preservedEnv: readonly PreservedEnvFile[],
-): void {
-  const patchSnapshot = readDockerfilePatchSnapshot(dockerfilePath);
-  const dockerfile = patchMessagingPlanDockerArg(patchSnapshot.content, plan, preservedEnv);
-  replaceDockerfilePatchSnapshot(dockerfilePath, patchSnapshot, dockerfile);
+export function hasSandboxBaseImageArg(dockerfile: string): boolean {
+  const currentValue = /^ARG BASE_IMAGE=(.*)$/m.exec(dockerfile)?.[1]?.trim();
+  return Boolean(
+    currentValue?.startsWith(`${SANDBOX_BASE_IMAGE}:`) ||
+    currentValue?.startsWith(`${SANDBOX_BASE_IMAGE}@`),
+  );
 }
 
 export function patchStagedDockerfile(
@@ -315,6 +324,9 @@ export function patchStagedDockerfile(
     sanitizedModel,
     provider,
     preferredInferenceApi,
+    options.nativeProvider,
+    options.upstreamEndpointUrl,
+    options.agentName,
   );
   const { providerKey, primaryModelRef, inferenceApi, inferenceCompat } = providerless
     ? { providerKey: "", primaryModelRef: "", inferenceApi: "", inferenceCompat: null }
@@ -324,7 +336,7 @@ export function patchStagedDockerfile(
     : inferenceBaseUrlOverride && inferenceBaseUrlOverride.trim()
       ? inferenceBaseUrlOverride
       : sandboxInference.inferenceBaseUrl;
-  const patchSnapshot = readDockerfilePatchSnapshot(dockerfilePath);
+  const patchSnapshot = options.sourceSnapshot ?? readDockerfilePatchSnapshot(dockerfilePath);
   let dockerfile = patchSnapshot.content;
   const toolDisclosure = normalizeToolDisclosure(options.toolDisclosure) ?? DEFAULT_TOOL_DISCLOSURE;
   const toolDisclosureInstruction = options.requireToolDisclosureContract
@@ -344,19 +356,10 @@ export function patchStagedDockerfile(
   // Only rewrite when the current value already points at our sandbox-base
   // image — custom --from Dockerfiles may use a different base.
   const sanitizedBaseImageRef = baseImageRef ? sanitizeDockerArg(baseImageRef) : null;
-  if (sanitizedBaseImageRef) {
+  if (sanitizedBaseImageRef && hasSandboxBaseImageArg(dockerfile)) {
     dockerfile = dockerfile.replace(
       /^ARG BASE_IMAGE=(.*)$/m,
-      (line: string, currentValue: string) => {
-        const trimmed = String(currentValue).trim();
-        if (
-          trimmed.startsWith(`${SANDBOX_BASE_IMAGE}:`) ||
-          trimmed.startsWith(`${SANDBOX_BASE_IMAGE}@`)
-        ) {
-          return `ARG BASE_IMAGE=${sanitizedBaseImageRef}`;
-        }
-        return line;
-      },
+      () => `ARG BASE_IMAGE=${sanitizedBaseImageRef}`,
     );
   }
   // A source=local resolution is built from this checkout's Dockerfile.base,
@@ -413,6 +416,11 @@ export function patchStagedDockerfile(
   dockerfile = dockerfile.replace(
     /^ARG NEMOCLAW_UPSTREAM_PROVIDER=.*$/m,
     `ARG NEMOCLAW_UPSTREAM_PROVIDER=${sanitizeDockerArg(upstreamProvider)}`,
+  );
+  // Legacy image builds need the same selected preset as managed startup.
+  dockerfile = dockerfile.replace(
+    /^ARG NEMOCLAW_SERVING_PRESET=.*$/m,
+    () => `ARG NEMOCLAW_SERVING_PRESET=${sanitizeDockerArg(process.env.NEMOCLAW_SERVING_PRESET)}`,
   );
   const upstreamEndpointUrl = normalizeOptionalEndpointUrlArg(
     options.upstreamEndpointUrl,
@@ -599,11 +607,7 @@ export function patchStagedDockerfile(
   dockerfile = remoteDashboardBindContract.patchManagedDeviceAuthOptOutContract(dockerfile);
   const messagingPlan = MessagingSetupApplier.readPlanFromEnv();
   if (messagingPlan) {
-    dockerfile = patchMessagingPlanDockerArg(
-      dockerfile,
-      messagingPlan,
-      options.rebuildPreservedEnv,
-    );
+    dockerfile = patchMessagingPlanDockerArg(dockerfile, messagingPlan);
   }
   if (hermesToolGateways.length > 0) {
     dockerfile = dockerfile.replace(

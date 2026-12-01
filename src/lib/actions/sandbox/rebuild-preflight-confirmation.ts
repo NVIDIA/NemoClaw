@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { recordTelemetryTarget } from "../telemetry/operation";
 import { resolveOpenshell } from "../../adapters/openshell/resolve";
 import * as agentRuntime from "../../agent/runtime";
 import { B, D, R, YW } from "../../cli/terminal-style";
@@ -11,7 +12,8 @@ import {
 } from "../../domain/lifecycle/options";
 import type { DcodeAutoApprovalMode } from "../../onboard/dcode-auto-approval";
 import * as sandboxVersion from "../../sandbox/version";
-import { redact } from "../../security/redact";
+import { escapeTerminalText } from "../../policy/preset-scope-render";
+import { redact, redactFullWithUrls } from "../../security/redact";
 import {
   createSystemDeps as createSessionDeps,
   getActiveSandboxSessions,
@@ -22,6 +24,22 @@ import { printRebuildPreflightFailure } from "./rebuild-preflight-error";
 import { ensureRebuildUsageNoticeAccepted } from "./rebuild-usage-notice";
 
 export type RebuildVersionCheck = sandboxVersion.VersionCheckResult;
+
+const MAX_REBUILD_FAILURE_MESSAGE_CHARS = 4 * 1024;
+
+/** Preserve actionable rebuild diagnostics without forwarding recognized credentials. */
+export function redactBoundedRebuildFailure(error: unknown): string {
+  return redactFullWithUrls(error instanceof Error ? error.message : String(error))
+    .trim()
+    .slice(0, MAX_REBUILD_FAILURE_MESSAGE_CHARS);
+}
+
+export function redactBoundedRebuildTerminalDiagnostic(error: unknown): string {
+  return escapeTerminalText(redactBoundedRebuildFailure(error)).slice(
+    0,
+    MAX_REBUILD_FAILURE_MESSAGE_CHARS,
+  );
+}
 
 export function createRebuildCommandContext(
   options: string[] | RebuildSandboxOptions,
@@ -69,7 +87,10 @@ export function createRebuildCommandContext(
   };
 }
 
-export function countActiveSandboxSessionsForRebuild(sandboxName: string): number {
+export function countActiveSandboxSessionsForRebuild(
+  sandboxName: string,
+  gatewayName?: string | null,
+): number {
   const opsBinRebuild = resolveOpenshell();
   // Source boundary: active-session detection depends on host process listing
   // and the OpenShell binary being installed. A failed/unavailable detector is
@@ -79,7 +100,11 @@ export function countActiveSandboxSessionsForRebuild(sandboxName: string): numbe
   // OpenShell API that can distinguish "zero sessions" from "unavailable".
   if (!opsBinRebuild) return 0;
   try {
-    const result = getActiveSandboxSessions(sandboxName, createSessionDeps(opsBinRebuild));
+    const result = getActiveSandboxSessions(
+      sandboxName,
+      createSessionDeps(opsBinRebuild),
+      gatewayName,
+    );
     return result.detected ? result.sessions.length : 0;
   } catch {
     return 0;
@@ -103,17 +128,17 @@ export async function confirmSandboxRebuildIfNeeded(
     );
     console.log("");
   }
-  if (skipConfirm) return true;
   if (activeSessionCount > 0) {
     const plural = activeSessionCount > 1 ? "sessions" : "session";
     console.log(
-      `  ${YW}⚠  Active SSH ${plural} detected (${activeSessionCount} connection${activeSessionCount > 1 ? "s" : ""})${R}`,
+      `  ${YW}⚠  Active ${plural} detected (${activeSessionCount} connection${activeSessionCount > 1 ? "s" : ""})${R}`,
     );
     console.log(
-      `  Rebuilding will terminate ${activeSessionCount === 1 ? "the" : "all"} active ${plural} with a Broken pipe error.`,
+      `  Rebuilding will terminate ${activeSessionCount === 1 ? "the" : "all"} active ${plural}; running commands will be interrupted.`,
     );
     console.log("");
   }
+  if (skipConfirm) return true;
   console.log("  This will:");
   console.log("    1. Back up workspace state");
   console.log("    2. Destroy and recreate the sandbox with the current image");
@@ -150,6 +175,50 @@ async function ensureRebuildUsageNoticeOrBail(bail: RebuildBail): Promise<void> 
   );
 }
 
+/** Confirm a sibling-root rebuild before its detached worker is started. */
+export async function confirmDelegatedRebuildIntent(
+  sandboxName: string,
+  requestedDcodeAutoApprovalMode?: DcodeAutoApprovalMode,
+  gatewayName?: string | null,
+): Promise<boolean> {
+  if (
+    process.stdin?.isTTY !== true ||
+    process.env.CI === "true" ||
+    process.env.CI === "1" ||
+    process.env.GITHUB_ACTIONS === "true"
+  ) {
+    console.error(
+      "  Cannot confirm rebuild without an interactive terminal. Re-run with --yes or --force.",
+    );
+    recordTelemetryTarget({ scope: "sandbox", sandboxName, outcome: "failed", state: "unchanged" });
+    return false;
+  }
+  const activeSessionCount = countActiveSandboxSessionsForRebuild(sandboxName, gatewayName);
+  console.log("");
+  console.log(`  ${B}Rebuild sandbox '${sandboxName}'${R}`);
+  console.log("");
+  if (
+    !(await confirmSandboxRebuildIfNeeded(
+      false,
+      activeSessionCount,
+      askPrompt,
+      requestedDcodeAutoApprovalMode,
+    ))
+  ) {
+    recordTelemetryTarget({
+      scope: "sandbox",
+      sandboxName,
+      outcome: "cancelled",
+      state: "unchanged",
+    });
+    return false;
+  }
+  await ensureRebuildUsageNoticeOrBail((message) => {
+    throw new Error(message);
+  });
+  return true;
+}
+
 export async function confirmRebuildIntent(
   sandboxName: string,
   agentName: string,
@@ -176,6 +245,12 @@ export async function confirmRebuildIntent(
       requestedDcodeAutoApprovalMode,
     ))
   ) {
+    recordTelemetryTarget({
+      scope: "sandbox",
+      sandboxName,
+      outcome: "cancelled",
+      state: "unchanged",
+    });
     return null;
   }
   await ensureRebuildUsageNoticeOrBail(bail);

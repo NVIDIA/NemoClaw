@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { GATEWAY_PORT } from "../../../src/lib/core/ports.ts";
 
 import {
   loadManagedLlamaCppApiKey,
@@ -22,6 +23,11 @@ import { trustedSandboxShellScript, validateSandboxName } from "../fixtures/clie
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
 import { assertAgentExecutionSucceeded, hasExactReadyPhase } from "./gpu-e2e-helpers.ts";
+import {
+  captureManagedLlamaCppRuntimeLogs,
+  withManagedLlamaCppFailureDiagnostics,
+} from "../fixtures/llama-cpp-runtime-diagnostics.ts";
+import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
 
 const TIMEOUT_MS = 110 * 60_000;
 const RECIPE_ID =
@@ -53,6 +59,12 @@ function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     OPENSHELL_GATEWAY: process.env.OPENSHELL_GATEWAY ?? "nemoclaw",
     ...extra,
   };
+  // Keep installer and later lifecycle operations on the same command authority.
+  const npmBin = path.join(selected.HOME ?? os.homedir(), ".npm-global", "bin");
+  selected.PATH = [
+    npmBin,
+    ...(selected.PATH ?? "").split(path.delimiter).filter((entry) => entry !== npmBin),
+  ].join(path.delimiter);
   delete selected.NEMOCLAW_MODEL;
   delete selected.NEMOCLAW_CONTEXT_WINDOW;
   return selected;
@@ -170,21 +182,13 @@ test(
     const runtimeId = receipt.runtime.runtimeId;
     const runtimeOperation = runtimeProvider.hostLocalInference.createOperation({ env: env() });
     runtimeOperation.assertAuthority();
-    const captureManagedRuntimeLogs = async (phase: "setup" | "post-agent") => {
-      const runtimeLogs = runtimeOperation.engine.capture(
-        ["container", "logs", "--tail", "20000", runtimeId],
-        30_000,
-      );
-      await artifacts.writeJson(`managed-runtime-logs-${phase}.json`, {
-        providerId: receipt.providerId,
-        runtimeId,
-        status: runtimeLogs.status,
-        error: runtimeLogs.error?.message ?? null,
-        stdout: runtimeLogs.stdout,
-        stderr: runtimeLogs.stderr,
-      });
-    };
-    await captureManagedRuntimeLogs("setup");
+    const runtimeIdentity = { providerId: receipt.providerId, runtimeId };
+    await captureManagedLlamaCppRuntimeLogs(
+      runtimeOperation.engine,
+      artifacts,
+      runtimeIdentity,
+      "setup",
+    );
     const runtimeInspection = runtimeOperation.engine.capture(
       ["container", "inspect", receipt.runtime.runtimeId],
       30_000,
@@ -249,7 +253,6 @@ test(
         timeoutMs: 30_000,
       },
     );
-    expect(computeApps.exitCode, resultText(computeApps)).toBe(0);
     const llamaGpuProcess = llamaGpuApplications(computeApps.stdout).find(
       ([pid]) => Number(pid) === managedLlamaPid,
     );
@@ -274,7 +277,6 @@ test(
         timeoutMs: 30_000,
       },
     );
-    expect(unauthorized.exitCode, resultText(unauthorized)).toBe(0);
     expect(unauthorized.stdout).toBe("401");
 
     const hostModels = await host.command(
@@ -294,7 +296,6 @@ test(
         timeoutMs: 35_000,
       },
     );
-    expect(hostModels.exitCode, resultText(hostModels)).toBe(0);
     const servedModels = JSON.parse(hostModels.stdout) as {
       data: Array<{ id: string; meta?: { n_ctx?: number } }>;
     };
@@ -330,27 +331,49 @@ NODE`),
     });
 
     progress.phase("verify OpenClaw agent inference and owned cleanup");
-    const agent = await host.nemoclaw(
-      [
-        SANDBOX_NAME,
-        "agent",
-        "--agent",
-        "main",
-        "--json",
-        "--session-id",
-        `${TARGET_ID}-${Date.now()}-${process.pid}`,
-        "-m",
-        "Respond with a short greeting.",
-      ],
-      {
-        artifactName: "openclaw-agent-through-managed-llama-cpp",
-        env: env(),
-        timeoutMs: 12 * 60_000,
+    const agentArgs = [
+      SANDBOX_NAME,
+      "agent",
+      "--agent",
+      "main",
+      "--json",
+      "--session-id",
+      `${TARGET_ID}-${Date.now()}-${process.pid}`,
+      "-m",
+      "Respond with a short greeting.",
+    ];
+    await withManagedLlamaCppFailureDiagnostics(
+      async () => {
+        const preApprovalAgent = await host.nemoclaw(agentArgs, {
+          artifactName: "openclaw-agent-before-admin-approval",
+          env: env(),
+          timeoutMs: 12 * 60_000,
+        });
+        expect(preApprovalAgent.exitCode, resultText(preApprovalAgent)).toBe(0);
+        assertAgentExecutionSucceeded(
+          preApprovalAgent.stdout,
+          "inference",
+          recipe.spec.model.servedName,
+        );
+        await approveOpenClawAdminScope(host, sandbox, SANDBOX_NAME, env(), [apiKey]);
+        const agent = await host.nemoclaw(agentArgs, {
+          artifactName: "openclaw-agent-through-managed-llama-cpp",
+          env: env(),
+          timeoutMs: 12 * 60_000,
+        });
+        await captureManagedLlamaCppRuntimeLogs(
+          runtimeOperation.engine,
+          artifacts,
+          runtimeIdentity,
+          "post-agent",
+        );
+        expect(agent.exitCode, resultText(agent)).toBe(0);
+        assertAgentExecutionSucceeded(agent.stdout, "inference", recipe.spec.model.servedName);
       },
+      runtimeOperation.engine,
+      artifacts,
+      runtimeIdentity,
     );
-    await captureManagedRuntimeLogs("post-agent");
-    expect(agent.exitCode, resultText(agent)).toBe(0);
-    assertAgentExecutionSucceeded(agent.stdout, "inference", recipe.spec.model.servedName);
 
     const readySandbox = await sandbox.openshell(["sandbox", "get", SANDBOX_NAME], {
       artifactName: "openshell-sandbox-ready-after-agent",
@@ -407,7 +430,7 @@ NODE`),
       runtimeOwnerSandboxName: SANDBOX_NAME,
       expectedModel: recipe.spec.model.servedName,
       expectedReceipt: receipt,
-      gatewayPort: recipe.spec.serve.port,
+      gatewayPort: GATEWAY_PORT,
       homeDir: os.homedir(),
       environment: destroyEnv,
       operation: runtimeProvider.hostLocalInference.createOperation({

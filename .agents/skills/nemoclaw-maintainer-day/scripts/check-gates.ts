@@ -370,12 +370,15 @@ const PR_METADATA_EDIT_JOB_NAMES = new Set([
   "checks",
   "cli-test-shards",
   "cli-tests",
+  "compile-artifacts",
   "docs-only-checks",
+  "hugging-face-models",
   "installer-integration",
+  "openshell-sdk-package",
   "plugin-tests",
+  "real-openclaw-dist-harness",
   "reviewed-npm-audit",
   "static-checks",
-  "wechat-runtime-audit",
 ]);
 const PR_REVIEW_ADVISOR_WORKFLOW_NAME = "Automation / PR Review Advisor";
 const PR_REVIEW_ADVISOR_WORKFLOW_PATH = ".github/workflows/pr-review-advisor.yaml";
@@ -779,13 +782,11 @@ function currentCheckRollup(
     const selected: StatusCheck[] = [];
     const selectedIds = new Set<string>();
     for (const check of checks) {
-      const match = check.detailsUrl?.match(
-        new RegExp(`/actions/runs/${runId}/job/(\\d+)(?:[/?#]|$)`, "u"),
-      );
-      if (!match) return null;
-      if (expectedIds.has(match[1])) {
-        if (selectedIds.has(match[1])) return null;
-        selectedIds.add(match[1]);
+      const identity = actionRunJobIdentity(check);
+      if (!identity || identity.runId !== runId) return null;
+      if (expectedIds.has(identity.jobId)) {
+        if (selectedIds.has(identity.jobId)) return null;
+        selectedIds.add(identity.jobId);
         selected.push(check);
       }
     }
@@ -1006,7 +1007,19 @@ function currentCheckRollup(
         (check.detailsUrl?.includes("/actions/") ||
           (Boolean(check.workflowName) && !/\/runs\/\d+(?:[/?#]|$)/u.test(check.detailsUrl ?? ""))),
     );
-    if ((requiredCheck || expectsActionEvidence) && group.some((check) => !actionRunId(check))) {
+    const hasActionsCounterpart = mergeRelevantStatusChecks.some(
+      (check) =>
+        check.__typename !== "StatusContext" &&
+        check.name === groupName &&
+        actionRunJobIdentity(check),
+    );
+    if (
+      (requiredCheck || expectsActionEvidence) &&
+      group.some(
+        (check) =>
+          !actionRunId(check) && (check.__typename !== "StatusContext" || !hasActionsCounterpart),
+      )
+    ) {
       incompleteAttemptEvidence.add(groupName);
     }
     if (group.length === 1) {
@@ -1407,7 +1420,7 @@ function checkConflicts(
 } {
   const conflictStatus = (mergeable ?? "UNKNOWN").toUpperCase();
   const status = (mergeStateStatus ?? "UNKNOWN").toUpperCase();
-  const currentBaseStates = new Set(["BLOCKED", "CLEAN", "HAS_HOOKS", "UNSTABLE"]);
+  const permittedMergeStates = new Set(["BEHIND", "BLOCKED", "CLEAN", "HAS_HOOKS", "UNSTABLE"]);
 
   if (!currentBaseSha) {
     return {
@@ -1418,20 +1431,13 @@ function checkConflicts(
       baseSha,
     };
   }
-  if (baseSha !== currentBaseSha) {
-    return {
-      pass: false,
-      details: "PR branch is behind its base branch; refresh it before approval",
-      mergeable: conflictStatus,
-      mergeStateStatus: status,
-      baseSha,
-      currentBaseSha,
-    };
-  }
-  if (conflictStatus === "MERGEABLE" && currentBaseStates.has(status)) {
+  if (conflictStatus === "MERGEABLE" && permittedMergeStates.has(status)) {
     return {
       pass: true,
-      details: "No merge conflicts",
+      details:
+        baseSha === currentBaseSha && status !== "BEHIND"
+          ? "No merge conflicts"
+          : "No merge conflicts; PR branch is behind its base branch",
       mergeable: conflictStatus,
       mergeStateStatus: status,
       baseSha,
@@ -1440,10 +1446,7 @@ function checkConflicts(
   }
   return {
     pass: false,
-    details:
-      status === "BEHIND"
-        ? "PR branch is behind its base branch; refresh it before approval"
-        : `Mergeability: ${conflictStatus}; merge state: ${status}`,
+    details: `Mergeability: ${conflictStatus}; merge state: ${status}`,
     mergeable: conflictStatus,
     mergeStateStatus: status,
     baseSha,

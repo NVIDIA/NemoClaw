@@ -15,7 +15,17 @@ import {
   type V1Alpha1Export,
 } from "../../../../src/lib/config/v1alpha1-export.ts";
 import { unsafeEndpointUrlViolation } from "../../../../src/lib/core/endpoint-url-safety.ts";
+import {
+  exportedExplicitPolicy,
+  V1_IMAGE_REF_PLACEHOLDER,
+} from "../../../../src/lib/domain/config/export-document.ts";
+import { V1ALPHA1_CHECKED_REVISION } from "../../../../src/lib/domain/config/v1alpha1-checked-revision.ts";
 import type { SandboxEntry } from "../../../../src/lib/state/registry/types.ts";
+import {
+  createV1ParseConsumer,
+  summarizeV1Parse,
+  type V1ParseSummary,
+} from "../../../support/v1-parse-consumer.ts";
 import {
   CONFIG_EXPORT_COMMAND_TIMEOUT_MS,
   CONFIG_EXPORT_POLICY_TIMEOUT_MS,
@@ -38,6 +48,7 @@ import {
 } from "../hosted-inference.ts";
 import { CLI_DIST_ENTRYPOINT, REPO_ROOT } from "../paths.ts";
 import type { SecretStore } from "../secrets.ts";
+import type { ShellProbeResult } from "../shell-probe.ts";
 import type { NemoClawInstance } from "./onboarding.ts";
 
 const { Type } = require("typebox") as typeof TypeBoxModule;
@@ -45,6 +56,7 @@ const { Check } = require("typebox/value") as typeof TypeBoxValueModule;
 
 export const CONFIG_EXPORT_EVIDENCE_CONTRACT = "nemoclaw.config-export-evidence/v1" as const;
 const EVIDENCE_FILE = "config-export-evidence.v1.json";
+const EXPORT_FILE = "config-export.yaml";
 const CONFIG_EXPORT_CAPTURE_LIMIT_BYTES = 64 * 1024;
 const CONFIG_EXPORT_FILE_LIMIT_BYTES = 1024 * 1024;
 const MAX_DIAGNOSTIC_LENGTH = 2_048;
@@ -66,7 +78,10 @@ const ExportRouteSchema = Type.Object(
   {
     name: LocalNameSchema,
     providerRef: LocalNameSchema,
-    overrides: Type.Object({ model: NonEmptyStringSchema }, { additionalProperties: true }),
+    overrides: Type.Object(
+      { model: NonEmptyStringSchema, maxTokens: Type.Optional(Type.Integer({ minimum: 1 })) },
+      { additionalProperties: false },
+    ),
   },
   { additionalProperties: false },
 );
@@ -80,94 +95,162 @@ const ExportAgentSchema = Type.Object(
     auth: Type.Optional(
       Type.Object({ method: Type.Literal("api-key") }, { additionalProperties: false }),
     ),
-    tools: Type.Optional(
-      Type.Union([
-        Type.Object(
-          { disclosure: Type.Union([Type.Literal("direct"), Type.Literal("progressive")]) },
-          { additionalProperties: false },
-        ),
-        Type.Object(
-          { allow: Type.Array(Type.Literal("read"), { minItems: 1, maxItems: 1 }) },
-          { additionalProperties: false },
-        ),
-      ]),
-    ),
     integrationRefs: Type.Optional(
-      Type.Array(Type.Literal("brave-search"), { minItems: 1, maxItems: 1 }),
+      Type.Array(Type.Union([Type.Literal("brave-search"), Type.Literal("tavily-search")]), {
+        minItems: 1,
+        maxItems: 1,
+      }),
     ),
   },
   { additionalProperties: false },
 );
 const ExportHarnessFields = {
-  execution: Type.Optional(
-    Type.Object(
-      {
-        timeoutSeconds: Type.Optional(Type.Integer({ minimum: 1 })),
-        heartbeatEvery: Type.Optional(NonEmptyStringSchema),
-      },
-      { additionalProperties: false, minProperties: 1 },
-    ),
+  runtime: Type.Optional(
+    Type.Object({ timeout_seconds: Type.Integer({ minimum: 1 }) }, { additionalProperties: false }),
   ),
-  interfaces: Type.Optional(UnknownRecordSchema),
-  observability: Type.Optional(UnknownRecordSchema),
 };
 const ExportSandboxFields = {
-  name: LocalNameSchema,
-  runtime: Type.Object({ provider: Type.Literal("docker") }, { additionalProperties: false }),
+  image: Type.Object(
+    { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
+    { additionalProperties: false },
+  ),
   network: Type.Object(
+    { policy: Type.Object({ explicit: UnknownRecordSchema }, { additionalProperties: false }) },
+    { additionalProperties: false },
+  ),
+};
+const ExportIntegrationsSchema = Type.Union([
+  Type.Object(
     {
-      policy: Type.Object({ explicit: UnknownRecordSchema }, { additionalProperties: false }),
-      proxy: Type.Optional(
-        Type.Object(
-          { host: NonEmptyStringSchema, port: Type.Integer({ minimum: 1, maximum: 65_535 }) },
-          { additionalProperties: false },
-        ),
+      "brave-search": Type.Object(
+        {
+          kind: Type.Literal("webSearch"),
+          provider: Type.Literal("brave"),
+          credential: CredentialSchema,
+        },
+        { additionalProperties: false },
       ),
     },
     { additionalProperties: false },
   ),
-  integrations: Type.Optional(
-    Type.Object(
-      {
-        "brave-search": Type.Object(
-          {
-            kind: Type.Literal("webSearch"),
-            provider: Type.Literal("brave"),
-            credential: CredentialSchema,
-          },
-          { additionalProperties: false },
-        ),
-      },
-      { additionalProperties: false },
-    ),
+  Type.Object(
+    {
+      "tavily-search": Type.Object(
+        {
+          kind: Type.Literal("webSearch"),
+          provider: Type.Literal("tavily"),
+          credential: CredentialSchema,
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
   ),
-};
-const DeepAgentsExportSandboxSchema = Type.Object(
+]);
+const ExportSandboxSchema = Type.Object(
   {
     ...ExportSandboxFields,
-    image: Type.Object(
-      { ref: Type.String({ pattern: V1ALPHA1_IMAGE_PATTERN }) },
-      { additionalProperties: false },
-    ),
     harness: Type.Object(
-      { kind: Type.Literal("deepagents"), ...ExportHarnessFields },
+      {
+        kind: Type.Union([
+          Type.Literal("nvidia.fabric.langchain.deepagents"),
+          Type.Literal("nvidia.fabric.hermes"),
+          Type.Literal("nvidia.fabric.openclaw"),
+        ]),
+        ...ExportHarnessFields,
+      },
       { additionalProperties: false },
     ),
     agent: ExportAgentSchema,
   },
   { additionalProperties: false },
 );
-const LegacyExportSandboxSchema = Type.Object(
+const HostedInferenceProviderSchema = Type.Object(
   {
-    ...ExportSandboxFields,
-    harness: Type.Object(
+    provider: Type.Union([Type.Literal("anthropic"), Type.Literal("openai")]),
+    api: Type.Union([
+      Type.Literal("anthropic-messages"),
+      Type.Literal("openai-completions"),
+      Type.Literal("openai-responses"),
+    ]),
+    endpoint: NonEmptyStringSchema,
+    credential: Type.Optional(CredentialSchema),
+  },
+  { additionalProperties: false },
+);
+const ServiceInferenceProviderSchema = Type.Object(
+  {
+    provider: Type.Literal("openai"),
+    api: Type.Literal("openai-completions"),
+    serviceRef: LocalNameSchema,
+  },
+  { additionalProperties: false },
+);
+const OllamaProxyServiceSchema = Type.Object(
+  {
+    kind: Type.Literal("ollamaProxy"),
+    image: Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+    endpoint: NonEmptyStringSchema,
+    upstream: Type.Object(
       {
-        kind: Type.Union([Type.Literal("hermes"), Type.Literal("openclaw")]),
-        ...ExportHarnessFields,
+        endpoint: NonEmptyStringSchema,
+        model: Type.Object(
+          {
+            name: NonEmptyStringSchema,
+            digest: Type.String({ pattern: "^[a-f0-9]{64}$" }),
+          },
+          { additionalProperties: false },
+        ),
       },
       { additionalProperties: false },
     ),
-    agents: Type.Array(ExportAgentSchema, { minItems: 1 }),
+  },
+  { additionalProperties: false },
+);
+const VllmServiceSchema = Type.Object(
+  {
+    kind: Type.Literal("vllm"),
+    authentication: Type.Literal("bearer"),
+    hardware: Type.Object(
+      {
+        architecture: Type.Literal("amd64"),
+        minComputeCapability: Type.Literal(90),
+        minGpuMemoryBytes: Type.Literal(96_000_000_000),
+        minDriverMajor: Type.Literal(580),
+      },
+      { additionalProperties: false },
+    ),
+    container: Type.Object(
+      { ipc: Type.Literal("host"), sharedMemoryGiB: Type.Literal(32) },
+      { additionalProperties: false },
+    ),
+    image: Type.Literal(V1_IMAGE_REF_PLACEHOLDER),
+    model: Type.Object(
+      {
+        repository: Type.Literal("nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"),
+        revision: Type.Literal("0dcd680e5585c791728c83342b311d0a0026dbeb"),
+      },
+      { additionalProperties: false },
+    ),
+    serving: Type.Object(
+      {
+        modelName: Type.Literal("nvidia-nemotron-3.5-lightning-30b-a3b-nvfp4"),
+        mambaBackend: Type.Literal("flashinfer"),
+        enforceEager: Type.Literal(false),
+        toolParser: Type.Literal("qwen3_coder"),
+        reasoningParser: Type.Literal("nemotron_v3"),
+        port: Type.Integer({ minimum: 1, maximum: 65_535 }),
+        contextTokens: Type.Literal(65_536),
+        maxSequences: Type.Literal(1),
+        batchTokens: Type.Literal(4096),
+        startupTimeoutSeconds: Type.Literal(1800),
+      },
+      { additionalProperties: false },
+    ),
+    memory: Type.Object(
+      { gpuMemoryUtilization: Type.Literal(0.75) },
+      { additionalProperties: false },
+    ),
   },
   { additionalProperties: false },
 );
@@ -187,31 +270,27 @@ const ConfigExportDocumentSchema = Type.Object(
         gateway: Type.Object(
           {
             management: Type.Literal("managed"),
+            runtime: Type.Object(
+              { provider: Type.Literal("docker") },
+              { additionalProperties: false },
+            ),
             endpoint: NonEmptyStringSchema,
           },
           { additionalProperties: false },
         ),
-        inferenceProviders: Type.Array(
-          Type.Object(
-            {
-              name: LocalNameSchema,
-              provider: Type.Union([Type.Literal("anthropic"), Type.Literal("openai")]),
-              api: Type.Union([
-                Type.Literal("anthropic-messages"),
-                Type.Literal("openai-completions"),
-                Type.Literal("openai-responses"),
-              ]),
-              endpoint: NonEmptyStringSchema,
-              credential: Type.Optional(CredentialSchema),
-            },
-            { additionalProperties: false },
-          ),
-          { minItems: 1 },
+        services: Type.Optional(
+          Type.Record(LocalNameSchema, Type.Union([OllamaProxyServiceSchema, VllmServiceSchema])),
         ),
-        sandboxes: Type.Array(
-          Type.Union([DeepAgentsExportSandboxSchema, LegacyExportSandboxSchema]),
-          { minItems: 1, maxItems: 1 },
+        inferenceProviders: Type.Record(
+          LocalNameSchema,
+          Type.Union([HostedInferenceProviderSchema, ServiceInferenceProviderSchema]),
+          { minProperties: 1 },
         ),
+        integrations: Type.Optional(ExportIntegrationsSchema),
+        sandboxes: Type.Record(LocalNameSchema, ExportSandboxSchema, {
+          minProperties: 1,
+          maxProperties: 1,
+        }),
       },
       { additionalProperties: false },
     ),
@@ -283,6 +362,12 @@ export interface ConfigExportEvidenceEnvelope {
   observed?: ConfigExportSemantics;
   verifications: ConfigExportVerification[];
   command?: ConfigExportCommandOutcome;
+  consumer?: {
+    revision: V1ParseSummary["revision"];
+    expected: V1ParseSummary;
+    actual: V1ParseSummary;
+    passed: boolean;
+  };
   export?: {
     bytes: string;
     byteLength: number;
@@ -314,6 +399,11 @@ export type ConfigExportRegistryEntry = Pick<
   | "model"
   | "credentialEnv"
   | "dcodeAutoApprovalMode"
+  | "hermesApiPort"
+  | "hermesDashboardEnabled"
+  | "hermesDashboardPort"
+  | "hermesDashboardInternalPort"
+  | "hermesDashboardTui"
   | "workload"
   | "observabilityEnabled"
   | "toolDisclosure"
@@ -352,6 +442,8 @@ export interface ConfigExportValidationDependencies {
   producer(): ConfigExportProducer;
   readOpenFile(file: number, limitBytes: number): string;
   removeDirectory(directory: string): void;
+  /** Parse the export with the pinned v1 SDK and summarize the parsed document. */
+  validateWithPinnedV1(raw: string): V1ParseSummary;
 }
 
 const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
@@ -395,6 +487,14 @@ const DEFAULT_DEPENDENCIES: ConfigExportValidationDependencies = {
     return buffer.subarray(0, offset).toString("utf8");
   },
   removeDirectory: (directory) => fs.rmSync(directory, { force: true, recursive: true }),
+  validateWithPinnedV1: (raw) => {
+    const consumer = createV1ParseConsumer();
+    try {
+      return summarizeV1Parse(consumer.parse(raw));
+    } finally {
+      consumer.dispose();
+    }
+  },
 };
 
 function requiredRecord(value: unknown, field: string): Record<string, unknown> {
@@ -442,8 +542,8 @@ function canonicalJson(value: unknown): string {
 }
 
 function exportedHarnessKind(agent: string | null | undefined): string | null {
-  if (agent === "langchain-deepagents-code") return "deepagents";
-  return agent ?? null;
+  if (agent === "langchain-deepagents-code") return "nvidia.fabric.langchain.deepagents";
+  return agent ? `nvidia.fabric.${agent}` : null;
 }
 
 function exportedProviderName(provider: string | null | undefined): string | null {
@@ -455,28 +555,35 @@ function exportedProviderName(provider: string | null | undefined): string | nul
   return `hosted-${normalized || "provider"}`.slice(0, 40).replace(/[^a-z0-9]+$/gu, "");
 }
 
-function targetPolicyForV1Alpha1(value: unknown, agent: string | null | undefined): unknown {
-  const policy = structuredClone(requiredRecord(value, "effective policy"));
-  const process = policy.process as Record<string, unknown> | undefined;
-  if (process && typeof process === "object" && !Array.isArray(process)) {
-    if (process.run_as_user === "sandbox") process.run_as_user = "1000";
-    if (process.run_as_group === "sandbox") process.run_as_group = "1000";
+function expectedParseSummary(entry: ConfigExportRegistryEntry, imageRef: string): V1ParseSummary {
+  const searchProvider = entry.webSearchEnabled === true ? entry.webSearchProvider : null;
+  if (
+    entry.webSearchEnabled === true &&
+    searchProvider !== "brave" &&
+    searchProvider !== "tavily"
+  ) {
+    throw new Error("the live web-search provider is missing or unsupported");
   }
-  const filesystem = policy.filesystem_policy as Record<string, unknown> | undefined;
-  if (filesystem && typeof filesystem === "object" && !Array.isArray(filesystem)) {
-    const readOnly = Array.isArray(filesystem.read_only) ? [...filesystem.read_only] : [];
-    const readWrite = Array.isArray(filesystem.read_write) ? filesystem.read_write : [];
-    const roots = [
-      "/opt/fabric",
-      "/opt/nemoclaw",
-      ...(agent === "openclaw" ? ["/app"] : agent === "hermes" ? ["/opt/hermes"] : []),
-    ];
-    for (const root of roots) {
-      if (!readOnly.includes(root) && !readWrite.includes(root)) readOnly.push(root);
-    }
-    filesystem.read_only = readOnly;
-  }
-  return policy;
+  const integration = searchProvider ? `${searchProvider}-search` : null;
+  return {
+    revision: V1ALPHA1_CHECKED_REVISION,
+    sandboxes: {
+      [entry.name]: {
+        harnessKind: exportedHarnessKind(entry.agent) ?? "",
+        imageRef,
+        integrationRefs: integration ? [integration] : [],
+      },
+    },
+    integrations:
+      searchProvider && integration
+        ? {
+            [integration]: {
+              provider: searchProvider,
+              credentialReference: searchProvider === "brave" ? "BRAVE_API_KEY" : "TAVILY_API_KEY",
+            },
+          }
+        : {},
+  };
 }
 
 function readProducer(): ConfigExportProducer {
@@ -503,18 +610,25 @@ function readProducer(): ConfigExportProducer {
 }
 
 function enabledManifestFeatures(manifest: LoadedManifest): string[] {
+  // OpenClaw observability is not exported: v1 has no equivalent, and the command warns instead.
   return Object.entries(manifest.document.spec.onboarding.features ?? {})
-    .filter(([name, value]) => ["observability", "webSearch"].includes(name) && value === true)
+    .filter(([name, value]) => name === "webSearch" && value === true)
     .map(([name]) => name)
     .sort();
 }
 
 function observedFeatures(
-  sandbox: V1Alpha1Export["spec"]["sandboxes"][number] | undefined,
+  document: ConfigExportDocument,
+  sandbox: V1Alpha1Export["spec"]["sandboxes"][string] | undefined,
 ): string[] {
   const features: string[] = [];
-  if (sandbox?.integrations?.["brave-search"]) features.push("webSearch");
-  if (sandbox?.harness.observability) features.push("observability");
+  if (
+    sandbox?.agent.integrationRefs?.some(
+      (name) => document.spec.integrations?.[name]?.kind === "webSearch",
+    )
+  ) {
+    features.push("webSearch");
+  }
   return features.sort();
 }
 
@@ -561,7 +675,7 @@ async function readEffectivePolicyDocument(
   const policy = await reader.readSandboxPolicy({
     target: namedOpenShellGateway(gatewayName),
     sandboxName,
-    scope: "effective",
+    scope: "base",
   });
   if (!policy.ok) {
     throw new Error("the effective sandbox policy could not be read");
@@ -570,29 +684,27 @@ async function readEffectivePolicyDocument(
 }
 
 function semanticsFromDocument(document: ConfigExportDocument): ConfigExportSemantics {
-  const sandbox = document.spec.sandboxes[0];
-  const agent =
-    sandbox === undefined ? undefined : "agent" in sandbox ? sandbox.agent : sandbox.agents[0];
+  const [sandboxName, sandbox] = Object.entries(document.spec.sandboxes)[0] ?? [];
+  const agent = sandbox?.agent;
   const route = agent?.inference.routes[0];
-  const provider = document.spec.inferenceProviders.find(
-    (candidate) => candidate.name === route?.providerRef,
-  );
+  const providerName = route?.providerRef;
+  const provider = providerName ? document.spec.inferenceProviders[providerName] : undefined;
   return {
-    sandboxName: sandbox?.name ?? null,
+    sandboxName: sandboxName ?? null,
     agent: sandbox?.harness.kind ?? null,
-    runtimeProvider: sandbox?.runtime.provider ?? null,
-    imageRef: sandbox !== undefined && "image" in sandbox ? sandbox.image.ref : null,
-    inferenceProviderName: provider?.name ?? null,
+    runtimeProvider: document.spec.gateway.runtime.provider,
+    imageRef: sandbox?.image?.ref ?? null,
+    inferenceProviderName: provider ? (providerName ?? null) : null,
     inferenceProvider: provider?.provider ?? null,
     inferenceApi: provider?.api ?? null,
-    inferenceEndpoint: provider && "endpoint" in provider ? provider.endpoint : null,
+    inferenceEndpoint: provider && "endpoint" in provider ? (provider.endpoint ?? null) : null,
     model: route?.overrides?.model ?? null,
     credentialReference:
       provider && "credential" in provider ? (provider.credential?.env ?? null) : null,
     routeName: route?.name ?? null,
     routeProviderReference: route?.providerRef ?? null,
     policySha256: sandbox ? sha256(canonicalJson(sandbox.network.policy.explicit)) : null,
-    enabledFeatures: observedFeatures(sandbox),
+    enabledFeatures: observedFeatures(document, sandbox),
   };
 }
 
@@ -651,15 +763,14 @@ async function expectedSemantics(
       throw new Error("the live Deep Agents sandbox is not at the exportable disabled baseline");
     }
   }
-  const expectedPolicy = targetPolicyForV1Alpha1(YAML.parse(policyDocument), entry.agent);
+  const expectedPolicy = exportedExplicitPolicy(
+    requiredRecord(YAML.parse(policyDocument), "base policy"),
+  );
   return {
     sandboxName: instance.sandboxName,
     agent: exportedHarnessKind(manifest.document.spec.onboarding.agent),
     runtimeProvider: entry.openshellDriver ?? null,
-    imageRef:
-      entry.agent === "langchain-deepagents-code"
-        ? requiredString(entry.workload.reference, "registry workload reference")
-        : null,
+    imageRef: V1_IMAGE_REF_PLACEHOLDER,
     inferenceProviderName: exportedProviderName(entry.provider),
     inferenceProvider:
       entry.preferredInferenceApi === "anthropic-messages" ? "anthropic" : "openai",
@@ -720,6 +831,27 @@ function boundedDiagnostic(secretStore: SecretStore, value: unknown): string {
     return "[REDACTED]";
   }
   return secretStore.redact(raw).slice(0, MAX_DIAGNOSTIC_LENGTH);
+}
+
+/** Both callers use --json; match only the current runtime-specific refusal. */
+export function isPodmanConfigExportRefusal(
+  result: Pick<ShellProbeResult, "exitCode" | "signal" | "timedOut" | "stdout" | "stderr">,
+  outputExists: boolean,
+): boolean {
+  try {
+    const output = JSON.parse(resultText(result)) as { error?: { message?: unknown } };
+    // oclif JSON mode exits 1; error.oclif.exit records the underlying error code.
+    return (
+      result.exitCode === 1 &&
+      result.signal === null &&
+      !result.timedOut &&
+      !outputExists &&
+      output?.error?.message ===
+        "Config export failed (unsupported).\nspec.sandboxes[].runtime.provider (unsupported): V1alpha1 export currently supports the Docker runtime; Podman compatibility is deferred."
+    );
+  } catch {
+    return false;
+  }
 }
 
 function refusalCategory(output: string): string | undefined {
@@ -804,6 +936,32 @@ function containsInternalTransportText(raw: string): boolean {
   return containsSensitiveText(raw, INTERNAL_TRANSPORT_MARKERS);
 }
 
+export interface ConfigExportArtifactSafety {
+  readonly internalTransportsAbsent: boolean;
+  readonly knownSecretsAbsent: boolean;
+}
+
+/** Inspect raw and decoded YAML before it crosses the retained-artifact boundary. */
+export function inspectConfigExportArtifactSafety(
+  raw: string,
+  secretValues: readonly string[],
+  decoded: unknown = YAML.parse(raw),
+): ConfigExportArtifactSafety {
+  const encodedSecrets = encodedSensitiveValues(secretValues);
+  return {
+    knownSecretsAbsent:
+      !containsKnownSecretText(raw, secretValues) &&
+      !decodedScalarsMatch(decoded, (value) =>
+        [...secretValues, ...encodedSecrets].some(
+          (secret) => secret.length > 0 && value.includes(secret),
+        ),
+      ),
+    internalTransportsAbsent:
+      !containsInternalTransportText(raw) &&
+      !decodedScalarsMatch(decoded, (value) => INTERNAL_TRANSPORT_PATTERN.test(value)),
+  };
+}
+
 export class ConfigExportValidationPhaseFixture {
   constructor(
     private readonly host: HostCliClient,
@@ -829,7 +987,12 @@ export class ConfigExportValidationPhaseFixture {
   ): Promise<ConfigExportEvidenceEnvelope> {
     const startedAt = this.dependencies.now();
     const producer = this.dependencies.producer();
-    const expectation = target.configExport.expectation;
+    let expectation = target.configExport.expectation;
+    let expectedRefusalCategory =
+      target.configExport.expectation === "expected-refusal"
+        ? target.configExport.failureCategory
+        : undefined;
+    let podmanRefusal = false;
     if (expectation === "no-usable-sandbox") {
       if (!instance.expectedFailure) {
         throw new Error(
@@ -872,6 +1035,8 @@ export class ConfigExportValidationPhaseFixture {
       expectation === "required" ? "observation" : "transport";
     let observedRefusalCategory: string | undefined;
     let command: ConfigExportCommandOutcome | undefined;
+    let consumer: ConfigExportEvidenceEnvelope["consumer"];
+    let expectedConsumerEvidence: V1ParseSummary | undefined;
     let registryBeforeExport: ConfigExportRegistry["sandboxes"] | undefined;
 
     try {
@@ -884,10 +1049,17 @@ export class ConfigExportValidationPhaseFixture {
           this.dependencies,
         );
         const registry = this.dependencies.loadRegistry();
-        if (!registry.sandboxes[instance.sandboxName]) {
+        const sourceEntry = registry.sandboxes[instance.sandboxName];
+        if (!sourceEntry) {
           throw new Error("the live sandbox disappeared before config export");
         }
+        expectedConsumerEvidence = expectedParseSummary(sourceEntry, expected.imageRef ?? "");
         registryBeforeExport = structuredClone(registry.sandboxes);
+        podmanRefusal = expected.runtimeProvider === "podman";
+        if (podmanRefusal) {
+          expectation = "expected-refusal";
+          expectedRefusalCategory = "unsupported";
+        }
       }
       failureStage = "transport";
       const result = await this.host.nemoclaw(
@@ -920,10 +1092,13 @@ export class ConfigExportValidationPhaseFixture {
         if (result.exitCode === 0 || outputExists) {
           throw new Error("config export unexpectedly succeeded or published a file");
         }
-        if (observedRefusalCategory !== target.configExport.failureCategory) {
+        if (observedRefusalCategory !== expectedRefusalCategory) {
           throw new Error(
-            `config export refused with '${observedRefusalCategory ?? "unclassified"}', expected '${target.configExport.failureCategory}'`,
+            `config export refused with '${observedRefusalCategory ?? "unclassified"}', expected '${expectedRefusalCategory}'`,
           );
+        }
+        if (podmanRefusal && !isPodmanConfigExportRefusal(result, outputExists)) {
+          throw new Error("config export did not report the expected Podman refusal");
         }
         classification = "expected-refusal";
         diagnostic = boundedDiagnostic(this.secrets, resultText(result));
@@ -965,24 +1140,20 @@ export class ConfigExportValidationPhaseFixture {
         }
         failureStage = "security";
         const secretValues = this.secrets.redactionValues();
-        const encodedSecrets = encodedSensitiveValues(secretValues);
-        const rawSecretsAbsent = !containsKnownSecretText(raw, secretValues);
         failureStage = "verification";
         const decoded = YAML.parse(raw) as unknown;
         failureStage = "security";
-        knownSecretsAbsent =
-          rawSecretsAbsent &&
-          !decodedScalarsMatch(decoded, (value) =>
-            [...secretValues, ...encodedSecrets].some(
-              (secret) => secret.length > 0 && value.includes(secret),
-            ),
-          );
-        internalTransportsAbsent =
-          !containsInternalTransportText(raw) &&
-          !decodedScalarsMatch(decoded, (value) => INTERNAL_TRANSPORT_PATTERN.test(value));
+        ({ knownSecretsAbsent, internalTransportsAbsent } = inspectConfigExportArtifactSafety(
+          raw,
+          secretValues,
+          decoded,
+        ));
         if (!knownSecretsAbsent) throw new Error("config export exposed a known fixture secret");
         if (!internalTransportsAbsent) {
           throw new Error("config export exposed an internal credential transport");
+        }
+        if (this.artifacts.redact(raw) !== raw) {
+          throw new Error("config export contains secret-shaped material");
         }
         failureStage = "verification";
         const document = this.dependencies.parseConfig(raw);
@@ -1002,6 +1173,30 @@ export class ConfigExportValidationPhaseFixture {
           throw new Error(
             `config export omitted or changed expected semantics: ${failed.map((entry) => entry.id).join(", ")}`,
           );
+        }
+        if (!expectedConsumerEvidence) throw new Error("pinned v1 expectations were not captured");
+        consumer = {
+          revision: V1ALPHA1_CHECKED_REVISION,
+          expected: expectedConsumerEvidence,
+          actual: { revision: V1ALPHA1_CHECKED_REVISION, sandboxes: {}, integrations: {} },
+          passed: false,
+        };
+        const actualConsumerEvidence = this.dependencies.validateWithPinnedV1(raw);
+        const consumerPassed = isDeepStrictEqual(actualConsumerEvidence, expectedConsumerEvidence);
+        verifications.push({
+          id: "consumerParsedDocument",
+          passed: consumerPassed,
+          expected: expectedConsumerEvidence,
+          actual: actualConsumerEvidence,
+        });
+        consumer = {
+          revision: V1ALPHA1_CHECKED_REVISION,
+          expected: expectedConsumerEvidence,
+          actual: actualConsumerEvidence,
+          passed: consumerPassed,
+        };
+        if (!consumerPassed) {
+          throw new Error("the pinned v1 parse differs from the live source profile");
         }
         classification = "success";
       }
@@ -1026,6 +1221,7 @@ export class ConfigExportValidationPhaseFixture {
     }
 
     const passed = classification === "success" || classification === "expected-refusal";
+    const publishedRaw = passed && cleanupSucceeded && raw ? raw : undefined;
     const evidence: ConfigExportEvidenceEnvelope = {
       contract: CONFIG_EXPORT_EVIDENCE_CONTRACT,
       scenarioId: target.id,
@@ -1033,20 +1229,19 @@ export class ConfigExportValidationPhaseFixture {
       classification,
       passed: passed && cleanupSucceeded,
       producer,
-      ...(target.configExport.expectation === "expected-refusal"
-        ? { expectedRefusalCategory: target.configExport.failureCategory }
-        : {}),
+      ...(expectedRefusalCategory ? { expectedRefusalCategory } : {}),
       ...(observedRefusalCategory ? { observedRefusalCategory } : {}),
       ...(expected ? { expected } : {}),
       ...(observed ? { observed } : {}),
       verifications,
       ...(command ? { command } : {}),
-      ...(passed && cleanupSucceeded && raw
+      ...(consumer ? { consumer } : {}),
+      ...(publishedRaw
         ? {
             export: {
-              bytes: raw,
-              byteLength: Buffer.byteLength(raw, "utf8"),
-              sha256: sha256(raw),
+              bytes: publishedRaw,
+              byteLength: Buffer.byteLength(publishedRaw, "utf8"),
+              sha256: sha256(publishedRaw),
             },
           }
         : {}),
@@ -1061,6 +1256,9 @@ export class ConfigExportValidationPhaseFixture {
       ...(diagnostic ? { diagnostic } : {}),
     };
     await this.artifacts.writeJson(EVIDENCE_FILE, evidence);
+    if (evidence.classification === "success" && evidence.export) {
+      await this.artifacts.writeText(EXPORT_FILE, evidence.export.bytes);
+    }
     if (!evidence.passed) {
       throw new Error(
         `automatic config export validation failed for '${target.id}': ${diagnostic ?? "unknown failure"}`,

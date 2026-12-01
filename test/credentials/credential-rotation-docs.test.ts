@@ -75,14 +75,26 @@ describe("credential rotation documentation", () => {
     expect(guide).toContain("WECHAT_BOT_TOKEN");
     expect(guide).toContain("MSTEAMS_APP_PASSWORD");
     expect(guide).toContain("Telegram, Discord, Slack, WeChat, or Microsoft Teams");
-    expect(guide).toContain("backs up supported workspace and manifest-declared state");
-    expect(guide).toContain("Files outside those state paths are not preserved.");
+    expect(guide).toContain("transfers the complete native home/workspace");
+    expect(guide).toContain(
+      "The transfer preserves durable content beneath the resolved native home/workspace root",
+    );
+    expect(guide).toContain("generation-local agent authority");
+    expect(guide).not.toContain("manifest-declared state");
+    expect(guide).not.toContain("Files outside those state paths are not preserved.");
     expect(guide).toContain("If the recorded channel state changes during rotation");
     expect(guide).toContain("A channel stopped with `channels stop` remains inactive");
     expect(guide).toContain("The sandbox registry stores the credential hash");
     expect(guide).toContain("OpenShell retains the registered credential");
+    expect(guide).toContain("Discord verifies the replacement token before recreation.");
     expect(guide).toContain(
-      "Discord and Microsoft Teams require non-empty replacement input but cannot prove upstream credential validity before recreation.",
+      "Rejected, rate-limited, unreachable, or timed-out verification stops rotation and leaves the existing sandbox unchanged.",
+    );
+    expect(guide).toContain(
+      "Correct the token or host access, wait before retrying a rate-limited request, then rerun onboarding with the replacement.",
+    );
+    expect(guide).toContain(
+      "Microsoft Teams requires non-empty replacement input but cannot prove upstream credential validity before recreation.",
     );
     expect(guide).toContain("verify a live messaging request after onboarding finishes");
     expect(guide).not.toContain("validates each changed value");

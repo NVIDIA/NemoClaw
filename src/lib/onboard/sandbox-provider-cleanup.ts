@@ -1,6 +1,30 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { retireUnselectedNativeLocalProviders } from "../inference/native-local/selection";
+import { removeSwitchyardProviders } from "./switchyard/bindings";
+import type { SandboxEntry } from "../state/registry";
+
+/** Caller must confirm sandbox deletion before retiring its provider identities. */
+export async function retireDestroyedSandboxInferenceProviders(input: {
+  sandbox: SandboxEntry;
+  gatewayName: string;
+  adapter: OpenShellProviderAdapter;
+}): Promise<void> {
+  await retireUnselectedNativeLocalProviders({
+    adapter: input.adapter,
+    destroyedAttachment: input.sandbox.nativeLocalProviderAttachment,
+    sandboxName: input.sandbox.name,
+    gatewayName: input.gatewayName,
+  });
+  if (input.sandbox.hermesSwitchyard)
+    await removeSwitchyardProviders({
+      state: input.sandbox.hermesSwitchyard,
+      adapter: input.adapter,
+      target: { kind: "named", gatewayName: input.gatewayName },
+    });
+}
+
 import { listMessagingProviderSuffixes } from "../messaging/channels";
 import { listMessagingBridgeProfiles } from "./messaging-bridge-provider";
 import { createManagedProviderAdapter } from "../adapters/openshell/managed-provider-adapter";
@@ -25,11 +49,11 @@ export function removeManagedHermesStateVolume(
 }
 
 export function removeManagedAgentStateVolumes(
-  context: import("./managed-workload/hermes-state-volume").ManagedHermesStateVolumeContext,
-  deps: import("./managed-workload/hermes-state-volume").ManagedHermesStateVolumeDeps = {},
-): readonly import("./managed-workload/hermes-state-volume").ManagedAgentStateVolumeCleanupResult[] {
+  context: import("./managed-workload/agent-state-volumes").ManagedAgentStateVolumeContext,
+  deps: import("./managed-workload/agent-state-volumes").ManagedAgentStateVolumeDeps = {},
+): readonly import("./managed-workload/agent-state-volumes").ManagedAgentStateVolumeCleanupResult[] {
   const volumeModule =
-    require("./managed-workload/hermes-state-volume") as typeof import("./managed-workload/hermes-state-volume");
+    require("./managed-workload/agent-state-volumes") as typeof import("./managed-workload/agent-state-volumes");
   return volumeModule.removeManagedAgentStateVolumes(context, deps);
 }
 
@@ -46,13 +70,6 @@ export type DetachSandboxProvidersDeps = {
   runOpenshell?: SandboxProviderRunOpenshell;
   providerAdapter?: OpenShellProviderAdapter;
   revalidateSandboxIdentity?: (operation: string) => void;
-  /**
-   * Treat OpenShell `sandbox not found` outputs as success-equivalent. Used
-   * by the resume-after-prune call site where the sandbox is expected to be
-   * gone — the call exists only to clear any stale gateway-side attachment
-   * record, so a missing-sandbox response means there is nothing to clean.
-   */
-  tolerateMissingSandbox?: boolean;
 };
 
 export type DeleteProviderWithRecoveryDeps = DetachSandboxProvidersDeps & {
@@ -113,7 +130,6 @@ function identityRedact(input: string): string {
 /**
  * Detach owned messaging and search providers before sandbox removal.
  * Return failures to the lifecycle owner; it decides whether cleanup can continue.
- * Missing sandboxes are tolerated only by the explicit resume-after-prune caller.
  */
 export async function detachSandboxProviders(
   sandboxName: string,
@@ -142,13 +158,6 @@ export async function detachSandboxProviders(
     }
     const output = result.error.message;
     if (result.error.kind === "command" && result.error.reason === "not_found") continue;
-    if (
-      deps.tolerateMissingSandbox &&
-      result.error.kind === "command" &&
-      result.error.reason === "sandbox_not_found"
-    ) {
-      continue;
-    }
     failures.push({ name, output: output.trim() });
   }
   return { detached, failures };
@@ -163,7 +172,6 @@ export async function runSandboxProviderPreDeleteCleanup(
     providerAdapter: deps.providerAdapter,
     runOpenshell: deps.runOpenshell,
     revalidateSandboxIdentity: deps.revalidateSandboxIdentity,
-    tolerateMissingSandbox: deps.tolerateMissingSandbox,
   });
   if (result.failures.length === 0) return result;
   const warn = deps.warn ?? ((message: string) => console.warn(message));

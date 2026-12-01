@@ -77,24 +77,45 @@ describe("portable profile rootless runtime workflow", () => {
       (step) => step.name === "Install root dependencies with audit",
     );
     const catalogueCompileIndex = steps.findIndex((step) => step.run === "npm run catalog:compile");
+    const cliBuildIndex = steps.findIndex((step) => step.name === "Build exact CLI");
     const provisionIndex = steps.findIndex(
       (step) => step.name === "Provision restricted rootless Linux runtime",
     );
     const policyIndex = steps.findIndex(
       (step) => step.name === "Apply Ubuntu pasta signal policy correction",
     );
+    const hermesBaseIndex = steps.findIndex(
+      (step) => step.name === "Build the exact Hermes base for portable validation",
+    );
+    const hermesBaseBuild = steps[hermesBaseIndex]?.run;
     const liveTestIndex = steps.findIndex(
       (step) => step.name === "Exercise portable profile in the rootless environment",
     );
+    const liveStep = steps[liveTestIndex];
     const packageInstallIndex = provision?.indexOf("sudo apt-get install") ?? -1;
     const packageVersionIndex = provision?.indexOf("dpkg-query --show") ?? -1;
     const runtimeVersionIndex = provision?.indexOf("podman --version") ?? -1;
     const actionlintLabels = actionlint["self-hosted-runner"]?.labels;
+    const finalizationHelper =
+      "test/e2e/fixtures/portable-profile-rootless-finalization-helpers.ts";
+    const buildDiagnostics = "test/e2e/fixtures/portable-sandbox-build-diagnostics.ts";
+    const processSupervisor = "test/helpers/process-supervisor.ts";
+    const finalizationSources = [
+      "src/lib/onboard/machine/final-flow-composition.ts",
+      "src/lib/onboard/machine/finalization-deps.ts",
+      "src/lib/onboard/machine/handlers/finalization.ts",
+    ];
+    const doctorSources = [
+      "src/lib/actions/sandbox/doctor-system-checks.ts",
+      "src/lib/actions/sandbox/doctor.ts",
+    ];
 
     expect(job?.["runs-on"]).toBe("ubuntu-26.04");
     expect(workflow.on.pull_request.paths).toEqual(
       expect.arrayContaining([
         "agents/hermes/Dockerfile",
+        "agents/hermes/Dockerfile.base",
+        "scripts/checks/download-hermes-source-archive.sh",
         "agents/hermes/dashboard-external-host.patch",
         "agents/hermes/start.sh",
         "src/lib/actions/sandbox/forward-recovery.ts",
@@ -110,15 +131,38 @@ describe("portable profile rootless runtime workflow", () => {
         "src/lib/onboard/runtime-provider/docker.ts",
       ]),
     );
+    expect(workflow.on.pull_request.paths).toContain(finalizationHelper);
+    expect(workflow.on.push.paths).toContain(finalizationHelper);
+    expect(workflow.on.pull_request.paths).toContain(buildDiagnostics);
+    expect(workflow.on.push.paths).toContain(buildDiagnostics);
+    expect(workflow.on.pull_request.paths).toContain(processSupervisor);
+    expect(workflow.on.push.paths).toContain(processSupervisor);
+    expect(workflow.on.push.paths).toContain("scripts/checks/download-hermes-source-archive.sh");
+    expect(workflow.on.pull_request.paths).toEqual(expect.arrayContaining(finalizationSources));
+    expect(workflow.on.pull_request.paths).toEqual(expect.arrayContaining(doctorSources));
     expect(Array.isArray(actionlintLabels)).toBe(true);
     expect(actionlintLabels).toContain("ubuntu-26.04");
     expect(job?.env?.PODMAN_APT_VERSION).toBe("5.7.0+ds2-3build1");
     expect(dependencyInstallIndex).toBeGreaterThanOrEqual(0);
     expect(auditedDependencyInstallIndex).toBeGreaterThan(dependencyInstallIndex);
     expect(catalogueCompileIndex).toBeGreaterThan(auditedDependencyInstallIndex);
-    expect(provisionIndex).toBeGreaterThan(catalogueCompileIndex);
+    expect(steps[cliBuildIndex]?.run).toBe("npm run build:cli");
+    expect(cliBuildIndex).toBeGreaterThan(catalogueCompileIndex);
+    expect(provisionIndex).toBeGreaterThan(cliBuildIndex);
     expect(policyIndex).toBeGreaterThan(provisionIndex);
-    expect(liveTestIndex).toBeGreaterThan(policyIndex);
+    expect(hermesBaseIndex).toBeGreaterThan(policyIndex);
+    expect(liveTestIndex).toBeGreaterThan(hermesBaseIndex);
+    expect(steps[hermesBaseIndex]?.env?.XDG_DATA_HOME).toBe(
+      "${{ runner.temp }}/nemoclaw-hermes-base-storage",
+    );
+    expect(liveStep?.env?.E2E_HERMES_BASE_STORAGE_HOME).toBe(
+      "${{ runner.temp }}/nemoclaw-hermes-base-storage",
+    );
+    expect(hermesBaseBuild).toContain("--file agents/hermes/Dockerfile.base");
+    expect(hermesBaseBuild).toContain("--tag localhost/nemoclaw-hermes-base:portable-e2e");
+    expect(liveStep?.env?.NEMOCLAW_HERMES_E2E_BASE_IMAGE).toBe(
+      "localhost/nemoclaw-hermes-base:portable-e2e",
+    );
     expect(packageInstallIndex).toBeGreaterThanOrEqual(0);
     expect(provision).toContain("apparmor");
     expect(provision).toContain('"podman=$PODMAN_APT_VERSION"');
@@ -148,6 +192,8 @@ describe("portable profile rootless runtime workflow", () => {
     );
     expect(liveTest).not.toContain("OPENSHELL_V0106_QUALIFICATION");
     expect(liveTest).toContain("createHermesPortableBuildContextPlan(");
+    expect(liveTest).toContain("baseImageRef: process.env.NEMOCLAW_HERMES_E2E_BASE_IMAGE");
+    expect(liveTest).toContain("process.env.E2E_HERMES_BASE_STORAGE_HOME");
     expect(liveTest).toContain('"test/e2e/live/hermes-portable-lifecycle-policy.yaml"');
     expect(liveTest).toContain('".hermes-policy.yaml"');
     expect(liveTest).toContain('flag: "wx"');
@@ -162,7 +208,6 @@ describe("portable profile rootless runtime workflow", () => {
     expect(liveTest).toContain('buildId: "hermes-rootless-e2e"');
     expect(liveTest).toContain("hermesContextPlan.retire(hermesContextInput)");
     expect(liveTest).toContain("assert.equal(prepared?.authority.configHome, configHome);");
-    expect(liveTest).toContain('location = "localhost:5000"\\ninsecure = true');
     expect(liveTest).toContain("DOCKER_NETWORK_IPAM_INSPECT_FORMAT");
     expect(liveTest).toContain("parseDockerNetworkIpamEntries(");
     expect(liveTest).not.toContain("{{range .Subnets}}");
@@ -297,6 +342,21 @@ ${serviceIdentityCheck}`,
     // Evaluate selection rather than requiring a particular spelling of the filters.
     const selects = (event: "pull_request" | "push", changedPath: string) =>
       workflow.on[event].paths.some((pattern) => matchesGlob(changedPath, pattern));
+    const transactionFixture = "test/e2e/fixtures/portable-hermes-transaction-live.ts";
+    const readinessFixture = "test/e2e/fixtures/portable-registry-readiness.ts";
+    const readinessSupportTest = "test/e2e/support/portable-registry-readiness.test.ts";
+    expect.soft(selects("pull_request", transactionFixture)).toBe(true);
+    expect.soft(selects("push", transactionFixture)).toBe(true);
+    expect.soft(selects("pull_request", readinessFixture)).toBe(true);
+    expect.soft(selects("push", readinessFixture)).toBe(true);
+    expect.soft(selects("pull_request", readinessSupportTest)).toBe(true);
+    expect.soft(selects("push", readinessSupportTest)).toBe(true);
+    expect.soft(selects("pull_request", "src/lib/domain/sandbox/image-tag.ts")).toBe(true);
+    expect.soft(selects("push", "src/lib/domain/sandbox/image-tag.ts")).toBe(true);
+    expect.soft(selects("pull_request", "src/lib/onboard/session-bootstrap.ts")).toBe(true);
+    expect.soft(selects("pull_request", "src/lib/onboard/resume/locked-runtime.ts")).toBe(true);
+    expect.soft(selects("push", "src/lib/onboard/session-bootstrap.ts")).toBe(true);
+    expect.soft(selects("push", "src/lib/onboard/resume/locked-runtime.ts")).toBe(true);
     expect.soft(selects("pull_request", "src/lib/actions/sandbox/launch.ts")).toBe(true);
     expect.soft(selects("pull_request", "src/lib/actions/sandbox/connect.ts")).toBe(true);
     expect

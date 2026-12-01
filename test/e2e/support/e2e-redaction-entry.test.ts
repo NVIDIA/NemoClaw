@@ -93,6 +93,29 @@ async function captureCommandEvidence(outcome: string) {
 }
 
 describe("fixture redaction entry point", () => {
+  it.each([false, true])(
+    "preserves credential presence in redacted legacy JSON (retired=%s)",
+    (retired) => {
+      const secret = "fixture-hosted-key-for-retirement";
+      const retained = {
+        OPENSHELL_GATEWAY: "evil-gw-from-tampered-file",
+        NODE_OPTIONS: "--require=/tmp/evil.js",
+      };
+      const store = new SecretStore({}, (note): never => {
+        throw new Error(note);
+      });
+      const plaintext = JSON.stringify({
+        ...retained,
+        ...(retired ? {} : { NVIDIA_INFERENCE_API_KEY: secret }),
+      });
+
+      expect(JSON.parse(store.redact(plaintext, [secret]))).toEqual({
+        ...retained,
+        ...(retired ? {} : { NVIDIA_INFERENCE_API_KEY: "[REDACTED]" }),
+      });
+    },
+  );
+
   it.each([
     { outcome: "success", exitCode: 0, timedOut: false, failed: false, commandOmitted: undefined },
     { outcome: "failure", exitCode: 7, timedOut: false, failed: false, commandOmitted: undefined },
@@ -177,12 +200,26 @@ describe("fixture redaction entry point", () => {
   });
 
   it("does not let fixture prefixes or overlays bypass the declared-secret channel", () => {
+    const telemetry = {
+      CI: "true",
+      GITHUB_ACTIONS: "true",
+      GITHUB_RUN_ID: "12345678901",
+      GITHUB_RUN_ATTEMPT: "2",
+      NEMOCLAW_TELEMETRY_TEST_LABEL: "qa-handoff:client:attempt-1",
+      NEMOCLAW_DISABLE_TELEMETRY: "1",
+    };
     const childEnv = buildChildEnv(
-      { E2E_TARGET_ID: "target-a", E2E_PROVIDER_TOKEN: "must-not-pass" },
+      {
+        ...telemetry,
+        E2E_TARGET_ID: "target-a",
+        E2E_PROVIDER_TOKEN: "must-not-pass",
+        UNDECLARED_VALUE: "drop",
+      },
       { fixtureOverlay: {} },
     );
-    expect(childEnv).toMatchObject({ E2E_TARGET_ID: "target-a" });
+    expect(childEnv).toMatchObject({ ...telemetry, E2E_TARGET_ID: "target-a" });
     expect(childEnv.E2E_PROVIDER_TOKEN).toBeUndefined();
+    expect(childEnv.UNDECLARED_VALUE).toBeUndefined();
     expect(() =>
       buildChildEnv({}, { fixtureOverlay: { E2E_PROVIDER_TOKEN: "must-not-pass" } }),
     ).toThrow(/fixtureOverlay entry 'E2E_PROVIDER_TOKEN' looks secret-bearing/);

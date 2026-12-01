@@ -38,7 +38,16 @@ _global_cleanup() {
     rm -f "$f" 2>/dev/null || true
   done
 }
-trap _global_cleanup EXIT
+# The shell owns install/update completion after its existing cleanup finishes.
+_installer_exit() {
+  local status="$?"
+  _global_cleanup
+  if [[ "${_INSTALLER_TELEMETRY_ACTIVE:-false}" == true ]]; then
+    _installer_telemetry_finish "$status" || true
+  fi
+  return "$status"
+}
+trap _installer_exit EXIT
 
 _INSTALLER_SOURCE="${BASH_SOURCE[0]:-$0}"
 SCRIPT_DIR="$(cd "$(dirname "${_INSTALLER_SOURCE}")" && pwd)"
@@ -60,7 +69,7 @@ resolve_repo_root() {
   fi
   printf "%s\n" "$base"
 }
-DEFAULT_NEMOCLAW_VERSION="0.1.0"
+DEFAULT_NEMOCLAW_VERSION="0.0.0"
 DEFAULT_INSTALL_REF="lkg"
 INSTALL_TAG_EXAMPLE="vX.Y.Z"
 TOTAL_STEPS=3
@@ -187,6 +196,28 @@ resolve_stamped_version() {
   printf "%s" "$version"
 }
 
+# Use explicit Git/libcurl timeout diagnostics. Elapsed time is not a timeout cause.
+classify_install_ref_fetch_failure() {
+  local line
+  while IFS= read -r line; do
+    case "$line" in
+      "fatal: couldn't find remote ref "* | "fatal: invalid refspec "*)
+        printf 'missing-ref'
+        return 0
+        ;;
+      "fatal: unable to access "* | "error: RPC failed; "*)
+        case "$line" in
+          *"timed out"* | *"Timeout was reached"* | *"Operation too slow."* | *"SSL connection timeout"*)
+            printf 'connect-timeout'
+            return 0
+            ;;
+        esac
+        ;;
+    esac
+  done <<<"$1"
+  printf 'lookup-failed'
+}
+
 clone_nemoclaw_ref() {
   local ref="$1" dest="$2"
 
@@ -195,8 +226,22 @@ clone_nemoclaw_ref() {
     umask 022
     git init --quiet "$dest"
     git -C "$dest" remote add origin https://github.com/NVIDIA/NemoClaw.git
-    if ! git -C "$dest" fetch --quiet --depth 1 origin "+${ref}:refs/nemoclaw-install/target"; then
-      error "Requested install ref '$ref' is not available from https://github.com/NVIDIA/NemoClaw.git. Check NEMOCLAW_INSTALL_TAG/NEMOCLAW_INSTALL_REF and try again."
+    local fetch_error="" elapsed_detail=""
+    if ! fetch_error="$(LC_ALL=C git -C "$dest" fetch --quiet --depth 1 origin "+${ref}:refs/nemoclaw-install/target" 2>&1)"; then
+      [[ -z "$fetch_error" ]] || printf '%s\n' "$fetch_error" >&2
+      [[ "$fetch_error" =~ after\ ([0-9]+)\ ms ]] \
+        && elapsed_detail=" Git reported ${BASH_REMATCH[1]} ms elapsed before the lookup failed."
+      case "$(classify_install_ref_fetch_failure "$fetch_error")" in
+        connect-timeout)
+          error "Timed out looking up install ref '$ref' at https://github.com/NVIDIA/NemoClaw.git. Check network access to github.com and try again."
+          ;;
+        missing-ref)
+          error "Requested install ref '$ref' is not available from https://github.com/NVIDIA/NemoClaw.git. Check NEMOCLAW_INSTALL_TAG/NEMOCLAW_INSTALL_REF and try again."
+          ;;
+        *)
+          error "Could not verify install ref '$ref' from https://github.com/NVIDIA/NemoClaw.git.$elapsed_detail Check repository access and the Git diagnostic, then try again."
+          ;;
+      esac
     fi
     git -C "$dest" -c advice.detachedHead=false checkout --quiet --detach refs/nemoclaw-install/target
   )
@@ -822,6 +867,9 @@ restore_onboard_forward_after_post_checks() {
   chmod 700 "$state_dir" \
     || error "Could not secure gateway-scoped runtime state directory: ${state_dir}"
   pid_file="${state_dir}/${agent_name}-${sandbox_name}-${port}.forward.pid"
+  # Fresh onboarding already created and verified these service forwards. This
+  # installer path only retires an exact legacy watcher before normal recovery.
+  [[ -f "$pid_file" ]] || return 0
   if [[ -f "$pid_file" ]]; then
     local old_pid expected_watcher_script current_uid old_uid old_args node_bin openshell_bin expected_args
     old_pid="$(cat "$pid_file" 2>/dev/null || true)"
@@ -1082,10 +1130,11 @@ usage() {
   printf "    curl -fsSL https://www.nvidia.com/nemoclaw.sh | bash -s -- [options]\n\n"
   printf "  ${C_DIM}Options:${C_RESET}\n"
   printf "    --non-interactive    Skip prompts (uses env vars / defaults)\n"
+  printf "    --express-install    Select Station Express for CI qualification (requires software acceptance)\n"
   printf "    --yes-i-accept-third-party-software Accept the third-party software notice without prompting\n"
-  printf "    --defer-onboarding   Install Hermes without onboarding when NVIDIA inference credentials are absent\n"
-  printf "                          Use only with NEMOCLAW_AGENT=hermes, no registered sandboxes, no local model profile,\n"
-  printf "                          and the build, cloud, or routed NVIDIA hosted provider\n"
+  printf "    --defer-onboarding   Install NemoClaw without onboarding for a supported agent when NVIDIA inference credentials are absent\n"
+  printf "                          Use only with NEMOCLAW_AGENT=hermes or langchain-deepagents-code, no registered sandboxes, no local model profile,\n"
+  printf "                          and the build or cloud NVIDIA hosted provider\n"
   printf "    --fresh              Discard any failed/interrupted onboarding session and start over\n"
   printf "    --force-fresh-install Destroy all NemoClaw and OpenShell state, then reinstall (Apple silicon macOS only)\n"
   printf "    --station-deepseek   Use DeepSeek V4 Flash for DGX Station express install (interactive terminal required)\n"
@@ -1097,8 +1146,8 @@ usage() {
   printf "    NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE=1 Same as --yes-i-accept-third-party-software\n"
   printf "    NEMOCLAW_NON_INTERACTIVE=1    Same as --non-interactive\n"
   printf "    NEMOCLAW_DEFER_ONBOARDING=1   Same as --defer-onboarding\n"
-  printf "                                  Use only with NEMOCLAW_AGENT=hermes, no registered sandboxes, no local model profile,\n"
-  printf "                                  and the build, cloud, or routed NVIDIA hosted provider\n"
+  printf "                                  Use only with NEMOCLAW_AGENT=hermes or langchain-deepagents-code, no registered sandboxes, no local model profile,\n"
+  printf "                                  and the build or cloud NVIDIA hosted provider\n"
   printf "    NEMOCLAW_NON_INTERACTIVE_SUDO_MODE=prompt Allow sudo prompts during non-interactive onboarding\n"
   printf "    NEMOCLAW_FRESH=1              Same as --fresh\n"
   printf "    NEMOCLAW_FORCE_FRESH_INSTALL=1 Same as --force-fresh-install (Apple silicon macOS only)\n"
@@ -1111,7 +1160,12 @@ usage() {
   printf "    NEMOCLAW_ACCEPT_EXPERIMENTAL_OPENSHELL_UPGRADE=1\n"
   printf "                                  Allow automatic pre-0.0.37 OpenShell gateway upgrade\n"
   printf "    NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1\n"
-  printf "                                  Continue after manually backing up and retiring old gateway\n"
+  printf "                                  Continue only after the current CLI completes strict backup and forward retirement:\n"
+  printf "                                  NEMOCLAW_REQUIRE_ALL_SANDBOX_BACKUPS=1 nemoclaw backup-all --retire-legacy-forwards\n"
+  printf "                                  Then retire the selected gateway process:\n"
+  printf "                                  openshell gateway destroy -g nemoclaw || openshell gateway destroy\n"
+  printf "                                  For NEMOCLAW_GATEWAY_PORT=<port>, destroy nemoclaw-<port> with -g and omit the unnamed fallback\n"
+  printf "                                  Resolve any failure before setting this variable\n"
   printf "    NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE\n"
   printf "                                  Exact JSON array of pre-fingerprint managed sandbox names\n"
   printf "    NEMOCLAW_RECREATE_SANDBOX=1   Recreate an existing sandbox\n"
@@ -1120,7 +1174,7 @@ usage() {
   printf "                                  Example: curl -fsSL https://www.nvidia.com/nemoclaw.sh | NEMOCLAW_INSTALL_TAG=%s bash\n" "$INSTALL_TAG_EXAMPLE"
   printf "    NEMOCLAW_INSTALL_REF          Exact Git ref/SHA to install\n"
   printf "    NEMOCLAW_PROVIDER             build | openrouter | openai | anthropic | anthropicCompatible\n"
-  printf "                                  | gemini | ollama | custom | nim-local | vllm | routed\n"
+  printf "                                  | gemini | ollama | custom | nim-local | vllm\n"
   printf "                                  | hermes-provider | llama-cpp | install-llama-cpp\n"
   printf "                                  (aliases: cloud -> build, nim -> nim-local)\n"
   printf "    NEMOCLAW_MODEL                Inference model to configure\n"
@@ -1550,7 +1604,7 @@ case "${NEMOCLAW_AGENT:-openclaw}" in
 esac
 
 RUNTIME_REQUIREMENT_MSG="${_CLI_DISPLAY} requires Node.js >=${MIN_NODE_VERSION} and npm >=${MIN_NPM_MAJOR}."
-NEMOCLAW_SHIM_DIR="${HOME}/.local/bin"
+NEMOCLAW_SHIM_DIR="${HOME%/}/.local/bin"
 NEMOCLAW_READY_NOW=false
 NEMOCLAW_RECOVERY_PROFILE=""
 NEMOCLAW_RECOVERY_EXPORT_DIR=""
@@ -1558,6 +1612,53 @@ NEMOCLAW_CURRENT_SHELL_NEEDS_PATH_REFRESH=false
 NEMOCLAW_INSTALLER_INITIAL_PATH="${PATH:-}"
 NEMOCLAW_SOURCE_ROOT="$(resolve_repo_root)"
 ONBOARD_RAN=false
+_INSTALLER_TELEMETRY_ACTIVE=false
+_INSTALLER_TELEMETRY_OUTCOME=unverified
+_INSTALLER_TELEMETRY_STATE=unchanged
+_INSTALLER_TELEMETRY_SCOPE=cli
+_NEMOCLAW_VERIFIED_VERSION=""
+
+_installer_telemetry_entry() {
+  command -v node >/dev/null 2>&1 || return 1
+  local root
+  for root in "${NEMOCLAW_SOURCE_ROOT:-}" "${HOME}/.nemoclaw/source"; do
+    [[ -n "$root" && -f "$root/dist/lib/cli/installer-telemetry-entry.js" ]] || continue
+    printf '%s' "$root/dist/lib/cli/installer-telemetry-entry.js"
+    return 0
+  done
+  return 1
+}
+
+_installer_telemetry_begin() {
+  [[ "${FORCE_STATION_INSTALL:-}" != "1" ]] || return 0
+  [[ "${NEMOCLAW_DISABLE_TELEMETRY:-}" != "1" ]] || return 0
+  local phase="$1" entry directory operation=install
+  entry="$(_installer_telemetry_entry)" || return 0
+  [[ "${NEMOCLAW_UPDATE_INVOKED:-}" != "1" ]] || operation=update
+  directory="$(NEMOCLAW_TELEMETRY_INSTALLER_PHASE="$phase" \
+    NEMOCLAW_TELEMETRY_INSTALLED_VERSION="${_NEMOCLAW_VERIFIED_VERSION:-}" \
+    node "$entry" begin "$operation" 2>/dev/null)" || return 0
+  [[ -n "$directory" && -d "$directory" ]] || return 0
+  export NEMOCLAW_TELEMETRY_CONTEXT_DIR="$directory"
+  _INSTALLER_TELEMETRY_ACTIVE=true
+}
+
+_installer_telemetry_finish() {
+  local status="$1" entry
+  entry="$(_installer_telemetry_entry)" || return 0
+  if [[ "$status" -eq 130 || "$status" -eq 143 ]]; then
+    _INSTALLER_TELEMETRY_OUTCOME=cancelled
+  elif [[ "$status" -eq 10 || "$status" -eq 11 ]]; then
+    _INSTALLER_TELEMETRY_OUTCOME=unverified
+    _INSTALLER_TELEMETRY_STATE=pending
+  elif [[ "$status" -ne 0 ]]; then
+    _INSTALLER_TELEMETRY_OUTCOME=failed
+  fi
+  NEMOCLAW_TELEMETRY_INSTALLER_OUTCOME="$_INSTALLER_TELEMETRY_OUTCOME" \
+    NEMOCLAW_TELEMETRY_INSTALLER_STATE="$_INSTALLER_TELEMETRY_STATE" \
+    NEMOCLAW_TELEMETRY_INSTALLED_VERSION="${_NEMOCLAW_VERIFIED_VERSION:-}" \
+    node "$entry" finish "$status" "$_INSTALLER_TELEMETRY_SCOPE" >/dev/null 2>&1 || true
+}
 # Absolute path to the just-installed CLI binary. Populated by
 # verify_nemoclaw whenever the binary is found on disk, even when the
 # current shell's PATH does not yet resolve $_CLI_BIN. Lets the installer
@@ -1770,7 +1871,7 @@ observed_macos_openshell_install_method() {
 }
 
 prefer_user_local_openshell() {
-  local local_bin="${XDG_BIN_HOME:-${HOME}/.local/bin}"
+  local local_bin="${XDG_BIN_HOME:-${HOME%/}/.local/bin}"
   local openshell_bin="${local_bin}/openshell"
   local gateway_bin="${local_bin}/openshell-gateway"
   if [[ "${1:-}" == "verified-install" ]]; then
@@ -1828,7 +1929,7 @@ resolve_openshell_gateway_bin_for_user_service() {
       | sed 's/^path=//'
   )
   [[ "${#gateway_bins[@]}" -eq 1 ]] || return 1
-  gateway_bin="${gateway_bins[0]}"
+  gateway_bin="$(collapse_duplicate_slashes "${gateway_bins[0]}")"
   [[ "$gateway_bin" == /*/openshell-gateway && -x "$gateway_bin" ]] || return 1
   printf '%s\n' "$gateway_bin"
 }
@@ -2024,24 +2125,37 @@ macos_openshell_homebrew_gateway_service_installed() {
     | grep -Eq '"tap"[[:space:]]*:[[:space:]]*"nvidia/openshell"'
 }
 
+# Collapse redundant slashes in a POSIX path. Kernel path lookup treats
+# /home/user//.local/bin the same as /home/user/.local/bin, but bash string
+# equality and case patterns do not (#10541).
+collapse_duplicate_slashes() {
+  local value="${1:-}"
+  while [[ "$value" == *//* ]]; do
+    value="${value//\/\///}"
+  done
+  printf '%s\n' "$value"
+}
+
 resolve_openshell_gateway_bin_for_service() {
   local gateway_bin="${NEMOCLAW_OPENSHELL_GATEWAY_BIN:-}"
   if [[ -n "$gateway_bin" && -x "$gateway_bin" ]]; then
-    printf "%s\n" "$gateway_bin"
+    collapse_duplicate_slashes "$gateway_bin"
     return 0
   fi
 
   gateway_bin="$(command -v openshell-gateway 2>/dev/null || true)"
   [[ -n "$gateway_bin" && -x "$gateway_bin" ]] || return 1
-  printf "%s\n" "$gateway_bin"
+  collapse_duplicate_slashes "$gateway_bin"
 }
 
 trusted_openshell_gateway_bin_for_service() {
-  local gateway_bin="${1:-}"
-  local user_bin_home="${XDG_BIN_HOME:-${HOME}/.local/bin}"
+  local gateway_bin user_bin_home
+  gateway_bin="$(collapse_duplicate_slashes "${1:-}")"
+  user_bin_home="${XDG_BIN_HOME:-${HOME%/}/.local/bin}"
   if [[ "$user_bin_home" != /* ]]; then
-    user_bin_home="${HOME}/.local/bin"
+    user_bin_home="${HOME%/}/.local/bin"
   fi
+  user_bin_home="$(collapse_duplicate_slashes "$user_bin_home")"
   user_bin_home="${user_bin_home%/}"
   case "$gateway_bin" in
     "${user_bin_home}/openshell-gateway" | /usr/local/bin/openshell-gateway | /usr/bin/openshell-gateway)
@@ -2060,11 +2174,15 @@ is_nemoclaw_openshell_gateway_user_service() {
 }
 
 openshell_user_config_home() {
+  local config_home
   if [[ -n "${XDG_CONFIG_HOME:-}" && "$XDG_CONFIG_HOME" == /* ]]; then
-    printf '%s\n' "$XDG_CONFIG_HOME"
+    config_home="$XDG_CONFIG_HOME"
   else
-    printf '%s\n' "${HOME}/.config"
+    config_home="${HOME%/}/.config"
   fi
+  config_home="$(collapse_duplicate_slashes "$config_home")"
+  [[ "$config_home" == "/" ]] || config_home="${config_home%/}"
+  printf '%s\n' "$config_home"
 }
 
 enabled_openshell_gateway_user_service_activation_path() {
@@ -2080,11 +2198,12 @@ enabled_openshell_gateway_user_service_activation_path() {
     return 2
   fi
   user_config_home="$(openshell_user_config_home)"
-  user_data_home="${XDG_DATA_HOME:-${HOME}/.local/share}"
+  user_data_home="${XDG_DATA_HOME:-${HOME%/}/.local/share}"
   if [[ "$user_data_home" != /* ]]; then
     printf '%s\n' "$user_data_home"
     return 2
   fi
+  user_data_home="$(collapse_duplicate_slashes "$user_data_home")"
   config_dirs="${XDG_CONFIG_DIRS:-/etc/xdg}"
   data_dirs="${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
   local IFS=:
@@ -2250,6 +2369,7 @@ install_nemoclaw_openshell_gateway_user_service() {
     warn "OpenShell gateway binary was not found; the default managed user service was not staged."
     return 0
   fi
+  gateway_bin="$(collapse_duplicate_slashes "$gateway_bin")"
 
   case "$gateway_bin" in
     *[[:space:]]*)
@@ -2448,7 +2568,8 @@ maybe_install_openshell_during_install() {
   if [[ "$platform" == "Darwin" ]]; then
     macos_install_method="$(observed_macos_openshell_install_method)" || return 1
   fi
-  if ! _NEMOCLAW_OPENSHELL_INSTALL_METHOD="$macos_install_method" \
+  if ! _NEMOCLAW_OPENSHELL_INSTALL_DIR="${_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR:-}" \
+    _NEMOCLAW_OPENSHELL_INSTALL_METHOD="$macos_install_method" \
     spin "Installing OpenShell CLI" bash "${NEMOCLAW_SOURCE_ROOT}/scripts/install-openshell.sh"; then
     if [[ "$platform" == "Darwin" && "$macos_install_method" == "homebrew" ]] \
       && truthy_env "${FORCE_FRESH_INSTALL:-}" \
@@ -2480,10 +2601,158 @@ maybe_install_openshell_during_install() {
         error "The macOS OpenShell installation method could not be verified. The installer stopped before selecting OpenShell binaries or recovering the gateway."
         ;;
     esac
+  elif [[ -n "${_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR:-}" ]]; then
+    export NEMOCLAW_OPENSHELL_BIN="${_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR}/openshell"
+    export PATH="${_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR}:$PATH"
   else
     prefer_user_local_openshell
   fi
   install_nemoclaw_openshell_gateway_user_service
+}
+
+is_nemoclaw_owned_acp_cli_target() {
+  local candidate="${1:-}" node_path
+  [[ -n "$candidate" && -f "$candidate" && -x "$candidate" ]] || return 1
+  node_path="$(command -v node 2>/dev/null || true)"
+  [[ -n "$node_path" && -x "$node_path" ]] || return 1
+  # shellcheck disable=SC2016 # JavaScript template literals are evaluated by Node.js.
+  "$node_path" -e '
+const fs = require("node:fs");
+const path = require("node:path");
+const { execFileSync } = require("node:child_process");
+const candidate = process.argv[1];
+const expectedStateRoot = process.argv[2];
+const uid = typeof process.getuid === "function" ? process.getuid() : null;
+if (uid === null) process.exit(1);
+function ownedRegularFile(file) {
+  const stat = fs.lstatSync(file);
+  return stat.isFile() && !stat.isSymbolicLink() && stat.uid === uid;
+}
+try {
+  const candidateBefore = fs.lstatSync(candidate);
+  const resolved = fs.realpathSync(candidate);
+  const cliRelativePath = path.join("dist", "lib", "acp", "main.js");
+  const packageRoot = path.dirname(path.dirname(path.dirname(path.dirname(resolved))));
+  const expectedSourceRoot = path.join(expectedStateRoot, "source");
+  if (!path.isAbsolute(expectedStateRoot) || resolved !== path.join(packageRoot, cliRelativePath)) process.exit(1);
+  let managedSource = false;
+  try {
+    const stateStat = fs.lstatSync(expectedStateRoot);
+    const sourceStat = fs.lstatSync(expectedSourceRoot);
+    managedSource = stateStat.isDirectory() && !stateStat.isSymbolicLink() &&
+      sourceStat.isDirectory() && !sourceStat.isSymbolicLink() &&
+      stateStat.uid === uid && sourceStat.uid === uid &&
+      fs.realpathSync(expectedSourceRoot) === packageRoot;
+  } catch {}
+  if (!managedSource) {
+    const expectedLink = path.resolve(path.dirname(candidate), "../lib/node_modules/nemoclaw");
+    const expectedBinTarget = "../lib/node_modules/nemoclaw/dist/lib/acp/main.js";
+    const linkStat = fs.lstatSync(expectedLink);
+    if (!linkStat.isSymbolicLink() || linkStat.uid !== uid ||
+        fs.realpathSync(expectedLink) !== packageRoot ||
+        fs.readlinkSync(candidate) !== expectedBinTarget ||
+        packageRoot === path.resolve(expectedSourceRoot) ||
+        packageRoot.startsWith(path.resolve(expectedSourceRoot) + path.sep)) process.exit(1);
+  }
+  const packageStat = fs.lstatSync(packageRoot);
+  if (!packageStat.isDirectory() || packageStat.isSymbolicLink() || packageStat.uid !== uid) process.exit(1);
+  const packageFile = path.join(packageRoot, "package.json");
+  const identityFile = path.join(packageRoot, "dist", "build-identity.json");
+  if (!ownedRegularFile(packageFile) || !ownedRegularFile(identityFile) || !ownedRegularFile(resolved)) process.exit(1);
+  const pkgBefore = fs.lstatSync(packageFile);
+  const identityBefore = fs.lstatSync(identityFile);
+  const executableBefore = fs.statSync(resolved);
+  const pkg = JSON.parse(fs.readFileSync(packageFile, "utf8"));
+  const identity = JSON.parse(fs.readFileSync(identityFile, "utf8"));
+  if (pkg.name !== "nemoclaw" || pkg.bin?.["nemoclaw-acp"] !== "./dist/lib/acp/main.js") process.exit(1);
+  // Keep these checks aligned with validateBuildIdentity in src/lib/core/version.ts.
+  const publicVersionPattern = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?$/;
+  if (!publicVersionPattern.test(pkg.version ?? "")) process.exit(1);
+  if (typeof identity.nemoclawVersion !== "string" ||
+      identity.nemoclawVersion.length > 128 ||
+      !publicVersionPattern.test(identity.nemoclawVersion)) process.exit(1);
+  if (typeof identity.sourceRevision !== "string" ||
+      !/^[0-9a-f]{40,64}$/.test(identity.sourceRevision)) process.exit(1);
+  const describedRevision = /-\d+-g([0-9a-f]{7,64})$/.exec(identity.nemoclawVersion)?.[1];
+  if (describedRevision && !identity.sourceRevision.startsWith(describedRevision)) process.exit(1);
+  let gitDir = path.join(packageRoot, ".git");
+  let gitStat = fs.lstatSync(gitDir);
+  if (ownedRegularFile(gitDir)) {
+    const gitFile = fs.readFileSync(gitDir, "utf8");
+    const gitDirMatch = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(gitFile);
+    if (!gitDirMatch) process.exit(1);
+    gitDir = path.resolve(packageRoot, gitDirMatch[1]);
+    gitStat = fs.lstatSync(gitDir);
+  }
+  if (!gitStat.isDirectory() || gitStat.isSymbolicLink() || gitStat.uid !== uid) process.exit(1);
+  const gitEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("GIT_") && value !== undefined) gitEnv[key] = value;
+  }
+  // Keep verification local. A promisor remote must not be contacted mid-check.
+  // GIT_NO_LAZY_FETCH needs Git 2.46; the transport allowlist covers older Git.
+  gitEnv.GIT_NO_LAZY_FETCH = "1";
+  gitEnv.GIT_ALLOW_PROTOCOL = "none";
+  const gitOptions = {
+    encoding: "utf8",
+    env: gitEnv,
+    maxBuffer: 64 * 1024,
+    timeout: 3000,
+  };
+  function verifyGit(step, args, allowDirty = false) {
+    try {
+      return execFileSync("git", args, gitOptions);
+    } catch (error) {
+      if (allowDirty && error.status === 1) process.exit(1);
+      process.stderr.write(`ACP target Git verification did not complete at ${step}.\n`);
+      process.exit(2);
+    }
+  }
+  // Bind every Git command to the validated source and Git directories. Repository
+  // discovery through -C still honors core.worktree, which can redirect the work
+  // tree to a clean copy while the validated directory stays modified.
+  const gitRepoArgs = ["--git-dir", gitDir, "--work-tree", packageRoot];
+  const reportedGitDir = verifyGit(
+    "repository directory",
+    [...gitRepoArgs, "rev-parse", "--absolute-git-dir"],
+  ).trim();
+  const reportedTopLevel = verifyGit(
+    "work tree",
+    [...gitRepoArgs, "rev-parse", "--show-toplevel"],
+  ).trim();
+  if (fs.realpathSync(reportedGitDir) !== fs.realpathSync(gitDir) ||
+      fs.realpathSync(reportedTopLevel) !== packageRoot) process.exit(1);
+  // Disabling textconv and external diff does not disable clean/process filters.
+  const filterConfigKeys = verifyGit(
+    "filter configuration",
+    [...gitRepoArgs, "config", "--null", "--name-only", "--list"],
+  ).split("\0").filter(key => /^filter\..*\.(clean|process)$/i.test(key));
+  if (filterConfigKeys.some(key => key.includes("="))) process.exit(1);
+  const disableFilterArgs = filterConfigKeys.flatMap(key => ["-c", `${key}=`]);
+  const gitDiffArgs = [
+    ...disableFilterArgs,
+    "-c", "core.fsmonitor=false", ...gitRepoArgs,
+    "diff", "--no-ext-diff", "--no-textconv", "--quiet", "--ignore-submodules",
+  ];
+  const revision = verifyGit(
+    "source revision",
+    ["-c", "core.fsmonitor=false", ...gitRepoArgs, "rev-parse", "--verify", "HEAD^{commit}"],
+  ).trim();
+  if (revision !== identity.sourceRevision) process.exit(1);
+  verifyGit("working-tree diff", [...gitDiffArgs, "--"], true);
+  verifyGit("index diff", [...gitDiffArgs, "--cached", "--"], true);
+  const candidateAfter = fs.lstatSync(candidate);
+  const resolvedAfter = fs.realpathSync(candidate);
+  const executableAfter = fs.statSync(resolved);
+  const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+  if (resolvedAfter !== resolved || !sameFile(candidateBefore, candidateAfter) ||
+      !sameFile(executableBefore, executableAfter) ||
+      !sameFile(pkgBefore, fs.lstatSync(packageFile)) ||
+      !sameFile(identityBefore, fs.lstatSync(identityFile))) process.exit(1);
+} catch {
+  process.exit(1);
+}
+' "$candidate" "$(nemoclaw_state_root)"
 }
 
 is_installer_managed_cli_shim() {
@@ -2492,8 +2761,10 @@ is_installer_managed_cli_shim() {
   local path_prefix path_middle path_suffix exec_prefix exec_suffix
   local -a lines=()
 
-  [[ -n "$shim_path" && -n "$cli_bin" && -n "$canonical_cli_path" ]] || return 1
-  [[ -f "$shim_path" && ! -L "$shim_path" && -e "$canonical_cli_path" ]] || return 1
+  [[ -n "$shim_path" && -n "$cli_bin" ]] || return 1
+  [[ -n "$canonical_cli_path" || "$cli_bin" == "nemoclaw-acp" ]] || return 1
+  [[ -f "$shim_path" && ! -L "$shim_path" ]] || return 1
+  [[ (-n "$canonical_cli_path" && -e "$canonical_cli_path") || "$cli_bin" == "nemoclaw-acp" ]] || return 1
   while IFS= read -r line || [[ -n "$line" ]]; do
     lines[${#lines[@]}]="$line"
     [[ "${#lines[@]}" -le 3 ]] || return 1
@@ -2526,8 +2797,10 @@ is_installer_managed_cli_shim() {
   [[ "$exec_line" == "$exec_prefix"*"$exec_suffix" ]] || return 1
   shim_cli_path="${exec_line#"$exec_prefix"}"
   shim_cli_path="${shim_cli_path%"$exec_suffix"}"
-  [[ "$shim_cli_path" == */"$cli_bin" && -e "$shim_cli_path" ]] || return 1
-  [[ "$shim_cli_path" -ef "$canonical_cli_path" ]]
+  [[ "$shim_cli_path" == */"$cli_bin" ]] || return 1
+  [[ -e "$shim_cli_path" ]] || return 1
+  [[ -n "$canonical_cli_path" && "$shim_cli_path" -ef "$canonical_cli_path" ]] && return 0
+  [[ "$cli_bin" == "nemoclaw-acp" ]] && is_nemoclaw_owned_acp_cli_target "$shim_cli_path"
 }
 
 is_npm_managed_nemoclaw_acp_link() {
@@ -2540,6 +2813,7 @@ is_npm_managed_nemoclaw_acp_link() {
 
 assert_nemoclaw_acp_shim_replaceable() {
   local cli_bin="${1:-}" cli_path="${2:-}" shim_path before_identity after_identity
+  local ownership_status=0
   _NEMOCLAW_ACP_SHIM_REPLACE_IDENTITY=""
   [[ "$cli_bin" == "nemoclaw-acp" ]] || return 0
   shim_path="${NEMOCLAW_SHIM_DIR}/${cli_bin}"
@@ -2550,7 +2824,11 @@ assert_nemoclaw_acp_shim_replaceable() {
   fi
   before_identity="$(cli_shim_entry_identity "$shim_path")" \
     || error "Installation stopped because NemoClaw could not inspect $shim_path without following symbolic links. NemoClaw left it unchanged."
-  if ! is_installer_managed_cli_shim "$shim_path" "$cli_bin" "$cli_path" \
+  is_installer_managed_cli_shim "$shim_path" "$cli_bin" "$cli_path" || ownership_status=$?
+  if [[ "$ownership_status" -eq 2 ]]; then
+    error "Installation stopped because ACP target ownership verification did not complete for $shim_path. NemoClaw left it unchanged. Check the Git verification error above, then rerun the installer."
+  fi
+  if [[ "$ownership_status" -ne 0 ]] \
     && ! is_npm_managed_nemoclaw_acp_link "$shim_path" "$cli_path"; then
     error "Installation stopped because $shim_path already exists and is not a NemoClaw-managed shim. NemoClaw left it unchanged. Move or remove that path, then rerun the installer."
   fi
@@ -2580,6 +2858,7 @@ cli_shim_entry_identity() {
 
 assert_nemoclaw_acp_shim_unchanged() {
   local cli_bin="${1:-}" cli_path="${2:-}" expected_identity="${3:-}" shim_path current_identity
+  local ownership_status=0
   [[ "$cli_bin" == "nemoclaw-acp" ]] || return 0
   shim_path="${NEMOCLAW_SHIM_DIR}/${cli_bin}"
   current_identity="$(cli_shim_entry_identity "$shim_path")" \
@@ -2587,14 +2866,20 @@ assert_nemoclaw_acp_shim_unchanged() {
   [[ -n "$expected_identity" && "$current_identity" == "$expected_identity" ]] \
     || error "Installation stopped because $shim_path changed while NemoClaw prepared its shim. NemoClaw left the current path unchanged. Rerun the installer."
   if [[ "$expected_identity" != "absent" ]]; then
-    is_installer_managed_cli_shim "$shim_path" "$cli_bin" "$cli_path" \
-      || is_npm_managed_nemoclaw_acp_link "$shim_path" "$cli_path" \
-      || error "Installation stopped because $shim_path is no longer a NemoClaw-managed shim. NemoClaw left it unchanged. Rerun the installer."
+    is_installer_managed_cli_shim "$shim_path" "$cli_bin" "$cli_path" || ownership_status=$?
+    if [[ "$ownership_status" -eq 2 ]]; then
+      error "Installation stopped because ACP target ownership verification did not complete for $shim_path. NemoClaw left it unchanged. Check the Git verification error above, then rerun the installer."
+    fi
+    if [[ "$ownership_status" -ne 0 ]] \
+      && ! is_npm_managed_nemoclaw_acp_link "$shim_path" "$cli_path"; then
+      error "Installation stopped because $shim_path is no longer a NemoClaw-managed shim. NemoClaw left it unchanged. Rerun the installer."
+    fi
   fi
 }
 
 preflight_nemoclaw_acp_shim() {
   local shim_path="${NEMOCLAW_SHIM_DIR}/nemoclaw-acp" npm_bin="" cli_path=""
+  local ownership_status=0
   [[ -e "$shim_path" || -L "$shim_path" ]] || return 0
   npm_bin="$(resolve_npm_bin)" \
     || error "Installation stopped because NemoClaw could not resolve the active npm prefix to verify $shim_path. NemoClaw left it unchanged. Fix the npm configuration, then rerun the installer."
@@ -2603,7 +2888,11 @@ preflight_nemoclaw_acp_shim() {
     "$cli_path" -ef "$shim_path" ]]; then
     return 0
   fi
-  is_installer_managed_cli_shim "$shim_path" "nemoclaw-acp" "$cli_path" && return 0
+  is_installer_managed_cli_shim "$shim_path" "nemoclaw-acp" "$cli_path" || ownership_status=$?
+  [[ "$ownership_status" -eq 0 ]] && return 0
+  if [[ "$ownership_status" -eq 2 ]]; then
+    error "Installation stopped because ACP target ownership verification did not complete for $shim_path. NemoClaw left it unchanged. Check the Git verification error above, then rerun the installer."
+  fi
   is_npm_managed_nemoclaw_acp_link "$shim_path" "$cli_path" && return 0
   if truthy_env "${FORCE_FRESH_INSTALL:-}" && [[ "$cli_path" != "$shim_path" ]]; then
     _NEMOCLAW_FORCE_FRESH_SKIP_ACP_SHIM=true
@@ -2693,6 +2982,77 @@ try {
 ' "$source_path" "$destination_path" "$expected_identity"
 }
 
+user_local_executable_directory_safe() {
+  local current="$1" uid owner mode metadata mode_value
+  UNSAFE_USER_LOCAL_EXECUTABLE_PATH="$current"
+  [[ "$current" == /* && "$current" != */../* && "$current" != */.. &&
+    "$current" != */./* && "$current" != */. ]] || return 1
+  uid="$(id -u)" || return 1
+  while :; do
+    UNSAFE_USER_LOCAL_EXECUTABLE_PATH="$current"
+    [[ ! -L "$current" ]] || return 1
+    if [[ -e "$current" ]]; then
+      [[ -d "$current" ]] || return 1
+      if metadata="$(stat -c '%u %a' -- "$current" 2>/dev/null)"; then
+        :
+      elif metadata="$(stat -f '%u %Lp' "$current" 2>/dev/null)"; then
+        :
+      else
+        return 1
+      fi
+      read -r owner mode <<<"$metadata"
+      [[ "$owner" =~ ^[0-9]+$ && "$mode" =~ ^[0-7]{3,4}$ ]] || return 1
+      mode_value=$((8#$mode))
+      [[ "$owner" == "$uid" || "$owner" == 0 ]] || return 1
+      if ((mode_value & 022)); then
+        [[ "$current" != "$1" && "$owner" == 0 ]] && ((mode_value & 01000)) || return 1
+      fi
+    fi
+    [[ "$current" != / ]] || return 0
+    current="${current%/*}"
+    [[ -n "$current" ]] || current=/
+  done
+}
+
+assert_npm_executable_prefix_safe() {
+  local npm_prefix="${1:-}"
+  [[ -n "$npm_prefix" ]] || error "Could not resolve the active npm executable directory."
+  local directory existing_parent parent_mode
+  if ! user_local_executable_directory_safe "$npm_prefix"; then
+    error "Unsafe npm executable directory $UNSAFE_USER_LOCAL_EXECUTABLE_PATH. Make it a real directory owned by you or root without group or world write access, then rerun the installer."
+  fi
+  if [[ ! -e "$npm_prefix" && ! -L "$npm_prefix" ]]; then
+    existing_parent="$npm_prefix"
+    while [[ ! -e "$existing_parent" && ! -L "$existing_parent" ]]; do
+      existing_parent="${existing_parent%/*}"
+      [[ -n "$existing_parent" ]] || existing_parent=/
+    done
+    if parent_mode="$(stat -c '%a' -- "$existing_parent" 2>/dev/null)"; then
+      :
+    elif parent_mode="$(stat -f '%Lp' "$existing_parent" 2>/dev/null)"; then
+      :
+    else
+      error "Could not inspect npm executable directory $existing_parent."
+    fi
+    [[ "$parent_mode" =~ ^[0-7]{3,4}$ ]] || error "Could not inspect npm executable directory $existing_parent."
+    if (((8#$parent_mode) & 022)); then
+      error "Unsafe npm executable directory $npm_prefix. Create it under a private parent before linking the CLI."
+    fi
+  fi
+  for directory in "$npm_prefix/bin" "$npm_prefix/lib" "$npm_prefix/lib/node_modules"; do
+    if ! user_local_executable_directory_safe "$directory"; then
+      error "Unsafe npm executable directory $UNSAFE_USER_LOCAL_EXECUTABLE_PATH. Make it a real directory owned by you or root without group or world write access, then rerun the installer."
+    fi
+  done
+}
+
+assert_user_local_npm_prefix_safe() {
+  local npm_prefix="${1:-}"
+  case "$npm_prefix" in
+    "$HOME" | "$HOME/"*) assert_npm_executable_prefix_safe "$npm_prefix" ;;
+  esac
+}
+
 ensure_cli_shim() {
   local cli_bin="${1:-$_CLI_BIN}"
   local npm_bin shim_path node_path node_dir cli_path expected_shim temp_shim=""
@@ -2718,11 +3078,27 @@ ensure_cli_shim() {
   if [[ -z "$cli_path" || ! -x "$cli_path" ]]; then
     return 1
   fi
+  assert_npm_executable_prefix_safe "${npm_bin%/bin}"
+  if ! user_local_executable_directory_safe "$(dirname "$NEMOCLAW_SHIM_DIR")"; then
+    error "Unsafe user-local executable directory $UNSAFE_USER_LOCAL_EXECUTABLE_PATH. Make it a real directory owned by you or root without group or world write access, then rerun the installer."
+  fi
   node_dir="$(dirname "$node_path")"
+
+  if ! user_local_executable_directory_safe "$NEMOCLAW_SHIM_DIR"; then
+    # Reuse only a direct alias to the validated npm bin. An intermediate
+    # symlink can change after the same-file check. Its parent was checked above.
+    if [[ -L "$NEMOCLAW_SHIM_DIR" && "$(readlink "$NEMOCLAW_SHIM_DIR")" == "$npm_bin" &&
+    "$NEMOCLAW_SHIM_DIR" -ef "$npm_bin" &&
+    "$cli_path" != "$shim_path" && -e "$shim_path" && "$cli_path" -ef "$shim_path" ]]; then
+      :
+    else
+      error "Unsafe user-local executable directory $UNSAFE_USER_LOCAL_EXECUTABLE_PATH. Make it a real directory owned by you or root without group or world write access, then rerun the installer."
+    fi
+  fi
 
   # If npm placed the binary at the same path as the shim target (e.g. when
   # npm_config_prefix=$HOME/.local), writing a shim would overwrite the real
-  # binary with a script that exec's itself — an infinite loop.  In that case
+  # binary with a script that exec's itself — an infinite loop. In that case
   # the binary is already where it needs to be; skip shim creation.
   if [[ "$cli_path" != "$shim_path" && -e "$shim_path" && "$cli_path" -ef "$shim_path" ]]; then
     refresh_path
@@ -2762,7 +3138,11 @@ EOF
     return 0
   fi
 
-  mkdir -p "$NEMOCLAW_SHIM_DIR"
+  # The shim parent must not become group-writable under a permissive umask.
+  (umask g-w,o-w && mkdir -p "$NEMOCLAW_SHIM_DIR")
+  if ! user_local_executable_directory_safe "$NEMOCLAW_SHIM_DIR"; then
+    error "Unsafe user-local executable directory $UNSAFE_USER_LOCAL_EXECUTABLE_PATH. Make it a real directory owned by you or root without group or world write access, then rerun the installer."
+  fi
   temp_shim="$(mktemp "${shim_path}.tmp.XXXXXX")" \
     || error "Could not create a temporary shim beside $shim_path."
   _cleanup_files+=("$temp_shim")
@@ -2981,20 +3361,10 @@ install_nodejs() {
 # nemotron model regardless of NEMOCLAW_MODEL. Removed in favour of letting
 # onboard own the policy.
 # ---------------------------------------------------------------------------
-detect_gpu() {
-  # Returns 0 if a GPU is detected. Used by the vLLM bootstrap below.
-  if command_exists nvidia-smi; then
-    nvidia-smi &>/dev/null && return 0
-  fi
-  return 1
-}
-
 # ---------------------------------------------------------------------------
 # Fix npm permissions for global installs (Linux only).
-# If the npm global prefix points to a system directory (e.g. /usr or
-# /usr/local) the user likely lacks write permissions and npm link will fail
-# with EACCES.  Redirect the prefix to ~/.npm-global so the install succeeds
-# without sudo.
+# Redirect an unsafe or unwritable system npm prefix to ~/.npm-global.
+# Do not change shared toolchain permissions or weaken publication checks.
 # ---------------------------------------------------------------------------
 fix_npm_permissions() {
   if [[ "$(uname -s)" != "Linux" ]]; then
@@ -3006,24 +3376,33 @@ fix_npm_permissions() {
   if [[ -z "$npm_prefix" ]]; then
     return 0
   fi
+  assert_user_local_npm_prefix_safe "$npm_prefix"
 
-  if [[ -w "$npm_prefix" || -w "$npm_prefix/lib" ]]; then
+  if [[ -w "$npm_prefix" || -w "$npm_prefix/lib" ]] \
+    && (assert_npm_executable_prefix_safe "$npm_prefix" >/dev/null 2>&1); then
     return 0
   fi
 
-  info "npm global prefix '${npm_prefix}' is not writable — configuring user-local installs"
-  mkdir -p "$HOME/.npm-global"
+  info "npm global prefix '${npm_prefix}' is unsafe or not writable — configuring user-local installs"
+  assert_user_local_npm_prefix_safe "$HOME/.npm-global"
+  (umask g-w,o-w && mkdir -p "$HOME/.npm-global") \
+    || error "Could not create the user-local npm directory $HOME/.npm-global."
+  assert_user_local_npm_prefix_safe "$HOME/.npm-global"
   npm config set prefix "$HOME/.npm-global"
+  # Keep source .npmrc files and inherited prefix overrides from selecting
+  # the rejected toolchain again in later installer subprocesses.
+  export NPM_CONFIG_PREFIX="$HOME/.npm-global"
+  export npm_config_prefix="$NPM_CONFIG_PREFIX"
 
   # shellcheck disable=SC2016
   local path_line='export PATH="$HOME/.npm-global/bin:$PATH"'
   for rc in "$HOME/.bashrc" "$HOME/.zshrc"; do
-    if [[ -f "$rc" ]] && ! grep -q ".npm-global" "$rc"; then
+    if [[ -f "$rc" ]] && [[ "$(tail -n 1 "$rc")" != "$path_line" ]]; then
       printf '\n# Added by NemoClaw installer\n%s\n' "$path_line" >>"$rc"
     fi
   done
 
-  if [[ ":$PATH:" != *":$HOME/.npm-global/bin:"* ]]; then
+  if [[ "$PATH" != "$HOME/.npm-global/bin" && "$PATH" != "$HOME/.npm-global/bin:"* ]]; then
     export PATH="$HOME/.npm-global/bin:$PATH"
   fi
   ok "npm configured for user-local installs (~/.npm-global)"
@@ -3084,8 +3463,12 @@ resolve_openclaw_version() {
 
   if [[ -f "$package_json" ]]; then
     resolved_version="$(
-      node -e "const v = require('${package_json}').dependencies?.openclaw; if (v) console.log(v)" \
-        2>/dev/null || true
+      node -e '
+        const fs = require("node:fs");
+        const pkg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        const version = pkg.dependencies?.openclaw;
+        if (version) console.log(version);
+      ' "$package_json" 2>/dev/null || true
     )"
     if [[ -n "$resolved_version" ]]; then
       printf '%s\n' "$resolved_version"
@@ -3221,6 +3604,11 @@ finish_nemoclaw_install() {
     source | managed) ;;
     *) error "The prepared ${_CLI_DISPLAY} CLI has no installation mode." ;;
   esac
+  refresh_path
+  ensure_nemoclaw_shim || true
+  verify_nemoclaw
+  _installer_telemetry_begin installed
+  _INSTALLER_TELEMETRY_STATE=partial
   if [[ "${_OPENSHELL_INSTALL_REQUIRED_BEFORE_RECOVERY:-false}" == true ]]; then
     local old_defer="${NEMOCLAW_DEFER_OPENSHELL_INSTALL:-}"
     local defer_was_set="${NEMOCLAW_DEFER_OPENSHELL_INSTALL+1}"
@@ -3244,6 +3632,18 @@ finish_nemoclaw_install() {
       fi
       error "Could not install the OpenShell version pinned by the prepared source after retiring the gateway. The installer preserved the sandbox backups and did not start recovery. Rerun the installer with ${retry_gateway_port_env}NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1 to reuse the prepared upgrade state and retry the OpenShell install."
     fi
+    # The retired gateway registration is intentionally gone. Start the newly
+    # installed, identity-checked NemoClaw service before upgrade-sandboxes
+    # queries the old rows; otherwise the recovery command sees an unreachable
+    # selected gateway and cannot recreate even though its backup is complete.
+    if [[ "$(uname -s)" == "Linux" ]] \
+      && command_exists systemctl \
+      && systemctl --user show-environment >/dev/null 2>&1; then
+      info "Starting the current OpenShell gateway before sandbox recovery…"
+      restart_selected_openshell_gateway_user_service \
+        "systemd:${NEMOCLAW_GATEWAY_SERVICE_NAME}.service" \
+        || error "The current OpenShell gateway service could not start after the legacy gateway was retired. Sandbox backups were preserved; fix the user service and rerun with NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1."
+    fi
     _OPENSHELL_INSTALL_REQUIRED_BEFORE_RECOVERY=false
   else
     case "${_NEMOCLAW_CLI_INSTALL_MODE:-}" in
@@ -3253,6 +3653,17 @@ finish_nemoclaw_install() {
   fi
   refresh_path
   ensure_nemoclaw_shim || true
+}
+
+link_nemoclaw_cli() {
+  local source_root="$1" npm_prefix
+  npm_prefix="$(cd "$source_root" && npm config get prefix 2>/dev/null || true)"
+  assert_npm_executable_prefix_safe "$npm_prefix"
+  # shellcheck disable=SC2016  # $1 expands in the child shell.
+  spin "Linking ${_CLI_DISPLAY} CLI" bash -c \
+    'umask g-w,o-w; cd "$1" && npm link --ignore-scripts' _ "$source_root"
+  npm_prefix="$(cd "$source_root" && npm config get prefix 2>/dev/null || true)"
+  assert_npm_executable_prefix_safe "$npm_prefix"
 }
 
 install_nemoclaw() {
@@ -3281,7 +3692,7 @@ install_nemoclaw() {
     spin "Installing ${_CLI_DISPLAY} dependencies" bash -c "cd \"$NEMOCLAW_SOURCE_ROOT\" && node scripts/lib/openshell-sdk-install.mts prepare && npm install --ignore-scripts --prefer-offline --include=optional --@nvidia:registry=https://npm.pkg.github.com && node scripts/lib/openshell-sdk-install.mts check"
     spin "Building ${_CLI_DISPLAY} CLI modules" bash -c "cd \"$NEMOCLAW_SOURCE_ROOT\" && npm run --if-present build:cli"
     spin "Building ${_CLI_DISPLAY} plugin" bash -c "cd \"$NEMOCLAW_SOURCE_ROOT\"/nemoclaw && npm ci --ignore-scripts && npm run build"
-    spin "Linking ${_CLI_DISPLAY} CLI" bash -c "cd \"$NEMOCLAW_SOURCE_ROOT\" && npm link --ignore-scripts"
+    link_nemoclaw_cli "$NEMOCLAW_SOURCE_ROOT"
 
     _NEMOCLAW_CLI_INSTALL_MODE=source
   else
@@ -3328,7 +3739,7 @@ install_nemoclaw() {
       spin "Installing ${_CLI_DISPLAY} dependencies" bash -c "cd \"$nemoclaw_src\" && node scripts/lib/openshell-sdk-install.mts prepare && npm install --ignore-scripts --prefer-offline --include=optional --@nvidia:registry=https://npm.pkg.github.com && node scripts/lib/openshell-sdk-install.mts check"
       spin "Building ${_CLI_DISPLAY} CLI modules" bash -c "cd \"$nemoclaw_src\" && npm run --if-present build:cli"
       spin "Building ${_CLI_DISPLAY} plugin" bash -c "cd \"$nemoclaw_src\"/nemoclaw && npm ci --ignore-scripts && npm run build"
-      spin "Linking ${_CLI_DISPLAY} CLI" bash -c "cd \"$nemoclaw_src\" && npm link --ignore-scripts"
+      link_nemoclaw_cli "$nemoclaw_src"
       restore_managed_source_lockfile "$nemoclaw_src" \
         || warn "Could not restore package-lock.json in ${nemoclaw_src} — the next install re-clones that checkout instead of reusing it."
     fi
@@ -3355,7 +3766,8 @@ is_real_nemoclaw_cli() {
   version_output="$("$bin_path" --version 2>/dev/null)" || return 1
   # Real CLI outputs: "nemoclaw v0.1.0", "nemohermes v0.1.0", or
   # "nemo-deepagents v0.1.0" (or any semver, with optional pre-release/build metadata).
-  [[ "$version_output" =~ ^${expected_name}[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$ ]]
+  [[ "$version_output" =~ ^${expected_name}[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?([+][0-9A-Za-z.-]+)?$ ]] || return 1
+  _NEMOCLAW_VERIFIED_VERSION="${version_output#* v}"
 }
 
 verify_nemoclaw() {
@@ -3618,7 +4030,7 @@ prepare_current_cli_for_preupgrade_backup() {
     NEMOCLAW_DEFER_OPENSHELL_INSTALL="$old_defer"
     [[ "$defer_was_exported" == true ]] && export NEMOCLAW_DEFER_OPENSHELL_INSTALL
   fi
-  verify_nemoclaw
+  return 0
 }
 
 resolve_prepared_cli_runner() {
@@ -3630,6 +4042,7 @@ resolve_prepared_cli_runner() {
 }
 
 run_preupgrade_backup() {
+  local retire_legacy_forwards="${1:-false}"
   if ! prepare_current_cli_for_preupgrade_backup; then
     warn "Could not prepare the current ${_CLI_DISPLAY} CLI for pre-upgrade backup."
     return 1
@@ -3641,7 +4054,11 @@ run_preupgrade_backup() {
     return 1
   fi
 
-  NEMOCLAW_REQUIRE_ALL_SANDBOX_BACKUPS=1 "$current_cli_runner" backup-all 2>&1
+  local backup_args=(backup-all)
+  if [[ "$retire_legacy_forwards" == true ]]; then
+    backup_args+=(--retire-legacy-forwards)
+  fi
+  NEMOCLAW_REQUIRE_ALL_SANDBOX_BACKUPS=1 "$current_cli_runner" "${backup_args[@]}" 2>&1
 }
 
 force_fresh_install_has_existing_state() {
@@ -4057,16 +4474,19 @@ EOF
 }
 
 print_openshell_upgrade_manual_commands() {
-  local gateway_port gateway_name gateway_port_env=""
+  local gateway_port gateway_name gateway_port_env="" gateway_retire_command=""
   gateway_port="$(resolve_nemoclaw_gateway_port)" || return 1
   gateway_name="$(nemoclaw_gateway_name)" || return 1
   if [ "$gateway_port" -ne 8080 ]; then
     gateway_port_env="NEMOCLAW_GATEWAY_PORT=${gateway_port} "
+    gateway_retire_command="openshell gateway destroy -g ${gateway_name}"
+  else
+    gateway_retire_command="openshell gateway destroy -g ${gateway_name} || openshell gateway destroy"
   fi
   cat <<EOF
   Manual upgrade path (after installing the current CLI with OpenShell deferred):
-    ${gateway_port_env}NEMOCLAW_REQUIRE_ALL_SANDBOX_BACKUPS=1 ${_CLI_BIN} backup-all
-    openshell gateway remove ${gateway_name} || openshell gateway destroy -g ${gateway_name}
+    ${gateway_port_env}NEMOCLAW_REQUIRE_ALL_SANDBOX_BACKUPS=1 ${_CLI_BIN} backup-all --retire-legacy-forwards
+    ${gateway_retire_command}
     curl -fsSL https://www.nvidia.com/nemoclaw.sh | ${gateway_port_env}NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1 bash
     ${gateway_port_env}${_CLI_BIN} upgrade-sandboxes --check
 
@@ -4144,7 +4564,7 @@ trusted_macos_openshell_gateway_process() {
   local gateway_name gateway_command gateway_exe gateway_lsof_output
   local process_generation_before process_generation_after
   local observation_diagnostics_file observation_status observation_valid
-  local user_bin_home brew_prefix trusted_brew_gateway
+  local brew_prefix trusted_brew_gateway
   command_exists ps || return 1
   command_exists lsof || return 1
 
@@ -4204,16 +4624,11 @@ trusted_macos_openshell_gateway_process() {
     return 1
   fi
 
-  user_bin_home="${XDG_BIN_HOME:-${HOME}/.local/bin}"
-  if [ "${user_bin_home#/}" = "$user_bin_home" ]; then
-    user_bin_home="${HOME}/.local/bin"
+  gateway_exe="$(collapse_duplicate_slashes "$gateway_exe")"
+  if trusted_openshell_gateway_bin_for_service "$gateway_exe"; then
+    printf '%s\n' "$process_generation_before"
+    return 0
   fi
-  case "$gateway_exe" in
-    "${user_bin_home%/}/openshell-gateway" | /usr/local/bin/openshell-gateway | /usr/bin/openshell-gateway)
-      printf '%s\n' "$process_generation_before"
-      return 0
-      ;;
-  esac
 
   command_exists brew || return 1
   brew_prefix="$(brew --prefix 2>/dev/null || true)"
@@ -4240,10 +4655,11 @@ stop_legacy_openshell_gateway_process() {
   if [ -n "${NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR:-}" ]; then
     runtime_dir="${NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR}"
   elif [ "$gateway_port" -eq 8080 ]; then
-    runtime_dir="${HOME}/.local/state/nemoclaw/openshell-docker-gateway"
+    runtime_dir="${HOME%/}/.local/state/nemoclaw/openshell-docker-gateway"
   else
-    runtime_dir="${HOME}/.local/state/nemoclaw/openshell-docker-gateway-${gateway_port}"
+    runtime_dir="${HOME%/}/.local/state/nemoclaw/openshell-docker-gateway-${gateway_port}"
   fi
+  runtime_dir="$(collapse_duplicate_slashes "$runtime_dir")"
   pid_file="${runtime_dir}/openshell-gateway.pid"
   [ -f "$pid_file" ] || return 1
   if [ -L "$pid_file" ] || ! [ -O "$pid_file" ]; then
@@ -4448,8 +4864,9 @@ inspect_nemoclaw_openshell_gateway_user_service() {
       "$service_name" "${fragment_path:-systemctl exited with status ${inspect_status}}" >&2
     return 2
   fi
-  [ "$fragment_path" = "$service_path" ] \
-    || error "Refusing to control the OpenShell gateway because the user service does not match ${service_path}."
+  if [ -z "$fragment_path" ] || ! [ "$fragment_path" -ef "$service_path" ]; then
+    error "Refusing to control the OpenShell gateway because the user service does not match ${service_path}."
+  fi
   if gateway_bin="$(resolve_openshell_gateway_bin_for_user_service "$service_name")"; then
     :
   else
@@ -4667,10 +5084,21 @@ preinstall_backup_and_retire_legacy_gateway() {
   fi
 
   confirm_legacy_managed_image_recovery "$reg_file"
+  local supported_range="" min_openshell_version="" max_openshell_version=""
+  supported_range="$(resolve_current_openshell_version_range || true)"
+  if [[ -n "$supported_range" ]]; then
+    read -r min_openshell_version max_openshell_version <<<"$supported_range"
+  fi
+  local retire_legacy_forwards=false
+  if [[ -n "$old_openshell_version" && -n "$supported_range" ]] \
+    && { ! version_gte "$old_openshell_version" "$min_openshell_version" \
+      || ! version_gte "$max_openshell_version" "$old_openshell_version"; }; then
+    retire_legacy_forwards=true
+  fi
   info "Backing up ${sandbox_count} sandbox(es) before upgrading OpenShell…"
-  if ! run_preupgrade_backup; then
-    if legacy_openshell_gateway_upgrade_needed "$old_openshell_version"; then
-      error "Pre-upgrade backup failed. Aborting before retiring the legacy OpenShell gateway."
+  if ! run_preupgrade_backup "$retire_legacy_forwards"; then
+    if [[ "$retire_legacy_forwards" == true ]]; then
+      error "Pre-upgrade backup failed, or exact legacy dashboard forward retirement could not be proved. The gateway was not retired, and sandbox backups were preserved if they completed."
     fi
     error "Pre-upgrade backup stopped the installer. Resolve every reported sandbox backup failure or skipped sandbox using the CLI output above, then rerun the installer."
   fi
@@ -4682,15 +5110,24 @@ preinstall_backup_and_retire_legacy_gateway() {
   # Retire a backed-up gateway before install-openshell replaces an out-of-range
   # component set. Leaving the old gateway process alive makes the new CLI's
   # schema preflight fail before sandbox recovery can recreate it.
-  local supported_range="" min_openshell_version="" max_openshell_version=""
-  if ! supported_range="$(resolve_current_openshell_version_range)"; then
+  if [[ -z "$supported_range" ]]; then
     error "Could not resolve the current OpenShell version range. Existing gateway and sandbox state were left unchanged after backup."
   fi
-  read -r min_openshell_version max_openshell_version <<<"$supported_range"
   [ -n "$old_openshell_version" ] \
     || error "Could not determine the installed OpenShell version. The installer stopped after backup without retiring the gateway."
   if ! version_gte "$old_openshell_version" "$min_openshell_version" \
     || ! version_gte "$max_openshell_version" "$old_openshell_version"; then
+    local replacement_installer="${NEMOCLAW_SOURCE_ROOT}/scripts/install-openshell.sh"
+    # Older helpers ignore unknown arguments and would install during preparation.
+    # shellcheck disable=SC2016 # Match the helper's literal positional-argument expression.
+    if ! grep -qF 'if [[ "${1:-}" == --prepare-install-directory ]]; then' "$replacement_installer"; then
+      error "The prepared source cannot verify an OpenShell replacement destination before installation. The gateway was not retired, and sandbox backups were preserved. Use a current installer source, then rerun."
+    fi
+    if ! _NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR="$(
+      bash "$replacement_installer" --prepare-install-directory
+    )"; then
+      error "Could not prepare a safe OpenShell replacement destination. The gateway was not retired, and sandbox backups were preserved."
+    fi
     info "Retiring OpenShell ${old_openshell_version} gateway before installing current OpenShell…"
     if [ "$gateway_name" = "nemoclaw" ]; then
       openshell gateway destroy -g "$gateway_name" >/dev/null 2>&1 \
@@ -4953,18 +5390,19 @@ run_installer_host_preflight() {
           hasExplicitDeferredN1xOnboardingIntent,
         } = require(onboardAdmissionPath);
         const { loadGatewayManagementDeclaration } = require(gatewayManagementPath);
-        const { configuredRuntimeProviderOwnsHostReadiness } = require(gatewayRuntimePath);
+        const { configuredRuntimeProviderReadinessAuthority } = require(gatewayRuntimePath);
         const host = assessHost();
         const gatewayManagement = loadGatewayManagementDeclaration();
         const allowStorageRemediation =
           gatewayManagement.ok &&
           (gatewayManagement.declaration === null ||
             gatewayManagement.declaration?.mode === "nemoclaw-managed");
-        const selectedRuntimeOwnsHostReadiness =
-          configuredRuntimeProviderOwnsHostReadiness({
+        const selectedRuntimeAuthority =
+          configuredRuntimeProviderReadinessAuthority({
             environment: process.env,
             platform: process.platform,
           });
+        const selectedRuntimeOwnsHostReadiness = selectedRuntimeAuthority?.ownsHostReadiness === true;
         const actions = planHostAdvisories(host, {
           providerOwnsHostReadiness: selectedRuntimeOwnsHostReadiness,
         });
@@ -4976,6 +5414,7 @@ run_installer_host_preflight() {
             detectHostGpuPlatform: () => host.hostGpuPlatform,
             detectNvidiaDriverVersion: () => host.nvidiaDriverVersion,
             collectPlatformIdentity: () => ({}),
+            runtimeProvider: selectedRuntimeAuthority ?? undefined,
           }
         );
         const admission = evaluateOnboardReadinessAdmission(readiness, {
@@ -5192,41 +5631,78 @@ recover_preexisting_sandboxes_before_onboard() {
   return 1
 }
 
-validate_deferred_hermes_onboarding_request() {
+agent_supports_deferred_onboarding() {
+  local agent_name="${NEMOCLAW_AGENT:-openclaw}"
+  case "$agent_name" in
+    "" | *[!a-z0-9-]*) return 1 ;;
+  esac
+  local manifest_path="${NEMOCLAW_SOURCE_ROOT}/agents/${agent_name}/manifest.yaml"
+  [[ -f "$manifest_path" ]] || return 1
+  grep -Eq '^deferred_onboarding:[[:space:]]*true[[:space:]]*$' "$manifest_path"
+}
+
+validate_retired_inference_provider() {
+  local provider
+  provider="$(printf '%s' "${NEMOCLAW_PROVIDER:-}" | tr '[:upper:]_' '[:lower:]-' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+  case "$provider" in
+    routed | nvidia-router)
+      error "Model Router has been removed; choose a supported inference provider."
+      ;;
+  esac
+}
+
+validate_deferred_onboarding_request() {
   [[ "${DEFER_ONBOARDING:-}" == "1" ]] || return 0
 
-  if [[ "${NEMOCLAW_AGENT:-openclaw}" != "hermes" ]]; then
-    error "--defer-onboarding currently requires NEMOCLAW_AGENT=hermes."
+  if ! agent_supports_deferred_onboarding; then
+    error "--defer-onboarding is not supported for NEMOCLAW_AGENT=${NEMOCLAW_AGENT:-openclaw}."
   fi
   if [[ "${NEMOCLAW_ENABLE_LOCAL_MODEL_PROFILE:-}" == "1" ]]; then
     error "--defer-onboarding does not support a local model profile."
   fi
   case "${NEMOCLAW_PROVIDER:-build}" in
-    build | cloud | routed) ;;
+    build | cloud) ;;
     *)
-      error "--defer-onboarding currently supports NVIDIA hosted inference only. Use NEMOCLAW_PROVIDER=build, cloud, or routed."
+      error "--defer-onboarding currently supports NVIDIA hosted inference only. Use NEMOCLAW_PROVIDER=build or cloud."
       ;;
   esac
 }
 
-should_defer_hermes_onboarding() {
-  local registered_sandbox_count="${1:-0}"
-  local provider_key="${NEMOCLAW_PROVIDER_KEY:-}"
-  [[ "${DEFER_ONBOARDING:-}" == "1" ]] || return 1
-  [[ "${NEMOCLAW_AGENT:-openclaw}" == "hermes" ]] || return 1
-  [[ "$registered_sandbox_count" == "0" ]] || return 1
-  [[ -z "${NVIDIA_INFERENCE_API_KEY:-}" ]] || return 1
-  [[ -z "${NVIDIA_API_KEY:-}" ]] || return 1
+resolve_deferred_onboarding_decision() {
+  local cli_runner="$1"
+  local registered_sandbox_count="${2:-0}"
+  local decision=""
+  if ! decision="$(
+    "$cli_runner" internal installer plan \
+      --defer-onboarding \
+      --deferred-onboarding-supported \
+      --registered-sandbox-count "$registered_sandbox_count" \
+      --deferred-onboarding-decision
+  )"; then
+    error "Could not resolve the deferred-onboarding installer decision."
+  fi
+  printf '%s' "$decision"
+}
 
-  provider_key="${provider_key#"${provider_key%%[![:space:]]*}"}"
-  provider_key="${provider_key%"${provider_key##*[![:space:]]}"}"
-  provider_key="$(printf '%s' "$provider_key" | tr '[:upper:]' '[:lower:]')"
-  # Keep this list aligned with PROVIDER_KEY_ROUTE_VALUES in
-  # src/lib/onboard/providers.ts. These values select a route; they are not
-  # inference credentials.
-  case "$provider_key" in
-    "" | inference | cloud | nim | vllm | open-router | openrouterai | anthropiccompatible | hermes | hermes-provider | hermesprovider | nous | nous-portal | build | openrouter | openai | anthropic | gemini | ollama | llama-cpp | install-llama-cpp | custom | nim-local | routed | install-vllm | install-ollama | install-windows-ollama | start-windows-ollama) ;;
-    *) return 1 ;;
+should_defer_onboarding() {
+  local cli_runner="$1"
+  local registered_sandbox_count="${2:-0}"
+  local decision=""
+  [[ "${DEFER_ONBOARDING:-}" == "1" ]] || return 1
+  decision="$(resolve_deferred_onboarding_decision "$cli_runner" "$registered_sandbox_count")"
+  case "$decision" in
+    defer) return 0 ;;
+    credential-present | existing-sandbox | not-requested) return 1 ;;
+    unsupported-agent)
+      error "--defer-onboarding is not supported for NEMOCLAW_AGENT=${NEMOCLAW_AGENT:-openclaw}."
+      ;;
+    unsupported-local-model)
+      error "--defer-onboarding does not support a local model profile."
+      ;;
+    unsupported-provider)
+      error "--defer-onboarding currently supports NVIDIA hosted inference only. Use NEMOCLAW_PROVIDER=build or cloud."
+      ;;
+    *) error "Unexpected deferred-onboarding installer decision: ${decision:-empty}." ;;
   esac
 }
 
@@ -5828,8 +6304,19 @@ n1x_pci_identity_is_valid() {
   [[ "$vendor" = "0x10de" && "$pci_class" =~ ^0x03[0-9a-f]{4}$ ]]
 }
 
+# Generated from bin/lib/n1x-pci-policy.json. Update with node --no-warnings scripts/lib/generate-n1x-pci-policy.mts.
+# n1x-pci-policy:begin
+n1x_pci_device_is_known() {
+  case "${1:-}" in
+    0x2e03 | 0x2e06 | 0x2e13 | 0x2e02 | 0x2e2a) return 0 ;;
+  esac
+  return 1
+}
+# n1x-pci-policy:end
+
 n1x_has_pci_gpu() {
-  local pci_root="" pci_device="" vendor="" pci_class="" scanned=0
+  local pci_root="" pci_device="" vendor="" pci_class="" device="" scanned=0
+  local require_known_device="${1:-0}"
   pci_root="$(n1x_pci_devices_path)"
   [ -d "$pci_root" ] || return 1
   for pci_device in "$pci_root"/*; do
@@ -5843,7 +6330,12 @@ n1x_has_pci_gpu() {
     fi
     vendor="${vendor//[[:space:]]/}"
     pci_class="${pci_class//[[:space:]]/}"
-    n1x_pci_identity_is_valid "$vendor" "$pci_class" && return 0
+    n1x_pci_identity_is_valid "$vendor" "$pci_class" || continue
+    [ "$require_known_device" = "1" ] || return 0
+    device="$(head -c 65 "$pci_device/device" 2>/dev/null)" || continue
+    [ "${#device}" -le 64 ] || continue
+    device="$(printf "%s" "$device" | tr '[:upper:]' '[:lower:]')"
+    n1x_pci_device_is_known "$device" && return 0
   done
   return 1
 }
@@ -5854,7 +6346,33 @@ is_n1x_host() {
     arm64 | aarch64) ;;
     *) return 1 ;;
   esac
-  n1x_fastos_release_is_trusted && n1x_has_pci_gpu
+  if n1x_fastos_release_is_trusted; then
+    n1x_has_pci_gpu
+    return "$?"
+  fi
+  local marker=""
+  marker="$(n1x_fastos_release_path)"
+  # Only an absent marker enables hardware inference; invalid or linked markers stay blocked.
+  [ ! -e "$marker" ] && [ ! -L "$marker" ] || return 1
+  n1x_has_pci_gpu 1
+}
+
+# Concept ISO 1.0.2 reports an NVIDIA BOS kernel but has no FastOS marker.
+# This signal only explains why the Deferred preview was not offered; it does
+# not qualify the host for N1x or waive any readiness finding.
+is_nvidia_bos_arm64_host_without_n1x_marker() {
+  [ "$(uname -s 2>/dev/null)" = "Linux" ] || return 1
+  case "$(uname -m 2>/dev/null)" in
+    arm64 | aarch64) ;;
+    *) return 1 ;;
+  esac
+  case "$(uname -r 2>/dev/null)" in
+    *-nvidia-bos) ;;
+    *) return 1 ;;
+  esac
+  local marker=""
+  marker="$(n1x_fastos_release_path)"
+  [ ! -e "$marker" ] && [ ! -L "$marker" ]
 }
 
 detect_express_platform() {
@@ -5929,6 +6447,8 @@ validate_express_platform_boundary() {
 }
 
 STATION_ULTRA_VLLM_MODEL="nemotron-3-ultra-550b-a55b"
+STATION_SUPER_VL_VLLM_MODEL="nemotron-3.5-super-vl-120b"
+STATION_SUPER_VL_SERVED_MODEL="nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4"
 STATION_ULTRA_SERVED_MODEL="nvidia/nemotron-3-ultra-550b-a55b"
 STATION_ULTRA_DUAL_SERVED_MODEL="nemotron-ultra"
 STATION_ULTRA_LEGACY_VLLM_IMAGE="vllm/vllm-openai@sha256:0fec7ec5f3e6bc168e54899935fb0557da908a4832a1dbc88e2debcf2f889416"
@@ -5969,6 +6489,26 @@ fail_station_deepseek_terminal_required() {
 
 fail_force_station_terminal_required() {
   error "--force-station-install selects the DGX Station express prompt, which needs an interactive terminal. Re-run from a terminal (for a curl|bash pipe, /dev/tty must be available), or omit --force-station-install."
+}
+
+validate_noninteractive_express_install() {
+  [ "${EXPRESS_INSTALL:-}" = "1" ] || return 0
+  [ "$1" = "DGX Station" ] \
+    || error "--express-install requires a supported DGX Station (detected: ${1:-unsupported platform})."
+  [ "${ACCEPT_THIRD_PARTY_SOFTWARE:-${NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE:-}}" = "1" ] \
+    || error "--express-install requires --yes-i-accept-third-party-software or NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE=1."
+  if [ "${STATION_DEEPSEEK:-}" = "1" ] || [ "${FORCE_STATION_INSTALL:-}" = "1" ]; then
+    error "--express-install cannot be combined with the interactive --station-deepseek or --force-station-install flags."
+  fi
+  [ "${DEFER_ONBOARDING:-}" != "1" ] \
+    || error "--express-install cannot be combined with --defer-onboarding."
+  [ "${NEMOCLAW_NO_EXPRESS:-}" != "1" ] \
+    || error "--express-install cannot be combined with NEMOCLAW_NO_EXPRESS=1 or a local model profile."
+  [ -z "${NEMOCLAW_PROVIDER:-}" ] \
+    || error "--express-install selects its provider; remove NEMOCLAW_PROVIDER."
+  [ -z "${NEMOCLAW_NON_INTERACTIVE_SUDO_MODE:-}" ] \
+    || error "--express-install cannot enable sudo prompts; unset NEMOCLAW_NON_INTERACTIVE_SUDO_MODE."
+  _STATION_INSTALL_MODE="express"
 }
 
 validate_force_station_install_override() {
@@ -6060,6 +6600,7 @@ preflight_explicit_express_flags() {
   _PREFLIGHT_EXPRESS_PLATFORM="$(detect_express_platform)" \
     || error "Cannot classify NVIDIA platform identity. Refusing to continue installation."
   validate_express_platform_boundary "$_PREFLIGHT_EXPRESS_PLATFORM"
+  validate_noninteractive_express_install "$_PREFLIGHT_EXPRESS_PLATFORM"
   validate_force_station_install_override "$_PREFLIGHT_EXPRESS_PLATFORM"
   validate_station_deepseek_override "$_PREFLIGHT_EXPRESS_PLATFORM"
 }
@@ -6073,15 +6614,13 @@ configure_station_express_model() {
     NEMOCLAW_VLLM_MODEL="$STATION_DEEPSEEK_VLLM_MODEL"
     NEMOCLAW_MODEL="$STATION_DEEPSEEK_SERVED_MODEL"
   elif [ -z "$selected_model" ]; then
-    if [ "${_STATION_INSTALL_MODE:-}" = "express" ] || [ -n "${NEMOCLAW_DGX_STATION_PEER:-}" ]; then
-      # Station Express keeps its single-host Ultra default. Pair qualification
-      # changes only the serving topology. An explicit peer also selects Ultra
-      # for a provider-driven, non-interactive pair setup.
+    if [ -n "${NEMOCLAW_DGX_STATION_PEER:-}" ]; then
+      # Super VL is single-host only. Explicit peers retain the Ultra recipe.
       NEMOCLAW_VLLM_MODEL="$STATION_ULTRA_VLLM_MODEL"
       NEMOCLAW_MODEL="$STATION_ULTRA_SERVED_MODEL"
     else
-      # A direct provider selection outside Express keeps the Station profile
-      # default unless the operator selects a model or peer.
+      # The catalog owns the single-Station default for Express and direct
+      # provider setup. Keep automatic intent available for pair discovery.
       unset NEMOCLAW_VLLM_MODEL
     fi
   else
@@ -6089,6 +6628,10 @@ configure_station_express_model() {
       || error "NEMOCLAW_VLLM_MODEL=auto is reserved for DGX Station reboot-resume state. Unset NEMOCLAW_VLLM_MODEL to request automatic selection."
     _STATION_EXPRESS_MODEL_WAS_EXPLICIT=1
     case "$selected_model" in
+      "$STATION_SUPER_VL_VLLM_MODEL" | "$STATION_SUPER_VL_SERVED_MODEL" | "nvidia/nvidia-nemotron-3.5-super-vl-120b-a12b-nvfp4")
+        NEMOCLAW_VLLM_MODEL="$STATION_SUPER_VL_VLLM_MODEL"
+        NEMOCLAW_MODEL="$STATION_SUPER_VL_SERVED_MODEL"
+        ;;
       "$STATION_ULTRA_VLLM_MODEL" | "nvidia/nvidia-nemotron-3-ultra-550b-a55b-nvfp4")
         NEMOCLAW_MODEL="$STATION_ULTRA_SERVED_MODEL"
         ;;
@@ -6459,6 +7002,7 @@ save_station_express_resume() {
   assert_station_express_resume_file_safe "$state_file"
   _STATION_EXPRESS_RESUME_REVISION="$revision"
   _STATION_EXPRESS_RESUME_GENERATION="$generation"
+  export NEMOCLAW_STATION_EXPRESS_RECEIPT_GENERATION="$generation"
   _STATION_EXPRESS_RESUME_AGENT="$agent"
   _STATION_EXPRESS_RESUME_SANDBOX="$sandbox"
   _STATION_EXPRESS_RESUME_POLICY_TIER="$policy_tier"
@@ -6640,7 +7184,9 @@ activate_express_install() {
   fi
   NON_INTERACTIVE=1
   export NEMOCLAW_NON_INTERACTIVE=1
-  export NEMOCLAW_NON_INTERACTIVE_SUDO_MODE=prompt
+  if [ "${EXPRESS_INSTALL:-}" != "1" ]; then
+    export NEMOCLAW_NON_INTERACTIVE_SUDO_MODE=prompt
+  fi
   export NEMOCLAW_YES=1
   export NEMOCLAW_POLICY_MODE=suggested
   unset NEMOCLAW_STATION_EXPRESS
@@ -6709,7 +7255,13 @@ run_station_host_preparation() {
   if [ "${FORCE_STATION_INSTALL:-}" = "1" ]; then
     helper_args+=(--force-station-install)
   fi
-  bash "$helper" "${helper_args[@]}" 2>&1 | filter_station_host_preparation_output
+  if [ "${EXPRESS_INSTALL:-}" = "1" ]; then
+    sudo -n true >/dev/null 2>&1 \
+      || error "--express-install requires non-interactive sudo for Station host preparation. Ask the host operator to prepare the required access."
+    NEMOCLAW_STATION_PREP_SUDO_NONINTERACTIVE=1 bash "$helper" "${helper_args[@]}" 2>&1 | filter_station_host_preparation_output
+  else
+    bash "$helper" "${helper_args[@]}" 2>&1 | filter_station_host_preparation_output
+  fi
 }
 
 filter_station_host_preparation_output() {
@@ -7016,19 +7568,27 @@ ensure_station_express_pair() {
         || error "Dual DGX Station preparation returned an inconsistent reboot result; refusing to continue."
       [ "${_STATION_EXPRESS_DEFERRED_MANAGED_PAIR:-0}" != "1" ] \
         || error "The running managed dual-Station head could not be matched to its trusted reciprocal peer; refusing single-Station fallback."
-      [ "${_STATION_EXPRESS_MIGRATING_LEGACY_HEAD:-0}" != "1" ] \
-        || error "The running legacy single-Station head could not be matched to a trusted reciprocal peer; refusing migration and single-Station fallback."
       [ -z "${NEMOCLAW_DGX_STATION_PEER:-}" ] \
         || error "The explicit DGX Station peer could not be qualified; refusing single-Station fallback."
       station_dual_pair_resume_pending \
         && error "Dual DGX Station preparation returned a single-Station result while exact pair resume state is pending; refusing to discard it."
+      if [ "${_STATION_EXPRESS_MIGRATING_LEGACY_HEAD:-0}" = "1" ]; then
+        # An implicit peer miss keeps the existing single-Station workload.
+        # Recheck its ownership before continuing without host preparation.
+        station_migratable_legacy_single_head_running \
+          || error "The nemoclaw-vllm container no longer matches the legacy image ($STATION_ULTRA_LEGACY_VLLM_IMAGE) and ownership contract after peer discovery. Inspect it with 'docker inspect nemoclaw-vllm'; restore the original single-Station workload before retrying, or stop this upgrade if the change was intentional."
+      fi
       if [ "${_STATION_EXPRESS_MODEL_WAS_EXPLICIT:-0}" = "0" ]; then
-        NEMOCLAW_VLLM_MODEL="$STATION_ULTRA_VLLM_MODEL"
-        NEMOCLAW_MODEL="$STATION_ULTRA_SERVED_MODEL"
-        export NEMOCLAW_VLLM_MODEL NEMOCLAW_MODEL
+        if [ "${_STATION_EXPRESS_MIGRATING_LEGACY_HEAD:-0}" = "1" ]; then
+          NEMOCLAW_VLLM_MODEL="$STATION_ULTRA_VLLM_MODEL"
+          NEMOCLAW_MODEL="$STATION_ULTRA_SERVED_MODEL"
+          export NEMOCLAW_VLLM_MODEL NEMOCLAW_MODEL
+        else
+          unset NEMOCLAW_VLLM_MODEL NEMOCLAW_MODEL
+        fi
       fi
       unset NEMOCLAW_DGX_STATION_SSH_BINDING
-      info "No eligible reciprocal dual-DGX Station pair is available; using the existing single-Station Ultra recipe."
+      info "No eligible reciprocal dual-DGX Station pair is available; using single-Station model ${NEMOCLAW_VLLM_MODEL:-selected by the serving catalog}."
       ;;
     ready)
       [ "$status" -eq 0 ] \
@@ -7077,6 +7637,7 @@ clear_station_dual_pair_resume() {
 # Station and portable preparation own their target; ordinary installs use early admission.
 prepare_installer_host() {
   maybe_offer_express_install
+  validate_deferred_onboarding_request
   # Reject conflicting explicit Station selections and pending-pair bypasses
   # before the local host-preparation helper can mutate packages or Docker.
   validate_station_pair_selection
@@ -7101,10 +7662,6 @@ prepare_installer_host() {
   ensure_openshell_build_deps
 }
 
-# Prompt the user to opt into express install on qualified platforms or the
-# Deferred N1x preview. Sets non-interactive + provider/model env vars when accepted. Skipped when
-# the user already passed --non-interactive, set NEMOCLAW_PROVIDER, or has
-# no TTY.
 describe_express_install() {
   local platform="$1"
   local inference_summary=""
@@ -7151,8 +7708,8 @@ describe_express_install() {
         esac
       else
         show_hf_authentication="1"
-        inference_summary="managed local vLLM with NVIDIA Nemotron 3 Ultra 550B and automatic Station topology selection"
-        inference_disclosure="A pretrusted reciprocal dual-Station pair selects distributed serving; otherwise NemoClaw uses the existing single-Station Ultra recipe. The pinned image and approximately 352 GB model are pulled only after topology qualification."
+        inference_summary="managed local vLLM with NVIDIA Nemotron 3.5 Super VL and automatic Station topology selection"
+        inference_disclosure="One Station uses Super VL NVFP4 + MTP with 49,152-token context and a pinned public vLLM nightly (experimental). A pretrusted reciprocal dual-Station pair selects distributed Ultra serving. Downloads start only after topology qualification: approximately 75 GB for Super VL or 352 GB for Ultra. Explicit Ultra selection remains available; existing workloads are not automatically switched."
       fi
       case "$(classify_dgx_station_release)" in
         supported-dgx-os)
@@ -7252,6 +7809,7 @@ maybe_offer_express_install() {
   platform="$(detect_express_platform)" \
     || error "Cannot classify NVIDIA platform identity. Refusing to continue installation."
   validate_express_platform_boundary "$platform"
+  validate_noninteractive_express_install "$platform"
   validate_force_station_install_override "$platform"
   validate_station_deepseek_override "$platform"
 
@@ -7278,8 +7836,12 @@ maybe_offer_express_install() {
     resume_loaded_station_install "$platform"
     return 0
   fi
-  # Not on a platform we have an express recipe for — say nothing.
+  # Explain an unqualified Concept ISO-style host without overriding hardware detection.
   if [ -z "$platform" ]; then
+    if is_nvidia_bos_arm64_host_without_n1x_marker; then
+      warn "NVIDIA BOS ARM64 host has no /etc/fastos-release, as reported for Concept ISO 1.0.2."
+      warn "The Deferred N1x Express preview requires a trusted N1x FASTOS marker or recognized N1x PCI identity. Continuing with ordinary onboarding."
+    fi
     return 0
   fi
   # On a detected Express platform but a skip condition applies — explain why so
@@ -7321,6 +7883,11 @@ maybe_offer_express_install() {
   if [ "$platform" = "DGX Station" ] && [[ -e "$resume_file" || -L "$resume_file" ]]; then
     load_station_express_resume
     resume_loaded_station_install "$platform"
+    return 0
+  fi
+  if [ "${EXPRESS_INSTALL:-}" = "1" ]; then
+    activate_express_install "$platform"
+    info "Using express install for ${platform}."
     return 0
   fi
   if [ "${NON_INTERACTIVE:-}" = "1" ]; then
@@ -7462,6 +8029,7 @@ main() {
   FORCE_FRESH_INSTALL=""
   STATION_DEEPSEEK=""
   FORCE_STATION_INSTALL=""
+  EXPRESS_INSTALL=""
   LOCAL_MODEL_RUNTIME=""
   EXPERIMENTAL_PROFILE="${NEMOCLAW_EXPERIMENTAL_PROFILE:-}"
   local expect_experimental_profile=""
@@ -7472,6 +8040,11 @@ main() {
       continue
     fi
     case "$arg" in
+      --express-install)
+        EXPRESS_INSTALL=1
+        NON_INTERACTIVE=1
+        NON_INTERACTIVE_SOURCE="the --express-install flag"
+        ;;
       --non-interactive)
         NON_INTERACTIVE=1
         NON_INTERACTIVE_SOURCE="the --non-interactive flag"
@@ -7511,6 +8084,8 @@ main() {
   done
   [[ -z "$expect_experimental_profile" ]] \
     || error "Missing value for --experimental-profile (expected: portable)."
+  NEMOCLAW_TELEMETRY_INSTALLER_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%S).000Z"
+  export NEMOCLAW_TELEMETRY_INSTALLER_STARTED_AT
   case "$EXPERIMENTAL_PROFILE" in
     "") unset NEMOCLAW_EXPERIMENTAL_PROFILE ;;
     portable) export NEMOCLAW_EXPERIMENTAL_PROFILE="$EXPERIMENTAL_PROFILE" ;;
@@ -7547,7 +8122,7 @@ main() {
     && { [ -n "${NEMOCLAW_PROVIDER:-}" ] || [ -n "${NEMOCLAW_MODEL:-}" ]; }; then
     error "The local model profile does not accept NEMOCLAW_PROVIDER or NEMOCLAW_MODEL overrides."
   fi
-  validate_deferred_hermes_onboarding_request
+  validate_deferred_onboarding_request
   # If the user explicitly accepted the third-party-software notice, treat
   # that as non-interactive intent for the rest of the run too — show_usage_notice
   # is only one of several phase-3 steps that need a TTY or --non-interactive
@@ -7572,6 +8147,7 @@ main() {
   # Validate service-port overrides before dependency installation or any
   # other host mutation. The installed CLI applies the same canonical-decimal
   # contract when it consumes these forwarded values.
+  validate_retired_inference_provider
   validate_forwarded_service_port_overrides
 
   load_station_vllm_conflict_helpers
@@ -7614,11 +8190,8 @@ main() {
   # provider/model/policy + non-interactive vars; license acceptance is
   # already recorded by preflight above. Station selection runs its pinned
   # host prerequisite preparation before the generic Docker bootstrap.
+  _installer_telemetry_begin before
   prepare_installer_host
-
-  # Express selection can change the provider after the initial argument
-  # validation. Recheck the deferred-onboarding scope before installation.
-  validate_deferred_hermes_onboarding_request
 
   install_nemoclaw_before_onboarding
 
@@ -7646,9 +8219,12 @@ main() {
       warn "Consider destroying existing sessions with '${_CLI_BIN} <name> destroy' first."
       warn "Set NEMOCLAW_SINGLE_SESSION=1 to abort the installer when sessions are active."
     fi
-    if should_defer_hermes_onboarding "$_registered_sandbox_count"; then
-      info "NVIDIA inference credentials are absent. Hermes onboarding did not run."
+    if should_defer_onboarding "$_cli_runner" "$_registered_sandbox_count"; then
+      _INSTALLER_TELEMETRY_OUTCOME=completed
+      _INSTALLER_TELEMETRY_SCOPE=cli
+      info "NVIDIA inference credentials are absent. $(agent_display_name "${NEMOCLAW_AGENT:-openclaw}") onboarding did not run."
     else
+      _INSTALLER_TELEMETRY_SCOPE=sandbox
       if ! recover_preexisting_sandboxes_before_onboard "$_cli_runner"; then
         finalize_install
         return 1
@@ -7657,15 +8233,18 @@ main() {
       local _run_onboard_after_recovery=false
       if [[ "${_PREEXISTING_SANDBOX_RECOVERY_RAN:-false}" == true ]]; then
         if [[ "${_PREEXISTING_SANDBOX_RECOVERY_UNCONFIRMED:-false}" == true ]]; then
+          _INSTALLER_TELEMETRY_OUTCOME=unverified
           warn "Recovery output could not be inspected; skipping generic onboarding."
         elif [[ "${_PREEXISTING_SANDBOX_ORPHANED:-false}" == true ]]; then
           # #6520: do not claim recovery when recorded sandboxes are stranded.
+          _INSTALLER_TELEMETRY_OUTCOME=skipped
           warn "Some recorded sandboxes could not be recovered; skipping generic onboarding."
         elif [[ "${_SELECTED_EXPRESS_PLATFORM:-}" == "DGX Station" ]] \
           || [[ "${_STATION_EXPRESS_RESUME_LOADED:-}" == "1" ]] \
           || station_express_receipt_retirement_pending; then
           _run_onboard_after_recovery=true
         else
+          _INSTALLER_TELEMETRY_OUTCOME=completed
           info "Existing sandboxes recovered; skipping generic onboarding."
         fi
       else
@@ -7679,6 +8258,7 @@ main() {
           fi
           run_onboard || fail_onboarding "$?"
           ONBOARD_RAN=true
+          _INSTALLER_TELEMETRY_OUTCOME=completed
           if [[ "${_PREEXISTING_SANDBOX_RECOVERY_RAN:-false}" != true ]]; then
             restore_onboard_forward_after_post_checks || error "Hermes host forward restore failed."
           fi
@@ -7687,6 +8267,7 @@ main() {
         elif [[ "${_PREEXISTING_SANDBOX_RECOVERY_RAN:-false}" == true ]]; then
           error "DGX Station reconciliation did not run. Fix the host prerequisites above, then rerun the installer."
         else
+          _INSTALLER_TELEMETRY_OUTCOME=skipped
           warn "Skipping onboarding until the host prerequisites above are fixed."
         fi
       fi
@@ -7697,6 +8278,9 @@ main() {
 
   finalize_install
   clear_station_resume_after_completed_onboarding
+  if [[ "$_INSTALLER_TELEMETRY_OUTCOME" == completed ]]; then
+    _INSTALLER_TELEMETRY_STATE=applied
+  fi
 }
 
 clear_station_resume_after_completed_onboarding() {

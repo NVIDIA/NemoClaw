@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { OperatorRefusalError } from "../../domain/operator-refusal";
 import { GatewayManagementDeclarationError } from "../gateway-management";
 import { GatewayStateConflictError } from "../errors/gateway-state-conflict";
 import { noteOnboardResumeHintShown } from "../resume-hint";
@@ -14,6 +15,36 @@ import {
 
 interface OnboardErrorReporter {
   error?: (message?: string) => void;
+}
+
+/** Show bounded nested causes that the launcher's outer-message rendering omits. */
+function reportNestedOnboardCauses(error: Error, deps: OnboardErrorReporter): void {
+  const pending: object[] = [error];
+  const seen = new Set<object>();
+  for (let index = 0; index < pending.length && index < 9; index += 1) {
+    const current = pending[index]!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const message = Object.getOwnPropertyDescriptor(current, "message")?.value;
+    if (index > 0 && typeof message === "string") {
+      // Redact multiline values before joining or truncating their diagnostic.
+      const text = redactOnboardErrorText(message)
+        .replace(/[\r\n]+/gu, " ")
+        .slice(0, 240);
+      reportOnboardCommandError(deps, `  Onboarding cause: ${text}`);
+    }
+    const members = Object.getOwnPropertyDescriptor(current, "errors")?.value;
+    const children: unknown[] = [Object.getOwnPropertyDescriptor(current, "cause")?.value];
+    if (Array.isArray(members)) {
+      for (let member = 0; member < Math.min(members.length, 8); member += 1) {
+        children.push(Object.getOwnPropertyDescriptor(members, String(member))?.value);
+      }
+    }
+    for (const child of children) {
+      if (pending.length >= 9) break;
+      if (child && typeof child === "object" && !pending.includes(child)) pending.push(child);
+    }
+  }
 }
 
 /** Report operator errors without exposing multiline secrets or truncating later recovery lines. */
@@ -32,9 +63,9 @@ export function handleOnboardCommandError(
   const sanitizedError = sanitizeOnboardFailure(error);
   if (cancellationCode === "SIGINT") {
     // The prompt has already restored terminal state and re-raised SIGINT.
-    // Let the onboard signal handler print resumable-step guidance and
-    // preserve status 130 without leaking this rejected prompt error through
-    // oclif as a raw stack trace (#7439).
+    // Preserve interruption if the event loop drains before signal delivery,
+    // without sending the rejected prompt through Oclif's error renderer.
+    process.exitCode = 130;
     return null;
   }
   // A rejected NEMOCLAW_GATEWAY_MANAGEMENT contract is operator input error,
@@ -54,6 +85,14 @@ export function handleOnboardCommandError(
   if (sanitizedError instanceof OnboardRestoreSnapshotDriftError) {
     return reportOnboardCommandError(deps, `  ${sanitizedError.message}`);
   }
+  // The launcher joins a rethrown message into one line, which buried the
+  // administrator command mid-sentence (#13811). Print each line instead.
+  if (sanitizedError instanceof OperatorRefusalError) {
+    return reportOnboardCommandError(
+      deps,
+      sanitizedError.lines.map((line) => `  ${line}`).join("\n"),
+    );
+  }
   // Gateway-authority refusals are reported, never rethrown. Recreation is not
   // selected in one place: `--recreate-sandbox` sets the flag, but `runOnboard`
   // independently honours NEMOCLAW_RECREATE_SANDBOX and reaches the same
@@ -71,6 +110,11 @@ export function handleOnboardCommandError(
   // print a clear message and exit non-zero instead of either crashing with
   // a stack trace or — as in the original bug — exiting 0 silently (#5976).
   if (cancellationCode !== "EOF") {
+    try {
+      reportNestedOnboardCauses(sanitizedError, deps);
+    } catch {
+      // A diagnostic sink must not replace the original onboarding failure.
+    }
     throw sanitizedError;
   }
   return reportOnboardCommandError(deps, "  Installation cancelled");

@@ -12,13 +12,15 @@ import {
 import { createCliOpenShellSandboxLookup } from "../../adapters/openshell/sandbox-observer-cli";
 import { G, R } from "../../cli/terminal-style";
 import * as nim from "../../inference/nim";
+import { normalizeRuntimeProviderIdentity } from "../../onboard/runtime-provider/contract";
 import { resolveGatewayName } from "../../onboard/gateway-binding";
 import { redactFull } from "../../security/redact";
 import { registryEntryGatewayPort } from "../../state/gateway-registry";
 import * as registry from "../../state/registry";
 import type { RebuildBackupManifest } from "./rebuild-backup-phase";
 import type { RebuildBail, RebuildLog } from "./rebuild-credential-preflight";
-import { type RebuildSandboxEntry, warnUnpreservedUserManagedFiles } from "./rebuild-flow-helpers";
+import type { PreparedStoppedNativeState } from "../../state/state-directory-restore";
+import type { RebuildSandboxEntry } from "./rebuild-flow-helpers";
 import { prepareMcpBeforeBestEffortNimStop } from "./rebuild-mcp-order";
 import {
   type McpRebuildPreparation,
@@ -36,6 +38,7 @@ export type RebuildDeleteValidationResult =
   | { ok: false; message: string; code?: number };
 
 export interface RebuildDestroyPhaseInput {
+  stoppedNativeState?: PreparedStoppedNativeState;
   sandboxName: string;
   sandboxEntry: RebuildSandboxEntry;
   staleRecovery: boolean;
@@ -60,6 +63,7 @@ export interface RebuildDestroyPhaseInput {
   cleanupDockerOrphanAfterDelete?: () => void;
   onDeleted: () => void;
   onDeleteStateAmbiguous?: () => void;
+  onMcpRecoveryFailed?: () => void;
 }
 
 export type RebuildDestroyPhaseResult = McpRebuildPreparation & {
@@ -199,6 +203,20 @@ export async function runRebuildDestroyPhase(
   } = input;
   const deleteTarget = resolveRebuildDeleteTarget(sandboxName, input.sandboxEntry);
   const { gatewayName } = deleteTarget;
+  const reattachMcp = async (
+    entries: McpRebuildPreparation["detachedProviderEntries"],
+    scrubbedAdapterEntries: McpRebuildPreparation["scrubbedAdapterEntries"],
+    runtimeSelection?: OpenShellRuntimeSelection,
+  ): Promise<string | undefined> => {
+    const failure = await reattachMcpAfterDeleteFailure(
+      sandboxName,
+      entries,
+      scrubbedAdapterEntries,
+      runtimeSelection,
+    );
+    if (failure != null) input.onMcpRecoveryFailed?.();
+    return failure;
+  };
 
   // Step 3: Delete sandbox without tearing down gateway or session.
   // sandboxDestroy() cleans up the gateway when it's the last sandbox and
@@ -209,6 +227,13 @@ export async function runRebuildDestroyPhase(
     `Registry entry: agent=${sbMeta?.agent}, agentVersion=${sbMeta?.agentVersion}, nimContainer=${sbMeta?.nimContainer}`,
   );
   const stopNimBestEffort = (): void => {
+    if (
+      normalizeRuntimeProviderIdentity(
+        sbMeta?.openshellDriver ?? input.sandboxEntry.openshellDriver,
+      ) !== "docker"
+    ) {
+      return;
+    }
     try {
       if (sbMeta && sbMeta.nimContainer) {
         log(`Stopping NIM container: ${sbMeta.nimContainer}`);
@@ -233,17 +258,11 @@ export async function runRebuildDestroyPhase(
         bail,
         input.runtimeSelection,
         input.mcpEntries ?? [],
+        ...(input.stoppedNativeState ? ([input.stoppedNativeState] as const) : ([] as const)),
       );
       return preparation;
     },
     afterPrepare: async (preparation) => {
-      // MCP preparation removes only adapter entries whose exact ownership
-      // fingerprints match the registry. Probe afterward so a Deep Agents
-      // user `.mcp.json` is not confused with the separate managed projection.
-      // This can block on SSH, so it must finish before the final DCode check.
-      if (!staleRecovery) {
-        warnUnpreservedUserManagedFiles(sandboxName, log, preparation.runtimeSelection);
-      }
       if (validateAfterMcpPreparation) {
         let validation: RebuildDeleteValidationResult;
         try {
@@ -257,8 +276,7 @@ export async function runRebuildDestroyPhase(
           };
         }
         if (validation.ok) return;
-        const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-          sandboxName,
+        const mcpRecoveryFailure = await reattachMcp(
           preparation.detachedProviderEntries,
           preparation.scrubbedAdapterEntries,
           preparation.runtimeSelection,
@@ -285,8 +303,7 @@ export async function runRebuildDestroyPhase(
     rebuildMcpRuntimeSelection &&
     rebuildMcpRuntimeSelection.gatewayName !== deleteTarget.gatewayName
   ) {
-    const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-      sandboxName,
+    const mcpRecoveryFailure = await reattachMcp(
       rebuildDetachedMcpProviderEntries,
       rebuildScrubbedMcpAdapterEntries,
       rebuildMcpRuntimeSelection,
@@ -319,8 +336,7 @@ export async function runRebuildDestroyPhase(
       await mcpPreparation.revalidateBeforeDelete?.();
       mcpPreparation.assertDeleteEdgeUnchanged?.();
     } catch (error) {
-      const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-        sandboxName,
+      const mcpRecoveryFailure = await reattachMcp(
         rebuildDetachedMcpProviderEntries,
         rebuildScrubbedMcpAdapterEntries,
         rebuildMcpRuntimeSelection,
@@ -338,8 +354,7 @@ export async function runRebuildDestroyPhase(
   // MCP preparation can await external systems; re-read non-MCP routing state
   // at the synchronous delete edge so those checks and deletion use one target.
   if (!rebuildDeleteTargetMatchesRegistry(deleteTarget)) {
-    const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-      sandboxName,
+    const mcpRecoveryFailure = await reattachMcp(
       rebuildDetachedMcpProviderEntries,
       rebuildScrubbedMcpAdapterEntries,
       rebuildMcpRuntimeSelection,
@@ -371,8 +386,7 @@ export async function runRebuildDestroyPhase(
       };
     }
     if (!validation.ok) {
-      const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-        sandboxName,
+      const mcpRecoveryFailure = await reattachMcp(
         rebuildDetachedMcpProviderEntries,
         rebuildScrubbedMcpAdapterEntries,
         rebuildMcpRuntimeSelection,
@@ -394,8 +408,7 @@ export async function runRebuildDestroyPhase(
   try {
     sourcePresence = recreateJournal.beginDelete();
   } catch (error) {
-    const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-      sandboxName,
+    const mcpRecoveryFailure = await reattachMcp(
       rebuildDetachedMcpProviderEntries,
       rebuildScrubbedMcpAdapterEntries,
       rebuildMcpRuntimeSelection,
@@ -414,11 +427,13 @@ export async function runRebuildDestroyPhase(
       preparation = await prepareSourceForDelete();
     } catch (error) {
       log(`Unexpected source delete preparation failure: ${redactFull(String(error))}`);
-      preparation = { ok: false, message: "Source sandbox could not be prepared for deletion." };
+      preparation = {
+        ok: false,
+        message: "Source sandbox could not be prepared for deletion.",
+      };
     }
     if (!preparation.ok) {
-      const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-        sandboxName,
+      const mcpRecoveryFailure = await reattachMcp(
         rebuildDetachedMcpProviderEntries,
         rebuildScrubbedMcpAdapterEntries,
         rebuildMcpRuntimeSelection,
@@ -454,8 +469,7 @@ export async function runRebuildDestroyPhase(
   let deletionConfirmed = alreadyGone;
   if (deleteResult?.kind === "failed") {
     if (deleteResult.error.kind === "command" && deleteResult.error.reason === "invalid_request") {
-      const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-        sandboxName,
+      const mcpRecoveryFailure = await reattachMcp(
         rebuildDetachedMcpProviderEntries,
         rebuildScrubbedMcpAdapterEntries,
         rebuildMcpRuntimeSelection,
@@ -500,8 +514,7 @@ export async function runRebuildDestroyPhase(
       console.error(
         `  Bounded exact post-delete verification confirms the original sandbox remains ${remainingSandbox.phase ?? "ready"}.`,
       );
-      const mcpRecoveryFailure = await reattachMcpAfterDeleteFailure(
-        sandboxName,
+      const mcpRecoveryFailure = await reattachMcp(
         rebuildDetachedMcpProviderEntries,
         rebuildScrubbedMcpAdapterEntries,
         rebuildMcpRuntimeSelection,

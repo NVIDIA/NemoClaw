@@ -10,7 +10,16 @@ import {
   renderHermesPortableDockerfileBuildSettings,
   type HermesPortableDockerfileBuildSettings,
 } from "../dockerfile-patch";
+import { prebuildSandboxImageIfEligible } from "../sandbox-prebuild";
 import { HERMES_PORTABLE_BUILD_CONTEXT_FILES } from "./hermes-portable-build-context-files";
+
+// Exact released Switchyard inputs, not permission to fetch arbitrary GitHub assets.
+const SWITCHYARD_ARCHIVES: Readonly<Record<string, string>> = {
+  "https://github.com/NVIDIA/NeMo-Relay-Plugins/releases/download/switchyard-plugin-0.3.0/switchyard-plugin-0.3.0-linux-x86_64.tar.gz":
+    "--checksum=sha256:d0306ee11bf44e1845f24f4fb56e4e11986ef6ac751f3abf303aef9fe1e798d2",
+  "https://github.com/NVIDIA/NeMo-Relay-Plugins/releases/download/switchyard-plugin-0.3.0/switchyard-plugin-0.3.0-linux-arm64.tar.gz":
+    "--checksum=sha256:267c4fa1b0ea07a9fdff019f4791e5042f4f68093ae27a7afb7541d323b2f720",
+};
 
 const CONTEXT_SCHEMA_VERSION = 1 as const;
 const MAX_CONTEXT_ENTRIES = 1024;
@@ -29,11 +38,16 @@ const OPEN_READ_FLAGS =
 const SOURCE_DOCKERFILE_RELATIVE_PATH = "agents/hermes/Dockerfile" as const;
 const CONTEXT_DOCKERFILE_RELATIVE_PATH = "Dockerfile" as const;
 
+// Portable retains the same image-owned non-root startup hold even though its
+// host lifecycle remains independently receipt-bound, so its staged context
+// must carry that hold and its identity-bound completion/release protocol.
 const LOCAL_COPY_SOURCES = [
   "agents/hermes/a2a-neutral.patch",
+  "agents/hermes/check-native-credentials.ts",
   "agents/hermes/config/",
   "agents/hermes/cron-restore-control.py",
   "agents/hermes/dashboard-external-host.patch",
+  "agents/hermes/dependency-security-probes.py",
   "agents/hermes/finalize-image-layout.sh",
   "agents/hermes/finalize-tirith-marker.py",
   "agents/hermes/generate-config.ts",
@@ -41,27 +55,34 @@ const LOCAL_COPY_SOURCES = [
   "agents/hermes/hermes-wrapper.py",
   "agents/hermes/host/managed-tool-gateway-matrix.json",
   "agents/hermes/image-build-probes.py",
+  "agents/hermes/install-switchyard.py",
+  "agents/hermes/install-switchyard.py",
   // Dockerfile copies the policy into build-time and runtime locations.
   "agents/hermes/managed_policy.py",
   "agents/hermes/managed_policy.py",
   "agents/hermes/mcp-config-transaction.py",
+  "agents/hermes/migrate-dashboard-state.py",
+  "agents/hermes/patch-agent-home.py",
   "agents/hermes/patch-auxiliary-token-limit.py",
   "agents/hermes/patch-cron-execution-runtime.py",
   "agents/hermes/patch-cron-restore-drain.py",
   "agents/hermes/patch-discord-recovery-permissions.py",
+  "agents/hermes/patch-external-supervisor-recovery.py",
+  "agents/hermes/patch-external-supervisor-restart.py",
   "agents/hermes/patch-gateway-process-identity.py",
   "agents/hermes/patch-gateway-runtime-metadata.py",
   "agents/hermes/patch-hermes-sqlite-temp-store.py",
   "agents/hermes/patch-langfuse-credentials.mts",
-  "agents/hermes/patch-neutral-platform-env-activation.py",
+  "agents/hermes/patch-mcp-http-proxy.py",
   "agents/hermes/patch-profile-policy-defaults.py",
   "agents/hermes/patch-session-list-preview.py",
   "agents/hermes/plugin/__init__.py",
   "agents/hermes/plugin/plugin.yaml",
+  "agents/hermes/qualify-switchyard-judge.py",
   "agents/hermes/runtime-config-guard.py",
-  "agents/hermes/secure-dir-skip-chmod.patch",
-  "agents/hermes/seed-dashboard-config.py",
+  "agents/hermes/sharp-security-probes.mts",
   "agents/hermes/start.sh",
+  "agents/hermes/switchyard-preflight.py",
   "agents/hermes/validate-cli-adapter.py",
   "agents/hermes/validate-env-secret-boundary.py",
   "nemoclaw-blueprint/",
@@ -71,26 +92,35 @@ const LOCAL_COPY_SOURCES = [
   "scripts/lib/entrypoint-env-wrapper.sh",
   "scripts/lib/openclaw-npm-remediation.mts",
   "scripts/lib/patch-bundled-npm-ip-address.mts",
+  "scripts/lib/patch-bundled-npm-undici.mts",
   "scripts/lib/reviewed-npm-archive.mts",
   "scripts/lib/reviewed-npm-audit.mts",
   "scripts/lib/reviewed-npm-identity.mts",
   "scripts/lib/sandbox-init.sh",
   "scripts/lib/sandbox-rlimits.sh",
-  "scripts/managed-bootstrap-entrypoint.c",
-  "scripts/managed-bootstrap-trampoline.sh",
+  "scripts/lib/verify-openclaw-official-plugin.mts",
   "scripts/managed-startup-hold.sh",
   "scripts/patch-bundled-npm-brace-expansion.mts",
   "scripts/patch-bundled-npm-tar.mts",
+  "scripts/security/standalone-security-package-inventory.mts",
   "scripts/upgrade-bundled-npm.mts",
   "ci/reviewed-npm-audit.json",
   "src/lib/actions/sandbox/openshell-child-visible-credentials.v0.0.116.json",
   "src/lib/hermes-managed-route.ts",
+  "src/lib/hermes-switchyard-routing.ts",
+  "src/lib/inference/native-local/agent-config.ts",
+  "src/lib/core/endpoint-url-safety.ts",
+  "src/lib/inference/native-nvidia/contract.ts",
+  "src/lib/inference/native-provider/agent-config.ts",
+  "src/lib/inference/native-provider/contract.ts",
+  "src/lib/inference/native-provider/hosted.ts",
+  "src/lib/inference-credential.ts",
   "src/lib/messaging/",
   "src/lib/messaging/channels/googlechat/runtime/hermes-adapter.py",
   "src/lib/tool-disclosure.ts",
   "src/lib/providerless-inference.ts",
   "tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-7.5.21.tgz",
-  "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-image-runtime.bundle",
+  "agents/hermes/managed-startup-image-runtime.bundle",
   "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/BUNDLED_PACKAGES.json",
   "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/THIRD_PARTY_LICENSES.txt",
   "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/mcp-tool-discovery.bundle",
@@ -167,6 +197,33 @@ export interface HermesPortableStagedBuildContext {
   readonly buildContextPath: string;
   readonly dockerfilePath: string;
   assertCurrent(): void;
+}
+
+/** Adapt the receipt-owned context to the shared generated-image handoff. */
+export async function buildHermesPortableSandboxImage(
+  context: HermesPortableStagedBuildContext,
+  transactionId: string,
+  sandboxName: string,
+  podman: NonNullable<
+    Parameters<typeof prebuildSandboxImageIfEligible>[0]["portableReceipt"]
+  >["podman"],
+  imageAvailable: (reference: string) => Promise<boolean>,
+): Promise<string> {
+  const image = await prebuildSandboxImageIfEligible({
+    buildCtx: context.buildContextPath,
+    buildId: transactionId,
+    dockerDriverGateway: true,
+    gatewayDriver: "podman",
+    origin: "generated",
+    sourceReference: context.dockerfilePath,
+    sandboxName,
+    env: { ...process.env, NEMOCLAW_SANDBOX_PREBUILD: "1" },
+    portableReceipt: { transactionId, context, podman, imageAvailable },
+  });
+  if (!image.sourceReference || !image.imageId) {
+    throw new Error("Portable image build did not produce an image reference.");
+  }
+  return image.sourceReference;
 }
 
 type StagedEntry = Omit<
@@ -313,11 +370,15 @@ function parseDockerfileSources(
       const isReviewedPythonArchive = source?.startsWith("https://files.pythonhosted.org/");
       const isReviewedNpmArchive =
         source === reviewedNpm.source && checksum === reviewedNpm.checksum;
+      const isReviewedSwitchyardArchive =
+        source !== undefined &&
+        Object.hasOwn(SWITCHYARD_ARCHIVES, source) &&
+        SWITCHYARD_ARCHIVES[source] === checksum;
       if (
         sources.length !== 1 ||
         options.length !== 1 ||
         !/^--checksum=sha256:[a-f0-9]{64}$/u.test(checksum ?? "") ||
-        (!isReviewedPythonArchive && !isReviewedNpmArchive)
+        (!isReviewedPythonArchive && !isReviewedNpmArchive && !isReviewedSwitchyardArchive)
       ) {
         fail("Dockerfile has an unsupported local or unpinned ADD instruction");
       }

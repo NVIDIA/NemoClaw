@@ -16,6 +16,8 @@
  * surface in those e2e jobs before merge.
  */
 
+import { SandboxCommandTransportError } from "../../adapters/sandbox/command-transport";
+import { getSandboxAgentName } from "../../policy";
 import {
   buildPolicyContext,
   type PolicyContext,
@@ -43,6 +45,7 @@ export interface ExplainPolicyDeps {
   logJson?: (value: unknown) => void;
   exec?: SandboxExec;
   warn?: (line: string) => void;
+  getAgent?: (sandboxName: string) => string | null | undefined;
 }
 
 export interface WritePolicyContextResult {
@@ -50,7 +53,7 @@ export interface WritePolicyContextResult {
   reason?: string;
   /**
    * Set to `unexpected-loader` when the executor loader caught an
-   * import/resolve error (cycle, missing module, process-recovery
+   * import/resolve error (cycle, missing module, command-transport
    * regression). Callers use this to distinguish a legitimate
    * `sandbox unreachable` from a code regression that needs surfacing.
    */
@@ -59,7 +62,8 @@ export interface WritePolicyContextResult {
     | "no-runtime"
     | "unexpected-loader"
     | "sandbox-unreachable"
-    | "exec-failed";
+    | "exec-failed"
+    | "unsupported-agent";
   /** Error captured by the loader, if any. */
   errorMessage?: string;
 }
@@ -85,14 +89,13 @@ type ExecutorLoad =
  *   OpenShell; treat as `sandbox unreachable` and warn at most once per
  *   call site at the caller's discretion.
  * - `crashed`: require/resolve threw. Either an import cycle, a missing
- *   module, or a process-recovery regression. Callers must route this
+ *   module, or a command-transport regression. Callers must route this
  *   through the refresh helper's `unexpected` sink so a code regression
  *   is not silently treated as `sandbox unreachable`.
  *
  * Once the loader returns `ok`, ownership of the actual subprocess call
- * lives in `process-recovery`'s {@link executeSandboxCommand}, which is
- * the single source of truth for sandbox SSH spawning. This function
- * does not invent a parallel spawn pipeline.
+ * lives in `command-transport`'s {@link executeSandboxExecCommand}, which is
+ * the single native OpenShell command path.
  */
 function loadExecutor(): ExecutorLoad {
   if (process.env.VITEST === "true") return { kind: "vitest" };
@@ -102,10 +105,10 @@ function loadExecutor(): ExecutorLoad {
     };
     const resolved = resolve.resolveOpenshell ? resolve.resolveOpenshell() : null;
     if (!resolved) return { kind: "no-runtime" };
-    const recovery = require("./process-recovery") as {
-      executeSandboxCommand: SandboxExec;
+    const transport = require("../../adapters/sandbox/command-transport") as {
+      executeSandboxExecCommand: SandboxExec;
     };
-    return { kind: "ok", exec: recovery.executeSandboxCommand };
+    return { kind: "ok", exec: transport.executeSandboxExecCommand };
   } catch (error: unknown) {
     return {
       kind: "crashed",
@@ -158,6 +161,19 @@ export async function writePolicyContextToSandbox(
 ): Promise<WritePolicyContextResult> {
   const build = deps.build ?? buildPolicyContext;
   const render = deps.render ?? renderPolicyContextMarkdown;
+  // POLICY.md is an OpenClaw workspace file. Other agents never read it, and
+  // creating /sandbox/.openclaw in a Hermes sandbox makes the Hermes CLI treat
+  // it as migration residue and rewrite its integrity-sealed config.yaml on
+  // first launch, which blocks later NemoClaw config writes (#13618).
+  // Unregistered and legacy rows default to OpenClaw, as elsewhere.
+  const agent = (deps.getAgent ?? getSandboxAgentName)(sandboxName) || "openclaw";
+  if (agent !== "openclaw") {
+    return {
+      written: false,
+      reason: `${POLICY_CONTEXT_SANDBOX_PATH} is an OpenClaw workspace file and is not written for ${agent} sandboxes`,
+      failure: "unsupported-agent",
+    };
+  }
   let exec: SandboxExec | undefined = deps.exec;
   if (!exec) {
     const load = loadExecutor();
@@ -180,7 +196,13 @@ export async function writePolicyContextToSandbox(
   const ctx = await build(sandboxName);
   const markdown = render(ctx);
   const command = buildWriteCommand(markdown, POLICY_CONTEXT_SANDBOX_PATH);
-  const result = await exec(sandboxName, command);
+  let result: Awaited<ReturnType<SandboxExec>>;
+  try {
+    result = await exec(sandboxName, command);
+  } catch (error) {
+    if (!(error instanceof SandboxCommandTransportError)) throw error;
+    result = null;
+  }
   if (result === null) {
     return { written: false, reason: "sandbox unreachable", failure: "sandbox-unreachable" };
   }

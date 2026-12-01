@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import {
+  SUPPORTED_OPENSHELL_FALLBACK_VERSION,
+  usesOpenShellNativeProjection,
+} from "../../onboard/openshell-version";
+
 import { performance } from "node:perf_hooks";
 import {
   fingerprintOpenShellSandboxId,
@@ -65,7 +70,11 @@ function parseOpenShellSandboxListJson(output: string): readonly unknown[] | nul
   } catch {
     return null;
   }
-  return Array.isArray(rows) ? rows : null;
+  if (Array.isArray(rows)) return rows;
+  if (!rows || typeof rows !== "object") return null;
+  const page = rows as Record<string, unknown>;
+  // A partial inventory cannot prove absence or unique identity.
+  return page.next_page_token === "" && Array.isArray(page.sandboxes) ? page.sandboxes : null;
 }
 
 export type OpenShellSandboxIdObservation =
@@ -155,10 +164,15 @@ function assertCreateAttemptNonce(createAttemptNonce: string): void {
   }
 }
 
-function createdIdentityError(sandboxName: string, diagnostic = "settlement-incomplete"): Error {
-  return new Error(
-    `OpenShell did not return the exact created identity for sandbox '${sandboxName}'. Diagnostic class: ${diagnostic}.`,
-  );
+export class CreatedSandboxIdentityError extends Error {
+  readonly diagnostic: string;
+
+  constructor(sandboxName: string, diagnostic = "settlement-incomplete") {
+    super(
+      `OpenShell did not return the exact created identity for sandbox '${sandboxName}'. Diagnostic class: ${diagnostic}.`,
+    );
+    this.diagnostic = diagnostic;
+  }
 }
 
 function hasIncompleteCreatedIdentityMetadata(row: Record<string, unknown>): boolean {
@@ -231,7 +245,9 @@ export function observeCreatedOpenShellSandboxId(
         `${NEMOCLAW_CREATE_ATTEMPT_LABEL}=${input.createAttemptNonce}`,
         "--output",
         "json",
-        "--limit",
+        usesOpenShellNativeProjection(SUPPORTED_OPENSHELL_FALLBACK_VERSION)
+          ? "--page-size"
+          : "--limit",
         "2",
       ],
       {
@@ -285,7 +301,7 @@ export function resolveCreatedOpenShellSandboxId(
     CREATED_IDENTITY_SETTLEMENT_TIMEOUT_MS,
   );
   if (observation.state !== "matched") {
-    throw createdIdentityError(
+    throw new CreatedSandboxIdentityError(
       input.sandboxName,
       observation.state === "invalid" ? observation.diagnostic : "settlement-pending",
     );
@@ -313,7 +329,7 @@ export function settleCreatedOpenShellSandboxId(input: {
   assertCreateAttemptNonce(input.createAttemptNonce);
   if (input.priorSandboxId !== undefined && input.priorSandboxId !== null) {
     if (!isOpenShellSandboxId(input.priorSandboxId)) {
-      throw createdIdentityError(input.sandboxName);
+      throw new CreatedSandboxIdentityError(input.sandboxName);
     }
   }
   const now = input.now ?? (() => performance.now());
@@ -321,7 +337,7 @@ export function settleCreatedOpenShellSandboxId(input: {
   const deadlineMs = startedAt + CREATED_IDENTITY_SETTLEMENT_TIMEOUT_MS;
 
   if (!Number.isFinite(startedAt) || !Number.isFinite(deadlineMs) || deadlineMs <= startedAt) {
-    throw createdIdentityError(input.sandboxName);
+    throw new CreatedSandboxIdentityError(input.sandboxName);
   }
 
   let previousNowMs = startedAt;
@@ -330,7 +346,7 @@ export function settleCreatedOpenShellSandboxId(input: {
   const readNow = (): number => {
     const currentNowMs = now();
     if (!Number.isFinite(currentNowMs) || currentNowMs < previousNowMs) {
-      throw createdIdentityError(input.sandboxName);
+      throw new CreatedSandboxIdentityError(input.sandboxName);
     }
     previousNowMs = currentNowMs;
     return currentNowMs;
@@ -362,7 +378,7 @@ export function settleCreatedOpenShellSandboxId(input: {
     input.sleep(Math.min(CREATED_IDENTITY_SETTLEMENT_INTERVAL_MS, remainingAfterReadMs));
   }
 
-  throw createdIdentityError(input.sandboxName, diagnostic);
+  throw new CreatedSandboxIdentityError(input.sandboxName, diagnostic);
 }
 
 /**
@@ -378,19 +394,26 @@ export function settleCreatedOpenShellSandboxId(input: {
 export function createOpenshellSandboxIdReader(
   openshellBinary: string,
   runCommand: (binary: string, args: string[]) => { status: number | null; stdout: string },
-): (sandboxName: string) => string | null {
+): (sandboxName: string, gatewayName?: string | null) => string | null {
   const cache = new Map<string, string | null>();
-  return (sandboxName: string): string | null => {
-    const cached = cache.get(sandboxName);
+  return (sandboxName: string, gatewayName?: string | null): string | null => {
+    const gateway = gatewayName?.trim();
+    const cacheKey = JSON.stringify([gateway ?? null, sandboxName]);
+    const cached = cache.get(cacheKey);
     if (cached !== undefined) return cached;
     let resolved: string | null = null;
     try {
-      const result = runCommand(openshellBinary, ["sandbox", "get", sandboxName]);
+      const result = runCommand(openshellBinary, [
+        "sandbox",
+        "get",
+        ...(gateway ? ["-g", gateway] : []),
+        sandboxName,
+      ]);
       resolved = result.status === 0 ? parseOpenShellSandboxId(result.stdout || "") : null;
     } catch {
       resolved = null;
     }
-    cache.set(sandboxName, resolved);
+    cache.set(cacheKey, resolved);
     return resolved;
   };
 }

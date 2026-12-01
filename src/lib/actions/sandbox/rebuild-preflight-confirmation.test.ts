@@ -7,6 +7,7 @@ import { redact } from "../../security/redact";
 import * as onboardSession from "../../state/onboard-session";
 import * as sandboxSession from "../../state/sandbox-session";
 import {
+  confirmDelegatedRebuildIntent,
   confirmSandboxRebuildIfNeeded,
   countActiveSandboxSessionsForRebuild,
   createRebuildCommandContext,
@@ -19,9 +20,47 @@ import {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("rebuild confirmation", () => {
+  it("declines delegated confirmation when stdin is not interactive", async () => {
+    const originalStdinIsTty = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: false });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const resolveOpenshell = vi.spyOn(openshellResolve, "resolveOpenshell");
+
+    try {
+      await expect(confirmDelegatedRebuildIntent("alpha")).resolves.toBe(false);
+      expect(error.mock.calls.flat().join("\n")).toContain("Re-run with --yes or --force");
+      expect(resolveOpenshell).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process.stdin, "isTTY", {
+        configurable: true,
+        value: originalStdinIsTty,
+      });
+    }
+  });
+
+  it("declines delegated confirmation in CI with interactive stdin", async () => {
+    const originalStdinIsTty = process.stdin.isTTY;
+    vi.stubEnv("CI", "true");
+    Object.defineProperty(process.stdin, "isTTY", { configurable: true, value: true });
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const resolveOpenshell = vi.spyOn(openshellResolve, "resolveOpenshell");
+
+    try {
+      await expect(confirmDelegatedRebuildIntent("alpha")).resolves.toBe(false);
+      expect(error.mock.calls.flat().join("\n")).toContain("Re-run with --yes or --force");
+      expect(resolveOpenshell).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(process.stdin, "isTTY", {
+        configurable: true,
+        value: originalStdinIsTty,
+      });
+    }
+  });
+
   it("accepts trimmed case-insensitive affirmative input", async () => {
     const prompt = vi.fn(async () => " YES ");
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -39,11 +78,9 @@ describe("rebuild confirmation", () => {
     await expect(confirmSandboxRebuildIfNeeded(false, 2, prompt)).resolves.toBe(false);
 
     const output = log.mock.calls.flat().join("\n");
-    expect(output).toContain("Active SSH sessions detected (2 connections)");
-    expect(output).toContain("terminate all active sessions with a Broken pipe error");
-    expect(output.indexOf("Active SSH sessions detected")).toBeLessThan(
-      output.indexOf("Cancelled."),
-    );
+    expect(output).toContain("Active sessions detected (2 connections)");
+    expect(output).toContain("terminate all active sessions; running commands will be interrupted");
+    expect(output.indexOf("Active sessions detected")).toBeLessThan(output.indexOf("Cancelled."));
   });
 
   it("omits the active-session warning when detection yields no sessions", async () => {
@@ -53,13 +90,19 @@ describe("rebuild confirmation", () => {
     await expect(confirmSandboxRebuildIfNeeded(false, 0, prompt)).resolves.toBe(false);
 
     const output = log.mock.calls.flat().join("\n");
-    expect(output).not.toContain("Active SSH");
+    expect(output).not.toContain("Active session");
     expect(output).toContain("Cancelled.");
   });
 
-  it("does not prompt when confirmation is skipped", async () => {
+  it("prints the active-session warning but does not prompt when confirmation is skipped", async () => {
     const prompt = vi.fn(async () => "n");
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
     await expect(confirmSandboxRebuildIfNeeded(true, 3, prompt)).resolves.toBe(true);
+
+    const output = log.mock.calls.flat().join("\n");
+    expect(output).toContain("Active sessions detected (3 connections)");
+    expect(output).toContain("terminate all active sessions; running commands will be interrupted");
     expect(prompt).not.toHaveBeenCalled();
   });
 

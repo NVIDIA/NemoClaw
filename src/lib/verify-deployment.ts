@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { nativeLocalAttachmentMatchesHostLocalReceipt } from "./state/registry/host-local-inference";
+
 /**
  * Post-deployment verification — confirms the full delivery chain is
  * operational before printing "YOUR AGENT IS LIVE". All deps injected
@@ -10,7 +12,7 @@
  *   1. Gateway reachable (HTTP /health returns 200 or 401)
  *   2. Gateway version retrieval
  *   3. Dashboard port reachable from the host (port forward working)
- *   4. Inference route working (sandbox can reach inference.local)
+ *   4. The recorded native or retained shared inference route works
  *   5. Messaging bridges healthy (if configured)
  *
  * Fixes #2342 — users no longer see "AGENT IS LIVE" followed by
@@ -18,20 +20,43 @@
  */
 
 import os from "node:os";
+import {
+  switchyardStateForEntry,
+  verifySwitchyardRequest,
+  type SwitchyardEntry,
+  type observeSwitchyardPreflight,
+} from "./onboard/switchyard/preflight";
 
 import { parseVersionFromText } from "./adapters/openshell/client";
+import {
+  runSandboxInferenceInvocationProbe,
+  verifyNativeHostedStatusAttachment,
+  type SandboxInferenceRouteHealthContext,
+} from "./actions/sandbox/inference-route-health";
 import { compareChannelSets, type RuntimeChannelStatus } from "./channel-runtime-status";
 import type { DashboardDeliveryChain } from "./dashboard/contract";
+import { isOpenRouterRuntimeAdapterModelsRoute404 } from "./inference/openrouter";
 import { listMessagingChannelsWithoutCredentials } from "./messaging/channels";
 
 import { retryUntilAsync } from "./core/retry";
+import { isNativeNvidiaProvider } from "./inference/native-nvidia";
+import { requireHostedProviderAttachment } from "./inference/native-provider/hosted-attachment";
+import {
+  isPersistedPiSharedLocalInferenceRoute,
+  normalizeNativeLocalBinding,
+  normalizeNativeLocalProviderAttachment,
+  usesNativeLocalInferenceForAgent,
+  type NativeLocalProviderAttachment,
+} from "./inference/native-local/contract";
 import {
   buildCustomOpenClawRuntimeFailureHints,
   classifyOpenClawRuntimeFailure,
   type SandboxCommandExecutor,
 } from "./onboard/custom-openclaw-runtime-diagnosis";
 import { GATEWAY_PORT, resolveGatewayLogPathForPort } from "./onboard/gateway/state-dir";
+import { gatewayReachableCompatibleEndpointUrl } from "./onboard/inference-providers/compatible-endpoint-gateway-route";
 import { getMessagingProviderNamesForChannel } from "./onboard/messaging-reuse";
+import { HOST_LOCAL_INFERENCE_APPLICATION_BASE_URL } from "./onboard/runtime-provider/host-local-inference-routing";
 
 export { shouldDiagnoseCustomOpenClawRuntime } from "./onboard/custom-openclaw-runtime-diagnosis";
 
@@ -105,6 +130,16 @@ export interface VerifyDeploymentDeps {
   providerExistsInGateway: (providerName: string) => boolean | Promise<boolean>;
 
   /**
+   * Send one bounded inference request over the sandbox's configured route.
+   * This request is authoritative for attached native providers, which have
+   * no shared `inference.local` route. It also validates OpenRouter runtime adapters,
+   * whose models route returns HTTP 404 (#12621). When this dependency is
+   * absent, both exceptional paths fail closed because no request validated
+   * the selected model (#10543).
+   */
+  probeInferenceInvocation?: () => Promise<{ ok: boolean; detail?: string }>;
+
+  /**
    * Probe the in-sandbox agent config to learn which channels the runtime
    * would actually expose to the dashboard "Channels" snapshot. Optional:
    * onboarding only wires it when the agent has a JSON config the runtime
@@ -139,6 +174,12 @@ export interface VerifyDeploymentOptions {
    * startup paths intentionally differ.
    */
   diagnoseCustomOpenClawRuntime?: boolean;
+  /**
+   * Agent and provider behind this deployment, used to recognise supported
+   * OpenRouter adapter routes that answer HTTP 404 by design (#12621).
+   * Defaults to no agent and no provider, which fails every 404 closed.
+   */
+  inferenceRouteContext?: InferenceRouteContext;
 }
 
 const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [
@@ -201,13 +242,21 @@ async function probeGatewayInSandboxOnce(
     `http://127.0.0.1:${port}${endpoint} 2>/dev/null || echo 000`;
   const result = await deps.executeSandboxCommand(sandboxName, script);
   if (!result) {
-    return { reachable: false, httpCode: 0, detail: "sandbox unreachable (SSH failed)" };
+    return {
+      reachable: false,
+      httpCode: 0,
+      detail: "sandbox unreachable (SSH failed)",
+    };
   }
   const code = parseInt(result.stdout.trim(), 10) || 0;
   if (GATEWAY_ALIVE_CODES.has(code)) {
     return { reachable: true, httpCode: code, detail: `HTTP ${code}` };
   }
-  return { reachable: false, httpCode: code, detail: `HTTP ${code} (gateway not responding)` };
+  return {
+    reachable: false,
+    httpCode: code,
+    detail: `HTTP ${code} (gateway not responding)`,
+  };
 }
 
 async function verifyGatewayInSandbox(
@@ -239,31 +288,170 @@ async function fetchGatewayVersion(
 
 type InferenceRouteStatus = "ok" | "unreachable" | "unhealthy";
 
+/**
+ * Provider behind the deployment, normalized into the context
+ * `status` uses so the two readiness paths cannot drift (#10080).
+ */
+export type InferenceRouteContext = {
+  switchyardEntry?: SwitchyardEntry;
+  provider?: string | null;
+  endpointUrl?: string | null;
+  gatewayName?: string;
+  nativeLocalExpected?: boolean;
+  nativeLocalProviderAttachment?: NativeLocalProviderAttachment;
+  nativeHostedProviderAttachment?: unknown;
+};
+
+function toRouteHealthContext(context: InferenceRouteContext): SandboxInferenceRouteHealthContext {
+  return { provider: context.provider ?? null };
+}
+
+type InferenceRouteProbe = {
+  status: InferenceRouteStatus;
+  detail: string;
+  /** Status the models route answered with, or 0 when it never answered. */
+  httpCode: number;
+  /** Set when the status alone would point the user at the wrong remedy. */
+  hint?: string;
+};
+
 async function probeInferenceRouteOnce(
   sandboxName: string,
   deps: VerifyDeploymentDeps,
-): Promise<{ status: InferenceRouteStatus; detail: string }> {
+): Promise<InferenceRouteProbe> {
   const script =
     `HTTP_CODE=$(curl -so /dev/null -w '%{http_code}' --max-time ${INFERENCE_ROUTE_REACHABILITY_MAX_SECONDS} ` +
     `https://inference.local/v1/models 2>/dev/null || echo 000); echo $HTTP_CODE`;
   const result = await deps.executeSandboxCommand(sandboxName, script);
   if (!result) {
-    return { status: "unreachable", detail: "sandbox unreachable" };
+    return {
+      status: "unreachable",
+      detail: "sandbox unreachable",
+      httpCode: 0,
+    };
   }
-  const code = parseInt(result.stdout.trim(), 10) || 0;
+  // curl writes exactly three digits and the script echoes `000` when it fails,
+  // so any other token means the probe carries no status worth trusting.
+  // `parseInt` read `200junk` as 200 and a nonzero command result was ignored
+  // outright, either of which could report an unanswered route as healthy.
+  const output = result.stdout.trim();
+  const code = result.status === 0 && /^\d{3}$/u.test(output) ? Number(output) : 0;
   if (code === 0) {
     return {
       status: "unreachable",
       detail: "inference.local unreachable (DNS or proxy not running)",
+      httpCode: 0,
     };
   }
   if (code >= 500) {
     return {
       status: "unhealthy",
       detail: `inference.local returned HTTP ${code} (route reachable but endpoint unhealthy)`,
+      httpCode: code,
     };
   }
-  return { status: "ok", detail: `inference.local responded HTTP ${code}` };
+  // A models route that answers 404 has no model catalog, so nothing validated
+  // the selected model against the provider. `status` already fails closed on
+  // that (#10080); onboarding kept calling it healthy and exiting 0, so the two
+  // readiness paths disagreed about the same route (#10543). A credential-gated
+  // 401/403 stays healthy here: that route did answer, it just wants a key
+  // (#2342).
+  if (code === 404) {
+    return {
+      status: "unhealthy",
+      detail:
+        `inference.local returned HTTP ${code}, so the selected model was never ` +
+        `validated against a model catalog`,
+      httpCode: code,
+    };
+  }
+  return {
+    status: "ok",
+    detail: `inference.local responded HTTP ${code}`,
+    httpCode: code,
+  };
+}
+
+/**
+ * A 404 needs its own hint: the route answered, so neither the "unreachable
+ * proxy" nor the "5xx endpoint" remedy applies. The model catalog is what is
+ * missing (#10543).
+ */
+function buildInferenceRouteHint(inference: InferenceRouteProbe): string {
+  if (inference.status === "ok") return "";
+  if (inference.hint) return inference.hint;
+  if (inference.httpCode === 404) {
+    return (
+      "The inference route answered but served no model catalog, so the selected model was " +
+      "never validated. Confirm the provider and model are configured for this sandbox and " +
+      "that the endpoint serves /v1/models, then re-run: nemoclaw <sandbox> status."
+    );
+  }
+  if (inference.status === "unhealthy") {
+    return "The inference route is reachable but the endpoint returned a server error (HTTP 5xx). If the endpoint runs on the host, configure it to listen on a host address reachable through host.openshell.internal and restrict access with the host firewall or equivalent controls; a 127.0.0.1/localhost-only bind is not reachable from the sandbox. Then re-run: nemoclaw <sandbox> status.";
+  }
+  return "The inference proxy is unreachable. Confirm the configured endpoint is running and reachable from the sandbox, then re-run: nemoclaw <sandbox> status.";
+}
+
+/**
+ * Resolve an expected OpenRouter adapter 404. The adapter serves Chat
+ * Completions but no model catalog (#12621). Matching the shared predicate is
+ * necessary but not sufficient: the route status alone proves nothing about
+ * whether the sandbox can invoke its selected model. Accept it only through a
+ * successful bounded inference request, exactly as `status` does.
+ */
+async function resolveExpectedModelsRoute404(
+  probe: InferenceRouteProbe,
+  deps: VerifyDeploymentDeps,
+): Promise<InferenceRouteProbe> {
+  const invocation = (await deps.probeInferenceInvocation?.()) ?? null;
+  if (invocation?.ok) {
+    return {
+      status: "ok",
+      detail:
+        "inference.local served an inference request; its models route answers " +
+        "HTTP 404 by design for the OpenRouter adapter",
+      httpCode: probe.httpCode,
+    };
+  }
+  const reason = invocation?.detail ?? "no inference request confirmed the selected model";
+  return {
+    status: "unhealthy",
+    detail:
+      `inference.local answered HTTP ${probe.httpCode} on its models route and serves no model ` +
+      `catalog by design for the OpenRouter adapter, but no inference request confirmed the ` +
+      `selected model: ${reason}`,
+    httpCode: probe.httpCode,
+    hint:
+      "The OpenRouter adapter serves no model catalog, so the models route answering HTTP 404 is " +
+      "expected. The inference request itself failed. Confirm the provider credential and the " +
+      "selected model, then re-run: nemoclaw <sandbox> status.",
+  };
+}
+
+function matchesNativeLocalVerificationRoute(
+  context: InferenceRouteContext,
+  sandboxName: string,
+): boolean {
+  const attachment = normalizeNativeLocalProviderAttachment(context.nativeLocalProviderAttachment);
+  if (
+    !attachment ||
+    attachment.sandboxName !== sandboxName ||
+    attachment.gatewayName !== context.gatewayName ||
+    attachment.provider !== context.provider
+  )
+    return false;
+  if (context.endpointUrl === undefined) return true;
+  if (
+    context.nativeLocalExpected &&
+    context.endpointUrl === HOST_LOCAL_INFERENCE_APPLICATION_BASE_URL
+  )
+    return true;
+  const selected = normalizeNativeLocalBinding({
+    ...attachment,
+    endpointUrl: gatewayReachableCompatibleEndpointUrl(attachment.provider, context.endpointUrl),
+  });
+  return selected?.endpointUrl === attachment.endpointUrl;
 }
 
 async function verifyInferenceRoute(
@@ -271,12 +459,88 @@ async function verifyInferenceRoute(
   deps: VerifyDeploymentDeps,
   retryDelaysMs: readonly number[],
   sleep: (ms: number) => Promise<void>,
-): Promise<{ status: InferenceRouteStatus; detail: string }> {
-  return retryUntilAsync(() => probeInferenceRouteOnce(sandboxName, deps), {
-    accept: (result) => result.status === "ok",
+  context: InferenceRouteContext,
+): Promise<InferenceRouteProbe> {
+  if (context.switchyardEntry) {
+    const result = await deps.probeInferenceInvocation?.();
+    return {
+      status: result?.ok ? "ok" : "unhealthy",
+      detail:
+        result?.detail ?? "Switchyard verification is unavailable; no inference request was sent.",
+      httpCode: result?.ok ? 200 : 0,
+      hint: result?.ok
+        ? undefined
+        : "Inspect the Hermes gateway log and recorded Switchyard routing inputs, provider bindings, and model access, then rerun status.",
+    };
+  }
+  const nativeLocal =
+    context.nativeLocalExpected || context.nativeLocalProviderAttachment !== undefined;
+  let hostedAttachment;
+  try {
+    hostedAttachment = requireHostedProviderAttachment(
+      context.nativeHostedProviderAttachment,
+      context.provider,
+    );
+  } catch {
+    return {
+      status: "unhealthy",
+      detail: "Invalid native hosted provider attachment",
+      httpCode: 0,
+      hint: "Restore the recorded provider ownership before retrying onboarding.",
+    };
+  }
+  if (nativeLocal && !matchesNativeLocalVerificationRoute(context, sandboxName)) {
+    return {
+      status: "unhealthy",
+      detail: "native local provider attachment is missing or invalid",
+      httpCode: 0,
+      hint: "Reconcile the recorded native local provider before retrying onboarding.",
+    };
+  }
+  if (isNativeNvidiaProvider(context.provider) || hostedAttachment || nativeLocal) {
+    const label = nativeLocal
+      ? "local"
+      : hostedAttachment
+        ? (context.provider?.trim() ?? "hosted")
+        : "NVIDIA";
+    const invocation = await retryUntilAsync(
+      async () => (await deps.probeInferenceInvocation?.()) ?? null,
+      {
+        accept: (result) => result?.ok === true,
+        retryDelaysMs,
+        sleep,
+      },
+    );
+    if (invocation?.ok) {
+      return {
+        status: "ok",
+        detail: `native ${label} inference served an agent request`,
+        httpCode: 200,
+      };
+    }
+    const reason = invocation?.detail ?? "no inference request confirmed the selected model";
+    return {
+      status: "unhealthy",
+      detail: `native ${label} inference did not serve an agent request: ${reason}`,
+      httpCode: 0,
+      hint:
+        `The sandbox-attached ${label} provider could not serve the selected model. Confirm the ` +
+        `${label} credential and model, then re-run: nemoclaw <sandbox> status.`,
+    };
+  }
+  const routeContext = toRouteHealthContext(context);
+  const isExpected404 = (result: InferenceRouteProbe) =>
+    isOpenRouterRuntimeAdapterModelsRoute404(routeContext.provider, result.httpCode);
+  // An ordinary 404 still gets the startup budget: a route can answer before
+  // its model catalog is registered, and the inference probe already recovers
+  // a late route (#6849). Only the 404 that is expected settles immediately,
+  // so the by-design case does not wait out a budget it can never satisfy.
+  const probe = await retryUntilAsync(() => probeInferenceRouteOnce(sandboxName, deps), {
+    accept: (result) => result.status === "ok" || isExpected404(result),
     retryDelaysMs,
     sleep,
   });
+  return isExpected404(probe) ? await resolveExpectedModelsRoute404(probe, deps) : probe;
 }
 
 /**
@@ -296,7 +560,10 @@ function probeDashboardFromHostOnce(
   if (code > 0) {
     return { reachable: false, detail: `host probe HTTP ${code} (unexpected)` };
   }
-  return { reachable: false, detail: "port forward not working (connection refused)" };
+  return {
+    reachable: false,
+    detail: "port forward not working (connection refused)",
+  };
 }
 
 async function verifyDashboardFromHost(
@@ -349,7 +616,10 @@ function probeAgentApiFromHostOnce(
   if (code > 0) {
     return { reachable: false, detail: `host probe HTTP ${code} (unexpected)` };
   }
-  return { reachable: false, detail: "port forward not working (connection refused)" };
+  return {
+    reachable: false,
+    detail: "port forward not working (connection refused)",
+  };
 }
 
 async function verifyAgentApiFromHost(
@@ -636,18 +906,14 @@ export async function verifyDeployment(
     deps,
     gateway.reachable ? retryDelaysMs : [],
     sleep,
+    options.inferenceRouteContext ?? {},
   );
   const inferenceRouteWorking = inference.status === "ok";
   diagnostics.push({
     link: "inference",
     status: inference.status === "ok" ? "ok" : "fail",
     detail: inference.detail,
-    hint:
-      inference.status === "ok"
-        ? ""
-        : inference.status === "unhealthy"
-          ? "The inference route is reachable but the endpoint returned a server error (HTTP 5xx). If the endpoint runs on the host, configure it to listen on a host address reachable through host.openshell.internal and restrict access with the host firewall or equivalent controls; a 127.0.0.1/localhost-only bind is not reachable from the sandbox. Then re-run: nemoclaw <sandbox> status."
-          : "The inference proxy is unreachable. Confirm the configured endpoint is running and reachable from the sandbox, then re-run: nemoclaw <sandbox> status.",
+    hint: buildInferenceRouteHint(inference),
   });
 
   // 5. Messaging bridges (providers attached AND runtime config exposes
@@ -738,4 +1004,192 @@ export function formatVerificationDiagnostics(result: VerifyDeploymentResult): s
   lines.push(`  ${D}The sandbox was created successfully but may not be fully functional.${RESET}`);
   lines.push(`  ${D}Run: nemoclaw <sandbox> status  — to re-check after a few seconds.${RESET}`);
   return lines;
+}
+
+export type InferenceInvocationContext = InferenceRouteContext & {
+  sandboxName: string;
+  gatewayName: string;
+  agentName: string | null | undefined;
+  model: string | null;
+  provider: string | null;
+  preferredInferenceApi: string | null;
+  nativeLocalExpected?: boolean;
+  nativeLocalProviderAttachment?: NativeLocalProviderAttachment;
+};
+
+/** Keep onboarding route verification and its request on the same selected route. */
+export function onboardInferenceVerificationContext(
+  sandboxName: string,
+  gatewayName: string,
+  agentName: string,
+  flow: Pick<InferenceInvocationContext, "model" | "provider" | "preferredInferenceApi"> & {
+    endpointUrl?: string | null;
+    nimContainer?: string | null;
+  },
+  attachment?:
+    | (Pick<
+        InferenceRouteContext,
+        "nativeLocalProviderAttachment" | "nativeHostedProviderAttachment"
+      > & {
+        nimContainer?: string | null;
+        agent?: string | null;
+        provider?: string | null;
+        model?: string | null;
+        endpointUrl?: string | null;
+        createdAt?: string | null;
+        pendingRouteReservation?: boolean;
+        hostLocalInferenceReceipt?: string | null;
+        hermesSwitchyard?: SwitchyardEntry["hermesSwitchyard"];
+        workload?: SwitchyardEntry["workload"];
+        gatewayName?: string | null;
+      })
+    | null,
+): { route: InferenceRouteContext; invocation: InferenceInvocationContext } {
+  const entry: SwitchyardEntry = {
+    ...attachment,
+    agent: agentName,
+    gatewayName:
+      attachment?.gatewayName && attachment.gatewayName !== gatewayName ? undefined : gatewayName,
+    provider: flow.provider,
+    model: flow.model,
+  };
+  // Preserve malformed requested routing as a gated verification context.
+  let switchyardEntry: SwitchyardEntry | undefined;
+  try {
+    if (switchyardStateForEntry(entry)) switchyardEntry = entry;
+  } catch {
+    switchyardEntry = entry;
+  }
+  const nativeLocalExpected =
+    usesNativeLocalInferenceForAgent(
+      agentName,
+      flow.provider,
+      flow.endpointUrl,
+      flow.provider === "vllm-local" && Boolean(attachment?.nimContainer),
+    ) && !isPersistedPiSharedLocalInferenceRoute(attachment, flow);
+  const nativeLocalProviderAttachment =
+    flow.provider === "vllm-local" && attachment?.nimContainer
+      ? undefined
+      : attachment?.nativeLocalProviderAttachment;
+  const nativeHostedProviderAttachment = attachment?.nativeHostedProviderAttachment;
+  const endpointUrl =
+    agentName === "hermes" &&
+    nativeLocalExpected &&
+    nativeLocalProviderAttachment?.agent === "hermes" &&
+    attachment?.provider === flow.provider &&
+    attachment?.model === flow.model &&
+    nativeLocalAttachmentMatchesHostLocalReceipt(
+      attachment?.endpointUrl,
+      nativeLocalProviderAttachment.endpointUrl,
+      attachment?.hostLocalInferenceReceipt,
+    )
+      ? attachment.endpointUrl
+      : (flow.endpointUrl ?? null);
+  return {
+    route: {
+      ...(switchyardEntry ? { switchyardEntry } : {}),
+      provider: flow.provider,
+      endpointUrl,
+      gatewayName,
+      nativeLocalExpected,
+      nativeLocalProviderAttachment,
+      nativeHostedProviderAttachment,
+    },
+    invocation: {
+      ...(switchyardEntry ? { switchyardEntry } : {}),
+      sandboxName,
+      gatewayName,
+      agentName,
+      model: flow.model,
+      provider: flow.provider,
+      endpointUrl,
+      preferredInferenceApi: flow.preferredInferenceApi,
+      nativeLocalExpected,
+      nativeLocalProviderAttachment,
+      nativeHostedProviderAttachment,
+    },
+  };
+}
+
+/**
+ * The standard `probeInferenceInvocation` dependency: send one bounded
+ * inference request over the recorded native or retained shared route, using
+ * the same probe `status` runs. Onboarding wires this so legacy OpenRouter routes that
+ * answer HTTP 404 by design are accepted only on the evidence of a served
+ * request (#12621).
+ */
+export async function probeOnboardInferenceInvocation(
+  context: InferenceInvocationContext,
+  probe: typeof runSandboxInferenceInvocationProbe = runSandboxInferenceInvocationProbe,
+  switchyardPreflight?: typeof observeSwitchyardPreflight,
+): Promise<{ ok: boolean; detail?: string }> {
+  const { model, provider } = context;
+  if (context.switchyardEntry) {
+    return verifySwitchyardRequest(
+      context.switchyardEntry,
+      context.sandboxName,
+      () =>
+        probe({
+          sandboxName: context.sandboxName,
+          gatewayName: context.gatewayName,
+          agentName: "hermes",
+          provider: provider ?? "",
+          model: model ?? "",
+          preferredInferenceApi: context.preferredInferenceApi,
+          nativeProvider: true,
+        }),
+      switchyardPreflight,
+    );
+  }
+  if (!model || !provider) {
+    return {
+      ok: false,
+      detail: "no provider and model were recorded for this sandbox",
+    };
+  }
+  if (
+    (context.nativeLocalExpected || context.nativeLocalProviderAttachment !== undefined) &&
+    !matchesNativeLocalVerificationRoute(context, context.sandboxName)
+  ) {
+    return {
+      ok: false,
+      detail: "native local provider attachment is missing or invalid",
+    };
+  }
+  let hostedAttachment;
+  try {
+    hostedAttachment = requireHostedProviderAttachment(
+      context.nativeHostedProviderAttachment,
+      provider,
+    );
+    if (hostedAttachment)
+      await verifyNativeHostedStatusAttachment({
+        gatewayName: context.gatewayName,
+        sandboxName: context.sandboxName,
+        expected: hostedAttachment,
+      });
+  } catch {
+    return {
+      ok: false,
+      detail: "the recorded native hosted provider attachment could not be verified",
+    };
+  }
+  const result = await probe({
+    sandboxName: context.sandboxName,
+    gatewayName: context.gatewayName,
+    agentName: context.agentName ?? null,
+    provider,
+    model,
+    preferredInferenceApi: context.preferredInferenceApi,
+    ...(context.nativeLocalProviderAttachment
+      ? { nativeLocalProviderAttachment: context.nativeLocalProviderAttachment }
+      : {}),
+    ...(isNativeNvidiaProvider(provider) ||
+    hostedAttachment ||
+    context.nativeLocalProviderAttachment
+      ? { nativeProvider: true }
+      : {}),
+    ...(hostedAttachment?.endpointUrl ? { nativeEndpointUrl: hostedAttachment.endpointUrl } : {}),
+  });
+  return result.ok ? { ok: true } : { ok: false, detail: result.detail };
 }

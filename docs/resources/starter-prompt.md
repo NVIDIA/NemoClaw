@@ -81,9 +81,9 @@ Set `NEMOCLAW_AGENT=langchain-deepagents-code` for Deep Agents, or use `nemo-dee
 
 After the readiness check, load exactly one matching instruction asset before provider selection:
 
-- Confirmed DGX Spark: [DGX Spark Express instructions](https://raw.githubusercontent.com/NVIDIA/NemoClaw/6d73400f8f1d1f731b6a30a7c5c1fe684213b31f/docs/resources/prompt-assets/dgx-spark.md).
-- Confirmed DGX Station: [DGX Station installation instructions](https://raw.githubusercontent.com/NVIDIA/NemoClaw/508ad9d135c56df42ce6b1f9335bcaa7fc90c6e5/docs/resources/prompt-assets/dgx-station.md).
-- Officially detected Windows WSL: [Windows WSL Express instructions](https://raw.githubusercontent.com/NVIDIA/NemoClaw/9ae697aca7eb77049511f09914d3eec075a8fbd3/docs/resources/prompt-assets/windows-wsl.md).
+- Confirmed DGX Spark: [DGX Spark Express instructions](https://raw.githubusercontent.com/NVIDIA/NemoClaw/2593269511c4c850a60cb2423a436be1f2fb9da9/docs/resources/prompt-assets/dgx-spark.md).
+- Confirmed DGX Station: [DGX Station installation instructions](https://raw.githubusercontent.com/NVIDIA/NemoClaw/2593269511c4c850a60cb2423a436be1f2fb9da9/docs/resources/prompt-assets/dgx-station.md).
+- Officially detected Windows WSL: [Windows WSL Express instructions](https://raw.githubusercontent.com/NVIDIA/NemoClaw/2593269511c4c850a60cb2423a436be1f2fb9da9/docs/resources/prompt-assets/windows-wsl.md).
 
 Read the matching raw Markdown file completely and follow it before continuing.
 Do not load a platform asset for any other computer.
@@ -109,10 +109,9 @@ Choices:
 6. OpenAI, which requires an OpenAI API key.
 7. Anthropic, which requires an Anthropic API key.
 8. Google Gemini, which requires a Gemini API key.
-9. Model Router, which requires an NVIDIA API key.
-10. Other OpenAI-compatible endpoint, which requires an endpoint, model, and usually a key.
-11. Other Anthropic-compatible endpoint, which requires an endpoint, model, and usually a key.
-12. Hermes Provider, only when Hermes is selected.
+9. Other OpenAI-compatible endpoint, which requires an endpoint, model, and usually a key.
+10. Other Anthropic-compatible endpoint, which requires an endpoint, model, and usually a key.
+11. Hermes Provider, only when Hermes is selected.
 
 On ordinary supported macOS or Linux:
 
@@ -189,12 +188,11 @@ Use this provider mapping for non-interactive setup:
 - Anthropic: `NEMOCLAW_PROVIDER=anthropic`, `ANTHROPIC_API_KEY`.
 - Gemini: `NEMOCLAW_PROVIDER=gemini`, `GEMINI_API_KEY`.
 - Hermes Provider: `NEMOCLAW_PROVIDER=hermes-provider`; Hermes only.
-- Model Router: `NEMOCLAW_PROVIDER=routed`, `NVIDIA_INFERENCE_API_KEY`.
 - OpenAI-compatible: `NEMOCLAW_PROVIDER=custom`, endpoint, model, `COMPATIBLE_API_KEY`.
 - Anthropic-compatible: `NEMOCLAW_PROVIDER=anthropicCompatible`, endpoint, model, `COMPATIBLE_ANTHROPIC_API_KEY`.
 - Ollama: `NEMOCLAW_PROVIDER=ollama`, optional `NEMOCLAW_MODEL`.
 - Existing vLLM: `NEMOCLAW_PROVIDER=vllm`; on native N1x, this value supplies explicit standard-onboarding intent, but the route remains unvalidated.
-- Managed vLLM: `NEMOCLAW_PROVIDER=install-vllm`; on native N1x, this value supplies explicit Deferred preview intent. Qualifying N1x WSL hosts instead follow the Windows WSL asset's managed llama.cpp path. Use an approved optional model override only when the selected platform supports it.
+- Managed vLLM: `NEMOCLAW_PROVIDER=install-vllm`; on native N1x, this value supplies explicit Deferred preview intent. Qualifying N1x WSL and Station GB300 WSL hosts instead follow the Windows WSL asset's managed llama.cpp path. Use an approved optional model override only when the selected platform supports it.
 
 Do not offer Hermes Provider for OpenClaw or Deep Agents.
 
@@ -243,6 +241,7 @@ Use `channels add` and rebuild only for channels omitted from initial onboarding
 
 ## Policy, Approval, and Verification
 
+- Before any installer command, explain that the installer and supported CLI operations attempt anonymous completion telemetry to NVIDIA's fixed Production receiver by default. Offer `NEMOCLAW_DISABLE_TELEMETRY=1` to suppress collection and delivery. If I opt out, pass it to every installer and NemoClaw CLI command during this setup, including verification commands; do not persist it beyond the setup unless I ask.
 - If a loaded platform asset selects its approved install path, follow its policy requirement and skip the policy-tier question.
 - For installation outside an accepted platform-asset path, ask for Balanced, Restricted, or Open policy.
 - Explain that messaging and web-search selections add required endpoints.

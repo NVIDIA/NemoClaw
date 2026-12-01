@@ -24,6 +24,7 @@ type WorkflowStep = WorkflowRecord & {
   env?: WorkflowRecord;
   name?: string;
   run?: string;
+  shell?: string;
   uses?: string;
   with?: WorkflowRecord;
 };
@@ -47,9 +48,13 @@ const REVIEWED_EXECUTION_STEP_NAMES = [
   "Checkout protected managed-image candidate source",
   "Validate trusted Hermes resolver checkout path",
   "Checkout trusted Hermes resolver",
+  "Bind protected managed-image Buildx configuration",
   "Set up protected managed-image Buildx",
+  "Reuse only an input-equivalent published OpenClaw base",
+  "Download reviewed OpenShell SDK archive",
   "Prepare E2E workspace",
-  "Build shared policy boundary",
+  "Install reviewed OpenShell SDK archive without package credentials",
+  "Build candidate CLI and shared policy boundary",
   "Authenticate to Docker Hub",
   "Validate candidate activation contract",
   "Resolve reviewed Hermes platform base image",
@@ -60,17 +65,18 @@ const REVIEWED_EXECUTION_STEP_NAMES = [
   "Run every exact managed-image contract directly",
 ] as const;
 const REVIEWED_EXECUTION_SURFACE_SHA256 =
-  "208d6e851b5e336788e9ccf646b64bb5d2ceef175475bf689f217e05b5709452";
-const SHARED_POLICY_BOUNDARY_RUN = [
+  "8d6d5085acee5d21ce2ed2332fb2b848fe479b23a7b9689a89c2cd5160e37349";
+const CANDIDATE_CLI_BUILD_RUN = [
   "set -euo pipefail",
-  "[[ ! -e nemoclaw/dist && ! -L nemoclaw/dist ]] || {",
-  '  echo "::error::Shared policy boundary output exists before the candidate build" >&2',
+  "[[ ! -e dist && ! -L dist && ! -e nemoclaw/dist && ! -L nemoclaw/dist ]] || {",
+  '  echo "::error::CLI or shared policy boundary output exists before the candidate build" >&2',
   "  exit 1",
   "}",
-  "npm run build:policy-boundary",
+  "npm run build:cli",
   "for artifact in \\",
   "  nemoclaw/dist/shared/openshell-policy-boundary.cjs \\",
-  "  nemoclaw/dist/shared/sandbox-name.cjs; do",
+  "  nemoclaw/dist/shared/sandbox-name.cjs \\",
+  "  dist/lib/actions/sandbox/channel-status.js; do",
   '  [[ -f "$artifact" && ! -L "$artifact" && -s "$artifact" ]] || {',
   '    echo "::error::Shared policy boundary artifact is missing or invalid: $artifact" >&2',
   "    exit 1",
@@ -151,7 +157,13 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
     return [`workflow missing ${JOB_ID} job`];
   }
 
-  if (!isDeepStrictEqual(job.needs, ["base-image-publication", "generate-matrix"])) {
+  if (
+    !isDeepStrictEqual(job.needs, [
+      "base-image-publication",
+      "generate-matrix",
+      "package-openshell-sdk",
+    ])
+  ) {
     errors.push(`${JOB_ID} must depend on base-image-publication and generate-matrix`);
   }
   if (job.if !== SELECTOR) errors.push(`${JOB_ID} must use the trusted execution plan`);
@@ -304,11 +316,54 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
       repository: "${{ github.repository }}",
       ref: "${{ inputs.workflow_sha || github.workflow_sha }}",
       path: TRUSTED_HERMES_RESOLVER_ROOT,
-      "sparse-checkout": ".github/actions/resolve-reviewed-hermes-platform",
+      "sparse-checkout":
+        ".github/actions/resolve-reviewed-hermes-platform\nscripts/checks/resolve-managed-pr-base.sh\nscripts/lib/dockerfile-copy-sources.mts\n",
       "fetch-depth": 1,
       "persist-credentials": false,
     },
   );
+  const openclawBase = requireStep(
+    errors,
+    steps,
+    "Reuse only an input-equivalent published OpenClaw base",
+  );
+  if (
+    openclawBase?.id !== "openclaw-base" ||
+    openclawBase?.if !== "${{ inputs.checkout_sha != '' }}"
+  ) {
+    errors.push(`${JOB_ID} OpenClaw base resolution must bind a PR-only output`);
+  }
+  requireValues(errors, `${JOB_ID} OpenClaw base resolver env`, record(openclawBase?.env), {
+    AGENT: "openclaw",
+    BASE_ALIAS: "ghcr.io/nvidia/nemoclaw/sandbox-base:latest",
+    BASE_DOCKERFILE: "Dockerfile.base",
+    BASE_REPOSITORY: "ghcr.io/nvidia/nemoclaw/sandbox-base",
+    BASE_SHA: "${{ inputs.base_sha }}",
+    CANDIDATE_SHA: "${{ inputs.checkout_sha }}",
+    PLATFORM: "${{ matrix.platform }}",
+    RESOLUTION_MODE: "reference-or-candidate",
+  });
+  if (openclawBase?.run !== ".trusted-hermes-resolver/scripts/checks/resolve-managed-pr-base.sh") {
+    errors.push(`${JOB_ID} must execute the trusted OpenClaw base resolver`);
+  }
+  const buildxConfig = requireStep(
+    errors,
+    steps,
+    "Bind protected managed-image Buildx configuration",
+  );
+  requireValues(errors, `${JOB_ID} Buildx configuration env`, record(buildxConfig?.env), {
+    SHARD: "${{ matrix.shard }}",
+  });
+  if (buildxConfig?.shell !== "bash") {
+    errors.push(`${JOB_ID} must bind protected Buildx configuration in a Bash step`);
+  }
+  requireFragments(errors, buildxConfig, [
+    '[[ "$SHARD" =~ ^linux-(amd64|arm64)$ ]]',
+    'buildx_config="${RUNNER_TEMP}/nemoclaw-protected-buildx-${SHARD}"',
+    '[[ ! -e "$buildx_config" && ! -L "$buildx_config" ]]',
+    'install -d -m 0700 "$buildx_config"',
+    `printf 'BUILDX_CONFIG=%s\\n' "$buildx_config" >>"$GITHUB_ENV"`,
+  ]);
 
   const buildx = requireStep(errors, steps, "Set up protected managed-image Buildx");
   if (buildx?.uses !== "docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c") {
@@ -319,11 +374,15 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
     "buildkitd-config-inline": '[registry."localhost:5000"]\n  http = true\n',
   });
 
-  const policyBoundary = requireStep(errors, steps, "Build shared policy boundary");
+  const policyBoundary = requireStep(
+    errors,
+    steps,
+    "Build candidate CLI and shared policy boundary",
+  );
   if (policyBoundary?.if !== undefined || policyBoundary?.["continue-on-error"] !== undefined) {
     errors.push(`${JOB_ID} shared policy boundary step must not set if or continue-on-error`);
   }
-  if (policyBoundary?.run !== SHARED_POLICY_BOUNDARY_RUN) {
+  if (policyBoundary?.run !== CANDIDATE_CLI_BUILD_RUN) {
     errors.push(`${JOB_ID} shared policy boundary step must match the reviewed narrow script`);
   }
   const dockerAuth = requireStep(errors, steps, "Authenticate to Docker Hub");
@@ -336,6 +395,8 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
   }
 
   const activation = requireStep(errors, steps, "Validate candidate activation contract");
+  if (activation?.id !== "candidate-contract")
+    errors.push(`${JOB_ID} activation must bind the DCode base source`);
   requireFragments(errors, activation, [
     `activation="${ACTIVATION_PATH}"`,
     '[[ "$(git rev-parse --verify HEAD)" == "$CHECKOUT_SHA" ]]',
@@ -343,11 +404,18 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
     '(keys | sort) == ["agents", "contractVersion", "jobId", "platforms"]',
     '.agents == ["openclaw", "hermes", "langchain-deepagents-code"]',
     '.platforms == ["linux/amd64", "linux/arm64"]',
+    ".contractVersion == 1",
+    '.contractVersion == 2 and .dcodeBaseSource == "candidate"',
+    '(keys | sort) == ["agents", "contractVersion", "dcodeBaseSource", "jobId", "platforms"]',
+    "dcode_source=%s",
   ]);
 
   const hermesBase = requireStep(errors, steps, "Resolve reviewed Hermes platform base image");
   if (hermesBase?.uses !== REVIEWED_HERMES_PLATFORM_ACTION) {
     errors.push(`${JOB_ID} must use the shared reviewed Hermes platform resolver`);
+  }
+  if (hermesBase?.if !== "${{ inputs.checkout_sha == '' }}") {
+    errors.push(`${JOB_ID} must resolve a published Hermes base only without a PR candidate`);
   }
   requireValues(errors, `${JOB_ID} Hermes platform resolver`, record(hermesBase?.with), {
     "dockerfile-path": "agents/hermes/Dockerfile",
@@ -371,10 +439,17 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
 
   const bases = requireStep(errors, steps, "Resolve digest-pinned platform base images");
   requireValues(errors, `${JOB_ID} exact base resolution`, record(bases?.env), {
+    CANDIDATE_BASES: "${{ inputs.checkout_sha != '' }}",
     DCODE_BASE_CONTRACT: "${{ needs.base-image-publication.outputs.dcode_base_contract }}",
+    HERMES_BASE_REF:
+      "ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@${{ steps.hermes-base.outputs.digest }}",
+    OPENCLAW_BASE_REF: "${{ steps.openclaw-base.outputs.ref }}",
     PLATFORM: "${{ matrix.platform }}",
   });
   requireFragments(errors, bases, [
+    'case "$CANDIDATE_BASES" in',
+    '[[ "$OPENCLAW_BASE_REF" == candidate ||',
+    `printf 'openclaw=%s\\nhermes=candidate\\ndcode=candidate\\n' "$OPENCLAW_BASE_REF"`,
     'arch="${PLATFORM#linux/}"',
     'docker buildx imagetools inspect "$alias" --raw',
     '.platform.os == "linux" and .platform.architecture == $arch',
@@ -407,6 +482,11 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
   ]);
 
   const build = requireStep(errors, steps, "Build exact all-agent protected managed images");
+  requireValues(errors, `${JOB_ID} candidate base selection`, record(build?.env), {
+    BASE_DCODE:
+      "${{ steps.candidate-contract.outputs.dcode_source == 'candidate' && 'candidate' || steps.bases.outputs.dcode }}",
+    BASE_OPENCLAW: "${{ steps.bases.outputs.openclaw }}",
+  });
   requireFragments(errors, build, [
     "scripts/checks/build-protected-managed-images.sh",
     '--revision "$CHECKOUT_SHA"',
@@ -419,8 +499,7 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
     '--dcode-base "$BASE_DCODE"',
   ]);
   requireValues(errors, `${JOB_ID} protected build bases`, record(build?.env), {
-    BASE_HERMES:
-      "ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@${{ steps.hermes-base.outputs.digest }}",
+    BASE_HERMES: "${{ steps.bases.outputs.hermes }}",
   });
 
   const direct = requireStep(errors, steps, "Run every exact managed-image contract directly");
@@ -498,7 +577,7 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
     path: "${{ env.NEMOCLAW_PROTECTED_MANAGED_IMAGE_BUILD_CACHE }}/",
     "if-no-files-found": "error",
     "retention-days": 1,
-    "compression-level": 0,
+    "compression-level": 1,
     overwrite: true,
   });
   const security = requireStep(errors, steps, "Validate OpenClaw managed-image security boundary");
@@ -533,8 +612,10 @@ export function validateManagedImageMultiarchWorkflow(workflow: WorkflowRecord):
     "Checkout protected managed-image candidate source",
     "Validate trusted Hermes resolver checkout path",
     "Checkout trusted Hermes resolver",
+    "Download reviewed OpenShell SDK archive",
     "Prepare E2E workspace",
-    "Build shared policy boundary",
+    "Install reviewed OpenShell SDK archive without package credentials",
+    "Build candidate CLI and shared policy boundary",
     "Authenticate to Docker Hub",
     "Validate candidate activation contract",
     "Resolve reviewed Hermes platform base image",

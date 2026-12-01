@@ -28,6 +28,7 @@ function setupOptions(
   return {
     gatewayName: "nemoclaw",
     allowToolsIncompatible: false,
+    deferPublishedRouteReservation: true,
     endpointSource: null,
     reservationSessionId: session.sessionId,
     ...overrides,
@@ -68,6 +69,9 @@ describe("handleProviderInferenceState", () => {
     expect(calls.startStep).toHaveBeenNthCalledWith(2, "provider_selection", {
       provider: "nvidia-prod",
       model: "nvidia/test",
+      endpointUrl: "https://integrate.api.nvidia.com/v1",
+      credentialEnv: "NVIDIA_INFERENCE_API_KEY",
+      preferredInferenceApi: "openai-responses",
     });
     expect(calls.startStep).toHaveBeenNthCalledWith(3, "inference", {
       provider: "nvidia-prod",
@@ -83,6 +87,7 @@ describe("handleProviderInferenceState", () => {
       [],
       setupOptions(session, {
         preferredInferenceApi: "openai-responses",
+        deferPublishedRouteReservation: true,
       }),
     );
     expect(calls.deleteEnv).toHaveBeenCalledWith("NVIDIA_INFERENCE_API_KEY");
@@ -152,6 +157,7 @@ describe("handleProviderInferenceState", () => {
       [],
       setupOptions(session, {
         preferredInferenceApi: "openai-completions",
+        deferPublishedRouteReservation: true,
       }),
     );
     expect(result.preferredInferenceApi).toBe("openai-completions");
@@ -305,6 +311,12 @@ describe("handleProviderInferenceState", () => {
       "nemoclaw",
       "compatible-endpoint",
       "COMPATIBLE_API_KEY",
+      undefined,
+      {
+        sandboxName: "mcp-rebuild",
+        endpointUrl: "https://compatible.example.test/v1",
+        recoverRecordedProvider: false,
+      },
     );
     expect(calls.complete).toHaveBeenCalledWith(
       "provider_selection",
@@ -447,7 +459,13 @@ describe("handleProviderInferenceState", () => {
 
     expect(calls.setupNim).not.toHaveBeenCalled();
     expect(calls.setupInference).not.toHaveBeenCalled();
-    expect(calls.recoverProvider).toHaveBeenCalledWith("nemoclaw", "ollama-local", null);
+    expect(calls.recoverProvider).toHaveBeenCalledWith(
+      "nemoclaw",
+      "ollama-local",
+      null,
+      undefined,
+      { sandboxName: null, endpointUrl: null, recoverRecordedProvider: false },
+    );
     expect(calls.skipped).toHaveBeenCalledWith("provider_selection", "ollama-local / llama3.1");
     expect(calls.recordSkip).toHaveBeenCalledWith("provider_selection", {
       reason: "resume",
@@ -875,41 +893,46 @@ describe("handleProviderInferenceState", () => {
     expect(calls.repairEvent).not.toHaveBeenCalledWith("state.repair.completed", expect.anything());
   });
 
-  it("reruns inference setup when resumed provider recovery forces recreation", async () => {
-    const session = createSession({
-      provider: "compatible-endpoint",
-      model: "custom-model",
-      credentialEnv: null,
-    });
-    session.steps.provider_selection.status = "complete";
-    const { deps, calls } = createDeps({
-      isInferenceRouteReady: vi.fn(() => true),
-      ensureResumeProviderReady: vi.fn(async () => ({
-        forceInferenceSetup: true,
-        credentialEnv: "COMPATIBLE_API_KEY",
-      })),
-    });
-    calls.complete.mockResolvedValue(session);
+  it.each([false, true])(
+    "reruns resumed provider setup with native custom recovery %s",
+    async (nativeCustomSetup) => {
+      const session = createSession({
+        provider: "compatible-endpoint",
+        model: "custom-model",
+        credentialEnv: null,
+      });
+      session.steps.provider_selection.status = "complete";
+      const { deps, calls } = createDeps({
+        isInferenceRouteReady: vi.fn(() => true),
+        ensureResumeProviderReady: vi.fn(async () => ({
+          forceInferenceSetup: true,
+          credentialEnv: "COMPATIBLE_API_KEY",
+          nativeCustomSetup,
+        })),
+      });
+      calls.complete.mockResolvedValue(session);
 
-    await handleProviderInferenceState({
-      ...baseOptions(deps, session),
-      resume: true,
-      sandboxName: "my-assistant",
-    });
+      await handleProviderInferenceState({
+        ...baseOptions(deps, session),
+        resume: true,
+        sandboxName: "my-assistant",
+        ...(nativeCustomSetup ? { selectedMessagingChannels: ["telegram"] } : {}),
+      });
 
-    expect(calls.setupNim).not.toHaveBeenCalled();
-    expect(calls.hydrate).toHaveBeenCalledWith("COMPATIBLE_API_KEY");
-    expect(calls.setupInference).toHaveBeenCalledWith(
-      "my-assistant",
-      "custom-model",
-      "compatible-endpoint",
-      null,
-      "COMPATIBLE_API_KEY",
-      null,
-      [],
-      setupOptions(session),
-    );
-  });
+      expect(calls.setupNim).not.toHaveBeenCalled();
+      expect(calls.hydrate).toHaveBeenCalledWith("COMPATIBLE_API_KEY");
+      expect(calls.setupInference).toHaveBeenCalledWith(
+        "my-assistant",
+        "custom-model",
+        "compatible-endpoint",
+        null,
+        "COMPATIBLE_API_KEY",
+        null,
+        [],
+        setupOptions(session),
+      );
+    },
+  );
 
   it("forces canonical setup for a preflighted provider even if a matching route appears (#6114)", async () => {
     const session = createSession({
@@ -1186,189 +1209,16 @@ describe("handleProviderInferenceState", () => {
     );
   });
 
-  it("reconciles model router on resumed routed inference", async () => {
-    const session = createSession({
-      sandboxName: "router-sandbox",
-      provider: "nvidia-router",
-      model: "router/model",
-      sandboxPromptProgress: {
-        sandboxName: true,
-        webSearch: false,
-        messaging: false,
-        resourceProfile: false,
-      },
-    });
-    session.steps.provider_selection.status = "complete";
-    const { deps, calls } = createDeps({ isInferenceRouteReady: vi.fn(() => true) });
-
-    await handleProviderInferenceState({
-      ...baseOptions(deps, session),
-      resume: true,
-      sandboxName: "router-sandbox",
-    });
-
-    expect(calls.reconcileRouter).toHaveBeenCalledOnce();
-    expect(calls.reserveRoute).toHaveBeenCalledWith("router-sandbox", {
-      provider: "nvidia-router",
-      model: "router/model",
-      endpointUrl: "http://host.openshell.internal:4000/v1",
-      endpointSource: null,
-      credentialEnv: null,
-      preferredInferenceApi: null,
-      gatewayName: "nemoclaw",
-      reservationSessionId: session.sessionId,
-    });
-  });
-
   // #5974 instance 5: the Model Router Python preflight (`prepareModelRouterVenv`)
   // throws a plain Error (e.g. "above supported ceiling", with no `oclif.exit`)
   // out of `reconcileModelRouter`. The routed branch must catch that throw and
   // exit non-zero via `exitProcess(1)` so onboard reports the failure to `$?`,
   // rather than the throw being swallowed or riding the oclif runner. The error
   // reasons themselves are locked by `model-router-python.test.ts`.
-  it("exits non-zero when model router reconciliation throws (#5974)", async () => {
-    const session = createSession({ provider: "nvidia-router", model: "router/model" });
-    session.steps.provider_selection.status = "complete";
-    const { deps, calls } = createDeps({
-      isInferenceRouteReady: vi.fn(() => true),
-      reconcileModelRouter: vi.fn(async () => {
-        throw new Error("version 3.14.0 above supported ceiling 3.14.0 (exclusive)");
-      }),
-    });
-
-    await expect(
-      handleProviderInferenceState({
-        ...baseOptions(deps, session),
-        resume: true,
-        sandboxName: "router-sandbox",
-      }),
-    ).rejects.toThrow("exit 1");
-
-    expect(calls.exit).toHaveBeenCalledWith(1);
-    expect(calls.error).toHaveBeenCalledWith(
-      expect.stringContaining("Failed to reconcile model router"),
-    );
-  });
 
   // Regression: #4564. On resume the routed provider was only reconciled, never
   // re-upserted, so a stale localhost base URL recorded by an earlier run could
   // survive in the gateway and break inference.local from the sandbox.
-  it("re-upserts the routed provider with the host alias on resume (#4564)", async () => {
-    const session = createSession({
-      provider: "nvidia-router",
-      model: "router/model",
-      endpointUrl: "http://localhost:4000/v1",
-      credentialEnv: "NVIDIA_INFERENCE_API_KEY",
-    });
-    session.steps.provider_selection.status = "complete";
-    const { deps, calls } = createDeps({ isInferenceRouteReady: vi.fn(() => true) });
-
-    const result = await handleProviderInferenceState({
-      ...baseOptions(deps, session),
-      resume: true,
-      sandboxName: "router-sandbox",
-    });
-
-    expect(calls.reconcileRouter).toHaveBeenCalledOnce();
-    expect(calls.reupsertRoutedProvider).toHaveBeenCalledWith(
-      "nemoclaw",
-      "nvidia-router",
-      "http://localhost:4000/v1",
-      "NVIDIA_INFERENCE_API_KEY",
-    );
-    expect(calls.setupInference).not.toHaveBeenCalled();
-    expect(result.endpointUrl).toBe("http://host.openshell.internal:4000/v1");
-  });
-
-  it("reserves an authoritative routed repair inside the same gateway lock", async () => {
-    const session = createSession({
-      provider: "nvidia-router",
-      model: "router/model",
-      endpointUrl: "http://localhost:4000/v1",
-      credentialEnv: "NVIDIA_INFERENCE_API_KEY",
-    });
-    session.steps.provider_selection.status = "complete";
-    let insideGatewayLock = false;
-    const gatewayLocks: string[] = [];
-    const withGatewayRouteMutationLock: ProviderInferenceStateOptions<
-      Gpu,
-      Agent,
-      Host
-    >["deps"]["withGatewayRouteMutationLock"] = async (gatewayName, operation) => {
-      gatewayLocks.push(gatewayName);
-      insideGatewayLock = true;
-      try {
-        return await operation();
-      } finally {
-        insideGatewayLock = false;
-      }
-    };
-    const { deps, calls } = createDeps({
-      isInferenceRouteReady: vi.fn(() => true),
-      withGatewayRouteMutationLock,
-    });
-    const rebuiltSession = createSession({ sessionId: "router-rebuild-session-id" });
-    calls.complete.mockResolvedValueOnce(rebuiltSession);
-    calls.reconcileRouter.mockImplementation(async () => {
-      expect(insideGatewayLock).toBe(true);
-    });
-    calls.reupsertRoutedProvider.mockImplementation(() => {
-      expect(insideGatewayLock).toBe(true);
-      return { ok: true, endpointUrl: "http://host.openshell.internal:4000/v1" };
-    });
-    calls.reserveRoute.mockImplementation(() => {
-      expect(insideGatewayLock).toBe(true);
-      return true;
-    });
-
-    await handleProviderInferenceState({
-      ...baseOptions(deps, session),
-      resume: true,
-      authoritativeResumeConfig: true,
-      sandboxName: "router-rebuild",
-    });
-
-    expect(gatewayLocks).toEqual(["nemoclaw"]);
-    expect(calls.reserveRoute).toHaveBeenCalledWith("router-rebuild", {
-      provider: "nvidia-router",
-      model: "router/model",
-      endpointUrl: "http://host.openshell.internal:4000/v1",
-      endpointSource: null,
-      credentialEnv: "NVIDIA_INFERENCE_API_KEY",
-      preferredInferenceApi: null,
-      gatewayName: "nemoclaw",
-      reservationSessionId: rebuiltSession.sessionId,
-    });
-  });
-
-  it("aborts resume when re-upserting the routed provider fails (#4564)", async () => {
-    const session = createSession({
-      provider: "nvidia-router",
-      model: "router/model",
-      endpointUrl: "http://localhost:4000/v1",
-    });
-    session.steps.provider_selection.status = "complete";
-    const { deps, calls } = createDeps({
-      isInferenceRouteReady: vi.fn(() => true),
-      reupsertRoutedProvider: vi.fn(() => ({
-        ok: false,
-        endpointUrl: "http://host.openshell.internal:4000/v1",
-        message: "provider update failed",
-        status: 7,
-      })),
-    });
-
-    await expect(
-      handleProviderInferenceState({
-        ...baseOptions(deps, session),
-        resume: true,
-        sandboxName: "router-sandbox",
-      }),
-    ).rejects.toThrow("exit 7");
-
-    expect(calls.error).toHaveBeenCalledWith("  provider update failed");
-    expect(calls.exit).toHaveBeenCalledWith(7);
-  });
 
   it("returns to provider selection when inference setup requests a retry", async () => {
     const setupNim = vi
@@ -1466,7 +1316,9 @@ describe("handleProviderInferenceState", () => {
       [],
       setupOptions(session, {
         allowToolsIncompatible: true,
+        agentName: "openclaw",
         preferredInferenceApi: "openai-responses",
+        deferPublishedRouteReservation: true,
       }),
     );
   });

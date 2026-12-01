@@ -12,12 +12,12 @@ import {
   buildPublishedRouteIndex,
   extractMarkdownLinks,
   findBrokenChangelogRoutes,
-  findBrokenPublishedInferenceRoutes,
-  findBrokenPublishedManageSandboxRoutes,
+  findBrokenReadmeDocsRoutes,
   findBrokenPublishedRedirects,
   findBrokenPublishedRoutes,
   findMissingDirectLegacyManageSandboxRedirects,
   findMissingDirectLegacyReleaseNotesRedirects,
+  publishedSourcePages,
   renderPublishedPageBodies,
   resolvePublishedRoute,
 } from "../../scripts/check-docs-published-routes.mts";
@@ -111,6 +111,52 @@ ${body}
 }
 
 describe("published docs route checking", () => {
+  it("validates README links against published Fern routes", () => {
+    const index = buildPublishedRouteIndex(navYaml);
+    const readme = [
+      "[Documentation](https://docs.nvidia.com/nemoclaw/latest/)",
+      "[Commands](https://docs.nvidia.com/nemoclaw/latest/user-guide/openclaw/reference/commands.html)",
+      "[Legacy commands](https://docs.nvidia.com/nemoclaw/latest/reference/commands.html)",
+      "[Missing v0 page](https://docs.nvidia.com/nemoclaw/v0/missing)",
+      "[External](https://example.com/not-checked)",
+    ].join("\n");
+
+    expect(findBrokenReadmeDocsRoutes(index, readme)).toEqual([
+      expect.objectContaining({
+        line: 3,
+        resolved: "/reference/commands",
+        text: "Legacy commands",
+      }),
+      expect.objectContaining({ line: 4, resolved: "/missing", text: "Missing v0 page" }),
+    ]);
+  });
+
+  it("checks static MDX hrefs, including multiline attributes, outside code examples", () => {
+    const body = [
+      '<Card data-href="../ignored"',
+      " href=",
+      '  "/user-guide/openclaw/reference/commands" />',
+      "<Link href={",
+      '  "../missing-page"',
+      "} />",
+      '`<Card href="../inline-example" />`',
+      "```mdx",
+      '<Card href="../code-example" />',
+      "```",
+    ].join("\n");
+    expect(extractMarkdownLinks(body)).toEqual([
+      { text: "MDX href", target: "/user-guide/openclaw/reference/commands", line: 2 },
+      { text: "MDX href", target: "../missing-page", line: 4 },
+    ]);
+    withDocsSource(commandsSource(body), (docsDir) => {
+      const index = buildPublishedRouteIndex(navYaml);
+      const violations = findBrokenPublishedRoutes("reference/commands.mdx", index, docsDir);
+      expect(violations.map(({ target }) => target)).toEqual([
+        "../missing-page",
+        "../missing-page",
+      ]);
+    });
+  });
   it.each(["openclaw", "hermes", "deepagents", "pi"])(
     "indexes the native changelog route for %s",
     (variant) => {
@@ -324,19 +370,19 @@ redirects:
     const fernYaml = `
 redirects:
   - source: /nemoclaw/latest/user-guide/:variant/about/release-notes
-    destination: /nemoclaw/latest/user-guide/:variant/release-notes
+    destination: /nemoclaw/v0/user-guide/:variant/release-notes
 `;
 
     expect(findMissingDirectLegacyReleaseNotesRedirects(fernYaml)).toHaveLength(19);
     expect(findMissingDirectLegacyReleaseNotesRedirects(fernYaml)).toContainEqual({
       source: "/nemoclaw/about/release-notes.html",
       destination: null,
-      expected: "/nemoclaw/user-guide/openclaw/release-notes",
+      expected: "/nemoclaw/v0/user-guide/openclaw/release-notes",
     });
     expect(findMissingDirectLegacyReleaseNotesRedirects(fernYaml)).toContainEqual({
       source: "/nemoclaw/about/release-notes.md",
       destination: null,
-      expected: "/nemoclaw/user-guide/openclaw/release-notes.md",
+      expected: "/nemoclaw/v0/user-guide/openclaw/release-notes.md",
     });
   });
 
@@ -346,44 +392,23 @@ redirects:
   - source: /nemoclaw/:path*.html
     destination: /nemoclaw/:path*
   - source: /nemoclaw/latest/user-guide/:variant/about/release-notes.html
-    destination: /nemoclaw/latest/user-guide/:variant/release-notes
+    destination: /nemoclaw/v0/user-guide/:variant/release-notes
 `;
 
     expect(findMissingDirectLegacyReleaseNotesRedirects(fernYaml)).toContainEqual({
       source: "/nemoclaw/latest/user-guide/:variant/about/release-notes.html",
-      destination: "/nemoclaw/latest/user-guide/:variant/release-notes",
-      expected: "/nemoclaw/latest/user-guide/:variant/release-notes",
+      destination: "/nemoclaw/v0/user-guide/:variant/release-notes",
+      expected: "/nemoclaw/v0/user-guide/:variant/release-notes",
       mustPrecede: "/nemoclaw/:path*.html",
     });
   });
 
-  it("can guard inference links without expanding checks to unrelated links", () => {
-    const index = buildPublishedRouteIndex(navYaml);
-    const source = commandsSource(`
-See [Missing Inference](../inference/missing).
-See [Missing Other Page](../other/missing).
-`);
-
-    withDocsSource(source, (docsDir) => {
-      expect(findBrokenPublishedInferenceRoutes("reference/commands.mdx", index, docsDir)).toEqual([
-        expect.objectContaining({
-          fromRoute: "/user-guide/openclaw/reference/commands",
-          resolved: "/user-guide/openclaw/inference/missing",
-        }),
-        expect.objectContaining({
-          fromRoute: "/user-guide/hermes/reference/commands",
-          resolved: "/user-guide/hermes/inference/missing",
-        }),
-      ]);
-    });
-  });
-
-  it("includes inference section roots in focused route violations", () => {
+  it("includes inference section roots in published route violations", () => {
     const index = buildPublishedRouteIndex(navYaml);
     const source = commandsSource("See [Missing Inference Root](../inference).");
 
     withDocsSource(source, (docsDir) => {
-      expect(findBrokenPublishedInferenceRoutes("reference/commands.mdx", index, docsDir)).toEqual([
+      expect(findBrokenPublishedRoutes("reference/commands.mdx", index, docsDir)).toEqual([
         expect.objectContaining({
           fromRoute: "/user-guide/openclaw/reference/commands",
           resolved: "/user-guide/openclaw/inference",
@@ -396,37 +421,12 @@ See [Missing Other Page](../other/missing).
     });
   });
 
-  it("can guard Manage Sandboxes links without expanding checks to unrelated links", () => {
-    const index = buildPublishedRouteIndex(navYaml);
-    const source = commandsSource(`
-See [Missing Sandbox Page](../manage-sandboxes/operate-sandboxes/missing).
-See [Missing Other Page](../other/missing).
-`);
-
-    withDocsSource(source, (docsDir) => {
-      expect(
-        findBrokenPublishedManageSandboxRoutes("reference/commands.mdx", index, docsDir),
-      ).toEqual([
-        expect.objectContaining({
-          fromRoute: "/user-guide/openclaw/reference/commands",
-          resolved: "/user-guide/openclaw/manage-sandboxes/operate-sandboxes/missing",
-        }),
-        expect.objectContaining({
-          fromRoute: "/user-guide/hermes/reference/commands",
-          resolved: "/user-guide/hermes/manage-sandboxes/operate-sandboxes/missing",
-        }),
-      ]);
-    });
-  });
-
-  it("includes Manage Sandboxes section roots in focused route violations", () => {
+  it("includes Manage Sandboxes section roots in published route violations", () => {
     const index = buildPublishedRouteIndex(navYaml);
     const source = commandsSource("See [Missing Manage Sandboxes Root](../manage-sandboxes).");
 
     withDocsSource(source, (docsDir) => {
-      expect(
-        findBrokenPublishedManageSandboxRoutes("reference/commands.mdx", index, docsDir),
-      ).toEqual([
+      expect(findBrokenPublishedRoutes("reference/commands.mdx", index, docsDir)).toEqual([
         expect.objectContaining({
           resolved: "/user-guide/openclaw/manage-sandboxes",
         }),
@@ -594,19 +594,19 @@ describe("public security review boundaries", () => {
         [
           [
             `/nemoclaw/latest/user-guide/:variant/security/${reviewSlug}`,
-            "/nemoclaw/latest/user-guide/:variant/security/security-controls/gateway-authentication-controls",
+            "/nemoclaw/v0/user-guide/:variant/security/security-controls/gateway-authentication-controls",
           ],
           [
             `/nemoclaw/user-guide/:variant/security/${reviewSlug}`,
-            "/nemoclaw/user-guide/:variant/security/security-controls/gateway-authentication-controls",
+            "/nemoclaw/v0/user-guide/:variant/security/security-controls/gateway-authentication-controls",
           ],
           [
             `/nemoclaw/latest/security/${reviewSlug}`,
-            "/nemoclaw/latest/user-guide/openclaw/security/security-controls/gateway-authentication-controls",
+            "/nemoclaw/v0/user-guide/openclaw/security/security-controls/gateway-authentication-controls",
           ],
           [
             `/nemoclaw/security/${reviewSlug}`,
-            "/nemoclaw/user-guide/openclaw/security/security-controls/gateway-authentication-controls",
+            "/nemoclaw/v0/user-guide/openclaw/security/security-controls/gateway-authentication-controls",
           ],
         ].map(([sourceBase, destinationBase]) => ({ destinationBase, sourceBase })),
     ),
@@ -659,19 +659,19 @@ describe("headless server deployment routes", () => {
     [
       [
         `/nemoclaw/latest/user-guide/openclaw/deployment/${retiredSlug}`,
-        "/nemoclaw/latest/user-guide/openclaw/deployment/deploy-to-headless-server",
+        "/nemoclaw/v0/user-guide/openclaw/deployment/deploy-to-headless-server",
       ],
       [
         `/nemoclaw/user-guide/openclaw/deployment/${retiredSlug}`,
-        "/nemoclaw/user-guide/openclaw/deployment/deploy-to-headless-server",
+        "/nemoclaw/v0/user-guide/openclaw/deployment/deploy-to-headless-server",
       ],
       [
         `/nemoclaw/latest/deployment/${retiredSlug}`,
-        "/nemoclaw/latest/user-guide/openclaw/deployment/deploy-to-headless-server",
+        "/nemoclaw/v0/user-guide/openclaw/deployment/deploy-to-headless-server",
       ],
       [
         `/nemoclaw/deployment/${retiredSlug}`,
-        "/nemoclaw/user-guide/openclaw/deployment/deploy-to-headless-server",
+        "/nemoclaw/v0/user-guide/openclaw/deployment/deploy-to-headless-server",
       ],
     ].map(([sourceBase, destinationBase]) => ({ destinationBase, sourceBase })),
   );
@@ -726,5 +726,23 @@ describe("gateway lifecycle authority routes", () => {
 describe("native changelog legacy routes", () => {
   it("redirects every retired Release Notes route directly to the changelog", () => {
     expect(findMissingDirectLegacyReleaseNotesRedirects()).toEqual([]);
+  });
+});
+
+describe("published page coverage (#12328)", () => {
+  const index = buildPublishedRouteIndex();
+  const sources = publishedSourcePages(index);
+
+  it("checks every source docs/index.yml actually publishes, not a fixed allowlist", () => {
+    // A page outside the old hand-maintained allowlist must still be covered,
+    // so a page can never silently drop out of route checking again.
+    expect(sources).toContain("get-started/quickstart.mdx");
+    expect(sources).toContain("about/overview.mdx");
+    expect(sources.length).toBeGreaterThan(100);
+  });
+
+  it("has no unresolved internal link on any published page", () => {
+    const violations = sources.flatMap((source) => findBrokenPublishedRoutes(source, index));
+    expect(violations).toEqual([]);
   });
 });

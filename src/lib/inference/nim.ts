@@ -24,13 +24,16 @@ import { sleepSeconds } from "../core/wait";
 import { isWsl as detectWsl } from "../platform";
 import { runCapture } from "../runner";
 import { isSafeModelId } from "../validation";
+import { buildModelListProbeCommand, isOpenAiModelListResponse } from "./serving/model-inventory";
 import {
   classifyNvidiaFirmwareProducts,
   hasDgxStationGb300PciGpu,
+  isDgxStationGb300GpuName,
   nvidiaFirmwareProductClass,
   readBoundedNvidiaFirmwareValue,
 } from "./dgx-station-identity";
 import {
+  aggregateVerifiedGpuCapacity,
   type Arm64ContainerGpuProver,
   type ContainerGpuProofResult,
   type ContainerGpuProofStatus,
@@ -101,8 +104,12 @@ export interface GpuDetection {
   // ARM64 Linux. The provider identity prevents readiness from attributing a
   // proof from one runtime to another.
   containerGpuProof?: ContainerGpuProofStatus;
+  /** Device identities from the matched provider-bound CUDA proof, for exact runtime binding. */
+  provedGpuDevices?: ContainerGpuProofResult["verifiedDevices"];
   /** Immutable Windows product observation used by the N1x WSL classification. */
   n1xWslProduct?: boolean | null;
+  /** Immutable Windows product observation used by Station GB300 Ollama selection. */
+  stationGb300WslProduct?: boolean | null;
 }
 
 export interface DetectGpuDeps {
@@ -116,6 +123,8 @@ export interface DetectGpuDeps {
   onContainerGpuProof?: (proof: ContainerGpuProofStatus) => void;
   /** Product observation collected once by the effectful preflight boundary. */
   n1xWslProduct?: boolean | null;
+  /** Product observation collected once by the effectful preflight boundary. */
+  stationGb300WslProduct?: boolean | null;
   /** Read-only command transport used by observation-only readiness callers. */
   runCaptureImpl?: typeof runCapture;
   /** Override WSL detection for deterministic tests. */
@@ -127,12 +136,17 @@ export interface DetectGpuDeps {
   onTrustGateRejection?: (reason: string) => void;
 }
 
-function n1xWslProductObservationFromDeps(
+function wslProductObservationFromDeps(
   deps: DetectGpuDeps,
-): Pick<GpuDetection, "n1xWslProduct"> {
-  return Object.prototype.hasOwnProperty.call(deps, "n1xWslProduct")
-    ? { n1xWslProduct: deps.n1xWslProduct ?? null }
-    : {};
+): Pick<GpuDetection, "n1xWslProduct" | "stationGb300WslProduct"> {
+  return {
+    ...(Object.prototype.hasOwnProperty.call(deps, "n1xWslProduct")
+      ? { n1xWslProduct: deps.n1xWslProduct ?? null }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(deps, "stationGb300WslProduct")
+      ? { stationGb300WslProduct: deps.stationGb300WslProduct ?? null }
+      : {}),
+  };
 }
 
 // Group GPUs by their nvidia-smi model name, preserving first-appearance order.
@@ -487,6 +501,60 @@ function classifyWslNvidiaPlatform(
     : detectedPlatform;
 }
 
+function gpuRowsMatch(
+  hostRows: readonly { name: string; memoryMB: number }[],
+  provedRows: readonly { name: string; totalMemoryMB: number }[],
+): boolean {
+  const counts = (rows: readonly { name: string; memoryMB: number }[]) => {
+    const result = new Map<string, number>();
+    for (const row of rows) {
+      const key = `${row.name}\u0000${String(row.memoryMB)}`;
+      result.set(key, (result.get(key) ?? 0) + 1);
+    }
+    return result;
+  };
+  const host = counts(hostRows);
+  const proved = counts(provedRows.map((row) => ({ name: row.name, memoryMB: row.totalMemoryMB })));
+  return host.size === proved.size && [...host].every(([key, count]) => proved.get(key) === count);
+}
+
+function isN1xWslOllamaEligible(
+  proofPassed: boolean,
+  capacity: ReturnType<typeof aggregateVerifiedGpuCapacity>,
+  platform: NvidiaPlatform,
+  n1xWslProduct: boolean | null | undefined,
+): boolean {
+  return (
+    proofPassed &&
+    capacity !== undefined &&
+    capacity.availableMemoryMB >= 30_000 &&
+    (platform === "n1x" || n1xWslProduct === true)
+  );
+}
+
+function isStationGb300WslOllamaEligible(
+  runningInWsl: boolean,
+  proof: ContainerGpuProofResult | null,
+  capacity: ReturnType<typeof aggregateVerifiedGpuCapacity>,
+  stationGb300WslProduct: boolean | null | undefined,
+): boolean {
+  return (
+    runningInWsl &&
+    proof?.providerId === "docker" &&
+    stationGb300WslProduct === true &&
+    capacity !== undefined &&
+    capacity.availableMemoryMB >= 30_000 &&
+    proof.verifiedDevices?.some(({ name }) => isDgxStationGb300GpuName(name)) === true
+  );
+}
+
+function provedAvailableMemory(
+  selected: boolean,
+  availableMemoryMB: number,
+): Pick<GpuDetection, "availableMemoryMB"> | Record<string, never> {
+  return selected ? { availableMemoryMB } : {};
+}
+
 export function detectGpu(deps: DetectGpuDeps = {}): GpuDetection | null {
   const runCaptureImpl = deps.runCaptureImpl ?? runCapture;
   const runningInWsl = deps.isWsl ?? detectWsl();
@@ -500,7 +568,12 @@ export function detectGpu(deps: DetectGpuDeps = {}): GpuDetection | null {
       { isWsl: runningInWsl, runCaptureImpl },
     );
     if (output) {
-      type ParsedGpu = { name: string; memoryMB: number; freeMemoryMB: number };
+      type ParsedGpu = {
+        name: string;
+        memoryMB: number;
+        freeMemoryMB: number;
+        freeMemoryMBKnown: boolean;
+      };
       const parsed: ParsedGpu[] = [];
       for (const raw of output.split("\n")) {
         const line = raw.trim();
@@ -519,7 +592,12 @@ export function detectGpu(deps: DetectGpuDeps = {}): GpuDetection | null {
         parsed.push({
           name,
           memoryMB,
+          // A genuine 0 (GPU fully occupied by another workload) must stay
+          // distinguishable from an unparseable `[N/A]` reading downstream —
+          // nimUsableMemoryMB() only falls back to totalMemoryMB when
+          // availableMemoryMB is absent, not when it is 0.
           freeMemoryMB: isNaN(freeMemoryMB) ? 0 : freeMemoryMB,
+          freeMemoryMBKnown: !isNaN(freeMemoryMB),
         });
       }
       if (parsed.length > 0) {
@@ -538,30 +616,34 @@ export function detectGpu(deps: DetectGpuDeps = {}): GpuDetection | null {
           detectedPlatform === "station" ||
           detectedPlatform === "n1x" ||
           detectedPlatform === "jetson";
-        // The all-GPU CUDA workload proves that at least one usable device
-        // exists. It does not establish which nvidia-smi rows or capacities
-        // are genuine, so a multi-row response stays untrusted.
+        // Multi-row reports are accepted only when the provider-owned proof
+        // ran CUDA on every container-visible device and returned matching
+        // identity and capacity evidence for every host row.
         // Null when the proof passed; otherwise a fixed-text fragment naming
         // why it did not, composed into the onTrustGateRejection reason.
         type BoundedCudaProofAttempt =
           | { proof: ContainerGpuProofResult; rejection: null }
           | { proof: null; rejection: string };
         const runBoundedCudaProof = (): BoundedCudaProofAttempt => {
-          if (parsed.length !== 1) {
-            return {
-              proof: null,
-              rejection: "the bounded CUDA proof was not attempted for multiple GPU rows",
-            };
-          }
           const prover = deps.proveArm64ContainerGpu ?? null;
           const proof = prover ? prover(parsed.map((p: ParsedGpu) => p.name)) : null;
           if (!proof) {
             return { proof: null, rejection: "the bounded CUDA proof was not attempted" };
           }
-          deps.onContainerGpuProof?.({ providerId: proof.providerId, passed: proof.passed });
-          return proof.passed
-            ? { proof, rejection: null }
-            : { proof: null, rejection: "the bounded CUDA proof failed" };
+          if (!proof.passed) {
+            deps.onContainerGpuProof?.({ providerId: proof.providerId, passed: false });
+            return { proof: null, rejection: "the bounded CUDA proof failed" };
+          }
+          const verified = proof.verifiedDevices;
+          if (!verified || verified.length !== parsed.length || !gpuRowsMatch(parsed, verified)) {
+            deps.onContainerGpuProof?.({ providerId: proof.providerId, passed: false });
+            return {
+              proof: null,
+              rejection: "the bounded CUDA proof did not verify every reported GPU row",
+            };
+          }
+          deps.onContainerGpuProof?.({ providerId: proof.providerId, passed: true });
+          return { proof, rejection: null };
         };
         let trusted: ParsedGpu[];
         let boundedCudaProof: ContainerGpuProofResult | null = null;
@@ -628,40 +710,62 @@ export function detectGpu(deps: DetectGpuDeps = {}): GpuDetection | null {
           (sum: number, p: ParsedGpu) => sum + p.freeMemoryMB,
           0,
         );
+        // Only surface the aggregate when every GPU's free-memory reading
+        // actually parsed; a genuine 0 (fully-occupied GPU) must still be
+        // reported, not conflated with an unparseable `[N/A]` row.
+        const availableMemoryMBKnown = trusted.every((p: ParsedGpu) => p.freeMemoryMBKnown);
         const firstName = trusted[0].name;
         // Only surface a single name when every GPU reports the same model;
         // a mixed-GPU host would otherwise be misreported as `Nx <firstName>`.
         const allSameName = !!firstName && trusted.every((p: ParsedGpu) => p.name === firstName);
-        const verifiedCapacity = boundedCudaProof?.verifiedCapacity;
-        const n1xWslOllamaEligible =
-          containerGpuProofPassed &&
+        const verifiedCapacity = aggregateVerifiedGpuCapacity(boundedCudaProof?.verifiedDevices);
+        // OEM N1X units report chassis models such as `SKU 1` or `83N7`, so
+        // the proof-backed GPU identity qualifies on its own; the chassis
+        // observation remains an alternative for a GPU name outside the
+        // accepted N1X identities.
+        const n1xWslOllamaEligible = isN1xWslOllamaEligible(
+          containerGpuProofPassed,
+          verifiedCapacity,
+          platform,
+          deps.n1xWslProduct,
+        );
+        const stationGb300WslOllamaEligible = isStationGb300WslOllamaEligible(
+          runningInWsl,
+          boundedCudaProof,
+          verifiedCapacity,
+          deps.stationGb300WslProduct,
+        );
+        const largeWslOllamaEligible = n1xWslOllamaEligible || stationGb300WslOllamaEligible;
+        const proofCapacitySelected =
           verifiedCapacity !== undefined &&
-          verifiedCapacity.availableMemoryMB >= 30_000 &&
-          deps.n1xWslProduct === true;
-        // Keep the 30B/35B timeout protection except for the planned
-        // identity-qualified WSL RTX Spark N1X path (#10954).
+          (largeWslOllamaEligible || (boundedCudaProof?.verifiedDevices?.length ?? 0) > 1);
+        // Keep the 30B/35B timeout protection except for the accepted
+        // identity-qualified WSL N1x and Station GB300 paths (#10954, #12470).
         const computeConstrained =
-          !n1xWslOllamaEligible &&
+          !largeWslOllamaEligible &&
           (platform === "jetson" || platform === "n1x" || containerGpuProofPassed);
-        const selectedTotalMemoryMB = n1xWslOllamaEligible
-          ? verifiedCapacity.totalMemoryMB
-          : totalMemoryMB;
-        const selectedAvailableMemoryMB = n1xWslOllamaEligible
-          ? verifiedCapacity.availableMemoryMB
-          : availableMemoryMB;
-        return {
+        const selectedTotalMemoryMB =
+          proofCapacitySelected && verifiedCapacity
+            ? verifiedCapacity.totalMemoryMB
+            : totalMemoryMB;
+        const selectedAvailableMemoryMB =
+          proofCapacitySelected && verifiedCapacity
+            ? verifiedCapacity.availableMemoryMB
+            : availableMemoryMB;
+        const detection: GpuDetection = {
           type: "nvidia",
           ...(allSameName ? { name: firstName } : {}),
           gpus: trusted.map((p) => ({
             name: p.name,
-            memoryMB: n1xWslOllamaEligible ? selectedTotalMemoryMB : p.memoryMB,
+            memoryMB: p.memoryMB,
           })),
           count: trusted.length,
           totalMemoryMB: selectedTotalMemoryMB,
-          ...(selectedAvailableMemoryMB > 0
+          ...(largeWslOllamaEligible || availableMemoryMBKnown
             ? { availableMemoryMB: selectedAvailableMemoryMB }
             : {}),
-          perGpuMB: n1xWslOllamaEligible ? selectedTotalMemoryMB : trusted[0].memoryMB,
+          ...provedAvailableMemory(proofCapacitySelected, selectedAvailableMemoryMB),
+          perGpuMB: trusted[0].memoryMB,
           nimCapable: canRunNimWithMemory(selectedTotalMemoryMB),
           platform,
           spark: platform === "spark",
@@ -675,10 +779,12 @@ export function detectGpu(deps: DetectGpuDeps = {}): GpuDetection | null {
                   providerId: boundedCudaProof.providerId,
                   passed: true as const,
                 },
+                provedGpuDevices: boundedCudaProof.verifiedDevices,
               }
             : {}),
-          ...n1xWslProductObservationFromDeps(deps),
+          ...wslProductObservationFromDeps(deps),
         };
+        return detection;
       }
     }
   } catch {
@@ -1011,12 +1117,14 @@ export interface NimStartOptions {
   ngcApiKey?: string;
 }
 
+export type NimStartReceipt = { name: string; id: string };
+
 export function startNimContainerByName(
   name: string,
   model: string,
   port = VLLM_PORT,
   opts: NimStartOptions = {},
-): string {
+): NimStartReceipt {
   const image = getImageForModel(model);
   if (!image) {
     console.error(`  Unknown model: ${model}`);
@@ -1050,7 +1158,7 @@ export function startNimContainerByName(
   dockerForceRm(name, { ignoreError: true });
 
   console.log(`  Starting NIM container: ${name}`);
-  dockerRunDetached(
+  const started = dockerRunDetached(
     [
       "--gpus",
       "all",
@@ -1065,7 +1173,23 @@ export function startNimContainerByName(
     ],
     runEnv ? { env: runEnv } : {},
   );
-  return name;
+  const id = started.stdout?.toString("utf-8").trim() ?? "";
+  if (!/^[0-9a-f]{64}$/u.test(id)) {
+    const receiptError = `Docker did not return a verifiable ID for NIM container '${name}'.`;
+    try {
+      const removed = dockerForceRm(name, { ignoreError: true, suppressOutput: true });
+      if (removed.status !== 0) {
+        throw new Error(`docker rm -f exited with status ${removed.status ?? "unknown"}`);
+      }
+    } catch (error) {
+      const cleanupFailure = error instanceof Error ? error.message : "docker rm -f could not run";
+      throw new Error(
+        `${receiptError} Cleanup failed: ${cleanupFailure}. Inspect and remove this container before retrying onboarding.`,
+      );
+    }
+    throw new Error(`${receiptError} Removed the named container.`);
+  }
+  return { name, id };
 }
 
 export interface WaitForNimHealthOptions {
@@ -1100,37 +1224,35 @@ export function waitForNimHealth(
   console.log(`  Waiting for NIM health on port ${hostPort} (timeout: ${timeout}s)...`);
 
   while ((Date.now() - start) / 1000 < timeout) {
+    let listed = false;
     try {
       const result = runCaptureImpl(
-        [
-          "curl",
-          ...buildValidatedCurlCommandArgs([
-            "-sf",
-            "--connect-timeout",
-            "5",
-            "--max-time",
-            "5",
-            `http://127.0.0.1:${hostPort}/v1/models`,
-          ]),
-        ],
+        buildModelListProbeCommand(
+          ["--connect-timeout", "5", "--max-time", "5"],
+          `http://127.0.0.1:${hostPort}/v1/models`,
+        ),
         { ignoreError: true },
       );
-      if (result) {
-        console.log("  NIM is healthy.");
-        return true;
-      }
+      listed = isOpenAiModelListResponse(result);
     } catch {
       /* ignored */
     }
     // Short-circuit if the container has already exited — typically NGC auth
     // failure or OOM during model load. Without this, the wizard polls the
     // full timeout (default 1200s) against a dead container. See #3333.
+    // Check it before reporting healthy so another server on the port cannot
+    // stand in for an exited NIM container.
     if (container) {
       const state = inspectContainerState("{{.State.Status}}", container, {
         ignoreError: true,
         timeout: NIM_STATUS_PROBE_TIMEOUT_MS,
       });
-      if (state && state !== "running" && state !== "created" && state !== "restarting") {
+      if (!state) {
+        console.error(`  Cannot inspect NIM container ${container}; aborting health wait.`);
+        return false;
+      }
+      listed = listed && state === "running";
+      if (state !== "running" && state !== "created" && state !== "restarting") {
         console.error(`  NIM container ${container} is ${state}; aborting health wait.`);
         const tail = readContainerLogs(container, { tail: 30 });
         if (tail) {
@@ -1141,6 +1263,12 @@ export function waitForNimHealth(
         }
         return false;
       }
+    }
+    if (listed) {
+      console.log("  NIM is healthy.");
+      return true;
+    }
+    if (container) {
       const tail = readContainerLogs(container, { tail: 30 });
       if (hasNimMemoryCapacityWarning(tail)) {
         console.error(
@@ -1183,6 +1311,16 @@ export function stopNimContainerByNameOrThrow(name: string): void {
   );
 }
 
+/** Remove only the exact container created by this onboarding attempt. */
+export function stopNimContainerByIdOrThrow(id: string): void {
+  if (!/^[0-9a-f]{64}$/u.test(id)) throw new Error("Invalid owned NIM container ID");
+  dockerStop(id, { ignoreError: true });
+  if (dockerRm(id, { ignoreError: true }).status === 0) return;
+  throw new Error(
+    `Could not remove owned NIM container '${id}'. Inspect and remove this exact container before retrying onboarding.`,
+  );
+}
+
 export function nimStatus(sandboxName: string, port?: number): NimStatus {
   const name = containerName(sandboxName);
   return nimStatusByName(name, port);
@@ -1208,20 +1346,13 @@ export function nimStatusByName(name: string, port?: number): NimStatus {
         resolvedHostPort = m ? Number(m[1]) : VLLM_PORT;
       }
       const health = runCapture(
-        [
-          "curl",
-          ...buildValidatedCurlCommandArgs([
-            "-sf",
-            "--connect-timeout",
-            "5",
-            "--max-time",
-            "5",
-            `http://127.0.0.1:${resolvedHostPort}/v1/models`,
-          ]),
-        ],
+        buildModelListProbeCommand(
+          ["--connect-timeout", "5", "--max-time", "5"],
+          `http://127.0.0.1:${resolvedHostPort}/v1/models`,
+        ),
         { ignoreError: true, timeout: NIM_STATUS_PROBE_TIMEOUT_MS + 1000 },
       );
-      healthy = !!health;
+      healthy = isOpenAiModelListResponse(health);
     }
     return { running: state === "running", healthy, container: name, state };
   } catch {

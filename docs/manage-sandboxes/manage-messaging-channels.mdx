@@ -66,7 +66,10 @@ If endpoint teardown fails, the command exits nonzero without changing the chann
   project, subscription, sender allowlist, and runtime adapter configuration.
 </AgentOnly>
 
-For in-sandbox QR-paired channels such as WhatsApp, `channels remove` destructively clears the session directory before rebuild so stale auth files do not reconnect the channel.
+For in-sandbox QR-paired channels such as WhatsApp, session cleanup requires a configured entry in the messaging plan or an applied channel policy preset.
+When that condition holds, `channels remove` clears the session directory before rebuild so stale credentials do not reconnect the channel.
+If removal reports that WhatsApp is not configured, it does not clear session files or queue a rebuild.
+Refer to the [channel removal reference](../../reference/commands) for the no-op conditions and policy-inspection failure guidance.
 
 <AgentOnly variant="openclaw">
 The cleanup targets `/sandbox/.openclaw/<channel>/`.
@@ -76,23 +79,24 @@ The cleanup targets `/sandbox/.openclaw/<channel>/`.
 The cleanup targets `/sandbox/.hermes/platforms/<channel>/`.
 </AgentOnly>
 
-NemoClaw runs the cleanup through `openshell sandbox exec` first.
-If OpenShell is unavailable or its outcome is inconclusive, NemoClaw retries the same cleanup through the sandbox's registered local runtime provider unless OpenShell reports cancellation.
-NemoClaw permits this retry only because removing the declared paths is idempotent and the success sentinel verifies completion.
-A runtime validation or identity refusal stops removal instead of falling through to SSH.
-If the sentinel remains absent after any permitted local retry, NemoClaw tries SSH.
+NemoClaw runs cleanup in running sandboxes through `openshell sandbox exec`.
+A failed, cancelled, or inconclusive native command does not retry through the local runtime provider or SSH.
+Cleanup succeeds only when the command exits successfully and returns its completion sentinel.
 
 <AgentOnly variant="openclaw">
-For OpenClaw WeChat only, if the sentinel remains absent after those attempts, NemoClaw asks the registered runtime provider to run its distinct stopped-state cleanup.
+For OpenClaw WeChat only, NemoClaw checks the registered runtime provider for its distinct stopped-state cleanup before attempting native command execution.
 The provider confirms that the runtime resource belongs to the registered sandbox, is stopped, and has one writable state resource that contains the declared paths.
 The helper removes only the WeChat state paths declared by the channel manifest.
-Only when WeChat appears in neither the messaging plan nor the current OpenShell policy does NemoClaw treat state cleanup as complete without inspecting the state resource if the registry entry is missing, the provider does not support stopped-state cleanup, or no eligible stopped runtime resource exists.
+If the registry entry is missing, the provider does not support stopped-state cleanup, or no eligible stopped runtime resource exists, NemoClaw falls through to native cleanup.
+Removal proceeds only when that command exits successfully and returns its completion sentinel.
 </AgentOnly>
 
-If the messaging plan or current OpenShell policy still records the channel and NemoClaw cannot confirm cleanup, the command exits nonzero with recovery guidance.
+If a configured entry in the messaging plan or current OpenShell policy still records the channel and NemoClaw cannot confirm cleanup, the command exits nonzero with recovery guidance.
 It leaves the bridge provider, credentials, registry, and current OpenShell policy unchanged so you can fix the reported condition and retry removal.
 
-`channels remove whatsapp` clears the client-side Baileys session but cannot deregister the linked device with WhatsApp's servers after the local connection is gone. The phone continues to list the sandbox as a Linked Device until you remove it manually or WhatsApp's 14-day inactivity timeout expires.
+This cleanup clears the client-side Baileys session.
+It cannot deregister the linked device with WhatsApp's servers after the local connection is gone.
+The phone continues to list the sandbox as a Linked Device until you remove it manually or WhatsApp's 14-day inactivity timeout expires.
 
 Remove the phone entry before pairing the same account with another sandbox.
 
@@ -195,10 +199,11 @@ When no matching receipt exists, run `$$nemoclaw <sandbox> rebuild --yes` to rec
 Use `channels stop` for an individual bridge or stop the sandbox when you need to stop the complete supervised runtime.
 
 <AgentOnly variant="openclaw">
-`$$nemoclaw tunnel stop` stops the dashboard tunnel services that `$$nemoclaw tunnel start` created and asks NemoClaw to stop the OpenClaw gateway inside the selected sandbox.
+`$$nemoclaw tunnel stop` stops the dashboard tunnel services that `$$nemoclaw tunnel start` created.
+It leaves the OpenClaw gateway running inside the selected sandbox, so channel delivery continues.
 The deprecated full `$$nemoclaw stop` command also attempts to release an unshared OpenShell gateway port whose ownership NemoClaw can verify.
 
-Stopping the in-sandbox gateway stops all channel delivery for that sandbox until you restart the sandbox or gateway.
+Stopping the sandbox with `$$nemoclaw <name> stop` stops all channel delivery for that sandbox until you start it again.
 
 </AgentOnly>
 

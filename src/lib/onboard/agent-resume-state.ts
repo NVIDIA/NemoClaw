@@ -23,6 +23,7 @@ export function clearAgentScopedResumeState(session: Session, selectedAgentName:
   session.agent = normalizedAgentName === "openclaw" ? null : normalizedAgentName;
   session.provider = null;
   session.model = null;
+  delete session.pendingNvidiaModel;
   session.endpointUrl = null;
   session.credentialEnv = null;
   session.hermesAuthMethod = null;
@@ -30,6 +31,7 @@ export function clearAgentScopedResumeState(session: Session, selectedAgentName:
   session.preferredInferenceApi = null;
   session.nimContainer = null;
   session.routerPid = null;
+  session.routerPort = null;
   session.routerCredentialHash = null;
   session.webSearchConfig = null;
   session.messagingPlan = null;

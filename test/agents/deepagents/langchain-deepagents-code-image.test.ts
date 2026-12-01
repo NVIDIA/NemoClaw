@@ -25,12 +25,14 @@ import {
   TRACING_ENABLE_ENV_NAMES,
 } from "../../helpers/langchain-deepagents-code-headless.ts";
 import {
+  assertEveryRequirementIsHashLocked,
+  baseImagePipInstallArgs,
   makeWrapperFixture,
   readAgentFile,
   runWrapper,
+  writeMinimalWheel,
 } from "../../helpers/langchain-deepagents-code-image.ts";
 import { dcodeStateDir, makeStartScriptFixture } from "../../support/dcode-start-script-fixture.ts";
-import { expectManagedBootstrapNativeImageContract } from "../../support/managed-bootstrap-image-contract";
 
 function containsTokenShapedSecret(value: string): boolean {
   return TOKEN_PREFIX_PATTERNS.some((pattern) => {
@@ -110,16 +112,85 @@ function expectVersionsMatchLock(requirementsLock: string, versions: Record<stri
 }
 
 const TARGETED_ADVISORY_VERSIONS = [
-  ["aiohttp", "3.14.3"],
+  ["aiohttp", "3.14.4"],
   ["cryptography", "50.0.0"],
-  ["uv", "0.11.33"],
-  ["langgraph-checkpoint-sqlite", "3.1.1"],
-  ["mcp", "1.28.1"],
-  ["pillow", "12.3.0"],
+  ["uv", "0.13.4"],
+  ["langgraph-checkpoint-sqlite", "3.1.2"],
+  ["mcp", "2.2.0"],
+  ["pillow", "13.0.0"],
   ["pyasn1", "0.6.4"],
 ] as const;
 
 describe("targeted dependency advisory review", () => {
+  it("uses the lock override contract for installed metadata and rejects drift before writing", () => {
+    const result = spawnSync(
+      "python3",
+      [
+        "-c",
+        `
+import base64, csv, hashlib, importlib.util, io, json, re, tempfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+agent = Path("agents/langchain-deepagents-code")
+spec = importlib.util.spec_from_file_location("managed_patch", agent / "patch-dependency-compatibility.py")
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+for name, version in module.dependency_overrides().items():
+    assert re.search(r"(?m)^" + name + "==" + re.escape(version) + r"\\s", (agent / "requirements.lock").read_text())
+
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory)
+    module.__file__ = str(root / "patch.py")
+    contract = root / "dependency-overrides.in"
+    contract.write_text("# single input\\nfilelock==9.8.7\\npillow==6.5.4\\n")
+    expected = {"filelock": "9.8.7", "pillow": "6.5.4"}
+    prefix = "deepagents_code-0.1.87.dist-info/"
+    metadata = root / prefix / "METADATA"
+    metadata.parent.mkdir()
+    original = ("Name: deepagents-code\\nVersion: 0.1.87\\n"
+                "Requires-Dist: filelock<3.30,>=3.29.7\\n"
+                "Requires-Dist: pillow<13.0.0,>=12.3.0\\n"
+                "Requires-Dist: pillow<13.0.0,>=12.3.0; extra == 'media'\\n").encode()
+    metadata.write_bytes(original)
+    module.METADATA_SHA256 = hashlib.sha256(original).hexdigest()
+    digest = base64.urlsafe_b64encode(hashlib.sha256(original).digest()).rstrip(b"=").decode()
+    record = metadata.with_name("RECORD")
+    record.write_text(f"{prefix}METADATA,sha256={digest},{len(original)}\\n")
+    distribution = SimpleNamespace(version="0.1.87", locate_file=lambda relative: root / relative)
+    with patch.object(module.importlib.metadata, "distribution", return_value=distribution), patch.object(module.importlib.metadata, "version", side_effect=expected.__getitem__):
+        receipt = module.patch_installed_dependency_metadata()
+        assert receipt["overrides"] == expected
+        assert "Requires-Dist: filelock==9.8.7\\n" in metadata.read_text()
+        assert "Requires-Dist: pillow==6.5.4\\n" in metadata.read_text()
+        assert "Requires-Dist: pillow==6.5.4; extra == 'media'\\n" in metadata.read_text()
+        receipt_file = metadata.with_name("NEMOCLAW_DEPENDENCY_PATCH.json")
+        assert json.loads(receipt_file.read_text()) == receipt
+        rows = list(csv.reader(io.StringIO(record.read_text())))
+        for installed in [metadata, receipt_file]:
+            data = installed.read_bytes()
+            checksum = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+            assert [prefix + installed.name, "sha256=" + checksum, str(len(data))] in rows
+        before = {p: p.read_bytes() for p in metadata.parent.iterdir()}
+        assert module.patch_installed_dependency_metadata() == receipt
+        assert {p: p.read_bytes() for p in metadata.parent.iterdir()} == before
+        for invalid in ["filelock==9.8.6\\npillow==6.5.4\\n", "filelock==9.8.7\\n", "filelock>=9.8.7\\npillow==6.5.4\\n", "filelock==9.8.7\\nfilelock==9.8.7\\npillow==6.5.4\\n"]:
+            contract.write_text(invalid)
+            try:
+                module.patch_installed_dependency_metadata()
+            except RuntimeError:
+                pass
+            else:
+                raise AssertionError("invalid or mismatched override was accepted")
+            assert {p: p.read_bytes() for p in metadata.parent.iterdir()} == before
+`,
+      ],
+      { cwd: repoRoot, encoding: "utf8", timeout: 10_000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+  });
+
   it.each(TARGETED_ADVISORY_VERSIONS)(
     "documents the reviewed %s %s pin",
     (distribution, version) => {
@@ -135,78 +206,6 @@ describe("targeted dependency advisory review", () => {
   );
 });
 
-function writeMinimalWheel(directory: string): string {
-  const wheelPath = path.join(directory, "nemoclaw_hash_contract-1.0-py3-none-any.whl");
-  execFileSync(
-    "python3",
-    [
-      "-c",
-      `
-import sys
-import zipfile
-
-wheel_path = sys.argv[1]
-dist_info = "nemoclaw_hash_contract-1.0.dist-info"
-with zipfile.ZipFile(wheel_path, "w") as wheel:
-    wheel.writestr("nemoclaw_hash_contract/__init__.py", "")
-    wheel.writestr(
-        f"{dist_info}/METADATA",
-        "Metadata-Version: 2.1\\nName: nemoclaw-hash-contract\\nVersion: 1.0\\n",
-    )
-    wheel.writestr(
-        f"{dist_info}/WHEEL",
-        "Wheel-Version: 1.0\\nGenerator: nemoclaw-test\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n",
-    )
-    wheel.writestr(f"{dist_info}/RECORD", f"{dist_info}/RECORD,,\\n")
-`,
-      wheelPath,
-    ],
-    { stdio: "pipe" },
-  );
-  return wheelPath;
-}
-
-function baseImagePipInstallArgs(dockerfile: string, requirementsPath: string): string[] {
-  const logicalDockerfile = dockerfile.replace(/\\\r?\n\s*/g, " ");
-  const copiedLock = logicalDockerfile.match(
-    /COPY\s+agents\/langchain-deepagents-code\/requirements\.lock\s+(\S+)/,
-  );
-  expect(copiedLock, "base image must copy the reviewed lockfile").not.toBeNull();
-  const invocation = logicalDockerfile.match(/"\$VIRTUAL_ENV\/bin\/pip3" install\s+([^\n]+?)\s+&&/);
-  expect(
-    invocation,
-    "base image must install the reviewed lockfile with the managed venv",
-  ).not.toBeNull();
-  const args = (invocation?.[1] ?? "").trim().split(/\s+/);
-  const requirementsFlag = args.indexOf("-r");
-  expect(
-    requirementsFlag,
-    "base image pip install must consume a requirements file",
-  ).toBeGreaterThanOrEqual(0);
-  expect(args[requirementsFlag + 1]).toBe(copiedLock?.[1]);
-  return [...args.slice(0, requirementsFlag), "-r", requirementsPath];
-}
-
-function assertEveryRequirementIsHashLocked(requirementsLock: string): void {
-  const lines = requirementsLock.split(/\r?\n/);
-  const requirementStarts = lines
-    .map((line, index) => ({ line, index }))
-    .filter(({ line }) => line.length > 0 && !/^\s|#/.test(line));
-  expect(requirementStarts.length).toBeGreaterThan(0);
-
-  for (const [position, requirement] of requirementStarts.entries()) {
-    expect(
-      requirement.line,
-      `lock entry on line ${requirement.index + 1} must be exactly pinned`,
-    ).toMatch(/^[A-Za-z0-9][A-Za-z0-9_.-]*(?:\[[^\]]+\])?==[^\s\\]+\s+\\$/);
-    const nextIndex = requirementStarts[position + 1]?.index ?? lines.length;
-    const block = lines.slice(requirement.index, nextIndex).join("\n");
-    const hashTokens = block.match(/--hash=[^\s\\]+/g) ?? [];
-    expect(hashTokens.length, requirement.line).toBeGreaterThan(0);
-    expect(hashTokens.every((token) => /^--hash=sha256:[a-f0-9]{64}$/.test(token))).toBe(true);
-  }
-}
-
 describe("LangChain Deep Agents Code image contracts", () => {
   it.each([
     "/usr/local/lib/nemoclaw/dcode-managed-exec /usr/bin/true",
@@ -216,15 +215,16 @@ describe("LangChain Deep Agents Code image contracts", () => {
   ])("hardens copied NemoClaw blueprints against sandbox-user mutation [%s]", (probe) => {
     const dockerfile = readAgentFile("Dockerfile");
     const finalRuntimeRoot = [
-      "FROM ${BASE_IMAGE}",
+      "FROM ${BASE_IMAGE} AS langchain-deepagents-code-system",
       "",
       "# The supplied base may end as a non-root runtime user. Reset the build user",
       "# explicitly before installing the root-owned managed-startup handoff.",
+      "# The dependency stage needs root; the final stage selects the runtime user.",
+      "# hadolint ignore=DL3066,DL3002",
       "USER root",
     ].join("\n");
     const managedRuntimeDirectory = "&& install -d -o root -g root -m 0755 /run/nemoclaw";
-    const runtimeModeReplay =
-      "&& chmod 444 /opt/nemoclaw-deepagents-code/generate-config.ts /opt/nemoclaw-deepagents-code/agents/langchain-deepagents-code/generate-config.ts";
+    const runtimeModeReplay = "RUN chmod 444 /opt/nemoclaw-deepagents-code/generate-config.ts";
 
     expect(dockerfile).toContain("ARG BASE_IMAGE\n");
     expect(dockerfile).toContain("ARG NEMOCLAW_MODEL=nvidia/nemotron-3-ultra-550b-a55b");
@@ -233,6 +233,9 @@ describe("LangChain Deep Agents Code image contracts", () => {
     );
     expect(dockerfile).toContain(
       "COPY src/lib/inference/managed-dcode/identity.ts /opt/nemoclaw-deepagents-code/src/lib/inference/managed-dcode/identity.ts",
+    );
+    expect(dockerfile).toContain(
+      "COPY src/lib/inference/native-nvidia/contract.ts /opt/nemoclaw-deepagents-code/src/lib/inference/native-nvidia/contract.ts",
     );
     expect(dockerfile).toContain("node /opt/nemoclaw-deepagents-code/generate-config.ts");
     expect(dockerfile).not.toContain("langchain-deepagents-code-sandbox-base:latest");
@@ -256,7 +259,6 @@ describe("LangChain Deep Agents Code image contracts", () => {
       dockerfile.indexOf(managedRuntimeDirectory),
     );
     expect(dockerfile).toContain(finalRuntimeRoot);
-    expectManagedBootstrapNativeImageContract(dockerfile);
     expect(dockerfile.indexOf(finalRuntimeRoot)).toBeLessThan(
       dockerfile.indexOf(managedRuntimeDirectory),
     );
@@ -264,20 +266,9 @@ describe("LangChain Deep Agents Code image contracts", () => {
       dockerfile.indexOf(runtimeModeReplay),
     );
     expect(dockerfile).toContain(
-      "COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-image-runtime.bundle /out/managed-startup-image-runtime.cjs",
+      "COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-direct-image-runtime.bundle /out/managed-startup-image-runtime.cjs",
     );
-    expect(dockerfile).not.toContain(
-      "COPY src/lib/onboard/managed-bootstrap/ ./src/lib/onboard/managed-bootstrap/",
-    );
-    expect(dockerfile).toContain(
-      "COPY --from=managed-bootstrap-entrypoint-builder /out/usr/local/bin/nemoclaw-managed-bootstrap /usr/local/bin/nemoclaw-managed-bootstrap",
-    );
-    expect(dockerfile).toContain(
-      "COPY --from=managed-bootstrap-entrypoint-builder /out/usr/local/lib/nemoclaw/managed-bootstrap-trampoline.sh /usr/local/lib/nemoclaw/managed-bootstrap-trampoline.sh",
-    );
-    expect(dockerfile).toContain(
-      "chmod 755 /usr/local/bin/nemoclaw-start /usr/local/bin/nemoclaw-managed-startup-hold /usr/local/bin/nemoclaw-managed-bootstrap",
-    );
+    expect(dockerfile).not.toContain("nemoclaw-managed-bootstrap");
     expect(dockerfile).toContain("ARG NEMOCLAW_MANAGED_IMAGE_RUNTIME_USER=sandbox");
     expect(dockerfile).toContain("root|sandbox) ;; \\");
     expect(dockerfile).toContain("&& command -v setpriv >/dev/null 2>&1");
@@ -396,6 +387,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
       expect(outputLines).toContain(`SOURCED_${name}=1`);
       expect(envFileLines).toContain(`export ${name}=1`);
     }
+    expect(envFileLines).toContain("unset NEMOCLAW_ATTACHED_PROVIDER_API_KEY");
     expect(envFileLines).toContain("unset ALL_PROXY all_proxy OPENAI_PROXY");
     expect(
       outputLines.filter((line) => /^(?:RUNTIME|SOURCED)_(?:NO_PROXY|no_proxy)=/.test(line)),
@@ -465,6 +457,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
         "nemoclaw_read_only_mcp.py",
         "patch-managed-deepagents-code.py",
         "patch-managed-quickjs.py",
+        "validate-quickjs-runtime.py",
         "validate-read-only-mcp-call.py",
         "validate-nemotron-ultra-profile.py",
         "DEEPAGENTS_CODE_LANGSMITH_TRACING=false",
@@ -485,7 +478,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
         "find /opt/nemoclaw-deepagents-profile-plugin -type f -print | LC_ALL=C sort",
         "/opt/venv/bin/pip3 check",
         "python3 /opt/nemoclaw-deepagents-code/patch-managed-quickjs.py",
-        'from quickjs_rs import Runtime; runtime = Runtime(); context = runtime.new_context(); assert context.eval("20 + 22") == 42',
+        "timeout --signal=TERM --kill-after=5s 60s /opt/venv/bin/python3 -I /usr/local/lib/nemoclaw/validate-quickjs-runtime.py",
         "rm -f /opt/nemoclaw-deepagents-code/patch-managed-quickjs.py",
         "/opt/venv/bin/python3 -I /opt/nemoclaw-deepagents-code/validate-nemotron-ultra-profile.py",
         "/opt/venv/bin/python3 -I /opt/nemoclaw-deepagents-code/validate-read-only-mcp-call.py",
@@ -495,7 +488,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
       "python3 /opt/nemoclaw-deepagents-code/patch-managed-quickjs.py",
     );
     const quickjsProbeIndex = dockerfile.indexOf(
-      'from quickjs_rs import Runtime; runtime = Runtime(); context = runtime.new_context(); assert context.eval("20 + 22") == 42',
+      "timeout --signal=TERM --kill-after=5s 60s /opt/venv/bin/python3 -I /usr/local/lib/nemoclaw/validate-quickjs-runtime.py",
     );
     const quickjsCleanupIndex = dockerfile.indexOf(
       "rm -f /opt/nemoclaw-deepagents-code/patch-managed-quickjs.py",
@@ -572,6 +565,49 @@ describe("LangChain Deep Agents Code image contracts", () => {
     }
   });
 
+  it.each(["openshell:resolve:env:v3_NVIDIA_INFERENCE_API_KEY", undefined])(
+    "binds the restored DCode credential variable only to the current native placeholder [%#] (#12822)",
+    (placeholder) => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-dcode-native-alias-"));
+      try {
+        const { wrapperPath } = makeWrapperFixture(tempDir);
+        fs.writeFileSync(
+          wrapperPath,
+          fs
+            .readFileSync(wrapperPath, "utf8")
+            .replace(
+              "echo dcode-stub-ran",
+              'printf "%s" "${NEMOCLAW_ATTACHED_PROVIDER_API_KEY-absent}"',
+            ),
+        );
+        const result = runWrapper(wrapperPath, ["-n", "PONG"], {
+          NVIDIA_INFERENCE_API_KEY: placeholder,
+          NEMOCLAW_ATTACHED_PROVIDER_API_KEY: "nemoclaw-openshell-provider",
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toBe(placeholder ?? "absent");
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([`nvapi-${"a".repeat(64)}`, "openshell:resolve:env:OTHER_TOKEN"])(
+    "rejects an unsafe native alias source before starting dcode [%#] (#12822)",
+    (value) => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-dcode-native-alias-denial-"));
+      try {
+        const { wrapperPath, ranMarker } = makeWrapperFixture(tempDir);
+        const result = runWrapper(wrapperPath, ["-n", "PONG"], { NVIDIA_INFERENCE_API_KEY: value });
+        expect(result.status).not.toBe(0);
+        expect(fs.existsSync(ranMarker)).toBe(false);
+        expect(result.stderr).not.toContain(value);
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it("loads the agent-native MCP source through the hardened runtime boundary", () => {
     const wrapper = readAgentFile("dcode-wrapper.sh");
     const managedRuntime = readAgentFile("managed-dcode-runtime.py");
@@ -587,7 +623,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
     expect(patcher).toContain("_nemoclaw_skip_launch_model");
     expect(managedRuntime).toContain("if not servers:\n        return None");
     expect(managedRuntime).toContain("or descriptor != _MANAGED_MCP_FD");
-    expect(patcher).toContain("def discover_mcp_configs(");
+    expect(patcher).toContain("def discover_mcp_config_sources(");
     expect(patcher).toContain("return []");
     expect(agent.userManagedFiles).toContain(".deepagents/.mcp.json");
     expect(wrapper).not.toContain("--mcp-config /sandbox/.mcp.json");
@@ -652,6 +688,20 @@ describe("LangChain Deep Agents Code image contracts", () => {
       expect(defaultPolicy.filesystem_policy?.read_only).toEqual(
         expect.arrayContaining(["/usr", "/opt/venv", "/etc"]),
       );
+      // The build runs without Landlock; the live probe must also be readable
+      // under the effective sandbox policy, without widening that policy.
+      const quickjsImagePath = readAgentFile("Dockerfile").match(
+        /^COPY agents\/langchain-deepagents-code\/validate-quickjs-runtime\.py (\S+)$/m,
+      )?.[1];
+      const quickjsLivePath = fs
+        .readFileSync(tuiStartupCheckPath, "utf8")
+        .match(/\/opt\/venv\/bin\/python3 -I (\S+) --require-memfd-denied/)?.[1];
+      expect(quickjsLivePath).toBe(quickjsImagePath);
+      expect(
+        defaultPolicy.filesystem_policy?.read_only?.some((root) =>
+          quickjsImagePath?.startsWith(`${root}/`),
+        ),
+      ).toBe(true);
       expect(defaultPolicy.landlock).toMatchObject({ compatibility: "strict" });
 
       const githubBinaries = policyBinaryPaths(defaultPolicy, "github");
@@ -825,11 +875,8 @@ describe("LangChain Deep Agents Code image contracts", () => {
       "NEMOCLAW_DCODE_PROBE:other",
       "unable to probe sandbox",
       "unexpected sandbox probe output",
-      "libc.memfd_create",
-      "errno.EPERM",
-      "from quickjs_rs import Runtime",
-      'context.eval("20 + 22") == 42',
-      "NEMOCLAW_MEMFD_BLOCKED_QUICKJS_OK",
+      "validate-quickjs-runtime.py --require-memfd-denied",
+      "NEMOCLAW_QUICKJS_TOOL_RUNTIME_OK",
       "SANDBOX_EXEC_TIMEOUT_SECONDS=45",
       "SANDBOX_EXEC_KILL_AFTER_SECONDS=5",
       "--signal=TERM",
@@ -971,7 +1018,7 @@ describe("LangChain Deep Agents Code image contracts", () => {
     "dcode_connect_fail_closed_contract",
     "connect rejects untrusted image-backed route evidence before session attach",
     "fresh direct-exec dcode session retained only the original skill",
-    "connect --probe-only accepted the managed inference route",
+    "connect --probe-only accepted the ${route_contract:-unknown} inference route",
     'sandbox_login_exec "cd /sandbox',
     "https://inference.local/v1/models",
     "HTTP_CODE:%{http_code}",
@@ -979,6 +1026,15 @@ describe("LangChain Deep Agents Code image contracts", () => {
     "https://inference\\.local(/v1)?",
     "references_managed_placeholder_key",
     'api_key_env[[:space:]]*=[[:space:]]*"DEEPAGENTS_CODE_OPENAI_API_KEY"',
+    "references_native_nvidia_route",
+    "https://integrate\\.api\\.nvidia\\.com/v1",
+    "references_attached_provider_placeholder_key",
+    'api_key_env[[:space:]]*=[[:space:]]*"NVIDIA_INFERENCE_API_KEY"',
+    "references_native_compatible_route",
+    'HOSTED_ENDPOINT="${NEMOCLAW_ENDPOINT_URL:-https://inference-api.nvidia.com/v1}"',
+    "references_compatible_provider_placeholder_key",
+    'selected_openai_provider_scalar api_key_env)" = "COMPATIBLE_API_KEY"',
+    "configured_inference_route_contract",
     "classify_headless_output",
     '"schema_version", "command", "data"',
     '"status"',
@@ -1100,6 +1156,107 @@ describe("LangChain Deep Agents Code image contracts", () => {
     ).toBe("key");
   });
 
+  it.each([
+    [
+      "managed",
+      [
+        'base_url = "https://inference.local/v1"',
+        'api_key_env = "DEEPAGENTS_CODE_OPENAI_API_KEY"',
+      ].join("\n"),
+    ],
+    [
+      "native-nvidia",
+      [
+        'base_url = "https://integrate.api.nvidia.com/v1"',
+        'api_key_env = "NVIDIA_INFERENCE_API_KEY"',
+      ].join("\n"),
+    ],
+    [
+      "native-compatible",
+      [
+        "[models.providers.openai]",
+        'base_url = "https://inference-api.nvidia.com/v1"',
+        'api_key_env = "COMPATIBLE_API_KEY"',
+      ].join("\n"),
+    ],
+  ])("selects the %s Deep Agents Code inference route contract", (expected, config) => {
+    expect(runHeadlessCheckHelper("inference-route-contract", { CONFIG: config })).toBe(
+      `${expected}\n`,
+    );
+  });
+
+  it.each(["https://custom.example.test/v1", "https://integrate.api.nvidia.com/v1"])(
+    "accepts selected compatible endpoint %s and rejects a different endpoint",
+    (endpoint) => {
+      const config = (baseUrl: string) =>
+        [
+          "[models.providers.openai]",
+          `base_url = "${baseUrl}"`,
+          'api_key_env = "COMPATIBLE_API_KEY"',
+        ].join("\n");
+      expect(
+        runHeadlessCheckHelper("inference-route-contract", {
+          CONFIG: config(endpoint),
+          NEMOCLAW_ENDPOINT_URL: endpoint,
+        }),
+      ).toBe("native-compatible\n");
+      expect(() =>
+        runHeadlessCheckHelper("inference-route-contract", {
+          CONFIG: config("https://other.example.test/v1"),
+          NEMOCLAW_ENDPOINT_URL: endpoint,
+        }),
+      ).toThrow();
+      expect(() =>
+        runHeadlessCheckHelper("inference-route-contract", {
+          CONFIG: config(endpoint).replace("COMPATIBLE_API_KEY", "DEEPAGENTS_CODE_OPENAI_API_KEY"),
+          NEMOCLAW_ENDPOINT_URL: endpoint,
+        }),
+      ).toThrow();
+    },
+  );
+
+  it.each([
+    [
+      "native endpoint with managed placeholder",
+      [
+        'base_url = "https://integrate.api.nvidia.com/v1"',
+        'api_key_env = "DEEPAGENTS_CODE_OPENAI_API_KEY"',
+      ].join("\n"),
+    ],
+    [
+      "mixed routes",
+      [
+        'base_url = "https://inference.local/v1"',
+        'base_url = "https://integrate.api.nvidia.com/v1"',
+        'api_key_env = "NVIDIA_INFERENCE_API_KEY"',
+      ].join("\n"),
+    ],
+    [
+      "compatible endpoint with managed placeholder",
+      [
+        "[models.providers.openai]",
+        'base_url = "https://inference-api.nvidia.com/v1"',
+        'api_key_env = "DEEPAGENTS_CODE_OPENAI_API_KEY"',
+      ].join("\n"),
+    ],
+    [
+      "commented compatible key",
+      '[models.providers.openai]\nbase_url = "https://inference-api.nvidia.com/v1"\n' +
+        '# api_key_env = "COMPATIBLE_API_KEY"\napi_key_env = "DEEPAGENTS_CODE_OPENAI_API_KEY"',
+    ],
+    ...["[models.providers.other]", "[[other]]"].map((header) => [
+      `compatible key in ${header}`,
+      [
+        "[models.providers.openai]",
+        'base_url = "https://inference-api.nvidia.com/v1"',
+        header,
+        'api_key_env = "COMPATIBLE_API_KEY"',
+      ].join("\n"),
+    ]),
+  ])("rejects an inconsistent Deep Agents Code route contract: %s", (_case, config) => {
+    expect(() => runHeadlessCheckHelper("inference-route-contract", { CONFIG: config })).toThrow();
+  });
+
   it("rejects unsafe headless timeout values before sandbox execution", () => {
     const validate = (timeout: string) =>
       runHeadlessCheckHelper("positive-integer", { DEEPAGENTS_HEADLESS_TIMEOUT: timeout });
@@ -1135,6 +1292,15 @@ describe("LangChain Deep Agents Code image contracts", () => {
     assertEveryRequirementIsHashLocked(requirementsLock);
     expect(baseDockerfile).not.toContain("--break-system-packages");
     expect(baseDockerfile).not.toContain("--ignore-installed");
+    expect(baseDockerfile).toContain(
+      "COPY agents/langchain-deepagents-code/validate-runtime-contract.py /usr/local/lib/nemoclaw/validate-dcode-runtime-contract.py",
+    );
+    expect(baseDockerfile).toContain(
+      '"$VIRTUAL_ENV/bin/python3" -I /usr/local/lib/nemoclaw/validate-dcode-runtime-contract.py',
+    );
+    expect(baseDockerfile.indexOf('pip3" install --no-cache-dir --require-hashes')).toBeLessThan(
+      baseDockerfile.indexOf("validate-dcode-runtime-contract.py \\\n        --requirements-lock"),
+    );
 
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-pip-hash-contract-"));
     try {
@@ -1190,6 +1356,10 @@ describe("LangChain Deep Agents Code image contracts", () => {
     expectVersionsMatchLock(
       requirementsLock,
       pythonStringMap(progressiveValidator, "PINNED_VERSIONS"),
+    );
+    expectVersionsMatchLock(
+      requirementsLock,
+      pythonStringMap(readAgentFile("validate-runtime-contract.py"), "EXPECTED_VERSIONS"),
     );
 
     const observabilityValidator = readAgentFile("validate-observability.py");
@@ -1271,10 +1441,10 @@ print(json.dumps(values, sort_keys=True))`,
   });
 
   it.each([
-    ["aiohttp", "3.14.3"],
+    ["aiohttp", "3.14.4"],
     ["cryptography", "50.0.0"],
-    ["deepagents-code", "0.1.55"],
-    ["langgraph-checkpoint-sqlite", "3.1.1"],
+    ["deepagents-code", "0.1.87"],
+    ["langgraph-checkpoint-sqlite", "3.1.2"],
   ] as const)(
     "records dependency advisory review for the lockfile [case %#]",
     (name, expectedVersion) => {
@@ -1292,24 +1462,28 @@ print(json.dumps(values, sort_keys=True))`,
         "uv tool run --python 3.13 pip-audit -r agents/langchain-deepagents-code/requirements.lock --progress-spinner off --disable-pip",
       );
       expect(review).toMatch(/Targeted audit result:.*no known vulnerabilities/is);
-      expect(review).toMatch(
-        /Complete-lock audit result:.*2 duplicate records.*1 unrelated package/is,
-      );
+      expect(review).toMatch(/Complete-lock audit result:.*No known vulnerabilities found/is);
       expect(review).toContain("`GHSA-cq5v-8q36-5273`");
       expect(review).toContain("`GHSA-g6cj-pr64-35w5`");
-      expect(review).toContain("Deep Agents Code `0.1.55`");
-      expect(review).toContain("semantic migration through `0.1.55`");
-      expect(requirementsLock).toContain("uv==0.11.33");
-      expect(requirementsLock).toContain("aiohttp==3.14.3");
+      expect(review).toContain("Deep Agents Code `0.1.87`");
+      expect(review).toContain("semantic migration from `0.1.55` through `0.1.87`");
+      expect(requirementsLock).toContain("uv==0.13.4");
+      expect(requirementsLock).toContain("aiohttp==3.14.4");
       expect(requirementsLock).toContain("cryptography==50.0.0");
       expect(requirementsLock).not.toContain("aiohttp==3.14.1");
       expect(requirementsLock).not.toContain("cryptography==49.0.0");
-      expect(requirementsLock).toContain("mcp==1.28.1");
-      expect(requirementsLock).toContain("pillow==12.3.0");
+      expect(requirementsLock).toContain("mcp==2.2.0");
+      expect(requirementsLock).toContain("pillow==13.0.0");
       expect(requirementsLock).toContain("pyasn1==0.6.4");
-      expect(requirementsLock).toContain("langgraph-checkpoint-sqlite==3.1.1");
+      expect(requirementsLock).toContain("langgraph-checkpoint-sqlite==3.1.2");
       const dockerfileBase = readAgentFile("Dockerfile.base");
-      expect(dockerfileBase).toContain(`'${name}': '${expectedVersion}'`);
+      const versionSource =
+        name === "deepagents-code" ? readAgentFile("validate-runtime-contract.py") : dockerfileBase;
+      const versionLiteral =
+        name === "deepagents-code"
+          ? `"${name}": "${expectedVersion}"`
+          : `'${name}': '${expectedVersion}'`;
+      expect(versionSource).toContain(versionLiteral);
       expect(review).toContain(`Adapter module SHA-256: \`${sha256(adapterModule)}\``);
       expect(review).toContain(`Adapter project metadata SHA-256: \`${sha256(adapterMetadata)}\``);
       expect(dockerfile).toContain(

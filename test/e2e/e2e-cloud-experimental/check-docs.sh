@@ -524,9 +524,11 @@ run_install_check() {
     # into the block. `custom` is both a canonical provider value and a
     # POLICY_MODE token, so a leaked POLICY line would falsely make it
     # appear that `custom` is documented even after removal.
+    # Only literal help declarations start a block. A printf that reads the
+    # provider environment variable is executable code, not a usage declaration.
     awk '
-      /printf .*NEMOCLAW_PROVIDER/ { in_block = 1; print; next }
-      in_block && /printf .*NEMOCLAW_/ && !/NEMOCLAW_PROVIDER/ {
+      /^[[:space:]]*printf "[[:space:]]*NEMOCLAW_PROVIDER[[:space:]]/ { in_block = 1; print; next }
+      in_block && /^[[:space:]]*printf "[[:space:]]*NEMOCLAW_/ && !/NEMOCLAW_PROVIDER/ {
         in_block = 0
       }
       in_block { print }
@@ -627,8 +629,9 @@ run_install_check() {
     return 1
   fi
 
-  local _doc_provider_row _doc_provider_values
-  _doc_provider_row="$(grep -F "| \`NEMOCLAW_PROVIDER\` |" "$COMMANDS_REF" || true)"
+  local _doc_provider_row _doc_provider_values _backtick
+  _backtick="$(printf '\140')"
+  _doc_provider_row="$(grep -E "\|[[:space:]]*${_backtick}NEMOCLAW_PROVIDER${_backtick}[[:space:]]*\|" "$COMMANDS_REF" || true)"
   if [[ -z "$_doc_provider_row" ]]; then
     echo "check-docs: [install] no NEMOCLAW_PROVIDER row found in ${COMMANDS_REF#"$REPO_ROOT"/}" >&2
     _drift=1

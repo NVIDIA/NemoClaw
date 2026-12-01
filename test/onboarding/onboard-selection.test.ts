@@ -32,6 +32,7 @@ import { createInferenceSelectionValidationHelpers } from "../../src/lib/onboard
 import {
   type InstallOllamaLinuxOptions,
   installOllamaOnLinux,
+  OFFICIAL_OLLAMA_INSTALLER_SHA256,
 } from "../../src/lib/onboard/install-ollama-linux.js";
 import { getWindowsHostOllamaDockerRequirement } from "../../src/lib/onboard/local-inference-topology.js";
 import {
@@ -52,13 +53,11 @@ import {
 import { createValidationRecoveryPromptHelpers } from "../../src/lib/onboard/validation-recovery-prompt.js";
 import { detectWindowsHostOllama } from "../../src/lib/onboard/windows-host-ollama.js";
 import { getTransportRecoveryMessage } from "../../src/lib/validation-recovery.js";
-import {
-  createOnboardProcessWorkspace,
-  type OnboardProcessWorkspace,
-} from "../helpers/onboard-child-process-harness.js";
+import type { OnboardProcessWorkspace } from "../helpers/onboard-child-process-harness.js";
 import { onboardChildRuntimeSource } from "../helpers/onboard-child-runtime.js";
 import { testTimeout } from "../helpers/timeouts";
 import {
+  createOnboardSelectionWorkspace,
   createWindowsHostOllamaRunCapture,
   requirePresent,
   requireSelectedProviderResolution,
@@ -66,10 +65,8 @@ import {
   runOllamaPullScenario,
 } from "../support/onboard-selection-test-helpers.js";
 
-const CREDENTIAL_RETRY_PROMPT =
-  "  Options: retry (re-enter key), back (change provider), exit [retry]: ";
-const CREDENTIAL_RETRY_PROMPT_RE =
-  /Options: retry \(re-enter key\), back \(change provider\), exit \[retry\]: /;
+const CREDENTIAL_RETRY_PROMPT = "  Options: retry, back, exit [retry]: ";
+const CREDENTIAL_RETRY_PROMPT_RE = /Options: retry, back, exit \[retry\]: /;
 const OLLAMA_CHAT_COMPLETIONS_TOOL_CALL_RESPONSE =
   '{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"type":"function","function":{"name":"emit_ok","arguments":"{\\"ok\\":true}"}}]}}]}';
 const PROVIDER_SELECTION_TEST_TIMEOUT_MS = testTimeout(60_000);
@@ -105,7 +102,7 @@ const TEST_REMOTE_PROVIDER_CONFIG = {
 };
 
 function onboardProcessWorkspace(prefix: string): OnboardProcessWorkspace {
-  const workspace = createOnboardProcessWorkspace(prefix);
+  const workspace = createOnboardSelectionWorkspace(prefix);
   onTestFinished(() => workspace.remove());
   return workspace;
 }
@@ -190,7 +187,7 @@ function makeSetupNimFlowDeps(overrides: Partial<SetupNimFlowDeps> = {}): SetupN
     }),
     detectInferenceProviderHostState: () => makeSetupNimHostState(),
     getAgentInferenceProviderOptions: () => [],
-    loadRoutedProfile: () => null,
+
     readRecordedProvider: () => null,
     readRecordedNimContainer: () => null,
     readRecordedModel: () => null,
@@ -213,7 +210,7 @@ function makeSetupNimFlowDeps(overrides: Partial<SetupNimFlowDeps> = {}): SetupN
     handleInstallOllamaSelection: async () => unexpected("Ollama install selection"),
     installVllm: async () => unexpected("vLLM install"),
     handleVllmSelection: async () => unexpected("vLLM selection"),
-    handleRoutedSelection: async () => unexpected("routed selection"),
+
     coerceAgentInferenceApi: (_agent, preferredInferenceApi) => preferredInferenceApi,
     resolveAgentInferenceApi: (_agentName, _provider, preferredInferenceApi) =>
       preferredInferenceApi,
@@ -237,6 +234,7 @@ function makeInstallOllamaLinuxOptions(
       .fn()
       .mockReturnValue({ stdout: "", stderr: "", exitCode: 0, timedOut: false }),
     runShellImpl: vi.fn().mockReturnValue({ status: 0, stdout: "", stderr: "", error: null }),
+    sha256FileImpl: vi.fn().mockReturnValue(OFFICIAL_OLLAMA_INSTALLER_SHA256),
     waitForHttpImpl: vi.fn().mockReturnValue(true),
     sleepSecondsImpl: vi.fn(),
     ensureManagedOllamaLoopbackSystemdOverrideImpl: vi.fn().mockReturnValue("ready"),
@@ -355,6 +353,7 @@ function makeRemoteModelValidatorDeps(
 function makeInteractiveValidationRecovery() {
   return createValidationRecoveryPromptHelpers({
     isNonInteractive: () => false,
+    isSecretPromptAvailable: () => true,
     prompt: async () => "",
     validateNvidiaApiKeyValue: () => null,
     getTransportRecoveryMessage: () => "  Validation hit a network or transport error.",
@@ -403,7 +402,7 @@ function buildProviderMenu(overrides: ProviderMenuOverrides = {}) {
     winOllamaLoopbackOnly: false,
     ollamaInstallEntry: null,
     vllmEntries: [],
-    routedEnabled: false,
+
     ...overrides,
   });
 }
@@ -474,7 +473,6 @@ function makeSetupNimOllamaDeps(overrides: Partial<SetupNimOllamaDeps> = {}): Se
     ensureOllamaLoopbackSystemdOverride: () => "not-applicable",
     runOllamaStartupOrGate: () => ({ kind: "ready" }),
     shouldFrontOllamaWithProxy: () => false,
-    // Proxy startup is deferred until configuration review acceptance.
     getLocalProviderBaseUrl: () => "http://host.docker.internal:11434/v1",
     selectAndValidateOllamaModel: async () => ({
       outcome: "selected",
@@ -633,13 +631,6 @@ const PROCESS_CREDENTIAL_BACK_SCENARIOS: readonly ProcessCredentialBackScenario[
     credentialEnv: "COMPATIBLE_ANTHROPIC_API_KEY",
   },
   {
-    name: "Model Router",
-    label: "Model Router API key",
-    answers: ["back", ""],
-    menuSelections: ["Model Router", "NVIDIA Endpoints"],
-    credentialEnv: "NVIDIA_INFERENCE_API_KEY",
-  },
-  {
     name: "Hermes Provider Nous API key",
     label: "Nous API Key",
     answers: ["back", ""],
@@ -682,7 +673,7 @@ type CredentialBackPayload = {
 let credentialBackBatchResults: Map<string, CredentialBackPayload> | undefined;
 
 function runCredentialBackScenarioBatch(): Map<string, CredentialBackPayload> {
-  const workspace = createOnboardProcessWorkspace("nemoclaw-onboard-credential-back-batch-");
+  const workspace = createOnboardSelectionWorkspace("nemoclaw-onboard-credential-back-batch-");
   const { root: tmpDir } = workspace;
   const fakeBin = workspace.binDir;
   const agentDefsPath = JSON.stringify(path.join(repoRoot, "src", "lib", "agent", "defs.ts"));
@@ -914,6 +905,7 @@ async function runCredentialRetryScenario(scenario: CredentialRetryScenario) {
   };
   const recovery = createValidationRecoveryPromptHelpers({
     isNonInteractive: () => false,
+    isSecretPromptAvailable: () => true,
     prompt,
     validateNvidiaApiKeyValue: (value, credentialEnv) =>
       credentialEnv === "NVIDIA_INFERENCE_API_KEY" && !value.startsWith("nvapi-")
@@ -1032,8 +1024,8 @@ describe("onboard provider selection UX", { timeout: PROVIDER_SELECTION_TEST_TIM
     assert.doesNotMatch(buildOption?.label || "", /recommended/i);
   });
 
-  it("filters retired Kimi K2.6 from the NVIDIA Endpoints featured model list", async () => {
-    const answers = ["3"];
+  it("filters retired routes from the NVIDIA Endpoints featured model list (#11364)", async () => {
+    const answers = ["2"];
     const messages: string[] = [];
     const lines: string[] = [];
     const model = await promptCloudModel({
@@ -1081,17 +1073,16 @@ describe("onboard provider selection UX", { timeout: PROVIDER_SELECTION_TEST_TIM
       }),
     );
 
-    assert.equal(model, "minimaxai/minimax-m3");
+    assert.equal(model, "nvidia/nemotron-3-super-120b-a12b");
     assert.equal(validated.result, "selected");
     assert.equal(state.provider, "nvidia-prod");
     assert.equal(state.preferredInferenceApi, "openai-completions");
     assert.match(messages[0], /Choose model \[2\]/);
-    assert.ok(!lines.some((line) => line.includes("Kimi K2.6")));
-    assert.ok(!lines.some((line) => line.includes("GLM 5.1")));
+    assert.ok(!lines.some((line) => /Kimi K2\.6|GLM 5\.1|Minimax M3/.test(line)));
     assert.ok(validated.lines.some((line) => line.includes("Chat Completions API available")));
     expect(probeOpenAiLikeEndpoint).toHaveBeenCalledWith(
       "https://integrate.api.nvidia.com/v1",
-      "minimaxai/minimax-m3",
+      "nvidia/nemotron-3-super-120b-a12b",
       "nvapi-test",
       expect.any(Object),
     );
@@ -1488,7 +1479,7 @@ reportChildScenario(async () => {
   });
 
   it(
-    "treats an implicit latest Ollama model as installed during systemd repair",
+    "recovers a timed-out systemd proof before accepting an implicit latest Ollama model",
     {
       timeout: PROVIDER_SELECTION_TEST_TIMEOUT_MS,
     },
@@ -1529,7 +1520,7 @@ runner.runCapture = (command) => {
   if (cmd.includes("api/generate")) return '{"response":"hello"}';
   if (cmd.includes("ps")) return "node ollama-auth-proxy.js";
   return "";
-}; runner.runCaptureEx = createSuccessfulOllamaServiceExecutionProofRunner(runner.runCaptureEx);
+}; runner.runCaptureEx = createSuccessfulOllamaServiceExecutionProofRunner(runner.runCaptureEx, true);
 runner.run = (command) => {
   runCommands.push(Array.isArray(command) ? command.join(" ") : command);
   return { status: 0 };
@@ -2048,7 +2039,6 @@ wait.sleepSeconds = () => {};
 // installOllamaSystem probes loopback at tries=1 before launching, then
 // waits at tries=10 after launch. The fake curl in these tests answers 200
 // to any URL, so real waitForHttp would short-circuit the manual launch.
-// Differentiate by tries count.
 wait.waitForHttp = (_url, tries) => (tries ?? 0) > 1;
 
 const { setupNim } = require(${onboardPath});
@@ -2725,7 +2715,7 @@ reportChildScenario(async () => {
     assert.equal(result.status, 0, result.stderr);
     const payload = JSON.parse(result.stdout.trim());
     assert.equal(payload.result.provider, "nvidia-prod");
-    assert.equal(payload.result.model, "nvidia/nemotron-3-super-120b-a12b");
+    assert.equal(payload.result.model, "nvidia/nemotron-3.5-super-vl-120b-a12b");
     assert.ok(
       payload.lines.some((line: string) =>
         line.includes("Endpoint URL is required for Other OpenAI-compatible endpoint."),
@@ -3011,9 +3001,9 @@ reportChildScenario(async () => {
       const { result, lines } = await captureConsoleOutput(async () => {
         try {
           await resolveNonInteractiveBuildCredential({
-            provider: "nvidia-prod",
             helpUrl: "https://build.nvidia.com/settings/api-keys",
-            recoveredFromSandbox: false,
+            recovery: { recoveredFromSandbox: false },
+            getSandbox: () => null,
             providerExistsInGateway: () => false,
           });
           return null;
@@ -3058,9 +3048,9 @@ reportChildScenario(async () => {
       const { result, lines } = await captureConsoleOutput(async () => {
         try {
           await resolveNonInteractiveBuildCredential({
-            provider: "nvidia-prod",
             helpUrl: "https://build.nvidia.com/settings/api-keys",
-            recoveredFromSandbox: false,
+            recovery: { recoveredFromSandbox: false },
+            getSandbox: () => null,
             providerExistsInGateway: () => false,
           });
           return null;
@@ -3142,13 +3132,13 @@ const runner = require(${runnerPath});
 
 const { messages, prompts } = installPromptQueue(credentials, ["", "", "retry", "nvapi-good"]);
 runner.runCapture = () => "";
-
+[process.stdin, process.stderr].forEach((stream) => Object.assign(stream, { isTTY: true }));
 const { setupNim } = require(${onboardPath});
 
 reportChildScenario(async () => {
   process.env.NVIDIA_INFERENCE_API_KEY = "nvapi-bad";
-  const result = await setupNim(null);
-  return { result, messages, prompts, key: process.env.NVIDIA_INFERENCE_API_KEY };
+  process.env.NEMOCLAW_MODEL = "nvidia/nemotron-3-super-120b-a12b";
+  return { result: await setupNim(null), messages, prompts, key: process.env.NVIDIA_INFERENCE_API_KEY };
 });
 `;
     const result = workspace.runNodeSource(script, {
@@ -3276,7 +3266,7 @@ const runner = require(${runnerPath});
 
 const { messages } = installPromptQueue(credentials, ["4", "https://proxy.example.com/v1/chat/completions", "custom-model", "retry", "proxy-good", "custom-model"]);
 runner.runCapture = () => "";
-
+[process.stdin, process.stderr].forEach((stream) => Object.assign(stream, { isTTY: true }));
 const { setupNim } = require(${onboardPath});
 
 reportChildScenario(async () => {
@@ -3378,7 +3368,7 @@ runner.runCapture = (command) => {
   const cmd = Array.isArray(command) ? command.join(" ") : command;
   if (cmd.includes("command -v ollama")) return "";
   if (cmd.includes("127.0.0.1:11434")) return "";
-  if (cmd.includes("127.0.0.1:8000/v1/models")) return JSON.stringify({ data: [{ id: "meta-llama/Llama-3.3-70B-Instruct" }] });
+  if (cmd.includes("127.0.0.1:8000/v1/models")) return JSON.stringify({ data: [{ id: "meta-llama/Llama-3.3-70B-Instruct" }] }) + (cmd.includes("--write-out") ? "\n200" : "");
   return "";
 };
 
@@ -3455,7 +3445,7 @@ const nimMod = require(${nimPath});
 nimMod.getNimModelOptions = () => ({ models: [{ name: "nvidia/nemotron-3-nano", image: "fake", minGpuMemoryMB: 8000 }], usableMemoryMB: 16000 });
 nimMod.pullNimImage = () => {};
 nimMod.containerName = () => "nemoclaw-nim-test";
-nimMod.startNimContainerByName = () => "container-123";
+nimMod.startNimContainerByName = () => ({ name: "container-123", id: "a".repeat(64) });
 nimMod.waitForNimHealth = () => true;
 nimMod.isNgcLoggedIn = () => true;
 

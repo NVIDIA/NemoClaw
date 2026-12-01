@@ -114,7 +114,6 @@ describe("global oclif command adapters", () => {
       primaryModelRef: "inference/nvidia/model-a",
       providerKey: "inference",
       configChanged: true,
-      sessionUpdated: false,
     });
   });
 
@@ -217,11 +216,11 @@ describe("global oclif command adapters", () => {
   });
 
   it("maps maintenance flags to typed action options", async () => {
-    await BackupAllCommand.run([], rootDir);
+    await BackupAllCommand.run(["--retire-legacy-forwards"], rootDir);
     await UpgradeSandboxesCommand.run(["--check", "--yes"], rootDir);
     await GarbageCollectImagesCommand.run(["--dry-run", "--force"], rootDir);
 
-    expect(mocks.runBackupAllAction).toHaveBeenCalledWith();
+    expect(mocks.runBackupAllAction).toHaveBeenCalledWith({ retireLegacyForwards: true });
     expect(mocks.runUpgradeSandboxesAction).toHaveBeenCalledWith({
       auto: false,
       check: true,
@@ -282,6 +281,15 @@ describe("global oclif command adapters", () => {
     expect(mocks.runOnboardAction).toHaveBeenNthCalledWith(
       3,
       expect.objectContaining({ "control-ui-port": 18080 }),
+      mocks.onboardRuntimeDeps,
+    );
+  });
+
+  it("passes the Hermes Switchyard config path to the shared onboard action (#13862)", async () => {
+    await OnboardCliCommand.run(["--switchyard-config", "./switchyard.json"], rootDir);
+
+    expect(mocks.runOnboardAction).toHaveBeenCalledWith(
+      expect.objectContaining({ "switchyard-config": "./switchyard.json" }),
       mocks.onboardRuntimeDeps,
     );
   });

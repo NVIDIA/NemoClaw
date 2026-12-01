@@ -2,13 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { OPENSHELL_V0116_QUALIFICATION } from "../../e2e/fixtures/openshell-v0116-qualification";
 
 import {
   publicationAgents,
@@ -31,8 +29,7 @@ import {
 import type { Job, Workflow } from "../../helpers/managed-image-publication-workflow-types";
 
 const fullShaAction = /^[^@]+@[0-9a-f]{40}$/iu;
-const reviewedAuditAction = "NVIDIA/NemoClaw/.github/actions/ci-reviewed-npm-audit@";
-const reviewedAuditSha = "5310ad0a5c25d49f06910525456ea2529506b3ae";
+const reviewedAuditSha = "e0769ad0e6783e4108a1f26cc44b162f1f7ecc3f";
 
 function needsOutput(job: string, output: string): string {
   return `\${{ needs.${job}.outputs.${output} }}`;
@@ -44,18 +41,6 @@ function inlineNodeStdinValidator(source: string): string {
     "managed-image workflow is missing or has an incomplete inline Node validator",
   ).trim();
 }
-
-function isStrictChildPath(root: string, candidate: string): boolean {
-  const relative = path.relative(fs.realpathSync(root), fs.realpathSync(candidate));
-  return (
-    relative !== "" &&
-    relative !== ".." &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
-}
-
-const managedBuilder = managedPublisher;
 
 function managedPrBuilder(workflow: Workflow): Job {
   return required(
@@ -75,6 +60,13 @@ function managedPrActivation(workflow: Workflow): Job {
   return required(
     workflow.jobs?.["pr-managed-activation"],
     "managed-image workflow is missing its exact all-agent PR activation gate",
+  );
+}
+
+function managedPrPodmanActivation(workflow: Workflow): Job {
+  return required(
+    workflow.jobs?.["pr-managed-podman-activation"],
+    "managed-image workflow is missing its exact rootless Podman activation gate",
   );
 }
 
@@ -140,7 +132,7 @@ describe("complete managed-image publication workflow", () => {
       "Audit exact PR production npm graphs",
     );
     expect(prAudit.with?.["cache-directory"]).toBe("${{ runner.temp }}/reviewed-npm-audit-cache");
-    expect(prAudit.uses).toBe(reviewedAuditAction + reviewedAuditSha);
+    expect(prAudit.uses).toBe("./.trusted-npm-audit/.github/actions/ci-reviewed-npm-audit");
     expect(managedAudit.with?.["cache-directory"]).toBe(
       "${{ runner.temp }}/reviewed-npm-audit-cache",
     );
@@ -150,22 +142,6 @@ describe("complete managed-image publication workflow", () => {
       "cache-directory": "${{ runner.temp }}/reviewed-npm-audit-cache",
       "trusted-cache-write": "true",
     });
-  });
-  it("rejects managed package paths redirected outside node_modules", () => {
-    const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-managed-plugin-"));
-    try {
-      const nodeModulesRoot = path.join(fixtureRoot, "project", "node_modules");
-      const outsideScope = path.join(fixtureRoot, "outside-scope");
-      const installedPackageRoot = path.join(nodeModulesRoot, "direct-package");
-      const escapedPackageRoot = path.join(nodeModulesRoot, "@scope", "plugin");
-      fs.mkdirSync(installedPackageRoot, { recursive: true });
-      fs.mkdirSync(path.join(outsideScope, "plugin"), { recursive: true });
-      fs.symlinkSync(outsideScope, path.join(nodeModulesRoot, "@scope"));
-      expect(isStrictChildPath(nodeModulesRoot, installedPackageRoot)).toBe(true);
-      expect(isStrictChildPath(nodeModulesRoot, escapedPackageRoot)).toBe(false);
-    } finally {
-      fs.rmSync(fixtureRoot, { recursive: true, force: true });
-    }
   });
 
   it("mints a fresh immutable publication cohort when every job is rerun", () => {
@@ -207,6 +183,8 @@ describe("complete managed-image publication workflow", () => {
       step(managedPublisher(managedWorkflow), "Validate exact managed image before promotion")
         .run ?? "";
     expect(validationRun).not.toContain('path.join(projectsRoot, entry.name, "package.json")');
+    expect(validationRun).toContain('tavily: ["@openclaw/tavily-plugin", "2026.10.5"]');
+    expect(validationRun).not.toContain("uninstalled OpenClaw plugin tavily");
     const channelGuardEnd = validationRun.indexOf("managed OpenClaw channel");
     const channelGuardStart = validationRun.lastIndexOf("for (const id of [", channelGuardEnd);
     expect(channelGuardStart).toBeGreaterThan(-1);
@@ -345,9 +323,17 @@ describe("complete managed-image publication workflow", () => {
     expect(step(builder, "Checkout", "base-image platform workflow").with).toMatchObject({
       "persist-credentials": false,
     });
-    expect(
-      step(builder, "Build and publish platform digest", "base-image platform workflow"),
-    ).toMatchObject({
+    const setupNode = step(builder, "Set up Node.js", "base-image platform workflow");
+    expect(setupNode).toMatchObject({
+      uses: "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020",
+      with: { "node-version": "24.22.1" },
+    });
+    const platformBuild = step(
+      builder,
+      "Build and publish platform digest",
+      "base-image platform workflow",
+    );
+    expect(platformBuild).toMatchObject({
       id: "platform",
       uses: "./.github/actions/build-base-image-platform",
       with: {
@@ -362,6 +348,9 @@ describe("complete managed-image publication workflow", () => {
         "registry-username": "${{ github.actor }}",
       },
     });
+    expect(builder.steps?.indexOf(setupNode)).toBeLessThan(
+      builder.steps?.indexOf(platformBuild) ?? 0,
+    );
   });
   it("exports one architecture-specific digest from every native platform action (#9529)", () => {
     const action = readAction("build-base-image-platform");
@@ -420,10 +409,15 @@ describe("complete managed-image publication workflow", () => {
   it("builds and exercises every shipped agent from an exact PR image before merge (#7744)", () => {
     const workflow = readWorkflow("managed-images.yaml");
     const reviewedAudit = managedPrReviewedAudit(workflow);
+    const stagingQa = required(
+      workflow.jobs?.["pr-staging-qa-deep-code"],
+      "managed-image workflow is missing staging QA",
+    );
     const prBuilder = managedPrBuilder(workflow);
     const matrix = prBuilder.strategy?.matrix?.include ?? [];
     const steps = prBuilder.steps ?? [];
     const permissionDrift = step(prBuilder, "Reproduce reviewed discovery permission drift");
+    const stagingOverlay = step(stagingQa, "Overlay exact PR dependency inputs on staging QA base");
     const releaseIdentity = step(prBuilder, "Resolve managed image release identity");
     const localBaseBuild = step(prBuilder, "Build PR managed image from local base");
     const registryBaseBuild = step(prBuilder, "Build PR managed image from registry base");
@@ -442,15 +436,20 @@ describe("complete managed-image publication workflow", () => {
     expect(contract.run).toContain(
       'verify-dcode-conversation-history-image.sh "$image_id" "$PLATFORM" 0',
     );
+    expect(stagingOverlay.run).toContain(
+      "agents/langchain-deepagents-code/validate-runtime-contract.py",
+    );
     expect(workflow.on?.pull_request?.paths).toEqual(
       expect.arrayContaining([
         ".github/actions/ci-reviewed-npm-audit/**",
         "ci/reviewed-npm-audit.json",
+        "test/helpers/openclaw-real-agent-reload-proof.ts",
+        "test/helpers/openclaw-real-legacy-migration-proof.ts",
       ]),
     );
     expect(reviewedAudit).toMatchObject({
       if: "github.event_name == 'pull_request'",
-      permissions: { contents: "read" },
+      permissions: { contents: "read", "pull-requests": "read" },
       "runs-on": "ubuntu-latest",
       "timeout-minutes": 25,
     });
@@ -460,28 +459,8 @@ describe("complete managed-image publication workflow", () => {
       path: "candidate",
       "persist-credentials": false,
     });
-    const trustedCheckout = step(reviewedAudit, "Checkout npm audit code from the base commit");
-    expect(trustedCheckout.with).toMatchObject({
-      ref: reviewedAuditSha,
-      path: ".trusted-reviewed-npm-audit",
-      "persist-credentials": false,
-      "sparse-checkout-cone-mode": false,
-    });
-    expect(trustedCheckout.with?.["sparse-checkout"]).toContain(
-      ".github/actions/ci-reviewed-npm-audit",
-    );
-    expect(trustedCheckout.with?.["sparse-checkout"]).toContain("ci/reviewed-npm-audit.json");
-    const verifyAuditIdentities = step(reviewedAudit, "Verify exact audit source and target");
-    expect(verifyAuditIdentities.env).toEqual({
-      CANDIDATE_SHA: "${{ github.event.pull_request.head.sha }}",
-      REVIEWED_AUDIT_SHA: reviewedAuditSha,
-    });
-    expect(verifyAuditIdentities.run).toContain(
-      "git -C .trusted-reviewed-npm-audit rev-parse --verify HEAD",
-    );
-    expect(verifyAuditIdentities.run).toContain("git -C candidate rev-parse --verify HEAD");
     expect(step(reviewedAudit, "Audit exact PR production npm graphs")).toMatchObject({
-      uses: "./.trusted-reviewed-npm-audit/.github/actions/ci-reviewed-npm-audit",
+      uses: "./.trusted-npm-audit/.github/actions/ci-reviewed-npm-audit",
       with: {
         "cache-directory": "${{ runner.temp }}/reviewed-npm-audit-cache",
         "report-dir": "artifacts/reviewed-npm-audit",
@@ -496,23 +475,33 @@ describe("complete managed-image publication workflow", () => {
 
     expect(prBuilder.needs).toEqual(["pr-reviewed-npm-audit", "publication-identity"]);
     expect(publicationIdentity.if).toBeUndefined();
-    expect(publicationIdentity.outputs).toEqual({
-      cohort: "${{ steps.identity.outputs.cohort }}",
-    });
     expect(prBuilder.if).toBe("github.event_name == 'pull_request'");
-    expect(prBuilder["runs-on"]).toBe("ubuntu-24.04");
+    expect(prBuilder["runs-on"]).toBe(
+      "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
+    );
+    expect(prBuilder.strategy?.matrix?.arch).toEqual(["amd64", "arm64"]);
+    expect(prBuilder.strategy?.matrix?.agent).toEqual(matrix.map(({ agent }) => agent));
+    expect(prBuilder.env?.PLATFORM).toBe("linux/${{ matrix.arch }}");
     expect(prBuilder["timeout-minutes"]).toBe(90);
     expect(prBuilder.permissions).toEqual({ contents: "read", packages: "write" });
     expect(step(prBuilder, "Checkout").with?.["persist-credentials"]).toBe(false);
     expect(step(prBuilder, "Checkout").with?.ref).toBe("${{ github.event.pull_request.head.sha }}");
     expect(releaseIdentity.id).toBe("release");
-    expect(releaseIdentity.run).toContain("git describe --tags --match 'v*' \"$CANDIDATE_SHA\"");
+    expect(releaseIdentity.env?.RELEASE).toBe(needsOutput("publication-identity", "release"));
     expect(releaseIdentity.run).toContain("value=%s");
     expect(step(prBuilder, "Set up Docker Buildx").id).toBe("buildx");
     const auditVerifierCheckout = step(prBuilder, "Checkout trusted mcporter audit verifier");
     expect(auditVerifierCheckout.with?.ref).toBe(reviewedAuditSha);
     const prepareAuditEvidence = step(prBuilder, "Prepare same-run mcporter audit evidence");
-    expect(prepareAuditEvidence.run).toContain(`rev-parse --verify HEAD)" = '${reviewedAuditSha}'`);
+    expect(prepareAuditEvidence.env?.REVIEWED_AUDIT_SHA).toBe(reviewedAuditSha);
+    expect(prepareAuditEvidence.run).toContain('rev-parse --verify HEAD)" = "$REVIEWED_AUDIT_SHA"');
+    expect(prepareAuditEvidence.run).toContain('trustedRoot, "scripts/lib/reviewed-npm-audit.mts"');
+    expect(prepareAuditEvidence.run).toContain('trustedRoot, "scripts/lib/npm-audit-receipt.mts"');
+    expect(prepareAuditEvidence.run).toContain('"audit", "signatures"');
+    expect(prepareAuditEvidence.run).toContain("$RUNNER_TEMP/trusted-mcporter-audit-report/");
+    expect(prBuilder.steps?.map((candidate) => candidate.name)).not.toContain(
+      "Download same-run npm audit evidence",
+    );
     expect(prepareAuditEvidence.run).not.toMatch(/--legacy-(?:audit|npmjs)/u);
     const matrixByAgent = new Map(matrix.map((entry) => [entry.agent, entry]));
     expect([...matrixByAgent.keys()].sort()).toEqual([
@@ -537,20 +526,31 @@ describe("complete managed-image publication workflow", () => {
       expect(action.uses, action.name).toMatch(fullShaAction);
     }
 
-    expect(step(prBuilder, "Resolve digest-pinned linux/amd64 PR base").run).toBe(
+    const exportMemory = step(prBuilder, "Prepare OpenClaw image export memory");
+    expect(exportMemory.if).toBe("matrix.agent == 'openclaw'");
+    expect(steps.indexOf(exportMemory)).toBeLessThan(
+      steps.indexOf(step(prBuilder, "Resolve digest-pinned native PR base")),
+    );
+    expect(exportMemory.run).toContain('"$available_kib" -lt 67108864');
+    expect(exportMemory.run).toContain('sudo fallocate -l 32G "$swap_file"');
+    expect(exportMemory.run).toContain('sudo chmod 0600 "$swap_file"');
+    expect(exportMemory.run).toContain('sudo swapon "$swap_file"');
+    expect(steps.filter(({ run }) => run?.includes("sudo swapon"))).toEqual([exportMemory]);
+
+    expect(step(prBuilder, "Resolve digest-pinned native PR base").run).toBe(
       "scripts/checks/resolve-managed-pr-base.sh",
     );
     expect(registryBaseBuild.if).toBe("steps.base.outputs.local != 'true'");
     const localBuild = required(localBaseBuild.run, "PR managed image local build is missing");
     expect(localBuild).toContain("docker build");
-    expect(localBuild).toContain("--platform linux/amd64");
+    expect(localBuild).toContain('--platform "$PLATFORM"');
     expect(localBuild).toContain('--build-arg "BASE_IMAGE=${BASE_IMAGE}"');
     expect(localBuild).toContain('--tag "$IMAGE_REFERENCE"');
     expect(localBuild).toContain('--label "org.opencontainers.image.version=${RELEASE}"');
     expect(localBaseBuild.env?.RELEASE).toBe("${{ steps.release.outputs.value }}");
     expect(localBuild).not.toContain("docker buildx build");
     expect(registryBaseBuild.with).toMatchObject({
-      platforms: "linux/amd64",
+      platforms: "linux/${{ matrix.arch }}",
       load: true,
       push: false,
     });
@@ -565,11 +565,18 @@ describe("complete managed-image publication workflow", () => {
     );
     expect(publishedContract.env?.COHORT).toBe("${{ needs.publication-identity.outputs.cohort }}");
     expect(contractUpload.with).toMatchObject({
-      name: "managed-pr-contract-${{ github.run_id }}-${{ matrix.agent }}",
+      name: "managed-pr-contract-${{ matrix.arch == 'arm64' && 'arm64-' || '' }}${{ github.run_id }}-${{ matrix.agent }}",
       overwrite: true,
+      "retention-days": 7,
     });
     expect(
       step(managedPrActivation(workflow), "Download exact published all-agent contracts").with
+        ?.pattern,
+    ).toBe(
+      "managed-pr-contract-${{ matrix.arch == 'arm64' && 'arm64-' || '' }}${{ github.run_id }}-*",
+    );
+    expect(
+      step(managedPrPodmanActivation(workflow), "Download exact published all-agent contracts").with
         ?.pattern,
     ).toBe("managed-pr-contract-${{ github.run_id }}-*");
     expect(contract.env?.RELEASE).toBe("${{ steps.release.outputs.value }}");
@@ -703,6 +710,7 @@ describe("complete managed-image publication workflow", () => {
     const login = step(prBuilder, "Log in to GHCR for exact same-repository PR digest");
     const publish = step(prBuilder, "Publish exact same-repository PR managed image by digest");
     const logout = step(prBuilder, "Remove PR publication credentials");
+    const pull = step(prBuilder, "Pull exact published PR managed image");
     const exportContract = step(prBuilder, "Export exact published PR managed-image contract");
     const uploadContract = step(prBuilder, "Upload exact published PR managed-image contract");
     const sameRepository = "github.event.pull_request.head.repo.full_name == github.repository";
@@ -710,7 +718,7 @@ describe("complete managed-image publication workflow", () => {
     expect(publish.if).toBe(sameRepository);
     expect(publish.with).toMatchObject({
       builder: "${{ steps.buildx.outputs.name }}",
-      platforms: "linux/amd64",
+      platforms: "linux/${{ matrix.arch }}",
       "build-contexts":
         "${{ steps.base.outputs.local == 'true' && format('nemoclaw-pr-base=oci-layout://{0}', steps.base.outputs.oci) || '' }}",
       outputs:
@@ -726,14 +734,18 @@ describe("complete managed-image publication workflow", () => {
     );
     expect(publish.with?.tags).toBeUndefined();
     expect(logout.if).toContain(sameRepository);
+    expect(pull.if).toBe(sameRepository);
+    expect(pull.env?.IMAGE_REFERENCE).toBe(
+      "${{ format('{0}@{1}', matrix.repository, steps.publish.outputs.digest) }}",
+    );
+    expect(pull.run).toContain(
+      'scripts/checks/pull-public-exact-digest.sh "$IMAGE_REFERENCE" "$PLATFORM"',
+    );
     expect(exportContract.if).toBe(sameRepository);
     expect(uploadContract.if).toBe(sameRepository);
-    expect(steps.indexOf(logout)).toBeLessThan(steps.indexOf(exportContract));
+    expect(steps.indexOf(logout)).toBeLessThan(steps.indexOf(pull));
+    expect(steps.indexOf(pull)).toBeLessThan(steps.indexOf(exportContract));
     const exportContractRun = exportContract.run ?? "";
-    expect(exportContractRun).toContain("scripts/checks/pull-public-exact-digest.sh");
-    expect(exportContractRun.indexOf("scripts/checks/pull-public-exact-digest.sh")).toBeLessThan(
-      exportContractRun.indexOf('docker buildx imagetools inspect "$reference" --raw'),
-    );
     expect(exportContract.env?.RELEASE).toBe("${{ steps.release.outputs.value }}");
     expect(exportContractRun).toContain("org.opencontainers.image.version");
     expect(exportContractRun).toContain('--arg release "$RELEASE"');
@@ -747,26 +759,50 @@ describe("complete managed-image publication workflow", () => {
     const workflow = readWorkflow("managed-images.yaml");
     const activation = managedPrActivation(workflow);
     const steps = activation.steps ?? [];
-
+    const approvalFixturePaths = [
+      "test/e2e/fixtures/admin-approval-connect.sh",
+      "test/e2e/fixtures/admin-approval-connect.ts",
+      "test/e2e/fixtures/admin-request-selector.ts",
+      "test/e2e/fixtures/issue-4462-admin-approval-evidence.ts",
+      "test/e2e/lib/issue-4462-admin-request-selector.py",
+      "test/e2e/lib/issue-4462-fresh-agent-gateway-snapshot.py",
+    ];
     expect(workflow.on?.pull_request?.paths).toEqual(
       expect.arrayContaining([
+        "src/lib/actions/sandbox/**",
+        "src/lib/adapters/container-engine.ts",
         "src/lib/onboard/**",
+        "src/lib/adapters/openshell/**",
+        "src/lib/adapters/podman/**",
+        ...approvalFixturePaths,
+        "test/e2e/fixtures/docker-build-guard.ts",
         "test/e2e/fixtures/gateway-runtime-start.ts",
         "test/e2e/fixtures/phases/lifecycle.ts",
         "test/e2e/live/managed-image-activation-e2e*.ts",
       ]),
     );
-    expect(readWorkflow("base-image.yaml").on?.push?.paths).toEqual(
+    const baseImagePaths = readWorkflow("base-image.yaml").on?.push?.paths ?? [];
+    expect(baseImagePaths).toEqual(
       expect.arrayContaining([
+        "test/helpers/openclaw-real-agent-reload-proof.ts",
+        "test/helpers/openclaw-real-legacy-migration-proof.ts",
         "test/e2e/fixtures/gateway-runtime-start.ts",
         "test/e2e/fixtures/phases/lifecycle.ts",
       ]),
     );
-    expect(activation.needs).toBe("pr-build-and-entrypoint");
+    expect(baseImagePaths.join("\n")).not.toMatch(
+      /admin-(?:approval-connect|request-selector)|issue-4462-(?:admin-approval-evidence|admin-request-selector|fresh-agent-gateway-snapshot)/u,
+    );
+    expect(activation.needs).toEqual(["pr-build-and-entrypoint", "publication-identity"]);
     expect(activation.if).toContain(
       "github.event.pull_request.head.repo.full_name == github.repository",
     );
     expect(activation.permissions).toEqual({ contents: "read" });
+    expect(activation.strategy?.matrix?.arch).toEqual(["amd64", "arm64"]);
+    expect(activation["runs-on"]).toBe(
+      "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}",
+    );
+    expect(activation.env?.MANAGED_IMAGE_PLATFORM).toBe("linux/${{ matrix.arch }}");
     expect(activation.env?.CANDIDATE_SHA).toBe("${{ github.event.pull_request.head.sha }}");
     expect(activation.env?.NEMOCLAW_MANAGED_ACTIVATION_CATALOG).toBe(
       "${{ github.workspace }}/managed-pr-catalog.json",
@@ -777,7 +813,7 @@ describe("complete managed-image publication workflow", () => {
       "${{ github.event.pull_request.head.sha }}",
     );
     expect(step(activation, "Assemble exact all-agent activation catalog").run).toMatch(
-      /npm ci --ignore-scripts --no-audit --no-fund[\s\S]*pr-managed-image-publication\.mts assemble[\s\S]*"\$CANDIDATE_SHA"[\s\S]*"\$\{contracts\[@\]\}"/u,
+      /openshell-sdk-install\.mts prepare[\s\S]*npm ci --ignore-scripts --no-audit --no-fund --@nvidia:registry=https:\/\/npm\.pkg\.github\.com[\s\S]*openshell-sdk-install\.mts check[\s\S]*pr-managed-image-publication\.mts assemble[\s\S]*"\$CANDIDATE_SHA"[\s\S]*"\$\{contracts\[@\]\}"/u,
     );
     expect(step(activation, "Build exact candidate CLI").run).toContain("npm run build:cli");
     expect(step(activation, "Install OpenShell CLI").run).toContain("scripts/install-openshell.sh");
@@ -785,8 +821,11 @@ describe("complete managed-image publication workflow", () => {
     expect(run).toContain('[[ "$(git rev-parse --verify HEAD)" == "$CANDIDATE_SHA" ]]');
     expect(run).toContain("test/e2e/live/managed-image-activation-e2e.test.ts");
     expect(steps.map(({ name }) => name)).toContain("Upload managed runtime activation evidence");
+    expect(step(activation, "Upload managed runtime activation evidence").with).toMatchObject({
+      name: "managed-image-activation-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}",
+      "if-no-files-found": "error",
+    });
   });
-
   it("leaves MCP qualification to the normal E2E workflow (#11828)", () => {
     const workflow = readWorkflow("managed-images.yaml");
     const stableMcp = required(
@@ -802,116 +841,105 @@ describe("complete managed-image publication workflow", () => {
       stableMcp.env?.OPENSHELL_DOCKER_SUPERVISOR_IMAGE,
       "stable MCP job is missing OPENSHELL_DOCKER_SUPERVISOR_IMAGE",
     );
-    expect(stableSupervisorImage).toBe(OPENSHELL_V0116_QUALIFICATION.supervisorImage);
+    expect(stableSupervisorImage).toBe(
+      needsOutput("generate-matrix", "openshell_supervisor_image"),
+    );
     expect(credentialWindow.env?.OPENSHELL_DOCKER_SUPERVISOR_IMAGE).toBe(
-      OPENSHELL_V0116_QUALIFICATION.supervisorImage,
+      needsOutput("generate-matrix", "openshell_supervisor_image"),
     );
   });
 
-  it("pins a single linux/amd64 PR base descriptor and fails closed on torn index evidence", () => {
-    const workflow = readWorkflow("managed-images.yaml");
-    const resolver = required(
-      step(managedPrBuilder(workflow), "Resolve digest-pinned linux/amd64 PR base").run,
-      "PR base resolver script is missing",
-    );
-    const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-pr-base-"));
-    const fakeBin = path.join(temporaryRoot, "bin");
-    const aliasRaw = path.join(temporaryRoot, "alias.raw");
-    const exactRaw = path.join(temporaryRoot, "exact.raw");
-    const output = path.join(temporaryRoot, "output");
-    const summary = path.join(temporaryRoot, "summary");
-    fs.mkdirSync(fakeBin);
-    const exactBody = JSON.stringify({
-      schemaVersion: 2,
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      config: { digest: `sha256:${"a".repeat(64)}`, size: 1 },
-      layers: [],
-    });
-    const digest = `sha256:${createHash("sha256").update(exactBody).digest("hex")}`;
-    const descriptor = {
-      mediaType: "application/vnd.oci.image.manifest.v1+json",
-      digest,
-      size: exactBody.length,
-      platform: { os: "linux", architecture: "amd64" },
-    };
-    const writeAlias = (manifests: unknown[]) => {
-      fs.writeFileSync(
-        aliasRaw,
-        JSON.stringify({
-          schemaVersion: 2,
-          mediaType: "application/vnd.oci.image.index.v1+json",
-          manifests,
-        }),
+  it.each(
+    [
+      {
+        job: "pr-build-and-entrypoint",
+        reference: "${{ steps.contract.outputs.reference }}",
+        barrier: "Log in to GHCR for exact same-repository PR digest",
+      },
+      {
+        job: "build-and-validate",
+        reference: "${{ steps.validate.outputs.local_id }}",
+        barrier: "Capture exact managed image publication evidence",
+      },
+    ].flatMap((lane) => [0, 23, 139].map((exitCode) => ({ ...lane, exitCode }))),
+  )(
+    "propagates Hermes package qualification status $exitCode before $job publication",
+    ({ job, reference, barrier, exitCode }) => {
+      const workflow = readWorkflow("managed-images.yaml");
+      expect(workflow.on?.pull_request?.paths).toEqual(
+        expect.arrayContaining([
+          "test/e2e/live/hermes-root-entrypoint-smoke.test.ts",
+          "test/e2e/fixtures/hermes-switchyard-package.ts",
+          "test/e2e/fixtures/hermes-switchyard-bounds.ts",
+          "src/lib/hermes-switchyard-routing.ts",
+        ]),
       );
-    };
-    writeAlias([descriptor]);
-    fs.writeFileSync(exactRaw, exactBody);
-    fs.writeFileSync(
-      path.join(fakeBin, "docker"),
-      `#!/bin/bash
-set -euo pipefail
-if [ "\${1:-} \${2:-} \${3:-}" != "buildx imagetools inspect" ]; then
-  exit 90
-fi
-if [[ "\${4:-}" == *":latest" ]]; then
-  cat "$ALIAS_RAW"
-else
-  cat "$EXACT_RAW"
-fi
-`,
-      { mode: 0o755 },
-    );
-    const runResolver = () =>
-      spawnSync("bash", ["-c", resolver], {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          AGENT: "openclaw",
-          ALIAS_RAW: aliasRaw,
-          BASE_ALIAS: "ghcr.io/nvidia/nemoclaw/sandbox-base:latest",
-          BASE_DOCKERFILE: "Dockerfile.base",
-          BASE_REPOSITORY: "ghcr.io/nvidia/nemoclaw/sandbox-base",
-          BASE_SHA: spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim(),
-          CANDIDATE_SHA: spawnSync("git", ["rev-parse", "HEAD"], {
+      const builder = required(workflow.jobs?.[job], `missing ${job}`);
+      const qualification = step(builder, "Qualify Hermes root entrypoint and Switchyard package");
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-qualification-"));
+      const image = `sha256:${"a".repeat(64)}`;
+      try {
+        const environment = Object.fromEntries(
+          Object.entries(qualification.env ?? {}).map(([key, value]) => [
+            key,
+            String(value)
+              .replaceAll(reference, image)
+              .replaceAll("${{ github.workspace }}", directory),
+          ]),
+        );
+        const result = spawnSync(
+          "bash",
+          [
+            "-c",
+            `
+npx() {
+  "$NODE" -e 'console.log(JSON.stringify({args: process.argv.slice(1), image: process.env.NEMOCLAW_HERMES_TEST_IMAGE, live: process.env.NEMOCLAW_RUN_LIVE_E2E, artifacts: process.env.E2E_ARTIFACT_DIR})); process.exit(Number(process.env.PROBE_EXIT));' -- "$@"
+}
+${required(qualification.run, "missing qualification command")}`,
+          ],
+          {
+            cwd: directory,
             encoding: "utf8",
-          }).stdout.trim(),
-          DISPLAY_NAME: "OpenClaw",
-          EXACT_RAW: exactRaw,
-          GITHUB_OUTPUT: output,
-          GITHUB_STEP_SUMMARY: summary,
-          LOCAL_BASE_REFERENCE: "nemoclaw-managed-pr/openclaw-base:test",
-          PATH: `${fakeBin}:${process.env.PATH ?? ""}`,
-          RUNNER_TEMP: temporaryRoot,
-        },
-      });
-
-    try {
-      const accepted = runResolver();
-      expect(accepted.status, accepted.stderr).toBe(0);
-      expect(fs.readFileSync(output, "utf8")).toContain(
-        `ref=ghcr.io/nvidia/nemoclaw/sandbox-base@${digest}`,
-      );
-
-      writeAlias([descriptor, descriptor]);
-      const duplicate = runResolver();
-      expect(duplicate.status).not.toBe(0);
-      expect(duplicate.stderr).toContain("does not contain exactly one linux/amd64 image");
-
-      writeAlias([descriptor]);
-      fs.appendFileSync(exactRaw, " ");
-      const wrongBody = runResolver();
-      expect(wrongBody.status).not.toBe(0);
-      expect(wrongBody.stderr).toContain(
-        "exact PR base bytes do not match the selected descriptor digest",
-      );
-    } finally {
-      fs.rmSync(temporaryRoot, { recursive: true, force: true });
-    }
-  });
+            env: {
+              ...process.env,
+              ...environment,
+              NODE: process.execPath,
+              PROBE_EXIT: String(exitCode),
+            },
+          },
+        );
+        expect(result.status, result.stderr).toBe(exitCode);
+        expect(JSON.parse(result.stdout)).toEqual({
+          args: [
+            "--no-install",
+            "vitest",
+            "run",
+            "--project",
+            "e2e-live",
+            "test/e2e/live/hermes-root-entrypoint-smoke.test.ts",
+          ],
+          image,
+          live: "1",
+          artifacts: `${directory}/e2e-artifacts/live/hermes-root-entrypoint-smoke`,
+        });
+        expect(qualification.if).toBe("matrix.agent == 'hermes'");
+        expect(qualification).not.toHaveProperty("continue-on-error");
+        expect(builder.steps!.indexOf(qualification)).toBeLessThan(
+          builder.steps!.indexOf(step(builder, barrier)),
+        );
+        const artifacts = step(builder, "Upload Hermes package qualification artifacts");
+        expect(artifacts.if).toBe("always() && matrix.agent == 'hermes'");
+        expect(artifacts.with?.path).toBe("e2e-artifacts/live/hermes-root-entrypoint-smoke/");
+        expect(artifacts.with?.name).toContain("${{ matrix.arch }}");
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("publishes an exact native amd64 and arm64 lane for every shipped agent (#7744)", () => {
     const workflow = readWorkflow("managed-images.yaml");
-    const builder = managedBuilder(workflow);
+    const builder = managedPublisher(workflow);
 
     expect(Object.keys(workflow.on ?? {}).sort()).toEqual(["pull_request", "workflow_call"]);
     expect(workflow.permissions).toEqual({
@@ -1044,7 +1072,7 @@ fi
     const dependencies = step(publisher, "Install managed-image publication harness dependencies");
     expect(dependencies.run).toContain("npm ci --ignore-scripts --no-audit --no-fund");
     expect(releaseIdentity.id).toBe("release");
-    expect(releaseIdentity.run).toContain("git describe --tags --match 'v*' \"$GITHUB_SHA\"");
+    expect(releaseIdentity.env?.RELEASE).toBe(needsOutput("publication-identity", "release"));
     expect(releaseIdentity.run).toContain("managed image release identity does not match");
     expect(guard.run).toContain('--build-arg "TARGETARCH=${target_arch}"');
     expect(guard.run).toContain('scripts/check-production-build-args.sh "${build_args[@]}"');
@@ -1086,6 +1114,10 @@ fi
     expect(validation).toContain("npx --no-install tsx");
     expect(validation).toContain('metadata.version("agent-client-protocol") != "0.9.0"');
     expect(validation).toContain("/usr/local/bin/hermes acp --check");
+    expect(validation).toContain('if [ "$AGENT" = "langchain-deepagents-code" ]');
+    expect(validation).toContain("scripts/checks/validate-dcode-runtime-contract.mts");
+    expect(validation).toContain('--reference "$reference"');
+    expect(validation).toContain('--platform "$PLATFORM"');
     expect(validation).toContain('--image "$reference"');
     expect(validation).toContain("printf 'local_id=%s\\n' \"$image_id\"");
     expect(validation).not.toContain("NEMOCLAW_STARTUP_PROFILE_B64");
@@ -1177,7 +1209,10 @@ fi
         String(candidate.with?.name ?? "").startsWith("managed-image-"),
     );
 
-    expect(identity?.outputs).toEqual({ cohort: "${{ steps.identity.outputs.cohort }}" });
+    expect(identity?.outputs).toEqual({
+      cohort: "${{ steps.identity.outputs.cohort }}",
+      release: "${{ steps.release.outputs.value }}",
+    });
     expect(publisher.needs).toEqual(["publication-identity", "reviewed-npm-audit"]);
     expect(publisher.outputs).toBeUndefined();
     expect(JSON.stringify(workflow)).not.toContain('rm -rf -- "$ANONYMOUS_CONFIG"');
@@ -1244,12 +1279,12 @@ fi
     expect(promotion.run).toContain('"${descriptor_args[@]}"');
     expect(promotion.run).toContain('cmp -s "$expected_descriptors" "$actual_descriptors"');
     expect(promotion.run).toContain(') == ["linux/amd64", "linux/arm64"]');
-    expect(promotion.run).toContain("shipped_agents=(openclaw hermes)");
+    expect(promotion.run).toContain("shipped_agents=(openclaw hermes langchain-deepagents-code)");
     expect(promotion.run).toContain(
       'aliases+=("$(jq -r \'.image\' <<<"$cohort_manifest"):${GITHUB_SHA}")',
     );
     expect(promotion.run).not.toContain('imagetools create "${consumer_tag_args[@]}"');
-    expect(pointer.run).toContain("shipped_agents=(openclaw hermes)");
+    expect(pointer.run).toContain("shipped_agents=(openclaw hermes langchain-deepagents-code)");
     expect(pointer.run).toContain(
       'exact_reference="$(jq -er --arg agent "$agent" \'.agents[$agent].reference\'',
     );

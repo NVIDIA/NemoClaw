@@ -26,6 +26,7 @@ import {
 export interface OnboardRecreateTargetIntent {
   readonly agent: string | null;
   readonly fromDockerfile: string | null;
+  readonly fromImage: string | null;
   readonly provider: string | null;
   readonly model: string | null;
   readonly preferredInferenceApi: string | null;
@@ -35,6 +36,7 @@ export interface OnboardRecreateTargetIntent {
   readonly toolDisclosure: string;
   readonly dcodeAutoApprovalMode: string | null;
   readonly observabilityEnabled: boolean;
+  readonly switchyardRouting?: import("../hermes-switchyard-routing").HermesSwitchyardRoutingIntent;
 }
 
 export function fingerprintOnboardRecreateTargetIntent(
@@ -60,6 +62,7 @@ export function managedMcpRecreateRefusalHints(input: ManagedMcpRecreateRefusal)
 }
 
 export interface OpenOnboardRecreateJournalInput {
+  readonly reconcileOpenClawInference?: true;
   readonly target: SandboxRecreateTarget;
   readonly agentName: string;
   readonly intent: OnboardRecreateTargetIntent;
@@ -110,6 +113,7 @@ export function openOnboardRecreateJournal(
     gatewayPort: target.gatewayPort,
     targetIntentFingerprint,
     requireSourceEntry: true,
+    reconcileOpenClawInference: input.reconcileOpenClawInference,
     readRegistryEntry: () => registry.getSandbox(target.sandboxName),
     observe: () => observe(target),
     decorateCheckpoint: (current, checkpoint, now) => ({
@@ -175,4 +179,28 @@ export function openOnboardRecreateJournal(
       });
     },
   };
+}
+
+/**
+ * Only a known, explicitly changed managed selection overrides restored native
+ * routing. OpenClaw keeps the fresh, non-forced boundary from #12769. Deep
+ * Agents also reconciles a forced recreation, because its documented provider
+ * switch is `onboard --fresh --recreate-sandbox` (#13897).
+ */
+export function shouldReconcileRestoredSelection(
+  agentName: string,
+  customImage: boolean,
+  forcedRecreation: boolean,
+  drift: Pick<
+    import("./selection-drift").SelectionDrift,
+    "unknown" | "providerChanged" | "modelChanged"
+  >,
+): boolean {
+  return (
+    ((agentName === "openclaw" && !forcedRecreation) ||
+      agentName === "langchain-deepagents-code") &&
+    !customImage &&
+    !drift.unknown &&
+    (drift.providerChanged || drift.modelChanged)
+  );
 }

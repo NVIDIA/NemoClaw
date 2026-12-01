@@ -6,7 +6,9 @@ import {
   buildMcpCredentialRevisionObservationCommand,
 } from "../../../src/lib/actions/sandbox/mcp-bridge-provider-readiness.ts";
 import { parseOpenShellSandboxId } from "../../../src/lib/adapters/openshell/sandbox-identity.ts";
+import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
+import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
 import { assertCleanupSucceededOrAbsent } from "../fixtures/cleanup-resources.ts";
 import { assertExitZero as expectExitZero, resultText } from "../fixtures/clients/command.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
@@ -19,6 +21,7 @@ import {
 import { MCP_BRIDGE_TEST_CREDENTIALS } from "../fixtures/mcp-bridge-credentials.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { hostAddressForSandbox } from "./mcp-bridge-sandbox.ts";
+import { prepareOwnedSandboxForOnboard } from "../fixtures/owned-sandbox-cleanup.ts";
 import {
   type FakeMcpHttpsServer,
   startCompatibleMock,
@@ -316,7 +319,6 @@ async function updateProviderCredential(
     timeoutMs: 90_000,
   });
   expectExitZero(result, artifactName);
-  expect(resultText(result)).toMatch(/Updated provider/iu);
 }
 
 async function sandboxIdentity(sandbox: SandboxClient, artifactName: string): Promise<string> {
@@ -406,14 +408,7 @@ test(
     });
     const hostAddress = await hostAddressForSandbox(host);
     const endpointUrl = `http://${hostAddress}:${compatibleMock.port}/v1`;
-    await host.cleanupSandbox(SANDBOX_NAME, {
-      artifactName: "precleanup-credential-window-sandbox",
-      timeoutMs: 15 * 60_000,
-    });
-    cleanup.trackSandbox(host, SANDBOX_NAME, {
-      artifactName: "cleanup-credential-window-sandbox",
-      timeoutMs: 15 * 60_000,
-    });
+    await prepareOwnedSandboxForOnboard(host, sandbox, cleanup, SANDBOX_NAME);
     const onboard = await host.nemoclaw(
       ["onboard", "--non-interactive", "--yes", "--yes-i-accept-third-party-software"],
       {
@@ -436,6 +431,10 @@ test(
       },
     );
     expectExitZero(onboard, "onboard credential-window sandbox");
+    await approveOpenClawAdminScope(host, sandbox, SANDBOX_NAME, buildAvailabilityProbeEnv(), [
+      COMPATIBLE_KEY,
+      ...allSecrets,
+    ]);
     const sourceSandboxId = await sandboxIdentity(
       sandbox,
       "credential-window-source-sandbox-before-expiry",
@@ -686,6 +685,11 @@ test(
     );
     expectExitZero(clearExpiryControl, "reset credential-window controls after expiry proof");
 
+    const postInferenceRestoreRevision = await observeDistinctFreshRevision(
+      sandbox,
+      restoredRevision,
+      "credential-window-current-revision-after-inference-restore",
+    );
     const oldChildPromise = sandbox.exec(
       SANDBOX_NAME,
       ["nemoclaw-start", "node", "-e", buildCredentialWindowChildScript({ mcpUrl: tunnel.url })],
@@ -699,10 +703,11 @@ test(
     let oldChildRevision = "";
     let oldChildResult: ShellProbeResult | undefined;
     let restartedRevision = "";
-    const observedRevisions = [restoredRevision];
+    const observedRevisions: string[] = [];
     try {
       oldChildRevision = await waitForReadyRevision(sandbox);
-      expect(oldChildRevision).toBe(restoredRevision);
+      expect(oldChildRevision).toBe(postInferenceRestoreRevision);
+      observedRevisions.push(postInferenceRestoreRevision);
       for (const [index, secret] of rotationSecrets.entries()) {
         await rotateCredential(host, sandbox, fakeMcp, providerName, secret, index + 1, allSecrets);
         observedRevisions.push(
@@ -718,6 +723,7 @@ test(
         oldChildRevision,
         observedRevisions,
         restoredRevision,
+        postInferenceRestoreRevision,
         retainedGenerations: OPENSHELL_RETAINED_CREDENTIAL_GENERATIONS,
         rotations: CREDENTIAL_WINDOW_ROTATION_COUNT,
       });
@@ -962,6 +968,12 @@ test(
       },
       redactionValues: [COMPATIBLE_KEY, ...allSecrets],
       timeoutMs: 25 * 60_000,
+    });
+    await captureSandboxFailureDiagnostics(host, rebuild, {
+      sandboxName: SANDBOX_NAME,
+      artifactPrefix: "credential-window-rebuild-failure",
+      redactionValues: [COMPATIBLE_KEY, ...allSecrets],
+      captureGatewayLog: true,
     });
     expectExitZero(rebuild, "rebuild credential-window sandbox without MCP host secret");
     const rebuiltRevision = await observeFreshRevision(

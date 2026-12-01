@@ -36,6 +36,11 @@ Review the [Prerequisites](prerequisites) before you begin.
 
 <Steps>
   <Step title="Install NemoClaw for Hermes">
+    NemoClaw collects operation telemetry to help improve the project.
+    Ordinary installer and supported CLI operations attempt to send telemetry about completed operations to NVIDIA's fixed Production receiver by default.
+    To disable NemoClaw telemetry, run `export NEMOCLAW_DISABLE_TELEMETRY=1` in each shell before installation or CLI use.
+    Refer to [Operation Telemetry](/user-guide/hermes/security/best-practices#operation-telemetry) for details.
+
     Run the hosted installer.
 
     ```bash
@@ -107,6 +112,10 @@ Review the [Prerequisites](prerequisites) before you begin.
     nemohermes my-hermes connect
     hermes
     ```
+
+    When `launch` or `connect` finds the retired `nemoclaw-light` skin, NemoClaw removes its configuration selection and skin file.
+    A cleanup failure produces a warning and does not stop the terminal session.
+    Hermes supplies native terminal appearance behavior, and NemoClaw leaves every other `display.skin` selection unchanged.
   </Step>
 </Steps>
 
@@ -185,7 +194,7 @@ Use these details when your first-run path needs more control.
 
   <Accordion title="Use Portable Ollama">
     Hermes Portable uses a current-user rootless Podman container for the selected Ollama model.
-    Before onboarding, complete the [Portable Ollama prerequisites](../inference/set-up-ollama#use-portable-ollama-with-hermes), including the required Podman version check.
+    Before onboarding, complete the [Portable Ollama prerequisites](../inference/local-inference/set-up-ollama#use-portable-ollama-with-hermes), including the required Podman version check.
     This path also requires the Portable preflight to accept the current user's Podman and NVIDIA GPU authority.
     Start fresh onboarding with an explicit Ollama model:
 
@@ -196,6 +205,14 @@ Use these details when your first-run path needs more control.
     ```
 
     This path does not inspect, start, or use a host Ollama process.
+    Leave port `11434` free on `127.0.0.1` and on the Portable host-gateway listener IP.
+    When no sandbox has lifecycle authority for the same name, a `--fresh` retry first retires an exact abandoned receipt-owned provider, Portable runner, and private inference state before it starts the replacement transaction.
+    An active sandbox with that name keeps its provider, Portable runner, and private inference state.
+    If the recorded provider, runtime, socket, network, or private state authority changed, onboarding stops and preserves that state.
+    There is no automated recovery for that authority-drift result.
+    `--fresh` has already discarded the previous onboarding session.
+    Preserve the private inference state and exact redacted error; do not edit or delete them; and [file a NemoClaw issue](https://github.com/NVIDIA/NemoClaw/issues/new) for maintainer review before retrying.
+    An unrelated host Ollama service or unowned listener on those published addresses still fails inference create before the Portable Ollama runner starts.
     It does not use the default Docker runtime.
     Before the provider-selection step completes, NemoClaw creates the receipt-owned runner, sends one validation request for the selected model, and confirms that the model is loaded.
     NemoClaw records the provider selection only after those checks pass.
@@ -212,7 +229,10 @@ Use these details when your first-run path needs more control.
     Hermes forwards its dashboard on port `18789` and its OpenAI-compatible API on port `8642`.
     A sandbox receives those ports when no other sandbox or host listener already holds them.
     Otherwise, NemoClaw allocates the next free dashboard port from `18789` through `18799` and the next free API port from `8642` through `8652`.
-    Run `openshell forward list` to read the host bind for each of that sandbox's forwards.
+    Read the allocated API port from the OpenAI-compatible API URL printed after onboarding.
+    Run `nemohermes my-hermes status` to check sandbox readiness.
+    Run `nemohermes my-hermes recover` to verify or restore its required forwards.
+    `openshell forward list` lists legacy and user-managed forwards; it can omit NemoClaw's receipt-owned API forward.
     Choose how the remote client reaches the host forwards.
     If a reverse proxy or tunnel already reaches the loopback dashboard forward, set `CHAT_UI_URL` to its externally reachable HTTPS origin before onboarding.
     Do not include credentials in the URL.
@@ -233,8 +253,15 @@ Use these details when your first-run path needs more control.
     Hermes rejects an external HTTP URL when the sandbox starts.
     NemoClaw preserves an external browser URL across rebuild and clone operations.
 
-    For direct dashboard or API access to a non-WSL host, set `NEMOCLAW_DASHBOARD_BIND=0.0.0.0` before onboarding.
+    For direct dashboard access to a non-WSL host, set `NEMOCLAW_DASHBOARD_BIND=0.0.0.0` before onboarding.
     Use the same setting for later `nemohermes <sandbox> connect` calls.
+    New and successfully migrated API forwards bind to `127.0.0.1`, including on WSL and with this setting enabled.
+    If NemoClaw cannot prove ownership of a legacy wildcard forward, it refuses migration and leaves that listener unchanged.
+    A missing or different gateway endpoint in the listener's process command also prevents migration.
+    The old listener can remain remotely reachable.
+    Run `nemohermes my-hermes status` and `nemohermes my-hermes recover`, then follow any refusal diagnostic.
+    Do not assume loopback isolation until recovery succeeds.
+    Use SSH port forwarding for remote API access, as shown below.
 
     ```bash
     export NEMOCLAW_AGENT=hermes
@@ -251,27 +278,49 @@ Use these details when your first-run path needs more control.
 
     See the [environment-variable reference](../reference/commands#environment-variables) for the complete bind behavior.
     To keep the host forwards on loopback, leave the bind setting unset and use SSH port forwarding for remote access.
+    Replace `<api-port>` below with the port in the OpenAI-compatible API URL printed after onboarding.
+    Choose a free workstation port for `<local-api-port>`, such as `18642` if available.
+    The local port can differ from the server's allocated API port.
+    After onboarding and successful recovery, open the API tunnel in a local workstation terminal:
 
     ```bash
-    ssh -L 18789:127.0.0.1:18789 <user>@<host>
-    ssh -L 8642:127.0.0.1:8642 <user>@<host>
+    ssh -N -o ExitOnForwardFailure=yes \
+      -L '127.0.0.1:<local-api-port>:127.0.0.1:<api-port>' <user>@<host>
     ```
 
-    These commands forward the default ports.
-    Replace them with the sandbox's own ports when `openshell forward list` reports different values.
-    Configure API clients with the base URL `http://127.0.0.1:8642/v1` after forwarding the API port.
-    Run `nemohermes my-hermes gateway-token --quiet` to retrieve the API bearer token.
+    Keep that terminal open while using the API.
+    Press Ctrl+C in that terminal to close the API tunnel.
+    In a second local terminal, check API reachability:
+
+    ```bash
+    curl -sS -o /dev/null -w '%{http_code}\n' --max-time 3 "http://127.0.0.1:<local-api-port>/health"
+    ```
+
+    An HTTP status of `200` or `401` confirms reachability; it does not verify the API token.
+    If you also need the dashboard, open its tunnel in a separate local terminal.
+    Replace `<dashboard-port>` with the dashboard port printed in the onboarding summary, usually `18789`.
+    Choose a free workstation port for `<local-dashboard-port>`, such as `18790` if available.
+
+    ```bash
+    ssh -N -o ExitOnForwardFailure=yes \
+      -L '127.0.0.1:<local-dashboard-port>:127.0.0.1:<dashboard-port>' <user>@<host>
+    ```
+
+    Keep this terminal open while using the dashboard.
+    Open `http://127.0.0.1:<local-dashboard-port>` in a local browser to verify the dashboard tunnel.
+    Press Ctrl+C in the dashboard terminal to close only that tunnel; the API tunnel remains active.
+    Use the chosen workstation port in the client base URL, `http://127.0.0.1:<local-api-port>/v1`.
+    On the remote host, run `nemohermes my-hermes gateway-token --quiet` to retrieve the API bearer token.
     Pass the token in the client's `Authorization` header.
     Do not append an OpenClaw `#token=` fragment to either URL.
     Treat the dashboard as a local management UI and protect it before you expose it on a shared network.
   </Accordion>
 
   <Accordion title="Manage a Hermes sandbox">
-    Use the `nemohermes` alias for lifecycle, logs, backups, rebuilds, and model changes.
+    Use the `nemohermes` alias for lifecycle, logs, rebuilds, and model changes.
 
     ```bash
     nemohermes my-hermes logs --follow
-    nemohermes my-hermes snapshot create --name before-change
     nemohermes inference set --model <model> --provider <provider> --sandbox my-hermes
     ```
 
@@ -334,13 +383,20 @@ Use these details when your first-run path needs more control.
     NemoClaw validates the key, stores it in a sandbox-scoped OpenShell provider, writes `web.backend: tavily` into the Hermes configuration, and writes only an OpenShell resolver placeholder into the generated environment.
 
     When you authenticate through Nous Portal OAuth, the wizard can also prompt for managed Nous tool gateways such as web search, image generation, audio, browser automation, and managed code execution.
+    When it creates a tool-gateway provider, NemoClaw uses a dedicated credential-only OpenShell provider profile.
+    It uses an opaque broker token instead of the OAuth refresh token.
+    NemoClaw verifies the profile and provider binding before it creates or reuses the provider.
+    It updates a compatible legacy provider in place.
     Those choices add matching Hermes policy presets to the sandbox.
     If you select Tavily Search and the managed Nous web gateway, Tavily becomes the Hermes web search and extract backend.
     NemoClaw removes `nous-web` from the effective managed-tool selection while preserving selected Nous image, audio, browser, and code tools.
     API-key mode is inference-only and does not enable managed tool gateways.
 
     After you select a provider and model, review the summary and apply the configuration.
-    NemoClaw writes Hermes configuration into `/sandbox/.hermes`, routes model traffic through `inference.local`, and starts the Hermes gateway inside the sandbox.
+    NemoClaw writes Hermes configuration into `/sandbox/.hermes` and starts the Hermes gateway inside the sandbox.
+    NVIDIA Endpoints, OpenAI, Anthropic, Gemini, OpenRouter, and Hermes Provider use native endpoints through sandbox-attached OpenShell providers.
+    Custom and local providers retain the shared `inference.local` route.
+    OpenShell keeps upstream credentials outside the sandbox in both cases.
     The Hermes image includes runtime dependencies for supported NemoClaw messaging integrations, the API service, and its health endpoint.
     The base image does not include unsupported Hermes integrations.
 
@@ -376,20 +432,21 @@ Use these details when your first-run path needs more control.
     When Tavily is enabled, onboarding reads the generated Hermes configuration to confirm `web.backend: tavily` and sends a real search request through OpenShell's request-body credential rewrite path.
     This verification reports a warning instead of aborting onboarding when the configuration or egress path needs attention.
 
-    Hermes exposes its browser dashboard on port `18789` and forwards its OpenAI-compatible API on port `8642` for local clients.
+    By default, Hermes exposes its browser dashboard on port `18789` and forwards its OpenAI-compatible API on port `8642` for local clients.
     When another sandbox or a host listener already holds either port, NemoClaw allocates the next free port in that port's range.
-    The ready summary names the port this sandbox uses, and the examples below use the default ports.
+    The ready summary names the ports this sandbox uses.
+    The summary below shows the default ports.
     The dashboard assets are built into the sandbox image, so the dashboard starts without running `npm` as the sandbox user under `/opt/hermes`.
     Dashboard chat uses the prebuilt `/opt/hermes/ui-tui` bundle.
     To recover the dashboard manually, use `hermes dashboard --tui --skip-build` so recovery does not try to rebuild assets under root-owned installation paths.
-    Set `NEMOCLAW_HERMES_DASHBOARD_TUI=1` before onboarding only when you want Hermes' optional in-browser TUI tab.
+    For the managed Hermes image only, set `NEMOCLAW_HERMES_DASHBOARD=1` and `NEMOCLAW_HERMES_DASHBOARD_TUI=1` before onboarding when you want the optional in-browser TUI tab.
 
     ```text
     ──────────────────────────────────────────────────
     NemoHermes is ready
 
     Sandbox:  my-hermes
-    Model:    nvidia/nemotron-3-super-120b-a12b (NVIDIA Endpoints)
+    Model:    nvidia/nemotron-3.5-super-vl-120b-a12b (NVIDIA Endpoints)
 
     Access
 
@@ -412,10 +469,11 @@ Use these details when your first-run path needs more control.
     If forwarding then fails, onboarding removes the new sandbox and tells you to resolve the reported error before retrying.
     The Hermes dashboard URL does not include an OpenClaw `#token=` fragment.
     `nemohermes my-hermes dashboard-url --quiet` returns `http://127.0.0.1:18789/` when the default local forward is active.
+    Replace `<api-port>` below with the port in your sandbox's printed OpenAI-compatible API URL.
     Check the API health endpoint from the host.
 
     ```bash
-    curl -sf http://127.0.0.1:8642/health
+    curl -sf "http://127.0.0.1:<api-port>/health"
     ```
 
     If that command cannot connect after a reboot or terminal restart, restore the managed forward.
@@ -424,7 +482,8 @@ Use these details when your first-run path needs more control.
     nemohermes my-hermes recover
     ```
 
-    Configure OpenAI-compatible clients with `http://127.0.0.1:8642/v1`.
+    If recovery fails, follow its diagnostic before configuring a client.
+    Configure OpenAI-compatible clients with `http://127.0.0.1:<api-port>/v1`.
     Hermes uses API header authentication for client requests.
     Do not append an OpenClaw `#token=` fragment to the endpoint.
   </Accordion>
@@ -436,19 +495,25 @@ Use these details when your first-run path needs more control.
     ```bash
     nemohermes my-hermes status
     nemohermes my-hermes logs --follow
-    nemohermes my-hermes snapshot create --name before-change
     nemohermes my-hermes rebuild
     ```
 
     `nemohermes inference set` changes the active model or provider without rebuilding the sandbox.
-    It updates the OpenShell inference route and patches `/sandbox/.hermes/config.yaml` without restarting Hermes.
+    For shared routes, it patches `/sandbox/.hermes/config.yaml` without restarting Hermes.
+    If the current or selected route uses a native hosted provider, NemoClaw restarts the Hermes gateway after configuration sync.
+    The restart can interrupt active agent requests.
+    If the restart fails, the route and configuration remain committed.
+    Run `nemohermes <sandbox-name> gateway restart` to apply the switch.
+    Custom and local providers retain the shared OpenShell route.
 
     ```bash
     nemohermes inference set --model <model> --provider <provider>
     ```
 
-    If the in-sandbox config write or integrity hash update fails, `nemohermes inference set` exits with status `1` after committing the OpenShell route and NemoClaw registry.
-    Run the printed `nemohermes <sandbox-name> rebuild` command to make the in-sandbox Hermes configuration match the committed route.
+    If the in-sandbox config write or integrity hash update fails, `nemohermes inference set` exits with status `1` after committing the OpenShell selection and NemoClaw registry.
+    Review the preceding configuration warning before recovery.
+    If integrity metadata is invalid, back up needed data and restore matching configuration and integrity files from a trusted backup, or create a fresh Hermes sandbox.
+    Rebuild preserves the native home and may retain the mismatch.
   </Accordion>
 </AccordionGroup>
 
@@ -461,5 +526,5 @@ If `nemohermes` is unavailable after installing, reload your shell profile or fo
 
 - [Choose an Inference Provider](../inference/learn-and-choose/choose-inference-provider) explains how to choose or change a model and provider.
 - [Commands](../reference/commands) explains the `nemohermes` alias and its options.
-- [Create and Restore Snapshots](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) explains how to preserve sandbox state.
+- [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) explains OpenShell persistence and whole-home rebuild transfer.
 - [Monitor Sandbox Activity](../monitoring/monitor-sandbox-activity) explains how to inspect OpenShell events and sandbox logs.

@@ -8,6 +8,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { sourceLoaderNodeOptions } from "../helpers/source-loader-options";
 import { TEST_SYSTEM_PATH, writeExecutable } from "../helpers/installer-sourced-env";
 
 const INSTALLER = path.join(import.meta.dirname, "../..", "install.sh");
@@ -26,7 +27,9 @@ afterEach(() => {
 });
 
 function makeTempRoot(): string {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-install-gateway-service-"));
+  const root = fs.mkdtempSync(
+    path.join(fs.realpathSync(os.tmpdir()), "nemoclaw-install-gateway-service-"),
+  );
   tempRoots.push(root);
   return root;
 }
@@ -234,6 +237,38 @@ function runForcedCandidateProbe(home: string, probeName: "ss" | "fuser", source
 }
 
 describe("install.sh OpenShell gateway service", () => {
+  it("preserves an explicit trusted gateway after installing into a prepared directory (#14268)", () => {
+    const home = makeTempRoot();
+    const gatewayBin = userGatewayBin(home);
+    const preparedBin = path.join(home, "bin");
+    fs.mkdirSync(preparedBin);
+    writeExecutable(path.join(preparedBin, "openshell"), "#!/usr/bin/env bash\nexit 0\n");
+    writeExecutable(path.join(preparedBin, "openshell-gateway"), "#!/usr/bin/env bash\nexit 0\n");
+
+    const result = runInstallHelper(
+      home,
+      [
+        `NEMOCLAW_SOURCE_ROOT=${JSON.stringify(path.dirname(INSTALLER))}`,
+        `_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR=${JSON.stringify(preparedBin)}`,
+        "spin() { return 0; }",
+        "upstream_openshell_gateway_user_service_installed() { return 1; }",
+        "maybe_install_openshell_during_install force",
+        'printf "SELECTED_CLI=%s\\n" "$(command -v openshell)"',
+      ].join("\n"),
+      {
+        PATH: `${preparedBin}:${path.dirname(gatewayBin)}:${path.dirname(process.execPath)}:${TEST_SYSTEM_PATH}`,
+        XDG_BIN_HOME: "",
+        NEMOCLAW_GATEWAY_PORT: "8080",
+        NEMOCLAW_DEFER_OPENSHELL_INSTALL: "0",
+        NEMOCLAW_OPENSHELL_GATEWAY_BIN: gatewayBin,
+      },
+    );
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain(`SELECTED_CLI=${path.join(preparedBin, "openshell")}`);
+    expect(fs.readFileSync(servicePath(home), "utf-8")).toContain(`ExecStart=${gatewayBin}`);
+  });
+
   it.each(["user-local", "system-local"])(
     "stages the shared Linux template for a %s binary (#6903)",
     (installKind) => {
@@ -259,19 +294,35 @@ describe("install.sh OpenShell gateway service", () => {
     },
   );
 
-  it("stages a user-local binary from an absolute XDG bin home (#6903)", () => {
+  it("stages a user-local binary whose resolved path has duplicate slashes (#10541)", () => {
     const home = makeTempRoot();
-    const xdgBinHome = path.join(home, "custom-bin");
-    const gatewayBin = path.join(xdgBinHome, "openshell-gateway");
-    fs.mkdirSync(xdgBinHome, { recursive: true });
-    writeExecutable(gatewayBin, "#!/usr/bin/env bash\nexit 0\n");
+    userGatewayBin(home);
+    const doubled = `${home}//.local/bin/openshell-gateway`;
 
-    const result = stageService(home, gatewayBin, { XDG_BIN_HOME: xdgBinHome });
+    const result = stageService(home, doubled);
     const unit = fs.readFileSync(servicePath(home), "utf-8");
 
-    expect(result.status).toBe(0);
-    expect(unit).toContain(`ExecStart=${gatewayBin}`);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(unit).toContain(`ExecStart=${path.join(home, ".local", "bin", "openshell-gateway")}`);
+    expect(unit).not.toContain(`${home}//`);
   });
+
+  it.each(["", "/", "//", "///"])(
+    "stages a user-local binary with XDG bin-home suffix '%s' (#10541)",
+    (suffix) => {
+      const home = makeTempRoot();
+      const xdgBinHome = path.join(home, "custom-bin");
+      const gatewayBin = path.join(xdgBinHome, "openshell-gateway");
+      fs.mkdirSync(xdgBinHome, { recursive: true });
+      writeExecutable(gatewayBin, "#!/usr/bin/env bash\nexit 0\n");
+
+      const result = stageService(home, gatewayBin, { XDG_BIN_HOME: `${xdgBinHome}${suffix}` });
+      const unit = fs.readFileSync(servicePath(home), "utf-8");
+
+      expect(result.status).toBe(0);
+      expect(unit).toContain(`ExecStart=${gatewayBin}`);
+    },
+  );
 
   it("leaves custom gateway ports on the detached lifecycle (#6903)", () => {
     const home = makeTempRoot();
@@ -538,6 +589,7 @@ describe("install.sh OpenShell gateway service", () => {
 
   it("retains an automatic port across deferred Hermes onboarding (#10824)", () => {
     const home = makeTempRoot();
+    const cli = path.join(import.meta.dirname, "../../bin/nemoclaw.js");
     const fixture = writeQualifiedDefaultPortActivation(home);
     const systemctl = writeUnavailableUserManagerStub(home);
 
@@ -545,11 +597,13 @@ describe("install.sh OpenShell gateway service", () => {
       home,
       qualifiedInstallBody(fixture, [
         "install_nemoclaw_openshell_gateway_user_service",
-        "DEFER_ONBOARDING=1 NEMOCLAW_AGENT=hermes should_defer_hermes_onboarding 0",
+        `DEFER_ONBOARDING=1 NEMOCLAW_AGENT=hermes should_defer_onboarding ${JSON.stringify(cli)} 0`,
         'printf "DEFERRED_PORT=%s\\n" "$NEMOCLAW_GATEWAY_PORT"',
       ]),
       {
         PATH: `${systemctl.bin}:${fixture.probeBin}:${path.dirname(process.execPath)}:${TEST_SYSTEM_PATH}`,
+        NODE_OPTIONS: sourceLoaderNodeOptions(undefined),
+        NEMOCLAW_PROVIDER_KEY: "",
         NVIDIA_API_KEY: "",
         NVIDIA_INFERENCE_API_KEY: "",
       },
@@ -1109,6 +1163,82 @@ describe("install.sh OpenShell gateway service", () => {
       "--user stop nemoclaw-openshell-gateway.service",
       "--user is-active --quiet nemoclaw-openshell-gateway.service",
     ]);
+  });
+
+  it.each([
+    ["HOME", (home: string): NodeJS.ProcessEnv => ({ HOME: `${home}${path.sep}` })],
+    [
+      "XDG_CONFIG_HOME",
+      (home: string): NodeJS.ProcessEnv => ({
+        XDG_CONFIG_HOME: `${path.join(home, "xdg-config")}${path.sep}`,
+      }),
+    ],
+  ])(
+    "stops the trusted service when %s has a trailing separator (#10541)",
+    (_variable, resolveEnv) => {
+      const home = makeTempRoot();
+      const gatewayBin = userGatewayBin(home);
+      const env = resolveEnv(home);
+      const configHome = env.XDG_CONFIG_HOME ?? path.join(home, ".config");
+      const unitPath = servicePath(home, configHome);
+      const staged = stageService(home, gatewayBin, env);
+      const systemctl = writeSystemctlStub(home, unitPath, gatewayBin);
+
+      expect(staged.status, staged.stdout + staged.stderr).toBe(0);
+
+      const result = runInstallHelper(home, "stop_nemoclaw_openshell_gateway_user_service", {
+        ...env,
+        PATH: `${systemctl.bin}:${path.dirname(process.execPath)}:${TEST_SYSTEM_PATH}`,
+      });
+
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(fs.readFileSync(systemctl.log, "utf-8")).toContain(
+        "--user stop nemoclaw-openshell-gateway.service",
+      );
+    },
+  );
+
+  it("stops the trusted service when ExecStart has duplicate slashes (#10541)", () => {
+    const home = makeTempRoot();
+    const gatewayBin = userGatewayBin(home);
+    const doubled = `${home}//.local/bin/openshell-gateway`;
+    const staged = stageService(home, gatewayBin);
+    const systemctl = writeSystemctlStub(home, servicePath(home), doubled);
+
+    expect(staged.status, staged.stdout + staged.stderr).toBe(0);
+
+    const result = runInstallHelper(home, "stop_nemoclaw_openshell_gateway_user_service", {
+      PATH: `${systemctl.bin}:${path.dirname(process.execPath)}:${TEST_SYSTEM_PATH}`,
+    });
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(fs.readFileSync(systemctl.log, "utf-8")).toContain(
+      "--user stop nemoclaw-openshell-gateway.service",
+    );
+  });
+
+  it("stops the trusted service when XDG_CONFIG_HOME has duplicate slashes (#10541)", () => {
+    const home = makeTempRoot();
+    const gatewayBin = userGatewayBin(home);
+    const configHome = `${home}//xdg-config`;
+    const collapsed = path.join(home, "xdg-config");
+    const unitPath = servicePath(home, collapsed);
+    const staged = stageService(home, gatewayBin, { XDG_CONFIG_HOME: configHome });
+    const systemctl = writeSystemctlStub(home, unitPath, gatewayBin);
+
+    expect(staged.status, staged.stdout + staged.stderr).toBe(0);
+    expect(fs.existsSync(unitPath)).toBe(true);
+    expect(fs.existsSync(path.join(home, ".config", "systemd", "user"))).toBe(false);
+
+    const result = runInstallHelper(home, "stop_nemoclaw_openshell_gateway_user_service", {
+      XDG_CONFIG_HOME: configHome,
+      PATH: `${systemctl.bin}:${path.dirname(process.execPath)}:${TEST_SYSTEM_PATH}`,
+    });
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(fs.readFileSync(systemctl.log, "utf-8")).toContain(
+      "--user stop nemoclaw-openshell-gateway.service",
+    );
   });
 
   it("stops upgrade retirement when the gateway user service cannot be inspected (#10947)", () => {

@@ -1,40 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFile, type ExecFileOptionsWithStringEncoding } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { describe, expect, it, vi } from "vitest";
 
+import {
+  runCommand,
+  runPreinstallUpgradeGuard,
+  writeExecutable,
+} from "../support/openshell-upgrade-guard";
+
 const INSTALLER_PAYLOAD = path.join(import.meta.dirname, "../..", "scripts", "install.sh");
-const execFileAsync = promisify(execFile);
 
 vi.setConfig({ maxConcurrency: 4 });
-
-async function runCommand(
-  command: string,
-  args: string[],
-  options: ExecFileOptionsWithStringEncoding,
-) {
-  try {
-    const { stderr, stdout } = await execFileAsync(command, args, options);
-    return { status: 0, stderr, stdout };
-  } catch (error) {
-    const result = error as { code?: unknown; stderr?: string; stdout?: string };
-    return {
-      status: typeof result.code === "number" ? result.code : null,
-      stderr: result.stderr ?? "",
-      stdout: result.stdout ?? "",
-    };
-  }
-}
-
-function writeExecutable(target: string, contents: string): void {
-  fs.writeFileSync(target, contents, { mode: 0o755 });
-}
 
 async function runInstallerOpenshellVersionFlow(
   setupOpenshell: (bin: string) => void,
@@ -118,197 +99,6 @@ main --non-interactive --yes-i-accept-third-party-software`,
     registry: fs.readFileSync(registry, "utf-8"),
     installLog: fs.existsSync(installLog) ? fs.readFileSync(installLog, "utf-8") : "",
     openshellBody: fs.readFileSync(path.join(bin, "openshell"), "utf-8"),
-  };
-}
-
-async function runPreinstallUpgradeGuard(
-  env: Record<string, string> = {},
-  options: {
-    currentBackupSucceeds?: boolean;
-    currentCliAvailable?: boolean;
-    currentMaxOpenshellVersion?: string;
-    currentMinOpenshellVersion?: string;
-    finishDeferAsPlain?: boolean;
-    finishGatewayPort?: string;
-    finishInstallMode?: "managed" | "source" | "unset";
-    finishPreparedInstallSucceeds?: boolean;
-    gatewayDestroySucceeds?: boolean;
-    gatewayProcessStopSucceeds?: boolean;
-    gatewayRemoveSucceeds?: boolean;
-    gatewayServiceStopSucceeds?: boolean;
-    hasOldCli?: boolean;
-    openshellOnPath?: boolean;
-    openshellVersion?: string;
-    openshellVersionCommandFails?: boolean;
-    registryJson?: string;
-    userLocalOpenshell?: boolean;
-  } = {},
-) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-openshell-upgrade-prompt-"));
-  const home = path.join(tmp, "home");
-  const bin = path.join(tmp, "bin");
-  const cliLog = path.join(tmp, "cli.log");
-  const openshellLog = path.join(tmp, "openshell.log");
-  const oldCli = path.join(bin, "nemoclaw");
-  const currentCli = path.join(bin, "nemoclaw-current");
-  const preparedFlag = path.join(tmp, "prepared-current-cli");
-  const currentSource = path.join(tmp, "current-source");
-  const registry = path.join(home, ".nemoclaw", "sandboxes.json");
-
-  fs.mkdirSync(path.join(home, ".nemoclaw"), { recursive: true });
-  fs.mkdirSync(path.join(currentSource, "nemoclaw-blueprint"), { recursive: true });
-  fs.mkdirSync(bin, { recursive: true });
-  fs.writeFileSync(
-    path.join(currentSource, "nemoclaw-blueprint", "blueprint.yaml"),
-    `min_openshell_version: "${options.currentMinOpenshellVersion ?? "0.0.85"}"\nmax_openshell_version: "${options.currentMaxOpenshellVersion ?? "0.0.85"}"\n`,
-  );
-  fs.writeFileSync(registry, options.registryJson ?? '{"sandboxes":{"alpha":{"name":"alpha"}}}');
-  const currentCliAvailable = options.currentCliAvailable === false ? "0" : "1";
-  const currentBackupSucceeds = options.currentBackupSucceeds === false ? "0" : "1";
-  const openshellVersion = options.openshellVersion ?? "0.0.36";
-  const gatewayDestroySucceeds = options.gatewayDestroySucceeds === true ? "1" : "0";
-  const gatewayProcessStopSucceeds = options.gatewayProcessStopSucceeds === false ? "0" : "1";
-  const gatewayRemoveSucceeds = options.gatewayRemoveSucceeds === false ? "0" : "1";
-  const gatewayServiceStopSucceeds = options.gatewayServiceStopSucceeds === true ? "1" : "0";
-  const finishDeferAsPlain = options.finishDeferAsPlain === true ? "1" : "0";
-  const finishGatewayPort = options.finishGatewayPort ?? "";
-  const finishInstallMode = options.finishInstallMode ?? "";
-  const finishPreparedInstallSucceeds = options.finishPreparedInstallSucceeds === false ? "0" : "1";
-  const openshellVersionCommandFails = options.openshellVersionCommandFails === true ? "1" : "0";
-  const installedOpenshellVersionOverride =
-    options.openshellVersionCommandFails === true
-      ? ""
-      : `installed_openshell_version() { printf '${openshellVersion}'; }`;
-
-  writeExecutable(
-    oldCli,
-    `#!/usr/bin/env bash
-printf 'old:%s\\n' "$*" >> "${cliLog}"
-if [ "\${1:-}" = "--help" ]; then printf 'nemoclaw backup-all\\n'; fi
-exit 0
-`,
-  );
-  writeExecutable(
-    currentCli,
-    `#!/usr/bin/env bash
-printf 'current:%s\\n' "$*" >> "${cliLog}"
-printf 'require-all-env=%s\\n' "\${NEMOCLAW_REQUIRE_ALL_SANDBOX_BACKUPS:-}" >> "${cliLog}"
-if [ "\${1:-}" = "--version" ]; then
-  printf 'nemoclaw v0.1.0\\n'
-  exit 0
-fi
-if [ "\${1:-}" = "backup-all" ] && [ "${currentBackupSucceeds}" != "1" ]; then
-  exit 4
-fi
-exit 0
-`,
-  );
-  const openshellScript = `#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "${openshellLog}"
-if [ "\${1:-}" = "--version" ] && [ "${openshellVersionCommandFails}" = "1" ]; then
-  exit 7
-fi
-if [ "\${1:-} \${2:-}" = "gateway remove" ] && [ "${gatewayRemoveSucceeds}" != "1" ]; then
-  exit 4
-fi
-if [ "\${1:-} \${2:-}" = "gateway destroy" ] && [ "${gatewayDestroySucceeds}" != "1" ]; then
-  exit 5
-fi
-exit 0
-`;
-  const openshellTargets = [
-    options.openshellOnPath !== false ? path.join(bin, "openshell") : null,
-    options.userLocalOpenshell === true ? path.join(home, ".local", "bin", "openshell") : null,
-  ].filter((target): target is string => target !== null);
-  for (const target of openshellTargets) {
-    fs.mkdirSync(path.dirname(target), { recursive: true });
-    writeExecutable(target, openshellScript);
-  }
-  writeExecutable(path.join(bin, "python3"), "#!/usr/bin/env bash\nexit 127\n");
-
-  const resolveCli =
-    options.hasOldCli === false
-      ? "return 1"
-      : `[ -f "${preparedFlag}" ] && printf '%s' "${currentCli}" || printf '%s' "${oldCli}"`;
-  const snippet = `
-    source "${INSTALLER_PAYLOAD}" >/dev/null 2>&1
-    info() { printf '[INFO] %s\\n' "$*"; }
-    warn() { printf '[WARN] %s\\n' "$*"; }
-    _CLI_BIN=nemoclaw
-    HOME="${home}"
-    NEMOCLAW_SOURCE_ROOT="${currentSource}"
-    ${installedOpenshellVersionOverride}
-    stop_legacy_openshell_gateway_process() {
-      printf 'gateway process-stop\n' >> "${openshellLog}"
-      [ "${gatewayProcessStopSucceeds}" = "1" ]
-    }
-    stop_nemoclaw_openshell_gateway_user_service() {
-      printf 'gateway service-stop\n' >> "${openshellLog}"
-      [ "${gatewayServiceStopSucceeds}" = "1" ]
-    }
-    resolve_existing_cli_runner() { ${resolveCli}; }
-    prepare_current_cli_for_preupgrade_backup() {
-      printf 'prepare-current\\n' >> "${cliLog}"
-      [ "${currentCliAvailable}" = "1" ] || return 1
-      touch "${preparedFlag}"
-      _CLI_PATH="${currentCli}"
-      return 0
-    }
-    if [ "${finishDeferAsPlain}" = "1" ] && [[ -n "\${NEMOCLAW_DEFER_OPENSHELL_INSTALL+1}" ]]; then
-      export -n NEMOCLAW_DEFER_OPENSHELL_INSTALL
-    fi
-    preinstall_backup_and_retire_legacy_gateway
-    if [ -n "${finishInstallMode}" ]; then
-      if [ "${finishInstallMode}" = "unset" ]; then
-        unset _NEMOCLAW_CLI_INSTALL_MODE
-      else
-        _NEMOCLAW_CLI_INSTALL_MODE="${finishInstallMode}"
-      fi
-      maybe_install_openshell_during_install() {
-        printf 'openshell install-mode %s defer=%s\n' "$1" "\${NEMOCLAW_DEFER_OPENSHELL_INSTALL:-}" >> "${openshellLog}"
-        [ "${finishPreparedInstallSucceeds}" = "1" ]
-      }
-      refresh_path() { :; }
-      ensure_nemoclaw_shim() { :; }
-      [ -z "${finishGatewayPort}" ] || NEMOCLAW_GATEWAY_PORT="${finishGatewayPort}"
-      finish_nemoclaw_install
-    fi
-    printf 'DEFER=%s\\n' "\${NEMOCLAW_DEFER_OPENSHELL_INSTALL:-}"
-    case "$(declare -p NEMOCLAW_DEFER_OPENSHELL_INSTALL 2>/dev/null || true)" in
-      "declare -x "*) printf 'DEFER_EXPORTED=1\\n' ;;
-      *) printf 'DEFER_EXPORTED=0\\n' ;;
-    esac
-    printf 'RESTORE=%s\\n' "\${NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE:-}"
-    printf 'CONFIRMED_NAMES=%s\\n' "\${_LEGACY_MANAGED_RECOVERY_NAMES_JSON:-}"
-  `;
-
-  const childEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: home,
-    PATH: `${bin}:${path.dirname(process.execPath)}:/usr/bin:/bin`,
-    ...env,
-  };
-  const inheritedControlKeys = [
-    "NON_INTERACTIVE",
-    "NEMOCLAW_NON_INTERACTIVE",
-    "NEMOCLAW_ACCEPT_EXPERIMENTAL_OPENSHELL_UPGRADE",
-    "NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE",
-    "NEMOCLAW_DEFER_OPENSHELL_INSTALL",
-    "NEMOCLAW_OPENSHELL_BIN",
-    "NEMOCLAW_OPENSHELL_UPGRADE_PREPARED",
-    "XDG_BIN_HOME",
-  ].filter((key) => !(key in env));
-  for (const key of inheritedControlKeys) delete childEnv[key];
-  const result = await runCommand("bash", ["-c", snippet], {
-    encoding: "utf-8",
-    env: childEnv,
-  });
-
-  return {
-    result,
-    cliLog: fs.existsSync(cliLog) ? fs.readFileSync(cliLog, "utf-8") : "",
-    openshellLog: fs.existsSync(openshellLog) ? fs.readFileSync(openshellLog, "utf-8") : "",
-    registry: fs.readFileSync(registry, "utf-8"),
   };
 }
 
@@ -586,6 +376,8 @@ esac`,
     expect(output).not.toContain(
       "NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1 NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE=1",
     );
+    expect(output).toContain("openshell gateway destroy -g nemoclaw || openshell gateway destroy");
+    expect(output).not.toContain("openshell gateway remove nemoclaw");
     expect(cliLog).toBe("");
     expect(openshellLog).toBe("");
   });
@@ -607,14 +399,12 @@ esac`,
     expect(output).toContain(
       "NEMOCLAW_GATEWAY_PORT=9123 NEMOCLAW_REQUIRE_ALL_SANDBOX_BACKUPS=1 nemoclaw backup-all",
     );
-    expect(output).toContain(
-      "openshell gateway remove nemoclaw-9123 || openshell gateway destroy -g nemoclaw-9123",
-    );
+    expect(output).toContain("openshell gateway destroy -g nemoclaw-9123");
     expect(output).toContain(
       "curl -fsSL https://www.nvidia.com/nemoclaw.sh | NEMOCLAW_GATEWAY_PORT=9123 NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1 bash",
     );
     expect(output).toContain("NEMOCLAW_GATEWAY_PORT=9123 nemoclaw upgrade-sandboxes --check");
-    expect(output).not.toContain("openshell gateway remove nemoclaw ||");
+    expect(output).not.toContain("openshell gateway remove");
     expect(output).not.toContain("|| openshell gateway destroy\n");
     expect(output).not.toContain("pkill -f openshell-gateway");
     expect(cliLog).toBe("");
@@ -648,10 +438,65 @@ esac`,
     expect(result.stdout).toContain('CONFIRMED_NAMES=["alpha"]');
     expect(result.stdout).toContain('"alpha"');
     expect(cliLog.split(/\r?\n/)).toContain("prepare-current");
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(cliLog).toContain("require-all-env=1");
     expect(cliLog).not.toContain("old:");
     expect(openshellLog).toContain("gateway remove nemoclaw");
+  });
+
+  it.each([false, true])(
+    "prepares replacement destination before retiring the gateway [unsafe active directory=%s] (#14268)",
+    async (activeDirectoryUnsafe) => {
+      const evidence = await runPreinstallUpgradeGuard(
+        {
+          NON_INTERACTIVE: "1",
+          NEMOCLAW_ACCEPT_EXPERIMENTAL_OPENSHELL_UPGRADE: "1",
+          NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE: '["alpha"]',
+        },
+        { activeDirectoryUnsafe },
+      );
+      expect(evidence.result.status, evidence.result.stdout + evidence.result.stderr).toBe(0);
+      expect(evidence.result.stdout).toContain(
+        `PREPARED_OPENSHELL_DIR=${activeDirectoryUnsafe ? evidence.privateDirectory : evidence.activeDirectory}`,
+      );
+      expect(evidence.cliLog).toContain("current:backup-all");
+      expect(evidence.openshellLog).toContain("gateway destroy");
+    },
+  );
+
+  it("keeps the gateway without executing a replacement helper that cannot prepare its destination (#14268)", async () => {
+    const { result, cliLog, openshellLog } = await runPreinstallUpgradeGuard(
+      {
+        NON_INTERACTIVE: "1",
+        NEMOCLAW_ACCEPT_EXPERIMENTAL_OPENSHELL_UPGRADE: "1",
+        NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE: '["alpha"]',
+      },
+      { replacementPreparationUnsupported: true },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain(
+      "prepared source cannot verify an OpenShell replacement destination",
+    );
+    expect(cliLog).toContain("current:backup-all");
+    expect(openshellLog).toBe("");
+  });
+
+  it("preserves the gateway when active and private replacement destinations are unsafe (#14268)", async () => {
+    const { result, cliLog, openshellLog, registry } = await runPreinstallUpgradeGuard(
+      {
+        NON_INTERACTIVE: "1",
+        NEMOCLAW_ACCEPT_EXPERIMENTAL_OPENSHELL_UPGRADE: "1",
+        NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE: '["alpha"]',
+      },
+      { activeDirectoryUnsafe: true, privateDirectoryUnsafe: true },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain(
+      "Could not prepare a safe OpenShell replacement destination",
+    );
+    expect(cliLog).toContain("current:backup-all");
+    expect(openshellLog).toBe("");
+    expect(JSON.parse(registry)).toEqual({ sandboxes: { alpha: { name: "alpha" } } });
   });
 
   it("aborts before gateway retirement when the current CLI cannot be prepared", async () => {
@@ -683,13 +528,13 @@ esac`,
 
     expect(result.status).not.toBe(0);
     expect(result.stdout + result.stderr).toContain("Pre-upgrade backup failed");
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(cliLog).toContain("require-all-env=1");
     expect(cliLog).not.toContain("old:");
     expect(openshellLog).toBe("");
   });
 
-  it("uses generic backup remediation outside the legacy gateway path (#6114)", async () => {
+  it("keeps the gateway when backup or forward retirement fails for an unsupported version", async () => {
     const { result, cliLog, openshellLog } = await runPreinstallUpgradeGuard(
       {
         NON_INTERACTIVE: "1",
@@ -700,11 +545,10 @@ esac`,
 
     const output = result.stdout + result.stderr;
     expect(result.status).not.toBe(0);
-    expect(output).toContain(
-      "Resolve every reported sandbox backup failure or skipped sandbox using the CLI output above",
-    );
+    expect(output).toContain("exact legacy dashboard forward retirement could not be proved");
+    expect(output).toContain("gateway was not retired");
     expect(output).not.toContain("NEMOCLAW_OPENSHELL_UPGRADE_PREPARED");
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog).toBe("");
   });
 
@@ -721,7 +565,7 @@ esac`,
     expect(result.stdout).toContain("RESTORE=1");
     expect(result.stdout).toContain('CONFIRMED_NAMES=["alpha"]');
     expect(cliLog.split(/\r?\n/)).toContain("prepare-current");
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(cliLog).toContain("require-all-env=1");
     expect(cliLog).not.toContain("old:");
     expect(openshellLog).toContain("gateway remove nemoclaw");
@@ -745,7 +589,7 @@ esac`,
     expect(result.stdout).toContain("RESTORE=1");
     expect(result.stdout).toContain('CONFIRMED_NAMES=["alpha"]');
     expect(cliLog.split(/\r?\n/)).toContain("prepare-current");
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(cliLog).toContain("require-all-env=1");
     expect(openshellLog).toContain("gateway remove nemoclaw");
   });
@@ -766,7 +610,7 @@ esac`,
 
     expect(result.status).not.toBe(0);
     expect(result.stdout + result.stderr).toContain("stopped after backup");
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog.split(/\r?\n/)).toContain("--version");
     expect(openshellLog).not.toContain("gateway");
     expect(registry).toBe(registryJson);
@@ -801,7 +645,7 @@ esac`,
 
     expect(result.status).toBe(0);
     expect(result.stdout).toContain('CONFIRMED_NAMES=["alpha"]');
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog).toContain("gateway remove nemoclaw");
   });
 
@@ -818,7 +662,7 @@ esac`,
     );
 
     expect(result.status).toBe(0);
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog).toBe("openshell install-mode if-missing defer=\n");
   });
 
@@ -861,8 +705,31 @@ esac`,
     );
 
     expect(result.status).toBe(0);
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all --retire-legacy-forwards");
     expect(openshellLog).toContain("gateway remove nemoclaw");
+  });
+
+  it("preserves the gateway and backup when legacy forward retirement is unproved (#11898)", async () => {
+    const { result, cliLog, openshellLog } = await runPreinstallUpgradeGuard(
+      { NON_INTERACTIVE: "1" },
+      {
+        currentForwardRetirementSucceeds: false,
+        hasOldCli: false,
+        openshellVersion: "0.0.86",
+        registryJson:
+          '{"sandboxes":{"alpha":{"name":"alpha","dashboardPort":18789,"nemoclawVersion":"0.0.85","fromDockerfile":false}}}',
+      },
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain(
+      "exact legacy dashboard forward retirement could not be proved",
+    );
+    expect(result.stdout + result.stderr).toContain("sandbox backups were preserved");
+    expect(cliLog.split(/\r?\n/)).toEqual(
+      expect.arrayContaining(["current:backup-all --retire-legacy-forwards"]),
+    );
+    expect(openshellLog).toBe("");
   });
 
   it("retires an OpenShell 0.0.85 user-service gateway without a PID file before installing 0.0.101 (#8800)", async () => {
@@ -883,7 +750,7 @@ esac`,
     );
 
     expect(result.status).toBe(0);
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog.split(/\r?\n/)).toEqual(
       expect.arrayContaining([
         "gateway destroy -g nemoclaw",
@@ -962,7 +829,7 @@ esac`,
       expect(result.stdout + result.stderr).toContain("did not start recovery");
       expect(result.stdout + result.stderr).toContain(testCase.expectedRetry);
       expect(result.stdout + result.stderr).not.toContain(testCase.forbiddenRetry);
-      expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+      expect(cliLog).toContain("current:backup-all");
       expect(openshellLog).toContain("openshell install-mode force defer=");
     },
   );
@@ -984,7 +851,7 @@ esac`,
     expect(result.stdout + result.stderr).toContain(
       "Could not resolve the current OpenShell version range",
     );
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog).toBe("");
   });
 
@@ -1004,7 +871,7 @@ esac`,
     expect(result.stdout + result.stderr).toContain(
       "Could not determine the installed OpenShell version",
     );
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog).toBe("");
     expect(registry).toBe(registryJson);
   });
@@ -1046,7 +913,7 @@ esac`,
     expect(result.stdout + result.stderr).toContain(
       "Could not retire the legacy OpenShell gateway after backup",
     );
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog.split(/\r?\n/)).toEqual(
       expect.arrayContaining([
         "gateway destroy -g nemoclaw",
@@ -1185,7 +1052,7 @@ esac`,
     );
 
     expect(result.status).toBe(0);
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog).toContain("gateway remove nemoclaw");
   });
 
@@ -1308,7 +1175,7 @@ esac`,
 
     expect(result.status).toBe(0);
     expect(result.stdout + result.stderr).not.toContain("incompatible-sibling-name");
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(openshellLog).toContain("gateway remove nemoclaw-9123");
   });
 
@@ -1350,7 +1217,7 @@ esac`,
     expect(result.stdout).toContain("Backing up 2 sandbox(es)");
     expect(result.stdout).toContain('CONFIRMED_NAMES=["alpha","beta"]');
     expect(result.stdout + result.stderr).not.toContain('"tm"');
-    expect(cliLog.split(/\r?\n/)).toContain("current:backup-all");
+    expect(cliLog).toContain("current:backup-all");
     expect(cliLog).toContain("require-all-env=1");
     expect(openshellLog).toContain("gateway remove nemoclaw");
   });
@@ -1400,5 +1267,55 @@ esac`,
     expect(result.stdout).toContain("RESTORE=1");
     expect(cliLog).toBe("");
     expect(openshellLog).toBe("openshell install-mode force defer=\n");
+  });
+
+  it("starts the replacement gateway service before recovering a retired legacy gateway (#11905)", async () => {
+    const { result, openshellLog } = await runPreinstallUpgradeGuard(
+      {
+        NON_INTERACTIVE: "1",
+        NEMOCLAW_OPENSHELL_UPGRADE_PREPARED: "1",
+        NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE: '["alpha"]',
+      },
+      {
+        finishInstallMode: "source",
+        finishLinuxSystemdUserManager: true,
+        hasOldCli: false,
+        openshellOnPath: false,
+      },
+    );
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(openshellLog.split(/\r?\n/u).filter(Boolean)).toEqual([
+      "openshell install-mode force defer=",
+      "gateway service-restart systemd:nemoclaw-openshell-gateway.service",
+    ]);
+    expect(result.stdout).toContain(
+      "Starting the current OpenShell gateway before sandbox recovery",
+    );
+  });
+
+  it("preserves prepared recovery state when the replacement gateway service cannot start (#11905)", async () => {
+    const { result, openshellLog } = await runPreinstallUpgradeGuard(
+      {
+        NON_INTERACTIVE: "1",
+        NEMOCLAW_OPENSHELL_UPGRADE_PREPARED: "1",
+        NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE: '["alpha"]',
+      },
+      {
+        finishGatewayServiceRestartSucceeds: false,
+        finishInstallMode: "source",
+        finishLinuxSystemdUserManager: true,
+        hasOldCli: false,
+        openshellOnPath: false,
+      },
+    );
+
+    expect(result.status).not.toBe(0);
+    expect(openshellLog).toContain(
+      "gateway service-restart systemd:nemoclaw-openshell-gateway.service",
+    );
+    expect(result.stderr).toContain(
+      "Sandbox backups were preserved; fix the user service and rerun with NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1",
+    );
   });
 });

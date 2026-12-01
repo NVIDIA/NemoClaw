@@ -12,6 +12,15 @@ content:
 Progressive tool disclosure limits the tool schemas placed in the model's initial context.
 Each supported agent keeps its native discovery mechanism and configuration schema.
 
+<AgentOnly variant="openclaw">
+
+For a fresh managed OpenClaw sandbox using local Ollama or vLLM, NemoClaw defaults to direct disclosure when you do not select a mode.
+The accepted Deferred N1x managed-vLLM preview for `nvidia/Qwen3.6-35B-A3B-NVFP4` instead defaults to progressive disclosure.
+These exceptions apply only to the first creation for that session.
+Existing sandbox state and explicit `--tool-disclosure` or `NEMOCLAW_TOOL_DISCLOSURE` selections take precedence.
+
+</AgentOnly>
+
 ## Compare Agent Behavior
 
 The keys, tool names, and result limits are not interchangeable across agents.
@@ -46,7 +55,8 @@ Hermes core tools remain directly visible.
 Deep Agents Code activates its middleware after at least one MCP tool loads successfully.
 It derives loaded tools from the pinned runtime's executable catalog and rejects duplicate loaded implementations before disclosure.
 A late-discovered managed MCP tool becomes available to `search_tools` after the tool loads; a gateway tool that is not loaded does not appear.
-It initially exposes `search_tools` and the core filesystem, shell, user-input, and todo tools.
+It exposes `search_tools` and the core filesystem, shell, user-input, and todo tools in the initial model request.
+NemoClaw retains `search_tools` when an upstream request projection omits it.
 
 Each search returns up to 20 name-sorted tools whose names or descriptions match case-insensitively.
 The graph thread retains up to 64 discovered named tools.

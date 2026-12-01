@@ -8,7 +8,10 @@ import { inspectManagedLlamaCppStatus } from "../../inference/llama-cpp/managed-
 import { getGatewayPresets } from "../../policy";
 import { withSandboxLifecycleLock } from "./lifecycle/lock";
 import * as registry from "../../state/registry";
-import { findSandboxAcrossGatewayRoots } from "../../state/registry/cross-port";
+import {
+  findSandboxAcrossGatewayRoots,
+  listPublishedSandboxNamesAcrossGatewayRoots,
+} from "../../state/registry/cross-port";
 import { getSandboxDockerRuntime } from "./docker-health";
 import {
   qualifyPortableAgentLifecycleAuthority,
@@ -24,6 +27,7 @@ import {
 import {
   collectSandboxStatusSnapshot,
   getSandboxStatusReport as getLegacySandboxStatusReport,
+  isUnlockedSandboxStatusRead,
   normalizeSandboxStatusHostMounts,
   resolveSandboxStatusAgent,
   type SandboxStatusReport,
@@ -60,6 +64,15 @@ export {
   type SandboxStatusSnapshot,
   type ServingProcessHealth,
 } from "./status-snapshot";
+
+function withStatusLifecycleLock<T>(
+  sandboxName: string,
+  operation: () => Promise<T> | T,
+): Promise<T> | T {
+  return isUnlockedSandboxStatusRead()
+    ? operation()
+    : withSandboxLifecycleLock(sandboxName, operation);
+}
 
 function inspectHermesPortableStatus(
   sandboxName: string,
@@ -125,21 +138,23 @@ export async function getSandboxStatusReport(
   sandboxName: string,
   deps: Parameters<typeof getLegacySandboxStatusReport>[1] = {},
 ): Promise<SandboxStatusReport> {
-  return withSandboxLifecycleLock(sandboxName, async () => {
+  const read = async (): Promise<SandboxStatusReport> => {
     const hermesPortable = inspectHermesPortableStatus(sandboxName);
-    if (hermesPortable) {
-      return await hermesPortableStatusReport(
-        sandboxName,
-        hermesPortable,
-        deps.getGatewayPresets ?? getGatewayPresets,
-      );
-    }
-    return getLegacySandboxStatusReport(sandboxName, deps);
-  });
+    const report = hermesPortable
+      ? await hermesPortableStatusReport(
+          sandboxName,
+          hermesPortable,
+          deps.getGatewayPresets ?? getGatewayPresets,
+        )
+      : await getLegacySandboxStatusReport(sandboxName, { getGatewayPresets, ...deps });
+    return isUnlockedSandboxStatusRead() ? { ...report, inferenceProbeSuppressed: true } : report;
+  };
+  return await withStatusLifecycleLock(sandboxName, read);
 }
 
 function maybeEnsureHermesToolGatewayBroker(sb: registry.SandboxEntry | null): void {
   if (
+    isUnlockedSandboxStatusRead() ||
     !sb ||
     sb.agent !== "hermes" ||
     !Array.isArray(sb.hermesToolGateways) ||
@@ -155,20 +170,35 @@ function maybeEnsureHermesToolGatewayBroker(sb: registry.SandboxEntry | null): v
   }
 }
 
+function getManagedLlamaCppStatusForDisplay(
+  sandboxName: string,
+  sandboxEntry: registry.SandboxEntry | null,
+  unlockedStatusRead: boolean,
+) {
+  if (unlockedStatusRead) return null;
+  return inspectManagedLlamaCppStatus(sandboxName, {
+    ...(typeof sandboxEntry?.gatewayPort === "number"
+      ? { gatewayPort: sandboxEntry.gatewayPort }
+      : {}),
+  });
+}
+
 export async function showSandboxStatus(sandboxName: string): Promise<void> {
   let deferredExitCode: number | null = null;
   try {
-    await withSandboxLifecycleLock(sandboxName, async () => {
+    const read = async () => {
       const hermesPortable = inspectHermesPortableStatus(sandboxName);
       if (hermesPortable) {
         console.log(`  Sandbox: ${sandboxName}`);
         console.log("  Agent: Hermes");
+        console.log(`  Recorded gateway: ${hermesPortable.gatewayName}`);
         console.log(`  Saved Portable lifecycle phase: ${hermesPortable.phase}`);
         console.log("  Runtime and agent health: not probed");
         return;
       }
       await showLegacySandboxStatus(sandboxName);
-    });
+    };
+    await withStatusLifecycleLock(sandboxName, read);
   } catch (error) {
     if (!isSandboxLifecycleDeferredExit(error)) throw error;
     deferredExitCode = error.exitCode;
@@ -177,7 +207,8 @@ export async function showSandboxStatus(sandboxName: string): Promise<void> {
 }
 
 async function showLegacySandboxStatus(sandboxName: string): Promise<void> {
-  const preflight = await getSandboxStatusPreflight(getPublishedSandbox(sandboxName));
+  const sandboxEntry = getPublishedSandbox(sandboxName);
+  const preflight = await getSandboxStatusPreflight(sandboxEntry);
   // #2666: never let an unexpected throw from the gateway probe (e.g. openshell
   // hanging when its container is stopped and the published port is held by a
   // foreign listener) suppress the sandbox header. The downstream switch
@@ -185,6 +216,7 @@ async function showLegacySandboxStatus(sandboxName: string): Promise<void> {
   // synthesized fallback keeps the user-visible contract intact.
   const snapshot = await collectSandboxStatusSnapshot(sandboxName, {
     preflight,
+    sandboxEntry,
   });
   const {
     sb,
@@ -200,21 +232,24 @@ async function showLegacySandboxStatus(sandboxName: string): Promise<void> {
   } = snapshot;
   // Resolve the docker-driver container once: reused for the paused-container
   // recovery hint (#4495) and the Docker health line below (#3975).
-  const dockerRuntime = lookup.state === "present" ? getSandboxDockerRuntime(sandboxName) : null;
+  const dockerRuntime =
+    lookup.state === "present"
+      ? getSandboxDockerRuntime(sandboxName, {
+          getSandbox: () => sandboxEntry,
+          listSandboxNames: listPublishedSandboxNamesAcrossGatewayRoots,
+        })
+      : null;
   const observedPhase = lookup.state === "present" ? (lookup.phase ?? null) : null;
-  const phase = resolveSandboxStatusPhase(
-    observedPhase,
-    snapshot.postRecoveryPreflight ?? preflight,
-  );
-  const effectivePreflight = withoutTerminalPhasePreflight(
-    snapshot.postRecoveryPreflight ?? preflight,
-    phase,
-  );
+  const observedPreflight = snapshot.postRecoveryPreflight ?? preflight;
+  const phase = resolveSandboxStatusPhase(observedPhase, observedPreflight);
+  const dockerRuntimeDown = observedPreflight.failureLayer === "docker_unreachable";
+  const effectivePreflight = withoutTerminalPhasePreflight(observedPreflight, phase);
   const statusAgent = resolveSandboxStatusAgent(sb?.agent || "openclaw");
   printSandboxStatusPreflightHeader(effectivePreflight);
   if (effectivePreflight.exitCode !== 0) {
     process.exitCode = effectivePreflight.exitCode;
   }
+  console.log(`  Recorded gateway: ${sb?.gatewayName ?? sb?.gatewayPort ?? "not recorded"}`);
   maybeEnsureHermesToolGatewayBroker(sb);
   if (rpcIssue) {
     printOpenShellStateRpcIssue(rpcIssue, {
@@ -223,8 +258,11 @@ async function showLegacySandboxStatus(sandboxName: string): Promise<void> {
     });
     deferSandboxLifecycleExit(1);
   }
+  const unlockedStatusRead = isUnlockedSandboxStatusRead();
   const textContext: SandboxStatusTextContext = {
     sandboxName,
+    unlockedStatusRead,
+    inferenceProbeSuppressed: unlockedStatusRead,
     sb,
     lookup,
     currentModel,
@@ -250,7 +288,9 @@ async function showLegacySandboxStatus(sandboxName: string): Promise<void> {
     registered: sb !== null,
     lookup,
     phase,
+    openshellDriver: sb?.openshellDriver ?? null,
     dockerRuntime,
+    dockerRuntimeDown,
     effectivePreflight,
   });
 
@@ -258,9 +298,7 @@ async function showLegacySandboxStatus(sandboxName: string): Promise<void> {
 
   printDockerHealth(dockerRuntime);
   printNimStatus(sandboxName, sb);
-  const managedLlamaCpp = inspectManagedLlamaCppStatus(sandboxName, {
-    ...(typeof sb?.gatewayPort === "number" ? { gatewayPort: sb.gatewayPort } : {}),
-  });
+  const managedLlamaCpp = getManagedLlamaCppStatusForDisplay(sandboxName, sb, unlockedStatusRead);
   if (managedLlamaCpp) {
     console.log(`    Managed llama.cpp: ${managedLlamaCpp.state}`);
     console.log(`      Recipe: ${managedLlamaCpp.recipeId}`);

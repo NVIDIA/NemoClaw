@@ -12,11 +12,13 @@ import {
   requireDcodeBaseImageReference,
 } from "../fixtures/dcode-base-image.ts";
 import type { E2ETargetFixtures } from "../fixtures/e2e-test.ts";
+import { DEFAULT_HOSTED_INFERENCE_BASE_URL } from "../fixtures/hosted-inference.ts";
 import { assertStockManagedImageReceipt } from "../fixtures/managed-image-receipt.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
   DEEPAGENTS_FRESH_REONBOARD_CHECK,
+  DEEPAGENTS_HEADLESS_INFERENCE_CHECK,
   DEEPAGENTS_OBSERVABILITY_CHECK,
   DEEPAGENTS_THREAD_AUTO_APPROVAL_CHECK,
 } from "./cloud-experimental-check-list.ts";
@@ -24,13 +26,13 @@ import {
 const REQUIRED_CHECK_SKIP_PATTERN = /(^|\n).*\bSKIP\b/i;
 const DEFAULT_CHECK_TIMEOUT_MS = 180_000;
 const FRESH_REONBOARD_TIMEOUT_MS = 15 * 60_000;
+const HEADLESS_INFERENCE_TIMEOUT_MS = 25 * 60_000;
 const OBSERVABILITY_TIMEOUT_MS = 8 * 60_000;
 const TUI_MODEL_TURN_TIMEOUT_MS = 20 * 60_000;
 const THREAD_AUTO_APPROVAL_TIMEOUT_MS = 35 * 60_000;
 const TUI_CALLER_RECOVERY_TIMEOUT_MS = 45_000;
 const TUI_SESSION_ID_ENV = "NEMOCLAW_TUI_SESSION_ID";
 const DCODE_PROCESS_COUNT_MARKER = "NEMOCLAW_DCODE_PROCESS_COUNT:";
-const TUI_CALLER_RECOVERY_MARKER = "NEMOCLAW_TUI_CALLER_RECOVERY_OK:";
 const DCODE_TUI_SESSION_GUARD = path.join(
   REPO_ROOT,
   "test/e2e/e2e-cloud-experimental/dcode-tui-session-guard.sh",
@@ -91,6 +93,7 @@ export function buildCloudExperimentalCommandEnv(
     ...buildAvailabilityProbeEnv(base),
     CLOUD_EXPERIMENTAL_MODEL: base.NEMOCLAW_MODEL,
     COMPATIBLE_API_KEY: apiKey,
+    NEMOCLAW_ENDPOINT_URL: base.NEMOCLAW_ENDPOINT_URL || DEFAULT_HOSTED_INFERENCE_BASE_URL,
     NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1",
     NEMOCLAW_E2E_CLOUD_API_KEY_ENV: "COMPATIBLE_API_KEY",
     NEMOCLAW_NON_INTERACTIVE: "1",
@@ -115,6 +118,7 @@ export function assertRequiredCloudExperimentalResult(
 
 export function cloudExperimentalCheckTimeoutMs(scriptPath: string): number {
   if (scriptPath === DEEPAGENTS_FRESH_REONBOARD_CHECK) return FRESH_REONBOARD_TIMEOUT_MS;
+  if (scriptPath === DEEPAGENTS_HEADLESS_INFERENCE_CHECK) return HEADLESS_INFERENCE_TIMEOUT_MS;
   if (scriptPath === DEEPAGENTS_OBSERVABILITY_CHECK) return OBSERVABILITY_TIMEOUT_MS;
   if (scriptPath === DEEPAGENTS_CODE_TUI_CHECK) return TUI_MODEL_TURN_TIMEOUT_MS;
   if (scriptPath === DEEPAGENTS_THREAD_AUTO_APPROVAL_CHECK) {
@@ -160,11 +164,21 @@ async function cleanupFailedTuiSession(
   sandboxName: string,
   sessionId: string,
   baseline: number,
+  scriptPath: string,
   context: Pick<E2ETargetFixtures, "host">,
 ): Promise<void> {
   const result = await context.host.command(
     "bash",
-    [DCODE_TUI_SESSION_GUARD, "recover", sandboxName, sessionId, String(baseline)],
+    [
+      DCODE_TUI_SESSION_GUARD,
+      "recover",
+      sandboxName,
+      sessionId,
+      String(baseline),
+      ...(scriptPath === DEEPAGENTS_THREAD_AUTO_APPROVAL_CHECK
+        ? ["/proc", "restore-startup-config"]
+        : []),
+    ],
     {
       artifactName: "cloud-experimental-dcode-tui-caller-recovery",
       env: buildAvailabilityProbeEnv(),
@@ -173,11 +187,26 @@ async function cleanupFailedTuiSession(
   );
   const remainingCount = processCountFromResult("clean up the failed DCode TUI session", result);
   if (remainingCount instanceof Error) return Promise.reject(remainingCount);
-  const output = resultText(result);
-  if (!output.includes(`${TUI_CALLER_RECOVERY_MARKER}${remainingCount}`)) {
-    return Promise.reject(
-      new Error(`clean up the failed DCode TUI session did not confirm completion: ${output}`),
+  if (scriptPath === DEEPAGENTS_THREAD_AUTO_APPROVAL_CHECK) {
+    const verification = await context.host.command(
+      "bash",
+      [path.join(REPO_ROOT, scriptPath), "--verify-export-baseline"],
+      {
+        artifactName: "cloud-experimental-dcode-export-baseline-recovery",
+        env: { ...buildAvailabilityProbeEnv(), SANDBOX_NAME: sandboxName },
+        timeoutMs: TUI_CALLER_RECOVERY_TIMEOUT_MS,
+      },
     );
+    if (
+      verification.exitCode !== 0 ||
+      verification.timedOut ||
+      verification.signal ||
+      !resultText(verification).includes("NEMOCLAW_DCODE_EXPORT_BASELINE_OK")
+    ) {
+      return Promise.reject(
+        new Error(`DCode export baseline recovery is incomplete: ${resultText(verification)}`),
+      );
+    }
   }
 }
 
@@ -195,7 +224,13 @@ async function runDcodeTuiCheck(
   let recoveryAttempt: Promise<void> | undefined;
   const recover = async (): Promise<void> => {
     if (!recoveryArmed) return;
-    recoveryAttempt ??= cleanupFailedTuiSession(sandboxName, sessionId, baseline, context);
+    recoveryAttempt ??= cleanupFailedTuiSession(
+      sandboxName,
+      sessionId,
+      baseline,
+      scriptPath,
+      context,
+    );
     try {
       await recoveryAttempt;
       recoveryArmed = false;
@@ -226,7 +261,7 @@ async function runDcodeTuiCheck(
       return Promise.reject(
         new AggregateError(
           [error, recoveryError],
-          "DCode TUI check failed, and its sandbox process cleanup did not complete",
+          "DCode TUI check failed, and its caller recovery did not complete",
         ),
       );
     }
@@ -278,7 +313,8 @@ export async function runE2eCloudExperimentalChecks(
   }
   for (const scriptPath of checkScripts) {
     const result =
-      scriptPath === DEEPAGENTS_CODE_TUI_CHECK
+      scriptPath === DEEPAGENTS_CODE_TUI_CHECK ||
+      scriptPath === DEEPAGENTS_THREAD_AUTO_APPROVAL_CHECK
         ? await runDcodeTuiCheck(sandboxName, scriptPath, apiKey, context)
         : await context.host.command("bash", [path.join(REPO_ROOT, scriptPath)], {
             artifactName: `cloud-experimental-${path.basename(scriptPath, ".sh")}`,

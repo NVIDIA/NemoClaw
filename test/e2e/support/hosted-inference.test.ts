@@ -644,6 +644,51 @@ printf '{"data":[]}'
     });
   });
 
+  it.each([
+    [false, undefined, 401],
+    [true, undefined, 200],
+    [false, "Bearer dummy", 200],
+    [true, "Bearer dummy", 200],
+    [false, "Bearer wrong", 401],
+    [true, "Bearer wrong", 401],
+  ] as const)(
+    "validates optional bearer authentication (%s, %s)",
+    async (allowMissingAuth, authorization, status) => {
+      const progress = startTestProgress(
+        "optional local authentication",
+        ["serve compatible API", "validate authentication"],
+        {
+          logLine: () => {},
+        },
+      );
+      const fake = await startFakeOpenAiCompatibleServer({
+        apiKey: "dummy",
+        model: "local-model",
+        requireAuth: true,
+        allowMissingAuth,
+        progress,
+      });
+      try {
+        const response = await fetch(`${fake.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(authorization === undefined ? {} : { Authorization: authorization }),
+          },
+          body: JSON.stringify({
+            model: "local-model",
+            messages: [{ role: "user", content: "ping" }],
+          }),
+        });
+        expect(response.status).toBe(status);
+        await response.text();
+      } finally {
+        await fake.close();
+        progress.stop();
+      }
+    },
+  );
+
   it("serves fake OpenAI-compatible chat and responses contracts", async () => {
     const progressLines: string[] = [];
     const progress = startTestProgress(
@@ -657,6 +702,7 @@ printf '{"data":[]}'
       forbiddenMarkers: ["FORBIDDEN_REQUEST_MARKER"],
       model: "nvidia/nvidia/fake-model",
       progress,
+      publicHost: "localhost",
       requestCanaryMarker: "EXPECTED_REQUEST_CANARY",
       requireAuth: true,
       responseText: "RESP_OK",
@@ -713,6 +759,22 @@ printf '{"data":[]}'
         ],
       });
 
+      const toolReply = await fetch(`${fake.baseUrl}/chat/completions`, {
+        body: JSON.stringify({
+          messages: [{ content: "PRIVATE_TOOL_RESULT_BODY", role: "tool" }],
+          model: "nvidia/nvidia/fake-model",
+        }),
+        headers: {
+          Authorization: "Bearer fake-compatible-key",
+          "Content-Type": "application/json",
+        },
+        method: "POST",
+      });
+      expect(toolReply.status).toBe(200);
+      expect(await toolReply.json()).toMatchObject({
+        choices: [{ message: { content: "CHAT_OK" } }],
+      });
+
       const responses = await fetch(`${fake.baseUrl}/responses`, {
         body: JSON.stringify({ input: "ping", model: "nvidia/nvidia/fake-model", stream: true }),
         headers: {
@@ -745,6 +807,13 @@ printf '{"data":[]}'
             requestCanaryPresent: true,
             stream: false,
           }),
+          expect.objectContaining({
+            auth: "ok",
+            authorizationSent: true,
+            model: "nvidia/nvidia/fake-model",
+            path: "/v1/chat/completions",
+            toolResultPresent: true,
+          }),
           expect.objectContaining({ auth: "ok", path: "/v1/responses", stream: true }),
         ]),
       );
@@ -753,6 +822,8 @@ printf '{"data":[]}'
       ).toBe(1);
       expect(JSON.stringify(requests)).not.toContain("FORBIDDEN_REQUEST_MARKER");
       expect(JSON.stringify(requests)).not.toContain("EXPECTED_REQUEST_CANARY");
+      expect(JSON.stringify(requests)).not.toContain("fake-compatible-key");
+      expect(JSON.stringify(requests)).not.toContain("PRIVATE_TOOL_RESULT_BODY");
     } finally {
       await fake.close();
     }

@@ -73,6 +73,8 @@ function stageOpenClawRuntimeGraphs(rootDir: string, buildCtx: string): void {
     "managed-image-messaging-runtime",
     "mcporter-runtime",
     "openclaw-runtime",
+    "openclaw-migration-2026.9.5-runtime",
+    "openclaw-migration-2026.9.7-runtime",
     "wechat-runtime",
   ]) {
     const sourceDir = path.join(sourceAgentDir, runtimeName);
@@ -114,7 +116,7 @@ function stageMcpToolDiscoveryRuntime(rootDir: string, buildCtx: string): void {
     });
   }
   for (const relativePath of [
-    "managed-startup-image-runtime.bundle",
+    "managed-startup-direct-image-runtime.bundle",
     path.join("mcp-tool-discovery", "BUNDLED_PACKAGES.json"),
     path.join("mcp-tool-discovery", "THIRD_PARTY_LICENSES.txt"),
     path.join("mcp-tool-discovery", "mcp-tool-discovery.bundle"),
@@ -129,8 +131,11 @@ function stageMcpToolDiscoveryRuntime(rootDir: string, buildCtx: string): void {
 function stageManagedStartupRuntimeSources(rootDir: string, buildCtx: string): void {
   for (const relativePath of [
     "extra-agents-validation.ts",
+    "inference-credential.ts",
     path.join("core", "json-types.ts"),
     path.join("core", "ports.ts"),
+    path.join("core", "endpoint-url-safety.ts"),
+    path.join("inference", "native-local", "agent-config.ts"),
     path.join("security", "credential-hash.ts"),
     path.join("state", "paths.ts"),
     path.join("state", "state-root.ts"),
@@ -140,11 +145,6 @@ function stageManagedStartupRuntimeSources(rootDir: string, buildCtx: string): v
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.copyFileSync(source, target);
   }
-  fs.cpSync(
-    path.join(rootDir, "src", "lib", "onboard", "managed-bootstrap"),
-    path.join(buildCtx, "src", "lib", "onboard", "managed-bootstrap"),
-    { recursive: true },
-  );
   fs.cpSync(
     path.join(rootDir, "src", "lib", "onboard", "managed-startup"),
     path.join(buildCtx, "src", "lib", "onboard", "managed-startup"),
@@ -159,6 +159,31 @@ function stageReviewedNpmAuditPolicy(rootDir: string, buildCtx: string): void {
     fs.copyFileSync(path.join(rootDir, "ci", fileName), path.join(stagedCiDir, fileName));
   }
   normalizeReadModesForDockerCopy(stagedCiDir);
+}
+
+function stageSecurityInventorySources(rootDir: string, buildCtx: string): void {
+  for (const relativePath of [
+    "scripts/security/security-package-inventory.mts",
+    "scripts/security/standalone-security-package-inventory.mts",
+    "src/lib/sandbox-base-image/security-package-specs.ts",
+  ]) {
+    const target = path.join(buildCtx, relativePath);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.copyFileSync(path.join(rootDir, relativePath), target);
+    fs.chmodSync(target, 0o644);
+  }
+  normalizeReadModesForDockerCopy(path.join(buildCtx, "scripts", "security"));
+}
+
+function stageNativeInferenceConfig(rootDir: string, buildCtx: string): void {
+  const relativeDir = path.join("src", "lib", "inference", "native-provider");
+  fs.mkdirSync(path.join(buildCtx, relativeDir), { recursive: true });
+  for (const fileName of ["agent-config.ts", "hosted.ts", "contract.ts"]) {
+    fs.copyFileSync(
+      path.join(rootDir, relativeDir, fileName),
+      path.join(buildCtx, relativeDir, fileName),
+    );
+  }
 }
 
 function stageLegacySandboxBuildContext(
@@ -198,7 +223,9 @@ function stageLegacySandboxBuildContext(
     path.join(rootDir, "src", "lib", "providerless-inference.ts"),
     path.join(buildCtx, "src", "lib", "providerless-inference.ts"),
   );
+  stageNativeInferenceConfig(rootDir, buildCtx);
   stageManagedStartupRuntimeSources(rootDir, buildCtx);
+  stageSecurityInventorySources(rootDir, buildCtx);
   normalizeReadModesForDockerCopy(path.join(buildCtx, "src"));
   fs.rmSync(path.join(buildCtx, "nemoclaw", "node_modules"), {
     recursive: true,
@@ -280,11 +307,6 @@ function stageOptimizedSandboxBuildContext(
     path.join(stagedBlueprintDir, "provider-profiles"),
     { recursive: true },
   );
-  fs.mkdirSync(path.join(stagedBlueprintDir, "router"), { recursive: true });
-  fs.copyFileSync(
-    path.join(sourceBlueprintDir, "router", "pool-config.yaml"),
-    path.join(stagedBlueprintDir, "router", "pool-config.yaml"),
-  );
   normalizeReadModesForDockerCopy(stagedBlueprintDir);
 
   fs.mkdirSync(stagedScriptsDir, { recursive: true });
@@ -308,18 +330,6 @@ function stageOptimizedSandboxBuildContext(
   fs.copyFileSync(
     path.join(rootDir, "scripts", "managed-startup-hold.sh"),
     path.join(stagedScriptsDir, "managed-startup-hold.sh"),
-  );
-  fs.copyFileSync(
-    path.join(rootDir, "scripts", "managed-bootstrap-entrypoint.c"),
-    path.join(stagedScriptsDir, "managed-bootstrap-entrypoint.c"),
-  );
-  fs.copyFileSync(
-    path.join(rootDir, "scripts", "managed-bootstrap-trampoline.sh"),
-    path.join(stagedScriptsDir, "managed-bootstrap-trampoline.sh"),
-  );
-  fs.copyFileSync(
-    path.join(rootDir, "scripts", "openclaw-config-guard.py"),
-    path.join(stagedScriptsDir, "openclaw-config-guard.py"),
   );
   fs.copyFileSync(
     path.join(rootDir, "scripts", "openclaw-cli-wrapper.sh"),
@@ -364,10 +374,6 @@ function stageOptimizedSandboxBuildContext(
     path.join(stagedScriptsDir, "lib", "openclaw_pairing_state.py"),
   );
   fs.copyFileSync(
-    path.join(rootDir, "scripts", "lib", "normalize_mutable_config_perms.py"),
-    path.join(stagedScriptsDir, "lib", "normalize_mutable_config_perms.py"),
-  );
-  fs.copyFileSync(
     path.join(rootDir, "scripts", "lib", "refresh-openclaw-wechat-placeholder.py"),
     path.join(stagedScriptsDir, "lib", "refresh-openclaw-wechat-placeholder.py"),
   );
@@ -385,19 +391,52 @@ function stageOptimizedSandboxBuildContext(
     path.join(rootDir, "src", "lib", "providerless-inference.ts"),
     path.join(buildCtx, "src", "lib", "providerless-inference.ts"),
   );
+  stageNativeInferenceConfig(rootDir, buildCtx);
   stageManagedStartupRuntimeSources(rootDir, buildCtx);
+  stageSecurityInventorySources(rootDir, buildCtx);
   normalizeReadModesForDockerCopy(path.join(buildCtx, "src"));
   fs.copyFileSync(
     path.join(rootDir, "scripts", "patch-openclaw-tool-catalog.mts"),
     path.join(stagedScriptsDir, "patch-openclaw-tool-catalog.mts"),
   );
   fs.copyFileSync(
+    path.join(rootDir, "scripts", "lib", "patch-openclaw-dependency-overrides.mts"),
+    path.join(stagedScriptsDir, "lib", "patch-openclaw-dependency-overrides.mts"),
+  );
+  fs.copyFileSync(
     path.join(rootDir, "scripts", "lib", "patch-openclaw-npm12-pack-json.mts"),
     path.join(stagedScriptsDir, "lib", "patch-openclaw-npm12-pack-json.mts"),
   );
   fs.copyFileSync(
-    path.join(rootDir, "scripts", "patch-openclaw-chat-send.mts"),
-    path.join(stagedScriptsDir, "patch-openclaw-chat-send.mts"),
+    path.join(rootDir, "scripts", "lib", "patch-openclaw-container-restart.mts"),
+    path.join(stagedScriptsDir, "lib", "patch-openclaw-container-restart.mts"),
+  );
+  fs.copyFileSync(
+    path.join(rootDir, "scripts", "lib", "patch-openclaw-worker-proxy.mts"),
+    path.join(stagedScriptsDir, "lib", "patch-openclaw-worker-proxy.mts"),
+  );
+  for (const name of [
+    "patch-openclaw-node-compile-cache.mts",
+    "patch-openclaw-plugin-source-root.mts",
+    "patch-openclaw-worker-archive.py",
+    "patch-openclaw-worker-device-approval.mts",
+    "openclaw-device-patch-payloads.mts",
+    "openclaw-mcp-retry-payloads.mts",
+    "patch-openclaw-worker-mcp-reliability.mts",
+    "patch-openclaw-webhook-completion.mts",
+  ]) {
+    fs.copyFileSync(
+      path.join(rootDir, "scripts", "lib", name),
+      path.join(stagedScriptsDir, "lib", name),
+    );
+  }
+  fs.copyFileSync(
+    path.join(rootDir, "scripts", "lib", "patch-openclaw-explicit-proxy.mts"),
+    path.join(stagedScriptsDir, "lib", "patch-openclaw-explicit-proxy.mts"),
+  );
+  fs.copyFileSync(
+    path.join(rootDir, "scripts", "lib", "patch-openclaw-agent-message-input.mts"),
+    path.join(stagedScriptsDir, "lib", "patch-openclaw-agent-message-input.mts"),
   );
   // Dockerfile copies this OpenClaw MCP patch into the optimized build context.
   fs.copyFileSync(
@@ -458,8 +497,33 @@ function stageOptimizedSandboxBuildContext(
     path.join(stagedScriptsDir, "lib", "patch-bundled-npm-ip-address.mts"),
   );
   fs.copyFileSync(
+    path.join(rootDir, "scripts", "lib", "patch-bundled-npm-undici.mts"),
+    path.join(stagedScriptsDir, "lib", "patch-bundled-npm-undici.mts"),
+  );
+  fs.copyFileSync(
     path.join(rootDir, "scripts", "lib", "reviewed-npm-archive.mts"),
     path.join(stagedScriptsDir, "lib", "reviewed-npm-archive.mts"),
+  );
+  fs.copyFileSync(
+    path.join(rootDir, "scripts", "lib", "verify-openclaw-official-plugin.mts"),
+    path.join(stagedScriptsDir, "lib", "verify-openclaw-official-plugin.mts"),
+  );
+  for (const file of [
+    "patch-bundled-npm-undici.mts",
+    "remediate-openclaw-runtime-dependencies.mts",
+    "install-openclaw-optional-plugins.sh",
+    "install-openclaw-migration-runtimes.sh",
+    "openclaw-legacy-session-admission.mts",
+    "openclaw-gateway-owner.mts",
+  ]) {
+    fs.copyFileSync(
+      path.join(rootDir, "scripts", "lib", file),
+      path.join(stagedScriptsDir, "lib", file),
+    );
+  }
+  fs.copyFileSync(
+    path.join(rootDir, "scripts", "lib", "openclaw-legacy-migrations.mts"),
+    path.join(stagedScriptsDir, "lib", "openclaw-legacy-migrations.mts"),
   );
   fs.copyFileSync(
     path.join(rootDir, "scripts", "lib", "reviewed-npm-identity.mts"),

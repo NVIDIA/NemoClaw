@@ -51,11 +51,9 @@ Use `--resume` only when you are recovering an interrupted onboarding session. F
   $$nemoclaw upgrade-sandboxes --check
   ```
 
-- Snapshot, restore, or mount sandbox state:
+- Mount or manually copy sandbox state:
 
   ```bash
-  $$nemoclaw my-assistant snapshot create --name before-change
-  $$nemoclaw my-assistant snapshot restore before-change
   $$nemoclaw my-assistant share mount
   ```
 
@@ -225,20 +223,25 @@ nemohermes inference set --provider hermes-provider --model openai/gpt-5.4-mini
 </AgentOnly>
 <AgentOnly variant="deepagents">
 
-For Deep Agents sandboxes, prefer a fresh recreate when you need to change the provider or model. The managed `dcode` configuration is written under `/sandbox/.deepagents` during onboarding, so the recreate path keeps the OpenShell route and the sandbox config aligned while the Deep Agents runtime switch path is still being hardened.
-
-```bash
-nemo-deepagents onboard --fresh --name <sandbox-name> --recreate-sandbox
-```
+Deep Agents has no runtime `inference set` path.
+For a managed image, recreation for a verified provider or model change keeps the replacement's generated configuration.
+The backup retains the previous `/sandbox/.deepagents/config.toml` for manual recovery of custom settings.
+For unchanged or unverifiable selections, or custom images, recreation restores the saved configuration.
+If restored preferences conflict with the requested selection, validation stops before NemoClaw updates the registry.
+To change the provider or model, follow [Recreate a Deep Agents Sandbox](../inference/manage-inference/switch-providers#recreate-a-deep-agents-sandbox).
 
 </AgentOnly>
+<AgentOnly variant="openclaw,hermes">
+
 For a build-time agent setting change, rerun onboarding so the sandbox configuration is recreated consistently:
 
 ```bash
 $$nemoclaw onboard --fresh --name <sandbox-name> --recreate-sandbox
 ```
 
-Verify either path with:
+</AgentOnly>
+
+Verify the change with:
 
 ```bash
 $$nemoclaw <name> status
@@ -252,7 +255,7 @@ Use `openshell policy update` for precise live endpoint or REST rule changes. Us
 
 ### Move Workspace Files
 
-Use `$$nemoclaw <name> snapshot create`, `snapshot restore`, or `share mount` for normal workspace preservation and editing.
+OpenShell preserves the native sandbox home through stop, start, and reconnect. Use `$$nemoclaw <name> share mount` for direct workspace editing or `download` for an independent host copy.
 
 Use `$$nemoclaw <name> download` for manual host downloads when you need control over source and destination paths.
 Use `openshell sandbox upload` when you intentionally want the raw OpenShell upload path.
@@ -284,7 +287,7 @@ Use `openshell sandbox upload` when you intentionally want the raw OpenShell upl
 - [Customize the Network Policy](../network-policy/customize-network-policy) for persistent network access changes.
 - [Approve or Deny Network Requests](../network-policy/approve-network-requests) for the OpenShell TUI approval flow.
 - [Understand Sandbox State](../manage-sandboxes/state-and-backups/understand-sandbox-state) for Deep Agents state and file transfer guidance.
-- [Create and Restore Snapshots](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) for snapshot and restore workflows.
+- [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) for OpenShell persistence and whole-home rebuild transfer.
 - [Choose an Inference Provider](../inference/learn-and-choose/choose-inference-provider) for provider configuration details.
 
 </AgentOnly>

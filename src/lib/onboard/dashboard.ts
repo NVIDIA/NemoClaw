@@ -4,9 +4,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type {
-  OpenShellForwardAdapter,
-  OpenShellForwardIdentity,
+import JSON5 from "json5";
+import {
+  formatOpenShellForwardStartFailure,
+  type OpenShellForwardAdapter,
+  type OpenShellForwardIdentity,
 } from "../adapters/openshell/forward";
 import {
   createOpenShellForwardAdapterForAuthority,
@@ -28,6 +30,7 @@ import {
 } from "./agent-dashboard-forward";
 import { fetchAgentWebAuthTokenFromSandbox as fetchAgentWebAuthToken } from "./agent-web-auth-token";
 import * as dashboardAccess from "./dashboard-access";
+import { normalizeRuntimeProviderIdentity } from "./runtime-provider/access";
 import {
   type DashboardForwardOptions,
   normalizeDashboardForwardOptions,
@@ -46,6 +49,7 @@ import {
   ensureMessagingHostForwardForSandbox,
   productionForwardServiceRegistryContext,
 } from "./messaging-host-forward";
+import { createHermesApiForwardMigration } from "../agent/hermes-api-forward";
 import { buildSshForwardHintLines } from "./ssh-forward-hint";
 
 export const CONTROL_UI_PORT = DASHBOARD_PORT;
@@ -86,7 +90,9 @@ export interface OnboardDashboardDeps {
   /** Sandbox lookup used to resolve the per-sandbox Hermes API port. */
   getSandbox?(name: string):
     | {
+        agent?: string | null;
         gatewayName?: string | null;
+        openshellDriver?: string | null;
         gatewayPort?: number | null;
         dashboardPort?: number | null;
         dashboardRemoteBindPrepared?: boolean;
@@ -393,7 +399,11 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
       | Awaited<ReturnType<OpenShellForwardAdapter["startForward"]>>
       | Awaited<ReturnType<OpenShellForwardAdapter["retireLegacyForward"]>>,
   ): string {
-    if ("error" in result) return result.error.message;
+    if ("error" in result) {
+      const failure = "failure" in result ? result.failure : undefined;
+      const suffix = failure ? ` [${formatOpenShellForwardStartFailure(failure)}]` : "";
+      return `${result.error.message}${suffix}`;
+    }
     if ("observation" in result) {
       return result.observation.state === "foreign"
         ? "The host port is owned by a foreign listener."
@@ -408,14 +418,21 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
     forward: OpenShellForwardIdentity,
     label: string,
     revalidateSandboxIdentity?: (operation: string) => void,
+    allowHermesApiMigration = false,
   ): Promise<void> {
     const adapter = forwardAdapterForAuthority(authority);
-    const assertCurrent = () =>
-      assertForwardGatewayCurrent(
-        authority,
-        revalidateSandboxIdentity,
-        `accept ${label} forward ${String(forward.port)} for sandbox '${sandboxName}'`,
-      );
+    const migration = createHermesApiForwardMigration({
+      adapter,
+      forward,
+      readSandbox: () => (allowHermesApiMigration ? getSandbox?.(sandboxName) : null),
+      assertCurrent: () =>
+        assertForwardGatewayCurrent(
+          authority,
+          revalidateSandboxIdentity,
+          `accept ${label} forward ${String(forward.port)} for sandbox '${sandboxName}'`,
+        ),
+    });
+    const { assertCurrent } = migration;
     let result = await adapter.startForward({ forward, assertCurrent });
     if (result.state === "refused" && result.observation.state === "stale") {
       const retirement = await adapter.retireLegacyForward({
@@ -433,6 +450,9 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
         throw new Error(forwardResultMessage(retirement));
       }
       result = await adapter.startForward({ forward, assertCurrent });
+    }
+    if (result.state === "refused" && result.observation.state === "foreign") {
+      result = (await migration.migrate()) ?? result;
     }
     if (result.state !== "started" && result.state !== "reused") {
       throw new Error(forwardResultMessage(result));
@@ -613,6 +633,9 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
       sandboxName,
       agent,
       ensureDashboardForward,
+      ensureLoopbackForward: async (name, port, revalidateIdentity) => {
+        await ensureAgentFixedForward(name, port, "agent API", revalidateIdentity, true);
+      },
       chatUiUrl,
       controlUiPort: chatUiUrl ? Number(getDashboardForwardPort(chatUiUrl)) : undefined,
       hermesApiPort: getSandbox?.(sandboxName)?.hermesApiPort,
@@ -654,6 +677,7 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
     port: number,
     label: string,
     revalidateSandboxIdentity?: (operation: string) => void,
+    throwOnFailure = false,
   ): Promise<boolean> {
     const gatewayName = resolveForwardServiceGateway(sandboxName, {
       revalidateSandboxIdentity,
@@ -672,9 +696,11 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
         forwardIdentity(sandboxName, authority, port, "loopback"),
         label,
         revalidateSandboxIdentity,
+        true,
       );
       return true;
     } catch (error) {
+      if (throwOnFailure) throw error;
       const diagnostic = error instanceof Error ? error.message : String(error);
       console.warn(`! ${label} forward on port ${port} did not start: ${diagnostic.slice(0, 240)}`);
       console.warn(
@@ -719,7 +745,7 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
       if (completion.wasInterrupted()) return null;
       const jsonPath = findOpenclawJsonPath(tmpDir);
       if (!jsonPath) return null;
-      const cfg = JSON.parse(fs.readFileSync(jsonPath, "utf-8"));
+      const cfg = JSON5.parse(fs.readFileSync(jsonPath, "utf-8"));
       const parsedToken = cfg && cfg.gateway && cfg.gateway.auth && cfg.gateway.auth.token;
       token = typeof parsedToken === "string" && parsedToken.length > 0 ? parsedToken : null;
     } catch {
@@ -768,7 +794,12 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
     const nimStatus = deps.nimStatus ?? nim.nimStatus;
     const nimStatusByName = deps.nimStatusByName ?? nim.nimStatusByName;
     const shouldShowNimLine = deps.shouldShowNimLine ?? nim.shouldShowNimLine;
-    const nimStat = nimContainer ? nimStatusByName(nimContainer) : nimStatus(sandboxName);
+    const dockerRuntime =
+      normalizeRuntimeProviderIdentity(getSandbox?.(sandboxName)?.openshellDriver) === "docker";
+    let nimStat: nim.NimStatus = { running: false, container: nimContainer ?? "" };
+    if (dockerRuntime) {
+      nimStat = nimContainer ? nimStatusByName(nimContainer) : nimStatus(sandboxName);
+    }
     const showNim = shouldShowNimLine(nimContainer, nimStat.running);
     const nimLabel = nimStat.running ? "running" : "not running";
     const providerLabel = deps.getProviderLabel(provider);
@@ -889,4 +920,28 @@ export function createOnboardDashboardHelpers(deps: OnboardDashboardDeps): Onboa
     printDashboard,
     stopAllDashboardForwards,
   };
+}
+
+const HOST_PROBE_MAX_SECONDS = "3";
+
+/**
+ * Probe a dashboard-chain port on the host through its forward, for the
+ * onboarding deployment verification. Returns the HTTP status, or 0 when the
+ * forward is down.
+ */
+export function probeVerificationHostPort(port: number, probePath: string): number {
+  const result = defaultRunCapture(
+    [
+      "curl",
+      "-so",
+      "/dev/null",
+      "-w",
+      "%{http_code}",
+      "--max-time",
+      HOST_PROBE_MAX_SECONDS,
+      `http://127.0.0.1:${port}${probePath}`,
+    ],
+    { ignoreError: true },
+  );
+  return parseInt(result.trim(), 10) || 0;
 }

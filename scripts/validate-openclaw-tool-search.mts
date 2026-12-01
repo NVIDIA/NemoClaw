@@ -47,6 +47,31 @@ const RUNTIME_MODULE_FILE_PATTERNS = new Map<string, Readonly<Record<RuntimeFunc
         applyToolSearchCatalog: /^local-model-lean-.*\.js$/,
       },
     ],
+    [
+      "2026.9.2",
+      {
+        resolveToolSearchConfig: /^local-model-lean-.*\.js$/,
+        createOpenClawCodingTools: /^agent-tools-.*\.js$/,
+        applyToolSearchCatalog: /^local-model-lean-.*\.js$/,
+      },
+    ],
+    [
+      "2026.9.5",
+      {
+        resolveToolSearchConfig: /^local-model-lean-.*\.mjs$/,
+        createOpenClawCodingTools: /^agent-tools-.*\.mjs$/,
+        applyToolSearchCatalog: /^local-model-lean-.*\.mjs$/,
+      },
+    ],
+
+    [
+      "2026.10.5",
+      {
+        resolveToolSearchConfig: /^tool-search-.*\.mjs$/,
+        createOpenClawCodingTools: /^agent-tools-.*\.mjs$/,
+        applyToolSearchCatalog: /^tool-search-.*\.mjs$/,
+      },
+    ],
   ],
 );
 type ExpectedMode = "progressive" | "direct";

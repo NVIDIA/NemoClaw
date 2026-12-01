@@ -18,6 +18,8 @@ import { resolveDefaultSandboxName } from "../tunnel/service-command";
 
 export interface SandboxEntry {
   name: string;
+  gatewayName?: string | null;
+  gatewayPort?: number | null;
   model?: string | null;
   provider?: string | null;
   gpuEnabled?: boolean;
@@ -30,6 +32,7 @@ export interface SandboxEntry {
   messaging?: SandboxMessagingState | null;
   agent?: string | null;
   dashboardPort?: number | null;
+  dashboardExternalUrl?: string | null;
   // Passthrough of the durable registry reservation marker so list and status
   // hide registrations that have not committed their lifecycle yet.
   pendingRouteReservation?: true;
@@ -85,8 +88,8 @@ export interface ListSandboxesCommandDeps {
    * onboards — see #2753.
    */
   loadLastSession: () => OnboardingSessionSummary | null;
-  /** Detect active SSH sessions for a sandbox. Returns session count or null if unavailable. */
-  getActiveSessionCount?: (sandboxName: string) => number | null;
+  /** Detect active sandbox sessions. Returns the count or null if unavailable. */
+  getActiveSessionCount?: (sandbox: SandboxEntry) => number | null;
   /** Derive applied preset names from the current OpenShell policy. */
   getPolicyPresets?: (sandboxName: string) => string[] | Promise<string[]>;
   log?: (message?: string) => void;
@@ -106,6 +109,7 @@ export interface SandboxInventoryRow {
   policies: string[];
   agent: string;
   dashboardPort?: number | null;
+  dashboardExternalUrl?: string | null;
   isDefault: boolean;
   activeSessionCount: number | null;
   // #5714: row recovered display-only from the live gateway. Its agent/GPU/
@@ -145,15 +149,15 @@ export interface GatewayHealth {
 export interface ShowStatusCommandDeps {
   listSandboxes: () => { sandboxes: SandboxEntry[]; defaultSandbox?: string | null };
   getLiveInference: () => GatewayInference | null | Promise<GatewayInference | null>;
-  showServiceStatus: (options: { sandboxName?: string }) => void;
+  showServiceStatus: (options: { sandboxName?: string; dashboardPort?: number }) => void;
   getServiceStatuses?: (options: { sandboxName?: string }) => StatusServiceRow[];
   /**
-   * Active SSH-session count for a sandbox. When provided, `showStatusCommand`
-   * emits an `SSH sessions:` line under each sandbox row. Returns null when the
+   * Active-session count for a sandbox. When provided, `showStatusCommand`
+   * emits an `Active sessions:` line under each sandbox row. Returns null when the
    * probe is not available (e.g. no openshell binary); the line is omitted in
    * that case. #2604.
    */
-  getActiveSessionCount?: (sandboxName: string) => number | null;
+  getActiveSessionCount?: (sandbox: SandboxEntry) => number | null;
   /** Derive applied preset names from the current OpenShell policy. */
   getPolicyPresets?: (sandboxName: string) => string[] | Promise<string[]>;
   /**
@@ -196,8 +200,13 @@ export interface StatusSandboxRow {
   openshellVersion: string | null;
   policies: string[];
   agent: string;
+  configuredInference: {
+    provider: string | null;
+    model: string | null;
+  };
   phase?: "pending" | "configuring" | "active";
   dashboardPort?: number | null;
+  dashboardExternalUrl?: string | null;
   isDefault: boolean;
 }
 
@@ -289,7 +298,7 @@ function resolveDisplayAgent(sandbox: SandboxEntry): string {
   return sandbox.recoveredFromGateway ? "unknown" : "openclaw";
 }
 
-type PublicSandboxFields = Omit<StatusSandboxRow, "phase" | "isDefault">;
+type PublicSandboxFields = Omit<StatusSandboxRow, "configuredInference" | "phase" | "isDefault">;
 
 async function projectPublicSandboxFields(
   sandbox: SandboxEntry,
@@ -304,6 +313,7 @@ async function projectPublicSandboxFields(
     typeof sandbox.dashboardPort === "number" && Number.isFinite(sandbox.dashboardPort)
       ? sandbox.dashboardPort
       : null;
+  const dashboardExternalUrl = safeStatusString(sandbox.dashboardExternalUrl);
   return {
     name: safeStatusString(sandbox.name) ?? sandbox.name,
     model: safeStatusString(inference.model),
@@ -320,6 +330,7 @@ async function projectPublicSandboxFields(
     ),
     agent: safeStatusString(resolveDisplayAgent(sandbox)) ?? "unknown",
     ...(dashboardPort != null ? { dashboardPort } : {}),
+    ...(dashboardExternalUrl != null ? { dashboardExternalUrl } : {}),
   };
 }
 
@@ -331,10 +342,10 @@ async function projectPublicSandboxFields(
 async function buildSandboxInventoryRow(
   sandbox: SandboxEntry,
   defaultSandbox: string | null,
-  getActiveSessionCount?: (sandboxName: string) => number | null,
+  getActiveSessionCount?: (sandbox: SandboxEntry) => number | null,
   getPolicyPresets?: (sandboxName: string) => string[] | Promise<string[]>,
 ): Promise<SandboxInventoryRow> {
-  const activeSessionCount = getActiveSessionCount ? getActiveSessionCount(sandbox.name) : null;
+  const activeSessionCount = getActiveSessionCount ? getActiveSessionCount(sandbox) : null;
   const inference = getSandboxEntryDisplayInference(sandbox);
   const publicFields = await projectPublicSandboxFields(sandbox, inference, getPolicyPresets);
 
@@ -493,7 +504,9 @@ export function renderSandboxInventoryText(
       if (providerDrifted) parts.push(`provider=${sandbox.provider || "unknown"}`);
       log(`      (live OpenShell gateway differs from onboarded: ${parts.join(", ")})`);
     }
-    if (sandbox.dashboardPort != null) {
+    if (sandbox.dashboardExternalUrl != null) {
+      log(`      dashboard: ${sandbox.dashboardExternalUrl}`);
+    } else if (sandbox.dashboardPort != null) {
       log(`      dashboard: http://127.0.0.1:${sandbox.dashboardPort}/`);
     }
   }
@@ -533,17 +546,23 @@ async function buildStatusSandboxRow(
   const isDefault = sandbox.name === defaultSandbox;
   const liveModel = isDefault ? liveInference?.model : null;
   const liveProvider = isDefault ? liveInference?.provider : null;
-  const inference = getSandboxEntryDisplayInference(sandbox);
+  const configuredInference = getSandboxEntryDisplayInference(sandbox);
+  // Preserve schema-version-1 `model`/`provider` semantics for existing
+  // consumers while publishing this sandbox's recorded route explicitly.
   const publicFields = await projectPublicSandboxFields(
     sandbox,
     {
-      model: liveModel || inference.model,
-      provider: liveProvider || inference.provider,
+      model: liveModel || configuredInference.model,
+      provider: liveProvider || configuredInference.provider,
     },
     getPolicyPresets,
   );
   return {
     ...publicFields,
+    configuredInference: {
+      provider: safeStatusString(configuredInference.provider),
+      model: safeStatusString(configuredInference.model),
+    },
     ...(portablePhase ? { phase: portablePhase } : {}),
     isDefault,
   };
@@ -667,6 +686,10 @@ export async function getStatusReport(deps: ShowStatusCommandDeps): Promise<Stat
  * model so it agrees with `openshell inference get` (#2369); when it drifts
  * from the stored onboarded model a `(onboarded: …)` line is appended.
  * Non-default rows and the unreachable-gateway case fall back to stored.
+ * The labeled `Inference (configured): …` line always reports this
+ * sandbox's own recorded provider/model, never the shared live gateway
+ * route, so a different sandbox's stop/start cannot change what this line
+ * reports (#11412).
  */
 export async function showStatusCommand(deps: ShowStatusCommandDeps): Promise<void> {
   const log = deps.log ?? console.log;
@@ -705,28 +728,43 @@ export async function showStatusCommand(deps: ShowStatusCommandDeps): Promise<vo
       const liveProvider = safeStatusString(isDefault && live ? live.provider : null);
       const inference = getSandboxEntryDisplayInference(sb);
       const storedModel = safeStatusString(inference.model);
+      const storedProvider = safeStatusString(inference.provider);
+      const liveRouteDrifted = Boolean(
+        (liveModel && liveModel !== storedModel) ||
+        (liveProvider && liveProvider !== storedProvider),
+      );
       const model = liveModel || storedModel;
-      const provider = liveProvider || safeStatusString(inference.provider);
       const name = safeStatusString(sb.name) ?? "unknown";
       const portSuffix = sb.dashboardPort != null ? ` :${sb.dashboardPort}` : "";
       log(`    ${name}${def}${model ? ` (${model})` : ""}${portSuffix}`);
+      const externalDashboardUrl = safeStatusString(sb.dashboardExternalUrl);
+      if (externalDashboardUrl) {
+        log(`      Dashboard URL: ${externalDashboardUrl}`);
+      }
       const portablePhase = portablePhases.get(sb.name);
       if (portablePhase) log(`      agent: hermes  phase: ${portablePhase}`);
       if (isDefault && live?.model && live.model !== inference.model) {
         log(`      (onboarded: ${storedModel || "unknown"})`);
       }
       // #2604: surface the configured Inference (provider/model) and the
-      // SSH-session count as labeled fields. Bare `nemoclaw status` previously
+      // active-session count as labeled fields. Bare `nemoclaw status` previously
       // only had the model in parens above — users had to run
       // `nemoclaw <name> status` to see provider and session state.
-      if (provider || model) {
-        const parts = [provider, model].filter(Boolean).join(" / ");
-        log(`      Inference (configured): ${parts}`);
+      // #11412: this line is documented and labeled "configured", so it must
+      // always show this sandbox's own recorded provider/model, never the
+      // shared live gateway route (that would silently show one sandbox's
+      // "configured" line as another sandbox's route after a stop/start
+      // realigns the one shared route).
+      const configuredParts = [storedProvider ?? "unknown", storedModel ?? "unknown"];
+      log(`      Inference (configured): ${configuredParts.join(" / ")}`);
+      if (liveRouteDrifted) {
+        const parts = [liveProvider, liveModel].filter(Boolean).join(" / ");
+        log(`      Inference (live): ${parts}`);
       }
       if (deps.getActiveSessionCount && !portablePhase) {
-        const count = deps.getActiveSessionCount(sb.name);
+        const count = deps.getActiveSessionCount(sb);
         if (count !== null) {
-          log(`      SSH sessions: ${count > 0 ? count : "none"}`);
+          log(`      Active sessions: ${count > 0 ? count : "none"}`);
         }
       }
     }
@@ -770,7 +808,19 @@ export async function showStatusCommand(deps: ShowStatusCommandDeps): Promise<vo
     }
   }
 
-  if (!hasHermesPortable) deps.showServiceStatus({ sandboxName: resolvedDefault || undefined });
+  if (!hasHermesPortable) {
+    const selectedSandbox = sandboxes.find((sandbox) => sandbox.name === resolvedDefault);
+    const dashboardPort = selectedSandbox?.dashboardPort;
+    deps.showServiceStatus({
+      sandboxName: resolvedDefault || undefined,
+      ...(typeof dashboardPort === "number" &&
+      Number.isSafeInteger(dashboardPort) &&
+      dashboardPort >= 1 &&
+      dashboardPort <= 65_535
+        ? { dashboardPort }
+        : {}),
+    });
+  }
 
   if (deps.findMessagingOverlaps && !hasHermesPortable) {
     const overlaps = deps.findMessagingOverlaps();

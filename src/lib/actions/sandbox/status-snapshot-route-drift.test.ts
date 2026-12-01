@@ -16,8 +16,13 @@ import {
   managedLlamaCppStatePaths,
   reserveManagedLlamaCppOwner,
 } from "../../inference/llama-cpp/managed-state";
+import { HOSTED_NATIVE_PROVIDERS } from "../../inference/native-provider/hosted";
 import type { SandboxEntry } from "../../state/registry";
-import { collectSandboxStatusSnapshot, getSandboxStatusReport } from "./status-snapshot";
+import {
+  collectSandboxStatusSnapshot,
+  getSandboxStatusReport,
+  withUnlockedSandboxStatusRead,
+} from "./status-snapshot";
 
 const capture = vi.mocked(captureOpenshellForStatus);
 
@@ -40,10 +45,7 @@ function snapshotDeps(entry: Partial<SandboxEntry> | null) {
     suppressInferenceProbe: true,
     deps: {
       getSandbox: () => sandbox,
-      listSandboxes: () => ({
-        sandboxes: sandbox ? [sandbox] : [],
-        defaultSandbox: sandbox ? sandbox.name : null,
-      }),
+      listPublishedSandboxesAcrossGatewayRoots: () => (sandbox ? [sandbox] : []),
       reconcile: async () => ({ state: "present", output: "Phase: Ready" }),
     },
   };
@@ -205,14 +207,82 @@ describe("collectSandboxStatusSnapshot route drift", () => {
       preferredInferenceApi: "openai-completions",
     };
     const options = snapshotDeps(target);
-    options.deps.listSandboxes = () => ({
-      sandboxes: [options.deps.getSandbox() as SandboxEntry, peer],
-      defaultSandbox: "alpha",
-    });
+    options.deps.listPublishedSandboxesAcrossGatewayRoots = () => [
+      options.deps.getSandbox() as SandboxEntry,
+      peer,
+    ];
 
     const snapshot = await collectSandboxStatusSnapshot("alpha", options);
 
     expect(snapshot.routeDrift).toMatchObject({ canConnect: false });
+  });
+
+  it("does not advertise connect when a cross-root gateway peer has a conflicting route", async () => {
+    liveGatewayInference("openai", "live/model", "nemoclaw-9090");
+    const target: SandboxEntry = {
+      name: "alpha",
+      agent: "openclaw",
+      gatewayPort: 9090,
+      provider: "compatible-endpoint",
+      model: "recorded/model",
+      endpointUrl: "https://target.example/v1",
+      credentialEnv: "TARGET_KEY",
+      preferredInferenceApi: "openai-completions",
+    };
+    const peer: SandboxEntry = {
+      name: "peer",
+      agent: "openclaw",
+      gatewayPort: 9090,
+      provider: "compatible-endpoint",
+      model: "peer/model",
+      endpointUrl: "https://peer.example/v1",
+      credentialEnv: "PEER_KEY",
+      preferredInferenceApi: "openai-completions",
+    };
+    const options = snapshotDeps(target);
+    const { getSandbox: _getSandbox, ...deps } = options.deps;
+
+    const report = await getSandboxStatusReport("alpha", {
+      ...deps,
+      findSandboxAcrossGatewayRoots: () => ({
+        entry: target,
+        gatewayPort: 9090,
+        registryFile: "/test/.nemoclaw/gateways/9090/sandboxes.json",
+      }),
+      listPublishedSandboxesAcrossGatewayRoots: () => [target, peer],
+      getGatewayPresets: async () => [],
+    });
+
+    expect(report.routeDrift).toMatchObject({ canConnect: false });
+  });
+
+  it("reads policies with the sandbox entry resolved from its owning gateway root", async () => {
+    const target: SandboxEntry = {
+      name: "alpha",
+      agent: "openclaw",
+      gatewayName: "nemoclaw-9090",
+      gatewayPort: 9090,
+      provider: "compatible-endpoint",
+      model: "recorded/model",
+    };
+    const options = snapshotDeps(target);
+    const { getSandbox: _getSandbox, ...deps } = options.deps;
+    const getGatewayPresets = vi.fn(async () => ["npm"]);
+
+    const report = await getSandboxStatusReport("alpha", {
+      ...deps,
+      findSandboxAcrossGatewayRoots: () => ({
+        entry: target,
+        gatewayPort: 9090,
+        registryGatewayPort: 9090,
+        registryFile: "/test/.nemoclaw/gateways/9090/sandboxes.json",
+      }),
+      getGatewayPresets,
+    });
+
+    expect(report.policies).toEqual(["npm"]);
+    expect(report.policiesAvailable).toBe(true);
+    expect(getGatewayPresets).toHaveBeenCalledWith("alpha", undefined, target);
   });
 });
 
@@ -336,7 +406,7 @@ describe("collectSandboxStatusSnapshot inference invocation route (#9302)", () =
     const snapshot = await collectSandboxStatusSnapshot("alpha", {
       deps: {
         getSandbox: () => sandbox,
-        listSandboxes: () => ({ sandboxes: [sandbox], defaultSandbox: "alpha" }),
+        listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
         reconcile: async () => ({ state: "present", output: "Phase: Ready" }),
         probeProviderHealthImpl: () => null,
         probeSandboxInferenceGatewayHealthImpl: async () => ({
@@ -403,5 +473,424 @@ describe("collectSandboxStatusSnapshot inference invocation route (#9302)", () =
         preferredInferenceApi: null,
       }),
     ).toMatchObject({ ok: true, probed: true });
+  });
+
+  it("probes the recorded native NVIDIA attachment when a different shared route exists", async () => {
+    liveGatewayInference("compatible-endpoint", "other/model");
+    const sandbox = {
+      name: "alpha",
+      agent: "openclaw",
+      gatewayName: "nemoclaw",
+      provider: "nvidia-prod",
+      model: "nvidia/nemotron-3-super-120b-a12b",
+      preferredInferenceApi: "openai-completions",
+      nativeNvidiaProviderAttachment: {
+        schemaVersion: 1,
+        profileId: "nemoclaw-nvidia-inference-v1",
+        providerName: "nemoclaw-nvidia-prod-v1",
+        providerId: "provider-123",
+      },
+    } as SandboxEntry;
+    const invoke = vi.fn(async () => ({ ok: true }) as const);
+    const probeSharedRoute = vi.fn(async () => ({
+      ok: true,
+      endpoint: "https://inference.local/v1/models",
+      detail: "reachable",
+      httpStatus: 200,
+    }));
+
+    const snapshot = await collectSandboxStatusSnapshot("alpha", {
+      deps: {
+        getSandbox: () => sandbox,
+        listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
+        reconcile: async () => ({ state: "present", output: "Phase: Ready" }),
+        probeProviderHealthImpl: () => null,
+        probeSandboxInferenceGatewayHealthImpl: probeSharedRoute,
+        probeSandboxInferenceInvocationImpl: invoke,
+        verifyNativeNvidiaProviderAttachmentImpl: async () => undefined,
+      },
+    } as never);
+
+    expect(snapshot.routeDrift).toBeNull();
+    expect(probeSharedRoute).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith(
+      {
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw",
+        provider: "nvidia-prod",
+        model: "nvidia/nemotron-3-super-120b-a12b",
+        preferredInferenceApi: "openai-completions",
+        nativeProvider: true,
+      },
+      {},
+      95_000,
+    );
+    expect(snapshot.inferenceHealth).toMatchObject({ ok: true, probed: true });
+  });
+
+  it.each(HOSTED_NATIVE_PROVIDERS)(
+    "checks $label status against its own native attachment",
+    async (definition) => {
+      const receipt = {
+        schemaVersion: 1 as const,
+        profileId: definition.profileId,
+        providerName: definition.providerName,
+        providerId: "native-provider-id",
+      };
+      const sandbox = {
+        name: "alpha",
+        agent: "openclaw",
+        gatewayName: "nemoclaw",
+        provider: definition.logicalProvider,
+        model: "selected-model",
+        preferredInferenceApi: definition.api,
+        nativeHostedProviderAttachment: receipt,
+      } as SandboxEntry;
+      const observeInferenceRoute = vi.fn();
+      const verify = vi.fn(async () => undefined);
+      const invoke = vi.fn(async () => ({ ok: true }) as const);
+      const sharedProbe = vi.fn();
+      const snapshot = await collectSandboxStatusSnapshot("alpha", {
+        deps: {
+          getSandbox: () => sandbox,
+          listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
+          reconcile: async () => ({ state: "present", output: "Phase: Ready" }),
+          inferenceRouteObserver: { observeInferenceRoute },
+          probeProviderHealthImpl: () => null,
+          probeSandboxInferenceGatewayHealthImpl: sharedProbe,
+          probeSandboxInferenceInvocationImpl: invoke,
+          verifyNativeHostedProviderAttachmentImpl: verify,
+        },
+      } as never);
+      expect(verify).toHaveBeenCalledWith({
+        gatewayName: "nemoclaw",
+        sandboxName: "alpha",
+        expected: receipt,
+      });
+      expect(observeInferenceRoute).not.toHaveBeenCalled();
+      expect(sharedProbe).not.toHaveBeenCalled();
+      expect(invoke).toHaveBeenCalledWith(
+        expect.objectContaining({
+          provider: definition.logicalProvider,
+          model: "selected-model",
+          nativeProvider: true,
+          preferredInferenceApi: definition.api,
+        }),
+        {},
+        95_000,
+      );
+      expect(snapshot.inferenceHealth).toMatchObject({ ok: true, probed: true });
+      expect(snapshot.routeDrift).toBeNull();
+    },
+  );
+
+  const hostedNative = HOSTED_NATIVE_PROVIDERS.find(
+    (definition) => definition.logicalProvider === "openai-api",
+  )!;
+  const unlockedNativeStatusEntries: { label: string; sandbox: SandboxEntry }[] = [
+    {
+      label: "native NVIDIA",
+      sandbox: {
+        name: "alpha",
+        agent: "openclaw",
+        gatewayName: "nemoclaw",
+        provider: "nvidia-prod",
+        model: "nvidia/nemotron-3-super-120b-a12b",
+        preferredInferenceApi: "openai-completions",
+        nativeNvidiaProviderAttachment: {
+          schemaVersion: 1,
+          profileId: "nemoclaw-nvidia-inference-v1",
+          providerName: "nemoclaw-nvidia-prod-v1",
+          providerId: "provider-123",
+        },
+      } as SandboxEntry,
+    },
+    {
+      label: "native hosted",
+      sandbox: {
+        name: "alpha",
+        agent: "openclaw",
+        gatewayName: "nemoclaw",
+        provider: hostedNative.logicalProvider,
+        model: "selected-model",
+        nativeHostedProviderAttachment: {
+          schemaVersion: 1,
+          profileId: hostedNative.profileId,
+          providerName: hostedNative.providerName,
+          providerId: "native-provider-id",
+        },
+      } as SandboxEntry,
+    },
+  ];
+
+  it.each(unlockedNativeStatusEntries)(
+    "suppresses inference probes for unlocked native $label status (#11903)",
+    async ({ sandbox }) => {
+      const verifyNvidia = vi.fn(async () => undefined);
+      const verifyHosted = vi.fn(async () => undefined);
+      const providerProbe = vi.fn(() => ({ ok: true, probed: true }));
+      const gatewayProbe = vi.fn(async () => ({ ok: true, probed: true }));
+      const invocationProbe = vi.fn(async () => ({ ok: true }) as const);
+      const snapshot = await withUnlockedSandboxStatusRead(() =>
+        collectSandboxStatusSnapshot("alpha", {
+          sandboxEntry: sandbox,
+          preflight: {
+            failure: null,
+            failureLayer: null,
+            suppressInferenceProbe: false,
+            exitCode: 0,
+          },
+          deps: {
+            getSandbox: () => sandbox,
+            listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
+            reconcile: async () => ({
+              state: "present" as const,
+              phase: "Ready",
+              output: "Phase: Ready",
+            }),
+            inferenceRouteObserver: {
+              observeInferenceRoute: async () => {
+                throw new Error("native status should not observe the shared route");
+              },
+            },
+            probeProviderHealthImpl: providerProbe as never,
+            probeSandboxInferenceGatewayHealthImpl: gatewayProbe as never,
+            probeSandboxInferenceInvocationImpl: invocationProbe,
+            verifyNativeNvidiaProviderAttachmentImpl: verifyNvidia,
+            verifyNativeHostedProviderAttachmentImpl: verifyHosted,
+          },
+        }),
+      );
+
+      expect(verifyNvidia).not.toHaveBeenCalled();
+      expect(verifyHosted).not.toHaveBeenCalled();
+      expect(providerProbe).not.toHaveBeenCalled();
+      expect(gatewayProbe).not.toHaveBeenCalled();
+      expect(invocationProbe).not.toHaveBeenCalled();
+      expect(snapshot.inferenceHealth).toBeNull();
+    },
+  );
+
+  it("suppresses shared-route health and invocation probes for unlocked status (#11903)", async () => {
+    const sandbox = {
+      name: "alpha",
+      agent: "openclaw",
+      gatewayName: "nemoclaw",
+      provider: "openai-api",
+      model: "selected-model",
+    } as SandboxEntry;
+    const providerProbe = vi.fn();
+    const gatewayProbe = vi.fn();
+    const invocationProbe = vi.fn();
+    const observeInferenceRoute = vi.fn(
+      async () =>
+        ({
+          ok: true,
+          value: {
+            state: "configured",
+            route: { provider: "openai-api", model: "selected-model" },
+          },
+        }) as never,
+    );
+
+    const snapshot = await withUnlockedSandboxStatusRead(() =>
+      collectSandboxStatusSnapshot("alpha", {
+        sandboxEntry: sandbox,
+        preflight: {
+          failure: null,
+          failureLayer: null,
+          suppressInferenceProbe: false,
+          exitCode: 0,
+        },
+        deps: {
+          getSandbox: () => sandbox,
+          listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
+          reconcile: async () => ({
+            state: "present" as const,
+            phase: "Ready",
+            output: "Phase: Ready",
+          }),
+          inferenceRouteObserver: { observeInferenceRoute },
+          probeProviderHealthImpl: providerProbe,
+          probeSandboxInferenceGatewayHealthImpl: gatewayProbe,
+          probeSandboxInferenceInvocationImpl: invocationProbe,
+        },
+      }),
+    );
+
+    expect(observeInferenceRoute).toHaveBeenCalledOnce();
+    expect(providerProbe).not.toHaveBeenCalled();
+    expect(gatewayProbe).not.toHaveBeenCalled();
+    expect(invocationProbe).not.toHaveBeenCalled();
+    expect(snapshot.inferenceHealth).toBeNull();
+  });
+
+  it.each(["malformed", "mismatched", "live identity changed"])(
+    "refuses %s native hosted authority without falling back",
+    async (failure) => {
+      const receipt = {
+        schemaVersion: 1 as const,
+        profileId: "nemoclaw-openai-inference-v1",
+        providerName: "nemoclaw-openai-api-v1",
+        providerId: failure === "malformed" ? "" : "native-provider-id",
+      };
+      const sandbox = {
+        name: "alpha",
+        agent: "openclaw",
+        gatewayName: "nemoclaw",
+        provider: failure === "mismatched" ? "anthropic-prod" : "openai-api",
+        model: "selected-model",
+        nativeHostedProviderAttachment: receipt,
+      } as SandboxEntry;
+      const observeInferenceRoute = vi.fn();
+      const verify = vi.fn(async () => {
+        throw new Error("Provider identity changed");
+      });
+      const invoke = vi.fn();
+      const providerProbe = vi.fn();
+      const snapshot = await collectSandboxStatusSnapshot("alpha", {
+        deps: {
+          getSandbox: () => sandbox,
+          listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
+          reconcile: async () => ({ state: "present", output: "Phase: Ready" }),
+          inferenceRouteObserver: { observeInferenceRoute },
+          probeProviderHealthImpl: providerProbe,
+          probeSandboxInferenceInvocationImpl: invoke,
+          verifyNativeHostedProviderAttachmentImpl: verify,
+        },
+      } as never);
+      expect(observeInferenceRoute).not.toHaveBeenCalled();
+      expect(invoke).not.toHaveBeenCalled();
+      expect(providerProbe).not.toHaveBeenCalled();
+      expect(snapshot.inferenceHealth).toMatchObject({ ok: false, probed: false });
+    },
+  );
+
+  it("ignores a shared-route protocol mismatch for a native NVIDIA attachment", async () => {
+    const sandbox = {
+      name: "alpha",
+      agent: "openclaw",
+      gatewayName: "nemoclaw",
+      provider: "nvidia-prod",
+      model: "nvidia/nemotron-3-super-120b-a12b",
+      preferredInferenceApi: "openai-completions",
+      nativeNvidiaProviderAttachment: {
+        schemaVersion: 1,
+        profileId: "nemoclaw-nvidia-inference-v1",
+        providerName: "nemoclaw-nvidia-prod-v1",
+        providerId: "provider-123",
+      },
+    } as SandboxEntry;
+    const observeInferenceRoute = vi.fn(
+      async () =>
+        ({
+          ok: false,
+          error: {
+            kind: "schema",
+            reason: "protocol_mismatch",
+            message: "The OpenShell CLI and gateway inference schemas do not match.",
+          },
+        }) as const,
+    );
+    const invoke = vi.fn(async () => ({ ok: true }) as const);
+
+    const snapshot = await collectSandboxStatusSnapshot("alpha", {
+      deps: {
+        getSandbox: () => sandbox,
+        listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
+        reconcile: async () => ({ state: "present", output: "Phase: Ready" }),
+        inferenceRouteObserver: { observeInferenceRoute },
+        probeProviderHealthImpl: () => null,
+        probeSandboxInferenceInvocationImpl: invoke,
+        verifyNativeNvidiaProviderAttachmentImpl: async () => undefined,
+      },
+    } as never);
+
+    expect(observeInferenceRoute).not.toHaveBeenCalled();
+    expect(snapshot.rpcIssue).toBeNull();
+    expect(invoke).toHaveBeenCalledOnce();
+    expect(snapshot.inferenceHealth).toMatchObject({ ok: true, probed: true });
+  });
+
+  it("reports a missing native NVIDIA attachment before probing inference", async () => {
+    liveGatewayInference("compatible-endpoint", "other/model");
+    const sandbox = {
+      name: "alpha",
+      agent: "openclaw",
+      gatewayName: "nemoclaw",
+      provider: "nvidia-prod",
+      model: "nvidia/nemotron-3-super-120b-a12b",
+      nativeNvidiaProviderAttachment: {
+        schemaVersion: 1,
+        profileId: "nemoclaw-nvidia-inference-v1",
+        providerName: "nemoclaw-nvidia-prod-v1",
+        providerId: "provider-123",
+      },
+    } as SandboxEntry;
+    const invoke = vi.fn(async () => ({ ok: true }) as const);
+    const probeProvider = vi.fn(() => null);
+    const verifyAttachment = vi.fn(async () => {
+      throw new Error(
+        "Sandbox 'alpha' does not have its native NVIDIA inference provider attached.",
+      );
+    });
+
+    const snapshot = await collectSandboxStatusSnapshot("alpha", {
+      deps: {
+        getSandbox: () => sandbox,
+        listPublishedSandboxesAcrossGatewayRoots: () => [sandbox],
+        reconcile: async () => ({ state: "present", output: "Phase: Ready" }),
+        probeProviderHealthImpl: probeProvider,
+        probeSandboxInferenceInvocationImpl: invoke,
+        verifyNativeNvidiaProviderAttachmentImpl: verifyAttachment,
+      },
+    } as never);
+
+    expect(verifyAttachment).toHaveBeenCalledOnce();
+    expect(probeProvider).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+    expect(snapshot.inferenceHealth).toMatchObject({
+      ok: false,
+      probed: false,
+      providerLabel: "Native NVIDIA provider attachment",
+      detail: expect.stringContaining(
+        "Native NVIDIA provider 'nemoclaw-nvidia-prod-v1' is unavailable for sandbox 'alpha'",
+      ),
+    });
+    expect(snapshot.inferenceHealth?.detail).toContain(
+      "Recreate the sandbox to restore native NVIDIA inference.",
+    );
+  });
+
+  it("reports the recorded native NVIDIA route when the shared route differs", async () => {
+    liveGatewayInference("compatible-endpoint", "other/model");
+    const sandbox = {
+      name: "alpha",
+      agent: "openclaw",
+      gatewayName: "nemoclaw",
+      provider: "nvidia-prod",
+      model: "nvidia/nemotron-3-super-120b-a12b",
+      nativeNvidiaProviderAttachment: {
+        schemaVersion: 1,
+        profileId: "nemoclaw-nvidia-inference-v1",
+        providerName: "nemoclaw-nvidia-prod-v1",
+        providerId: "provider-123",
+      },
+    } as SandboxEntry;
+    const options = snapshotDeps(sandbox);
+
+    const report = await getSandboxStatusReport("alpha", {
+      ...options.deps,
+      getGatewayPresets: async () => [],
+    } as never);
+
+    expect(report.provider).toBe("nvidia-prod");
+    expect(report.model).toBe("nvidia/nemotron-3-super-120b-a12b");
+    expect(report.recordedRoute).toEqual({
+      provider: "nvidia-prod",
+      model: "nvidia/nemotron-3-super-120b-a12b",
+    });
+    expect(report.liveRoute).toBeNull();
+    expect(report.routeDrift).toBeNull();
   });
 });

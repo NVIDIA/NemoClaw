@@ -140,7 +140,7 @@ describe("detectInferenceProviderHostState", () => {
       hostCommandExists: vi.fn((command) => command === "ollama" || command === "docker"),
       findReachableOllamaHost: vi.fn(() => "127.0.0.1"),
       runCapture: vi.fn((command) =>
-        command.join(" ").includes(`http://127.0.0.1:8000/v1/models`) ? "{}" : "",
+        command.join(" ").includes(`http://127.0.0.1:8000/v1/models`) ? '{"data":[]}\n200' : "",
       ),
       dockerCapture,
       detectVllmProfile: vi.fn<DetectInferenceProviderHostStateDeps["detectVllmProfile"]>(() => ({
@@ -170,6 +170,20 @@ describe("detectInferenceProviderHostState", () => {
     expect(state.ollamaHost).toBe("127.0.0.1");
     expect(state.isWindowsHostOllama).toBe(false);
     expect(state.vllmRunning).toBe(true);
+    expect(deps.runCapture).toHaveBeenCalledWith(
+      [
+        "curl",
+        "-sf",
+        "--connect-timeout",
+        "2",
+        "--max-time",
+        "5",
+        "--write-out",
+        "\\n%{http_code}",
+        "http://127.0.0.1:8000/v1/models",
+      ],
+      { ignoreError: true },
+    );
     expect(state.hasVllmImage).toBe(true);
     expect(state.vllmEntries.map((entry) => entry.key)).toEqual(["vllm"]);
     expect(deps.hostCommandExists).toHaveBeenCalledWith("docker");
@@ -225,6 +239,38 @@ describe("detectInferenceProviderHostState", () => {
     expect(logs).toContain("  Managed vLLM install/start requires Docker on PATH.");
     expect(deps.hostCommandExists).toHaveBeenCalledWith("docker");
     expect(deps.dockerCapture).not.toHaveBeenCalled();
+  });
+
+  it("does not probe Docker-only vLLM images for an explicit Podman runtime", () => {
+    const hostCommandExists = vi.fn((command: string) => command === "docker");
+    const dockerCapture = vi.fn(() => "sha256:must-not-be-read\n");
+    const deps = buildDeps({
+      hostCommandExists,
+      dockerCapture,
+      detectVllmProfile: vi.fn(() => ({
+        name: "Linux + NVIDIA GPU",
+        platform: "linux" as const,
+        image: "nvcr.io/nvidia/vllm:test",
+        imageDownloadSizeBytes: 1,
+        defaultModel: {} as never,
+        containerName: "nemoclaw-vllm",
+        dockerRunFlags: [],
+        pullTimeoutSec: 1,
+        loadTimeoutSec: 1,
+      })),
+    });
+
+    const state = detectWithDeps(
+      deps,
+      { type: "nvidia", platform: "linux" },
+      {
+        NEMOCLAW_GATEWAY_RUNTIME: "podman",
+      },
+    );
+
+    expect(state.hasVllmImage).toBe(false);
+    expect(hostCommandExists).not.toHaveBeenCalledWith("docker");
+    expect(dockerCapture).not.toHaveBeenCalled();
   });
 
   it("does not treat curl connection status 000 as a running vLLM", () => {

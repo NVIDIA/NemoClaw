@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { finishTelemetryOperation, recordTelemetryTarget } from "../telemetry/operation";
+import { createManagedProviderAdapter } from "../../adapters/openshell/managed-provider-adapter";
+import { listNativeLocalProviderAuthorities } from "../../state/registry/native-local-provider-authority";
 import { isDeepStrictEqual } from "node:util";
 
 import { buildSelectedOpenShellSubprocessEnv } from "../../adapters/openshell/command-argv";
 import type { OpenShellRuntimeSelection } from "../../adapters/openshell/runtime-selection";
+import { managedImageRuntimeIdentity } from "../../onboard/managed-image/agents";
 import {
   createCliOpenShellSandboxLifecycleFromRunner,
   createCliOpenShellSandboxLookupFromRunner,
@@ -12,6 +16,7 @@ import {
   waitForSandboxDeleteAbsence,
 } from "../../adapters/openshell/sandbox-lifecycle-cli";
 import type { OpenShellSandboxDeleteSubmission } from "../../adapters/openshell/sandbox-lifecycle";
+import type { OpenShellSandboxStateLifecycle } from "../../adapters/openshell/sandbox-lifecycle-sdk";
 import { inspectOpenShellSandboxIdentityFingerprint } from "../../adapters/openshell/sandbox-identity-cli";
 import {
   type PreparedPortableDemoSandboxDestroyAuthority,
@@ -22,10 +27,15 @@ import {
   CURRENT_RUNTIME_PROVIDER_BUNDLES,
   type RuntimeProviderBundle,
   type RuntimeProviderBundleRegistry,
+  normalizeRuntimeProviderIdentity,
   requireRuntimeProviderDestructiveCleanupAuthority,
   resolveRuntimeProviderBundle,
 } from "../../onboard/runtime-provider/access";
-import type { RuntimeProviderDestroyIdentityReceipt } from "../../onboard/runtime-provider/contract";
+import type {
+  RuntimeProviderDestroyIdentityReceipt,
+  RuntimeProviderPrivilegedSandboxCommandResult,
+  RuntimeProviderStoppedSandboxStateCleanupResult,
+} from "../../onboard/runtime-provider/contract";
 import {
   type HostLocalInferenceLifecycleOptions,
   type PreparedHostLocalInferenceAuthority,
@@ -35,6 +45,7 @@ import {
 import {
   type DetachSandboxProvidersResult,
   runSandboxProviderPreDeleteCleanup,
+  retireDestroyedSandboxInferenceProviders,
 } from "../../onboard/sandbox-provider-cleanup";
 import { redact, redactFull } from "../../security/redact";
 import { withMcpLifecycleLock } from "../../state/mcp-lifecycle-lock";
@@ -47,7 +58,11 @@ import {
   type SandboxNameLabeledContainer,
 } from "./destroy-presence";
 import { removeExactOpenShellDockerSandboxContainers } from "../../onboard/openshell-docker-sandbox-containers";
-import { type DestroyRunOpenshell, SANDBOX_DESTROY_TIMEOUT_MS } from "./destroy-gateway";
+import {
+  type DestroyRunOpenshell,
+  SANDBOX_DESTROY_TIMEOUT_MS,
+  createGatewayScopedDestroyRunner,
+} from "./destroy-gateway";
 import {
   finalizeMcpBridgesAfterSandboxDelete,
   McpBridgeError,
@@ -56,10 +71,60 @@ import {
   prepareMcpBridgesForDestroy,
   restoreMcpBridgesAfterDestroyAbort,
 } from "./mcp-bridge";
-import { SandboxWorkspaceCleanupTimeoutError, wipeSandboxState } from "./wipe-state";
+
+import {
+  isCompleteNativeHomeAgent,
+  wipeOwnedAgentNativeHome,
+  wipeNativeHomeWithRecovery,
+} from "./lifecycle/native-home-destroy";
+
+// Keep security redaction at the execution boundary while the lifecycle owner
+// handles protected native files and runtime quiescence.
+export function wipeAgentNativeHome(
+  sandboxName: string,
+  agentName: string,
+  runOpenshell: DestroyRunOpenshell,
+  hostMounts: SandboxEntry["hostMounts"],
+  runPrivileged?: (command: readonly string[]) => RuntimeProviderPrivilegedSandboxCommandResult,
+  clearStoppedNativeHome?: (
+    root: string,
+    protectedPaths: readonly string[],
+  ) => RuntimeProviderStoppedSandboxStateCleanupResult,
+  runAsSandboxUser?: (command: readonly string[]) => RuntimeProviderPrivilegedSandboxCommandResult,
+): void {
+  wipeOwnedAgentNativeHome(
+    redactDestroyError,
+    sandboxName,
+    agentName,
+    runOpenshell,
+    hostMounts,
+    runPrivileged,
+    clearStoppedNativeHome,
+    runAsSandboxUser,
+  );
+}
 
 export function redactDestroyError(error: unknown): string {
   return redactFull(error instanceof Error ? error.message : String(error));
+}
+
+export function stopSandboxInferenceResources(
+  sandboxName: string,
+  sandbox: SandboxEntry | null,
+): void {
+  // Legacy NIM containers belong to Docker, not another sandbox runtime.
+  if (normalizeRuntimeProviderIdentity(sandbox?.openshellDriver) !== "docker") return;
+  const nim = require("../../inference/nim") as {
+    stopNimContainer: (name: string, opts?: { silent?: boolean }) => void;
+    stopNimContainerByName: (name: string) => void;
+  };
+  if (sandbox?.nimContainer) {
+    console.log(`  Stopping NIM for '${sandboxName}'...`);
+    nim.stopNimContainerByName(sandbox.nimContainer);
+  } else {
+    // Older registry entries may not record the convention-named container.
+    nim.stopNimContainer(sandboxName, { silent: true });
+  }
 }
 
 export function retirePortableLifecycleAuthority(sandboxName: string): void {
@@ -87,11 +152,13 @@ type SandboxDestroyExecutionInput = {
   portableContainerAuthority?: PreparedPortableDemoSandboxDestroyAuthority;
   verifyForwardPortsReleased?: () => boolean | Promise<boolean>;
   stopInferenceResources: () => void;
+  onMutationStarted?: () => void;
   runtimeProviders?: RuntimeProviderBundleRegistry;
   deps?: {
     hostLocalInferenceLifecycleOptions?: HostLocalInferenceLifecycleOptions;
     inspectOpenShellSandboxIdentityFingerprint?: typeof inspectOpenShellSandboxIdentityFingerprint;
-    wipeSandboxState?: typeof wipeSandboxState;
+    wipeAgentNativeHome?: typeof wipeAgentNativeHome;
+    openShellLifecycle?: OpenShellSandboxStateLifecycle;
     deleteConvergence?: {
       now?: () => number;
       sleep?: (milliseconds: number) => void;
@@ -157,19 +224,6 @@ async function prepareMcpDestroy(
   return preparation;
 }
 
-function wipeLiveSandbox(
-  sandboxName: string,
-  sandboxRuntimeConfirmedAbsent: boolean,
-  deps: NonNullable<SandboxDestroyExecutionInput["deps"]> = {},
-  selectedRunOpenshell?: DestroyRunOpenshell,
-): void {
-  if (sandboxRuntimeConfirmedAbsent) return;
-  (deps.wipeSandboxState ?? wipeSandboxState)(
-    sandboxName,
-    selectedRunOpenshell ? { runOpenshell: selectedRunOpenshell } : {},
-  );
-}
-
 async function restoreMcpAfterDeleteAbort(
   sandboxName: string,
   preparation: McpDestroyPreparation,
@@ -186,7 +240,11 @@ function describeAcceptedDeleteConvergenceFailure(
   sandboxName: string,
   gatewayName: string,
   convergence: SandboxDeleteConvergenceResult,
-): Readonly<{ deleteOutput: string; gatewayUnreachable: boolean; timedOut: boolean }> {
+): Readonly<{
+  deleteOutput: string;
+  gatewayUnreachable: boolean;
+  timedOut: boolean;
+}> {
   const observation = convergence.lastObservation;
   const prefix = `OpenShell accepted deletion of sandbox '${sandboxName}', but`;
   const preserved = "Local recovery state was preserved.";
@@ -241,7 +299,9 @@ async function finalizeMcpDestroy(
   preparation: McpDestroyPreparation,
   force: boolean,
 ): Promise<void> {
-  await finalizeMcpBridgesAfterSandboxDelete(sandboxName, preparation, { force });
+  await finalizeMcpBridgesAfterSandboxDelete(sandboxName, preparation, {
+    force,
+  });
 }
 
 export async function executeSandboxDestroy({
@@ -260,10 +320,17 @@ export async function executeSandboxDestroy({
   portableContainerAuthority,
   verifyForwardPortsReleased = () => true,
   stopInferenceResources,
+  onMutationStarted,
   runtimeProviders = CURRENT_RUNTIME_PROVIDER_BUNDLES,
   deps = {},
 }: SandboxDestroyExecutionInput): Promise<SandboxDestroyExecutionResult> {
   return withMcpLifecycleLock(sandboxName, async () => {
+    let mutationStarted = false;
+    const markMutationStarted = () => {
+      if (mutationStarted) return;
+      mutationStarted = true;
+      onMutationStarted?.();
+    };
     let destroyRuntimeSelection = mcpRuntimeSelection;
     type IdentityContinuity =
       | { status: "match" }
@@ -275,8 +342,17 @@ export async function executeSandboxDestroy({
       runtimeProviders,
     );
     const pendingCreateIdentity = sandbox?.pendingCreateIdentity;
+    const resolveEffectiveDeleteGatewayName = () =>
+      pendingCreateIdentity?.gatewayName ??
+      destroyRuntimeSelection?.gatewayName ??
+      deleteGatewayName;
+    const expectedSandboxIdentityFingerprint =
+      pendingCreateIdentity?.sandboxIdentityFingerprint ?? expectedContainerIdentityFingerprint;
     const expectedContainerProof: DestroyContainerIdentityProof = expectedRuntimeProviderIdentity
-      ? { identities: undefined, providerIdentity: expectedRuntimeProviderIdentity }
+      ? {
+          identities: undefined,
+          providerIdentity: expectedRuntimeProviderIdentity,
+        }
       : expectedContainerIdentities === undefined
         ? { identities: undefined }
         : { identities: expectedContainerIdentities };
@@ -284,17 +360,22 @@ export async function executeSandboxDestroy({
       verdict: ReturnType<typeof classifyDestroyContainerIdentity>,
     ): DestroyContainerIdentityProof | null => {
       if (verdict.status === "clear") {
-        return { identities: verdict.identity === null ? [] : [verdict.identity] };
+        return {
+          identities: verdict.identity === null ? [] : [verdict.identity],
+        };
       }
       if (verdict.status === "recovery") return { identities: verdict.identities };
       return null;
     };
-    const inspectPendingCreateVerificationContinuity = (): IdentityContinuity => {
-      if (!pendingCreateIdentity) return { status: "match" };
+    const inspectSandboxIdentityContinuity = (): IdentityContinuity => {
+      if (!expectedSandboxIdentityFingerprint) return { status: "match" };
+      const subject = pendingCreateIdentity
+        ? "Pending create sandbox identity"
+        : "Retained sandbox identity";
       if (!getSandbox) {
         return {
           status: "probe-failed",
-          subject: "Pending create sandbox identity",
+          subject,
           detail: "an exact registry reader is unavailable",
         };
       }
@@ -305,8 +386,10 @@ export async function executeSandboxDestroy({
         }
         if (
           sandboxConfirmedAbsent &&
-          expectedContainerIdentities !== undefined &&
-          expectedContainerIdentityFingerprint === pendingCreateIdentity.sandboxIdentityFingerprint
+          (!pendingCreateIdentity ||
+            (expectedContainerIdentities !== undefined &&
+              expectedContainerIdentityFingerprint ===
+                pendingCreateIdentity.sandboxIdentityFingerprint))
         ) {
           return isDeepStrictEqual(readCurrentCheckpoint(), pendingCreateIdentity)
             ? { status: "match" }
@@ -317,30 +400,30 @@ export async function executeSandboxDestroy({
           inspectOpenShellSandboxIdentityFingerprint;
         const liveFingerprint = inspectIdentity({
           sandboxName,
-          gatewayName: pendingCreateIdentity.gatewayName,
+          gatewayName: resolveEffectiveDeleteGatewayName(),
           ...(destroyRuntimeSelection ? { runtimeSelection: destroyRuntimeSelection } : {}),
         });
         if (
-          liveFingerprint !== pendingCreateIdentity.sandboxIdentityFingerprint ||
+          liveFingerprint !== expectedSandboxIdentityFingerprint ||
           !isDeepStrictEqual(readCurrentCheckpoint(), pendingCreateIdentity)
         ) {
           return {
             status: "changed",
-            subject: "Pending create sandbox identity",
+            subject,
           };
         }
         return { status: "match" };
       } catch (error) {
         return {
           status: "probe-failed",
-          subject: "Pending create sandbox identity",
+          subject,
           detail: redactDestroyError(error),
         };
       }
     };
     const inspectIdentityContinuity = (): IdentityContinuity => {
-      const pendingContinuity = inspectPendingCreateVerificationContinuity();
-      if (pendingContinuity.status !== "match") return pendingContinuity;
+      const sandboxContinuity = inspectSandboxIdentityContinuity();
+      if (sandboxContinuity.status !== "match") return sandboxContinuity;
       if (portableContainerAuthority) {
         try {
           portableContainerAuthority.revalidate();
@@ -392,10 +475,16 @@ export async function executeSandboxDestroy({
         return { status: "match" };
       }
       if (verdict.status === "probe-failed") {
-        return { status: "probe-failed", detail: redactDestroyError(verdict.detail) };
+        return {
+          status: "probe-failed",
+          detail: redactDestroyError(verdict.detail),
+        };
       }
       if (verdict.status === "ambiguous") {
-        return { status: "ambiguous", detail: redactDestroyError(verdict.reason) };
+        return {
+          status: "ambiguous",
+          detail: redactDestroyError(verdict.reason),
+        };
       }
       return { status: "changed" };
     };
@@ -496,14 +585,14 @@ export async function executeSandboxDestroy({
       };
     }
     destroyRuntimeSelection = mcpPreparation.runtimeSelection;
-    const selectedRunOpenshell: DestroyRunOpenshell = destroyRuntimeSelection
-      ? (args, options = {}) =>
-          runOpenshell(args, {
-            ...options,
-            env: buildSelectedOpenShellSubprocessEnv(destroyRuntimeSelection!),
-            replaceEnv: true,
-          })
-      : runOpenshell;
+    const effectiveDeleteGatewayName = resolveEffectiveDeleteGatewayName();
+    const selectedRunOpenshell = createGatewayScopedDestroyRunner(
+      runOpenshell,
+      effectiveDeleteGatewayName,
+      destroyRuntimeSelection
+        ? () => buildSelectedOpenShellSubprocessEnv(destroyRuntimeSelection)
+        : undefined,
+    );
     // Prepared-only/incomplete adds have no external resources and are safely
     // discarded during preparation. Remaining entries are the durable exact
     // provider ownership manifest and must survive an unconfirmed delete.
@@ -523,6 +612,7 @@ export async function executeSandboxDestroy({
     }
     if (!hasHostLocalInferenceOwnership) {
       try {
+        markMutationStarted();
         stopInferenceResources();
       } catch (error) {
         const mcpRecoveryFailure = await restoreMcpForAbort();
@@ -530,7 +620,7 @@ export async function executeSandboxDestroy({
           ok: false,
           deleteOutput:
             `Could not stop managed inference resources before sandbox deletion: ${redactDestroyError(error)}. ` +
-            "No workspace wipe, provider cleanup, or sandbox deletion was attempted.",
+            "No provider cleanup or sandbox deletion was attempted.",
           exitCode: 1,
           gatewayUnreachable: false,
           hostLocalInferenceOwnershipRequiresGateway: false,
@@ -549,31 +639,113 @@ export async function executeSandboxDestroy({
         " Managed inference cleanup may already be partial; inspect or restart its resources before retrying.",
       );
     }
-    // An empty `expectedContainerIdentities` is a completed Docker identity
-    // probe with zero matching containers. `undefined` means this runtime
-    // does not use that probe (or Portable owns identity); skip the workspace wipe
-    // only when OpenShell already proved absence. A live labeled Docker
-    // identity still requires a workspace wipe even if the OpenShell list says absent.
     const sandboxRuntimeConfirmedAbsent =
       expectedContainerIdentities?.length === 0 ||
       (expectedContainerIdentities === undefined && sandboxConfirmedAbsent);
-    try {
-      wipeLiveSandbox(sandboxName, sandboxRuntimeConfirmedAbsent, deps, selectedRunOpenshell);
-    } catch (error) {
-      const mcpRecoveryFailure = await restoreMcpForAbort();
-      const workspaceTimedOut = error instanceof SandboxWorkspaceCleanupTimeoutError;
-      return {
-        ok: false,
-        deleteOutput:
-          `${redactDestroyError(error)} No provider cleanup or sandbox deletion was attempted. ` +
-          "Managed inference cleanup may already be partial; inspect or restart its resources before retrying.",
-        exitCode: 1,
-        gatewayUnreachable: false,
-        ...(workspaceTimedOut ? { timedOut: true as const } : {}),
-        hostLocalInferenceOwnershipRequiresGateway: false,
-        mcpOwnershipRequiresGateway: false,
-        mcpRecoveryFailure,
-      };
+    if (sandbox && !sandboxRuntimeConfirmedAbsent) {
+      try {
+        const agentName = sandbox.agent || "openclaw";
+        const registeredSandboxNames = new Set([sandboxName]);
+        for (const entry of listSandboxes?.().sandboxes ?? []) {
+          if (typeof entry.name === "string" && entry.name) registeredSandboxNames.add(entry.name);
+        }
+        let runPrivileged:
+          | ((command: readonly string[]) => RuntimeProviderPrivilegedSandboxCommandResult)
+          | undefined;
+        let clearStoppedNativeHome:
+          | ((
+              root: string,
+              protectedPaths: readonly string[],
+            ) => RuntimeProviderStoppedSandboxStateCleanupResult)
+          | undefined;
+        let runAsSandboxUser:
+          | ((command: readonly string[]) => RuntimeProviderPrivilegedSandboxCommandResult)
+          | undefined;
+        if (runtimeProvider?.lifecycle.supported === true) {
+          const control = runtimeProvider.lifecycle.privilegedSandboxControl;
+          runPrivileged = (command) =>
+            control.execute({
+              sandbox,
+              sandboxName,
+              registeredSandboxNames: [...registeredSandboxNames],
+              command,
+              sanitizeEnvironment: true,
+              timeoutMs: SANDBOX_DESTROY_TIMEOUT_MS,
+              maxOutputBytes: 1024 * 1024,
+              ...(expectedRuntimeProviderIdentity?.resourceHandle
+                ? { expectedResourceHandle: expectedRuntimeProviderIdentity.resourceHandle }
+                : {}),
+            });
+          if (isCompleteNativeHomeAgent(agentName) && control.executeAsSandboxUser) {
+            const identity = managedImageRuntimeIdentity(agentName);
+            runAsSandboxUser = (command) =>
+              control.executeAsSandboxUser!({
+                sandbox,
+                sandboxName,
+                registeredSandboxNames: [...registeredSandboxNames],
+                sandboxUser: `${identity.uid}:${identity.gid}`,
+                command,
+                sanitizeEnvironment: true,
+                timeoutMs: SANDBOX_DESTROY_TIMEOUT_MS,
+                maxOutputBytes: 1024 * 1024,
+                ...(expectedRuntimeProviderIdentity?.resourceHandle
+                  ? { expectedResourceHandle: expectedRuntimeProviderIdentity.resourceHandle }
+                  : {}),
+              });
+          }
+          if (control.clearStoppedNativeHome) {
+            clearStoppedNativeHome = (root, protectedPaths) =>
+              control.clearStoppedNativeHome!({
+                sandbox,
+                sandboxName,
+                registeredSandboxNames: [...registeredSandboxNames],
+                ...(expectedRuntimeProviderIdentity?.resourceHandle
+                  ? { expectedResourceHandle: expectedRuntimeProviderIdentity.resourceHandle }
+                  : {}),
+                root,
+                protectedPaths,
+              });
+          }
+        }
+        markMutationStarted();
+        await wipeNativeHomeWithRecovery({
+          wipe: () =>
+            (deps.wipeAgentNativeHome ?? wipeAgentNativeHome)(
+              sandboxName,
+              agentName,
+              selectedRunOpenshell,
+              sandbox.hostMounts,
+              runPrivileged,
+              clearStoppedNativeHome,
+              runAsSandboxUser,
+            ),
+          agentName,
+          sandboxName,
+          gatewayName: effectiveDeleteGatewayName,
+          liveIdentityFingerprint: sandbox.lifecycleLiveIdentityFingerprint,
+          runtimeProviderId: runtimeProvider?.identity.id,
+          runtimeSelection: destroyRuntimeSelection,
+          lifecycleEnvironment: () =>
+            destroyRuntimeSelection
+              ? buildSelectedOpenShellSubprocessEnv(destroyRuntimeSelection)
+              : process.env,
+          lifecycle: deps.openShellLifecycle,
+          identityMatches: () => inspectIdentityContinuity().status === "match",
+        });
+      } catch (error) {
+        const mcpRecoveryFailure = await restoreMcpForAbort();
+        return {
+          ok: false,
+          deleteOutput:
+            `${redactDestroyError(error)} No provider cleanup or sandbox deletion was attempted. ` +
+            "The sandbox registry entry was preserved so exact cleanup can be retried.",
+          exitCode: 1,
+          gatewayUnreachable: false,
+          hostLocalInferenceOwnershipRequiresGateway: false,
+          mcpOwnershipRequiresGateway: false,
+          mcpRecoveryFailure,
+        };
+      }
     }
     const detachProviders = (): Promise<DetachSandboxProvidersResult> =>
       runSandboxProviderPreDeleteCleanup(sandboxName, {
@@ -587,9 +759,10 @@ export async function executeSandboxDestroy({
         "before provider cleanup",
         preProviderContinuity,
         mcpRecoveryFailure,
-        " Managed inference cleanup and workspace wipe may already have run; inspect those resources before retrying.",
+        " Managed inference cleanup may already have run; inspect those resources before retrying.",
       );
     }
+    markMutationStarted();
     const detachOutcome: DetachSandboxProvidersResult = sandboxConfirmedAbsent
       ? { detached: [], failures: [] }
       : runtimeProvider?.cleanup.supported === true && sandbox
@@ -612,7 +785,7 @@ export async function executeSandboxDestroy({
         "at the delete boundary",
         deleteBoundaryContinuity,
         mcpRecoveryFailure,
-        ` Managed inference cleanup and workspace wipe may already have run; inspect those resources before retrying.${detachedDetail}`,
+        ` Managed inference cleanup may already have run; inspect those resources before retrying.${detachedDetail}`,
       );
     }
     if (
@@ -631,10 +804,10 @@ export async function executeSandboxDestroy({
         mcpRecoveryFailure,
       };
     }
-    const effectiveDeleteGatewayName =
-      pendingCreateIdentity?.gatewayName ??
-      destroyRuntimeSelection?.gatewayName ??
-      deleteGatewayName;
+    const hasNativeLocalAuthority =
+      Boolean(sandbox?.nativeLocalProviderAttachment) ||
+      Boolean(sandbox?.hermesSwitchyard) ||
+      listNativeLocalProviderAuthorities(sandboxName, effectiveDeleteGatewayName).length > 0;
     // A successful preflight absence is already the required OpenShell
     // lifecycle proof. Do not issue a later mutable-name delete that could
     // target a same-name replacement created after that observation.
@@ -700,6 +873,7 @@ export async function executeSandboxDestroy({
       force &&
       !hasMcpOwnership &&
       !hasHostLocalInferenceOwnership &&
+      !hasNativeLocalAuthority &&
       portableContainerAuthority === undefined;
 
     if (deleteFailed && !forcedLocalCleanup) {
@@ -713,7 +887,7 @@ export async function executeSandboxDestroy({
         gatewayUnreachable,
         ...(timedOut ? { timedOut: true as const } : {}),
         hostLocalInferenceOwnershipRequiresGateway:
-          gatewayUnreachable && hasHostLocalInferenceOwnership,
+          gatewayUnreachable && (hasHostLocalInferenceOwnership || hasNativeLocalAuthority),
         mcpOwnershipRequiresGateway: gatewayUnreachable && hasMcpOwnership,
         mcpRecoveryFailure,
         portableLifecycleOwnershipRequiresGateway:
@@ -835,5 +1009,51 @@ export async function executeSandboxDestroy({
       ...(destroyRuntimeSelection ? { runtimeSelection: destroyRuntimeSelection } : {}),
       ...(commonLlamaCppAuthorityRetired ? { commonLlamaCppAuthorityRetired: true as const } : {}),
     };
+  });
+}
+
+/** The destroy owner records its terminal result after cleanup, including explicit exits. */
+export async function recordDestroyCompletion(
+  sandboxName: string,
+  outcome: "completed" | "cancelled" | "failed",
+  exitCode?: number,
+  gatewayName?: string,
+  mutationStarted = false,
+): Promise<void> {
+  const state =
+    outcome === "completed"
+      ? "applied"
+      : outcome === "cancelled" || !mutationStarted
+        ? "unchanged"
+        : "partial";
+  recordTelemetryTarget({
+    scope: "sandbox",
+    sandboxName,
+    gatewayName: gatewayName ?? "",
+    outcome,
+    state,
+  });
+  if (exitCode !== undefined) await finishTelemetryOperation(exitCode);
+}
+
+/** Retire native credentials only after the caller confirms sandbox deletion. */
+export async function retireDestroyedSandboxNativeLocalProvider(
+  sandbox: SandboxEntry,
+  gatewayName: string,
+  runOpenshell: DestroyRunOpenshell,
+  runtimeSelection?: OpenShellRuntimeSelection,
+): Promise<void> {
+  const selectedRunOpenshell: DestroyRunOpenshell | undefined = runtimeSelection
+    ? (args, options = {}) =>
+        runOpenshell(args, {
+          ...options,
+          env: buildSelectedOpenShellSubprocessEnv(runtimeSelection),
+          replaceEnv: true,
+        })
+    : undefined;
+  await retireDestroyedSandboxInferenceProviders({
+    adapter: createManagedProviderAdapter(selectedRunOpenshell),
+    sandbox,
+    gatewayName,
   });
 }

@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { openshellMainProcessSpecEnvValue } from "../../../src/lib/onboard/docker-startup-command-env.ts";
@@ -18,6 +23,11 @@ const HEALTHY_NEW_GATEWAY = [
   "Container runtime: docker",
   "  Starting OpenShell gateway...",
   "Docker-driver gateway is healthy",
+].join("\n");
+const HEALTHY_PODMAN_GATEWAY = [
+  "  ✓ Podman runtime: rootless server 6.1.0 (client 6.1.0), cgroups v2, linux/amd64",
+  "  Starting OpenShell gateway via managed service...",
+  "  ✓ OpenShell gateway managed service is healthy",
 ].join("\n");
 const NON_FALLBACK_DISCLOSURE_CASES = [
   ["native-success", HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS[0]],
@@ -41,7 +51,80 @@ const VALID_MANAGED_AUTHORITY = {
   receipt: { kind: "managed-image", reference: MANAGED_IMAGE_REFERENCE },
 } as unknown as ManagedWorkloadAuthority;
 
+function liveFailedGpuDiagnosticScript(): string {
+  const source = readFileSync(
+    new URL("../live/hermes-gpu-startup.test.ts", import.meta.url),
+    "utf8",
+  );
+  const marker = "String.raw`set -eu\nsandbox_filter=";
+  const start = source.indexOf(marker);
+  expect(start, "Hermes GPU live diagnostic probe missing").toBeGreaterThanOrEqual(0);
+  const bodyStart = start + "String.raw`".length;
+  const end = source.indexOf("`;", bodyStart);
+  expect(end, "Hermes GPU live diagnostic probe unterminated").toBeGreaterThanOrEqual(0);
+  return source
+    .slice(bodyStart, end)
+    .replaceAll('${"${runtime_command[@]}"}', "${runtime_command[@]}");
+}
+
+describe("Hermes GPU failed-container diagnostics", () => {
+  it.each([
+    ["found", 0],
+    ["discovery-failed", 31],
+  ] as const)("uses the exact runtime container identity when %s", (mode, status) => {
+    const root = mkdtempSync(join(tmpdir(), "nemoclaw-hermes-gpu-diagnostic-"));
+    try {
+      const runtime = join(root, "runtime");
+      const id = "a".repeat(64);
+      writeFileSync(
+        runtime,
+        [
+          "#!/bin/bash",
+          'if [ "$1 $2" = "container ps" ]; then',
+          mode === "found" ? `  printf '%s\\n' '${id}'` : "  exit 31",
+          'elif [ "$1 $2" = "container inspect" ]; then',
+          '  printf "%s\\n" "exited 1 false 0"',
+          "else exit 32; fi",
+        ].join("\n"),
+      );
+      chmodSync(runtime, 0o755);
+      const result = spawnSync(
+        "bash",
+        [
+          "-lc",
+          liveFailedGpuDiagnosticScript(),
+          "diagnostic",
+          "label=openshell.ai/sandbox-name=owned",
+          "",
+          runtime,
+        ],
+        { encoding: "utf8", timeout: 5_000 },
+      );
+      expect(result.status, result.stderr).toBe(status);
+      expect(result.stdout.includes(`== exact container ${id} state ==`)).toBe(mode === "found");
+      expect(result.stdout.includes("exited 1 false 0")).toBe(mode === "found");
+      expect(result.stdout).not.toContain("no runtime container found");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("Hermes GPU startup output contract", () => {
+  it("accepts observed Podman managed-service startup output", () => {
+    expect(() =>
+      assertHermesGpuStartupOutputContract("native-success", "podman", HEALTHY_PODMAN_GATEWAY),
+    ).not.toThrow();
+  });
+
+  it.each([
+    ["docker", HEALTHY_PODMAN_GATEWAY],
+    ["podman", HEALTHY_NEW_GATEWAY],
+    ["podman", HEALTHY_PODMAN_GATEWAY.replace(" is healthy", " is unavailable")],
+  ] as const)("rejects a wrong runtime or unhealthy gateway for %s", (runtime, output) => {
+    expect(() => assertHermesGpuStartupOutputContract("native-success", runtime, output)).toThrow();
+  });
+
   it.each(["native-success", "compatibility-only"] as const)(
     "accepts %s output without legacy Docker container progress text (#9362)",
     (route) => {
@@ -103,6 +186,7 @@ describe("Hermes GPU managed-image authority proof", () => {
         OPENSHELL_MAIN_PROCESS_SPEC: openshellMainProcessSpecEnvValue(command, false),
       }),
     ).toEqual(command);
+    expect(command).not.toContain("/usr/local/bin/nemoclaw-managed-bootstrap");
   });
 
   it("retains the legacy OpenShell sandbox-command fallback", () => {

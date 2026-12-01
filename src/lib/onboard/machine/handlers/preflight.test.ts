@@ -1,16 +1,52 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+const sessionHome = await vi.hoisted(async () => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-preflight-session-"));
+  vi.stubEnv("HOME", directory);
+  vi.resetModules();
+  return directory;
+});
 
 import type { GpuDetection } from "../../../inference/nim";
-import { createSession, type Session } from "../../../state/onboard-session";
+import {
+  clearSession,
+  createSession,
+  loadSession,
+  markStepComplete,
+  saveSession,
+  updateSession,
+  type Session,
+} from "../../../state/onboard-session";
 import { persistedProviderNameToSelectionKey } from "../../inference-providers/provider-selection-keys";
-import { resolveSandboxGpuConfig } from "../../sandbox-gpu-mode";
+import {
+  getResumeSandboxGpuOverrides as resolveResumeSandboxGpuOverrides,
+  resolveSandboxGpuConfig,
+  type SandboxGpuMode,
+} from "../../sandbox-gpu-mode";
 import { handlePreflightState, type PreflightStateOptions } from "./preflight";
 
+beforeEach(() => {
+  vi.stubEnv("HOME", sessionHome);
+});
+
+afterAll(() => {
+  vi.unstubAllEnvs();
+  fs.rmSync(sessionHome, { recursive: true, force: true });
+});
+
 type Gpu = GpuDetection | null;
-type SandboxEntry = { sandboxGpuEnabled?: boolean };
+type SandboxEntry = {
+  sandboxGpuEnabled?: boolean;
+  sandboxGpuMode?: SandboxGpuMode;
+  sandboxGpuDevice?: string | null;
+};
 type Host = { cdiNvidiaGpuSpecMissing?: boolean };
 
 function createDeps(
@@ -45,9 +81,14 @@ function createDeps(
       getResumeSandboxGpuOverrides: (
         sandbox: SandboxEntry | null,
         sessionGpuPassthrough: boolean | null | undefined,
+        sessionSelection?: Session["sandboxGpuSelection"],
       ) => {
         if (overrides.getResumeSandboxGpuOverrides) {
-          return overrides.getResumeSandboxGpuOverrides(sandbox, sessionGpuPassthrough);
+          return overrides.getResumeSandboxGpuOverrides(
+            sandbox,
+            sessionGpuPassthrough,
+            sessionSelection,
+          );
         }
         return { flag: "enable" as const, device: "0" };
       },
@@ -495,34 +536,101 @@ describe("handlePreflightState", () => {
     );
   });
 
-  it("rejects a cached resume when host collection exceeds the freshness window (#7411)", async () => {
+  it("closes the cached resume host collection before the gateway wait (#10670)", async () => {
     const session = createSession();
     session.steps.preflight.status = "complete";
-    let currentTime = Date.parse("2026-08-07T12:00:00.000Z");
-    const detectGpu = vi.fn(() => ({ type: "nvidia" }) as Gpu);
-    const bridge = vi.fn();
+    const startedAt = Date.parse("2026-08-07T12:00:00.000Z");
+    let currentTime = startedAt;
+    const stamps: { observedAt?: string; collectedAt?: string; admittedAt: number }[] = [];
     const harness = createDeps({
       now: () => new Date(currentTime),
       assessHost: () => {
-        currentTime += 30_001;
+        currentTime += 20_000;
         return { cdiNvidiaGpuSpecMissing: false };
       },
-      assertOnboardHostReadiness: (_host, _gpu, options) => {
-        expect(options.observedAt).toBe("2026-08-07T12:00:00.000Z");
-        const age = currentTime - Date.parse(options.observedAt as string);
-        expect(age).toBeGreaterThan(30_000);
-        throw new Error("host observations are stale");
+      detectGpuForReadiness: () => {
+        currentTime += 10_001;
+        return { type: "nvidia" } as Gpu;
       },
-      detectGpu,
-      assertRuntimeProviderHealthy: bridge,
+      detectGpu: () => {
+        currentTime += 10_001;
+        return { type: "nvidia" } as Gpu;
+      },
+      assertGatewayReadiness: async () => {
+        currentTime += 10_000;
+      },
+      assertOnboardHostReadiness: (_host, _gpu, options) => {
+        expect(currentTime - Date.parse(options.collectedAt ?? "")).toBeLessThanOrEqual(30_000);
+        stamps.push({
+          observedAt: options.observedAt,
+          collectedAt: options.collectedAt,
+          admittedAt: currentTime,
+        });
+      },
     });
 
-    await expect(
-      handlePreflightState({ ...baseOptions(harness.deps, session), resume: true }),
-    ).rejects.toThrow("host observations are stale");
-    expect(detectGpu).not.toHaveBeenCalled();
-    expect(bridge).not.toHaveBeenCalled();
+    await handlePreflightState({ ...baseOptions(harness.deps, session), resume: true });
+
+    const [first, second] = stamps;
+    expect(stamps).toHaveLength(2);
+    expect(first?.observedAt).toBe("2026-08-07T12:00:00.000Z");
+    // The host probes ran for longer than the reuse window. Their duration is
+    // provenance, not age: `collectedAt` closes the collection after them.
+    expect(Date.parse(first?.collectedAt ?? "")).toBe(startedAt + 30_001);
+    // The gateway wait falls after that stamp, so the window still charges it.
+    expect((first?.admittedAt ?? 0) - Date.parse(first?.collectedAt ?? "")).toBe(10_000);
+    expect(Date.parse(second?.collectedAt ?? "") - Date.parse(second?.observedAt ?? "")).toBe(
+      30_001,
+    );
+    expect((second?.admittedAt ?? 0) - Date.parse(second?.collectedAt ?? "")).toBe(10_000);
   });
+
+  it.each([
+    { checkpoint: "first", firstWait: 45_000, secondWait: 0, gpuEffects: 0 },
+    { checkpoint: "second", firstWait: 0, secondWait: 45_000, gpuEffects: 1 },
+  ])(
+    "stops cached resume effects after the $checkpoint gateway wait expires host facts (#10670)",
+    async ({ firstWait, secondWait, gpuEffects }) => {
+      const session = createSession();
+      session.steps.preflight.status = "complete";
+      let currentTime = Date.parse("2026-08-07T12:00:00.000Z");
+      const gatewayDelay = vi.fn().mockReturnValueOnce(firstWait).mockReturnValueOnce(secondWait);
+      const detectGpu = vi.fn(() => ({ type: "nvidia" }) as Gpu);
+      const assertRuntimeProviderHealthy = vi.fn();
+      const validateSandboxGpuPreflight = vi.fn();
+      const assertOnboardHostReadiness = vi.fn<
+        ReturnType<typeof baseOptions>["deps"]["assertOnboardHostReadiness"]
+      >((_host, _gpu, options) => {
+        expect(currentTime - Date.parse(options.collectedAt ?? "")).toBeLessThanOrEqual(30_000);
+      });
+      const harness = createDeps({
+        now: () => new Date(currentTime),
+        assessHost: () => {
+          currentTime += 20_000;
+          return { cdiNvidiaGpuSpecMissing: false };
+        },
+        detectGpuForReadiness: () => {
+          currentTime += 10_001;
+          return { type: "nvidia" } as Gpu;
+        },
+        detectGpu,
+        assertGatewayReadiness: async () => {
+          currentTime += gatewayDelay();
+        },
+        assertOnboardHostReadiness,
+        assertRuntimeProviderHealthy,
+        validateSandboxGpuPreflight,
+      });
+
+      await expect(
+        handlePreflightState({ ...baseOptions(harness.deps, session), resume: true }),
+      ).rejects.toThrow();
+      expect(assertOnboardHostReadiness).toHaveBeenCalledTimes(gpuEffects + 1);
+      expect(detectGpu).toHaveBeenCalledTimes(gpuEffects);
+      expect(assertRuntimeProviderHealthy).not.toHaveBeenCalled();
+      expect(validateSandboxGpuPreflight).not.toHaveBeenCalled();
+    },
+  );
 
   it("restores saved sandbox GPU intent only when resume has no explicit override", async () => {
     const session = createSession();
@@ -539,7 +647,11 @@ describe("handlePreflightState", () => {
     });
 
     expect(getSandbox).toHaveBeenCalledWith("saved");
-    expect(getResumeSandboxGpuOverrides).toHaveBeenCalledWith({ sandboxGpuEnabled: true }, true);
+    expect(getResumeSandboxGpuOverrides).toHaveBeenCalledWith(
+      { sandboxGpuEnabled: true },
+      true,
+      undefined,
+    );
     expect(result.resumeHasResolvedGpuIntent).toBe(true);
     expect(result.effectiveSandboxGpuFlag).toBe("enable");
     expect(result.effectiveSandboxGpuDevice).toBe("1");
@@ -565,4 +677,40 @@ describe("handlePreflightState", () => {
     expect(result.session?.gpuPassthrough).toBe(true);
     expect(harness.deps.updateSession).toHaveBeenCalledOnce();
   });
+
+  it.each([
+    { mode: "auto", flag: null, device: null },
+    { mode: "1", flag: "enable", device: "nvidia.com/gpu=0" },
+    { mode: "0", flag: "disable", device: null },
+  ] as const)(
+    "retains GPU mode $mode through a saved preflight before sandbox creation",
+    async (choice) => {
+      const initial = saveSession(createSession({ sandboxName: "my-assistant" }));
+      const harness = createDeps({
+        getSandbox: () => null,
+        getResumeSandboxGpuOverrides: (entry, passthrough, selection) =>
+          resolveResumeSandboxGpuOverrides(entry, passthrough ?? undefined, selection),
+        resolveSandboxGpuConfig,
+        recordStepComplete: async () => markStepComplete("preflight"),
+        recordStateSkipped: async () => loadSession()!,
+        updateSession,
+      });
+      try {
+        const first = await handlePreflightState({
+          ...baseOptions(harness.deps, initial),
+          explicitSandboxGpuFlag: choice.flag,
+          sandboxGpuDevice: choice.device,
+        });
+        const saved = loadSession()!;
+        const resumed = await handlePreflightState({
+          ...baseOptions(harness.deps, saved),
+          resume: true,
+        });
+        expect(resumed.sandboxGpuConfig).toEqual(first.sandboxGpuConfig);
+        expect(resumed.sandboxGpuConfig.mode).toBe(choice.mode);
+      } finally {
+        clearSession();
+      }
+    },
+  );
 });

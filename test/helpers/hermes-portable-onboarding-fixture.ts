@@ -46,6 +46,14 @@ import { registryEntryGatewayPort } from "../../src/lib/state/gateway-registry";
 
 export const HERMES_PORTABLE_TEST_POLICY = "version: 1\nnetwork_policies: {}\n";
 
+type Mutable<Value> = { -readonly [Key in keyof Value]: Value[Key] };
+
+type MutableHermesPortableOnboardingInput = Mutable<
+  Omit<HermesPortableOnboardingInput, "buildContext">
+> & {
+  buildContext: Mutable<HermesPortableOnboardingInput["buildContext"]>;
+};
+
 const CONTAINER_ID = "a".repeat(64);
 const IMAGE_ID = "b".repeat(64);
 export const HERMES_PORTABLE_TEST_SANDBOX_ID = "sandbox-id-1";
@@ -214,7 +222,10 @@ function matchingRegistryEntry(
   };
 }
 
-export function createHermesPortableTestInput(stateDir: string, policyPath: string) {
+export function createHermesPortableTestInput(
+  stateDir: string,
+  policyPath: string,
+): MutableHermesPortableOnboardingInput {
   const uid = process.getuid!();
   const sourceDockerfilePath = `ghcr.io/nvidia/nemoclaw/hermes@sha256:${"a".repeat(64)}`;
   return {
@@ -223,21 +234,14 @@ export function createHermesPortableTestInput(stateDir: string, policyPath: stri
     lifecycleGeneration: "generation-1",
     stateDir,
     createPolicyPath: policyPath,
-    createArgv: [
-      "/usr/bin/openshell",
-      "sandbox",
-      "create",
-      "-g",
-      "nemoclaw",
-      "--from",
-      sourceDockerfilePath,
-      "--name",
-      "alpha",
-      "--policy",
+    createRequest: {
+      sandboxName: "alpha",
+      target: { kind: "named", gatewayName: "nemoclaw" },
+      source: { reference: sourceDockerfilePath },
       policyPath,
-      "--",
-      ...startupArgv(),
-    ],
+      startupCommand: startupArgv(),
+      environment: {},
+    },
     runtimeAuthority: {
       schemaVersion: 1,
       kind: "podman",
@@ -327,8 +331,11 @@ export interface HermesPortableTransactionFixtureOptions {
   }>["compareAndSetRegistryGatewayPort"];
   registerSandbox?: HermesPortableOnboardingDeps<{ ready: true }>["registerSandbox"];
   createSandbox?: HermesPortableOnboardingDeps<{ ready: true }>["createSandbox"];
-  expectedBuildContextPath?: string;
-  expectedDockerfilePath?: string;
+  buildStatus?: number;
+  inspectImageStatus?: number;
+  inspectImageId?: string;
+  pushStatus?: number;
+  imageAvailable?: boolean;
   policySource?: string | Buffer;
 }
 
@@ -360,6 +367,31 @@ export function createHermesPortableTransactionFixture(
       string,
       () => { status: number | null; stdout: string; stderr: string }
     >([
+      [
+        "build --quiet",
+        () => {
+          events.push("image-build");
+          return { status: options.buildStatus ?? 0, stdout: "", stderr: "" };
+        },
+      ],
+      [
+        "image inspect",
+        () => {
+          events.push("image-inspect");
+          return {
+            status: options.inspectImageStatus ?? 0,
+            stdout: `${options.inspectImageId ?? `sha256:${IMAGE_ID}`}\n`,
+            stderr: "",
+          };
+        },
+      ],
+      [
+        "push --quiet",
+        () => {
+          events.push("image-push");
+          return { status: options.pushStatus ?? 0, stdout: "", stderr: "" };
+        },
+      ],
       ["ps", () => ({ status: 0, stdout: `${CONTAINER_ID}\n`, stderr: "" })],
       [
         "container inspect",
@@ -419,6 +451,10 @@ export function createHermesPortableTransactionFixture(
       events.push(args.includes("--base") ? "policy-base" : "policy-full");
       return result(String(options.policySource ?? HERMES_PORTABLE_TEST_POLICY));
     },
+    imageAvailable: async () => {
+      events.push("image-visible");
+      return options.imageAvailable ?? true;
+    },
     observeSandbox:
       options.observeSandbox ??
       (() =>
@@ -435,24 +471,19 @@ export function createHermesPortableTransactionFixture(
     ...(options.readSandboxReadyPublicationClockMs
       ? { readSandboxReadyPublicationClockMs: options.readSandboxReadyPublicationClockMs }
       : {}),
-    createSandbox: async (argv, buildContextPath, effectivePolicySourcePath) => {
+    createSandbox: async (request, effectivePolicySourcePath) => {
       events.push("create");
       if (options.createSandbox) {
-        const created = await options.createSandbox(
-          argv,
-          buildContextPath,
-          effectivePolicySourcePath,
-        );
+        const created = await options.createSandbox(request, effectivePolicySourcePath);
         present = true;
         return created;
       }
-      const policyIndex = argv.indexOf("--policy");
-      expect(argv[policyIndex + 1]).toContain("policy.");
-      expect(argv[policyIndex + 1]).toBe(effectivePolicySourcePath);
-      expect(argv[argv.indexOf("--from") + 1]).toBe(
-        options.expectedDockerfilePath ?? "/private/staged-hermes/Dockerfile",
+      expect(request.policyPath).toContain("policy.");
+      expect(request.policyPath).toBe(effectivePolicySourcePath);
+      expect(request.source.reference).toMatch(
+        /^127\.0\.0\.1:\d+\/nemoclaw-sandbox-local:[a-f0-9-]{36}$/u,
       );
-      expect(buildContextPath).toBe(options.expectedBuildContextPath ?? "/private/staged-hermes");
+      expect(request.workingDirectory).toBeUndefined();
       present = true;
       return { ready: true };
     },

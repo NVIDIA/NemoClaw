@@ -8,8 +8,14 @@ import {
   expectExportRefusal,
 } from "../../../../test/support/config-export-harness";
 import os from "node:os";
-import { describe, expect, it, vi } from "vitest";
+import YAML from "yaml";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createV1ParseConsumer } from "../../../../test/support/v1-parse-consumer";
+import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
+
+import { asExportedConfig } from "../../../../test/support/config-export-document";
 import { createOllamaExportProbe } from "../../inference/ollama/proxy";
+import { MessagingSetupApplier } from "../../messaging/applier/setup-applier";
 import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
 import type { ObservedOllamaProxy } from "../../inference/ollama/proxy-observation";
 import { getSandboxEntryInference } from "../../state/registry-entry-view";
@@ -54,6 +60,7 @@ function ollamaProbe(observed: ObservedOllamaProxy) {
 function mockOllamaSource(model: string = "qwen3.5:9b") {
   vi.spyOn(os, "platform").mockReturnValue("linux");
   const { source, observed } = ollamaSource(model);
+  source.messaging = { schemaVersion: 1, plan: MessagingSetupApplier.emptyPlan(source.name) };
   mockSupportedLiveSource(3, 3, source);
   const effective = configuration();
   effective.policy.network_policies.api.endpoints = [
@@ -134,34 +141,57 @@ describe("attached Ollama export pipeline", () => {
       readProfile: () => Promise.reject({ code: 5 }),
     },
   ])(
-    "exports the $name binding without reading gateway credentials (#11857)",
+    "exports the $name binding without reading gateway credentials (#11857, #12012)",
     async ({ workspace, credentialEnv, readProfile, model = "qwen3.5:9b" }) => {
       const { source, probe, readCredential, localProvider } = mockOllamaSource(model);
       source.credentialEnv = credentialEnv;
       localProvider.profileWorkspace = workspace;
       raw.getProviderProfile.mockImplementation(readProfile);
       const { result, writeStdout, publish } = await exportLiveSource();
-      expect(result).toMatchObject({
-        ok: false,
-        failure: {
-          kind: "observation",
-          findings: [
-            {
-              field: "spec.inferenceProviders",
-              category: "unsupported",
-              diagnostic:
-                "V1alpha1 export currently supports hosted inference; managed vLLM and Ollama compatibility are deferred.",
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+      const document = asExportedConfig(YAML.parse(writeStdout.mock.calls[0]![0]));
+      expect(document.spec.inferenceProviders).toEqual({
+        local: { provider: "openai", api: "openai-completions", serviceRef: "ollama-auth" },
+      });
+      expect(document.spec.services).toEqual({
+        "ollama-auth": {
+          kind: "ollamaProxy",
+          image: `REPLACE-ME@sha256:${"0".repeat(64)}`,
+          endpoint: "http://172.30.48.1:11440/v1",
+          upstream: {
+            endpoint: "http://127.0.0.1:11439/v1",
+            model: {
+              name: model,
+              digest: "a".repeat(64),
             },
-          ],
+          },
         },
       });
+      const sandbox = document.spec.sandboxes.alpha!;
+      expect(sandbox.agent.inference.routes[0]).toMatchObject({
+        providerRef: "local",
+        overrides: { model },
+      });
+      expect(writeStdout.mock.calls[0]![0]).not.toContain("credential");
+      expect(writeStdout.mock.calls[0]![0]).toContain(
+        "\n# placeholder services.ollama-auth.image: ",
+      );
       expect(probe.readActiveConfig).toHaveBeenCalledWith(11440);
       expect(probe.readDaemonModels).toHaveBeenCalledWith(11439);
       expect(readCredential).not.toHaveBeenCalled();
-      expect(writeStdout).not.toHaveBeenCalled();
       expect(publish).not.toHaveBeenCalled();
     },
   );
+
+  it("refuses a stable proxy-port drift without publication (#12012)", async () => {
+    const { observed } = mockOllamaSource();
+    observed.serving.proxy.hostPort = 21_435;
+    vi.mocked(createOllamaExportProbe).mockReturnValue(ollamaProbe(observed));
+    expectExportRefusal(await exportLiveSource(), {
+      field: "spec.services[].upstream",
+      category: "drifted",
+    });
+  });
 
   it.each([
     {
@@ -279,6 +309,25 @@ describe("attached Ollama export pipeline", () => {
         .mockRejectedValueOnce({ code: 5 })
         .mockResolvedValueOnce(presentProfile);
       expectExportRefusal(await exportLiveSource(), { category: "unstable-source" });
+    },
+  );
+});
+
+describe("managed Ollama export on the pinned v1 SDK (#14580)", () => {
+  const consumer = createV1ParseConsumer();
+  afterAll(consumer.dispose);
+
+  it.runIf(process.env.NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY === "1")(
+    "parses with Document::parse",
+    testTimeoutOptions(15 * 60_000),
+    async () => {
+      const { source } = mockOllamaSource("qwen3.5:9b");
+      source.credentialEnv = null;
+      raw.getProviderProfile.mockImplementation(() => Promise.resolve(openAiProviderProfile()));
+      const { result, writeStdout } = await exportLiveSource();
+      expect(result).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+      const { document } = consumer.parse(writeStdout.mock.calls[0]![0]);
+      expect(Object.values(document.spec.services)).toHaveLength(1);
     },
   );
 });

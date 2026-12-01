@@ -27,6 +27,7 @@ It retains the repository architecture, conventions, and validation contracts.
 Package-specific guides:
 
 - Messaging architecture and channel migration guidance: [`src/lib/messaging/AGENTS.md`](../../src/lib/messaging/AGENTS.md)
+- Provider profile ownership, import points, and retained catalog dependencies: [provider profile inventory](provider-profile-inventory.md)
 
 ## Quick Reference
 
@@ -50,7 +51,7 @@ Package-specific guides:
 | Run E2E support tests | `npx vitest run --project e2e-support` |
 | Run live E2E targets | `npm run test:live-e2e` |
 | Run plugin tests | `cd nemoclaw && npm test` |
-| Validate a routine PR diff with `pre-commit`, `commit-msg`, and `pre-push` checks | `npm run validate:pr` |
+| Validate a committed diff outside publication | `npm run validate:pr`; follow `CONTRIBUTING.md` |
 | Run the narrow custom repository checks used by lint and hooks | `npm run checks:repository` |
 | Run the broad repo-wide pre-commit and coverage baseline | `npm run check` |
 | Type-check CLI | `npm run typecheck:cli` |
@@ -90,7 +91,8 @@ When writing tests:
 - Import CLI source from ordinary tests. Put genuine compiled-artifact assertions under `test/package-contract/`.
 - Keep project globs disjoint and exhaustive; `npm run test:projects:check` compares filesystem candidates with Vitest and rejects missing, overlapping, or unexpected membership.
 - Follow `test/README.md` for regression evidence, source-shape exceptions, assertion, cleanup, language, and title contracts.
-- Use `npm run test:changed` or `npm run test:watch` for focused CLI, plugin, and E2E-support feedback. Add only concrete opaque-input mappings to `test/helpers/vitest-watch-triggers.ts` when the import graph cannot see a YAML, Python, shell, generated, or workflow dependency.
+- Use `npm run test:changed` for CLI, integration, plugin, and E2E-support feedback.
+  It includes opaque-input mappings in one-shot runs; `npm run test:watch` retains the focused watch projects. Add only concrete opaque-input mappings to `test/helpers/vitest-watch-triggers.ts` when the import graph cannot see a YAML, Python, shell, generated, or workflow dependency.
 - Use `npm run test:shuffle -- --sequence.seed=<seed>` to replay a printed test-order seed. Use `npm run test:diagnose:leaks` for async-resource or shutdown-hang diagnostics; both commands keep coverage disabled, and leak diagnostics can accompany exit code 0 when assertions pass.
 - Mock external dependencies; don't call real NVIDIA APIs in unit tests
 - E2E tests run on ephemeral Brev cloud instances
@@ -157,9 +159,13 @@ All hooks managed by [prek](https://prek.j178.dev/) (installed via `npm install`
 |------|-----------|
 | **pre-commit** | Cheap structural and file-local checks, including fixers, formatters, and linters |
 | **commit-msg** | commitlint (Conventional Commits) |
-| **pre-push** | Path-scoped incremental CLI/plugin TypeScript checks and checked-JavaScript checks |
+| **pre-push** | Publication validation, path-scoped incremental CLI/plugin TypeScript checks, and checked-JavaScript checks |
 
-`npm run validate:pr` requires a clean committed tree and runs read-only formatting checks.
+The installed pre-push hook runs publication validation with `scripts/checks/validate-pr.mts --pre-push`.
+This mode requires a clean committed tree and runs read-only formatting checks without invoking pre-push hooks recursively.
+The outer hook runs the applicable compiler checks separately.
+Follow the [publication procedure](../skills/nemoclaw-contributor-create-pr/references/validation.md)
+for hook repair, execution isolation, and publication; a standalone command does not replace the hook.
 The repository-check runner reports durations and selects checks from changed paths, including deletions.
 Compiler hooks share content-based local result reuse with explicit validation. Changed or unavailable
 inputs require execution; reuse does not replace trusted validation or independent CI.

@@ -4,6 +4,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { normalizeNativeLocalProviderAttachment } from "../../../src/lib/inference/native-local/contract.ts";
+import { getSandbox } from "../../../src/lib/state/registry.ts";
 import { containsAnswer } from "../../helpers/e2e-answer-assertions.ts";
 import { execTimeout, testTimeout } from "../../helpers/timeouts.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
@@ -15,8 +17,10 @@ import { resultText } from "../fixtures/clients/command.ts";
 import { type HostCliClient } from "../fixtures/clients/host.ts";
 import { type SandboxClient, validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
+import { nativeLocalChatCommand } from "../fixtures/native-local-chat.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
+import { cleanupOllama } from "./gpu-e2e-ollama.ts";
 
 const SANDBOX_NAME = process.env.NEMOCLAW_SANDBOX_NAME ?? "e2e-gpu-double";
 const PROXY_PORT = process.env.NEMOCLAW_OLLAMA_PROXY_PORT ?? "11435";
@@ -75,30 +79,7 @@ async function preCleanup(host: HostCliClient, sandbox: SandboxClient): Promise<
       timeoutMs: 60_000,
     })
     .catch(() => undefined);
-  await host
-    .command(
-      "bash",
-      [
-        "-lc",
-        String.raw`set +e
-status=0
-for pattern in '[o]llama serve' '[o]llama-auth-proxy'; do
-  pkill -f "$pattern"
-  rc=$?
-  case "$rc" in
-    0|1) ;;
-    *) status="$rc" ;;
-  esac
-done
-exit "$status"`,
-      ],
-      {
-        artifactName: "pre-cleanup-ollama-processes",
-        env: env(),
-        timeoutMs: 30_000,
-      },
-    )
-    .catch(() => undefined);
+  await cleanupOllama(host, "pre-cleanup-ollama-processes").catch(() => undefined);
 }
 
 async function httpStatus(host: HostCliClient, url: string, artifactName: string, token?: string) {
@@ -140,12 +121,18 @@ async function expectSandboxInference42(
   model: string,
   artifactName: string,
 ): Promise<void> {
+  // OpenClaw local inference uses a sandbox-owned provider behind the auth proxy, not the shared
+  // gateway route (#13293). Re-read it after re-onboarding recreates the sandbox. A missing
+  // attachment yields an unresolvable host, which fails the request assertion below.
+  const endpoint =
+    normalizeNativeLocalProviderAttachment(getSandbox(SANDBOX_NAME)?.nativeLocalProviderAttachment)
+      ?.endpointUrl ?? "http://missing-native-local-attachment.invalid/v1";
   const response = await sandbox.exec(
     SANDBOX_NAME,
     [
       "sh",
       "-lc",
-      `curl -fsS --max-time 120 https://inference.local/v1/chat/completions -H 'Content-Type: application/json' --data '${chatRequest(model)}' | ${parseReplyCommand()}`,
+      `${nativeLocalChatCommand(endpoint, chatRequest(model), "-fsS")} | ${parseReplyCommand()}`,
     ],
     {
       artifactName,
@@ -192,7 +179,7 @@ test(
         "the persisted Ollama auth-proxy token works after first onboard",
         "nemoclaw onboard --non-interactive --yes recreates the sandbox",
         "the running proxy accepts the persisted token after re-onboard and rejects unauthenticated/wrong-token requests",
-        "sandbox inference.local reaches Ollama after re-onboard",
+        "the sandbox-owned native provider reaches Ollama after first onboard and re-onboard",
       ],
     });
 
@@ -211,28 +198,7 @@ test(
     }
 
     cleanupRegistry.trackDisposable("stop gpu double-onboard Ollama processes", async () => {
-      const stop = await host.command(
-        "bash",
-        [
-          "-lc",
-          String.raw`set +e
-status=0
-for pattern in '[o]llama serve' '[o]llama-auth-proxy'; do
-  pkill -f "$pattern"
-  rc=$?
-  case "$rc" in
-    0|1) ;;
-    *) status="$rc" ;;
-  esac
-done
-exit "$status"`,
-        ],
-        {
-          artifactName: "cleanup-ollama-processes",
-          env: env(),
-          timeoutMs: 30_000,
-        },
-      );
+      const stop = await cleanupOllama(host, "cleanup-ollama-processes");
       expect(stop.exitCode, resultText(stop)).toBe(0);
     });
     const gatewayCleanupOptions = {
@@ -307,18 +273,7 @@ exit "$status"`,
       },
     );
     expect(installOllama.exitCode, resultText(installOllama)).toBe(0);
-    await host.command(
-      "bash",
-      [
-        "-lc",
-        "systemctl --user stop ollama 2>/dev/null || true; systemctl stop ollama 2>/dev/null || true; pkill -f 'ollama serve' 2>/dev/null || true; pkill -f 'ollama-auth-proxy' 2>/dev/null || true",
-      ],
-      {
-        artifactName: "phase-1-stop-preexisting-ollama",
-        env: env(),
-        timeoutMs: 60_000,
-      },
-    );
+    await cleanupOllama(host, "phase-1-stop-preexisting-ollama");
 
     progress.phase("perform first Ollama onboard");
     const first = await host.command("bash", ["install.sh", "--non-interactive"], {

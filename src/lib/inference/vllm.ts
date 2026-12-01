@@ -19,12 +19,12 @@ import {
   dockerStop,
 } from "../adapters/docker";
 import { createBearerAuthConfig } from "../adapters/http/auth-config";
-import { buildValidatedCurlCommandArgs } from "../adapters/http/curl-args";
 import { runCurlProbe } from "../adapters/http/probe";
 import { CLI_NAME } from "../cli/branding";
 import { warnLine } from "../cli/terminal-style";
 import { markPhaseActivity } from "../core/phase-activity";
 import { VLLM_PORT } from "../core/vllm-port";
+import { readVllmStartupLogExcerpts, vllmEndpointReady } from "./vllm/startup-observations";
 import { isAffirmativeAnswer } from "../onboard/prompt-helpers";
 import { redact, redactFull, runCapture, shellQuote } from "../runner";
 import { isSafeModelId } from "../validation";
@@ -34,7 +34,6 @@ import {
 } from "./model-acquisition/hugging-face";
 import { getGpuIndicesByName } from "./nim";
 import {
-  buildLocalDualStationDockerEnv,
   buildLocalManagedVllmDockerEnv,
   buildRemoteVllmDockerEnv,
   buildVllmDockerEnv,
@@ -64,6 +63,7 @@ import {
   NEMOCLAW_VLLM_GPU_DEVICE_ENV,
   normalizeVllmGpuDevice,
   parseVllmExtraServeArgs,
+  resolveVllmModelAlias,
   resolveVllmGpuMemoryUtilization,
   VLLM_EXTRA_ARGS_ENV,
   VLLM_MODELS,
@@ -275,6 +275,21 @@ export function selectVllmGpuDevice(profile: VllmProfile, device: string): VllmP
       ? () => replaceVllmGpuRequest(profile.buildDockerRunFlags!(), normalized)
       : undefined,
   };
+}
+
+/**
+ * Render the catalog's pinned download size for the pre-install declaration.
+ *
+ * The operator commits to the download at the `Continue?` gate, which runs
+ * before any pull or model fetch, so the size has to be on that screen; the
+ * onboarding review screen prints the same estimate only after the install
+ * finished (#12207). A recipe without a pinned size keeps the plain wording
+ * instead of declaring an invented number.
+ */
+function declaredDownloadSize(bytes: number | undefined): string {
+  return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0
+    ? ` (${formatStorageBytes(BigInt(Math.ceil(bytes)))})`
+    : "";
 }
 
 function printHfDownloadAuthentication(nonInteractive: boolean): void {
@@ -706,6 +721,8 @@ export async function pullImage(
   // The profile-specific maximum still bounds the complete pull operation.
   const result = await dockerPullWithProgressWatchdog(profile.image, {
     env: dockerEnv,
+    // The watchdog's generic env merge can reintroduce ambient Docker routing.
+    spawnImpl: (args, options) => dockerSpawn(args, { ...options, env: dockerEnv }),
     maxTimeoutMs: profile.pullTimeoutSec * 1000,
     logLine: emit,
   });
@@ -780,9 +797,7 @@ export function buildVllmRunArgs(
   if (model.managedBearerAuth && !/^[a-f0-9]{64}$/.test(managedApiKey)) {
     throw new Error("Managed host-local vLLM requires a valid host-global API key");
   }
-  const managedPublishHost = model.managedBearerAuth
-    ? validateManagedVllmBridgeHost(managedBridgeHost ?? "")
-    : null;
+  const managedPublishHost = validateManagedVllmBridgeHost(managedBridgeHost ?? "");
   return [
     "--pull=never",
     "--init",
@@ -814,8 +829,9 @@ export function buildVllmRunArgs(
         ]
       : []),
     "-p",
-    `${model.managedBearerAuth ? "127.0.0.1:" : ""}${String(VLLM_PORT)}:8000`,
-    ...(model.managedBearerAuth ? ["-p", `${managedPublishHost}:${String(VLLM_PORT)}:8000`] : []),
+    `127.0.0.1:${String(VLLM_PORT)}:8000`,
+    "-p",
+    `${managedPublishHost}:${String(VLLM_PORT)}:8000`,
     "--name",
     containerName,
     "--entrypoint",
@@ -947,6 +963,7 @@ export function resolveVllmModelRuntime(
       fixedServeCommand: runtime.fixedServeCommand,
       managedBearerAuth: runtime.managedBearerAuth,
       trustRemoteCode: runtime.trustRemoteCode,
+      reviewedCode: runtime.reviewedCode,
       runtime,
     },
   };
@@ -1021,7 +1038,7 @@ function inspectVllmContainerOwnershipInDockerEnv(
         "--format",
         format,
       ],
-      { env, timeout: 10_000 },
+      { env, replaceEnv: true, timeout: 10_000 },
     ).trim();
     if (!output) return { kind: "absent" };
 
@@ -1053,30 +1070,12 @@ function inspectVllmContainerOwnershipInDockerEnv(
   }
 }
 
-function inspectVllmContainerOwnership(containerName: string): VllmContainerOwnership {
-  // A managed dual-Station head always lives on the physical host's default
-  // daemon. Inspect it before following ambient single-host Docker routing so
-  // DOCKER_HOST, DOCKER_CONTEXT, or Docker's persisted currentContext cannot
-  // hide the pair from running-state detection or replacement guards.
-  const canonicalOwnership = inspectVllmContainerOwnershipInDockerEnv(
-    containerName,
-    buildLocalDualStationDockerEnv(),
-  );
-  if (canonicalOwnership.kind === "dual-managed" || canonicalOwnership.kind === "unknown") {
-    return canonicalOwnership;
-  }
-
-  return inspectVllmContainerOwnershipInDockerEnv(containerName, buildVllmDockerEnv());
-}
-
 function vllmContainerReplacementTarget(
   containerName: string,
-  dockerEnv?: Record<string, string>,
+  dockerEnv: Record<string, string>,
   expectedContainerId?: string,
 ): { ok: true; containerId?: string } | { ok: false; reason: string } {
-  const ownership = dockerEnv
-    ? inspectVllmContainerOwnershipInDockerEnv(containerName, dockerEnv)
-    : inspectVllmContainerOwnership(containerName);
+  const ownership = inspectVllmContainerOwnershipInDockerEnv(containerName, dockerEnv);
   if (ownership.kind === "foreign") {
     return {
       ok: false,
@@ -1117,7 +1116,10 @@ export function isNemoClawManagedVllmRunning(): boolean {
   } catch {
     return false;
   }
-  const ownership = inspectVllmContainerOwnership(NEMOCLAW_VLLM_CONTAINER_NAME);
+  const ownership = inspectVllmContainerOwnershipInDockerEnv(
+    NEMOCLAW_VLLM_CONTAINER_NAME,
+    buildLocalManagedVllmDockerEnv(),
+  );
   return (ownership.kind === "managed" || ownership.kind === "dual-managed") && ownership.running;
 }
 
@@ -1206,10 +1208,29 @@ export async function persistConfiguredManagedVllmRuntimeReceipt(): Promise<Pers
   }
 }
 
+function preflightHostLocalVllmContainer(
+  profile: VllmProfile,
+  dockerEnv: Record<string, string>,
+  resolveBridgeHost: (dockerEnv: Record<string, string>) => string = (env) =>
+    resolveManagedVllmBridgeHost(dockerCapture, env),
+  expectedReplacementContainerId?: string,
+): { ok: true } | { ok: false; reason: string } {
+  try {
+    validateManagedVllmBridgeHost(resolveBridgeHost(dockerEnv));
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message };
+  }
+  return vllmContainerReplacementTarget(
+    profile.containerName,
+    dockerEnv,
+    expectedReplacementContainerId,
+  );
+}
+
 function startContainer(
   profile: VllmProfile,
   model: VllmModelDef,
-  dockerEnv: Record<string, string> = buildVllmDockerEnv(),
+  dockerEnv: Record<string, string>,
   resolveBridgeHost: (dockerEnv: Record<string, string>) => string = (env) =>
     resolveManagedVllmBridgeHost(dockerCapture, env),
   expectedReplacementContainerId?: string,
@@ -1233,7 +1254,7 @@ function startContainer(
       model,
       resolvedFlags,
       commandEnv,
-      model.managedBearerAuth ? resolveBridgeHost(dockerEnv) : undefined,
+      resolveBridgeHost(dockerEnv),
     );
   } catch (err) {
     return { ok: false, reason: (err as Error).message };
@@ -1242,19 +1263,21 @@ function startContainer(
   // avoids deleting an unrelated same-name container if the name changes hands.
   const replacement = vllmContainerReplacementTarget(
     profile.containerName,
-    model.managedBearerAuth || expectedReplacementContainerId !== undefined ? dockerEnv : undefined,
+    dockerEnv,
     expectedReplacementContainerId,
   );
   if (!replacement.ok) return replacement;
   if (replacement.containerId) {
     dockerForceRm(replacement.containerId, {
       env: dockerEnv,
+      replaceEnv: true,
       ignoreError: true,
       suppressOutput: true,
     });
   }
   const result = dockerRunDetached(runArgs, {
     env: dockerEnv,
+    replaceEnv: true,
     ignoreError: true,
     suppressOutput: true,
   });
@@ -1266,40 +1289,6 @@ function startContainer(
     return { ok: false, reason: "the launched vLLM container identity could not be verified" };
   }
   return { ok: true, containerId: launched.containerId };
-}
-
-function vllmEndpointReady(baseUrl?: string): boolean {
-  if (baseUrl) {
-    // The dual-Station /v1 surface is bearer-protected. vLLM deliberately
-    // leaves /health outside its auth middleware, so readiness can stay
-    // secret-free while onboarding separately validates model inventory with
-    // the persisted key.
-    return runCurlProbe(
-      ["-sS", "--connect-timeout", "2", "--max-time", "5", `${baseUrl.replace(/\/+$/, "")}/health`],
-      { pinnedAddresses: [] },
-    ).ok;
-  }
-  const response = runCapture(
-    [
-      "curl",
-      ...buildValidatedCurlCommandArgs([
-        "-sf",
-        "--connect-timeout",
-        "2",
-        "--max-time",
-        "5",
-        `http://127.0.0.1:${String(VLLM_PORT)}/v1/models`,
-      ]),
-    ],
-    { ignoreError: true },
-  ).trim();
-  if (!response) return false;
-  try {
-    const parsed = JSON.parse(response) as { data?: unknown };
-    return Array.isArray(parsed.data);
-  } catch {
-    return false;
-  }
 }
 
 function verifyDualStationVllmAuthBoundary(
@@ -1374,30 +1363,21 @@ function sanitizeContainerLogOutput(output: string): string {
   return redact(redactFull(normalizedOutput));
 }
 
-function readContainerLogTail(
+async function printContainerLogTail(
   profile: VllmProfile,
-  lineCount = 80,
-  dockerEnv: Record<string, string> = buildVllmDockerEnv(),
-): string[] {
-  const output = dockerCapture(["logs", "--tail", String(lineCount), profile.containerName], {
-    env: dockerEnv,
-    ignoreError: true,
-    includeStderr: true,
-  }).trim();
-  if (!output) return [];
-  const safeOutput = sanitizeContainerLogOutput(output);
-  return safeOutput.split(/\r?\n/).slice(-lineCount);
-}
-
-function printContainerLogTail(
-  profile: VllmProfile,
-  dockerEnv: Record<string, string> = buildVllmDockerEnv(),
-): void {
-  const tail = readContainerLogTail(profile, 80, dockerEnv);
-  if (tail.length === 0) return;
-  process.stderr.write(`  --- Last ${String(tail.length)} vLLM log lines: ---\n`);
-  for (const line of tail) process.stderr.write(`    ${line}\n`);
-  process.stderr.write("  ---\n");
+  dockerEnv: Record<string, string>,
+): Promise<void> {
+  const excerpts = await readVllmStartupLogExcerpts(profile.containerName, dockerEnv, {
+    dockerCapture,
+    dockerSpawn,
+  });
+  for (const { lines, suffix } of excerpts) {
+    if (lines.length === 0) continue;
+    const tail = sanitizeContainerLogOutput(lines.join("\n")).split("\n").slice(-80);
+    process.stderr.write(`  --- Last ${String(tail.length)} vLLM log lines${suffix}: ---\n`);
+    for (const line of tail) process.stderr.write(`    ${line}\n`);
+    process.stderr.write("  ---\n");
+  }
 }
 
 // Poll the real OpenAI-compatible models endpoint for the legacy local path,
@@ -1427,7 +1407,7 @@ function waitForVllmReady(
 
     function poll(): void {
       if (resolved) return;
-      if (vllmEndpointReady(baseUrl)) {
+      if (vllmEndpointReady(baseUrl, runCapture)) {
         emit(`vLLM is serving on :${String(VLLM_PORT)}`);
         done({ ok: true });
         return;
@@ -1469,6 +1449,7 @@ function containerRestartCount(
 ): number {
   const out = dockerCapture(["inspect", "--format", "{{.RestartCount}}", profile.containerName], {
     env: dockerEnv,
+    replaceEnv: true,
     ignoreError: true,
   }).trim();
   const restarts = Number(out);
@@ -1481,7 +1462,7 @@ function containerStillRunning(
 ): boolean {
   const out = dockerCapture(
     ["ps", "--filter", `name=${profile.containerName}`, "--format", "{{.Names}}"],
-    { env: dockerEnv, ignoreError: true },
+    { env: dockerEnv, replaceEnv: true, ignoreError: true },
   ).trim();
   return out === profile.containerName;
 }
@@ -1676,8 +1657,8 @@ function printManagedStorageWarning({
   }
   console.error("  Useful diagnostics:");
   if (includeImage) {
-    console.error("    docker system df");
-    console.error("    docker info --format '{{.DockerRootDir}}'");
+    console.error("    docker --context default system df");
+    console.error("    docker --context default info --format '{{.DockerRootDir}}'");
   }
   console.error('    df -h "$HOME/.cache/huggingface"');
 }
@@ -1714,6 +1695,7 @@ async function managedStorageAccepted(
         dockerInfo: () =>
           dockerCapture(["info", "--format", "{{json .}}"], {
             env: dockerEnv,
+            replaceEnv: true,
             ignoreError: true,
             timeout: 10_000,
           }),
@@ -1861,10 +1843,12 @@ function resolveVllmInstallSelectionEnv(
 ): VllmInstallSelectionEnv {
   const resumedModel = String(modelIntent ?? "").trim();
   const environmentModel = String(env.NEMOCLAW_VLLM_MODEL ?? "").trim();
+  const registeredModel = resolveVllmModelAlias(resumedModel);
   if (
     resumedModel &&
     environmentModel &&
-    resumedModel.toLowerCase() !== environmentModel.toLowerCase()
+    resumedModel.toLowerCase() !== environmentModel.toLowerCase() &&
+    !(registeredModel && vllmModelMatchesAlias(registeredModel, environmentModel))
   ) {
     return { ok: false };
   }
@@ -1979,6 +1963,7 @@ function adoptableServingPortHolder(
   // inspection. The fixed name can change hands between Docker commands.
   const published = dockerCapture(["port", ownership.containerId, "8000"], {
     env: dockerEnv,
+    replaceEnv: true,
     ignoreError: true,
     timeout: 10_000,
   })
@@ -2010,6 +1995,7 @@ export function imageIsCached(
   return Boolean(
     dockerImageInspectFormat("{{.Id}}", profile.image, {
       env: dockerEnv,
+      replaceEnv: true,
       ignoreError: true,
       timeout: 10_000,
     }).trim(),
@@ -2054,6 +2040,28 @@ export async function installVllm(
   }
 }
 
+function resolveVllmInstallRuntime(
+  profile: VllmProfile,
+  model: VllmModelDef,
+  catalogSelection: MaterializedHostLocalVllmSelection | undefined,
+): { profile: VllmProfile; model: VllmModelDef } {
+  // Catalog selection already owns model arguments and authentication; apply only its container runtime.
+  if (catalogSelection) return { profile: resolveVllmRuntimeProfile(profile, model), model };
+  return resolveVllmModelRuntime(profile, model);
+}
+
+function isFixedVllmInstallProfile(profile: VllmProfile): boolean {
+  // A platform's menu default is not yet a selected fixed recipe. Resolve operator
+  // intent first; materialized recipes retain their fixed-command restrictions.
+  return (
+    profile.defaultModel.fixedServeCommand === true &&
+    (Boolean(profile.servingCatalog) ||
+      !profile.defaultModel.runtimeVariants?.some(
+        (variant) => variant.selection === "automatic" && variant.fixedServeCommand === true,
+      ))
+  );
+}
+
 async function runVllmInstall(
   profile: VllmProfile,
   opts: InstallVllmOptions,
@@ -2072,7 +2080,7 @@ async function runVllmInstall(
     configuredPeer,
     configuredManagedClusterPeers,
   } = selection;
-  const fixedServeCommand = profile.defaultModel.fixedServeCommand === true;
+  const fixedServeCommand = isFixedVllmInstallProfile(profile);
   if (fixedServeCommand) {
     if (
       (!hostLocalSelection && explicitModel) ||
@@ -2275,14 +2283,11 @@ async function runVllmInstall(
     return { ok: false };
   }
   let runtimeProfile: VllmProfile;
-  if (
-    hostLocalSelection ||
-    (profile.platform === "station" && configuredPeer.length > 0 && usesStationPair)
-  ) {
+  if (profile.platform === "station" && configuredPeer.length > 0 && usesStationPair) {
     runtimeProfile = profile;
   } else {
     try {
-      const runtime = resolveVllmModelRuntime(profile, model);
+      const runtime = resolveVllmInstallRuntime(profile, model, hostLocalSelection);
       runtimeProfile = runtime.profile;
       model = runtime.model;
     } catch (err) {
@@ -2357,7 +2362,6 @@ async function runVllmInstall(
   // Port 25000 is not checked here: it belongs to the managed-cluster
   // rendezvous contract and this single-node path never binds it.
   let recoveredHostLocalContainerId: string | undefined;
-  let recoveredHostLocalDockerEnv: Record<string, string> | undefined;
   const servingPort = await opts.checkServingPort?.(VLLM_PORT);
   if (servingPort && !servingPort.ok) {
     // An interrupted host-local install can leave its authenticated managed
@@ -2383,7 +2387,6 @@ async function runVllmInstall(
         }
         recoveredHostLocalContainerId = adopted;
       }
-      recoveredHostLocalDockerEnv = hostLocalDockerEnv;
     } catch (error) {
       console.error(
         `  vLLM install failed: managed host-local vLLM recovery could not verify the container: ${(error as Error).message}`,
@@ -2396,6 +2399,18 @@ async function runVllmInstall(
 
   console.log("");
   console.log(`  vLLM (${runtimeProfile.name}):`);
+  if (hostLocalSelection?.displayName) {
+    console.log(`    Selected for your hardware: ${hostLocalSelection.displayName}`);
+    console.log(`    Context limit: ${String(model.maxModelLen)} tokens`);
+  }
+  // A catalog selection always knows its preset and recipe, but only a recipe
+  // that pins a catalog receipt copies them onto the runtime profile, so the
+  // selection is the more complete source for this declaration.
+  const declaredCatalogIdentity = hostLocalSelection ?? runtimeProfile.servingCatalog;
+  if (declaredCatalogIdentity) {
+    console.log(`    Serving profile: ${declaredCatalogIdentity.presetId}`);
+    console.log(`    Recipe: ${declaredCatalogIdentity.recipeId}`);
+  }
   console.log(`    Image: ${runtimeProfile.image}`);
   console.log(
     `    Model: ${model.id}${modelSource === "env" ? " (NEMOCLAW_VLLM_MODEL override)" : ""}`,
@@ -2413,8 +2428,16 @@ async function runVllmInstall(
       `    Fabric: ${dualStationPlan.rails.map((rail) => rail.subnet).join(", ")} (RoCEv2 GID ${String(dualStationPlan.roceGidIndex)})`,
     );
   }
-  if (!opts.hasImage) console.log("    Image download on first run, cached after");
-  console.log("    Model download on first run, cached after");
+  if (!opts.hasImage) {
+    console.log(
+      `    Image download on first run${declaredDownloadSize(runtimeProfile.imageDownloadSizeBytes)}, cached after`,
+    );
+  }
+  console.log(
+    `    Model download on first run${declaredDownloadSize(
+      runtimeProfile.modelDownloadSizeBytes ?? model.downloadSizeBytes,
+    )}, cached after`,
+  );
   printHfDownloadAuthentication(opts.nonInteractive);
   console.log("");
 
@@ -2424,10 +2447,7 @@ async function runVllmInstall(
   if (!proceed) return { ok: false };
 
   let hostLocalApiKey: string | null = null;
-  let localDockerEnv = dualStationPlan
-    ? buildLocalDualStationDockerEnv()
-    : (recoveredHostLocalDockerEnv ??
-      (model.managedBearerAuth ? buildLocalManagedVllmDockerEnv() : buildVllmDockerEnv()));
+  let localDockerEnv = buildLocalManagedVllmDockerEnv();
   let gpuMemoryWarningShown = false;
   const reportGpuMemoryWarning = (result: GpuMemoryPreflightResult): void => {
     if (!result.ok || !result.warning || gpuMemoryWarningShown) return;
@@ -2476,15 +2496,14 @@ async function runVllmInstall(
       return { ok: false };
     }
   } else {
-    const replacement = vllmContainerReplacementTarget(
-      runtimeProfile.containerName,
-      model.managedBearerAuth || recoveredHostLocalContainerId !== undefined
-        ? localDockerEnv
-        : undefined,
+    const preflight = preflightHostLocalVllmContainer(
+      runtimeProfile,
+      localDockerEnv,
+      opts.resolveManagedBridgeHost,
       recoveredHostLocalContainerId,
     );
-    if (!replacement.ok) {
-      console.error(`  vLLM install failed: ${replacement.reason}`);
+    if (!preflight.ok) {
+      console.error(`  vLLM install failed: ${preflight.reason}`);
       return { ok: false };
     }
   }
@@ -2680,7 +2699,7 @@ async function runVllmInstall(
 
         const ready = await waitForVllmReady(runtimeProfile, start.baseUrl, localDockerEnv);
         if (!ready.ok) {
-          printContainerLogTail(runtimeProfile, localDockerEnv);
+          await printContainerLogTail(runtimeProfile, localDockerEnv);
           await rollbackStartedPair();
           console.error(`  vLLM install failed: ${String(ready.reason)}`);
           return { ok: false };
@@ -2775,6 +2794,7 @@ async function runVllmInstall(
     if (!hostLocalApiKey) {
       dockerForceRm(start.containerId, {
         env: localDockerEnv,
+        replaceEnv: true,
         ignoreError: true,
         suppressOutput: true,
       });
@@ -2790,6 +2810,7 @@ async function runVllmInstall(
     } catch (error) {
       dockerForceRm(start.containerId, {
         env: localDockerEnv,
+        replaceEnv: true,
         ignoreError: true,
         suppressOutput: true,
       });
@@ -2810,9 +2831,10 @@ async function runVllmInstall(
     : undefined;
   const ready = await waitForVllmReady(runtimeProfile, hostLocalBaseUrl, localDockerEnv);
   if (!ready.ok) {
-    printContainerLogTail(runtimeProfile, localDockerEnv);
+    await printContainerLogTail(runtimeProfile, localDockerEnv);
     dockerStop(runtimeProfile.containerName, {
       env: localDockerEnv,
+      replaceEnv: true,
       ignoreError: true,
       suppressOutput: true,
     });
@@ -2838,6 +2860,7 @@ async function runVllmInstall(
     if (!authBoundary.ok) {
       dockerStop(runtimeProfile.containerName, {
         env: localDockerEnv,
+        replaceEnv: true,
         ignoreError: true,
         suppressOutput: true,
       });

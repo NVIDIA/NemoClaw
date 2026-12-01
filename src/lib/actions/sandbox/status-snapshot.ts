@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import type { OpenShellStateRpcIssue } from "../../adapters/openshell/gateway-drift";
@@ -19,6 +20,8 @@ import { retryUntilAsync } from "../../core/retry";
 import { withStdoutRedirectedToStderr } from "../../cli/stdout-guard";
 import {
   getLlamaCppRouteDetails,
+  normalizeNativeNvidiaProviderAttachment,
+  normalizeNativeLocalProviderAttachment,
   type GatewayInference,
   type LlamaCppRouteDetails,
   planInferenceRouteReconcile,
@@ -30,15 +33,23 @@ import {
   type ProviderHealthStatus,
   probeProviderHealth,
 } from "../../inference/health";
-import type { ServingProfileProvenance } from "../../inference/serving/types";
 import {
   type DcodeAutoApprovalMode,
   normalizeDcodeAutoApprovalMode,
 } from "../../onboard/dcode-auto-approval";
-import { resolveSandboxGatewayName } from "../../onboard/gateway-binding";
-import { getGatewayPresets } from "../../policy";
+import {
+  GATEWAY_PORT,
+  resolveGatewayName,
+  resolveSandboxGatewayName,
+} from "../../onboard/gateway-binding/identity";
 import { redact } from "../../security/redact";
 import * as registry from "../../state/registry";
+import {
+  findSandboxAcrossGatewayRoots,
+  listPublishedSandboxNamesAcrossGatewayRoots,
+  listPublishedSandboxesAcrossGatewayRoots,
+  recordSandboxStopIntentAcrossGatewayRoots,
+} from "../../state/registry/cross-port";
 import { canSandboxGatewayRouteRealign } from "./connect-inference-gateway";
 import { getSandboxDockerRuntime } from "./docker-health";
 import type { SandboxGatewayState } from "./gateway-state";
@@ -48,11 +59,23 @@ import {
   getSandboxGatewayStateForStatus,
 } from "./gateway-state";
 import {
+  hasSwitchyardStatusIntent,
+  probeSwitchyardStatusInference,
+  HermesNvidiaCredentialRejectedError,
+  HermesNvidiaCredentialVerifierMissingError,
+  verifyHermesNvidiaCredential,
+  readNativeStatusSelection,
   buildSandboxInferenceRouteHealth,
   isTransientInferenceInvocationFailure,
   type ProbeSandboxInferenceInvocation,
   probeSandboxInferenceGatewayHealth,
   runSandboxInferenceInvocationProbe,
+  verifyNativeNvidiaStatusAttachment,
+  verifyNativeLocalStatusAttachment,
+  verifyNativeHostedStatusAttachment,
+  type VerifyNativeLocalStatusAttachment,
+  type VerifyNativeHostedStatusAttachment,
+  type VerifyNativeNvidiaStatusAttachment,
 } from "./inference-route-health";
 import {
   getSandboxStatusPreflight,
@@ -68,6 +91,18 @@ import {
   type TerminalRuntimeOomProbeResult,
 } from "./terminal-runtime-health";
 
+const unlockedStatusRead = new AsyncLocalStorage<boolean>();
+
+/** Run a best-effort status read that may observe transitional ordinary sandbox state. */
+export function withUnlockedSandboxStatusRead<T>(operation: () => Promise<T> | T): Promise<T> | T {
+  return unlockedStatusRead.run(true, operation);
+}
+
+/** Whether status is running in the best-effort ordinary-host read path. */
+export function isUnlockedSandboxStatusRead(): boolean {
+  return unlockedStatusRead.getStore() === true;
+}
+
 type ProbeProviderHealth = (
   provider: string,
   options?: ProviderHealthProbeOptions,
@@ -76,6 +111,7 @@ type ProbeSandboxInferenceGatewayHealth = (
   ...args: Parameters<typeof probeSandboxInferenceGatewayHealth>
 ) => ReturnType<typeof probeSandboxInferenceGatewayHealth>;
 type DelayInferenceRecoveryProbe = (delayMs: number) => Promise<void>;
+type GetGatewayPresets = (typeof import("../../policy"))["getGatewayPresets"];
 
 const INFERENCE_PROBE_ATTEMPTS = 3;
 const INFERENCE_PROBE_RETRY_DELAY_MS = 2_000;
@@ -92,10 +128,12 @@ export function getSandboxStatusInferenceHealth(
   currentProvider: unknown,
   currentModel: unknown,
   probeProviderHealthImpl: ProbeProviderHealth = probeProviderHealth,
+  recordedEndpointUrl?: unknown,
 ): ProviderHealthStatus | null {
   if (!gatewayPresent || typeof currentProvider !== "string") return null;
   return probeProviderHealthImpl(currentProvider, {
     model: typeof currentModel === "string" ? currentModel : undefined,
+    ...(typeof recordedEndpointUrl === "string" ? { recordedEndpointUrl } : {}),
   });
 }
 
@@ -112,6 +150,7 @@ export function maybeGetSandboxStatusInferenceHealth(
   currentProvider: unknown,
   currentModel: unknown,
   probeProviderHealthImpl?: ProbeProviderHealth,
+  recordedEndpointUrl?: unknown,
 ): ProviderHealthStatus | null {
   if (suppressInferenceProbe) return null;
   return getSandboxStatusInferenceHealth(
@@ -119,12 +158,17 @@ export function maybeGetSandboxStatusInferenceHealth(
     currentProvider,
     currentModel,
     probeProviderHealthImpl,
+    recordedEndpointUrl,
   );
 }
 
 /** True when the authoritative inference route must make status exit nonzero. */
 export function isInferenceHealthFailing(inferenceHealth: ProviderHealthStatus | null): boolean {
-  return Boolean(inferenceHealth && (!inferenceHealth.probed || !inferenceHealth.ok));
+  return Boolean(
+    inferenceHealth &&
+    !(inferenceHealth.ok && inferenceHealth.degraded === true) &&
+    (!inferenceHealth.probed || !inferenceHealth.ok),
+  );
 }
 
 /** Validate user-editable mount state before it reaches JSON or terminal output. */
@@ -169,7 +213,7 @@ export interface SandboxStatusReport {
   agentLoadError?: string;
   model: string;
   provider: string;
-  servingProfileProvenance: ServingProfileProvenance | null;
+  servingProfileProvenance: NonNullable<registry.SandboxEntry["servingProfileProvenance"]> | null;
   llamaCpp?: LlamaCppRouteDetails | null;
   recordedRoute: RecordedInferenceRoute | null;
   liveRoute: GatewayInference | null;
@@ -179,6 +223,8 @@ export interface SandboxStatusReport {
   portableLifecyclePhase?: "pending" | "configuring" | "active";
   gatewayState: string;
   inferenceHealth: ProviderHealthStatus | null;
+  /** True when host-fence contention suppresses inference-health and invocation probes. */
+  inferenceProbeSuppressed?: boolean;
   rpcIssue: { kind: "image_drift" | "host_process_drift" | "protobuf_mismatch" } | null;
   hostGpuDetected: boolean;
   sandboxGpuEnabled: boolean;
@@ -248,6 +294,12 @@ export function resolveSandboxStatusDcodeAutoApprovalMode(
   return normalizeDcodeAutoApprovalMode(sandbox.dcodeAutoApprovalMode);
 }
 
+export function resolveSandboxStatusSessionGatewayName(sandbox: registry.SandboxEntry): string {
+  return sandbox.gatewayName != null || sandbox.gatewayPort != null
+    ? resolveSandboxGatewayName(sandbox)
+    : resolveGatewayName(GATEWAY_PORT);
+}
+
 export function resolveSandboxStatusAgent(agentName = "openclaw"): SandboxStatusAgentInfo {
   let agentDisplayName = agentName === "openclaw" ? "OpenClaw" : agentName;
   let agentRuntime: SandboxStatusAgentInfo["agentRuntime"] = "gateway";
@@ -301,9 +353,14 @@ function loadRecoverSandboxProcesses(): RecoverSandboxProcesses {
 }
 
 interface CollectSandboxStatusSnapshotDeps {
+  switchyardPreflight?: Parameters<typeof probeSwitchyardStatusInference>[0]["observe"];
+  verifyHermesNvidiaCredentialImpl?: typeof import("./inference-route-health").verifyHermesNvidiaCredential;
+  findSandboxAcrossGatewayRoots?: typeof findSandboxAcrossGatewayRoots;
+  listPublishedSandboxNamesAcrossGatewayRoots?: typeof listPublishedSandboxNamesAcrossGatewayRoots;
+  listPublishedSandboxesAcrossGatewayRoots?: typeof listPublishedSandboxesAcrossGatewayRoots;
   getSandbox?: typeof registry.getSandbox;
-  updateSandbox?: typeof registry.updateSandbox;
-  listSandboxes?: typeof registry.listSandboxes;
+  recordSandboxStopIntent?: typeof recordSandboxStopIntentAcrossGatewayRoots;
+  captureOpenshellForStatusImpl?: typeof captureOpenshellForStatus;
   inferenceRouteObserver?: OpenShellInferenceRouteObserver;
   probeProviderHealthImpl?: ProbeProviderHealth;
   probeSandboxInferenceGatewayHealthImpl?: ProbeSandboxInferenceGatewayHealth;
@@ -315,8 +372,11 @@ interface CollectSandboxStatusSnapshotDeps {
   recoverSandboxProcesses?: RecoverSandboxProcesses;
   reconcile?: ReconcileSandboxGatewayState;
   getSandboxStatusPreflightImpl?: typeof getSandboxStatusPreflight;
-  getGatewayPresets?: typeof getGatewayPresets;
+  getGatewayPresets?: GetGatewayPresets;
   inspectManagedLlamaCppOwnership?: typeof inspectManagedLlamaCppOwnership;
+  verifyNativeNvidiaProviderAttachmentImpl?: VerifyNativeNvidiaStatusAttachment;
+  verifyNativeLocalProviderAttachmentImpl?: VerifyNativeLocalStatusAttachment;
+  verifyNativeHostedProviderAttachmentImpl?: VerifyNativeHostedStatusAttachment;
 }
 
 function sanitizedStatusDetail(error: unknown): string {
@@ -396,9 +456,7 @@ async function refreshPreflightAfterDockerRecovery(
 
 function reportInferenceProbeError(error: unknown, writer: (message: string) => void): void {
   const detail = sanitizedStatusDetail(error);
-  writer(
-    `  Warning: the authoritative inference.local probe could not run: ${detail || "unknown error"}`,
-  );
+  writer(`  Warning: the sandbox inference probe could not run: ${detail || "unknown error"}`);
 }
 
 function reportInferenceProbeRetry(
@@ -431,6 +489,7 @@ function reportInferenceProbeRetry(
 export async function collectSandboxStatusSnapshot(
   sandboxName: string,
   opts: {
+    sandboxEntry?: registry.SandboxEntry | null;
     suppressInferenceProbe?: boolean;
     preflight?: SandboxStatusPreflightResult;
     deps?: CollectSandboxStatusSnapshotDeps;
@@ -442,7 +501,9 @@ export async function collectSandboxStatusSnapshot(
       const entry = registry.getSandbox(name);
       return entry && registry.isPublishedSandboxRegistration(entry) ? entry : null;
     });
-  const sb = getSandbox(sandboxName);
+  const sb = Object.hasOwn(opts, "sandboxEntry")
+    ? (opts.sandboxEntry ?? null)
+    : getSandbox(sandboxName);
   const initialPreflight =
     opts.preflight ??
     (sb?.stopped
@@ -453,9 +514,11 @@ export async function collectSandboxStatusSnapshot(
     ((name: string) =>
       getReconciledSandboxGatewayState(name, {
         getState: getSandboxGatewayStateForStatus,
-        ...(initialPreflight?.intentionalStopConfirmed
-          ? { gatewayRecovery: "observe" as const }
-          : {}),
+        ...(isUnlockedSandboxStatusRead()
+          ? { gatewayRecovery: "observe" as const, selectOwningGateway: false }
+          : initialPreflight?.intentionalStopConfirmed
+            ? { gatewayRecovery: "observe" as const }
+            : {}),
       }));
   let lookup: SandboxGatewayState;
   try {
@@ -468,15 +531,15 @@ export async function collectSandboxStatusSnapshot(
     };
   }
   if (
+    !isUnlockedSandboxStatusRead() &&
     sb?.stopped === true &&
     lookup.state === "present" &&
     (lookup.phase === "Ready" || lookup.phase === "Running") &&
     !initialPreflight?.failure &&
     !initialPreflight?.intentionalStopConfirmed &&
-    !registry.recordSandboxStopIntent(
+    !(opts.deps?.recordSandboxStopIntent ?? recordSandboxStopIntentAcrossGatewayRoots)(
       sandboxName,
       false,
-      opts.deps?.updateSandbox ?? registry.updateSandbox,
     )
   ) {
     lookup = {
@@ -496,6 +559,7 @@ export async function collectSandboxStatusSnapshot(
     !initialPreflight?.intentionalStopConfirmed;
   let recoveredManagedGateway = false;
   if (
+    !isUnlockedSandboxStatusRead() &&
     lookup.state === "present" &&
     (lookup.recoveredSandbox || managedOpenClawDeliveryMustBeProven)
   ) {
@@ -538,20 +602,30 @@ export async function collectSandboxStatusSnapshot(
         )
       : undefined;
   const suppressInferenceProbe =
-    (postRecoveryPreflight ?? initialPreflight)?.suppressInferenceProbe ??
-    opts.suppressInferenceProbe === true;
+    isUnlockedSandboxStatusRead() ||
+    ((postRecoveryPreflight ?? initialPreflight)?.suppressInferenceProbe ??
+      opts.suppressInferenceProbe === true);
+  const nativeSelection = readNativeStatusSelection(sb);
+  const switchyardRequested = hasSwitchyardStatusIntent(sb);
+  const { attachment: nativeAttachment, label: nativeLabel } = nativeSelection;
+  let nativeAttachmentFailure = nativeSelection.failure;
+  const nativeProvider = Boolean(
+    switchyardRequested || nativeAttachment || nativeAttachmentFailure,
+  );
   let liveResult: OpenShellInferenceRouteResult | null = null;
   let gatewayName: string | null = null;
   if (lookup.state === "present") {
     try {
       gatewayName = resolveSandboxGatewayName(sb);
-      const observer =
-        opts.deps?.inferenceRouteObserver ??
-        createCliOpenShellInferenceRouteObserver(captureOpenshellForStatus);
-      liveResult = await observer.observeInferenceRoute({
-        target: { kind: "named", gatewayName },
-        timeoutMs: getStatusProbeTimeoutMs(),
-      });
+      if (!nativeProvider) {
+        const observer =
+          opts.deps?.inferenceRouteObserver ??
+          createCliOpenShellInferenceRouteObserver(captureOpenshellForStatus);
+        liveResult = await observer.observeInferenceRoute({
+          target: { kind: "named", gatewayName },
+          timeoutMs: getStatusProbeTimeoutMs(),
+        });
+      }
     } catch {
       // Invalid persisted gateway bindings and failed reads stay fail-closed:
       // never substitute the selected/default gateway's inference route.
@@ -589,8 +663,63 @@ export async function collectSandboxStatusSnapshot(
   // as drift instead of being mislabeled as this sandbox's configuration.
   const currentModel = sb ? sb.model || "unknown" : (live && live.model) || "unknown";
   const currentProvider = sb ? sb.provider || "unknown" : (live && live.provider) || "unknown";
+  if (
+    !isUnlockedSandboxStatusRead() &&
+    !suppressInferenceProbe &&
+    lookup.state === "present" &&
+    nativeProvider &&
+    !switchyardRequested &&
+    sb
+  ) {
+    const expected = nativeAttachment;
+    if (!gatewayName || !expected) {
+      nativeAttachmentFailure =
+        `Native ${nativeLabel} provider attachment is unavailable for sandbox '${sandboxName}'. ` +
+        `Recreate the sandbox to restore native ${nativeLabel} inference.`;
+    } else {
+      try {
+        const nvidia = normalizeNativeNvidiaProviderAttachment(expected);
+        const local =
+          sb.nativeLocalProviderAttachment === undefined
+            ? undefined
+            : normalizeNativeLocalProviderAttachment(sb.nativeLocalProviderAttachment);
+        if (local) {
+          await (
+            opts.deps?.verifyNativeLocalProviderAttachmentImpl ?? verifyNativeLocalStatusAttachment
+          )({
+            gatewayName,
+            sandboxName,
+            expected: local,
+          });
+        } else if (nvidia) {
+          await verifyNativeNvidiaStatusAttachment({
+            gatewayName,
+            sandboxName,
+            expected: nvidia,
+            ...(opts.deps?.verifyNativeNvidiaProviderAttachmentImpl
+              ? { verify: opts.deps.verifyNativeNvidiaProviderAttachmentImpl }
+              : {}),
+          });
+        } else {
+          await verifyNativeHostedStatusAttachment({
+            gatewayName,
+            sandboxName,
+            expected,
+            ...(opts.deps?.verifyNativeHostedProviderAttachmentImpl
+              ? { verify: opts.deps.verifyNativeHostedProviderAttachmentImpl }
+              : {}),
+          });
+        }
+      } catch (error) {
+        const detail = sanitizedStatusDetail(error);
+        nativeAttachmentFailure =
+          `Native ${nativeLabel} provider '${nativeAttachment.providerName}' is unavailable for sandbox '${sandboxName}'` +
+          `${detail ? `: ${detail}` : "."} Recreate the sandbox to restore native ${nativeLabel} inference.`;
+      }
+    }
+  }
   const routeDriftPlan =
-    sb && sb.provider && sb.model
+    !nativeProvider && sb && sb.provider && sb.model
       ? planInferenceRouteReconcile(live, { provider: sb.provider, model: sb.model })
       : null;
   const routeDrift =
@@ -605,7 +734,10 @@ export async function collectSandboxStatusSnapshot(
               sandboxName,
               sb,
               gatewayName,
-              (opts.deps?.listSandboxes ?? registry.listSandboxes)().sandboxes,
+              (
+                opts.deps?.listPublishedSandboxesAcrossGatewayRoots ??
+                listPublishedSandboxesAcrossGatewayRoots
+              )(),
             ),
           ),
         }
@@ -618,13 +750,17 @@ export async function collectSandboxStatusSnapshot(
   // value to null afterwards.
   let providerHealth: ProviderHealthStatus | null = null;
   try {
-    providerHealth = maybeGetSandboxStatusInferenceHealth(
-      suppressInferenceProbe,
-      lookup.state === "present",
-      (live && live.provider) || currentProvider,
-      (live && live.model) || currentModel,
-      opts.deps?.probeProviderHealthImpl,
-    );
+    providerHealth =
+      nativeAttachmentFailure || switchyardRequested
+        ? null
+        : maybeGetSandboxStatusInferenceHealth(
+            suppressInferenceProbe,
+            lookup.state === "present",
+            nativeProvider ? currentProvider : (live && live.provider) || currentProvider,
+            nativeProvider ? currentModel : (live && live.model) || currentModel,
+            opts.deps?.probeProviderHealthImpl,
+            sb?.endpointUrl,
+          );
   } catch {
     providerHealth = {
       ok: false,
@@ -636,16 +772,15 @@ export async function collectSandboxStatusSnapshot(
     };
   }
   let inferenceHealth = providerHealth;
-  // `inference.local` is authoritative because it is the route the agent uses.
-  // Probe it independently of direct/upstream provider diagnostics, including
-  // providers without a registered host-side health probe (#6192).
-  if (!suppressInferenceProbe && lookup.state === "present") {
+  // Probe the same route the agent uses: the recorded attached provider for
+  // native providers, otherwise the shared `inference.local` route.
+  if (!suppressInferenceProbe && lookup.state === "present" && !switchyardRequested) {
     let gatewayChain: Awaited<ReturnType<ProbeSandboxInferenceGatewayHealth>> = null;
     // Take the provider and model as one pair. Falling back per field can pair
     // a live model with a recorded provider and request a route neither one
     // describes.
     const invocationRoute =
-      live?.provider && live.model
+      !nativeProvider && live?.provider && live.model
         ? {
             provider: live.provider,
             model: live.model,
@@ -672,9 +807,13 @@ export async function collectSandboxStatusSnapshot(
         opts.deps?.probeSandboxInferenceGatewayHealthImpl ?? probeSandboxInferenceGatewayHealth;
       await retryUntilAsync(
         async () => {
-          gatewayChain = gatewayName ? await probe(sandboxName, { gatewayName }) : null;
+          gatewayChain = nativeProvider
+            ? null
+            : gatewayName
+              ? await probe(sandboxName, { gatewayName })
+              : null;
           invocation =
-            gatewayChain?.ok && canProbeInvocation
+            !nativeAttachmentFailure && (nativeProvider || gatewayChain?.ok) && canProbeInvocation
               ? await runSandboxInferenceInvocationProbe(
                   {
                     sandboxName,
@@ -683,6 +822,13 @@ export async function collectSandboxStatusSnapshot(
                     provider: invocationProvider,
                     model: invocationModel,
                     preferredInferenceApi: invocationRoute.preferredInferenceApi,
+                    ...(nativeProvider ? { nativeProvider: true } : {}),
+                    ...(sb?.nativeLocalProviderAttachment
+                      ? { nativeLocalProviderAttachment: sb.nativeLocalProviderAttachment }
+                      : {}),
+                    ...(nativeAttachment?.endpointUrl
+                      ? { nativeEndpointUrl: nativeAttachment.endpointUrl }
+                      : {}),
                   },
                   opts.deps?.probeSandboxInferenceInvocationImpl,
                   (error) =>
@@ -696,6 +842,9 @@ export async function collectSandboxStatusSnapshot(
         },
         {
           accept: ({ gatewayChain: chain, invocation: result }) => {
+            if (nativeProvider) {
+              return result?.ok === true || !isTransientInferenceInvocationFailure(result);
+            }
             if (chain?.ok && (!canProbeInvocation || result?.ok)) return true;
             // After this run recovered a managed gateway, keep waiting for the
             // restarted chain to settle whatever the failure shape (#8572).
@@ -727,10 +876,87 @@ export async function collectSandboxStatusSnapshot(
       gatewayChain = null;
       invocation = null;
     }
-    inferenceHealth = buildSandboxInferenceRouteHealth(gatewayChain, providerHealth, invocation, {
-      agentName: sb?.agent ?? null,
-      provider: invocationRoute.provider ?? null,
+    inferenceHealth = nativeAttachmentFailure
+      ? {
+          ok: false,
+          probed: false,
+          providerLabel: `Native ${nativeLabel} provider attachment`,
+          endpoint: nativeSelection.endpoint,
+          detail: nativeAttachmentFailure,
+          failureLabel: "unreachable",
+          probeLabel: "provider attachment",
+        }
+      : buildSandboxInferenceRouteHealth(gatewayChain, providerHealth, invocation, {
+          provider: invocationRoute.provider ?? null,
+          nativeProvider,
+          nativeEndpointUrl: nativeAttachment?.endpointUrl,
+          nativeLocalEndpoint:
+            sb?.nativeLocalProviderAttachment === undefined
+              ? undefined
+              : nativeAttachment?.endpointUrl,
+          model: invocationRoute.model ?? null,
+          preferredInferenceApi: sb?.preferredInferenceApi ?? null,
+        });
+  }
+  if (!suppressInferenceProbe && lookup.state === "present" && switchyardRequested && sb) {
+    inferenceHealth = await probeSwitchyardStatusInference({
+      entry: sb,
+      sandboxName,
+      gatewayName: gatewayName ?? undefined,
+      provider: currentProvider,
+      model: currentModel,
+      probe: opts.deps?.probeSandboxInferenceInvocationImpl,
+      observe: opts.deps?.switchyardPreflight,
     });
+  }
+  if (
+    !suppressInferenceProbe &&
+    lookup.state === "present" &&
+    sb?.agent === "hermes" &&
+    sb.provider === "nvidia-prod" &&
+    sb.nativeNvidiaProviderAttachment !== undefined
+  ) {
+    try {
+      const verify = opts.deps?.verifyHermesNvidiaCredentialImpl ?? verifyHermesNvidiaCredential;
+      await verify(sb);
+    } catch (error) {
+      const rejected = error instanceof HermesNvidiaCredentialRejectedError;
+      let detail =
+        "Hermes credential verification is unavailable. Retry status; if it remains unavailable, check sandbox health and recover access before retrying.";
+      if (rejected) {
+        detail =
+          "Hermes inference credentials are invalid or stale. Rebuild the sandbox to refresh its managed credential.";
+      } else if (error instanceof HermesNvidiaCredentialVerifierMissingError) {
+        detail =
+          "The installed Hermes image lacks the credential verifier. Rebuild the sandbox to install the credential verifier, then rerun status.";
+      }
+      const credentialHealth: ProviderHealthStatus = {
+        ok: false,
+        probed: false,
+        providerLabel: "Hermes NVIDIA inference",
+        endpoint: "https://integrate.api.nvidia.com/v1",
+        probeLabel: "agent credential",
+        failureLabel: rejected ? "unauthorized" : "unreachable",
+        detail,
+      };
+      if (!rejected && inferenceHealth && isInferenceHealthFailing(inferenceHealth)) {
+        // An unavailable verifier cannot replace an observed provider-path failure.
+        inferenceHealth = {
+          ...inferenceHealth,
+          subprobes: [...(inferenceHealth.subprobes ?? []), credentialHealth],
+        };
+      } else {
+        const subprobes: ProviderHealthStatus[] = [];
+        if (inferenceHealth) {
+          const { subprobes: diagnostics = [], ...providerPath } = inferenceHealth;
+          subprobes.push(
+            { ...providerPath, probeLabel: providerPath.probeLabel ?? "provider path" },
+            ...diagnostics,
+          );
+        }
+        inferenceHealth = { ...credentialHealth, subprobes };
+      }
+    }
   }
   // Classify once per snapshot so every renderer observes the same receipt state.
   // A complete matching live route is required because the shared gateway route
@@ -790,14 +1016,17 @@ async function buildSandboxStatusReport(
   const getSandbox =
     deps.getSandbox ??
     ((name: string) => {
-      const entry = registry.getSandbox(name);
+      const entry =
+        (deps.findSandboxAcrossGatewayRoots ?? findSandboxAcrossGatewayRoots)(name)?.entry ?? null;
       return entry && registry.isPublishedSandboxRegistration(entry) ? entry : null;
     });
+  const sandboxEntry = getSandbox(sandboxName);
   const preflight = await (deps.getSandboxStatusPreflightImpl ?? getSandboxStatusPreflight)(
-    getSandbox(sandboxName),
+    sandboxEntry,
   );
   const snapshot = await collectSandboxStatusSnapshot(sandboxName, {
     preflight,
+    sandboxEntry,
     deps,
   });
   const {
@@ -815,7 +1044,12 @@ async function buildSandboxStatusReport(
   } = snapshot;
   const dockerRuntime =
     lookup.state === "present" && hasLegacyStatusRuntimeObservation(sb)
-      ? getSandboxDockerRuntime(sandboxName)
+      ? getSandboxDockerRuntime(sandboxName, {
+          getSandbox: () => sb,
+          listSandboxNames:
+            deps.listPublishedSandboxNamesAcrossGatewayRoots ??
+            listPublishedSandboxNamesAcrossGatewayRoots,
+        })
       : null;
   const observedPhase = lookup.state === "present" ? (lookup.phase ?? null) : null;
   const phase = resolveSandboxStatusPhase(
@@ -828,8 +1062,18 @@ async function buildSandboxStatusReport(
   );
   const sandboxGpuEnabled = sb ? (sb.sandboxGpuEnabled ?? sb.gpuEnabled === true) : false;
   const hostMounts = normalizeSandboxStatusHostMounts(sb?.hostMounts);
-  const livePolicies = sb ? await (deps.getGatewayPresets ?? getGatewayPresets)(sandboxName) : [];
+  // The outer status action owns the live policy reader. Direct snapshot callers
+  // without that boundary report policy availability honestly instead of
+  // reaching into policy state through a second orchestration path.
+  const livePolicies =
+    sb && deps.getGatewayPresets ? await deps.getGatewayPresets(sandboxName, undefined, sb) : [];
   const agent = resolveSandboxStatusAgent(sb?.agent || "openclaw");
+  const nativeProvider = Boolean(
+    sb &&
+    (sb.nativeNvidiaProviderAttachment !== undefined ||
+      sb.nativeHostedProviderAttachment !== undefined ||
+      sb.nativeLocalProviderAttachment !== undefined),
+  );
   return {
     schemaVersion: 1,
     name: sandboxName,
@@ -839,11 +1083,11 @@ async function buildSandboxStatusReport(
     agentRuntime: agent.agentRuntime,
     dcodeAutoApprovalMode: resolveSandboxStatusDcodeAutoApprovalMode(sb),
     ...(agent.agentLoadError ? { agentLoadError: agent.agentLoadError } : {}),
-    // Keep schema v1's established live-first fields for existing consumers.
-    // The explicit route fields separate durable sandbox intent from the one
-    // gateway-global route without changing those legacy meanings.
-    model: liveRoute?.model ?? currentModel,
-    provider: liveRoute?.provider ?? currentProvider,
+    // Native NVIDIA inference is sandbox-attached and independent of the
+    // gateway-global route. Other schema-v1 consumers keep the established
+    // live-first fields, with explicit route fields separating both views.
+    model: nativeProvider ? currentModel : (liveRoute?.model ?? currentModel),
+    provider: nativeProvider ? currentProvider : (liveRoute?.provider ?? currentProvider),
     servingProfileProvenance: sb?.servingProfileProvenance ?? null,
     llamaCpp,
     recordedRoute,
@@ -863,7 +1107,7 @@ async function buildSandboxStatusReport(
     openshellDriver: (sb && sb.openshellDriver) || "unknown",
     openshellVersion: (sb && sb.openshellVersion) || "unknown",
     policies: livePolicies ?? [],
-    policiesAvailable: livePolicies !== null,
+    policiesAvailable: !sb || Boolean(deps.getGatewayPresets) ? livePolicies !== null : false,
     failureLayer: effectivePreflight.failureLayer,
     terminalRuntimeHealth,
     dockerPaused: !!dockerRuntime?.paused,

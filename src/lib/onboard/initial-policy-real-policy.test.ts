@@ -19,6 +19,15 @@ import {
   MANAGED_STARTUP_SHARED_TRANSACTION_DIRECTORY,
 } from "./managed-startup/shared-state-transaction";
 import { prepareInitialSandboxCreatePolicy } from "./initial-policy";
+import { dockerfileInstructions } from "./dockerfile-tool-disclosure-contract";
+import { resolveTierPresets } from "../policy/tiers";
+import { listPresets } from "../policy";
+import {
+  customNativeProvider,
+  boundCustomNativeProfile,
+} from "../inference/native-provider/custom";
+import { nativeProviderLifecycle } from "../inference/native-provider";
+import { assertOpenShellPolicyEndpointPins } from "../adapters/openshell/policy-boundary";
 
 type PolicyRule = {
   allow?: {
@@ -84,6 +93,151 @@ function readPreparedPolicy(prepared: {
 }
 
 describe("initial sandbox policy real preset merge", () => {
+  it.each(["hermes", undefined])(
+    "preserves Hermes NVIDIA access with a canonical custom endpoint and agent %s (#14013)",
+    (agentName) => {
+      const basePath = repoPath("agents", "hermes", "policy-additions.yaml");
+      const base = YAML.parse(fs.readFileSync(basePath, "utf8")) as PolicyDocument;
+      const definition = customNativeProvider({
+        provider: "compatible-endpoint",
+        endpointUrl: "https://integrate.api.nvidia.com/v1",
+        api: "openai-completions",
+        credentialEnv: "COMPATIBLE_API_KEY",
+        allowedIps: ["8.8.8.8"],
+      });
+      const policy = readPreparedPolicy(
+        prepareInitialSandboxCreatePolicy(basePath, [], {
+          agentName,
+          inferenceProvider: definition.providerName,
+          nativeHostedProviderAttachment: {
+            schemaVersion: 1,
+            providerId: "hermes-custom-provider",
+            profileId: definition.profileId,
+            providerName: definition.providerName,
+            endpointUrl: definition.endpointUrl,
+            allowedIps: definition.allowedIps,
+            custom: definition.custom,
+          },
+        }),
+      );
+      expect(policy.network_policies?.nvidia).toEqual(base.network_policies?.nvidia);
+      expect(policy.network_policies?.native_hosted_inference?.endpoints).toContainEqual(
+        expect.objectContaining({ host: "integrate.api.nvidia.com", allowed_ips: ["8.8.8.8"] }),
+      );
+    },
+  );
+  it.each(["openai-completions", "openai-responses"])(
+    "creates a Balanced OpenClaw policy for a pinned NVIDIA-compatible %s endpoint (#14013)",
+    (api) => {
+      const definition = customNativeProvider({
+        provider: "compatible-endpoint",
+        endpointUrl: "https://integrate.api.nvidia.com/v1",
+        api,
+        credentialEnv: "COMPATIBLE_API_KEY",
+        allowedIps: ["8.8.8.8"],
+      });
+      const prepared = prepareInitialSandboxCreatePolicy(
+        repoPath("nemoclaw-blueprint", "policies", "openclaw-sandbox.yaml"),
+        [],
+        {
+          agentName: "openclaw",
+          policyTier: "balanced",
+          inferenceProvider: definition.providerName,
+          nativeHostedProviderAttachment: {
+            schemaVersion: 1,
+            providerId: "test-custom-provider",
+            profileId: definition.profileId,
+            providerName: definition.providerName,
+            endpointUrl: definition.endpointUrl,
+            allowedIps: definition.allowedIps,
+            custom: definition.custom,
+          },
+        },
+      );
+      const policy = readPreparedPolicy(prepared);
+      const document = fs.readFileSync(prepared.policyPath, "utf8");
+      expect(() =>
+        assertOpenShellPolicyEndpointPins(document, definition.endpoint, definition.allowedIps!),
+      ).not.toThrow();
+      // OpenShell projects this profile when sandbox creation attaches the provider.
+      // The base policy must not retain a second copy after that provider is detached.
+      expect(policy.network_policies).not.toHaveProperty("native_hosted_inference");
+      const profile = YAML.parse(
+        boundCustomNativeProfile(
+          definition,
+          nativeProviderLifecycle(definition).nativeProviderProfilePath(),
+        ),
+      );
+      expect(profile.endpoints).toEqual([
+        expect.objectContaining({
+          host: "integrate.api.nvidia.com",
+          allowed_ips: ["8.8.8.8"],
+          tls: "terminate",
+          enforcement: "enforce",
+        }),
+      ]);
+      expect(policy.network_policies).not.toHaveProperty("nvidia");
+      expect(policy.network_policies).toHaveProperty("managed_inference");
+    },
+  );
+  it.each(["openai", null, "nvidia-prod"])(
+    "does not add native NVIDIA access without its selected attachment [%#] (#12822)",
+    (inferenceProvider) => {
+      const policy = readPreparedPolicy(
+        prepareInitialSandboxCreatePolicy(
+          repoPath("nemoclaw-blueprint", "policies", "openclaw-sandbox.yaml"),
+          [],
+          { agentName: "openclaw", inferenceProvider },
+        ),
+      );
+      expect(policy.network_policies).not.toHaveProperty("native_nvidia_inference");
+    },
+  );
+  it.each([
+    { agent: "openclaw", path: ["nemoclaw-blueprint", "policies", "openclaw-sandbox.yaml"] },
+    { agent: "hermes", path: ["agents", "hermes", "policy-additions.yaml"] },
+    {
+      agent: "langchain-deepagents-code",
+      path: ["agents", "langchain-deepagents-code", "policy-additions.yaml"],
+    },
+    { agent: "pi", path: ["agents", "pi", "policy-additions.yaml"] },
+    { agent: "nemocua", path: ["agents", "nemocua", "policy-additions.yaml"] },
+  ])(
+    "permits scoped native NVIDIA verification without optional presets for $agent (#12822)",
+    ({ agent, path: policyPath }) => {
+      const policy = readPreparedPolicy(
+        prepareInitialSandboxCreatePolicy(repoPath(...policyPath), [], {
+          agentName: agent,
+          inferenceProvider: "nemoclaw-nvidia-prod-v1",
+        }),
+      );
+      const curlRules = Object.values(policy.network_policies ?? {})
+        .filter((entry) => entry.binaries?.some(({ path }) => path === "/usr/bin/curl"))
+        .flatMap((entry) => entry.endpoints ?? [])
+        .filter(({ host }) => host === "integrate.api.nvidia.com");
+      expect(curlRules).toEqual([
+        {
+          host: "integrate.api.nvidia.com",
+          port: 443,
+          protocol: "rest",
+          enforcement: "enforce",
+          rules: [
+            { allow: { method: "GET", path: "/v1/models" } },
+            { allow: { method: "POST", path: "/v1/chat/completions" } },
+          ],
+        },
+      ]);
+      expect(policy.network_policies?.native_nvidia_inference?.binaries).toEqual([
+        { path: "/usr/local/bin/node" },
+        { path: "/usr/bin/node" },
+        { path: "/opt/hermes/.venv/bin/python" },
+        { path: "/opt/hermes/.venv/bin/python3" },
+        { path: "/opt/venv/bin/python3" },
+        { path: "/usr/local/bin/curl" },
+        { path: "/usr/bin/curl" },
+      ]);
+    },
+  );
   const managedImagePolicyPathsByAgent = {
     openclaw: [["nemoclaw-blueprint", "policies", "openclaw-sandbox.yaml"]],
     hermes: [["agents", "hermes", "policy-additions.yaml"]],
@@ -99,17 +253,12 @@ describe("initial sandbox policy real preset merge", () => {
   const shippingPolicyCases = managedImagePolicyCases.filter(
     ({ agent }) => agent !== "langchain-deepagents-code",
   );
-  const managedStartupReadOnlyPaths = [
-    { path: MANAGED_STARTUP_MERGED_CA_FILE, issue: "#9360", purpose: "CA bundle" },
-    {
-      path: MANAGED_STARTUP_RUNTIME_ENV_FILE,
-      issue: "#9357",
-      purpose: "runtime environment",
-    },
+  const managedStartupExchangePaths = [
+    MANAGED_STARTUP_MERGED_CA_FILE,
+    MANAGED_STARTUP_RUNTIME_ENV_FILE,
+    MANAGED_STARTUP_COMPLETION_FILE,
   ] as const;
   const protectedManagedStartupPaths = [
-    MANAGED_STARTUP_COMPLETION_FILE,
-    "/run/nemoclaw/openclaw-config-guard",
     MANAGED_STARTUP_SHARED_ROLLBACK_RECEIPT_DIRECTORY,
     MANAGED_STARTUP_SHARED_TRANSACTION_DIRECTORY,
     MANAGED_STARTUP_SHARED_COMMIT_RECEIPT_DIRECTORY,
@@ -122,55 +271,79 @@ describe("initial sandbox policy real preset merge", () => {
     expect(Object.keys(managedImagePolicyPathsByAgent)).toEqual([...SHIPPED_MANAGED_IMAGE_AGENTS]);
     expect(policyIdentities).toHaveLength(3);
     expect(new Set(policyIdentities).size).toBe(policyIdentities.length);
-    expect(managedStartupReadOnlyPaths.map(({ path: trustedPath }) => trustedPath)).toEqual([
-      MANAGED_STARTUP_MERGED_CA_FILE,
-      MANAGED_STARTUP_RUNTIME_ENV_FILE,
+    expect(managedStartupExchangePaths.map((exchangePath) => path.dirname(exchangePath))).toEqual([
+      "/tmp",
+      "/tmp",
+      "/tmp",
     ]);
   });
 
-  it("lets the Hermes supervisor read the root-issued expected-exit lease", () => {
-    const prepared = prepareInitialSandboxCreatePolicy(
-      repoPath("agents", "hermes", "policy-additions.yaml"),
-      [],
-      { agentName: "hermes" },
-    );
-    const policy = readPreparedPolicy(prepared);
+  it.each(["/run/nemoclaw/managed-gateway-expected-exit", "/opt/nemo-relay/plugins/switchyard"])(
+    "lets Hermes read the immutable runtime resource %s",
+    (resource) => {
+      const prepared = prepareInitialSandboxCreatePolicy(
+        repoPath("agents", "hermes", "policy-additions.yaml"),
+        [],
+        { agentName: "hermes" },
+      );
+      const policy = readPreparedPolicy(prepared);
 
-    expect(policy.filesystem_policy?.read_only).toContain(
-      "/run/nemoclaw/managed-gateway-expected-exit",
-    );
-    expect(policy.filesystem_policy?.read_write).not.toContain(
-      "/run/nemoclaw/managed-gateway-expected-exit",
-    );
-  });
+      expect(policy.filesystem_policy?.read_only).toContain(resource);
+      expect(policy.filesystem_policy?.read_write).not.toContain(resource);
+    },
+  );
 
-  it.each(
-    managedImagePolicyCases.flatMap((policyCase) =>
-      managedStartupReadOnlyPaths.map((trustedPath) => ({ policyCase, trustedPath })),
-    ),
-  )(
-    "grants $policyCase.agent policy $policyCase.path exact read-only access to the managed startup $trustedPath.purpose ($trustedPath.issue)",
-    ({ policyCase, trustedPath }) => {
+  it.each(["startup", "coordinator", "sibling", "ownership"] as const)(
+    "allows the OpenClaw restore %s path as read-only code",
+    (role) => {
+      const source = fs.readFileSync(repoPath("scripts", "nemoclaw-start.sh"), "utf8");
+      const coordinator = source.match(
+        /"\$node_bin" (\/\S+\/openclaw-legacy-migrations\.mts)/u,
+      )?.[1];
+      expect(coordinator).toBeDefined();
+      const prepared = prepareInitialSandboxCreatePolicy(
+        repoPath("nemoclaw-blueprint", "policies", "openclaw-sandbox.yaml"),
+        [],
+        { agentName: "openclaw" },
+      );
+      const policy = readPreparedPolicy(prepared);
+      const installation = dockerfileInstructions(fs.readFileSync(repoPath("Dockerfile"), "utf8"))
+        .find((instruction) =>
+          instruction.text.startsWith("COPY scripts/lib/openclaw-legacy-migrations.mts "),
+        )
+        ?.text.split(/\s+/u);
+      const directory = installation!.at(-1)!;
+      const installed = {
+        startup: coordinator!,
+        coordinator: path.posix.join(directory, "openclaw-legacy-migrations.mts"),
+        sibling: path.posix.join(directory, "openclaw-legacy-session-admission.mts"),
+        ownership: path.posix.join(directory, "openclaw-gateway-owner.mts"),
+      }[role];
+      const ancestors = new Set([...filesystemPolicyAncestors(installed), installed]);
+      expect(
+        policy.filesystem_policy?.read_only?.some((grant) =>
+          ancestors.has(normalizeFilesystemPolicyPath(grant)),
+        ),
+        `restore runtime cannot read ${installed}`,
+      ).toBe(true);
+      expect(
+        policy.filesystem_policy?.read_write?.some((grant) =>
+          ancestors.has(normalizeFilesystemPolicyPath(grant)),
+        ),
+        `restore runtime must not modify ${installed}`,
+      ).toBe(false);
+    },
+  );
+
+  it.each(managedImagePolicyCases)(
+    "uses the existing sticky temporary exchange for $agent managed startup handoff (#11905)",
+    (policyCase) => {
       const prepared = prepareInitialSandboxCreatePolicy(repoPath(...policyCase.path), [], {
         agentName: policyCase.agent,
       });
       const policy = readPreparedPolicy(prepared);
-      const readOnly = policy.filesystem_policy?.read_only ?? [];
-      const readWrite = policy.filesystem_policy?.read_write ?? [];
-      const normalizedReadOnly = readOnly.map(normalizeFilesystemPolicyPath);
-      const normalizedReadWrite = readWrite.map(normalizeFilesystemPolicyPath);
-      const trustedPathAncestors = filesystemPolicyAncestors(trustedPath.path);
 
-      expect(readOnly, policyCase.path.join("/")).toContain(trustedPath.path);
-      expect(normalizedReadWrite, policyCase.path.join("/")).not.toContain(trustedPath.path);
-      expect(
-        normalizedReadOnly.filter((candidate) => trustedPathAncestors.includes(candidate)),
-        policyCase.path.join("/"),
-      ).toEqual([]);
-      expect(
-        normalizedReadWrite.filter((candidate) => trustedPathAncestors.includes(candidate)),
-        policyCase.path.join("/"),
-      ).toEqual([]);
+      expect(policy.filesystem_policy?.read_write, policyCase.path.join("/")).toContain("/tmp");
     },
   );
 
@@ -246,7 +419,7 @@ describe("initial sandbox policy real preset merge", () => {
 
     const managedInference = effective.network_policies?.managed_inference;
 
-    expect(effective.filesystem_policy?.read_only).toContain(MANAGED_STARTUP_MERGED_CA_FILE);
+    expect(effective.filesystem_policy?.read_write).toContain("/tmp");
     expect(managedInference).toEqual({
       name: "managed_inference",
       endpoints: [
@@ -680,6 +853,68 @@ describe("initial sandbox policy real preset merge", () => {
       }
     },
   );
+
+  function readDcodeTierPolicy(tier: string): PolicyDocument {
+    const available = new Set(
+      listPresets({ agent: "langchain-deepagents-code" }).map(({ name }) => name),
+    );
+    return readPreparedPolicy(
+      prepareInitialSandboxCreatePolicy(
+        repoPath("agents", "langchain-deepagents-code", "policy-additions.yaml"),
+        [],
+        {
+          agentName: "langchain-deepagents-code",
+          additionalPresets: resolveTierPresets(tier)
+            .map(({ name }) => name)
+            .filter((name) => available.has(name)),
+        },
+      ),
+    );
+  }
+
+  it("keeps every raw GitHub route read-only in Balanced (#10380)", () => {
+    const policies = readDcodeTierPolicy("balanced").network_policies ?? {};
+    const rawEndpoints = Object.values(policies).flatMap(({ endpoints }) =>
+      (endpoints ?? []).filter(({ host }) => host === "raw.githubusercontent.com"),
+    );
+    const readOnly = {
+      host: "raw.githubusercontent.com",
+      port: 443,
+      protocol: "rest",
+      enforcement: "enforce",
+      rules: [
+        { allow: { method: "GET", path: "/**" } },
+        { allow: { method: "HEAD", path: "/**" } },
+      ],
+    };
+    expect(rawEndpoints).toEqual([readOnly, readOnly]);
+    expect(policies["brew-balanced"]?.binaries).toContainEqual({ path: "/usr/bin/curl" });
+  });
+
+  it("preserves unrestricted raw GitHub access through Homebrew in Open (#10380)", () => {
+    const brew = readDcodeTierPolicy("open").network_policies?.brew;
+    expect(brew?.binaries).toContainEqual({ path: "/usr/bin/curl" });
+    expect(brew?.endpoints?.find(({ host }) => host === "raw.githubusercontent.com")).toEqual({
+      host: "raw.githubusercontent.com",
+      port: 443,
+      access: "full",
+    });
+  });
+
+  it("preserves Personal's broad web access without raw GitHub method rules (#10380)", () => {
+    const policies = readDcodeTierPolicy("personal").network_policies ?? {};
+    expect(
+      Object.values(policies).flatMap(({ endpoints }) =>
+        (endpoints ?? []).filter(({ host }) => host === "raw.githubusercontent.com"),
+      ),
+    ).toEqual([]);
+    expect(policies.personal_open_internet).toMatchObject({
+      endpoints: [{ ports: [80, 443] }],
+      binaries: [{ path: "/**" }],
+    });
+    expect(policies.personal_open_internet.endpoints?.[0]).not.toHaveProperty("rules");
+    expect(policies.personal_open_internet.endpoints?.[0]).not.toHaveProperty("protocol");
+  });
 
   it("keeps the Restricted OpenClaw npm baseline inspected and GET-only (#8497)", () => {
     const baselinePath = repoPath("nemoclaw-blueprint", "policies", "openclaw-sandbox.yaml");

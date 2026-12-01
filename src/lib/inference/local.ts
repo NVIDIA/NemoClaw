@@ -22,7 +22,6 @@ import { CONTAINER_REACHABILITY_IMAGE } from "../adapters/http/container-curl-pr
 import { buildValidatedCurlCommandArgs } from "../adapters/http/curl-args";
 import type { CurlProbeOptions, CurlProbeResult } from "../adapters/http/probe";
 import { runCurlProbe } from "../adapters/http/probe";
-import { isObjectRecord } from "../core/json-types";
 import { OLLAMA_PORT, OLLAMA_PROXY_PORT, VLLM_PORT } from "../core/ports";
 
 import { retryUntil } from "../core/retry";
@@ -49,6 +48,12 @@ import {
   type OllamaRouteHolder,
   writeLocalAdapterJsonFile,
 } from "./local-adapter-lifecycle";
+import {
+  buildModelListProbeCommand,
+  isLocalProviderProbeOutputHealthy,
+  MODEL_LIST_STATUS_WRITE_OUT,
+  parseModelInventory,
+} from "./serving/model-inventory";
 import { detectNvidiaPlatform } from "./nim";
 import {
   anyRegistryModelFits,
@@ -81,8 +86,11 @@ import {
   recoverInstalledManagedClusterVllmEndpoint,
 } from "./serving/managed-cluster-runtime-receipt";
 import {
+  getLegacyHostLocalManagedVllmBridgeHost,
+  ManagedVllmInspectionError,
   recoverHostLocalManagedVllmEndpoint,
   resolveManagedVllmBridgeHost,
+  UnsafeLegacyVllmBindingsError,
 } from "./serving/vllm-host-local-lifecycle";
 import { loadManagedVllmApiKey } from "./vllm-api-key";
 import { applyVllmRuntimeContextWindow as applyVllmRuntimeContextWindowFromModels } from "./vllm-runtime-context";
@@ -811,6 +819,40 @@ export interface LocalProviderHealthProbeOptions {
   getManagedVllmBaseUrlImpl?: ManagedStationVllmBaseUrlResolver;
   /** Recovers a receipt-owned managed cluster endpoint. */
   recoverManagedClusterVllmEndpointImpl?: ManagedClusterVllmEndpointResolver;
+  /**
+   * Sandbox route endpoint recorded at onboard. A bearerless managed vLLM
+   * container leaves no receipt, so this URL is the only durable record of
+   * the host port that a NEMOCLAW_VLLM_PORT override selected.
+   */
+  recordedEndpointUrl?: string | null;
+}
+
+/**
+ * Host port from a recorded local vLLM route such as
+ * `http://host.openshell.internal:<port>/v1`, or null when the URL does not
+ * name a usable one.
+ */
+export function recordedLocalVllmHostPort(endpointUrl: string | null | undefined): number | null {
+  if (!endpointUrl) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(endpointUrl);
+  } catch {
+    return null;
+  }
+  if (
+    parsed.protocol !== "http:" ||
+    parsed.hostname !== "host.openshell.internal" ||
+    parsed.username ||
+    parsed.password ||
+    parsed.pathname !== "/v1" ||
+    parsed.search ||
+    parsed.hash
+  ) {
+    return null;
+  }
+  const port = Number(parsed.port);
+  return Number.isSafeInteger(port) && port >= 1024 && port <= 65_535 ? port : null;
 }
 
 function defaultLoadOllamaProxyToken(): string | null {
@@ -913,33 +955,6 @@ export function probeVllmModels(
 // `{ "models": [...] }`. An empty array is fine — that just means no models
 // pulled yet — but a body that doesn't parse as JSON-with-array-`models` did
 // not come from Ollama and the probe should not call it healthy. (#4275)
-function parseModelInventory(provider: string, body: string): string[] | null {
-  try {
-    const parsed = JSON.parse(body);
-    if (!isObjectRecord(parsed)) return null;
-    const entries = provider === "ollama-local" ? parsed.models : parsed.data;
-    if (!Array.isArray(entries)) return null;
-    if (provider !== "ollama-local") {
-      return entries.flatMap((entry) => {
-        if (!isObjectRecord(entry)) return [];
-        return typeof entry.id === "string" && entry.id !== "" ? [entry.id] : [];
-      });
-    }
-    const inventory: string[] = [];
-    for (const entry of entries) {
-      if (!isObjectRecord(entry)) return null;
-      const values = [entry.name, entry.model];
-      const names = values.filter(
-        (value): value is string => typeof value === "string" && value.trim() !== "",
-      );
-      if (names.length === 0) return null;
-      inventory.push(...names);
-    }
-    return inventory;
-  } catch {
-    return null;
-  }
-}
 
 export function isValidOllamaTagsResponseBody(body: string): boolean {
   return parseOllamaModelInventory(body) !== null;
@@ -1034,6 +1049,7 @@ export interface ManagedVllmProviderBinding {
   baseUrl: string;
   validationBaseUrl?: string;
   apiKey: string;
+  serving?: NonNullable<ReturnType<typeof recoverHostLocalManagedVllmEndpoint>>["serving"];
 }
 
 type ManagedStationVllmBaseUrlResolver = (overrides?: {
@@ -1047,7 +1063,7 @@ type ManagedClusterVllmEndpointResolver = (options?: {
 
 type HostLocalManagedVllmEndpointResolver = (options?: {
   loadApiKey?: () => string | null;
-}) => { baseUrl: string; apiKey: string } | null;
+}) => Pick<ManagedVllmProviderBinding, "baseUrl" | "apiKey" | "serving"> | null;
 
 export type ManagedVllmProviderState =
   | { kind: "absent" }
@@ -1056,6 +1072,8 @@ export type ManagedVllmProviderState =
 
 export interface ManagedVllmProviderBindingOptions {
   hostUrl?: string | null;
+  /** Validated recorded bearerless port; otherwise use the process vLLM port. */
+  legacyServingPort?: number;
   /** Compatibility seam for the Station lifecycle resolver. */
   getManagedBaseUrlImpl?: ManagedStationVllmBaseUrlResolver;
   loadApiKeyImpl?: () => string | null;
@@ -1187,9 +1205,15 @@ export function getManagedVllmProviderState(
       baseUrl: `${HOST_GATEWAY_URL}:${String(recoveredPort)}/v1`,
       validationBaseUrl: `${hostLocalEndpoint.baseUrl.replace(/\/+$/, "")}/v1`,
       apiKey: hostLocalEndpoint.apiKey,
+      ...(hostLocalEndpoint.serving ? { serving: hostLocalEndpoint.serving } : {}),
     };
   }
-  if (!managedClusterEndpoint) return stationState;
+  if (!managedClusterEndpoint) {
+    if (stationState.kind === "absent") {
+      getLegacyHostLocalManagedVllmBridgeHost(options.legacyServingPort ?? VLLM_PORT);
+    }
+    return stationState;
+  }
   return {
     kind: "ready",
     baseUrl: `${managedClusterEndpoint.baseUrl.replace(/\/+$/, "")}/v1`,
@@ -1212,6 +1236,7 @@ export function getManagedVllmProviderBinding(
     baseUrl: state.baseUrl,
     ...(state.validationBaseUrl ? { validationBaseUrl: state.validationBaseUrl } : {}),
     apiKey: state.apiKey,
+    ...(state.serving ? { serving: state.serving } : {}),
   };
 }
 
@@ -1290,11 +1315,7 @@ export function getLocalProviderAvailabilityEndpoint(provider: string): string |
   return getLocalProviderHealthEndpoint(provider);
 }
 
-export function isLocalProviderProbeOutputHealthy(endpoint: string, output: string): boolean {
-  const normalized = output.trim();
-  if (!normalized || normalized === "000") return false;
-  return endpoint.endsWith("/health") ? normalized === "200" : true;
-}
+export { isLocalProviderProbeOutputHealthy };
 
 export function getLocalProviderHealthCheck(provider: string): string[] | null {
   const endpoint = getLocalProviderAvailabilityEndpoint(provider);
@@ -1314,6 +1335,7 @@ export function getLocalProviderHealthCheck(provider: string): string[] | null {
     ];
   }
   if (!endpoint) return null;
+  if (endpoint.endsWith("/models")) return buildModelListProbeCommand([], endpoint);
   const curlArgs = buildValidatedCurlCommandArgs(["-sf", endpoint]);
   return ["curl", ...curlArgs];
 }
@@ -1464,6 +1486,16 @@ export function probeOllamaAuthProxyHealth(
         `re-run \`nemoclaw <sandbox> connect\` to restart it. (${result.message})`,
     };
   }
+  if (result.httpStatus >= 500) {
+    return {
+      ...base,
+      ok: false,
+      failureLabel: "unhealthy",
+      detail:
+        `Ollama auth proxy is running on ${endpoint}, but its backend returned HTTP ${result.httpStatus}. ` +
+        `Verify host Ollama on localhost:${OLLAMA_PORT} and retry. (${result.message})`,
+    };
+  }
   return {
     ...base,
     ok: false,
@@ -1482,15 +1514,17 @@ export function probeLocalProviderHealth(
     (options.findReachableOllamaHostImpl ?? findReachableOllamaHost)();
   }
 
+  const legacyVllmPort = recordedLocalVllmHostPort(options.recordedEndpointUrl) ?? VLLM_PORT;
   let managedState: ManagedVllmProviderState = { kind: "absent" };
   if (provider === "vllm-local") {
     try {
       managedState = getManagedVllmProviderState({
+        legacyServingPort: legacyVllmPort,
         getManagedBaseUrlImpl: options.getManagedVllmBaseUrlImpl,
         loadApiKeyImpl: options.loadVllmApiKeyImpl,
         recoverManagedClusterVllmEndpointImpl: options.recoverManagedClusterVllmEndpointImpl,
       });
-    } catch {
+    } catch (error) {
       return {
         ok: false,
         providerLabel,
@@ -1498,7 +1532,10 @@ export function probeLocalProviderHealth(
         failureLabel: "unhealthy",
         probeLabel: "vllm backend",
         detail:
-          "Managed vLLM state could not be inspected safely. Re-run `nemoclaw onboard` to repair the provider.",
+          error instanceof UnsafeLegacyVllmBindingsError ||
+          error instanceof ManagedVllmInspectionError
+            ? error.message
+            : "Managed vLLM state could not be inspected safely. Re-run `nemoclaw onboard` to repair the provider.",
       };
     }
   }
@@ -1522,7 +1559,7 @@ export function probeLocalProviderHealth(
   const endpoint = managedValidationBaseUrl
     ? `${managedValidationBaseUrl}/models`
     : provider === "vllm-local"
-      ? `http://127.0.0.1:${VLLM_PORT}/v1/models`
+      ? `http://127.0.0.1:${legacyVllmPort}/v1/models`
       : getLocalProviderHealthEndpoint(provider);
   if (!endpoint) return null;
 
@@ -1654,11 +1691,14 @@ export function getLocalProviderContainerReachabilityCheck(
       const managed = recoveredManagedVllmBinding();
       if (managed.kind === "unavailable") return null;
       const managedBaseUrl = managed.binding?.baseUrl.replace(/\/v1\/?$/, "") ?? null;
-      const hostAlias = managed.binding?.validationBaseUrl
-        ? `host.openshell.internal:${resolveManagedVllmBridgeHost()}`
-        : "host.openshell.internal:host-gateway";
+      const bridgeHost = managed.binding?.validationBaseUrl
+        ? resolveManagedVllmBridgeHost()
+        : !managed.binding && !configuredLocalInferenceHostUrl()
+          ? getLegacyHostLocalManagedVllmBridgeHost(VLLM_PORT)
+          : null;
+      const hostAlias = `host.openshell.internal:${bridgeHost ?? "host-gateway"}`;
       return [
-        ...(managedBaseUrl ? ["docker", "--context", "default"] : ["docker"]),
+        ...(managedBaseUrl || bridgeHost ? ["docker", "--context", "default"] : ["docker"]),
         "run",
         "--rm",
         "--add-host",
@@ -1670,7 +1710,7 @@ export function getLocalProviderContainerReachabilityCheck(
         "10",
         ...(managedBaseUrl ? ["--noproxy", "*"] : []),
         "-sf",
-        ...(managedBaseUrl ? ["-w", "%{http_code}"] : []),
+        ...(managedBaseUrl ? ["-w", "%{http_code}"] : MODEL_LIST_STATUS_WRITE_OUT),
         managedBaseUrl
           ? `${managedBaseUrl}/health`
           : `http://host.openshell.internal:${VLLM_PORT}/v1/models`,
@@ -1848,7 +1888,13 @@ export function validateLocalProvider(
     }
   }
 
-  const containerCommand = getLocalProviderContainerReachabilityCheck(provider);
+  let containerCommand: string[] | null;
+  try {
+    containerCommand = getLocalProviderContainerReachabilityCheck(provider);
+  } catch (error) {
+    if (provider !== "vllm-local") throw error;
+    containerCommand = null;
+  }
   if (!containerCommand) {
     if (provider === "vllm-local") {
       return {

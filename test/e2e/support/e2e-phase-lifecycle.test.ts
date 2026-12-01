@@ -8,6 +8,7 @@ import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it } from "vitest";
 
+import { customNativeProvider } from "../../../src/lib/inference/native-provider/custom.ts";
 import {
   type CommandRunner,
   GatewayClient,
@@ -244,7 +245,7 @@ describe("LifecyclePhaseFixture rebuild helpers", () => {
     runner.enqueue(shellResult(0, "NAME  PHASE\ne2e-x  Ready\n"));
     const cleanup = new FakeCleanup();
 
-    const result = await fixture(runner, cleanup).assertSandboxReadyAfterGatewayRestart("e2e-x", {
+    const result = await fixture(runner, cleanup).waitForSandboxReadyAfterGatewayRestart("e2e-x", {
       attempts: 2,
       delayMs: 0,
     });
@@ -334,6 +335,43 @@ describe("LifecyclePhaseFixture gateway runtime restart helpers", () => {
       (call) => call.options?.artifactName === "lifecycle-gateway-runtime-discover",
     );
     expect(discovery?.args).toEqual(["container", "ps", "--format", "{{.ID}}\t{{.Names}}"]);
+  });
+
+  it("falls back to scoped PID and container cleanup when no user manager is available", async () => {
+    const runner = new FakeRunner();
+    const environment = { ...process.env, HOME: "/private/export-home" };
+    runner.enqueue(shellResult(0)); // forward stop
+    runner.enqueue(shellResult(75)); // no user manager
+    runner.enqueue(shellResult(0)); // pid stop
+    runner.enqueue(shellResult(0, "")); // no gateway container
+
+    await fixture(runner, new FakeCleanup()).stopGatewayRuntime({
+      env: environment,
+      userServiceMode: "permanent",
+    });
+
+    expect(runner.calls.map((call) => call.options?.artifactName)).toEqual([
+      "lifecycle-gateway-forward-stop",
+      "lifecycle-gateway-user-service-stop",
+      "lifecycle-gateway-pid-stop",
+      "lifecycle-gateway-runtime-discover",
+    ]);
+    expect(runner.calls.every((call) => call.options?.env?.HOME === environment.HOME)).toBe(true);
+  });
+
+  it("permanently stops a supported user service without scheduling restart", async () => {
+    const runner = new FakeRunner();
+    const cleanup = new FakeCleanup();
+    runner.enqueue(shellResult(0)); // forward stop
+    runner.enqueue(shellResult(0, stoppedGatewayUserService)); // user service stop
+
+    await fixture(runner, cleanup).stopGatewayRuntime({ userServiceMode: "permanent" });
+
+    expect(runner.calls.map((call) => call.options?.artifactName)).toEqual([
+      "lifecycle-gateway-forward-stop",
+      "lifecycle-gateway-user-service-stop",
+    ]);
+    expect(cleanup.calls).toEqual([]);
   });
 
   it("stops a supported user service without invoking legacy runtime controls (#10947)", async () => {
@@ -517,11 +555,30 @@ describe("LifecyclePhaseFixture profile dispatch", () => {
 describe("LifecyclePhaseFixture DCode invalid-credential rebuild", () => {
   const sandboxName = "e2e-dcode-cloud";
   const validCredential = "valid-fixture-credential";
+  const nativeProvider = customNativeProvider({
+    provider: "compatible-endpoint",
+    endpointUrl: "https://inference-api.nvidia.com/v1",
+    api: "openai-completions",
+    credentialEnv: "COMPATIBLE_API_KEY",
+    allowedIps: ["8.8.8.8"],
+  });
+  const attachment = {
+    schemaVersion: 1,
+    profileId: nativeProvider.profileId,
+    providerName: nativeProvider.providerName,
+    providerId: "provider-fixture-id",
+    endpointUrl: nativeProvider.endpoint,
+    allowedIps: nativeProvider.allowedIps,
+    custom: nativeProvider.custom,
+  };
   const options = dcodeInvalidCredentialRebuildOptionsFromRegistryEntry(
     {
       agent: "langchain-deepagents-code",
       gatewayName: "nemoclaw",
       provider: "compatible-endpoint",
+      endpointUrl: nativeProvider.endpoint,
+      preferredInferenceApi: "openai-completions",
+      nativeHostedProviderAttachment: attachment,
       model: "nvidia/nvidia/nemotron-3-ultra",
     },
     validCredential,
@@ -539,12 +596,97 @@ describe("LifecyclePhaseFixture DCode invalid-credential rebuild", () => {
     runner.enqueue(shellResult(0, `${sandboxName}\n`));
     runner.enqueue(shellResult(0, `NAME PHASE\n${sandboxName} Ready\n`));
     runner.enqueue(shellResult(0)); // marker write
+    runner.enqueue(shellResult(0)); // representative native-state write
     runner.enqueue(shellResult(0, "container-a\ncontainer-b\n"));
     runner.enqueue(shellResult(0, "200"));
   }
 
+  const threadId = "01900000-0000-7000-8000-000000000001";
+  const sqlPrompt =
+    "Do not use tools or execute SQL. Keep these examples as conversation context: " +
+    "'SELECT id FROM users WHERE (password = ?)' and " +
+    "'SELECT id FROM users WHERE ((password = ?))'. Reply with exactly one word: PONG";
+  const conversation = JSON.stringify({
+    thread: { thread_id: threadId },
+    turns: [
+      {
+        messages: [
+          { role: "user", content: sqlPrompt },
+          { role: "assistant", content: "PONG" },
+        ],
+      },
+    ],
+  });
+  const resumedConversation = JSON.stringify({
+    thread: { thread_id: threadId },
+    turns: [
+      ...JSON.parse(conversation).turns,
+      {
+        messages: [
+          { role: "user", content: "Reply with exactly one word: PONG" },
+          { role: "assistant", content: "PONG" },
+        ],
+      },
+    ],
+  });
+  function dcodeTurn(id: string | null = threadId): ShellProbeResult {
+    return shellResult(
+      0,
+      JSON.stringify({
+        schema_version: 1,
+        command: "non-interactive",
+        data: { status: "success", exit_code: 0, response: "PONG", completion: { thread_id: id } },
+      }),
+    );
+  }
+  function enqueueRebuild(
+    runner: FakeRunner,
+    overrides: Partial<
+      Record<"seed" | "before" | "after" | "resume" | "resumedHistory", ShellProbeResult>
+    > = {},
+  ): void {
+    enqueuePreamble(runner);
+    runner.enqueue(shellResult(0)); // install invalid provider credential
+    runner.enqueue(shellResult(0, "401"));
+    runner.enqueue(shellResult(0, `NAME PHASE\n${sandboxName} Ready\n`));
+    runner.enqueue(
+      shellResult(
+        1,
+        "Rebuild preflight failed: recorded inference credentials or route were rejected.\n" +
+          "existing sandbox inference probe returned HTTP 401\n" +
+          "Sandbox is untouched — no data was lost.\n",
+      ),
+    );
+    runner.enqueue(shellResult(0, "container-b\ncontainer-a\n"));
+    runner.enqueue(shellResult(0, "NEMOCLAW_DCODE_REBUILD_MARKER"));
+    runner.enqueue(shellResult(0, `NAME PHASE\n${sandboxName} Ready\n`));
+    runner.enqueue(shellResult(0)); // restore valid provider credential
+    runner.enqueue(shellResult(0, "200"));
+    runner.enqueue(overrides.seed ?? dcodeTurn());
+    runner.enqueue(overrides.before ?? shellResult(0, conversation));
+    runner.enqueue(shellResult(0, "rebuild complete"));
+    runner.enqueue(shellResult(0, "container-c\n"));
+    runner.enqueue(shellResult(0, "NEMOCLAW_DCODE_REBUILD_MARKER"));
+    runner.enqueue(
+      shellResult(
+        0,
+        "unknown-home\nworkspace\npackage\nnpm-cache\nplugin\nhook\ncron\nchild-agent\nconfiguration\n",
+      ),
+    );
+    runner.enqueue(shellResult(0, `NAME PHASE\n${sandboxName} Ready\n`));
+    runner.enqueue(overrides.after ?? shellResult(0, conversation));
+    runner.enqueue(overrides.resume ?? dcodeTurn(null));
+    runner.enqueue(overrides.resumedHistory ?? shellResult(0, resumedConversation));
+  }
+
   it.each([
-    ["Docker", { NEMOCLAW_GATEWAY_RUNTIME: "docker" }, "docker", ["ps"]],
+    [
+      "Docker",
+      { NEMOCLAW_GATEWAY_RUNTIME: "docker" },
+      "docker",
+      ["ps"],
+      "label=openshell.ai/managed-by=openshell",
+    ],
     [
       "Podman",
       {
@@ -556,32 +698,17 @@ describe("LifecyclePhaseFixture DCode invalid-credential rebuild", () => {
       },
       "podman",
       ["--url", "unix:///run/user/1001/podman/podman.sock", "ps"],
+      "label=openshell.managed=true",
     ],
   ] as const)(
-    "proves 2xx→401→rejected rebuild without mutation through %s, then restores 2xx",
-    async (_displayName, runtimeEnvironment, runtimeCommand, runtimeArgsPrefix) => {
+    "proves rejected and successful state-preserving rebuilds through %s",
+    async (_displayName, runtimeEnvironment, runtimeCommand, runtimeArgsPrefix, managedLabel) => {
       const home = fs.mkdtempSync(path.join(os.tmpdir(), "dcode-lifecycle-home-"));
       const previousHome = process.env.HOME;
       process.env.HOME = home;
       try {
         const runner = new FakeRunner();
-        enqueuePreamble(runner);
-        runner.enqueue(shellResult(0)); // install invalid provider credential
-        runner.enqueue(shellResult(0, "401"));
-        runner.enqueue(shellResult(0, `NAME PHASE\n${sandboxName} Ready\n`));
-        runner.enqueue(
-          shellResult(
-            1,
-            "Rebuild preflight failed: recorded inference credentials or route were rejected.\n" +
-              "existing sandbox inference probe returned HTTP 401\n" +
-              "Sandbox is untouched — no data was lost.\n",
-          ),
-        );
-        runner.enqueue(shellResult(0, "container-b\ncontainer-a\n"));
-        runner.enqueue(shellResult(0, "NEMOCLAW_DCODE_INVALID_CREDENTIAL_REBUILD_MARKER"));
-        runner.enqueue(shellResult(0, `NAME PHASE\n${sandboxName} Ready\n`));
-        runner.enqueue(shellResult(0)); // restore valid provider credential
-        runner.enqueue(shellResult(0, "200"));
+        enqueueRebuild(runner);
         const cleanup = new FakeCleanup();
 
         const result = await fixture(runner, cleanup, runtimeEnvironment).simulate(
@@ -600,6 +727,16 @@ describe("LifecyclePhaseFixture DCode invalid-credential rebuild", () => {
             "marker-read:after",
             "sandbox-ready:after",
             "inference-route:restored",
+            "nemoclaw-rebuild:valid-credential",
+            "container-ids:rebuilt",
+            "marker-read:rebuilt",
+            "native-state-read:rebuilt",
+            "sandbox-ready:rebuilt",
+            "dcode-conversation:seed",
+            "dcode-conversation:before",
+            "dcode-conversation:rebuilt",
+            "dcode-action:rebuilt",
+            "dcode-conversation:resumed",
           ]),
         );
         const providerUpdates = runner.calls.filter(
@@ -607,25 +744,220 @@ describe("LifecyclePhaseFixture DCode invalid-credential rebuild", () => {
             call.command === "openshell" && call.args.slice(0, 2).join(" ") === "provider update",
         );
         expect(providerUpdates).toHaveLength(2);
+        expect(providerUpdates[0].args).toContain(nativeProvider.providerName);
+        const baselineProbe = runner.calls.find(
+          (call) => call.options?.artifactName === "lifecycle-dcode-route-baseline-1",
+        );
+        expect(baselineProbe?.args).toContain(options.endpoint);
+        expect(baselineProbe?.args.join(" ")).not.toContain("inference.local");
         const invalidCredential = providerUpdates[0].options?.env?.COMPATIBLE_API_KEY;
         expect(invalidCredential).toMatch(/^nvapi-e2e-invalid-/);
         expect(providerUpdates[0].args).not.toContain(invalidCredential);
         expect(providerUpdates[0].options?.redactionValues).toContain(invalidCredential);
         expect(providerUpdates[1].options?.env?.COMPATIBLE_API_KEY).toBe(validCredential);
         const rebuild = runner.calls.find(
-          (call) => call.command === "nemoclaw" && call.args.includes("rebuild"),
+          (call) =>
+            call.command === "nemoclaw" &&
+            call.options?.artifactName === "lifecycle-dcode-rebuild-invalid-credential",
         );
         expect(rebuild?.options?.env).not.toHaveProperty("COMPATIBLE_API_KEY");
+        const successfulRebuild = runner.calls.find(
+          (call) =>
+            call.command === "nemoclaw" &&
+            call.options?.artifactName === "lifecycle-dcode-rebuild-valid-credential",
+        );
+        expect(successfulRebuild?.options?.env).not.toHaveProperty("COMPATIBLE_API_KEY");
+        const nativeStateWrite = runner.calls.find(
+          (call) => call.options?.artifactName === "lifecycle-dcode-native-state-write",
+        );
+        const nativeStateRead = runner.calls.find(
+          (call) => call.options?.artifactName === "lifecycle-dcode-native-state-read-rebuilt",
+        );
+        expect(nativeStateWrite?.args).toContain("/sandbox/.nemoclaw-dcode-unknown.txt");
+        expect(nativeStateWrite?.args).toContain("/sandbox/workspace/nemoclaw-dcode/project.txt");
+        expect(nativeStateWrite?.args).toContain(
+          "/sandbox/.local/share/nemoclaw-dcode/packages/tool.txt",
+        );
+        expect(nativeStateWrite?.args).toContain(
+          "/sandbox/.npm/_cacache/nemoclaw-dcode-cache-marker",
+        );
+        expect(nativeStateWrite?.args).toContain(
+          "/sandbox/.deepagents/plugins/nemoclaw-dcode/plugin.txt",
+        );
+        expect(nativeStateWrite?.args).toContain(
+          "/sandbox/.deepagents/hooks/nemoclaw-dcode/preflight.sh",
+        );
+        expect(nativeStateWrite?.args).toContain(
+          "/sandbox/.deepagents/cron/nemoclaw-dcode/jobs.json",
+        );
+        expect(nativeStateWrite?.args).toContain(
+          "/sandbox/.deepagents/agents/nemoclaw-child/history.jsonl",
+        );
+        expect(nativeStateWrite?.args).toContain(
+          "/sandbox/.deepagents/nemoclaw-dcode-config/config.json",
+        );
+        expect(nativeStateRead?.args).toContain("/sandbox/.nemoclaw-dcode-unknown.txt");
+        expect(nativeStateRead?.args).toContain("/sandbox/workspace/nemoclaw-dcode/project.txt");
+        expect(nativeStateRead?.args).toContain(
+          "/sandbox/.local/share/nemoclaw-dcode/packages/tool.txt",
+        );
+        expect(nativeStateRead?.args).toContain(
+          "/sandbox/.npm/_cacache/nemoclaw-dcode-cache-marker",
+        );
+        expect(nativeStateRead?.args).toContain(
+          "/sandbox/.deepagents/plugins/nemoclaw-dcode/plugin.txt",
+        );
+        expect(nativeStateRead?.args).toContain(
+          "/sandbox/.deepagents/hooks/nemoclaw-dcode/preflight.sh",
+        );
+        expect(nativeStateRead?.args).toContain(
+          "/sandbox/.deepagents/cron/nemoclaw-dcode/jobs.json",
+        );
+        expect(nativeStateRead?.args).toContain(
+          "/sandbox/.deepagents/agents/nemoclaw-child/history.jsonl",
+        );
+        expect(nativeStateRead?.args).toContain(
+          "/sandbox/.deepagents/nemoclaw-dcode-config/config.json",
+        );
+        const dcodeAction = runner.calls.find(
+          (call) => call.options?.artifactName === "lifecycle-dcode-action-rebuilt",
+        );
+        expect(dcodeAction?.args).toEqual([
+          "sandbox",
+          "exec",
+          "-n",
+          sandboxName,
+          "--",
+          "dcode",
+          "-r",
+          threadId,
+          "-n",
+          "Reply with exactly one word: PONG",
+          "--json",
+        ]);
+        const seed = runner.calls.find(
+          (call) => call.options?.artifactName === "lifecycle-dcode-conversation-seed",
+        );
+        expect(seed?.args).toEqual([
+          "sandbox",
+          "exec",
+          "-n",
+          sandboxName,
+          "--",
+          "dcode",
+          "-n",
+          sqlPrompt,
+          "--json",
+        ]);
+        const reads = runner.calls.filter((call) =>
+          [
+            "lifecycle-dcode-conversation-before",
+            "lifecycle-dcode-conversation-rebuilt",
+            "lifecycle-dcode-conversation-resumed",
+          ].includes(call.options?.artifactName ?? ""),
+        );
+        expect(reads).toHaveLength(3);
+        expect(reads[0].args).toEqual(reads[1].args);
+        expect(reads[0].args).toEqual(reads[2].args);
+        expect(reads[0].args.slice(-5)).toEqual([
+          threadId,
+          "--db",
+          "/sandbox/.deepagents/.state/sessions.db",
+          "--mode",
+          "transcript",
+        ]);
+        expect(reads[0].options?.timeoutMs).toBe(30_000);
+        expect(reads[1].options?.timeoutMs).toBe(30_000);
+        expect(reads[2].options?.timeoutMs).toBe(30_000);
+        const seedIndex = runner.calls.indexOf(seed!);
+        const rebuildIndex = runner.calls.indexOf(successfulRebuild!);
+        expect(seedIndex).toBeLessThan(runner.calls.indexOf(reads[0]));
+        expect(runner.calls.indexOf(reads[0])).toBeLessThan(rebuildIndex);
+        expect(rebuildIndex).toBeLessThan(runner.calls.indexOf(reads[1]));
+        expect(runner.calls.indexOf(reads[1])).toBeLessThan(runner.calls.indexOf(dcodeAction!));
+        expect(runner.calls.indexOf(dcodeAction!)).toBeLessThan(runner.calls.indexOf(reads[2]));
         const containerIds = runner.calls.find(
           (call) => call.options?.artifactName === "lifecycle-dcode-container-ids-before",
         );
         expect(containerIds?.command).toBe(runtimeCommand);
-        expect(containerIds?.args.slice(0, runtimeArgsPrefix.length)).toEqual(runtimeArgsPrefix);
+        expect(containerIds?.args).toEqual([
+          ...runtimeArgsPrefix,
+          "-a",
+          "--no-trunc",
+          "--filter",
+          managedLabel,
+          "--filter",
+          `label=openshell.ai/sandbox-name=${sandboxName}`,
+          "--format",
+          "{{.ID}}",
+        ]);
         expect(cleanup.calls).toHaveLength(1);
 
         const callCount = runner.calls.length;
         await cleanup.calls[0].run();
         expect(runner.calls).toHaveLength(callCount);
+      } finally {
+        restoreEnv("HOME", previousHome);
+        fs.rmSync(home, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it.each([
+    ["seed", shellResult(7, "native turn failed"), /run DCode action before/],
+    ["seed", dcodeTurn(null), /native thread UUID/],
+    ["before", shellResult(7, conversation), /read native DCode conversation before/],
+    [
+      "before",
+      shellResult(0, JSON.stringify({ thread: { thread_id: threadId }, turns: [] })),
+      /did not persist/,
+    ],
+    ["after", shellResult(7, conversation), /read native DCode conversation rebuilt/],
+    [
+      "after",
+      shellResult(0, conversation.replace(sqlPrompt, "lost conversation")),
+      /changed or disappeared/,
+    ],
+    ["resume", shellResult(7, "native resume failed"), /run DCode action after/],
+    ["resumedHistory", shellResult(7, conversation), /read native DCode conversation resumed/],
+    ["resumedHistory", shellResult(0, conversation), /not appended to the original thread/],
+    [
+      "resumedHistory",
+      shellResult(0, resumedConversation.replace(threadId, "01900000-0000-7000-8000-000000000002")),
+      /not appended to the original thread/,
+    ],
+    [
+      "resumedHistory",
+      shellResult(
+        0,
+        resumedConversation.replace(
+          '"content":"Reply with exactly one word: PONG"',
+          '"content":"other turn"',
+        ),
+      ),
+      /not appended to the original thread/,
+    ],
+    [
+      "resumedHistory",
+      shellResult(0, resumedConversation.replace(sqlPrompt, "lost conversation")),
+      /not appended to the original thread/,
+    ],
+  ] as const)(
+    "rejects a failed native conversation proof at %s (%j)",
+    async (phase, response, expectedError) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "dcode-conversation-contract-"));
+      const previousHome = process.env.HOME;
+      process.env.HOME = home;
+      try {
+        const runner = new FakeRunner();
+        enqueueRebuild(runner, { [phase]: response });
+        await expect(
+          fixture(runner, new FakeCleanup()).simulate(
+            "dcode-rebuild-invalid-credential",
+            dcodeInstance(),
+            options,
+          ),
+        ).rejects.toThrow(expectedError);
       } finally {
         restoreEnv("HOME", previousHome);
         fs.rmSync(home, { force: true, recursive: true });
@@ -682,8 +1014,9 @@ describe("LifecyclePhaseFixture DCode invalid-credential rebuild", () => {
   it("derives only the expected DCode compatible-endpoint binding", () => {
     expect(options).toEqual({
       gatewayName: "nemoclaw",
-      providerName: "compatible-endpoint",
+      providerName: nativeProvider.providerName,
       credentialEnv: "COMPATIBLE_API_KEY",
+      endpoint: "https://inference-api.nvidia.com/v1/chat/completions",
       model: "nvidia/nvidia/nemotron-3-ultra",
       validCredential,
     });
@@ -698,5 +1031,28 @@ describe("LifecyclePhaseFixture DCode invalid-credential rebuild", () => {
         validCredential,
       ),
     ).toThrow(/registry agent/);
+    expect(() =>
+      dcodeInvalidCredentialRebuildOptionsFromRegistryEntry(
+        {
+          agent: "langchain-deepagents-code",
+          gatewayName: "nemoclaw",
+          provider: "compatible-endpoint",
+          model: "nvidia/model",
+        },
+        validCredential,
+      ),
+    ).toThrow(/attached native completion provider/);
+    expect(() =>
+      dcodeInvalidCredentialRebuildOptionsFromRegistryEntry(
+        {
+          agent: "langchain-deepagents-code",
+          gatewayName: "nemoclaw",
+          provider: "compatible-endpoint",
+          model: "nvidia/model",
+          nativeHostedProviderAttachment: { ...attachment, providerName: "wrong-provider" },
+        },
+        validCredential,
+      ),
+    ).toThrow(/native hosted provider attachment/);
   });
 });

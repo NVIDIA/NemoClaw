@@ -3,7 +3,10 @@
 
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import type { TrustedE2eRecommendationInventory } from "../../../tools/advisors/e2e-recommendations.mts";
+import {
+  trustedE2eRecommendationInventory,
+  type TrustedE2eRecommendationInventory,
+} from "../../../tools/advisors/e2e-recommendations.mts";
 import { buildRiskPlan } from "../../../tools/advisors/risk-plan.mts";
 import {
   buildSpecialistE2eReceipt,
@@ -46,6 +49,37 @@ const hostedEnvironment = {
 };
 
 describe("Review queue context", () => {
+  it("exposes Pi qualification as a trusted Advisor selector (#11083)", () => {
+    const trustedInventory = trustedE2eRecommendationInventory();
+
+    expect(trustedInventory.allowedJobIds).toContain("pi-agent-qualification");
+  });
+
+  it("exposes unavailable-search acceptance as a selectable Advisor job (#13594)", () => {
+    const trustedInventory = trustedE2eRecommendationInventory();
+    expect(trustedInventory.allowedJobIds).toContain("common-egress-agent");
+    expect(trustedInventory.manualOnlyJobIds).not.toContain("common-egress-agent");
+    const recommendations = [
+      {
+        selectorType: "job" as const,
+        id: "common-egress-agent",
+        required: true,
+        reason:
+          "Verify the installed OpenClaw unavailable-search reply and preserved direct fetches.",
+      },
+    ];
+    expect(
+      validateE2eRecommendations(
+        {
+          recommendations,
+          noAdditionalE2eReason: null,
+          unresolvedRecommendations: [],
+        },
+        trustedInventory,
+      ).recommendations,
+    ).toEqual(recommendations);
+  });
+
   it("exports the complete existing plan and inventories without session parsing (#11489)", () => {
     const input = {
       ...expected,

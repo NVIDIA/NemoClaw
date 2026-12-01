@@ -74,6 +74,7 @@ function createFakeAdapter(
 
 function mockLaunchForwardAuthority(gatewayRuntime = true): void {
   vi.spyOn(agentRuntime, "getSessionAgent").mockReturnValue({
+    name: "openclaw",
     runtime: { kind: gatewayRuntime ? "gateway" : "terminal" },
     forward_ports: [18_790],
   } as never);
@@ -84,6 +85,9 @@ function mockLaunchForwardAuthority(gatewayRuntime = true): void {
     gatewayName: "nemoclaw",
     gatewayPort: 8_080,
   });
+  vi.spyOn(registry, "getSandboxAcrossGatewayRoots").mockImplementation((sandboxName) =>
+    registry.getSandbox(sandboxName),
+  );
   vi.spyOn(platform, "isWsl").mockReturnValue(false);
   vi.spyOn(gatewayTeardownAuthority, "resolveGatewayForwardAuthority").mockReturnValue(
     gatewayAuthority(null),
@@ -138,6 +142,33 @@ it("checks sandbox-owned Hermes ports instead of manifest defaults", async () =>
   expect(fake.observeForwards.mock.calls[0]?.[0].forwards.map(({ port }) => port)).toEqual([
     18_790, 8_643,
   ]);
+});
+
+it("requires the migrated Hermes API to be loopback before accepting launch readiness", async () => {
+  mockLaunchForwardAuthority();
+  vi.mocked(agentRuntime.getSessionAgent).mockReturnValue({
+    name: "hermes",
+    runtime: { kind: "gateway" },
+    forwardPort: 18_789,
+    forward_ports: [18_789, 8_642],
+  } as never);
+  vi.mocked(registry.getSandbox).mockReturnValue({
+    name: "beta",
+    agent: "hermes",
+    dashboardPort: 18_789,
+    hermesApiPort: 8_643,
+    gatewayName: "nemoclaw",
+    gatewayPort: 8_080,
+  });
+  const wildcard = createFakeAdapter((port) => (port === 8_643 ? "foreign" : "owned"));
+  await expect(areSandboxLaunchForwardsHealthy("beta", "nemoclaw", wildcard)).resolves.toBe(false);
+  expect(wildcard.startForward).not.toHaveBeenCalled();
+  const migrated = createFakeAdapter();
+  await expect(areSandboxLaunchForwardsHealthy("beta", "nemoclaw", migrated)).resolves.toBe(true);
+  expect(migrated.observeForwards.mock.calls[0]?.[0].forwards).toContainEqual(
+    expect.objectContaining({ port: 8_643, localHost: "127.0.0.1" }),
+  );
+  expect(migrated.startForward).not.toHaveBeenCalled();
 });
 
 it.each([
@@ -249,6 +280,7 @@ it("rejects same-gateway required-port drift after every exact target was proved
     () => "owned",
     () => {
       vi.mocked(agentRuntime.getSessionAgent).mockReturnValue({
+        name: "openclaw",
         runtime: { kind: "gateway" },
         forward_ports: [18_791],
       } as never);
@@ -285,10 +317,12 @@ it("rejects terminal-to-gateway plan drift before reporting zero forwards health
   mockLaunchForwardAuthority(false);
   vi.mocked(agentRuntime.getSessionAgent)
     .mockReturnValueOnce({
+      name: "openclaw",
       runtime: { kind: "terminal" },
       forward_ports: [18_790],
     } as never)
     .mockReturnValue({
+      name: "openclaw",
       runtime: { kind: "gateway" },
       forward_ports: [18_790],
     } as never);

@@ -8,6 +8,7 @@ import type { McpProviderInspectionRuntimeSelection } from "./mcp-bridge-provide
 import {
   addMcpBridge as addMcpBridgeLifecycle,
   updateMcpBridgeDenyTools as updateMcpBridgeDenyToolsLifecycle,
+  refreshMcpBridgePublicPins,
 } from "./mcp-bridge-add-restart";
 import {
   type McpBridgeAddOptions,
@@ -22,6 +23,7 @@ import {
 } from "./mcp-bridge-destroy";
 import type { McpDestroyPreparation } from "./mcp-bridge-destroy-preflight";
 import { redactBridgeSecretsForDisplay } from "./mcp-bridge-output";
+import { MCP_BRIDGE_SUBCOMMANDS_USAGE } from "./mcp-bridge/usage";
 import {
   type McpRebuildPreparation,
   prepareMcpBridgesForAbsentSandboxRebuild as prepareMcpBridgesForAbsentSandboxRebuildLifecycle,
@@ -185,6 +187,8 @@ export async function finalizeMcpBridgesAfterSandboxDelete(
   return finalizeMcpBridgesAfterSandboxDeleteLifecycle(sandboxName, preparation, options);
 }
 
+export { prepareMcpBridgesForStoppedSandboxRebuild } from "./mcp-bridge-rebuild";
+
 export async function prepareMcpBridgesForAbsentSandboxRebuild(
   sandboxName: string,
   runtimeSelection?: McpProviderInspectionRuntimeSelection,
@@ -340,11 +344,12 @@ FLAGS
       return;
     case "update":
       console.log(`USAGE
-  nemoclaw <name> mcp update <server> (--deny-tool TOOL [...] | --clear-deny-tools)
+  nemoclaw <name> mcp update <server> (--deny-tool TOOL [...] | --clear-deny-tools | --refresh-public-pins)
 
 FLAGS
   --deny-tool TOOL    Replace the denied-tool list with exact names or globs; repeatable
-  --clear-deny-tools  Remove every denied-tool rule`);
+  --clear-deny-tools  Remove every denied-tool rule
+  --refresh-public-pins  Refresh existing public address pins in live OpenShell policy`);
       return;
     case "status":
       console.log(`USAGE
@@ -377,7 +382,7 @@ FLAGS
       return;
     default:
       console.log(`USAGE
-  nemoclaw <name> mcp <add|update|list|status|restart|remove|migrate> [args...]`);
+  nemoclaw <name> mcp ${MCP_BRIDGE_SUBCOMMANDS_USAGE} [args...]`);
   }
 }
 
@@ -414,7 +419,9 @@ export async function dispatchMcpBridgeCommand(
       }
       case "update": {
         const options = parseMcpUpdateArgs(rest);
-        await updateMcpBridgeDenyTools(sandboxName, options.server, options.denyTools);
+        if ("refreshPublicPins" in options)
+          await refreshMcpBridgePublicPins(sandboxName, options.server);
+        else await updateMcpBridgeDenyTools(sandboxName, options.server, options.denyTools);
         return;
       }
       case "list": {
@@ -509,7 +516,7 @@ export async function dispatchMcpBridgeCommand(
       }
       default:
         throw new McpBridgeError(
-          "Usage: nemoclaw <sandbox> mcp <add|update|list|status|restart|remove|migrate> [args...]",
+          `Usage: nemoclaw <sandbox> mcp ${MCP_BRIDGE_SUBCOMMANDS_USAGE} [args...]`,
           2,
         );
     }

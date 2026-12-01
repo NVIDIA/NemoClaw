@@ -58,7 +58,18 @@ The host firewall must allow the outbound DNS, HTTPS, image-registry, package-re
 
 ## Keep Remote Access on Loopback
 
-The OpenShell gateway binds to `127.0.0.1` by default. Dashboard and API forwards also stay on loopback outside WSL unless you explicitly change the bind setting.
+The OpenShell gateway binds to `127.0.0.1` by default.
+Dashboard forwards stay on loopback outside WSL unless you explicitly change `NEMOCLAW_DASHBOARD_BIND`.
+
+<AgentOnly variant="hermes">
+New and successfully migrated Hermes API forwards bind to `127.0.0.1`, including on WSL and when the dashboard bind setting is enabled.
+If NemoClaw cannot prove ownership of a legacy wildcard forward, it refuses migration and leaves that listener unchanged.
+A missing or different gateway endpoint in the listener's process command also prevents migration.
+The old listener can remain remotely reachable.
+Run `$$nemoclaw headless-agent status` and `$$nemoclaw headless-agent recover`, then follow any refusal diagnostic.
+Do not assume loopback isolation until recovery succeeds.
+Use the [SSH forwarding procedure](/user-guide/hermes/get-started/quickstart#installation-and-runtime-details) for remote API access.
+</AgentOnly>
 
 Connect to the server from your workstation:
 
@@ -206,7 +217,34 @@ $$nemoclaw headless-agent status
 $$nemoclaw headless-agent connect --probe-only
 ```
 
-`$$nemoclaw headless-agent status` exits nonzero when the sandbox, gateway, local container, or authoritative inference route is not verified. Its main `Inference` line probes `https://inference.local/v1/models` from inside the sandbox, then sends an inference request over the same route when that probe reports the route reachable. It repeats both probes up to three total attempts when that request returns a transient gateway status; refer to the [CLI commands reference](../reference/commands) for the retried statuses and their token cost. The line reports `healthy` when the route served the request, `unauthorized` when the route rejected it with HTTP `401` or `403`, and `unhealthy` after a final failure or after all transient attempts fail.
+On a normal read, `$$nemoclaw headless-agent status` exits nonzero when the sandbox, gateway, local container, or authoritative inference route is not verified, except for a degraded native NVIDIA result.
+When gateway and sandbox state are verified and probes are not suppressed, its main `Inference` line checks an available selected provider path from inside the sandbox.
+Shared providers use `https://inference.local/v1/models`, then send an inference request over the same route when that probe reports the route reachable.
+NVIDIA Endpoints, supported fixed hosted providers, new hosted compatible endpoints outside the Personal tier, and qualified new local selections verify the recorded sandbox-attached OpenShell provider with an inference request.
+A fresh Personal-tier hosted compatible selection verifies the shared route and has no native attachment.
+Status repeats inference requests up to three total attempts when they return a transient gateway status; refer to the [CLI commands reference](../reference/commands) for the retried statuses and their token cost.
+The line reports `healthy` when the route served the request and `unauthorized` when it rejected the request with HTTP `401` or `403`.
+Other final HTTP failures or invalid 2xx responses report `unhealthy`.
+A failed request without an HTTP status reports `unreachable`.
+A verified native NVIDIA route instead reports `degraded` and exits `0` after a final HTTP `429`, `500`, `502`, `503`, or `504` response or a confirmed request timeout.
+The model response remains unverified.
+
+During an ordinary lifecycle operation, status can return a read-only snapshot only when receipt and registry checks confirm that no conflicting lifecycle authority exists before and after the read.
+With verified gateway and sandbox state, the snapshot shows `Inference: not probed (another lifecycle operation is in progress)`.
+If either state cannot be verified, it shows `Inference: not verified (gateway/sandbox state not verified)`.
+JSON output sets `inferenceProbeSuppressed: true` for either unlocked snapshot.
+The exit status still reflects the observed sandbox and gateway state and may be nonzero.
+If a conflicting lifecycle authority exists, cannot be checked, or appears during the read, status rejects the snapshot and reports lifecycle contention.
+A snapshot is not inference or readiness evidence.
+Wait for the lifecycle operation to finish and rerun status before requiring an unsuppressed `healthy` inference result.
+
+<AgentOnly variant="hermes">
+
+Hermes native NVIDIA routes also require a verified managed credential reference.
+If verification fails, `status` exits nonzero and reports the agent credential as `not probed`; follow its recovery guidance.
+Refer to the [status reference](../reference/commands#$$nemoclaw-name-status) for the JSON result and recovery check.
+
+</AgentOnly>
 
 <AgentOnly variant="openclaw,hermes">
 
@@ -216,7 +254,7 @@ During an SSH session, `status` points to `$$nemoclaw headless-agent dashboard-u
 
 `connect --probe-only` waits up to 300 seconds by default for a cold sandbox to become ready. It then verifies or repairs the in-sandbox agent process and host forwards without opening a shell. It does not restart or replace the shared host OpenShell gateway.
 
-The command prints one `Probe timing:` line with elapsed milliseconds for `readiness`, `authority`, `lifecycle`, `gateway`, `processes`, `forward`, `inference`, `pairing`, and `publication` stages. Use the stage values to identify where a slow or failed deployment spent its time. The line also reports lifecycle and forward actions and names the failed stage when available. Timing collection is diagnostic and fail-open. The command exit status remains the readiness decision: status `0` means the complete probe passed, and any nonzero status means the host is not ready for launch.
+The command prints one `Probe timing:` line with elapsed milliseconds for `readiness`, `authority`, `lifecycle`, `gateway`, `processes`, `forward`, `inference`, `pairing`, and `publication` stages. Use the stage values to identify where a slow or failed deployment spent its time. The line also reports lifecycle and forward actions and names the failed stage when available. Timing collection is diagnostic and fail-open. The command exit status remains the readiness decision: status `0` means the complete probe passed, including a successful inference request, and any nonzero status means the host is not ready for launch.
 Refer to the [probe timing reference](../reference/commands#$$nemoclaw-name-connect) for observation counts and readiness decisions.
 
 Readiness requires all of these results:
@@ -257,7 +295,15 @@ Print the Hermes dashboard URL:
 $$nemoclaw headless-agent dashboard-url --quiet
 ```
 
-The Hermes OpenAI-compatible API uses the loopback forward on the sandbox's own API port, which onboarding allocates from `8642` through `8652`. Run `openshell forward list` and select the `headless-agent` row whose local port is in that range. Replace `<api-port>` below with that port. For a Hermes sandbox, `gateway-token` is agent-aware and retrieves `API_SERVER_KEY` through the registered `bearer_token` web-auth contract. Use it as a bearer token, then clear the shell variable:
+The Hermes OpenAI-compatible API uses the sandbox's own API port, which onboarding allocates from `8642` through `8652`.
+Replace `<api-port>` below with the port in the OpenAI-compatible API URL printed after onboarding.
+Run `$$nemoclaw headless-agent status` to check sandbox readiness.
+Run `$$nemoclaw headless-agent recover` to verify or restore its required forwards.
+If recovery refuses a legacy wildcard migration, stop and follow its diagnostic before sending a token.
+The refused listener remains unchanged and can still accept remote connections.
+`openshell forward list` lists legacy and user-managed forwards; it can omit NemoClaw's receipt-owned API forward.
+For a Hermes sandbox, `gateway-token` is agent-aware and retrieves `API_SERVER_KEY` through the registered `bearer_token` web-auth contract.
+Use it as a bearer token, then clear the shell variable:
 
 ```bash
 TOKEN=$($$nemoclaw headless-agent gateway-token --quiet)
@@ -269,11 +315,13 @@ unset TOKEN
 </AgentOnly>
 <AgentOnly variant="deepagents">
 
-Deep Agents Code does not expose a dashboard URL or gateway token. Model traffic uses the OpenShell-managed `inference.local` route.
+Deep Agents Code does not expose a dashboard URL or gateway token. NVIDIA Endpoints, supported fixed hosted providers, and new Ollama, standalone vLLM, llama.cpp, hosted compatible outside the Personal tier, and qualifying host-local compatible selections use native endpoints through sandbox-attached OpenShell providers. A fresh Personal-tier hosted compatible selection uses the OpenShell-managed `inference.local` route without creating a native attachment. Owned Local NVIDIA NIM, retained legacy routes, and other custom routes without an attachment also use that shared route.
 
 </AgentOnly>
 
 <AgentOnly variant="openclaw">
+
+New OpenClaw Ollama, standalone vLLM, llama.cpp, and hosted compatible selections outside the Personal tier use a sandbox-attached provider. Local NVIDIA NIM, a fresh Personal-tier hosted compatible selection, and custom endpoints without an attachment use `inference.local`; an older local selection without an attachment may retain it until a safe fresh recreation.
 
 OpenClaw generates a new gateway token when the sandbox container starts with mutable configuration.
 Retrieve the dashboard URL or token again after the container starts or a replacement sandbox is created.
@@ -294,8 +342,8 @@ NemoClaw separates provider credentials, host metadata, and sandbox state.
 | OpenShell gateway | Provider credentials and provider registrations | Reused when the gateway and provider binding remain available. Raw values cannot be read back. |
 | `~/.nemoclaw/` on the host | Sandbox registry, provider names, and onboarding session state | Preserved by normal updates. The directory contains no sandbox policy or provider credential values. |
 | Agent configuration in the sandbox | Generated inference routes, OpenShell resolver placeholders, and agent-specific settings | Regenerated from host registry and OpenShell state. Generated files are not a credential store. |
-| Manifest-defined sandbox state | Agent workspace, memory, skills, and agent-specific durable files | Snapshotted and restored according to the selected agent manifest. |
-| Arbitrary environment and profile edits | Direct shell exports and edits outside the manifest contract | Not guaranteed. Export host variables again and use documented host commands for durable configuration. |
+| OpenShell native home/workspace | The complete agent tree, including unknown files, configuration, histories, hooks, plugins, packages, cron data, and child-agent state | Transferred as one opaque archive without an agent-specific path inventory. |
+| State outside the native home/workspace | Container image and system paths, plus shell state that exists only in a running process | Not transferred. Download needed files before replacement and export host variables again. |
 
 NemoClaw holds an environment-supplied provider credential in memory while it registers the value with OpenShell. The sandbox receives a resolver placeholder, and OpenShell substitutes the raw value at egress. For details, refer to [Credential Storage](../security/credential-storage).
 
@@ -305,7 +353,9 @@ Install a declarative agent skill through the supported host command:
 $$nemoclaw headless-agent skill install ./my-skill/
 ```
 
-The skill directory must contain `SKILL.md` with a `name` field in its YAML frontmatter. Do not assume that packages, shell exports, or profile edits made by a skill survive a rebuild.
+The skill directory must contain `SKILL.md` with a `name` field in its YAML frontmatter.
+Use a name that meets the [skill installation requirements](../reference/commands#$$nemoclaw-name-skill-install-path).
+Files a skill writes under the native home/workspace survive a rebuild; process-only shell exports and changes elsewhere do not.
 
 ## Add a Least-Privilege Policy
 
@@ -319,16 +369,15 @@ $$nemoclaw headless-agent policy add --from-file ./presets/internal-status.yaml 
 $$nemoclaw headless-agent policy list
 ```
 
-`--yes` skips the confirmation prompt but does not skip schema, destination, or SSRF validation. NemoClaw merges the validated content into the current OpenShell policy and stores no second copy in the sandbox registry. Snapshot clone and rebuild carry the complete current OpenShell policy forward. Keep the source YAML in your configuration repository so operators can review and intentionally reapply changes. For the preset schema and removal workflow, refer to [Network Policies](../reference/network-policies).
+`--yes` skips the confirmation prompt but does not skip schema, destination, or SSRF validation. NemoClaw merges the validated content into the current OpenShell policy and stores no second copy in the sandbox registry. Rebuild carries the complete current OpenShell policy forward. Keep the source YAML in your configuration repository so operators can review and intentionally reapply changes. For the preset schema and removal workflow, refer to [Network Policies](../reference/network-policies).
 
 An SSH command without `-t`, a service unit, and a CI job have no terminal on stdin, so the preset picker cannot run there. Pass the preset name, `--from-file`, or `--from-dir` in such a session. `policy add` and `policy remove` skip their confirmation prompts without a terminal on stdin, so neither needs `--yes` or `NEMOCLAW_NON_INTERACTIVE=1`.
 
 ## Plan for Updates and Rebuilds
 
-Create a named snapshot before host maintenance or a manual update:
+Keep an independent host copy before host maintenance or a manual update when you need an extra recovery point:
 
 ```bash
-$$nemoclaw headless-agent snapshot create --name before-maintenance
 export NEMOCLAW_INSTALL_REF="<next-reviewed-40-character-commit-sha>"
 [[ "$NEMOCLAW_INSTALL_REF" =~ ^[0-9a-f]{40}$ ]] || {
   echo "NEMOCLAW_INSTALL_REF must be a reviewed full commit SHA" >&2
@@ -342,28 +391,15 @@ $$nemoclaw upgrade-sandboxes --check
 
 Use a newly reviewed commit SHA for each planned update instead of relying on the mutable installer default. The installer requires current backups before it changes an existing managed installation. Use `$$nemoclaw headless-agent rebuild` when you need the current agent image while preserving supported state.
 
-| Item | Same-container restart | Snapshot and restore | Rebuild or sandbox upgrade |
-| --- | --- | --- | --- |
-| Provider configuration | Preserved | Provider names are recorded, but raw credentials are not in the snapshot | Regenerated from registry and OpenShell provider state |
-| Current OpenShell policy, including custom presets and host edits | Remains in OpenShell | Read live for a clone handoff, not stored in snapshot metadata | Read live and handed to replacement creation |
-| Manifest-defined user and agent state | Preserved | Preserved | Preserved when backup and restore succeed |
-| Arbitrary files outside manifest state | Usually remain in the same writable layer | Not preserved | Not preserved |
-| Manually installed system or global packages | Usually remain in the same writable layer | Not preserved | Not preserved |
-| Direct edits to generated profile, config, or environment files | May remain until regeneration | Agent-specific and usually excluded or filtered | Regenerated or filtered by the current manifest |
+| Item | Same-container restart | Rebuild or sandbox upgrade |
+| --- | --- | --- |
+| Complete native home/workspace | Preserved by OpenShell storage | Captured and restored as one opaque tree |
+| Unknown files, native config, histories, hooks, plugins, packages, cron data, and child-agent state under that tree | Preserved | Preserved without a NemoClaw path allowlist |
+| OpenShell policy and credential stores | Remain under OpenShell ownership | Re-established through OpenShell; not copied into the agent archive |
+| Container image and system paths outside the native home/workspace | Remain with the same container | Replaced by the selected image |
+| Host tunnel processes | Remain only while their host processes are active | Re-established and verified after rebuild |
 
-<AgentOnly variant="openclaw">
-  | OpenClaw gateway token | Rotated when the container starts with mutable configuration | Not
-  captured; a replacement sandbox generates a new token | Rotated for the replacement sandbox |
-</AgentOnly>
-<AgentOnly variant="hermes">
-  | Hermes `API_SERVER_KEY` | Preserved | Not captured; a replacement sandbox generates a new token
-  | Rotated for the replacement sandbox |
-</AgentOnly>
-| Host tunnel process | Not applicable to a container restart | Not preserved | Not preserved | |
-Dashboard, API, messaging, and agent forwards | Preserved only while their host processes remain
-active | Re-established during supported recovery | Re-established and verified after rebuild |
-
-Snapshot only the state that the current agent manifest declares. Download any required file outside that contract before a destructive operation. Refer to [Understand Sandbox State](../manage-sandboxes/state-and-backups/understand-sandbox-state) and [Create and Restore Snapshots](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) for agent-specific exclusions.
+Download any state outside the OpenShell-provided native home/workspace before a destructive operation. Refer to [Understand Sandbox State](../manage-sandboxes/state-and-backups/understand-sandbox-state) and [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) for the persistence boundary.
 
 ## Recover After a Host Reboot
 
@@ -420,7 +456,7 @@ $$nemoclaw headless-agent destroy --yes
 $$nemoclaw onboard
 ```
 
-The missing sandbox's state cannot be recovered unless you have a separate snapshot. After onboarding, restore that snapshot explicitly. For failure-specific recovery boundaries, refer to [Recover and Rebuild Sandboxes](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes).
+The missing sandbox's state cannot be recovered unless you have an independent backup. After onboarding, restore that backup with the same external method used to create it. For failure-specific recovery boundaries, refer to [Recover and Rebuild Sandboxes](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes).
 
 <AgentOnly variant="openclaw,hermes">
 
@@ -442,7 +478,7 @@ Run `openshell sandbox list` and inspect the row for `headless-agent`. `NotReady
 
 ### Inference Returns HTTP 5xx
 
-A final HTTP status from `500` through `599` makes the authoritative `inference.local` route unhealthy. HTTP `502`, `503`, and `504` report unhealthy only after all transient attempts fail. Check the configured provider and host egress, then run:
+A final HTTP status from `500` through `599` makes most selected provider paths unhealthy. A verified native NVIDIA route instead reports `degraded` and exits `0` after HTTP `429`, `500`, `502`, `503`, or `504`, or a confirmed request timeout, exhausts its bounded retries. The model response remains unverified. Run `connect --probe-only` to require a successful request before accepting readiness. Check the configured provider and host egress, then run:
 
 ```bash
 $$nemoclaw headless-agent doctor

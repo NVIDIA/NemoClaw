@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { appendFileSync } from "node:fs";
+import { OPENROUTER_SMOKE } from "./hosted-provider-smoke.mts";
+import { requiresManagedImages } from "./workflow-prerequisites.mts";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -23,20 +25,22 @@ import {
   discoverCredentialFreeTests,
   SHARED_E2E_JOB_ID,
 } from "./credential-free-tests.mts";
-import { JETSON_DISPATCH_TARGET } from "./jetson-dispatch-contract.mts";
+import {
+  DGX_STATION_DISPATCH_TARGET,
+  JETSON_DISPATCH_TARGET,
+} from "./jetson-dispatch-contract.mts";
 import { normalizeE2eSelectorIds } from "./selector-aliases.mts";
 import {
   catalogueExclusionReason,
+  catalogueHostPackages,
   catalogueMatrix,
-  catalogueTarget,
   catalogueTargetsForChangedFiles,
   E2E_EXECUTION_PROFILES,
-  E2E_OPTIONAL_CREDENTIALS,
+  E2E_HOST_PACKAGES,
   E2E_TARGET_CATALOGUE,
   type E2eCatalogueMatrixRow,
   type E2eCatalogueTarget,
   type E2eExecutionProfile,
-  type E2eOptionalCredential,
   pathMatches,
 } from "./target-catalogue.mts";
 import {
@@ -63,9 +67,11 @@ import {
 export type WorkflowPlanSelectors = {
   jobs?: string;
   targets?: string;
+  nativeHermesGpuDiagnostic?: boolean;
 };
 
 export type E2eWorkflowPlan = {
+  nativeHermesGpuDiagnostic?: true;
   gatewayRuntimes: E2eGatewayRuntime[];
   matrix: LiveTargetMatrixEntry[];
   testMatrix: CredentialFreeTestMatrixRow[];
@@ -78,6 +84,7 @@ export type E2eWorkflowPlan = {
 };
 
 type WorkflowPlanOptions = {
+  includeStagingBrevLaunchable?: boolean;
   changedFiles?: readonly string[];
   gatewayRuntimes?: readonly E2eGatewayRuntime[];
 };
@@ -89,6 +96,7 @@ type WorkflowPlanCliOptions = WorkflowPlanSelectors & {
 
 const SAFE_SELECTOR_LIST_PATTERN = /^[A-Za-z0-9_-]+(?:,[A-Za-z0-9_-]+)*$/;
 const HERMES_JOB_ID = "hermes-e2e";
+const HERMES_GPU_JOB_ID = "hermes-gpu-startup";
 const STAGING_BREV_IDENTITY_JOB_ID = "staging-brev-launchable-identity";
 const COMMIT_SHA_PATTERN = /^[a-f0-9]{40}$/;
 const INFERENCE_MODES = new Set(["mock", "internal-nvidia", "public-nvidia"]);
@@ -96,8 +104,8 @@ const CATALOGUE_JOB_BY_PROFILE: Record<E2eExecutionProfile, string> = {
   standard: "catalogue-standard",
   "nvidia-api": "catalogue-nvidia-api",
   "nvidia-inference": "catalogue-nvidia-inference",
+  "hosted-inference": "catalogue-hosted-inference",
   "github-read": "catalogue-github-read",
-  "brave-nvidia-inference": "catalogue-brave-nvidia-inference",
 };
 const REGISTRY_OWNING_PATHS = [
   "nemoclaw-blueprint/",
@@ -107,7 +115,7 @@ const REGISTRY_OWNING_PATHS = [
   "test/e2e/registry/",
   "tools/e2e/onboard-timeout-contract.mts",
 ] as const;
-const DCODE_SKILL_OWNING_PATHS = [
+const DCODE_OWNING_PATHS = [
   "agents/langchain-deepagents-code/manifest.yaml",
   "src/commands/sandbox/skill.ts",
   "src/commands/sandbox/skill/",
@@ -115,7 +123,10 @@ const DCODE_SKILL_OWNING_PATHS = [
   "src/lib/adapters/openshell/sandbox-command-sdk.ts",
   "src/lib/agent/skill-integration.ts",
   "src/lib/skill-install.ts",
+  "src/lib/state/sandbox.ts",
+  "src/lib/state/snapshot/sqlite-credential-scan.ts",
   "test/e2e/e2e-cloud-experimental/checks/07-deepagents-code-headless-inference.sh",
+  "test/e2e/e2e-cloud-experimental/checks/12-deepagents-code-thread-auto-approval.sh",
 ] as const;
 const FULL_SUITE_OWNING_PATHS = [
   ".github/actions/docker-auth-setup/",
@@ -271,6 +282,7 @@ function isCatalogueMatrixRow(value: unknown): value is E2eCatalogueMatrixRow {
   return (
     isRecord(value) &&
     hasExactKeys(value, [
+      ...(value.model_env === undefined ? [] : ["model_env"]),
       "artifact_layout",
       "agent_runtime",
       "cloudflared",
@@ -324,7 +336,10 @@ function isCatalogueMatrixRow(value: unknown): value is E2eCatalogueMatrixRow {
     Number.isInteger(value.timeout_minutes) &&
     value.timeout_minutes > 0 &&
     typeof value.host_packages === "string" &&
-    /^(?:|expect|iptables|expect iptables)$/u.test(value.host_packages) &&
+    (value.host_packages === "" ||
+      value.host_packages
+        .split(" ")
+        .every((name) => E2E_HOST_PACKAGES.some((packageName) => packageName === name))) &&
     typeof value.install_non_interactive === "boolean" &&
     typeof value.cloudflared === "boolean" &&
     typeof value.runner_comparison === "boolean" &&
@@ -392,6 +407,8 @@ function isCatalogueMatrixRowForProfile(
   const target = E2E_TARGET_CATALOGUE.find((entry) => entry.id === value.id);
   return (
     target?.profile === profile &&
+    value.model_env ===
+      (target.id === "hosted-inference-openrouter" ? OPENROUTER_SMOKE.modelEnv : undefined) &&
     target.targetId === value.target_id &&
     target.displayName === value.display_name &&
     target.agentRuntime === value.agent_runtime &&
@@ -406,7 +423,7 @@ function isCatalogueMatrixRowForProfile(
     target.installNonInteractive === value.install_non_interactive &&
     target.restoreCli === value.restore_cli &&
     target.cloudflared === value.cloudflared &&
-    target.hostPackages.join(" ") === value.host_packages &&
+    catalogueHostPackages(target, value.runtime_provider) === value.host_packages &&
     target.hostPreparation === value.host_preparation &&
     target.runnerComparison === value.runner_comparison &&
     target.runnerPressure === value.runner_pressure &&
@@ -440,8 +457,8 @@ function emptyCatalogueMatrices(): Record<E2eExecutionProfile, E2eCatalogueMatri
     standard: [],
     "nvidia-api": [],
     "nvidia-inference": [],
+    "hosted-inference": [],
     "github-read": [],
-    "brave-nvidia-inference": [],
   };
 }
 
@@ -466,9 +483,7 @@ function registryTargetsForChangedFiles(
   ) {
     return buildLiveTargetMatrix([], gatewayRuntimes);
   }
-  return changedFiles.some((file) =>
-    DCODE_SKILL_OWNING_PATHS.some((owner) => pathMatches(file, owner)),
-  )
+  return changedFiles.some((file) => DCODE_OWNING_PATHS.some((owner) => pathMatches(file, owner)))
     ? buildLiveTargetMatrix(["ubuntu-repo-cloud-langchain-deepagents-code"], gatewayRuntimes)
     : [];
 }
@@ -563,6 +578,10 @@ function coverageMatrixForPlan(
   const selectedJobs = new Set(plan.selectedJobs);
   const workflowRows = inventory.coverageRows
     .filter((row) => selectedJobs.has(row.id))
+    .filter(
+      (row) =>
+        !plan.nativeHermesGpuDiagnostic || row.id !== HERMES_GPU_JOB_ID || row.variant === "native",
+    )
     .flatMap((row) => {
       const support =
         inventory.gatewayRuntimesByCoverageRow.get(`${row.id}:${row.variant}`) ??
@@ -627,6 +646,31 @@ export function buildE2eWorkflowPlan(
   const gatewayRuntimes = e2eGatewayRuntimes((options.gatewayRuntimes ?? ["docker"]).join(","));
   const jobs = selectorIds(selectors.jobs, "jobs");
   const targets = selectorIds(selectors.targets, "targets");
+
+  if (
+    selectors.nativeHermesGpuDiagnostic !== undefined &&
+    typeof selectors.nativeHermesGpuDiagnostic !== "boolean"
+  ) {
+    throw new Error("nativeHermesGpuDiagnostic must be boolean");
+  }
+  if (
+    selectors.nativeHermesGpuDiagnostic &&
+    (selectors.jobs !== HERMES_GPU_JOB_ID || Boolean(selectors.targets))
+  ) {
+    throw new Error(
+      "Native Hermes GPU diagnostics require only jobs=hermes-gpu-startup and no targets",
+    );
+  }
+
+  if (
+    (jobs.includes(DGX_STATION_DISPATCH_TARGET) || targets.includes(DGX_STATION_DISPATCH_TARGET)) &&
+    !(
+      (selectors.jobs === DGX_STATION_DISPATCH_TARGET && !selectors.targets) ||
+      (selectors.targets === DGX_STATION_DISPATCH_TARGET && !selectors.jobs)
+    )
+  ) {
+    throw new Error(`${DGX_STATION_DISPATCH_TARGET} must be selected by itself`);
+  }
 
   if (jobs.includes(STAGING_BREV_IDENTITY_JOB_ID) && (jobs.length !== 1 || targets.length !== 0)) {
     throw new Error(`${STAGING_BREV_IDENTITY_JOB_ID} must be selected by itself`);
@@ -745,6 +789,9 @@ export function buildE2eWorkflowPlan(
         ),
         hermesSelected: selectedJobs.includes(HERMES_JOB_ID),
         explicitOnlyJobs: [...inventory.explicitOnlyJobs],
+        ...(selectors.nativeHermesGpuDiagnostic
+          ? { nativeHermesGpuDiagnostic: true as const }
+          : {}),
       },
       inventory,
     );
@@ -755,7 +802,10 @@ export function buildE2eWorkflowPlan(
     if (
       changedFiles.some((file) => FULL_SUITE_OWNING_PATHS.some((owner) => pathMatches(file, owner)))
     ) {
-      const plan = buildE2eWorkflowPlan(selectors, { gatewayRuntimes });
+      const plan = buildE2eWorkflowPlan(selectors, {
+        gatewayRuntimes,
+        includeStagingBrevLaunchable: options.includeStagingBrevLaunchable,
+      });
       const { coverageMatrix: _coverageMatrix, ...planWithoutCoverage } = plan;
       const selectedJobs = [...new Set([...plan.selectedJobs, JETSON_DISPATCH_TARGET])];
       return withCoverageMatrix(
@@ -800,7 +850,9 @@ export function buildE2eWorkflowPlan(
     selectedJobSet.add(JETSON_DISPATCH_TARGET);
     const selectedJobs = [...selectedJobSet];
     const runtimeSelectedJobs = selectedJobs.filter(
-      (job) => workflowJobRuntimeProviders(inventory, job, gatewayRuntimes).length > 0,
+      (job) =>
+        (job !== "staging-brev-launchable" || options.includeStagingBrevLaunchable !== false) &&
+        workflowJobRuntimeProviders(inventory, job, gatewayRuntimes).length > 0,
     );
     const selectedTests = credentialFreeTestMatrix(
       credentialFreeTests.filter((row) => changedFiles.includes(row.file)),
@@ -813,6 +865,16 @@ export function buildE2eWorkflowPlan(
     const selectedCatalogueTargets = E2E_TARGET_CATALOGUE.filter(
       (target) => selectedCatalogueIds.has(target.id) || selectedCatalogueIds.has(target.targetId),
     );
+    const unresolvedRiskJobIds = riskJobIds.filter((id) => {
+      const workflowJob = inventory.targetToJob.get(id) ?? id;
+      if (inventory.workflowJobs.includes(workflowJob)) return false;
+      return !selectedCatalogueTargets.some((target) => target.id === id || target.targetId === id);
+    });
+    if (unresolvedRiskJobIds.length > 0) {
+      throw new Error(
+        `PR risk plan requires E2E identifiers that do not resolve to selected work: ${unresolvedRiskJobIds.join(",")}`,
+      );
+    }
     const riskTargetIds = riskPlan.requiredTargets.map((target) => target.id);
     const registryMatrix = [
       ...registryTargetsForChangedFiles(changedFiles, gatewayRuntimes),
@@ -845,6 +907,7 @@ export function buildE2eWorkflowPlan(
   const selectedJobs = inventory.workflowJobs.filter(
     (job) =>
       !inventory.explicitOnlyJobs.includes(job) &&
+      (job !== "staging-brev-launchable" || options.includeStagingBrevLaunchable !== false) &&
       (job !== SHARED_E2E_JOB_ID || testMatrix.length > 0) &&
       workflowJobRuntimeProviders(inventory, job, gatewayRuntimes).length > 0,
   );
@@ -853,7 +916,10 @@ export function buildE2eWorkflowPlan(
       gatewayRuntimes,
       matrix: buildLiveTargetMatrix([], gatewayRuntimes),
       testMatrix,
-      catalogueMatrices: catalogueMatrices(E2E_TARGET_CATALOGUE, gatewayRuntimes),
+      catalogueMatrices: catalogueMatrices(
+        E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference"),
+        gatewayRuntimes,
+      ),
       selectedJobs,
       runtimeProvidersByJob: runtimeProvidersByJob(
         inventory,
@@ -882,6 +948,7 @@ export function validateE2eWorkflowPlan(plan: unknown): E2eWorkflowPlan {
       "runtimeProvidersByJob",
       "selectedJobs",
       "testMatrix",
+      ...(Object.hasOwn(plan, "nativeHermesGpuDiagnostic") ? ["nativeHermesGpuDiagnostic"] : []),
     ])
   ) {
     throw new Error("E2E planner returned an invalid output schema");
@@ -927,6 +994,15 @@ export function validateE2eWorkflowPlan(plan: unknown): E2eWorkflowPlan {
     plan.gatewayRuntimes.every((runtime) => runtime === "docker" || runtime === "podman") &&
     new Set(plan.gatewayRuntimes).size === plan.gatewayRuntimes.length;
   const selectedJobsValue = plan.selectedJobs;
+  const validNativeHermesGpuDiagnostic =
+    !Object.hasOwn(plan, "nativeHermesGpuDiagnostic") ||
+    (plan.nativeHermesGpuDiagnostic === true &&
+      isDeepStrictEqual(selectedJobsValue, [HERMES_GPU_JOB_ID]) &&
+      Array.isArray(plan.matrix) &&
+      plan.matrix.length === 0 &&
+      Array.isArray(plan.testMatrix) &&
+      plan.testMatrix.length === 0 &&
+      Object.values(catalogueMatricesValue).every((rows) => rows.length === 0));
   const validRuntimeProvidersByJob =
     isRecord(plan.runtimeProvidersByJob) &&
     isStringArray(selectedJobsValue) &&
@@ -951,6 +1027,7 @@ export function validateE2eWorkflowPlan(plan: unknown): E2eWorkflowPlan {
     !selectedJobsValue.every((job) => /^[A-Za-z0-9_-]+$/u.test(job)) ||
     !hasUniqueValues(selectedJobsValue, (id) => id) ||
     !validRuntimeProvidersByJob ||
+    !validNativeHermesGpuDiagnostic ||
     typeof plan.hermesSelected !== "boolean" ||
     !isStringArray(plan.explicitOnlyJobs) ||
     !plan.explicitOnlyJobs.every((job) => /^[A-Za-z0-9_-]+$/u.test(job)) ||
@@ -977,27 +1054,6 @@ function expectedHermesSelection(selectors: WorkflowPlanSelectors): boolean {
     ...selectorIds(selectors.targets, "targets"),
   ];
   return selected.length === 0 || selected.includes(HERMES_JOB_ID);
-}
-
-export function withoutUnavailableOptionalCredentialTargets(
-  plan: E2eWorkflowPlan,
-  availableCredentials: ReadonlySet<E2eOptionalCredential>,
-): E2eWorkflowPlan {
-  const catalogueMatrices = Object.fromEntries(
-    E2E_EXECUTION_PROFILES.map((profile) => [
-      profile,
-      plan.catalogueMatrices[profile].filter((row) =>
-        catalogueTarget(row.id).requiredOptionalCredentials.every((credential) =>
-          availableCredentials.has(credential),
-        ),
-      ),
-    ]),
-  ) as Record<E2eExecutionProfile, E2eCatalogueMatrixRow[]>;
-  const { coverageMatrix: _coverageMatrix, ...planWithoutCoverage } = plan;
-  return withCoverageMatrix(
-    { ...planWithoutCoverage, catalogueMatrices },
-    readFreeStandingJobsInventory(),
-  );
 }
 
 type RuntimeExclusion = {
@@ -1069,6 +1125,14 @@ export function renderE2eWorkflowPlanSummary(
     "| Target or job | Agent runtime | Observable outcome | Environment or inference endpoint | Source | Unresolved reason |",
     "| --- | --- | --- | --- | --- | --- |",
   ];
+  if (plan.nativeHermesGpuDiagnostic) {
+    lines.splice(
+      2,
+      0,
+      "**Scope:** Native Hermes GPU diagnostic only. Fallback and compatibility-only remain unqualified.",
+      "",
+    );
+  }
   for (const row of plan.coverageMatrix) {
     lines.push(
       `| \`${e2eExecutionLabel(row)}\` | ${row.agentRuntime} | ${row.observableOutcome} | ${row.environmentOrInferenceEndpoint} | ${row.source} | ${row.unresolvedReason} |`,
@@ -1151,17 +1215,31 @@ export function writeE2eWorkflowPlanCiOutput(
     environment.NEMOCLAW_GATEWAY_RUNTIMES ?? environment.NEMOCLAW_GATEWAY_RUNTIME,
   );
   const hasPlannerSelectors = Boolean(selectors.jobs || selectors.targets);
+  const nativeDiagnostic = environment.NEMOCLAW_E2E_NATIVE_HERMES_GPU_DIAGNOSTIC ?? "false";
+  if (nativeDiagnostic !== "true" && nativeDiagnostic !== "false") {
+    throw new Error("NEMOCLAW_E2E_NATIVE_HERMES_GPU_DIAGNOSTIC must be true or false");
+  }
+  if (selectors.nativeHermesGpuDiagnostic !== undefined) {
+    throw new Error("CI native Hermes GPU diagnostics must use the diagnostic environment input");
+  }
+  if (nativeDiagnostic === "true" && environment.EVENT_NAME !== "workflow_dispatch") {
+    throw new Error("Native Hermes GPU diagnostics require workflow_dispatch");
+  }
   const changedFiles = hasPlannerSelectors ? undefined : changedFilesFromEnvironment(environment);
-  const planned = buildE2eWorkflowPlan(selectors, { changedFiles, gatewayRuntimes });
-  const availableOptionalCredentials = new Set<E2eOptionalCredential>(
-    E2E_OPTIONAL_CREDENTIALS.filter(
-      (credential) => environment[`NEMOCLAW_E2E_${credential}_AVAILABLE`] !== "false",
-    ),
+  const planned = buildE2eWorkflowPlan(
+    {
+      jobs: selectors.jobs,
+      targets: selectors.targets,
+      ...(nativeDiagnostic === "true" ? { nativeHermesGpuDiagnostic: true } : {}),
+    },
+    {
+      changedFiles,
+      gatewayRuntimes,
+      includeStagingBrevLaunchable:
+        environment.NEMOCLAW_E2E_INCLUDE_STAGING_BREV_LAUNCHABLE === "true",
+    },
   );
-  const availabilityScopedPlan = hasPlannerSelectors
-    ? planned
-    : withoutUnavailableOptionalCredentialTargets(planned, availableOptionalCredentials);
-  const plan = validateE2eWorkflowPlan(availabilityScopedPlan);
+  const plan = validateE2eWorkflowPlan(planned);
   const expectedHermes = expectedHermesSelection(selectors);
   if (!changedFiles && plan.hermesSelected !== expectedHermes) {
     throw new Error("E2E planner changed the trusted Hermes selection");
@@ -1177,13 +1255,15 @@ export function writeE2eWorkflowPlanCiOutput(
       `catalogue_standard_matrix=${JSON.stringify(plan.catalogueMatrices.standard)}`,
       `catalogue_nvidia_api_matrix=${JSON.stringify(plan.catalogueMatrices["nvidia-api"])}`,
       `catalogue_nvidia_inference_matrix=${JSON.stringify(plan.catalogueMatrices["nvidia-inference"])}`,
+      `catalogue_hosted_inference_matrix=${JSON.stringify(plan.catalogueMatrices["hosted-inference"])}`,
       `catalogue_github_read_matrix=${JSON.stringify(plan.catalogueMatrices["github-read"])}`,
-      `catalogue_brave_nvidia_inference_matrix=${JSON.stringify(plan.catalogueMatrices["brave-nvidia-inference"])}`,
       `gateway_runtimes=${JSON.stringify(plan.gatewayRuntimes)}`,
       `runtime_providers_by_job=${JSON.stringify(plan.runtimeProvidersByJob)}`,
       `selected_jobs=${JSON.stringify(plan.selectedJobs)}`,
       `selected_workflow_jobs=${JSON.stringify(selectedWorkflowJobs(plan))}`,
+      `managed_image_required=${requiresManagedImages(selectedWorkflowJobs(plan))}`,
       `hermes_selected=${plan.hermesSelected}`,
+      `hermes_gpu_native_diagnostic_matrix=${JSON.stringify([plan.nativeHermesGpuDiagnostic === true])}`,
       `explicit_only_jobs=${plan.explicitOnlyJobs.join(",")}`,
       `release_required_jobs=${JSON.stringify(releaseRequiredWorkflowJobs())}`,
       "",
@@ -1209,6 +1289,10 @@ function parseArgs(argv: readonly string[]): WorkflowPlanCliOptions {
       options.summary = true;
       continue;
     }
+    if (arg === "--native-hermes-gpu-diagnostic") {
+      options.nativeHermesGpuDiagnostic = true;
+      continue;
+    }
     if (arg !== "--jobs" && arg !== "--targets") {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -1220,6 +1304,9 @@ function parseArgs(argv: readonly string[]): WorkflowPlanCliOptions {
   }
   if (options.ciOutput && options.summary) {
     throw new Error("--ci-output and --summary cannot be combined");
+  }
+  if (options.ciOutput && options.nativeHermesGpuDiagnostic) {
+    throw new Error("--ci-output requires the diagnostic environment input");
   }
   return options;
 }

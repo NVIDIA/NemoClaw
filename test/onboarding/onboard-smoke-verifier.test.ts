@@ -18,7 +18,7 @@ describe("Hermes onboard smoke verification", () => {
     // single Chat Completions request and first failed at `status`.
     expect(shouldSmokeOpenAiLikeOnboardRoute("nvidia-prod")).toBe(true);
     expect(shouldSmokeOpenAiLikeOnboardRoute("nvidia-nim")).toBe(true);
-    expect(shouldSmokeOpenAiLikeOnboardRoute("nvidia-router")).toBe(true);
+    expect(shouldSmokeOpenAiLikeOnboardRoute("nvidia-router")).toBe(false);
   });
 
   it("sends the NVIDIA Endpoints host smoke through Chat Completions (#10879)", async () => {
@@ -66,6 +66,33 @@ describe("Hermes onboard smoke verification", () => {
         "Authorization: Bearer resolved-OPENAI_API_KEY",
       ],
     ]);
+  });
+
+  it("uses the fixed Hermes endpoint, NOUS credential, and Chat Completions payload (#13280)", async () => {
+    const calls = await runVerifyOnboardSmokeHarness([
+      {
+        provider: "hermes-provider",
+        credentialEnv: "NOUS_API_KEY",
+        endpointUrl: "https://inference-api.nousresearch.com/v1",
+        model: "nous/test-model",
+        capturePayload: true,
+      },
+    ]);
+    expect(calls.filter((call) => call[0] === "resolveProviderCredential")).toEqual([
+      ["resolveProviderCredential", "NOUS_API_KEY"],
+    ]);
+    expect(calls.filter((call) => call[0] === "runCurlProbe")).toEqual([
+      [
+        "runCurlProbe",
+        "https://inference-api.nousresearch.com/v1/chat/completions",
+        "Authorization: Bearer resolved-NOUS_API_KEY",
+        expect.objectContaining({
+          model: "nous/test-model",
+          messages: [{ role: "user", content: expect.any(String) }],
+        }),
+      ],
+    ]);
+    expect(JSON.stringify(calls)).not.toContain("OPENAI_API_KEY");
   });
 
   it("does not send a duplicate smoke request for a matching selected Chat Completions capability", async () => {

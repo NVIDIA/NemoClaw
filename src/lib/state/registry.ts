@@ -1,6 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+export {
+  getNativeHostedProviderAuthority,
+  setNativeHostedProviderAuthority,
+} from "./registry/native-provider-authority";
+
 import { isDeepStrictEqual } from "node:util";
 import { isDeferredN1xManagedVllmAcceptanceRoute } from "../domain/sandbox/n1x-managed-vllm-rebuild";
 import type { InferenceSelection } from "../inference/selection";
@@ -8,6 +13,10 @@ import {
   inferenceSelectionRegistryFields,
   normalizeInferenceSelection,
 } from "../inference/selection";
+import {
+  isNativeNvidiaProvider,
+  normalizeNativeNvidiaProviderAttachment,
+} from "../inference/native-nvidia";
 import { parseServingProfileProvenance } from "../inference/serving/profile-provenance";
 import { normalizeToolDisclosure } from "../tool-disclosure";
 import {
@@ -18,6 +27,10 @@ import {
 import { withLock } from "./registry/lock";
 import { load, save } from "./registry/persistence";
 import {
+  normalizeNativeLocalProviderAttachment,
+  retainedNativeLocalProviderAttachment,
+  nativeHostedReservationAttachment,
+  requireSwitchyardBindingForSelection,
   isCurrentSandboxInferenceRouteReservation,
   isCurrentPendingSandboxCreateReservation,
   normalizeSandboxInferenceRouteSelection,
@@ -65,6 +78,11 @@ export {
   listExtraProviders,
   removeExtraProvider,
 } from "./registry/extra-providers";
+export {
+  clearNativeNvidiaProviderAuthority,
+  getNativeNvidiaProviderAuthority,
+  setNativeNvidiaProviderAuthority,
+} from "./registry/native-provider-authority";
 
 import { isDcodeAutoApprovalMode } from "../onboard/dcode-auto-approval";
 import { cloneSandboxHostMounts, hasUnsafeHostMountTerminalText } from "./registry/host-mount";
@@ -92,6 +110,11 @@ export {
   withLock,
 } from "./registry/lock";
 export { load, REGISTRY_FILE, save } from "./registry/persistence";
+export {
+  getSandboxAcrossGatewayRoots,
+  hasSandboxLifecycleAuthority,
+  recordSandboxStopIntentAcrossGatewayRoots,
+} from "./registry/cross-port";
 export type {
   SandboxEntry,
   SandboxGpuProofResult,
@@ -197,6 +220,11 @@ function assertPendingCreateIdentityMatchesRegistration(
     ["sandbox name", checkpoint.sandboxName === requestedEntry.name],
     ["gateway name", checkpoint.gatewayName === requestedEntry.gatewayName],
     ["gateway port", checkpoint.gatewayPort === requestedEntry.gatewayPort],
+    [
+      "gateway state directory",
+      (checkpoint.openshellGatewayStateDir ?? null) ===
+        (requestedEntry.openshellGatewayStateDir ?? null),
+    ],
     [
       "requested lifecycle generation",
       checkpoint.lifecycleGeneration === requestedEntry.lifecycleGeneration,
@@ -331,6 +359,18 @@ export function registerSandbox(
   return withLock(() => {
     const data = load();
     const recordedEntry = data.sandboxes[entry.name];
+    if (
+      recordedEntry?.pendingRouteReservation === true &&
+      recordedEntry.hermesSwitchyard !== undefined &&
+      !isDeepStrictEqual(
+        requireSwitchyardBindingForSelection(entry),
+        recordedEntry.hermesSwitchyard,
+      )
+    ) {
+      throw new Error(
+        "Cannot register a sandbox after its recorded Switchyard provider bindings changed",
+      );
+    }
     if (entry.pendingCreateIdentity !== undefined) {
       throw new Error("Cannot publish a caller-supplied pending create identity");
     }
@@ -466,12 +506,43 @@ export function registerSandbox(
         );
       }
     }
+    const nativeLocalProviderAttachment = normalizeNativeLocalProviderAttachment(
+      entry.nativeLocalProviderAttachment,
+    );
+    if (
+      entry.nativeLocalProviderAttachment !== undefined &&
+      (!nativeLocalProviderAttachment ||
+        nativeLocalProviderAttachment.sandboxName !== entry.name ||
+        nativeLocalProviderAttachment.gatewayName !== entry.gatewayName ||
+        nativeLocalProviderAttachment.provider !== entry.provider)
+    ) {
+      throw new Error("Cannot publish an invalid native local provider attachment.");
+    }
+    const nativeNvidiaProviderAttachment = normalizeNativeNvidiaProviderAttachment(
+      entry.nativeNvidiaProviderAttachment,
+    );
+    if (entry.nativeNvidiaProviderAttachment !== undefined && !nativeNvidiaProviderAttachment) {
+      throw new Error(
+        "Cannot register a sandbox with an invalid native NVIDIA provider attachment",
+      );
+    }
+    const nativeHostedProviderAttachment = nativeHostedReservationAttachment(
+      entry.nativeHostedProviderAttachment,
+      entry.provider,
+    );
     const registered: SandboxEntry = {
       name: entry.name,
       createdAt: entry.createdAt || new Date().toISOString(),
       servingProfileProvenance: servingProfileProvenance ?? undefined,
       deferredN1xManagedVllmAccepted: entry.deferredN1xManagedVllmAccepted,
       ...inferenceSelectionRegistryFields(entry),
+      modelAssignmentSelections: Array.isArray(entry.modelAssignmentSelections)
+        ? entry.modelAssignmentSelections.map((selection) => ({ ...selection }))
+        : undefined,
+      nativeModelSelectionProvenance: entry.nativeModelSelectionProvenance
+        ? { ...entry.nativeModelSelectionProvenance }
+        : undefined,
+      configurationApplyPending: entry.configurationApplyPending === true ? true : undefined,
       gpuEnabled: entry.gpuEnabled || false,
       hostGpuDetected: entry.hostGpuDetected === true,
       sandboxGpuEnabled: entry.sandboxGpuEnabled === true,
@@ -509,8 +580,17 @@ export function registerSandbox(
           : null,
       imageTag: entry.imageTag || null,
       workload: cloneSandboxWorkloadReceipt(entry.workload),
+      managedStartupProtocol:
+        entry.managedStartupProtocol === "identity-bound" ||
+        entry.managedStartupProtocol === "legacy-unbound"
+          ? entry.managedStartupProtocol
+          : undefined,
       ...(hostLocalInferenceReceipt !== undefined ? { hostLocalInferenceReceipt } : {}),
       ...(hostLocalInferenceProvenance ? { hostLocalInferenceProvenance } : {}),
+      ...(nativeLocalProviderAttachment ? { nativeLocalProviderAttachment } : {}),
+      ...(nativeNvidiaProviderAttachment ? { nativeNvidiaProviderAttachment } : {}),
+      ...(nativeHostedProviderAttachment ? { nativeHostedProviderAttachment } : {}),
+      hermesSwitchyard: requireSwitchyardBindingForSelection(entry),
       lifecycleGeneration: entry.lifecycleGeneration,
       lifecycleLiveIdentityFingerprint: entry.lifecycleLiveIdentityFingerprint,
       messaging: cloneSandboxMessagingState(entry.messaging),
@@ -524,9 +604,11 @@ export function registerSandbox(
       hermesDashboardTui: entry.hermesDashboardTui === true ? true : undefined,
       hermesApiPort: entry.hermesApiPort ?? undefined,
       dashboardPort: entry.dashboardPort ?? undefined,
+      dashboardExternalUrl: entry.dashboardExternalUrl ?? undefined,
       dashboardRemoteBindPrepared: entry.dashboardRemoteBindPrepared === true ? true : undefined,
       gatewayName: entry.gatewayName ?? undefined,
       gatewayPort: entry.gatewayPort ?? undefined,
+      openshellGatewayStateDir: entry.openshellGatewayStateDir ?? undefined,
       pendingRouteReservation: options.pending === true ? true : undefined,
       reservationSessionId: options.pending === true ? options.reservationSessionId : undefined,
     };
@@ -536,7 +618,11 @@ export function registerSandbox(
         ? data
         : reversibleRemoval.claimInitialDefaultInRegistry(data, entry.name),
     );
-    return structuredClone(registered);
+    const persisted = load().sandboxes[entry.name];
+    if (!persisted) {
+      throw new Error(`Cannot read sandbox '${entry.name}' after registration`);
+    }
+    return structuredClone(persisted);
   });
 }
 
@@ -555,11 +641,17 @@ type SandboxInferenceRouteReservation = Pick<
   reservationSessionId?: string;
   hostLocalInferenceReceipt?: string | null;
   hostLocalInferenceProvenance?: SandboxEntry["hostLocalInferenceProvenance"];
+  nativeLocalProviderAttachment?: SandboxEntry["nativeLocalProviderAttachment"];
+  nativeNvidiaProviderAttachment?: SandboxEntry["nativeNvidiaProviderAttachment"];
+  nativeHostedProviderAttachment?: SandboxEntry["nativeHostedProviderAttachment"];
+  hermesSwitchyard?: SandboxEntry["hermesSwitchyard"];
 };
 
 interface SandboxInferenceRouteReservationOptions {
   /** Refuse instead of changing any existing registry row. */
   requireAbsent?: boolean;
+  /** Caller-qualified abandoned registered row; compare and replace without publishing it. */
+  reclaimAbandoned?: SandboxEntry;
 }
 
 /**
@@ -572,11 +664,51 @@ export function reserveSandboxInferenceRoute(
   route: SandboxInferenceRouteReservation,
   options: SandboxInferenceRouteReservationOptions = {},
 ): boolean {
+  const abandoned = options.reclaimAbandoned
+    ? structuredClone(options.reclaimAbandoned)
+    : undefined;
   return withLock(() => {
     const data = load();
     const existing = data.sandboxes[name];
     if (options.requireAbsent === true && existing !== undefined) return false;
+    if (
+      abandoned &&
+      (!isDeepStrictEqual(existing, abandoned) ||
+        abandoned.pendingRouteReservation !== true ||
+        abandoned.pendingCreateIdentity !== undefined ||
+        typeof abandoned.createdAt !== "string" ||
+        !Number.isFinite(Date.parse(abandoned.createdAt)) ||
+        !route.reservationSessionId ||
+        typeof abandoned.reservationSessionId !== "string" ||
+        !abandoned.reservationSessionId ||
+        abandoned.reservationSessionId === route.reservationSessionId ||
+        abandoned.gatewayName !== route.gatewayName)
+    )
+      return false;
     const normalized = normalizeInferenceSelection(route);
+    const hermesSwitchyard = requireSwitchyardBindingForSelection(route);
+    const nativeLocalProviderAttachment = normalizeNativeLocalProviderAttachment(
+      route.nativeLocalProviderAttachment,
+    );
+    if (
+      route.nativeLocalProviderAttachment !== undefined &&
+      (!nativeLocalProviderAttachment ||
+        nativeLocalProviderAttachment.sandboxName !== name ||
+        nativeLocalProviderAttachment.gatewayName !== route.gatewayName ||
+        nativeLocalProviderAttachment.provider !== route.provider)
+    ) {
+      throw new Error("Cannot publish an invalid native local provider attachment.");
+    }
+    const nativeHostedProviderAttachment = nativeHostedReservationAttachment(
+      route.nativeHostedProviderAttachment,
+      normalized.provider,
+    );
+    const nativeNvidiaProviderAttachment = normalizeNativeNvidiaProviderAttachment(
+      route.nativeNvidiaProviderAttachment,
+    );
+    if (route.nativeNvidiaProviderAttachment !== undefined && !nativeNvidiaProviderAttachment) {
+      throw new Error("Cannot reserve invalid native NVIDIA provider attachment identity");
+    }
     const provenance = cloneSandboxHostLocalInferenceProvenance(route.hostLocalInferenceProvenance);
     if (
       route.hostLocalInferenceProvenance !== undefined &&
@@ -616,7 +748,7 @@ export function reserveSandboxInferenceRoute(
     if (existing?.hostLocalInferenceProvenance !== undefined && !sameExplicitHostLocalRoute) {
       throw new Error("Cannot change an explicit host-local inference lifecycle reservation");
     }
-    if (existing?.pendingRouteReservation === true) {
+    if (existing?.pendingRouteReservation === true && !abandoned) {
       const sameReservation =
         (sameExplicitHostLocalRoute &&
           existing.reservationSessionId === undefined &&
@@ -635,8 +767,24 @@ export function reserveSandboxInferenceRoute(
             route.hostLocalInferenceProvenance ?? existing.hostLocalInferenceProvenance,
           ) &&
           isDeepStrictEqual(
-            normalizeInferenceSelection(existing),
-            normalizeInferenceSelection(route),
+            existing.nativeLocalProviderAttachment,
+            nativeLocalProviderAttachment ?? existing.nativeLocalProviderAttachment,
+          ) &&
+          isDeepStrictEqual(
+            existing.nativeHostedProviderAttachment,
+            nativeHostedProviderAttachment ?? existing.nativeHostedProviderAttachment,
+          ) &&
+          isDeepStrictEqual(
+            existing.nativeNvidiaProviderAttachment,
+            nativeNvidiaProviderAttachment ?? existing.nativeNvidiaProviderAttachment,
+          ) &&
+          isDeepStrictEqual(
+            existing.hermesSwitchyard,
+            hermesSwitchyard ?? existing.hermesSwitchyard,
+          ) &&
+          isDeepStrictEqual(
+            normalizeSandboxInferenceRouteSelection(normalizeInferenceSelection(existing)),
+            normalizeSandboxInferenceRouteSelection(normalizeInferenceSelection(route)),
           ));
       if (!sameReservation) {
         if (existing.pendingCreateIdentity) {
@@ -654,6 +802,11 @@ export function reserveSandboxInferenceRoute(
       }
       return true;
     }
+    if (existing?.hermesSwitchyard && !hermesSwitchyard) {
+      throw new Error(
+        `Cannot reserve sandbox '${name}' without its recorded Switchyard provider bindings. Existing bindings were not changed. Switchyard onboarding requires a fresh sandbox; provider reuse is not supported.`,
+      );
+    }
     const existingForReservation: SandboxEntry = existing
       ? { ...existing }
       : { name, pendingRouteReservation: true };
@@ -670,6 +823,23 @@ export function reserveSandboxInferenceRoute(
       endpointSource: normalized.endpointSource,
       credentialEnv: normalized.credentialEnv,
       preferredInferenceApi: normalized.preferredInferenceApi,
+      nativeLocalProviderAttachment:
+        nativeLocalProviderAttachment ??
+        retainedNativeLocalProviderAttachment(existing, {
+          provider: normalized.provider,
+          endpointUrl: normalized.endpointUrl,
+          gatewayName: route.gatewayName,
+        }),
+      nativeHostedProviderAttachment: nativeHostedReservationAttachment(
+        nativeHostedProviderAttachment,
+        normalized.provider,
+        existing ?? undefined,
+        { ...normalized, gatewayName: route.gatewayName },
+      ),
+      hermesSwitchyard,
+      nativeNvidiaProviderAttachment: isNativeNvidiaProvider(normalized.provider)
+        ? (nativeNvidiaProviderAttachment ?? existing?.nativeNvidiaProviderAttachment)
+        : undefined,
       ...(route.hostLocalInferenceReceipt !== undefined
         ? { hostLocalInferenceReceipt: route.hostLocalInferenceReceipt }
         : {}),
@@ -858,6 +1028,28 @@ export function finalizePendingSandboxRegistration(name: string): boolean {
     }
     data.sandboxes[name] = { ...current, pendingRouteReservation: undefined };
     save(reversibleRemoval.claimInitialDefaultInRegistry(data, name));
+    return true;
+  });
+}
+
+/** Publish a pending registration only while its complete staged row remains current. */
+export function finalizePendingSandboxRegistrationIfCurrent(expected: SandboxEntry): boolean {
+  const expectedSnapshot = JSON.parse(JSON.stringify(expected)) as SandboxEntry;
+  if (
+    expectedSnapshot.pendingRouteReservation !== true ||
+    expectedSnapshot.pendingCreateIdentity !== undefined
+  ) {
+    return false;
+  }
+  return withLock(() => {
+    const data = load();
+    const current = data.sandboxes[expectedSnapshot.name];
+    if (!current || !isDeepStrictEqual(current, expectedSnapshot)) return false;
+    data.sandboxes[expectedSnapshot.name] = {
+      ...current,
+      pendingRouteReservation: undefined,
+    };
+    save(reversibleRemoval.claimInitialDefaultInRegistry(data, expectedSnapshot.name));
     return true;
   });
 }

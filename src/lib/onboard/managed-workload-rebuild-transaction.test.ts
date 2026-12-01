@@ -189,7 +189,6 @@ function bundle(providerId: string): RuntimeProviderBundle {
       providerId,
       supported: true,
       hostLocalInference: false,
-      directLifecycle: false,
       legacyGatewayContainerInspection: false,
       workloadImageCleanup: false,
       readOnlyHostMounts: {
@@ -233,6 +232,7 @@ function bundle(providerId: string): RuntimeProviderBundle {
           sandboxNamespace: "scoped",
           hostGatewayIp: null,
           includeSupervisorBin: true,
+          driverConfigLayout: "split-supervisor",
           processOwnership: "scoped-namespace",
         },
         network: {

@@ -365,19 +365,94 @@ export function openClawAgentResponseRecord(doc: unknown): UnknownRecord | null 
   return null;
 }
 
-/** The declared run-metadata record from an agent response envelope. */
-function agentResponseMetaRecord(doc: unknown): UnknownRecord | null {
-  const response = openClawAgentResponseRecord(doc);
-  return response && isObjectRecord(response.meta) ? response.meta : null;
-}
-
 /** Select the final agent response without treating JSON log records as responses. */
-function finalAgentResponseMetaRecord(docs: unknown[]): UnknownRecord | null {
+export function openClawFinalAgentResponse(docs: unknown[]): {
+  document: UnknownRecord;
+  response: UnknownRecord;
+  meta: UnknownRecord;
+} | null {
   for (let index = docs.length - 1; index >= 0; index -= 1) {
-    const meta = agentResponseMetaRecord(docs[index]);
-    if (meta) return meta;
+    const document = docs[index];
+    const response = openClawAgentResponseRecord(document);
+    if (isObjectRecord(document) && response && isObjectRecord(response.meta)) {
+      return { document, response, meta: response.meta };
+    }
   }
   return null;
+}
+
+/** Fixed categories and bounded counts only; never retain reply text or arbitrary metadata. */
+export function projectOpenClawAgentCompletion(documents: unknown[]) {
+  return completionEvidence(openClawFinalAgentResponse(documents));
+}
+
+function completionEvidence(final: ReturnType<typeof openClawFinalAgentResponse>) {
+  const meta = (final?.response.meta ?? {}) as Record<string, unknown>;
+  const summary = meta.toolSummary;
+  const tools =
+    summary !== null && typeof summary === "object" && !Array.isArray(summary)
+      ? (summary as Record<string, unknown>)
+      : {};
+  const count = (value: unknown): number | null =>
+    typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+      ? Math.min(1000, value)
+      : null;
+  const visible =
+    typeof meta.finalAssistantVisibleText === "string" ? meta.finalAssistantVisibleText.trim() : "";
+  let stopReasonIsStop = false;
+  try {
+    stopReasonIsStop = normalized(meta.stopReason) === "stop";
+  } catch {
+    // JSON metadata can shadow conversion methods. Keep malformed markers rejected.
+    stopReasonIsStop = false;
+  }
+  const payloads = final?.response.payloads;
+  return {
+    runCompleted:
+      final !== null &&
+      (final.document === final.response
+        ? meta.aborted === false && stopReasonIsStop
+        : final.document.status === "ok" && final.document.summary === "completed"),
+    aborted: meta.aborted === true,
+    errorPresent: meta.error !== undefined,
+    stopReasonIsStop,
+    stopReasonAccepted: meta.stopReason === undefined || stopReasonIsStop,
+    toolCalls: count(tools.calls),
+    toolFailures: count(tools.failures),
+    finalTextPresent: visible.length > 0,
+    finalTextMatchesPayload:
+      visible.length > 0 &&
+      Array.isArray(payloads) &&
+      payloads.some((payload: unknown) => {
+        if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return false;
+        const record = payload as Record<string, unknown>;
+        return (
+          record.isError !== true &&
+          typeof record.text === "string" &&
+          record.text.trim() === visible
+        );
+      }),
+  };
+}
+
+/** Require a completed tool run and a final reply before accepting replay risk. */
+function hasCompletedToolReply(
+  document: UnknownRecord,
+  response: UnknownRecord,
+  meta: UnknownRecord,
+): boolean {
+  const evidence = completionEvidence({ document, response, meta });
+  return (
+    evidence.runCompleted &&
+    !evidence.aborted &&
+    !evidence.errorPresent &&
+    evidence.stopReasonAccepted &&
+    evidence.toolCalls !== null &&
+    evidence.toolCalls > 0 &&
+    evidence.toolFailures === 0 &&
+    evidence.finalTextPresent &&
+    evidence.finalTextMatchesPayload
+  );
 }
 
 /** The phase the run's deadline fired in, or null when the run did not time out. */
@@ -390,7 +465,6 @@ function timedOutPhase(meta: UnknownRecord): string | null {
 
 function turnMetaMarkers(meta: UnknownRecord): string[] {
   const markers: string[] = [];
-  if (meta.replayInvalid === true) markers.push("replayInvalid=true");
   if (normalized(meta.livenessState) === ABANDONED_LIVENESS_VALUE) {
     markers.push(`livenessState=${String(meta.livenessState)}`);
   }
@@ -404,19 +478,23 @@ function turnMetaMarkers(meta: UnknownRecord): string[] {
 }
 
 /**
- * Detect a turn the run metadata itself marks incomplete, abandoned, or timed
- * out. Returns null when no marker is present, so a healthy turn is never
- * reclassified. A timed-out run also carries its declared phase, which the
- * caller uses to pick deadline-specific recovery guidance.
+ * Detect incomplete, abandoned, timed-out, or uncorroborated replay-risk turns.
+ * Corroborated completed tool replies remain successful. A timed-out run also
+ * carries its declared phase for deadline-specific recovery guidance.
  */
 export function openClawAgentIncompleteTurnSignal(
   raw: string,
 ): OpenClawIncompleteTurnSignal | null {
   const docs = parseOpenClawJsonDocuments(raw);
   if (docs.length === 0) return null;
-  const meta = finalAgentResponseMetaRecord(docs);
-  if (!meta) return null;
+  const final = openClawFinalAgentResponse(docs);
+  if (!final) return null;
+  const { document, response, meta } = final;
   const markers = dedupe(turnMetaMarkers(meta));
+  // Replay risk alone is not failure, but uncertain side effects need inspection.
+  if (meta.replayInvalid === true && !hasCompletedToolReply(document, response, meta)) {
+    markers.unshift("replayInvalid=true");
+  }
   if (markers.length === 0) return null;
   const timeoutPhase = timedOutPhase(meta);
   return timeoutPhase ? { markers, timeoutPhase } : { markers };

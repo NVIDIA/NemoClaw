@@ -10,6 +10,10 @@ const mocks = vi.hoisted(() => ({
   buildExportConfig: vi.fn(),
   renderCanonicalNemoClawConfig: vi.fn(),
   publishExportFile: vi.fn(),
+  exportOmissions: vi.fn(),
+}));
+vi.mock("../../lib/domain/config/export-omissions", () => ({
+  exportOmissions: mocks.exportOmissions,
 }));
 
 vi.mock("../../lib/config/canonical", () => ({
@@ -35,12 +39,25 @@ vi.mock("../../lib/actions/config/observe-export-source", async (importOriginal)
   observeStableExportSource: mocks.observeStableExportSource,
 }));
 
+import { createHash } from "node:crypto";
 import { Check } from "typebox/value";
 import { ConfigExportResultSchema } from "../../lib/actions/config/export";
 import ConfigExportCommand from "./export";
 
 const documentDigest = "sha256:" + "a".repeat(64);
+/** The result's documentDigest covers the published bytes, report header included. */
+const publishedDigest = () =>
+  "sha256:" +
+  createHash("sha256")
+    .update(String(mocks.publishExportFile.mock.calls[0]![1]), "utf8")
+    .digest("hex");
 const specDigest = "sha256:" + "b".repeat(64);
+const caOmissionNotice =
+  "The source's corporate CA configuration is not included in the exported YAML. Review destination trust requirements before deployment.";
+const caStates = [
+  { state: "without retained CA", corporateCaOmitted: undefined, notices: [] },
+  { state: "with retained CA", corporateCaOmitted: true, notices: [[caOmissionNotice]] },
+] as const;
 
 describe("config export command", () => {
   beforeEach(() => {
@@ -50,7 +67,11 @@ describe("config export command", () => {
       source: { sandboxName: "alpha" },
       attempts: 1,
     });
-    mocks.buildExportConfig.mockReset().mockReturnValue({ kind: "NemoClawConfig" });
+    mocks.exportOmissions.mockReset().mockReturnValue([]);
+    mocks.buildExportConfig.mockReset().mockReturnValue({
+      kind: "NemoClawConfig",
+      spec: { gateway: { endpoint: "http://127.0.0.1:18080" } },
+    });
     mocks.renderCanonicalNemoClawConfig.mockReset().mockReturnValue({
       yaml: "kind: NemoClawConfig\n",
       documentDigest,
@@ -65,8 +86,48 @@ describe("config export command", () => {
     process.exitCode = 0;
   });
 
-  it("composes live observation through canonical YAML stdout (#10938)", async () => {
-    const write = vi.spyOn(process.stdout, "write").mockImplementation(((
+  it.each(caStates)(
+    "writes YAML stdout $state and keeps the CA notice on stderr (#12146)",
+    async ({ corporateCaOmitted, notices }) => {
+      const notice = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.observeStableExportSource.mockResolvedValue({
+        ok: true,
+        source: { sandboxName: "alpha" },
+        attempts: 1,
+        ...(corporateCaOmitted ? { corporateCaOmitted } : {}),
+      });
+      const write = vi.spyOn(process.stdout, "write").mockImplementation(((
+        _: string,
+        callback?: (error?: Error | null) => void,
+      ) => {
+        callback?.();
+        return true;
+      }) as typeof process.stdout.write);
+      await expect(
+        ConfigExportCommand.run(["alpha", "--output", "-", "--name", "team-alpha"], process.cwd()),
+      ).resolves.toBeUndefined();
+      expect(mocks.observeStableExportSource).toHaveBeenCalledWith("alpha", mocks.snapshotReader);
+      expect(mocks.buildExportConfig).toHaveBeenCalledWith(
+        { sandboxName: "alpha" },
+        expect.objectContaining({ documentName: "team-alpha", documentUid: expect.any(String) }),
+      );
+      expect(write).toHaveBeenCalledWith(
+        expect.stringMatching(/^# nemoclaw-export-report: 1\n[\s\S]*kind: NemoClawConfig\n$/),
+        expect.any(Function),
+      );
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(notice.mock.calls).toEqual(notices);
+      expect(mocks.publishExportFile).not.toHaveBeenCalled();
+    },
+  );
+
+  it("prints one warning per omitted field on stderr and keeps YAML on stdout (#14580)", async () => {
+    const notice = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.exportOmissions.mockReturnValue([
+      { field: "proxy", kind: "omitted", message: "proxy is not included in the exported YAML: x" },
+      { field: "image.ref", kind: "placeholder", message: "image.ref is a placeholder: y" },
+    ]);
+    vi.spyOn(process.stdout, "write").mockImplementation(((
       _: string,
       callback?: (error?: Error | null) => void,
     ) => {
@@ -74,15 +135,77 @@ describe("config export command", () => {
       return true;
     }) as typeof process.stdout.write);
     await expect(
-      ConfigExportCommand.run(["alpha", "--output", "-", "--name", "team-alpha"], process.cwd()),
+      ConfigExportCommand.run(["alpha", "--output", "-"], process.cwd()),
     ).resolves.toBeUndefined();
-    expect(mocks.observeStableExportSource).toHaveBeenCalledWith("alpha", mocks.snapshotReader);
-    expect(mocks.buildExportConfig).toHaveBeenCalledWith(
-      { sandboxName: "alpha" },
-      expect.objectContaining({ documentName: "team-alpha", documentUid: expect.any(String) }),
-    );
-    expect(write).toHaveBeenCalledWith("kind: NemoClawConfig\n", expect.any(Function));
-    expect(mocks.publishExportFile).not.toHaveBeenCalled();
+    expect(notice.mock.calls).toEqual([
+      ["Warning: proxy is not included in the exported YAML: x"],
+      ["Warning: image.ref is a placeholder: y"],
+    ]);
+  });
+
+  it("does not report CA omission when YAML stdout fails (#12146)", async () => {
+    const notice = vi.spyOn(console, "error").mockImplementation(() => {});
+    mocks.observeStableExportSource.mockResolvedValue({
+      ok: true,
+      source: { sandboxName: "alpha" },
+      attempts: 1,
+      corporateCaOmitted: true,
+    });
+    vi.spyOn(process.stdout, "write").mockImplementation(((
+      _: string,
+      callback?: (error?: Error | null) => void,
+    ) => {
+      callback?.(new Error("write-failure-canary"));
+      return true;
+    }) as typeof process.stdout.write);
+
+    await expect(
+      ConfigExportCommand.run(["alpha", "--output", "-"], process.cwd()),
+    ).rejects.toThrow("The export could not be written to stdout.");
+    expect(notice).not.toHaveBeenCalled();
+  });
+
+  describe("Gemini refusal (#12551)", () => {
+    beforeEach(async () => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+      const { observeStableExportSource } = await vi.importActual<
+        typeof import("../../lib/actions/config/observe-export-source")
+      >("../../lib/actions/config/observe-export-source");
+      const { geminiSnapshot } = await import("../../lib/domain/config/export-source-test-fixture");
+      mocks.snapshotReader.read.mockResolvedValue(geminiSnapshot());
+      mocks.observeStableExportSource.mockImplementation(observeStableExportSource);
+    });
+
+    it.each([
+      ["alpha", "--output", "-"],
+      ["alpha", "--output", "/tmp/alpha.yaml"],
+      ["alpha", "--output", "/tmp/alpha.yaml", "--force"],
+    ])("rejects Gemini without rendering or writing YAML: %j", async (...args) => {
+      const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+      await expect(ConfigExportCommand.run(args, process.cwd())).rejects.toThrow(
+        "V1 cannot consume this provider",
+      );
+      expect(stdout).not.toHaveBeenCalled();
+      expect(mocks.buildExportConfig).not.toHaveBeenCalled();
+      expect(mocks.renderCanonicalNemoClawConfig).not.toHaveBeenCalled();
+      expect(mocks.publishExportFile).not.toHaveBeenCalled();
+    });
+
+    it("reports an unsupported JSON error without replacing the output file", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      process.exitCode = undefined;
+      await ConfigExportCommand.run(
+        ["alpha", "--output", "/tmp/alpha.yaml", "--force", "--json"],
+        process.cwd(),
+      );
+      expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({
+        error: { message: expect.stringContaining("V1 cannot consume this provider") },
+      });
+      expect(process.exitCode).not.toBe(0);
+      expect(mocks.buildExportConfig).not.toHaveBeenCalled();
+      expect(mocks.renderCanonicalNemoClawConfig).not.toHaveBeenCalled();
+      expect(mocks.publishExportFile).not.toHaveBeenCalled();
+    });
   });
 
   it("rejects JSON on YAML stdout before reading source state (#10938)", async () => {
@@ -114,6 +237,7 @@ describe("config export command", () => {
   });
 
   it("displays a returned observation failure without building the document", async () => {
+    const notice = vi.spyOn(console, "error").mockImplementation(() => {});
     mocks.observeStableExportSource.mockResolvedValue({
       ok: false,
       findings: [
@@ -128,8 +252,11 @@ describe("config export command", () => {
 
     await expect(
       ConfigExportCommand.run(["alpha", "--output", "-"], process.cwd()),
-    ).rejects.toThrow("Config export failed (not-found).\nThe sandbox was not found.");
+    ).rejects.toThrow(
+      "Config export failed (not-found).\nsource.registry (not-found): The sandbox was not found.",
+    );
     expect(mocks.buildExportConfig).not.toHaveBeenCalled();
+    expect(notice).not.toHaveBeenCalled();
   });
 
   it("reports observation failures in JSON without publishing a document", async () => {
@@ -150,7 +277,9 @@ describe("config export command", () => {
     );
 
     expect(JSON.parse(log.mock.calls[0]![0])).toMatchObject({
-      error: { message: "Config export failed (not-found).\nSandbox missing." },
+      error: {
+        message: "Config export failed (not-found).\nsource.registry (not-found): Sandbox missing.",
+      },
     });
     expect(process.exitCode).not.toBe(0);
     expect(mocks.buildExportConfig).not.toHaveBeenCalled();
@@ -174,31 +303,76 @@ describe("config export command", () => {
     expect(mocks.observeStableExportSource).not.toHaveBeenCalled();
   });
 
-  it("composes live observation through file publication and JSON result (#10938)", async () => {
-    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const result = await ConfigExportCommand.run(
-      ["alpha", "--output", "/tmp/alpha.yaml", "--json"],
-      process.cwd(),
-    );
-    expect(result).toEqual({
-      version: 1,
-      status: "succeeded",
-      sourceSandbox: "alpha",
-      outputPath: "/tmp/alpha.yaml",
-      documentDigest,
-      specDigest,
-    });
-    expect(log).toHaveBeenCalledTimes(1);
-    const emitted: unknown = JSON.parse(log.mock.calls[0]![0]);
-    expect(Check(ConfigExportResultSchema, emitted)).toBe(true);
-    expect(emitted).toEqual(result);
-    expect(mocks.publishExportFile).toHaveBeenCalledWith(
-      "/tmp/alpha.yaml",
-      "kind: NemoClawConfig\n",
-      false,
-    );
-  });
+  it.each(caStates)(
+    "publishes a file $state without JSON stdout and keeps CA notices on stderr (#12146)",
+    async ({ corporateCaOmitted, notices }) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+      const notice = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.observeStableExportSource.mockResolvedValue({
+        ok: true,
+        source: { sandboxName: "alpha" },
+        attempts: 1,
+        ...(corporateCaOmitted ? { corporateCaOmitted } : {}),
+      });
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const result = await ConfigExportCommand.run(
+        ["alpha", "--output", "/tmp/alpha.yaml"],
+        process.cwd(),
+      );
+      expect(result).toEqual({
+        version: 1,
+        status: "succeeded",
+        sourceSandbox: "alpha",
+        outputPath: "/tmp/alpha.yaml",
+        documentDigest: publishedDigest(),
+        specDigest,
+      });
+      expect(Check(ConfigExportResultSchema, result)).toBe(true);
+      expect(log).not.toHaveBeenCalled();
+      expect(notice.mock.calls).toEqual(notices);
+      expect(mocks.publishExportFile).toHaveBeenCalledWith(
+        "/tmp/alpha.yaml",
+        expect.stringMatching(/^# nemoclaw-export-report: 1\n[\s\S]*kind: NemoClawConfig\n$/),
+        false,
+      );
+    },
+  );
+
+  it.each(caStates)(
+    "publishes a file $state with the version 1 JSON result and separate CA notices (#12146)",
+    async ({ corporateCaOmitted, notices }) => {
+      vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+      const notice = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.observeStableExportSource.mockResolvedValue({
+        ok: true,
+        source: { sandboxName: "alpha" },
+        attempts: 1,
+        ...(corporateCaOmitted ? { corporateCaOmitted } : {}),
+      });
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const result = await ConfigExportCommand.run(
+        ["alpha", "--output", "/tmp/alpha.yaml", "--json"],
+        process.cwd(),
+      );
+      expect(result).toEqual({
+        version: 1,
+        status: "succeeded",
+        sourceSandbox: "alpha",
+        outputPath: "/tmp/alpha.yaml",
+        documentDigest: publishedDigest(),
+        specDigest,
+      });
+      expect(Check(ConfigExportResultSchema, result)).toBe(true);
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(log.mock.calls[0]![0])).toEqual(result);
+      expect(notice.mock.calls).toEqual(notices);
+      expect(mocks.publishExportFile).toHaveBeenCalledWith(
+        "/tmp/alpha.yaml",
+        expect.stringMatching(/^# nemoclaw-export-report: 1\n[\s\S]*kind: NemoClawConfig\n$/),
+        false,
+      );
+    },
+  );
 
   it.each([
     {
@@ -224,6 +398,13 @@ describe("config export command", () => {
     "displays a $name publication failure without the requested path",
     async ({ failure, diagnostic }) => {
       vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+      const notice = vi.spyOn(console, "error").mockImplementation(() => {});
+      mocks.observeStableExportSource.mockResolvedValue({
+        ok: true,
+        source: { sandboxName: "alpha" },
+        attempts: 1,
+        corporateCaOmitted: true,
+      });
       mocks.publishExportFile.mockReturnValue({ ok: false, failure });
       const result = await ConfigExportCommand.run(
         ["alpha", "--output", "/private/raw-path.yaml"],
@@ -232,6 +413,7 @@ describe("config export command", () => {
       expect(result).toBeInstanceOf(Error);
       expect((result as Error).message).toContain(diagnostic);
       expect((result as Error).message).not.toContain("/private/raw-path.yaml");
+      expect(notice).not.toHaveBeenCalled();
     },
   );
 

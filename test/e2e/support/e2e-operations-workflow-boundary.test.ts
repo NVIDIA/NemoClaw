@@ -23,6 +23,7 @@ const COLD_ONBOARD_PERFORMANCE_EVIDENCE_PATH =
   "e2e-artifacts/live/${{ matrix.id }}/onboard-progress-budget.json";
 const CONFIG_EXPORT_EVIDENCE_PATH =
   "e2e-artifacts/live/${{ matrix.id }}/config-export-evidence.v1.json";
+const CONFIG_EXPORT_YAML_PATH = "e2e-artifacts/live/${{ matrix.id }}/config-export.yaml";
 
 function workflowScript(jobName: string, stepName: string): string {
   const workflow = readE2eOperationsWorkflow();
@@ -32,8 +33,30 @@ function workflowScript(jobName: string, stepName: string): string {
 }
 
 describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
+  it("requires the Spark plan in the shared aggregate results", () => {
+    const workflow = readE2eOperationsWorkflow();
+    const job = workflow.jobs["report-to-pr"];
+    job.needs = (job.needs as string[]).filter((name) => name !== "llama-cpp-dgx-spark-plan");
+    expect(validateE2eOperationsWorkflow(workflow)).toContain(
+      "report-to-pr must wait for llama-cpp-dgx-spark-plan",
+    );
+  });
   it("accepts the checked-in workflow", () => {
     expect(validateE2eOperationsWorkflowBoundary()).toEqual([]);
+    const workflow = readE2eOperationsWorkflow();
+    const steps = workflow.jobs.live.steps!;
+    const toolchain = steps.splice(
+      steps.findIndex((step) => step.name === "Set up pinned v1 compatibility toolchain"),
+      1,
+    )[0]!;
+    steps.splice(
+      steps.findIndex((step) => step.name === "Authenticate to Docker Hub") + 1,
+      0,
+      toolchain,
+    );
+    expect(validateE2eOperationsWorkflow(workflow)).toContain(
+      "live E2E must set up the pinned v1 toolchain before Docker authentication",
+    );
   });
   it.each([true, undefined])("rejects recorder cone mode %s (#11489)", (coneMode) => {
     const workflow = readE2eOperationsWorkflow();
@@ -58,6 +81,20 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
       "live E2E must upload cold-onboard performance evidence",
     );
   });
+  it.each(["live", "hermes-e2e"])(
+    "requires the pinned v1 protoc wherever %s sets up the pinned v1 toolchain (#14580)",
+    (job) => {
+      const workflow = readE2eOperationsWorkflow();
+      const steps = workflow.jobs[job]!.steps!;
+      workflow.jobs[job]!.steps = steps.filter(
+        (step) => step.name !== "Set up the pinned v1 protoc",
+      );
+
+      expect(validateE2eOperationsWorkflow(workflow)).toContain(
+        `${job} must install the pinned v1 protoc after the pinned v1 toolchain`,
+      );
+    },
+  );
   it("requires automatic config export evidence in retained live artifacts (#11485)", () => {
     const workflow = readE2eOperationsWorkflow();
     const upload = workflow.jobs.live.steps!.find((step) => step.name === "Upload E2E artifacts")!;
@@ -70,8 +107,67 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
       "live E2E must upload automatic config export evidence",
     );
   });
+  it("requires validated config export YAML in retained live artifacts (#12132)", () => {
+    const workflow = readE2eOperationsWorkflow();
+    const upload = workflow.jobs.live.steps!.find((step) => step.name === "Upload E2E artifacts")!;
+    upload.with!.path = String(upload.with!.path)
+      .split("\n")
+      .filter((line) => line.trim() !== CONFIG_EXPORT_YAML_PATH)
+      .join("\n");
+
+    expect(validateE2eOperationsWorkflow(workflow)).toContain(
+      "live E2E must upload the validated config export YAML",
+    );
+  });
   it.each([
     { mode: "removed check", run: "true", continueOnError: false },
+    {
+      mode: "missing YAML check",
+      run: [
+        "set -euo pipefail",
+        `evidence="${CONFIG_EXPORT_EVIDENCE_PATH}"`,
+        'test -f "$evidence"',
+      ].join("\n"),
+      continueOnError: false,
+    },
+    {
+      mode: "missing YAML digest binding",
+      run: [
+        "set -euo pipefail",
+        `evidence="${CONFIG_EXPORT_EVIDENCE_PATH}"`,
+        `yaml="${CONFIG_EXPORT_YAML_PATH}"`,
+        'test -f "$evidence"',
+        "jq -e '.passed == true' \"$evidence\" >/dev/null",
+        'case "$(jq -er \'.classification\' "$evidence")" in',
+        '  success) test -f "$yaml" ;;',
+        "  expected-refusal|no-usable-sandbox) ;;",
+        "  *) exit 1 ;;",
+        "esac",
+      ].join("\n"),
+      continueOnError: false,
+    },
+    {
+      mode: "missing pinned consumer proof",
+      run: [
+        "set -euo pipefail",
+        `evidence="${CONFIG_EXPORT_EVIDENCE_PATH}"`,
+        `yaml="${CONFIG_EXPORT_YAML_PATH}"`,
+        'test -f "$evidence"',
+        "jq -e '.passed == true' \"$evidence\" >/dev/null",
+        'case "$(jq -er \'.classification\' "$evidence")" in',
+        "  success)",
+        '    test -f "$yaml"',
+        '    expected_sha="$(jq -er \'.export.sha256 | strings | select(test("^[0-9a-f]{64}$"))\' "$evidence")"',
+        '    actual_sha="$(sha256sum -- "$yaml")"',
+        '    actual_sha="${actual_sha%% *}"',
+        '    test "$actual_sha" = "$expected_sha"',
+        "    ;;",
+        "  expected-refusal|no-usable-sandbox) ;;",
+        "  *) exit 1 ;;",
+        "esac",
+      ].join("\n"),
+      continueOnError: false,
+    },
     {
       mode: "ignored shell failure",
       run: `test -f "${CONFIG_EXPORT_EVIDENCE_PATH}" || true`,
@@ -135,7 +231,7 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
     );
   });
 
-  it("keeps PR reporting and scorecards disabled for PR E2E runs", () => {
+  it("rejects unrestricted candidate reporting and candidate scorecards", () => {
     const workflow = readE2eOperationsWorkflow();
     workflow.jobs["report-to-pr"].if =
       "${{ always() && github.event_name == 'workflow_dispatch' }}";
@@ -147,6 +243,25 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
         "report-to-pr must run only for manual workflow dispatches",
         "scorecard must run after pushes and manual E2E runs dispatched against main",
       ]),
+    );
+  });
+
+  it.each([
+    "JOB_CHECKOUT_SHA",
+    "JOB_CHECKOUT_REPOSITORY",
+    "JOB_BASE_SHA",
+    "JOB_WORKFLOW_SHA",
+    "WORKFLOW_SHA",
+    "MATRIX_RESULT",
+    "SELECTED_WORKFLOW_JOBS",
+  ])("rejects a candidate reporter without its %s binding", (key) => {
+    const workflow = readE2eOperationsWorkflow();
+    const report = workflow.jobs["report-to-pr"].steps!.find(
+      (step) => step.name === "Post E2E target results to PR",
+    )!;
+    delete report.env![key];
+    expect(validateE2eOperationsWorkflow(workflow)).toContain(
+      `report-to-pr must bind ${key} to the trusted dispatch context`,
     );
   });
 
@@ -507,8 +622,8 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
         );
         expect(authentication.run).not.toContain("collaborators/");
         expect(authentication.run).not.toContain("role_name");
-        expect(authentication.env).not.toHaveProperty("GITHUB_TOKEN");
-        expect(authentication.run).not.toContain("Authorization:");
+        expect(authentication.env?.GITHUB_TOKEN).toBe("${{ github.token }}");
+        expect(authentication.run).toContain('--header "Authorization: Bearer ${GITHUB_TOKEN}"');
       } finally {
         rmSync(directory, { force: true, recursive: true });
       }
@@ -516,8 +631,8 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
   );
 
   it.each([
-    ["a denied public PR metadata request", "return 22"],
-    ["malformed public PR metadata", `printf '%s' '{'`],
+    ["a denied authenticated PR metadata request", "return 22"],
+    ["malformed authenticated PR metadata", `printf '%s' '{'`],
   ])("fails closed for %s", (_caseName, curlResult) => {
     const workflow = readE2eOperationsWorkflow();
     const authentication = workflow.jobs["generate-matrix"].steps!.find(

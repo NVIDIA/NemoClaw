@@ -5,8 +5,6 @@ import {
   RUNTIME_PROVIDER_BUNDLE_CONTRACT_VERSION,
   type RuntimeProviderBundle,
   type RuntimeProviderCleanupInput,
-  type RuntimeProviderLifecycleInput,
-  type RuntimeProviderLifecycleStopHooks,
   type RuntimeProviderWorkloadProfile,
 } from "../../src/lib/onboard/runtime-provider/contract";
 import type {
@@ -96,6 +94,7 @@ export function createInMemoryRuntimeProviderBundle({
       sandboxNamespace: "scoped" as const,
       hostGatewayIp: null,
       includeSupervisorBin: true,
+      driverConfigLayout: "split-supervisor" as const,
       processOwnership: "scoped-namespace" as const,
     },
     network: {
@@ -117,7 +116,6 @@ export function createInMemoryRuntimeProviderBundle({
       providerId,
       supported: true,
       hostLocalInference: hostLocalInference !== undefined,
-      directLifecycle: true,
       legacyGatewayContainerInspection: false,
       workloadImageCleanup: true,
       readOnlyHostMounts: {
@@ -194,34 +192,12 @@ export function createInMemoryRuntimeProviderBundle({
           stderr: Buffer.alloc(0),
         }),
       },
-      start(input: RuntimeProviderLifecycleInput) {
-        state.running.add(input.sandboxName);
-        event("start", input.sandboxName);
-        input.log(`  In-memory workload '${input.sandboxName}' started.`);
-        return { exitCode: 0 };
-      },
-      async verifyStarted(input: RuntimeProviderLifecycleInput) {
-        event("verify-started", input.sandboxName);
-      },
-      stop(input: RuntimeProviderLifecycleInput, hooks: RuntimeProviderLifecycleStopHooks) {
-        const wasRunning = state.running.delete(input.sandboxName);
-        const beforeStop = wasRunning ? hooks.beforeStop : () => undefined;
-        const recordStop = wasRunning ? () => event("stop", input.sandboxName) : () => undefined;
-        beforeStop();
-        recordStop();
-        return {
-          exitCode: 0,
-          state: wasRunning ? "stopped" : "already-stopped",
-        };
-      },
     },
     mutationAuthority: {
       providerId,
       supported: true,
       operations: [
         "registration",
-        "start",
-        "stop",
         "inference-set",
         "rebuild",
         "clone",

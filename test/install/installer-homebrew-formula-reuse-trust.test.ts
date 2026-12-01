@@ -13,8 +13,7 @@ const INSTALLER_SOURCE = fs.readFileSync(
   path.join(REPO_ROOT, "scripts/install-openshell.sh"),
   "utf8",
 );
-const TRUSTED_V00116_TEMPLATE_DIGEST =
-  "24cb9e67b855e8a69df32aae992f4756ef2b29bcdc7846ef57bcfeacb3c1a9a3";
+const CURRENT_TEMPLATE_DIGEST = "f9e5f187d343ed148f10a6a6e990e7a40028d231932b78c21d413c7b90e8018b";
 const tempDirs: string[] = [];
 
 afterEach(() => {
@@ -75,15 +74,21 @@ describe("installer Homebrew formula reuse trust", () => {
     'info "Detected $OS_LABEL ($ARCH_LABEL)"\n# unlisted installer template',
   );
 
-  // source-shape-contract: security -- Exact current installer bytes must be base-authorized before trusted CI can admit the dependent runtime change
+  // source-shape-contract: security -- The current installer template must match its reviewed trust record
   it("accepts only the reviewed OpenShell 0.0.116 installer template", () => {
     expect(INSTALLER_SOURCE).toContain('MIN_VERSION="0.0.116"');
     expect(INSTALLER_SOURCE).toContain('MAX_VERSION="0.0.116"');
-    expectTrustedTemplate(INSTALLER_SOURCE, TRUSTED_V00116_TEMPLATE_DIGEST);
+    expectTrustedTemplate(INSTALLER_SOURCE, CURRENT_TEMPLATE_DIGEST);
   });
 
-  it("rejects an unreviewed mutation of the OpenShell 0.0.116 installer template", () => {
-    const result = runTrustCheck(untrustedTemplate);
+  it.each([
+    ["existing template", untrustedTemplate],
+    [
+      "download retry policy",
+      INSTALLER_SOURCE.replace("--retry 3 --retry-delay 2", "--retry 4 --retry-delay 2"),
+    ],
+  ])("rejects an unreviewed mutation of the OpenShell 0.0.116 %s", (_name, source) => {
+    const result = runTrustCheck(source);
 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("installer operational template is not base-trusted");

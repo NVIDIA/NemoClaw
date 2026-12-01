@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-
 import type { DockerSandboxIdentityObservation } from "../../adapters/docker/inspect";
 import { normalizePendingSandboxCreateIdentity } from "../../state/registry-normalization";
 import type { PendingSandboxCreateIdentity } from "../../state/registry/types";
@@ -13,6 +12,8 @@ import {
 } from "../openshell-docker-sandbox-containers";
 import { fingerprintSandboxRecreateValue } from "../sandbox-recreate-transaction";
 import type { VerifiedSandboxCreateBoundary } from "../types";
+
+export { captureNativeDockerRecoveryAuthority } from "../gateway/state-ownership";
 
 /** Recover one exact Docker runtime from immutable legacy identity evidence. */
 export function resolveLegacyCompatibilityFinalHandoffRuntime(input: {
@@ -55,20 +56,32 @@ export function pendingSandboxCreateIdentityForBoundary(
     state: "verified-create",
     gatewayName: boundary.gatewayName,
     gatewayPort: boundary.gatewayPort,
+    ...(boundary.openshellGatewayStateDir
+      ? { openshellGatewayStateDir: boundary.openshellGatewayStateDir }
+      : {}),
     sandboxName: boundary.sandboxName,
     lifecycleGeneration: boundary.lifecycleGeneration,
     sandboxIdentityFingerprint: boundary.lifecycleLiveIdentityFingerprint,
     ...(boundary.createAttemptNonce ? { createAttemptNonce: boundary.createAttemptNonce } : {}),
+    ...(boundary.managedBootstrapIdentity
+      ? { managedBootstrapIdentity: boundary.managedBootstrapIdentity }
+      : {}),
     route: boundary.route,
   };
   if (!prior) return identity;
   const {
+    managedBootstrapIdentity: priorManagedBootstrapIdentity,
     exactFinalHandoffCommitStarted,
     exactFinalHandoffRuntimeId,
     exactFinalHandoffAcknowledged,
     ...priorIdentity
   } = prior;
-  if (!isDeepStrictEqual(priorIdentity, identity)) {
+  const { managedBootstrapIdentity, ...identityBeforeManagedBootstrap } = identity;
+  if (
+    !isDeepStrictEqual(priorIdentity, identityBeforeManagedBootstrap) ||
+    (priorManagedBootstrapIdentity !== undefined &&
+      priorManagedBootstrapIdentity !== managedBootstrapIdentity)
+  ) {
     throw new Error("Final-handoff receipt does not match the verified create boundary.");
   }
   return {
@@ -89,9 +102,15 @@ export function sandboxCreateBoundaryFromPendingIdentity(
     sandboxName: identity.sandboxName,
     gatewayName: identity.gatewayName,
     gatewayPort: identity.gatewayPort,
+    ...(identity.openshellGatewayStateDir
+      ? { openshellGatewayStateDir: identity.openshellGatewayStateDir }
+      : {}),
     lifecycleGeneration: identity.lifecycleGeneration,
     lifecycleLiveIdentityFingerprint: identity.sandboxIdentityFingerprint,
     ...(identity.createAttemptNonce ? { createAttemptNonce: identity.createAttemptNonce } : {}),
+    ...(identity.managedBootstrapIdentity
+      ? { managedBootstrapIdentity: identity.managedBootstrapIdentity }
+      : {}),
     route: identity.route,
   };
 }

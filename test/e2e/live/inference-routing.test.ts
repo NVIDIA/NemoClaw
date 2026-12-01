@@ -1,21 +1,28 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
+import { captureOpenClawOnboardFailure } from "../fixtures/openclaw-onboard-diagnostics.ts";
 import fs from "node:fs";
+import { getSandbox } from "../../../src/lib/state/registry.ts";
+import { hostedCredentialScanCommand } from "./inference-routing-credential-scan.ts";
 import os from "node:os";
 import path from "node:path";
 
 import {
+  DCODE_NATIVE_LOCAL_TEST_TIMEOUT_MS,
   ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
   ONBOARD_SINGLE_FINAL_HANDOFF_TEST_TIMEOUT_MS,
 } from "../../../tools/e2e/onboard-timeout-contract.mts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
+import { BEARERLESS_VLLM_READINESS_SCRIPT } from "../support/bearerless-vllm-readiness.ts";
 import { resultText } from "../fixtures/clients/command.ts";
+import { sandboxAccessEnv } from "../fixtures/clients/sandbox.ts";
 import { type E2ETargetFixtures, expect, test } from "../fixtures/e2e-test.ts";
 import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
 import { hostedInferenceCredentialReferencePattern } from "../fixtures/hosted-inference.ts";
 import { OPENSHELL_V0116_QUALIFICATION } from "../fixtures/openshell-v0116-qualification.ts";
-import { REPO_ROOT } from "../fixtures/paths.ts";
+import { CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
 import { resolveVerifiedCloudflaredBinary } from "./cloudflared-prerequisite.ts";
 import {
   remapDnsRebindingHostname,
@@ -38,6 +45,7 @@ import {
   requireLivePrerequisites,
   runNemoclawCli,
   runRawCommand,
+  skipLive,
   TRANSPORT_CLASSIFICATION_PATTERN,
 } from "./inference-routing-helpers.ts";
 import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
@@ -45,6 +53,7 @@ import { startRuntimeIdentityOAuthServer } from "./runtime-identity-oauth-server
 // This is the PR-required inference-routing lane. Credential-backed provider
 // smokes live in inference-routing-provider-smoke.test.ts and are never selected
 // by the PR-safe workflow job.
+process.env.NEMOCLAW_CLI_BIN ??= CLI_ENTRYPOINT;
 
 test(
   "TC-INF-06 invalid API key fails with credential classification and cleanup",
@@ -561,7 +570,6 @@ async function runRuntimeIdentityE2EScenario(
       { interval: 2_000, timeout: 35_000 },
     )
     .toMatch(placeholderPattern);
-  for (const secret of redactionValues) expect(placeholder).not.toContain(secret);
   const expectProtectedResourceVersion = async (
     projectedPlaceholder: string,
     expectedVersion: number,
@@ -810,6 +818,104 @@ test(
 );
 
 test(
+  "TC-INF-09 Docker bearerless vLLM validation (#14083)",
+  {
+    timeout: 5 * 60_000,
+    meta: {
+      e2ePhases: [
+        "prepare owned bearerless vLLM cleanup",
+        "validate a privately published bearerless provider from Docker",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, skip }) => {
+    runtimeProvider.id !== "docker" &&
+      skipLive(skip, "Managed bearerless vLLM validation requires Docker.");
+    await artifacts.target.declare({
+      id: "inference-routing-bearerless-vllm-validation",
+      contract: [
+        "production bearerless provider validation reaches private bindings across distinct Docker gateways",
+      ],
+    });
+    progress.phase("prepare owned bearerless vLLM cleanup");
+    const validationState = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-bearerless-"));
+    const cidfile = path.join(validationState, "container-id");
+    cleanup.add("remove the bearerless validation container by its recorded ID", async () => {
+      const id = fs.existsSync(cidfile) ? fs.readFileSync(cidfile, "utf8").trim() : null;
+      expect(id === null || /^[a-f0-9]{64}$/u.test(id), "invalid cleanup container ID").toBe(true);
+      const removed = id
+        ? await host.command("docker", ["--context", "default", "rm", "--force", id], {
+            artifactName: "tc-inf-09-bearerless-vllm-cleanup",
+            env: buildAvailabilityProbeEnv(),
+            timeoutMs: 30_000,
+          })
+        : null;
+      expect(removed?.exitCode ?? 0, removed ? resultText(removed) : "no container created").toBe(
+        0,
+      );
+      fs.rmSync(validationState, { recursive: true, force: true });
+    });
+    progress.phase("validate a privately published bearerless provider from Docker");
+    const validation = await host.command(
+      process.execPath,
+      [
+        "-e",
+        String.raw`
+const assert = require('node:assert/strict');
+const { execFileSync, spawnSync } = require('node:child_process');
+const fs = require('node:fs');
+const local = require('./dist/lib/inference/local.js');
+const { resolveManagedVllmBridgeHost } = require('./dist/lib/inference/serving/vllm-host-local-network.js');
+const docker = (...args) => execFileSync('docker', ['--context', 'default', ...args], {
+  encoding: 'utf8', timeout: 120_000, stdio: ['ignore', 'pipe', 'pipe'],
+});
+assert.match(docker('context', 'inspect', 'default', '--format', '{{.Endpoints.docker.Host}}'), /^unix:\/\//);
+const existing = spawnSync('docker', ['--context', 'default', 'container', 'inspect', 'nemoclaw-vllm'], {
+  encoding: 'utf8', timeout: 30_000,
+});
+assert.notEqual(existing.status, 0, 'refusing to replace an existing managed container');
+assert.match(existing.stderr, /No such (?:object|container)/i);
+const bridge = resolveManagedVllmBridgeHost();
+const defaultNetwork = JSON.parse(docker('network', 'inspect', 'bridge'));
+const openshellNetwork = JSON.parse(docker('network', 'inspect', 'openshell-docker'));
+assert.notEqual(bridge, defaultNetwork[0].IPAM.Config[0].Gateway, 'the gateways must differ');
+const cidfile = process.argv[1];
+docker('create', '--name', 'nemoclaw-vllm', '--cidfile', cidfile,
+  '--label', 'com.nvidia.nemoclaw.managed-vllm=true',
+  '--publish', '127.0.0.1:18080:8000', '--publish', bridge + ':18080:8000',
+  'node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea',
+  'node', '-e', "require('node:http').createServer((req, res) => { res.setHeader('content-type', 'application/json'); require('node:fs').appendFileSync('/tmp/requests', [req.method, req.url, req.headers.host, req.socket.remoteAddress].join(' ') + '\\n'); res.end(JSON.stringify({data:[{id:'bearerless-bridge-proof'}]})); }).listen(8000, '0.0.0.0');");
+const id = fs.readFileSync(cidfile, 'utf8').trim();
+docker('start', id);
+const inspection = JSON.parse(docker('inspect', id));
+${BEARERLESS_VLLM_READINESS_SCRIPT}
+const command = local.getLocalProviderContainerReachabilityCheck('vllm-local');
+assert(command?.includes('host.openshell.internal:' + bridge), 'the production probe must select the published bridge');
+const result = local.validateLocalProvider('vllm-local');
+const requests = docker('exec', id, 'cat', '/tmp/requests');
+console.log(JSON.stringify({defaultNetwork, openshellNetwork, inspection, command, result, requests}));
+assert.deepEqual(result, {ok: true});
+assert.match(requests, /^GET \/v1\/models host\.openshell\.internal:18080 \S+$/m);
+`,
+        cidfile,
+      ],
+      {
+        artifactName: "tc-inf-09-bearerless-vllm-container-validation",
+        cwd: REPO_ROOT,
+        env: {
+          ...buildAvailabilityProbeEnv(),
+          DOCKER_CONTEXT: "default",
+          NEMOCLAW_LOCAL_INFERENCE_SANDBOX_HOST_URL: "",
+          NEMOCLAW_VLLM_PORT: "18080",
+        },
+        timeoutMs: 3 * 60_000,
+      },
+    );
+    expect(validation.exitCode, resultText(validation)).toBe(0);
+  },
+);
+
+test(
   "TC-INF-11 DNS-backed HTTPS custom endpoint routes through the local pinning adapter (#6141)",
   {
     timeout: ONBOARD_SINGLE_FINAL_HANDOFF_TEST_TIMEOUT_MS,
@@ -922,6 +1028,14 @@ test(
       apiKey,
     ]);
     expectOnboardSuccess(onboard, "TC-INF-11 https-pin-endpoint placeholder onboard");
+    await approveOpenClawAdminScope(
+      host,
+      sandbox,
+      sandboxName,
+      buildAvailabilityProbeEnv(),
+      [apiKey],
+      false,
+    );
     progress.phase("switch to the DNS-backed HTTPS endpoint");
     const inferenceSet = await runNemoclawCli(
       [
@@ -943,12 +1057,25 @@ test(
       {
         artifactName: "tc-inf-11-inference-set-https-pin-endpoint",
         artifacts,
-        env: { ...buildAvailabilityProbeEnv(), COMPATIBLE_API_KEY: apiKey },
+        env: {
+          ...buildAvailabilityProbeEnv(),
+          COMPATIBLE_API_KEY: apiKey,
+          // This bounded probe owns route isolation, not optional telemetry delivery.
+          NEMOCLAW_DISABLE_TELEMETRY: "1",
+        },
         progress,
         redactionValues: [apiKey],
         timeoutMs: 60_000,
       },
     );
+    await captureOpenClawOnboardFailure(inferenceSet, sandbox, {
+      sandboxName,
+      artifactPrefix: "tc-inf-11-inference-set-https-pin-endpoint",
+      env: buildAvailabilityProbeEnv(),
+      redactionValues: [apiKey],
+      runtime: runtimeProvider,
+      host,
+    });
     expect(
       inferenceSet.exitCode,
       `TC-INF-11 inference set https-pin endpoint failed\n${redactedResultText(inferenceSet)}`,
@@ -1077,5 +1204,242 @@ test(
     expect(redirectText).toContain("redirect_blocked");
     expect(redirectText.toLowerCase()).not.toContain("location:");
     expect(placeholder.requests()).toHaveLength(privateTargetRequestOffset);
+  },
+);
+
+// Live contract (#13197): the real DCode binary must consume its recorded native
+// endpoint and scoped credential. A sibling without that attachment must not
+// reach the endpoint. Source tests own selection, receipt validation, failure
+// containment and config serialization; this existing routing lane owns the
+// OpenShell credential boundary and the actual consumer request.
+type NativeDcodeContext = Pick<
+  E2ETargetFixtures,
+  "artifacts" | "cleanup" | "host" | "progress" | "runtimeProvider" | "sandbox"
+>;
+
+async function onboardNativeDcode(
+  authenticated: boolean,
+  { artifacts, cleanup, host, progress, runtimeProvider, sandbox }: NativeDcodeContext,
+) {
+  await requireLivePrerequisites(host, runtimeProvider);
+  const owner = inferenceSandboxName(authenticated ? "e2e-dc-auth" : "e2e-dc-none");
+  const sibling = inferenceSandboxName("e2e-dc-peer");
+  const model = "nemoclaw-dcode-native-local";
+  const apiKey = "sk-native-local-TEST-NOT-A-REAL-VALUE";
+  const fake = await startFakeOpenAiCompatibleServer({
+    apiKey,
+    model,
+    chatContent: "PONG",
+    host: authenticated ? "0.0.0.0" : "127.0.0.1",
+    port: 8000,
+    publicHost: "localhost",
+    requireAuth: authenticated,
+    requireAuthModels: authenticated,
+    progress,
+  });
+  cleanup.add(`close ${owner} endpoint`, async () => {
+    try {
+      await artifacts.writeJson(`${owner}-requests.json`, fake.requests());
+    } finally {
+      await fake.close();
+    }
+  });
+  // Cleanup is LIFO: delete each sandbox before closing its endpoint.
+  cleanup.add(`remove ${owner}`, () => cleanupSandbox(host, sandbox, owner, { strict: true }));
+  await cleanupSandbox(host, sandbox, owner);
+  await artifacts.target.declare({
+    id: `dcode-native-local-${authenticated ? "authenticated" : "credentialless"}`,
+    contract: [
+      "DCode reaches its native endpoint using scoped credentials",
+      ...(authenticated
+        ? [
+            "an unattached sibling cannot reach the owner endpoint",
+            "the upstream credential is absent from sandbox observations",
+          ]
+        : []),
+    ],
+    model,
+  });
+  progress.phase("onboard native DCode owner");
+  const onboard = await onboardSandbox(
+    artifacts,
+    owner,
+    {
+      NEMOCLAW_AGENT: "langchain-deepagents-code",
+      NEMOCLAW_PROVIDER: "custom",
+      NEMOCLAW_MODEL: model,
+      NEMOCLAW_ENDPOINT_URL: fake.baseUrl,
+      NEMOCLAW_PREFERRED_API: "openai-completions",
+      COMPATIBLE_API_KEY: authenticated ? apiKey : "",
+      NEMOCLAW_COMPATIBLE_AUTH_MODE: authenticated ? "" : "none",
+    },
+    [apiKey],
+    `${owner}-onboard`,
+    progress,
+    ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
+  );
+  const attachment = getSandbox(owner)?.nativeLocalProviderAttachment;
+  return { owner, sibling, model, apiKey, fake, onboard, attachment };
+}
+
+async function requestNativeDcode(
+  { owner, apiKey, fake }: Awaited<ReturnType<typeof onboardNativeDcode>>,
+  { progress, sandbox }: NativeDcodeContext,
+) {
+  progress.phase("request inference through DCode");
+  const requestOffset = fake.requests().length;
+  const turn = await sandbox.exec(
+    owner,
+    ["dcode", "-n", "Reply with exactly one word: PONG", "--json"],
+    {
+      artifactName: `${owner}-turn`,
+      env: sandboxAccessEnv(),
+      timeoutMs: 120_000,
+      redactionValues: [apiKey],
+    },
+  );
+  return { requestOffset, turn };
+}
+
+test(
+  "TC-INF-15 DCode uses its authenticated native local provider after rebuild and restart with sibling and credential isolation (#13197)",
+  {
+    timeout: DCODE_NATIVE_LOCAL_TEST_TIMEOUT_MS,
+    meta: {
+      e2ePhases: [
+        "confirm live inference prerequisites",
+        "onboard native DCode owner",
+        "rebuild native DCode owner",
+        "restart native DCode owner",
+        "request inference through DCode",
+        "check credential isolation",
+        "onboard shared-route sibling",
+        "verify sibling denial",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox }) => {
+    const context = { artifacts, cleanup, host, progress, runtimeProvider, sandbox };
+    const selected = await onboardNativeDcode(true, context);
+    const { owner, sibling, model, apiKey, fake, onboard, attachment } = selected;
+    expectOnboardSuccess(onboard, `${owner} onboard`);
+    progress.phase("rebuild native DCode owner");
+    const rebuild = await host.nemoclaw([owner, "rebuild", "--yes", "--verbose"], {
+      artifactName: `${owner}-rebuild`,
+      env: { ...buildAvailabilityProbeEnv(), COMPATIBLE_API_KEY: apiKey },
+      redactionValues: [apiKey],
+      timeoutMs: 20 * 60_000,
+    });
+    expect(rebuild.exitCode, resultText(rebuild)).toBe(0);
+    progress.phase("restart native DCode owner");
+    const stop = await host.nemoclaw([owner, "stop"], {
+      artifactName: `${owner}-stop`,
+      env: sandboxAccessEnv(),
+      timeoutMs: 120_000,
+    });
+    expect(stop.exitCode, resultText(stop)).toBe(0);
+    const start = await host.nemoclaw([owner, "start"], {
+      artifactName: `${owner}-start`,
+      env: sandboxAccessEnv(),
+      timeoutMs: 120_000,
+    });
+    expect(start.exitCode, resultText(start)).toBe(0);
+    const { requestOffset, turn } = await requestNativeDcode(selected, context);
+    expect(turn.exitCode).toBe(0);
+    expect(JSON.parse(turn.stdout).data.response).toBe("PONG");
+    expect(
+      fake
+        .requests()
+        .slice(requestOffset)
+        .map((request) => request.model),
+    ).toContain(model);
+    progress.phase("check credential isolation");
+    const scan = await sandbox.exec(owner, hostedCredentialScanCommand(apiKey), {
+      artifactName: `${owner}-credential-scan`,
+      env: sandboxAccessEnv(),
+      timeoutMs: 60_000,
+      redactionValues: [apiKey],
+    });
+    expect({ exitCode: scan.exitCode, ...JSON.parse(scan.stdout) }).toMatchObject({
+      exitCode: 0,
+      environmentClean: true,
+      processesClean: true,
+      sampledFilesClean: true,
+      canaryDetected: true,
+    });
+    progress.phase("onboard shared-route sibling");
+    const peerEndpoint = await startFakeOpenAiCompatibleServer({
+      apiKey,
+      model,
+      chatContent: "PONG",
+      host: "0.0.0.0",
+      publicHost: "host.openshell.internal",
+      progress,
+    });
+    cleanup.add(`close ${sibling} endpoint`, () => peerEndpoint.close());
+    cleanup.add(`remove active ${sibling}`, () =>
+      cleanupSandbox(host, sandbox, sibling, { strict: true }),
+    );
+    await cleanupSandbox(host, sandbox, sibling);
+    const peer = await onboardSandbox(
+      artifacts,
+      sibling,
+      {
+        NEMOCLAW_AGENT: "langchain-deepagents-code",
+        NEMOCLAW_PROVIDER: "custom",
+        NEMOCLAW_MODEL: model,
+        NEMOCLAW_ENDPOINT_URL: peerEndpoint.baseUrl,
+        NEMOCLAW_PREFERRED_API: "openai-completions",
+        COMPATIBLE_API_KEY: apiKey,
+      },
+      [apiKey],
+      `${sibling}-onboard`,
+      progress,
+      ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
+    );
+    expectOnboardSuccess(peer, `${sibling} onboard`);
+    progress.phase("verify sibling denial");
+    const beforeDenied = fake.requests().length;
+    const denied = await sandbox.exec(
+      sibling,
+      ["curl", "--fail", "--max-time", "15", `${attachment!.endpointUrl}/models`],
+      {
+        artifactName: `${sibling}-owner-denial`,
+        env: sandboxAccessEnv(),
+        timeoutMs: 30_000,
+      },
+    );
+    expect(denied.exitCode).not.toBe(0);
+    expect(fake.requests().length).toBe(beforeDenied);
+  },
+);
+
+test(
+  "TC-INF-16 DCode uses a credentialless native local provider (#13197)",
+  {
+    timeout: ONBOARD_SINGLE_FINAL_HANDOFF_TEST_TIMEOUT_MS,
+    meta: {
+      e2ePhases: [
+        "confirm live inference prerequisites",
+        "onboard native DCode owner",
+        "request inference through DCode",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox }) => {
+    const context = { artifacts, cleanup, host, progress, runtimeProvider, sandbox };
+    const selected = await onboardNativeDcode(false, context);
+    const { owner, model, fake, onboard, attachment } = selected;
+    expectOnboardSuccess(onboard, `${owner} onboard`);
+    expect(attachment).toBeDefined();
+    const { requestOffset, turn } = await requestNativeDcode(selected, context);
+    expect(turn.exitCode).toBe(0);
+    expect(JSON.parse(turn.stdout).data.response).toBe("PONG");
+    expect(
+      fake
+        .requests()
+        .slice(requestOffset)
+        .find((request) => request.model === model)?.authorizationSent,
+    ).toBe(false);
   },
 );

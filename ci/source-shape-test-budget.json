@@ -2,6 +2,16 @@
   "maxSourceShapeCases": 0,
   "sourceShapeContractExceptions": [
     {
+      "file": "test/repository/colossus-connectivity-registration.test.ts",
+      "test": "keeps default-branch SSH registration non-executing",
+      "category": "security"
+    },
+    {
+      "file": "test/repository/dockerignore-security-contract.test.ts",
+      "test": "excludes secret-bearing names at every directory depth",
+      "category": "security"
+    },
+    {
       "file": "src/lib/readiness/host.test.ts",
       "test": "bounds and redacts successful probe text before schema validation",
       "category": "compatibility"
@@ -10,16 +20,6 @@
       "file": "src/lib/readiness/system.test.ts",
       "test": "publishes a schema-valid host and gateway report with resolved references (#7411)",
       "category": "compatibility"
-    },
-    {
-      "file": "src/lib/state/sandbox-backup-sanitization.test.ts",
-      "test": "leaves an installed package manifest that names a credential-shaped dependency",
-      "category": "security"
-    },
-    {
-      "file": "src/lib/state/sandbox-backup-sanitization.test.ts",
-      "test": "returns a credential-free JSON manifest byte for byte",
-      "category": "security"
     },
     {
       "file": "test/e2e/live/hermes-e2e.test.ts",
@@ -112,6 +112,16 @@
       "category": "security"
     },
     {
+      "file": "test/e2e/support/native-podman-setup-action.test.ts",
+      "test": "builds the Portable Podman toolchain outside candidate execution",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/native-podman-setup-action.test.ts",
+      "test": "runs Portable Hermes only on the explicit Podman 5.7 GPU lane",
+      "category": "security"
+    },
+    {
       "file": "test/e2e/support/portable-profile-rootless-runtime-workflow.test.ts",
       "test": "routes rootless job dependency auditing by workflow trigger (#11028)",
       "category": "security"
@@ -132,8 +142,53 @@
       "category": "security"
     },
     {
+      "file": "test/e2e/support/portable-sandbox-build-diagnostics.test.ts",
+      "test": "reserves live-test time for bounded image, gateway, create, lifecycle, and cleanup work (#13482)",
+      "category": "compatibility"
+    },
+    {
       "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
-      "test": "binds trusted base publication to the generic NVIDIA GPU job",
+      "test": "binds the exact PR publication to the generic NVIDIA GPU job",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+      "test": "runs the Hermes root-entrypoint recovery proof for the copied PR revision",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+      "test": "selects Hermes qualification for a Hermes runtime change",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+      "test": "selects Hermes qualification for a Hermes lifecycle source-only change",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+      "test": "selects Hermes qualification for a copied Hermes runtime source",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+      "test": "fails Hermes qualification when changed files cannot be fetched",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+      "test": "fails Hermes qualification when changed-file discovery is incomplete",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+      "test": "skips Hermes qualification for unrelated documentation",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/shared-e2e-workflow-boundary.test.ts",
+      "test": "requires Portable Hermes selection to stage its native helper artifact",
       "category": "security"
     },
     {
@@ -193,6 +248,11 @@
     },
     {
       "file": "test/agents/openclaw/openclaw-npm-remediation.test.ts",
+      "test": "replaces only the reviewed Slack bundled proxy-addr package",
+      "category": "security"
+    },
+    {
+      "file": "test/agents/openclaw/openclaw-npm-remediation.test.ts",
       "test": "replaces the reviewed Jaeger propagator with its aligned patched core",
       "category": "security"
     },
@@ -203,22 +263,12 @@
     },
     {
       "file": "test/agents/openclaw/openclaw-2026-6-npm-remediation.test.ts",
-      "test": "rebuilds a guarded core archive with the patched fs-safe package bundled",
-      "category": "security"
-    },
-    {
-      "file": "test/agents/openclaw/openclaw-2026-6-npm-remediation.test.ts",
       "test": "rebuilds a guarded plugin archive with the patched Axios graph bundled",
       "category": "security"
     },
     {
       "file": "test/agents/openclaw/openclaw-2026-6-npm-remediation.test.ts",
       "test": "replaces the reviewed bundled Axios graph with the patched graph",
-      "category": "security"
-    },
-    {
-      "file": "test/agents/openclaw/openclaw-2026-6-npm-remediation.test.ts",
-      "test": "replaces the reviewed OpenClaw core tar and brace-expansion graph",
       "category": "security"
     },
     {
@@ -263,12 +313,12 @@
     },
     {
       "file": "test/automation/pull-requests/pr-workflow-contract.test.ts",
-      "test": "executes pull request installer hash checks only from the PR base SHA",
+      "test": "executes pull request installer hash checks only from the reviewed revision",
       "category": "security"
     },
     {
       "file": "test/automation/pull-requests/pr-workflow-contract.test.ts",
-      "test": "verifies changed Hugging Face catalog references without credentials",
+      "test": "routes security guidance and model references through credential-free checks",
       "category": "security"
     },
     {
@@ -308,7 +358,7 @@
     },
     {
       "file": "test/automation/pull-requests/pr-workflow-contract.test.ts",
-      "test": "passes only the base-packaged SDK archive to pull request dependency jobs",
+      "test": "passes only an SDK archive admitted by the base-controlled verifier to dependency jobs",
       "category": "security"
     },
     {
@@ -353,7 +403,7 @@
     },
     {
       "file": "test/agents/hermes/hermes-image-build-probes.test.ts",
-      "test": "binds every image build probe pin to its source digest",
+      "test": "binds the image build probes and cron restore controller to their source digests",
       "category": "security"
     },
     {
@@ -372,29 +422,24 @@
       "category": "security"
     },
     {
-      "file": "test/e2e-runtime/repro-4538-raw-doctor-perms.test.ts",
-      "test": "emitted openclaw() guard restores the contract AND preserves a nonzero exit",
-      "category": "security"
-    },
-    {
-      "file": "test/e2e-runtime/repro-4538-raw-doctor-perms.test.ts",
-      "test": "emitted openclaw() guard restores the contract even under an inherited `set -e`",
-      "category": "security"
-    },
-    {
-      "file": "test/e2e-runtime/repro-4538-raw-doctor-perms.test.ts",
-      "test": "restore helper re-asserts 2770/660 after the tree is tightened to 700/600",
-      "category": "security"
-    },
-    {
       "file": "test/install/installer-homebrew-formula-reuse-trust.test.ts",
       "test": "accepts only the reviewed OpenShell 0.0.116 installer template",
+      "category": "security"
+    },
+    {
+      "file": "test/install/installer-hash-check.test.ts",
+      "test": "does not base-trust the obsolete Brev npm replacement digest",
       "category": "security"
     },
     {
       "file": "test/install/installer-supervisor-manifest-trust.test.ts",
       "test": "accepts the prospective shared gateway state resolver template (#10544)",
       "category": "security"
+    },
+    {
+      "file": "test/install/upgrade-bundled-npm.test.ts",
+      "test": "keeps the DCode image upgrade cache out of native home when the command exits %i (#13241)",
+      "category": "compatibility"
     },
     {
       "file": "test/mcp/mcp-tool-discovery-image-contract.test.ts",
@@ -445,6 +490,36 @@
       "file": "test/automation/e2e/platform-vitest-main-workflow.test.ts",
       "test": "installs container clients before Vitest but starts Docker only afterward",
       "category": "compatibility"
+    },
+    {
+      "file": "test/install/remediate-openclaw-runtime-dependencies.test.ts",
+      "test": "preserves %s metadata after a partial write failure and permits retry",
+      "category": "compatibility"
+    },
+    {
+      "file": "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
+      "test": "runs npm and messaging consumers after retrying an interrupted %s manifest write",
+      "category": "compatibility"
+    },
+    {
+      "file": "test/package-contract/nemoclaw-plugin-metadata.test.ts",
+      "test": "keeps agent and blueprint runtime minimums compatible with the packaged plugin",
+      "category": "compatibility"
+    },
+    {
+      "file": "test/automation/e2e/platform-vitest-main-workflow.test.ts",
+      "test": "budgets WSL shard 1 for serial live tests, cleanup and evidence upload",
+      "category": "compatibility"
+    },
+    {
+      "file": "test/repository/code-scanning-workflow.test.ts",
+      "test": "preserves complete JavaScript coverage across disjoint query partitions",
+      "category": "security"
+    },
+    {
+      "file": "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+      "test": "refreshes admission through the configured %s review handoff after %s",
+      "category": "security"
     }
   ]
 }

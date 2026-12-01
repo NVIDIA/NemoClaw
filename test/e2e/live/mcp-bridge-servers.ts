@@ -6,7 +6,6 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
-import type { AddressInfo } from "node:net";
 import os from "node:os";
 
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
@@ -19,8 +18,6 @@ import {
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
 import type { TestProgress, TestProgressCapability } from "../fixtures/progress.ts";
 
-type TestServer = http.Server | https.Server;
-
 export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
   "Hermes tool_search did not return the deferred target";
 
@@ -30,6 +27,7 @@ export interface StartedHttpServer {
 }
 
 export const FAKE_MCP_STATUS_RESULT_TOKEN = "MCP_STATUS_OK";
+const MCP_DIAGNOSTIC_PERSIST_TIMEOUT_MS = 10_000;
 
 export interface FakeMcpRequest {
   method: string;
@@ -51,10 +49,25 @@ export interface FakeMcpRequest {
   rpcId?: string | number | null;
 }
 
+export interface FakeMcpHttpsDiagnostics {
+  secureConnections: number;
+  requestHeaders: number;
+  requestBodiesComplete: number;
+  tlsClientErrors: {
+    ERR_SSL_HTTP_REQUEST: number;
+    ERR_SSL_WRONG_VERSION_NUMBER: number;
+    ERR_SSL_UNEXPECTED_EOF_WHILE_READING: number;
+    ECONNRESET: number;
+    OTHER: number;
+  };
+}
+
 export interface FakeMcpHttpsServer extends StartedHttpServer {
+  diagnostics(): FakeMcpHttpsDiagnostics;
   setSecret(secret: string): void;
   observations: FakeMcpRequest[];
   requests: FakeMcpRequest[];
+  tlsFailures: string[];
   activeLegacySessionCount(): number;
 }
 
@@ -156,14 +169,6 @@ const MCP_EMPTY_RESULT_BY_METHOD: Record<string, unknown> = {
   },
   "messages/listen": {},
 };
-
-function requireTcpPort(server: TestServer, label: string): number {
-  const address = server.address();
-  if (!address || typeof address === "string") {
-    throw new Error(`${label} did not bind to a TCP port`);
-  }
-  return (address as AddressInfo).port;
-}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -320,7 +325,10 @@ export function parseTryCloudflareOrigin(log: string): string | null {
   return log.match(TRYCLOUDFLARE_ORIGIN_PATTERN)?.[0] ?? null;
 }
 
-export function buildCloudflaredQuickTunnelArgs(port: number): string[] {
+export function buildCloudflaredQuickTunnelArgs(
+  port: number,
+  originProtocol: "http" | "https" = "https",
+): string[] {
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
     throw new Error(`invalid local MCP HTTPS port: ${port}`);
   }
@@ -330,20 +338,18 @@ export function buildCloudflaredQuickTunnelArgs(port: number): string[] {
     "--protocol",
     "http2",
     "--url",
-    `https://127.0.0.1:${port}`,
-    "--no-tls-verify",
+    `${originProtocol}://127.0.0.1:${port}`,
+    ...(originProtocol === "https" ? ["--no-tls-verify"] : []),
     "--loglevel",
     "info",
   ];
 }
 
 /**
- * Publishes a local HTTPS origin behind a real `trycloudflare.com` quick
+ * Publishes a local HTTP or HTTPS origin behind a real `trycloudflare.com` quick
  * tunnel: a genuinely public, DNS-resolvable, publicly-trusted-certificate
- * endpoint. Named for its original MCP-bridge fixture caller; reused as-is
- * (via the optional readiness override below) for the HTTPS-pin runtime
- * adapter's live coverage, since both need the identical real-tunnel proof
- * and only differ in which local path/status means "ready".
+ * endpoint. MCP and inference fixtures share discovery, readiness and cleanup.
+ * Each caller selects the local path and status that establish readiness.
  */
 export async function startPublicMcpHttpsTunnel(options: {
   cleanup: TunnelCleanupRegistry;
@@ -354,10 +360,12 @@ export async function startPublicMcpHttpsTunnel(options: {
   curlBin?: string;
   readinessPath?: string;
   readinessStatus?: number;
+  /** The local fixture hop; the published endpoint always uses HTTPS. */
+  originProtocol?: "http" | "https";
 }): Promise<StartedPublicMcpTunnel> {
   const readinessPath = options.readinessPath ?? "/mcp";
   const readinessStatus = options.readinessStatus ?? 405;
-  const args = buildCloudflaredQuickTunnelArgs(options.server.port);
+  const args = buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol);
   let lastFailure = "cloudflared did not publish a quick-tunnel URL";
 
   for (let attempt = 1; attempt <= QUICK_TUNNEL_ATTEMPTS; attempt += 1) {
@@ -463,8 +471,8 @@ export async function startPublicMcpHttpsTunnel(options: {
           !probeCompleted || probeSpawnError || probeChild.exitCode !== 0
             ? {
                 ready: false,
-                // curl stderr can contain proxy details. Keep transport failures opaque.
-                diagnostic: `public HEAD ${readinessPath} failed (curl transport error)`,
+                // Retain process status only; curl stderr can contain proxy details.
+                diagnostic: `public HEAD ${readinessPath} failed (curl exit=${String(probeChild.exitCode)}, deadline=${!probeCompleted}, spawnError=${probeSpawnError})`,
               }
             : probeOutputExceededLimit ||
                 !/^\d{3}$/u.test(probeOutput) ||
@@ -867,7 +875,23 @@ export async function startCompatibleMock(options: {
         if (toolResultCount === 0 && visibleToolNames.has(toolName)) {
           protocolError = `progressive target ${toolName} was visible before search_tools`;
         } else if (toolResultCount === 0 && !visibleToolNames.has("search_tools")) {
-          protocolError = "search_tools was not visible before progressive discovery";
+          const knownNames = [
+            "ask_user",
+            "edit_file",
+            "execute",
+            "glob",
+            "grep",
+            "ls",
+            "read_file",
+            "write_file",
+            "write_todos",
+            toolName,
+          ];
+          const visibleKnownNames = knownNames.filter((name) => visibleToolNames.has(name));
+          protocolError =
+            "search_tools was not visible before progressive discovery; " +
+            `visible known tools: ${visibleKnownNames.join(", ") || "none"}; ` +
+            `other tool count: ${visibleToolNames.size - visibleKnownNames.length}`;
         } else if (toolResultCount === 0) {
           plannedToolCall = {
             id: "call_progressive_tool_search",
@@ -1039,9 +1063,9 @@ export async function startCompatibleMock(options: {
     jsonResponse(res, 404, { error: { message: "not found" } });
   });
 
-  await listenOnRandomPort(server);
+  const port = await listenOnRandomPort(server);
   return {
-    port: requireTcpPort(server, "compatible endpoint mock"),
+    port,
     close: () => closeServer(server),
   };
 }
@@ -1051,6 +1075,7 @@ export async function startFakeMcpHttpsServer(options: {
   challenge?: string;
   resultToken?: string;
   tls?: { cert: Buffer; key: Buffer };
+  onCloseDiagnostics?: (diagnostics: FakeMcpHttpsDiagnostics) => Promise<void>;
 }): Promise<FakeMcpHttpsServer> {
   let expectedSecret = options.secret;
   let nextSessionId = 1;
@@ -1071,7 +1096,26 @@ export async function startFakeMcpHttpsServer(options: {
     })();
   const requests: FakeMcpRequest[] = [];
   const observations: FakeMcpRequest[] = [];
+  const tlsFailures: string[] = [];
+  const diagnostics: FakeMcpHttpsDiagnostics = {
+    secureConnections: 0,
+    requestHeaders: 0,
+    requestBodiesComplete: 0,
+    tlsClientErrors: {
+      ERR_SSL_HTTP_REQUEST: 0,
+      ERR_SSL_WRONG_VERSION_NUMBER: 0,
+      ERR_SSL_UNEXPECTED_EOF_WHILE_READING: 0,
+      ECONNRESET: 0,
+      OTHER: 0,
+    },
+  };
+  const increment = (value: number): number => Math.min(value + 1, 65_535);
+  const snapshot = (): FakeMcpHttpsDiagnostics => ({
+    ...diagnostics,
+    tlsClientErrors: { ...diagnostics.tlsClientErrors },
+  });
   const server = https.createServer(tls, async (req, res) => {
+    diagnostics.requestHeaders = increment(diagnostics.requestHeaders);
     const requestUrl = new URL(req.url ?? "/", "https://fake-mcp.local");
     const requestPath = requestUrl.pathname;
     const legacySessionId = requestUrl.searchParams.get("legacySessionId") ?? "";
@@ -1097,6 +1141,7 @@ export async function startFakeMcpHttpsServer(options: {
     };
     observations.push(recordedObservation);
     const body = await readRequestBody(req);
+    diagnostics.requestBodiesComplete = increment(diagnostics.requestBodiesComplete);
     recordedObservation.body = body;
     let parsedPayload: McpRequestPayload | null = null;
     try {
@@ -1442,20 +1487,78 @@ export async function startFakeMcpHttpsServer(options: {
     });
   });
 
-  await listenOnRandomPort(server);
+  server.on("secureConnection", () => {
+    diagnostics.secureConnections = increment(diagnostics.secureConnections);
+  });
+  server.on("tlsClientError", (error: NodeJS.ErrnoException) => {
+    const code = error.code;
+    const bucket =
+      code && Object.hasOwn(diagnostics.tlsClientErrors, code)
+        ? (code as keyof FakeMcpHttpsDiagnostics["tlsClientErrors"])
+        : "OTHER";
+    diagnostics.tlsClientErrors[bucket] = increment(diagnostics.tlsClientErrors[bucket]);
+
+    if (tlsFailures.length >= 8) return;
+    const knownCodes = new Set([
+      "ERR_SSL_TLSV1_ALERT_UNKNOWN_CA",
+      "ERR_SSL_SSLV3_ALERT_BAD_CERTIFICATE",
+      "ERR_SSL_SSLV3_ALERT_CERTIFICATE_EXPIRED",
+      "ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
+      "ECONNRESET",
+    ]);
+    tlsFailures.push(code && knownCodes.has(code) ? code : "OTHER");
+  });
+  const port = await listenOnRandomPort(server);
   return {
-    port: requireTcpPort(server, "fake MCP endpoint"),
+    diagnostics: snapshot,
+    port,
     observations,
     requests,
+    tlsFailures,
     activeLegacySessionCount: () => legacySessions.size,
     setSecret: (secret: string) => {
       expectedSecret = secret;
     },
     close: async () => {
-      for (const response of serverEventStreams) response.destroy();
-      await closeServer(server);
-      for (const session of legacySessions.values()) session.phase = "closed";
-      legacySessions.clear();
+      const errors: unknown[] = [];
+      try {
+        for (const response of serverEventStreams) response.destroy();
+        await closeServer(server);
+      } catch (error) {
+        errors.push(error);
+      } finally {
+        for (const session of legacySessions.values()) session.phase = "closed";
+        legacySessions.clear();
+      }
+      const persistDiagnostics = options.onCloseDiagnostics;
+      if (persistDiagnostics) {
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.resolve().then(() => persistDiagnostics(snapshot())),
+            new Promise<never>((_resolve, reject) => {
+              deadline = setTimeout(
+                () =>
+                  reject(
+                    new Error(
+                      `MCP HTTPS diagnostic persistence timed out after ${MCP_DIAGNOSTIC_PERSIST_TIMEOUT_MS} ms`,
+                    ),
+                  ),
+                MCP_DIAGNOSTIC_PERSIST_TIMEOUT_MS,
+              );
+            }),
+          ]);
+        } catch (error) {
+          errors.push(error);
+        } finally {
+          clearTimeout(deadline);
+        }
+      }
+      if (errors.length > 0) {
+        throw errors.length === 1
+          ? errors[0]
+          : new AggregateError(errors, "MCP HTTPS shutdown and diagnostic persistence failed");
+      }
     },
   };
 }

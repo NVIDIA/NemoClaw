@@ -207,34 +207,54 @@ function assertDirectoryIdentity(directory: DirectoryHandle, destination: string
   }
 }
 
+/**
+ * Split an absolute directory path into its root and the components below it.
+ */
+function directoryComponents(resolved: string): { root: string; components: string[] } {
+  const root = path.parse(resolved).root;
+  return {
+    root,
+    components: path
+      .relative(root, resolved)
+      .split(path.sep)
+      .filter((component) => component.length > 0),
+  };
+}
+
 function ensureDirectoryNoFollow(directory: string, destination: string): DirectoryHandle {
   const resolved = path.resolve(directory);
+  const { root, components } = directoryComponents(resolved);
   const missing: string[] = [];
-  let existing = resolved;
+  let existing = root;
 
-  while (true) {
+  // Walk down from the root rather than up from `resolved`: `lstat()` declines
+  // to follow only the final component, so a check that starts at the full
+  // parent path resolves every component above it silently. A destination
+  // whose parent chain already exists then reached publication with no
+  // component inspected at all, and `realpathSync()` below rewrote it to the
+  // symbolic link's target (#12866). Each component is now classified against
+  // a parent that is already known not to be a link.
+  for (const [index, component] of components.entries()) {
+    const candidate = path.join(existing, component);
+    let stat: fs.Stats;
     try {
-      const stat = fs.lstatSync(existing);
-      if (stat.isSymbolicLink()) {
-        throw symlinkDestinationError(destination, existing);
-      }
-      if (!stat.isDirectory()) {
-        throw new Error(
-          `Refusing to publish the download to '${destination}': destination path '${existing}' is not a directory.`,
-        );
-      }
-      break;
+      stat = fs.lstatSync(candidate);
     } catch (error) {
       if (errnoCode(error) !== "ENOENT") {
         throw error;
       }
-      const parent = path.dirname(existing);
-      if (parent === existing) {
-        throw error;
-      }
-      missing.unshift(path.basename(existing));
-      existing = parent;
+      missing.push(...components.slice(index));
+      break;
     }
+    if (stat.isSymbolicLink()) {
+      throw symlinkDestinationError(destination, candidate);
+    }
+    if (!stat.isDirectory()) {
+      throw new Error(
+        `Refusing to publish the download to '${destination}': destination path '${candidate}' is not a directory.`,
+      );
+    }
+    existing = candidate;
   }
 
   let current = fs.realpathSync(existing);
@@ -411,16 +431,17 @@ function copyRegularFileToDescriptor(source: string, destinationFd: number): fs.
   }
 }
 
+/**
+ * Publish the file by atomically renaming a private copy in the destination directory.
+ * Give the copy its own name so even a maximum-length destination filename fits.
+ */
 function replaceWithPrivateEntry(
   source: string,
   destination: string,
   parent: DirectoryHandle,
 ): void {
   const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
-  const temporaryPath = path.join(
-    parent.path,
-    `.${path.basename(destination)}.nemoclaw-${process.pid}-${randomUUID()}.tmp`,
-  );
+  const temporaryPath = path.join(parent.path, `.nemoclaw-${process.pid}-${randomUUID()}.tmp`);
   let temporaryFd: number | null = null;
   let temporaryExists = false;
   try {

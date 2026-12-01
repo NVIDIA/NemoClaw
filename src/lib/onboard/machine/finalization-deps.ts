@@ -2,18 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import {
+  formatOpenClawPairingMismatchField,
+  OpenClawPairingIncompatibleError,
   OPENCLAW_ONBOARDING_PAIRING_POLL_MS,
   OPENCLAW_ONBOARDING_PAIRING_SETTLEMENT_TIMEOUT_MS,
   OPENCLAW_ONBOARDING_PAIRING_TIMEOUT_MS,
   type OpenClawPairingSettlementObservation,
 } from "../../actions/sandbox/launch-readiness/openclaw-pairing-qualification";
+
 import type { OpenClawPairingSettlementTarget } from "../../actions/sandbox/launch-readiness";
 import type {
   AutoPairWatcherStatus,
   SandboxScopeWarmupResult,
 } from "../../actions/sandbox/auto-pair-warmup";
 import { WATCHER_STATUS_TIMEOUT_MS } from "../../actions/sandbox/auto-pair-warmup";
+import { sanitizeWedgeLogLine } from "../../actions/sandbox/gateway-wedge-diagnostics";
+import { OPENSHELL_DEFAULT_WORKSPACE } from "../../adapters/openshell/sandbox-ssh-host";
 
+export { formatOpenClawPairingMismatchField };
 export {
   OPENCLAW_ONBOARDING_PAIRING_FINAL_OBSERVATION_TIMEOUT_MS,
   OPENCLAW_ONBOARDING_PAIRING_POLL_MS,
@@ -36,15 +42,41 @@ type GatewayRestartDeps = Pick<
 type SandboxLifecycleLock = typeof import("../../state/mcp-lifecycle-lock").withMcpLifecycleLock;
 type GatewayRouteLock =
   typeof import("../../inference/gateway-route-mutation-lock").withGatewayRouteMutationLock;
+type PortableAgentLifecycleDeps = Pick<
+  typeof import("../experimental/portable-agent-lifecycle"),
+  | "assertHermesPortableAgentLifecycleAuthority"
+  | "HermesPortableLifecycleAuthorityError"
+  | "qualifyPortableAgentLifecycleAuthority"
+>;
+type PortableLifecycleLockDeps = Pick<
+  typeof import("../experimental/portable-lifecycle-lock"),
+  "portableLifecycleLockOptions"
+>;
+
+export type SandboxProcessReadinessFailureReason =
+  | "portable-hermes-registry-authority-unavailable"
+  | "portable-hermes-native-gateway-unavailable"
+  | "portable-hermes-lifecycle-lock-unavailable";
+
+export type SandboxProcessReadinessResult =
+  | boolean
+  | {
+      readonly ready: false;
+      readonly reason: SandboxProcessReadinessFailureReason;
+    };
 
 export type OrdinaryOpenClawPairingSettlementResult =
   | { readonly kind: "settled" }
   | {
       readonly kind: "incomplete";
+      readonly pairingField?: string;
       readonly reason:
         | "runtime-identity-invalid"
         | "pairing-lock-unavailable"
         | "pairing-unavailable"
+        | "startup-timeout"
+        | "startup-gateway-exited"
+        | "pairing-incompatible"
         | "scope-warmup-failed"
         | "scope-upgrade-not-requested"
         | "scope-upgrade-not-approved"
@@ -66,6 +98,10 @@ const ORDINARY_OPENCLAW_PAIRING_INCOMPLETE_CAUSES: Record<
   "runtime-identity-invalid": "its recorded OpenClaw runtime identity changed or is invalid",
   "pairing-lock-unavailable": "NemoClaw could not acquire the pairing settlement locks",
   "pairing-unavailable": "its canonical CLI device pairing did not appear",
+  "startup-timeout": "the native gateway startup deadline expired before pairing could start",
+  "startup-gateway-exited": "the native gateway exited before pairing could start",
+  "pairing-incompatible":
+    "its existing CLI pairing has incompatible metadata, scopes, or credentials",
   "scope-warmup-failed": "the bounded CLI scope warm-up could not run",
   "scope-upgrade-not-requested": "its canonical CLI scope upgrade was not requested",
   "scope-upgrade-not-approved": "its canonical CLI scope upgrade remained pending",
@@ -100,8 +136,11 @@ export const finalizationHandlerRuntime = {
   loadProcessRecovery: () =>
     require("../../actions/sandbox/process-recovery") as ProcessRecoveryDeps,
   loadGatewayRestart: () => require("../../actions/sandbox/process-recovery") as GatewayRestartDeps,
-  loadRegistryPersistence: () =>
-    require("../../state/registry/persistence") as typeof import("../../state/registry/persistence"),
+  loadRegistryPersistence: (environment: NodeJS.ProcessEnv = process.env) => {
+    const persistence =
+      require("../../state/registry/persistence") as typeof import("../../state/registry/persistence");
+    return { load: () => persistence.loadFromEnvironment(environment) };
+  },
   loadLaunchReadiness: () =>
     require("../../actions/sandbox/launch-readiness") as typeof import("../../actions/sandbox/launch-readiness"),
   loadPairingQualification: () =>
@@ -112,14 +151,28 @@ export const finalizationHandlerRuntime = {
     require("../../state/mcp-lifecycle-lock") as typeof import("../../state/mcp-lifecycle-lock"),
   loadGatewayRouteLock: () =>
     require("../../inference/gateway-route-mutation-lock") as typeof import("../../inference/gateway-route-mutation-lock"),
+  loadPortableAgentLifecycle: () =>
+    require("../experimental/portable-agent-lifecycle") as PortableAgentLifecycleDeps,
+  loadPortableLifecycleLock: () =>
+    require("../experimental/portable-lifecycle-lock") as PortableLifecycleLockDeps,
+  loadVerifyDeployment: () =>
+    require("../../verify-deployment") as typeof import("../../verify-deployment"),
 };
 
 export async function restartNativeGatewayForInitialSetup(
   sandboxName: string,
+  gatewayName = process.env.OPENSHELL_GATEWAY || "nemoclaw",
 ): ReturnType<GatewayRestartDeps["restartSandboxGateway"]> {
-  return await finalizationHandlerRuntime
-    .loadGatewayRestart()
-    .restartSandboxGateway(sandboxName, { quiet: true });
+  return await finalizationHandlerRuntime.loadGatewayRestart().restartSandboxGateway(sandboxName, {
+    quiet: true,
+    runtimeSelection: {
+      gatewayName,
+      workspace: process.env.OPENSHELL_WORKSPACE || OPENSHELL_DEFAULT_WORKSPACE,
+      ...(process.env.OPENSHELL_LOCAL_TLS_DIR
+        ? { localTlsDir: process.env.OPENSHELL_LOCAL_TLS_DIR }
+        : {}),
+    },
+  });
 }
 
 function samePairingTarget(
@@ -143,6 +196,8 @@ type PairingWaitResult =
   | {
       readonly kind: "timeout";
       readonly last: OpenClawPairingSettlementObservation | null;
+      readonly incompatible: boolean;
+      readonly pairingField: string | null;
     };
 
 async function waitForPairingObservation(
@@ -154,9 +209,11 @@ async function waitForPairingObservation(
   expectedDeviceIdentitySha256?: string,
 ): Promise<PairingWaitResult> {
   let last: OpenClawPairingSettlementObservation | null = null;
+  let incompatible = false;
+  let pairingField: string | null = null;
   while (true) {
     const remaining = deadline - deps.now();
-    if (remaining <= 0) return { kind: "timeout", last };
+    if (remaining <= 0) return { kind: "timeout", last, incompatible, pairingField };
     if (!samePairingTarget(target, deps.getTarget(name))) return { kind: "target-changed" };
     try {
       const value = deps.observePairing(
@@ -172,14 +229,24 @@ async function waitForPairingObservation(
         return { kind: "identity-changed" };
       }
       last = value;
+      incompatible = false;
+      pairingField = null;
       if (!samePairingTarget(target, deps.getTarget(name))) return { kind: "target-changed" };
-      if (deadline - deps.now() <= 0) return { kind: "timeout", last };
+      if (deadline - deps.now() <= 0) {
+        return { kind: "timeout", last, incompatible, pairingField };
+      }
       if (accept(value)) return { kind: "observed", value };
-    } catch {
+    } catch (error) {
+      if (error instanceof OpenClawPairingIncompatibleError) {
+        incompatible = true;
+        pairingField = error.field;
+      }
       // Pairing state can be absent or changing while the startup watcher runs.
     }
     const remainingAfterAttempt = deadline - deps.now();
-    if (remainingAfterAttempt <= 0) return { kind: "timeout", last };
+    if (remainingAfterAttempt <= 0) {
+      return { kind: "timeout", last, incompatible, pairingField };
+    }
     await deps.sleep(Math.min(OPENCLAW_ONBOARDING_PAIRING_POLL_MS, remainingAfterAttempt));
   }
 }
@@ -220,7 +287,7 @@ function defaultPairingSettlementDeps(): OrdinaryOpenClawPairingSettlementDeps {
 
 /**
  * Observe canonical state, run one bounded request producer for an exact
- * pairing-only device, then wait while the sandbox watcher owns approval.
+ * verified device missing write access, then wait for sandbox watcher approval.
  * Canonical state for the same device is the only success authority.
  */
 export async function settleOrdinaryOpenClawPairing(
@@ -250,6 +317,8 @@ export async function settleOrdinaryOpenClawPairing(
           // Avoid creating another hidden warm-up session when re-onboarding an
           // already-settled device, and reuse an exact upgrade already pending.
           let initial: OpenClawPairingSettlementObservation | null = null;
+          let initiallyIncompatible = false;
+          let initialPairingField: string | null = null;
           try {
             initial = deps.observePairing(
               name,
@@ -257,12 +326,23 @@ export async function settleOrdinaryOpenClawPairing(
               target.version,
               target.stateDirectory,
             );
-          } catch {
+          } catch (error) {
+            initiallyIncompatible = error instanceof OpenClawPairingIncompatibleError;
+            if (error instanceof OpenClawPairingIncompatibleError) {
+              initialPairingField = error.field;
+            }
             // Pairing may not have appeared yet. Wait for the canonical device
             // before running the request producer.
           }
           if (!samePairingTarget(target, deps.getTarget(name))) {
             return { kind: "incomplete", reason: "runtime-identity-invalid" };
+          }
+          if (initiallyIncompatible) {
+            return {
+              kind: "incomplete",
+              reason: "pairing-incompatible",
+              ...(initialPairingField ? { pairingField: initialPairingField } : {}),
+            };
           }
           if (deps.now() >= settlementDeadline) {
             return { kind: "incomplete", reason: "pairing-unavailable" };
@@ -286,7 +366,25 @@ export async function settleOrdinaryOpenClawPairing(
               return { kind: "incomplete", reason: "runtime-identity-invalid" };
             }
             if (pairingAppearance.kind === "timeout") {
-              return { kind: "incomplete", reason: "pairing-unavailable" };
+              const watcher = deps.readWatcherStatus(name, target.gatewayName);
+              if (!samePairingTarget(target, deps.getTarget(name))) {
+                return { kind: "incomplete", reason: "runtime-identity-invalid" };
+              }
+              if (pairingAppearance.incompatible) {
+                return {
+                  kind: "incomplete",
+                  reason: "pairing-incompatible",
+                  ...(pairingAppearance.pairingField
+                    ? { pairingField: pairingAppearance.pairingField }
+                    : {}),
+                };
+              }
+              const state = watcher?.state;
+              const reason =
+                state === "startup-timeout" || state === "startup-gateway-exited"
+                  ? state
+                  : "pairing-unavailable";
+              return { kind: "incomplete", reason };
             }
             initial = pairingAppearance.value;
           }
@@ -296,7 +394,7 @@ export async function settleOrdinaryOpenClawPairing(
 
           const deviceIdentitySha256 = initial.deviceIdentitySha256;
           let warmupResult: SandboxScopeWarmupResult | null = null;
-          if (initial.state === "pairing-only") {
+          if (initial.state === "pairing-only" || initial.state === "scope-upgrade-required") {
             try {
               warmupResult = await deps.runWarmup(name, target.gatewayName);
             } catch {
@@ -320,14 +418,25 @@ export async function settleOrdinaryOpenClawPairing(
           if (final.kind === "observed") {
             return { kind: "settled" };
           }
+          if (final.incompatible) {
+            return {
+              kind: "incomplete",
+              reason: "pairing-incompatible",
+              ...(final.pairingField ? { pairingField: final.pairingField } : {}),
+            };
+          }
 
           if (
-            final.last?.state === "pairing-only" &&
+            (final.last?.state === "pairing-only" ||
+              final.last?.state === "scope-upgrade-required") &&
             (warmupResult === "exec-failed" || warmupResult === "exec-timeout")
           ) {
             return { kind: "incomplete", reason: "scope-warmup-failed" };
           }
-          if (final.last?.state === "pairing-only") {
+          if (
+            final.last?.state === "pairing-only" ||
+            final.last?.state === "scope-upgrade-required"
+          ) {
             return { kind: "incomplete", reason: "scope-upgrade-not-requested" };
           }
 
@@ -360,16 +469,73 @@ export async function settleOrdinaryOpenClawPairing(
 export function ordinaryOpenClawPairingIncompleteMessage(
   name: string,
   reason: OrdinaryOpenClawPairingIncompleteReason,
+  pairingField?: string,
 ): string {
   const cause = ORDINARY_OPENCLAW_PAIRING_INCOMPLETE_CAUSES[reason];
-  return `OpenClaw onboarding for '${name}' is incomplete because ${cause}. Resume or rerun onboarding.`;
+  if (reason === "startup-timeout" || reason === "startup-gateway-exited") {
+    return `OpenClaw onboarding for '${name}' is incomplete because ${cause}. Read the startup log with \`nemoclaw ${name} exec -- tail -n 100 /sandbox/.openclaw/logs/gateway-persistent.log\`. Correct the reported error, then run \`nemoclaw ${name} gateway restart\`. After the restart succeeds, resume onboarding.`;
+  }
+  const field =
+    reason === "pairing-incompatible" ? formatOpenClawPairingMismatchField(pairingField) : "";
+  return `OpenClaw onboarding for '${name}' is incomplete because ${cause}${field}. Resume or rerun onboarding.`;
+}
+
+function readRegistrySandbox(name: string) {
+  try {
+    return finalizationHandlerRuntime.loadRegistryPersistence().load().sandboxes[name] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export const finalizationHandlerDeps = {
+  async probeTerminalInference(input: {
+    sandboxName: string;
+    agentName: string;
+    provider: string;
+    model: string;
+    preferredInferenceApi: string | null;
+  }): Promise<{ ok: boolean; detail?: string }> {
+    const entry = readRegistrySandbox(input.sandboxName);
+    const gatewayName = entry?.gatewayName;
+    if (typeof gatewayName !== "string" || !gatewayName) {
+      return { ok: false, detail: "the sandbox gateway identity is unavailable" };
+    }
+    const verification = finalizationHandlerRuntime.loadVerifyDeployment();
+    const context = verification.onboardInferenceVerificationContext(
+      input.sandboxName,
+      gatewayName,
+      input.agentName,
+      { ...input, endpointUrl: entry.endpointUrl },
+      entry,
+    );
+    return verification.probeOnboardInferenceInvocation(context.invocation);
+  },
   async waitForSandboxControlPlaneReady(name: string): Promise<boolean> {
     return finalizationHandlerRuntime
       .loadProcessRecovery()
-      .waitForRecreatedSandboxOpenShellReady(name);
+      .waitForRecreatedSandboxOpenShellReady(name, {
+        onFailure: (result) =>
+          console.error(
+            `  OpenShell readiness for '${name}' failed (${result.failure}): ${sanitizeWedgeLogLine(result.openshellError ?? "no OpenShell diagnostic returned").slice(0, 1000)}`,
+          ),
+      });
+  },
+  async waitForStartedOpenclawGatewayProcess(
+    name: string,
+    gatewayName: string,
+  ): Promise<boolean | null> {
+    return await finalizationHandlerRuntime
+      .loadProcessRecovery()
+      .waitForStartedNativeGatewayProcess(name, "openclaw", gatewayName);
+  },
+  async settleStartedOpenclawGatewayForConfiguration(name: string): Promise<boolean> {
+    const pairing = await settleOrdinaryOpenClawPairing(name, defaultPairingSettlementDeps());
+    if (pairing.kind === "settled") return true;
+    console.error(
+      `  ${ordinaryOpenClawPairingIncompleteMessage(name, pairing.reason, pairing.pairingField)}`,
+    );
+    return false;
   },
   async checkAndRecoverSandboxProcesses(
     name: string,
@@ -386,7 +552,12 @@ export const finalizationHandlerDeps = {
         "openclaw",
         target.gatewayName,
       );
-      if (startup === false) return false;
+      if (startup !== true) {
+        console.error(
+          `  OpenClaw startup did not settle for '${name}' on gateway '${target.gatewayName}'.`,
+        );
+        return false;
+      }
     }
     const recover = () =>
       processRecovery.checkAndRecoverSandboxProcesses(name, {
@@ -398,11 +569,89 @@ export const finalizationHandlerDeps = {
       const controlPlaneReady = await processRecovery.waitForRecreatedSandboxOpenShellReady(name);
       if (controlPlaneReady) result = await recover();
     }
-    return (
+    const healthy =
       result.checked === true &&
       (result.wasRunning !== false || result.recovered === true) &&
-      !("secretBoundaryRefused" in result && result.secretBoundaryRefused === true)
-    );
+      !("secretBoundaryRefused" in result && result.secretBoundaryRefused === true);
+    if (!healthy) {
+      const detail =
+        "secretBoundaryReason" in result && result.secretBoundaryReason
+          ? result.secretBoundaryReason
+          : "recoveryFailureDetail" in result && result.recoveryFailureDetail
+            ? result.recoveryFailureDetail
+            : result.checked !== true
+              ? "process inspection incomplete"
+              : "gateway recovery failed";
+      console.error(
+        `  Sandbox recovery for '${name}' failed: ${sanitizeWedgeLogLine(String(detail)).slice(0, 1000)}`,
+      );
+    }
+    return healthy;
+  },
+  async checkHermesPortableSandboxReadiness(
+    name: string,
+    environment: NodeJS.ProcessEnv,
+  ): Promise<SandboxProcessReadinessResult> {
+    let registry: ReturnType<typeof finalizationHandlerRuntime.loadRegistryPersistence>;
+    try {
+      registry = finalizationHandlerRuntime.loadRegistryPersistence(environment);
+    } catch {
+      return { ready: false, reason: "portable-hermes-registry-authority-unavailable" };
+    }
+    try {
+      const lockOptions = finalizationHandlerRuntime
+        .loadPortableLifecycleLock()
+        .portableLifecycleLockOptions(environment);
+      return await finalizationHandlerRuntime.loadSandboxLifecycleLock().withMcpLifecycleLock(
+        name,
+        async () => {
+          let registryReadFailed = false;
+          const portableLifecycle = finalizationHandlerRuntime.loadPortableAgentLifecycle();
+          const readRegistry = (sandboxName: string) => {
+            try {
+              return registry.load().sandboxes[sandboxName] ?? null;
+            } catch (error) {
+              registryReadFailed = true;
+              throw error;
+            }
+          };
+          try {
+            const entry = readRegistry(name);
+            if (!entry || typeof entry.gatewayName !== "string") {
+              return { ready: false, reason: "portable-hermes-registry-authority-unavailable" };
+            }
+            portableLifecycle.qualifyPortableAgentLifecycleAuthority(name, {
+              env: environment,
+              readRegistry,
+            });
+            await portableLifecycle.assertHermesPortableAgentLifecycleAuthority(
+              name,
+              {
+                agent: entry.agent,
+                gatewayName: entry.gatewayName,
+                lifecycleGeneration: entry.lifecycleGeneration,
+                openshellDriver: entry.openshellDriver,
+                provider: entry.provider,
+              },
+              { env: environment, readRegistry },
+            );
+            return true;
+          } catch (error) {
+            return {
+              ready: false,
+              reason:
+                registryReadFailed ||
+                error instanceof portableLifecycle.HermesPortableLifecycleAuthorityError
+                  ? ("portable-hermes-registry-authority-unavailable" as const)
+                  : ("portable-hermes-native-gateway-unavailable" as const),
+            };
+          }
+        },
+        lockOptions,
+      );
+    } catch {
+      return { ready: false, reason: "portable-hermes-lifecycle-lock-unavailable" };
+    }
   },
   settleOrdinaryOpenClawPairing(name: string): Promise<OrdinaryOpenClawPairingSettlementResult> {
     return settleOrdinaryOpenClawPairing(name, defaultPairingSettlementDeps());

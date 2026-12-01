@@ -4,6 +4,7 @@
 import { isAbsolute } from "node:path";
 
 import { buildAvailabilityProbeEnv } from "../availability-env.ts";
+import { hostCommandEnvironment } from "../environment-profiles.ts";
 import {
   assertStockManagedImageReceipt,
   shouldAssertStockManagedImageReceipt,
@@ -29,6 +30,10 @@ export interface ForwardCleanupOptions extends ShellProbeRunOptions {
   sandboxName?: string;
 }
 
+export interface SandboxCleanupOptions extends ShellProbeRunOptions {
+  preserveGatewayRegistration?: boolean;
+}
+
 export interface ForwardListenerEvidence {
   valid: boolean;
   pid?: number;
@@ -50,7 +55,7 @@ async function forwardListenerAuthority(env: NodeJS.ProcessEnv): Promise<{
 }> {
   const [ports, gatewayEnv, gatewayIdentity, gatewayManagement] = await Promise.all([
     import("../../../../src/lib/core/ports.ts"),
-    import("../../../../src/lib/onboard/docker-driver-gateway-env.ts"),
+    import("../../../../src/lib/core/gateway-address.ts"),
     import("../../../../src/lib/onboard/gateway-binding/identity.ts"),
     import("../../../../src/lib/onboard/gateway-management.ts"),
   ]);
@@ -104,6 +109,9 @@ export class HostCliClient {
     options: ShellProbeRunOptions = {},
   ): Promise<ShellProbeResult> {
     const merged: ShellProbeRunOptions = { ...options };
+    if (merged.env) {
+      merged.env = hostCommandEnvironment(merged.env);
+    }
     if (this.cwd && !merged.cwd) {
       merged.cwd = this.cwd;
     }
@@ -128,6 +136,33 @@ export class HostCliClient {
       });
     }
     return result;
+  }
+
+  async recordSandboxContainerDiscoveryOnFailure(
+    sandboxName: string,
+    exitCode: number | null,
+    redactionValues: string[] = [],
+  ): Promise<void> {
+    if (exitCode === 0 || !/^[a-z][a-z0-9-]*$/u.test(sandboxName)) return;
+    const format = "{{.ID}}\t{{.Names}}\t{{.Status}}";
+    const filters = [
+      ["label", `label=openshell.ai/sandbox-name=${sandboxName}`],
+      ["name", `name=${sandboxName}`],
+    ] as const;
+    await Promise.allSettled(
+      filters.map(async ([kind, filter]) => {
+        await this.command(
+          "docker",
+          ["ps", "--all", "--no-trunc", "--filter", filter, "--format", format],
+          {
+            artifactName: `sandbox-container-discovery-${kind}`,
+            captureLimitBytes: 8_192,
+            redactionValues,
+            timeoutMs: 5_000,
+          },
+        );
+      }),
+    );
   }
 
   async isCommandAvailable(command: string, options: ShellProbeRunOptions = {}): Promise<boolean> {
@@ -273,19 +308,18 @@ export class HostCliClient {
         artifactName: `${artifactName}-listener-after`,
       }),
     ]);
-    const [{ buildCliOpenShellForwardServiceArgs }, authority] = await Promise.all([
-      import("../../../../src/lib/adapters/openshell/forward-cli-args.ts"),
-      forwardListenerAuthority(options.env ?? process.env),
-    ]);
+    const [{ buildCliOpenShellForwardServiceArgs, matchesCliOpenShellForwardCommand }, authority] =
+      await Promise.all([
+        import("../../../../src/lib/adapters/openshell/forward-cli-args.ts"),
+        forwardListenerAuthority(options.env ?? process.env),
+      ]);
     const target = {
       ...authority,
       sandboxName,
       localHost: "127.0.0.1" as const,
       port: Number(port),
     };
-    const expectedCommandLine = [commandPath, ...buildCliOpenShellForwardServiceArgs(target)].join(
-      " ",
-    );
+    const expectedArgs = buildCliOpenShellForwardServiceArgs(target);
     const afterPids = [
       ...new Set(
         after.stdout
@@ -299,7 +333,7 @@ export class HostCliClient {
     const valid =
       probes.every((probe) => probe.exitCode === 0 && !probe.timedOut) &&
       actualExecutable.stdout.trim() === expectedExecutable.stdout.trim() &&
-      commandLine.stdout.trim() === expectedCommandLine &&
+      matchesCliOpenShellForwardCommand(commandLine.stdout.trim(), commandPath, expectedArgs) &&
       afterPids.length === 1 &&
       afterPids[0] === pid;
     return {
@@ -312,17 +346,20 @@ export class HostCliClient {
 
   async destroySandbox(
     sandboxName: string,
-    options: ShellProbeRunOptions = {},
+    options: SandboxCleanupOptions = {},
   ): Promise<ShellProbeResult> {
-    return await this.nemoclaw([sandboxName, "destroy", "--yes"], {
+    const { preserveGatewayRegistration = false, ...probeOptions } = options;
+    const args = [sandboxName, "destroy", "--yes"];
+    if (preserveGatewayRegistration) args.push("--no-cleanup-gateway");
+    return await this.nemoclaw(args, {
       artifactName: `destroy-sandbox-${artifactLabel(sandboxName)}`,
       env: buildAvailabilityProbeEnv(),
       timeoutMs: 15 * 60_000,
-      ...options,
+      ...probeOptions,
     });
   }
 
-  async cleanupSandbox(sandboxName: string, options: ShellProbeRunOptions = {}): Promise<void> {
+  async cleanupSandbox(sandboxName: string, options: SandboxCleanupOptions = {}): Promise<void> {
     const result = await this.destroySandbox(sandboxName, options);
     if (result.exitCode === 0) return;
     const text = resultText(result);

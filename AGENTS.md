@@ -55,6 +55,11 @@ conventions, test lanes, and hook behavior. For messaging changes, also use
 Follow the user's requested outcome and existing authorization. Repository skills supply task
 knowledge and operational constraints; they must not add unrequested work or require the user to
 repeat an authorization. A specific confirmation bound to an irreversible action still applies.
+Carry authorization through in-scope repairs, qualification receipt updates, and the shared bounded
+retry policy. Distinguish task authorization from test evidence and independent merge approval.
+A new commit invalidates affected evidence; it does not alone require renewed task authorization.
+Honor an explicit one-run or one-commit limit, expiry, or revocation. Do not invent such limits when
+asking for permission. Ask again when scope, cost, credential exposure, or resource ownership changes.
 When an instruction requires a pause, name the file, quote the requirement, and explain the missing
 decision. Continue independent authorized work while that decision is pending.
 
@@ -67,6 +72,20 @@ caused by that change and rerun affected checks without asking at each step. Con
 publication and review follow-up when requested. A first patch or lifecycle handoff is not completion.
 Keep local verification within the test's documented effects; live E2E and external writes retain
 their own authorization boundaries. Use `./scripts/dev-setup.sh --expose-cli` only with explicit approval.
+
+### E2E Triage
+
+For every E2E triage, diagnosis, debugging, or repair task, first use
+[`nemoclaw-maintainer-audit-e2e-assertions`](.agents/skills/nemoclaw-maintainer-audit-e2e-assertions/SKILL.md).
+This also applies when E2E failures emerge during broader PR or CI work. Complete its itemized
+source audit before a repair push or qualification rerun. Reuse applicable evidence and follow the skill's
+bounded diagnostic procedure when a runtime observation is needed to finish diagnosis. Status-only and dispatch-only requests
+continue through the existing E2E execution skill without an assertion audit.
+
+### Long-running work
+
+Follow [Task Continuation](.agents/skills/_shared/task-continuation.md) when work spans external waits, compaction, or handoff.
+Keep one task record and reuse active watchers. Preserve scope, authorization, evidence, and retry accounting across continuations.
 
 ### E2E Selection and Authoring
 
@@ -89,6 +108,10 @@ Follow `.agents/skills/_shared/git-github-hard-stop.md`, which owns access failu
 ### Pull Request Follow-Up
 
 Follow `.agents/skills/_shared/pr-follow-up.md`.
+
+An authorized PR workflow includes synchronizing the working branch with its target branch under the
+shared contract. Use a merge or GitHub's Update branch operation. Resolve mechanical, in-scope
+conflicts without separate approval. These actions are not destructive Git operations.
 
 ### Common Patterns
 
@@ -143,6 +166,9 @@ mismatched digests.
 ## PR Requirements
 
 Follow `nemoclaw-contributor-create-pr` for publication.
+
+Every PR must have the skill's opening authoring-session report in a collapsed comment, including unavailable fields.
+Publish it when opening a new PR. For an existing PR, add it on the next update; see the skill's migration guidance.
 
 - PRs that change `scripts/prepare-dgx-station-host.sh` must include reviewable DGX Station test evidence identifying the tested commit, Station profile or scenario, result, and a supporting link. Any maintainer may review the evidence; without acceptable evidence, the PR is not ready to approve or merge. Treat the evidence as human-reviewed, not authenticated hardware provenance. Exceptional bypasses use existing repository governance and must document the reason on the PR.
 - No secrets, API keys, or credentials committed

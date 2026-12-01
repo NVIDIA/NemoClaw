@@ -1,10 +1,20 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from "node:util";
+
 import type { AgentDefinition } from "../agent/defs";
+import {
+  readHermesSwitchyardRoutingEnvironment,
+  type SwitchyardBindingState,
+  HERMES_SWITCHYARD_BINDINGS_ENV,
+  encodeSwitchyardProviderBindings,
+} from "../hermes-switchyard-routing";
 import type { SandboxEntry } from "../state/registry";
 import * as registry from "../state/registry";
+import { resolveExternalDashboardUrlForPort } from "../dashboard/url";
 import { canReuseDashboardForwardForAgent } from "./dashboard-runtime";
+import { decodeManagedStartupProfile } from "./managed-startup/profile";
 import {
   getHermesDashboardRegistryFields,
   type HermesDashboardOnboardState,
@@ -27,6 +37,87 @@ interface SandboxCaptureResult {
   stderr?: string;
   error?: Error;
   signal?: NodeJS.Signals | null;
+}
+
+/** Restore only the binding record paired with this explicit create intent. */
+export function bindHermesSwitchyardCreateEnvironment(
+  state: SwitchyardBindingState | undefined,
+  env: NodeJS.ProcessEnv,
+): void {
+  const requested = readHermesSwitchyardRoutingEnvironment(env);
+  if (!requested) {
+    if (state) throw new Error("Switchyard provider bindings require explicit routing intent.");
+    return;
+  }
+  if (!state || !isDeepStrictEqual(state.routing, requested))
+    throw new Error("Switchyard sandbox creation requires the selected provider binding receipts.");
+  env[HERMES_SWITCHYARD_BINDINGS_ENV] = encodeSwitchyardProviderBindings(
+    state.bindings,
+    state.routing,
+  );
+}
+
+/** Keep ordinary create fingerprints unchanged when Hermes routing is disabled. */
+export function hermesSwitchyardRoutingCreateIntentFields(
+  agentName: string | null | undefined,
+  env: NodeJS.ProcessEnv,
+) {
+  const routing = agentName === "hermes" ? readHermesSwitchyardRoutingEnvironment(env) : null;
+  return routing ? { switchyardRouting: routing } : {};
+}
+
+/** Preserve ordinary reuse while requiring fresh setup for routed Hermes sandboxes. */
+export function assertHermesSwitchyardRoutingReusable(input: {
+  agentName: string | null | undefined;
+  entry: SandboxEntry | null | undefined;
+  env: NodeJS.ProcessEnv;
+  recreate: boolean;
+  sandboxState: string;
+  reservationSessionId?: string | null;
+}): void {
+  const workload = input.entry?.workload;
+  if (
+    input.agentName !== "hermes" &&
+    !input.entry?.hermesSwitchyard &&
+    workload?.kind !== "managed-image"
+  )
+    return;
+  const desired =
+    input.agentName === "hermes" ? readHermesSwitchyardRoutingEnvironment(input.env) : null;
+  if (input.sandboxState === "missing" && !input.entry?.workload) {
+    const ownsFreshReservation =
+      input.agentName === "hermes" &&
+      input.entry?.pendingRouteReservation === true &&
+      typeof input.reservationSessionId === "string" &&
+      input.reservationSessionId.length > 0 &&
+      input.entry.reservationSessionId === input.reservationSessionId &&
+      isDeepStrictEqual(input.entry.hermesSwitchyard?.routing, desired);
+    if (!input.entry?.hermesSwitchyard || ownsFreshReservation) return;
+  }
+  let recorded = null;
+  if (workload?.kind === "managed-image") {
+    try {
+      const profile = decodeManagedStartupProfile(workload.encodedProfile);
+      if (profile.agentConfig.agent === "hermes") {
+        recorded = profile.agentConfig.switchyardRouting ?? null;
+      }
+    } catch {
+      throw new Error(
+        "Cannot verify the existing Hermes Switchyard routing configuration. " +
+          "Preserve this sandbox and onboard with a new sandbox name.",
+      );
+    }
+  }
+  if (!isDeepStrictEqual(recorded, desired)) {
+    throw new Error(
+      "Hermes Switchyard routing configuration changed. " +
+        "Preserve this sandbox and onboard with a new sandbox name.",
+    );
+  }
+  if (desired || input.entry?.hermesSwitchyard)
+    throw new Error(
+      "Switchyard onboarding requires a fresh sandbox; provider reuse is not supported. Existing bindings were not changed. Preserve this sandbox and onboard with a new sandbox name.",
+    );
 }
 
 export interface SandboxReuseDeps {
@@ -114,6 +205,13 @@ export interface ReusedSandboxDashboardStateInput {
   hermesDashboardForwarding: ReusedSandboxDashboardForwarding;
   updateSandbox?(sandboxName: string, updates: Partial<SandboxEntry>): unknown;
   revalidateSandboxIdentity?(operation: string): void;
+  /** Print operator guidance; defaults to `console.log`. */
+  note?(message: string): void;
+  /**
+   * CLI name for operator guidance. Without it, reuse does not report a
+   * changed OpenClaw dashboard origin.
+   */
+  cliName?: string;
   updateReusedSandboxMetadata(
     sandboxName: string,
     agent: AgentDefinition | null | undefined,
@@ -132,10 +230,23 @@ export interface ReusedSandboxDashboardStateResult {
   hermesDashboardState: HermesDashboardOnboardState;
 }
 
+/**
+ * Restore the dashboard forward and registry state for a reused sandbox. For
+ * OpenClaw, a changed or removed external origin prints a note: the running
+ * gateway keeps its previous origins until the next rebuild.
+ */
 export async function applyReusedSandboxDashboardState(
   input: ReusedSandboxDashboardStateInput,
 ): Promise<ReusedSandboxDashboardStateResult> {
   const manageDashboard = input.manageDashboard ?? true;
+  // Capture the operator's external origin before the loopback rewrite below
+  // overwrites `input.env.CHAT_UI_URL`, so the persisted external URL reflects
+  // the browser-facing address rather than the internal loopback bind (#11439).
+  const externalDashboardOrigin = input.env.CHAT_UI_URL;
+  // Read before this reuse overwrites the record: the running OpenClaw
+  // gateway's allowed origins were generated from it (#13177).
+  const previousExternalDashboardUrl =
+    (input.getSandbox ?? registry.getSandbox)(input.sandboxName)?.dashboardExternalUrl ?? null;
   if (
     manageDashboard &&
     input.env.NEMOCLAW_DASHBOARD_BIND === "0.0.0.0" &&
@@ -192,17 +303,49 @@ export async function applyReusedSandboxDashboardState(
   input.revalidateSandboxIdentity?.(
     `record reused dashboard state for sandbox '${input.sandboxName}'`,
   );
+  // Persist (or clear) the browser-facing external dashboard URL derived from
+  // the operator's `CHAT_UI_URL`, rebinding its port to the effective dashboard
+  // port, so a re-onboard that adds, changes, or removes an external origin
+  // keeps status/dashboard-url/list accurate rather than reporting a stale or
+  // missing URL (#11439). Only meaningful when this run manages the dashboard.
+  const externalDashboardUrl = manageDashboard
+    ? resolveExternalDashboardUrlForPort(externalDashboardOrigin, dashboardPort)
+    : null;
   (input.updateSandbox ?? registry.updateSandbox)(input.sandboxName, {
     ...getHermesDashboardRegistryFields(hermesDashboardState),
+    ...(manageDashboard ? { dashboardExternalUrl: externalDashboardUrl } : {}),
     gatewayName: input.gatewayName,
     gatewayPort: input.gatewayPort,
   });
+  if (
+    manageDashboard &&
+    input.cliName !== undefined &&
+    (input.agent?.name ?? "openclaw") === "openclaw" &&
+    externalDashboardUrl !== previousExternalDashboardUrl
+  ) {
+    // Reuse keeps the running sandbox; its gateway config still carries the
+    // previous origins until a rebuild regenerates it from the new record.
+    const rebuildCommand = `${input.cliName} ${input.sandboxName} rebuild`;
+    (input.note ?? console.log)(
+      externalDashboardUrl
+        ? `  Dashboard origin changed to ${externalDashboardUrl}. The running sandbox still allows only its previous origins; run: ${rebuildCommand}`
+        : `  Dashboard origin ${previousExternalDashboardUrl} was removed. The running sandbox still allows it until you run: ${rebuildCommand}`,
+    );
+  }
   return { chatUiUrl, dashboardPort, hermesDashboardState };
 }
 
 export async function restoreReusedSandboxDashboardState(
   input: ReusedSandboxDashboardStateInput & { releaseDashboardPort(): Promise<void> },
 ): Promise<ReusedSandboxDashboardStateResult> {
+  const entry = (input.getSandbox ?? registry.getSandbox)(input.sandboxName);
+  assertHermesSwitchyardRoutingReusable({
+    agentName: input.agent?.name,
+    entry,
+    env: input.env,
+    recreate: false,
+    sandboxState: "ready",
+  });
   await input.releaseDashboardPort();
   const reusesRegisteredPort = canReuseDashboardForwardForAgent(input.agent);
   const registeredPort = (input.getSandbox ?? registry.getSandbox)(

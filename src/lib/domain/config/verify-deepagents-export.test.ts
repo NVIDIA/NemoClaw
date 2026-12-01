@@ -1,15 +1,20 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { V1_IMAGE_REF_PLACEHOLDER } from "./export-document";
 import YAML from "yaml";
 import { describe, expect, it } from "vitest";
 import { exportSnapshots } from "../../actions/config/export-test-fixture";
 import {
   asExportedConfig,
-  exportedSingletonSandbox,
+  exportedDeepAgentsSandbox,
 } from "../../../../test/support/config-export-document";
-import type { ObservedExportSnapshot } from "./export-evidence";
+import { exportNativeInferenceReceipt, type ObservedExportSnapshot } from "./export-evidence";
+import { nativeLocalIdentity } from "../../inference/native-local/contract";
+import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../../inference/ollama/contract";
+import { resolveManagedStartupInferenceRoute } from "../../inference/gateway/route-contract";
 import {
+  entry,
   dcodeImageRef,
   dcodeProfileInput,
   dcodeSnapshot,
@@ -32,6 +37,91 @@ function dcodeWorkload(
 }
 
 describe("Deep Agents config export (#11860)", () => {
+  it.each([false, true])(
+    "verifies native compatible endpoint identity with drift=%s (#13197)",
+    (drift) => {
+      const endpoint = "http://host.openshell.internal:8000/v1";
+      const provider = "compatible-endpoint" as const;
+      const binding = {
+        provider,
+        endpointUrl: endpoint,
+        credentialEnv: "NEMOCLAW_LOCAL_INFERENCE_TOKEN",
+        authMode: "authenticated" as const,
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw",
+      };
+      const receipt = {
+        ...binding,
+        ...nativeLocalIdentity(binding),
+        schemaVersion: 1 as const,
+        providerId: "fixture-provider",
+      };
+      const route = resolveManagedStartupInferenceRoute(
+        "langchain-deepagents-code",
+        provider,
+        "gpt-5",
+        "openai-completions",
+        true,
+        endpoint,
+      );
+      const value = dcodeSnapshot({
+        provider,
+        endpointUrl: endpoint,
+        credentialEnv: "COMPATIBLE_API_KEY",
+        nativeLocalProviderAttachment: receipt,
+        workload: dcodeWorkload({
+          inference: {
+            ...dcodeProfileInput().inference!,
+            upstreamProvider: provider,
+            upstreamEndpointUrl: endpoint,
+            routeProvider: route.providerKey,
+            routedBaseUrl: route.inferenceBaseUrl,
+          },
+        }),
+      });
+      const inference: ObservedExportSnapshot["inference"] = {
+        ...value.inference,
+        provider,
+        endpoint,
+        credentialEnv: "COMPATIBLE_API_KEY",
+        endpointEvidence: {
+          endpoint,
+          source: { kind: "managed-profile", profileId: receipt.profileId },
+          provider: {
+            ...value.inference.endpointEvidence!.provider,
+            name: receipt.providerName,
+            id: drift ? "foreign-provider" : receipt.providerId,
+            managedProfile: {
+              id: receipt.profileId,
+              source: "user",
+              scope: "workspace",
+              resourceVersion: "1",
+            },
+          },
+        },
+      };
+      const result = verify({
+        ...value,
+        sandbox: { ...value.sandbox, providerNames: [receipt.providerName] },
+        inference,
+      });
+      // Receipt fidelity does not expand V1's authenticated HTTP export contract.
+      expect(result).toMatchObject({
+        kind: "rejected",
+        findings: expect.arrayContaining([
+          expect.objectContaining({
+            field: "spec.inferenceProviders[].credential",
+            category: "unsupported",
+          }),
+        ]),
+      });
+      const findings = result.kind === "verified" ? [] : result.findings;
+      expect(findings.filter(({ field }) => field === "source.inference.endpoint")).toEqual(
+        drift ? [expect.objectContaining({ category: "drifted" })] : [],
+      );
+    },
+  );
+
   it("exports the canonical disabled baseline through the v1alpha1 harness", async () => {
     const observed = dcodeSnapshot();
 
@@ -45,29 +135,31 @@ describe("Deep Agents config export (#11860)", () => {
     });
 
     const result = await exportSnapshots([observed]);
-    expect(result.outcome).toEqual({ ok: true, completion: { kind: "stdout" } });
+    expect(result.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
     const [yaml] = result.writeStdout.mock.calls[0]!;
     const document = asExportedConfig(YAML.parse(yaml));
-    const sandbox = document.spec.sandboxes[0]!;
+    const sandbox = document.spec.sandboxes.alpha!;
     expect(document.apiVersion).toBe("nemoclaw.nvidia.com/v1alpha1");
     expect(document.spec.gateway).toEqual({
       management: "managed",
+      runtime: { provider: "docker" },
       endpoint: "http://127.0.0.1:8080",
     });
-    expect(document.spec.inferenceProviders).toEqual([
-      {
-        name: "hosted-openai-api",
+    expect(document.spec.inferenceProviders).toEqual({
+      "hosted-openai-api": {
         provider: "openai",
         api: "openai-completions",
         endpoint: "https://api.openai.com/v1",
         credential: { env: "OPENAI_API_KEY" },
       },
-    ]);
-    expect(sandbox.harness).toEqual({ kind: "deepagents" });
-    expect(sandbox.runtime).toEqual({ provider: "docker" });
+    });
+    expect(sandbox.harness).toEqual({ kind: "nvidia.fabric.langchain.deepagents" });
+    expect(sandbox).not.toHaveProperty("runtime");
     expect("agent" in sandbox).toBe(true);
-    const deepAgentsSandbox = exportedSingletonSandbox(sandbox);
-    expect(deepAgentsSandbox.image).toEqual({ ref: dcodeImageRef });
+    const deepAgentsSandbox = exportedDeepAgentsSandbox(sandbox);
+    // V0's Deep Agents image ships no Fabric adapter, so the export carries the placeholder.
+    expect(deepAgentsSandbox.image).toEqual({ ref: V1_IMAGE_REF_PLACEHOLDER });
+    expect(JSON.stringify(document)).not.toContain(dcodeImageRef);
     expect(deepAgentsSandbox.agent).toEqual({
       name: "primary",
       inference: {
@@ -80,17 +172,14 @@ describe("Deep Agents config export (#11860)", () => {
         ],
       },
     });
-    expect(sandbox.network.policy.explicit).toMatchObject({
-      process: { run_as_user: "1000", run_as_group: "1000" },
-      filesystem_policy: {
-        read_only: expect.arrayContaining(["/opt/fabric", "/opt/nemoclaw"]),
-      },
-    });
+    // The V0 image's process and filesystem sections are left out (#14580).
+    expect(sandbox.network.policy.explicit).not.toHaveProperty("process");
+    expect(sandbox.network.policy.explicit).not.toHaveProperty("filesystem_policy");
     expect(sandbox.network.policy.explicit).not.toMatchObject({
       filesystem_policy: { read_only: expect.arrayContaining(["/opt/hermes", "/app"]) },
     });
     expect(sandbox.harness).not.toHaveProperty("observability");
-    expect(sandbox.harness).not.toHaveProperty("interfaces");
+    expect(sandbox.harness).not.toHaveProperty("settings");
   });
 
   it.each([
@@ -117,6 +206,12 @@ describe("Deep Agents config export (#11860)", () => {
     {
       label: "enabled web search",
       observed: () => dcodeSnapshot({ webSearchEnabled: true, webSearchProvider: "brave" }),
+      field: "spec.sandboxes[].integrations.webSearch",
+      category: "unsupported",
+    },
+    {
+      label: "enabled Tavily web search",
+      observed: () => dcodeSnapshot({ webSearchEnabled: true, webSearchProvider: "tavily" }),
       field: "spec.sandboxes[].integrations.webSearch",
       category: "unsupported",
     },
@@ -188,3 +283,44 @@ describe("Deep Agents config export (#11860)", () => {
     expect(result.publish).not.toHaveBeenCalled();
   });
 });
+
+it.each([
+  ["ollama-local", null, "NEMOCLAW_LOCAL_INFERENCE_TOKEN", true],
+  ["ollama-local", OLLAMA_LOCAL_CREDENTIAL_ENV, "NEMOCLAW_LOCAL_INFERENCE_TOKEN", true],
+  ["vllm-local", null, "NEMOCLAW_LOCAL_INFERENCE_TOKEN", true],
+  ["compatible-endpoint", "COMPATIBLE_API_KEY", "NEMOCLAW_LOCAL_INFERENCE_TOKEN", true],
+  ["compatible-endpoint", OLLAMA_LOCAL_CREDENTIAL_ENV, "NEMOCLAW_LOCAL_INFERENCE_TOKEN", true],
+  ["compatible-endpoint", null, "NEMOCLAW_LOCAL_INFERENCE_TOKEN", true],
+  ["compatible-endpoint", "UNRELATED_API_KEY", "NEMOCLAW_LOCAL_INFERENCE_TOKEN", false],
+  ["vllm-local", "UNRELATED_API_KEY", "NEMOCLAW_LOCAL_INFERENCE_TOKEN", false],
+  ["ollama-local", "UNRELATED_API_KEY", "NEMOCLAW_LOCAL_INFERENCE_TOKEN", false],
+  ["ollama-local", null, "UNRELATED_API_KEY", false],
+] as const)(
+  "validates export credential mapping %s/%s/%s as %s (#13197)",
+  (provider, credentialEnv, receiptCredential, expected) => {
+    const binding = {
+      provider,
+      endpointUrl: "http://host.openshell.internal:8000/v1",
+      credentialEnv: receiptCredential,
+      authMode: "authenticated" as const,
+      sandboxName: "alpha",
+      gatewayName: "nemoclaw",
+    };
+    const receipt = {
+      ...binding,
+      ...nativeLocalIdentity(binding),
+      schemaVersion: 1 as const,
+      providerId: "fixture-provider",
+    };
+    const result = exportNativeInferenceReceipt(
+      entry({
+        name: "alpha",
+        provider,
+        gatewayName: "nemoclaw",
+        credentialEnv: credentialEnv ?? undefined,
+        nativeLocalProviderAttachment: receipt,
+      }),
+    );
+    expect(result).toEqual(expected ? receipt : null);
+  },
+);

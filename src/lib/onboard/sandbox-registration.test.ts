@@ -6,11 +6,13 @@ import { createRequire } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { managedStartupE2eProfile } from "../../../scripts/checks/generate-managed-startup-profile-fixture.mts";
+import type { AgentDefinition } from "../agent/defs";
 import {
   serializedHostLocalInferenceReceipt,
   serializedLlamaCppHostLocalInferenceReceipt,
 } from "../../../test/helpers/host-local-inference-receipt";
 import { createSandboxHostLocalInferenceProvenance } from "../state/registry/host-local-inference";
+import type { SandboxEntry } from "../state/registry";
 import type { SandboxWorkloadReceipt } from "../state/registry/types";
 import {
   MANAGED_IMAGE_CAPABILITY_CONTRACT_VERSION,
@@ -19,11 +21,13 @@ import {
   type ManagedImageAgent,
 } from "./managed-image/contract";
 import { encodeManagedStartupProfile } from "./managed-startup/profile";
+import { gatewayReachableCompatibleEndpointUrl } from "./inference-providers/compatible-endpoint-gateway-route";
 
 const requireDist = createRequire(import.meta.url);
 const onboardSession = requireDist("../state/onboard-session.js");
 const {
   buildCreatedSandboxRegistryEntry,
+  nativeInferenceCreateIntentFields,
   prepareCreatedSandboxRegistration,
   registerCreatedSandbox,
   registerPreparedCreatedSandbox,
@@ -93,6 +97,124 @@ function createdRegistryEntryInput(
 }
 
 describe("buildCreatedSandboxRegistryEntry", () => {
+  it("omits stale Local NIM native attachments while retaining standalone vLLM attachments", () => {
+    const { nativeLocalIdentity } = requireDist(
+      "../inference/native-local/contract.ts",
+    ) as typeof import("../inference/native-local/contract");
+    const binding = {
+      provider: "vllm-local" as const,
+      endpointUrl: "http://host.openshell.internal:8000/v1",
+      credentialEnv: "NEMOCLAW_LOCAL_INFERENCE_TOKEN",
+      authMode: "sentinel" as const,
+      gatewayName: "nemoclaw",
+      sandboxName: "demo",
+    };
+    const attachment = {
+      ...binding,
+      ...nativeLocalIdentity(binding),
+      schemaVersion: 1 as const,
+      providerId: "vllm-provider",
+    };
+    const makeEntry = (nimContainer: string | null) => {
+      const base = createdRegistryEntryInput();
+      return buildCreatedSandboxRegistryEntry({
+        ...base,
+        agent: { name: "langchain-deepagents-code" } as AgentDefinition,
+        nativeLocalProviderAttachment: attachment,
+        inferenceSelection: {
+          ...base.inferenceSelection,
+          provider: "vllm-local",
+          endpointUrl: binding.endpointUrl,
+          nimContainer,
+        },
+      });
+    };
+    const nim = makeEntry("nemoclaw-nim-owned");
+    const standalone = makeEntry(null);
+
+    expect(nim.nativeLocalProviderAttachment).toBeUndefined();
+    expect(standalone.nativeLocalProviderAttachment).toEqual(attachment);
+    expect(
+      nativeInferenceCreateIntentFields("vllm-local", nim).nativeLocalProviderAttachment,
+    ).toBeUndefined();
+    expect(
+      nativeInferenceCreateIntentFields("vllm-local", standalone).nativeLocalProviderAttachment,
+    ).toEqual(attachment);
+    expect(
+      nativeInferenceCreateIntentFields("vllm-local", standalone, true)
+        .nativeLocalProviderAttachment,
+    ).toBeUndefined();
+  });
+
+  it("records only an exact native NVIDIA provider identity", () => {
+    const attachment = {
+      schemaVersion: 1 as const,
+      profileId: "nemoclaw-nvidia-inference-v1" as const,
+      providerName: "nemoclaw-nvidia-prod-v1" as const,
+      providerId: "11111111-2222-4333-8444-555555555555",
+    };
+    const entry = buildCreatedSandboxRegistryEntry(
+      createdRegistryEntryInput({
+        inferenceSelection: {
+          model: "nvidia/nemotron-3-super-120b-a12b",
+          provider: "nvidia-prod",
+          endpointUrl: null,
+          credentialEnv: null,
+          preferredInferenceApi: null,
+          compatibleEndpointReasoning: null,
+          compatibleEndpointReasoningEffort: null,
+          nimContainer: null,
+        },
+        nativeNvidiaProviderAttachment: attachment,
+      }),
+    );
+
+    expect(entry.nativeNvidiaProviderAttachment).toEqual(attachment);
+    expect(() =>
+      buildCreatedSandboxRegistryEntry(
+        createdRegistryEntryInput({
+          nativeNvidiaProviderAttachment: { ...attachment, providerId: "" },
+        }),
+      ),
+    ).toThrow(/native NVIDIA provider attachment failed closed validation/u);
+  });
+
+  it.each([
+    { provider: "nvidia-prod", carried: true },
+    { provider: "compatible-endpoint", carried: false },
+  ])(
+    "carries a recorded native NVIDIA attachment only into $provider create intent (#13897)",
+    ({ provider, carried }) => {
+      const attachment = {
+        schemaVersion: 1 as const,
+        profileId: "nemoclaw-nvidia-inference-v1" as const,
+        providerName: "nemoclaw-nvidia-prod-v1" as const,
+        providerId: "11111111-2222-4333-8444-555555555555",
+      };
+      const source = {
+        name: "alpha",
+        provider,
+        nativeNvidiaProviderAttachment: attachment,
+      } as SandboxEntry;
+
+      expect(
+        nativeInferenceCreateIntentFields(provider, source).nativeNvidiaProviderAttachment,
+      ).toEqual(carried ? attachment : undefined);
+    },
+  );
+
+  it("records the resolved custom OpenShell gateway state directory (#10665)", () => {
+    const entry = buildCreatedSandboxRegistryEntry(
+      createdRegistryEntryInput({
+        gatewayName: "nemoclaw-19080",
+        gatewayPort: 19080,
+        openshellGatewayStateDir: "/home/tester/gateways/custom-19080",
+      }),
+    );
+
+    expect(entry.openshellGatewayStateDir).toBe("/home/tester/gateways/custom-19080");
+  });
+
   it("records explicit OpenClaw identity for a managed workload receipt (#9356)", () => {
     const workload = managedWorkloadReceipt("openclaw");
     const entry = buildCreatedSandboxRegistryEntry(
@@ -130,7 +252,10 @@ describe("buildCreatedSandboxRegistryEntry", () => {
 
     expect(() =>
       registerCreatedSandbox({
-        ...createdRegistryEntryInput({ imageTag: workload.reference, workload }),
+        ...createdRegistryEntryInput({
+          imageTag: workload.reference,
+          workload,
+        }),
         registerSandbox,
       }),
     ).toThrow(/agent identity does not match its managed workload receipt/u);
@@ -223,7 +348,12 @@ describe("buildCreatedSandboxRegistryEntry", () => {
       hermesToolGateways: ["filesystem"],
       hermesDashboardState: {
         enabled: true,
-        config: { enabled: true, port: 18790, internalPort: 19123, tuiEnabled: true },
+        config: {
+          enabled: true,
+          port: 18790,
+          internalPort: 19123,
+          tuiEnabled: true,
+        },
       },
       dashboardPort: 18789,
       lifecycleGeneration: "22222222-2222-4222-8222-222222222222",
@@ -328,6 +458,21 @@ describe("buildCreatedSandboxRegistryEntry", () => {
     expect(entry.toolDisclosure).toBe("progressive");
     expect(entry.observabilityEnabled).toBe(false);
     expect(entry.dcodeAutoApprovalMode).toBeUndefined();
+
+    const sessionRead = vi.spyOn(onboardSession, "loadSession").mockReturnValue({
+      sandboxName: "demo",
+      agent: null,
+      messagingPlan: null,
+      checkpoint: { messaging: { kind: "declined" } },
+    });
+    const knownEmptyEntry = buildCreatedSandboxRegistryEntry(createdRegistryEntryInput());
+    expect(knownEmptyEntry.messaging?.plan).toMatchObject({
+      sandboxName: "demo",
+      agent: "openclaw",
+      channels: [],
+      credentialBindings: [],
+    });
+    sessionRead.mockRestore();
   });
 
   it("normalizes invalid preferred inference API values", () => {
@@ -768,6 +913,102 @@ describe("registerCreatedSandbox", () => {
     }
   });
 
+  it.each([
+    { provider: "nvidia-prod", retained: true },
+    { provider: "compatible-endpoint", retained: false },
+  ])(
+    "retains a pending native NVIDIA attachment only for $provider replacements (#13897)",
+    ({ provider, retained }) => {
+      const attachment = {
+        schemaVersion: 1 as const,
+        profileId: "nemoclaw-nvidia-inference-v1" as const,
+        providerName: "nemoclaw-nvidia-prod-v1" as const,
+        providerId: "11111111-2222-4333-8444-555555555555",
+      };
+      const registry = requireDist("../state/registry.js") as typeof import("../state/registry");
+      const getSandbox = vi.spyOn(registry, "getSandbox").mockReturnValue({
+        name: "demo",
+        pendingRouteReservation: true,
+        provider: "nvidia-prod",
+        model: "nvidia/source",
+        endpointUrl: null,
+        credentialEnv: null,
+        preferredInferenceApi: null,
+        gatewayName: "nemoclaw",
+        gatewayPort: 8080,
+        nativeNvidiaProviderAttachment: attachment,
+      });
+      try {
+        const entry = prepareCreatedSandboxRegistration(
+          createdRegistryEntryInput({
+            inferenceSelection: {
+              model: "nvidia/replacement",
+              provider,
+              endpointUrl: null,
+              credentialEnv: null,
+              preferredInferenceApi: null,
+              compatibleEndpointReasoning: null,
+              compatibleEndpointReasoningEffort: null,
+              nimContainer: null,
+            },
+          }),
+        );
+
+        expect(entry.nativeNvidiaProviderAttachment).toEqual(retained ? attachment : undefined);
+      } finally {
+        getSandbox.mockRestore();
+      }
+    },
+  );
+
+  it.each([
+    { provider: "openai-api", retained: true },
+    { provider: "compatible-endpoint", retained: false },
+  ])(
+    "retains a pending native hosted attachment only for $provider replacements (#13897)",
+    ({ provider, retained }) => {
+      const attachment = {
+        schemaVersion: 1 as const,
+        profileId: "nemoclaw-openai-inference-v1",
+        providerName: "nemoclaw-openai-api-v1",
+        providerId: "11111111-2222-4333-8444-555555555555",
+      };
+      const registry = requireDist("../state/registry.js") as typeof import("../state/registry");
+      const getSandbox = vi.spyOn(registry, "getSandbox").mockReturnValue({
+        name: "demo",
+        pendingRouteReservation: true,
+        provider: "openai-api",
+        model: "gpt-source",
+        endpointUrl: null,
+        credentialEnv: null,
+        preferredInferenceApi: null,
+        gatewayName: "nemoclaw",
+        gatewayPort: 8080,
+        nativeHostedProviderAttachment: attachment,
+      } as never);
+      try {
+        const entry = prepareCreatedSandboxRegistration(
+          createdRegistryEntryInput({
+            inferenceSelection: {
+              model: "replacement",
+              provider,
+              endpointUrl: null,
+              credentialEnv: null,
+              preferredInferenceApi: null,
+              compatibleEndpointReasoning: null,
+              compatibleEndpointReasoningEffort: null,
+              nimContainer: null,
+            },
+          }),
+        );
+
+        expect(entry.nativeHostedProviderAttachment).toEqual(retained ? attachment : undefined);
+      } finally {
+        getSandbox.mockRestore();
+      }
+    },
+  );
+
   it("fails before registry mutation for an unknown durable provider identity", () => {
     const registerSandbox = vi.fn();
 
@@ -798,5 +1039,89 @@ describe("registerCreatedSandbox", () => {
       }),
     ).toThrow(/not registered/u);
     expect(registerSandbox).not.toHaveBeenCalled();
+  });
+});
+
+describe("Hermes native attachment registration", () => {
+  const makeInput = (
+    attachmentAgent?: "hermes",
+    sandboxName = "demo",
+    endpointUrl = "http://host.openshell.internal:8000/v1",
+  ) => {
+    const { nativeLocalIdentity } = requireDist(
+      "../inference/native-local/contract.ts",
+    ) as typeof import("../inference/native-local/contract");
+    const binding = {
+      provider: "compatible-endpoint" as const,
+      endpointUrl,
+      credentialEnv: "NEMOCLAW_LOCAL_INFERENCE_TOKEN",
+      authMode: "authenticated" as const,
+      gatewayName: "nemoclaw",
+      sandboxName,
+      ...(attachmentAgent ? { agent: attachmentAgent } : {}),
+    };
+    const base = createdRegistryEntryInput();
+    return createdRegistryEntryInput({
+      agent: { name: "hermes" } as AgentDefinition,
+      hermesApiPort: 8642,
+      inferenceSelection: {
+        ...base.inferenceSelection,
+        provider: binding.provider,
+        endpointUrl: binding.endpointUrl,
+      },
+      nativeLocalProviderAttachment: {
+        ...binding,
+        ...nativeLocalIdentity(binding),
+        schemaVersion: 1,
+        providerId: "fixture-provider",
+      },
+    });
+  };
+  it.each(["localhost", "127.0.0.1", "[::1]"])(
+    "retains the raw %s selection and its gateway-mapped Hermes attachment",
+    (host) => {
+      const rawEndpoint = `http://${host}:11434/v1/`;
+      const mapped = gatewayReachableCompatibleEndpointUrl("compatible-endpoint", rawEndpoint);
+      expect(mapped).toBe("http://host.openshell.internal:11434/v1");
+      const input = makeInput("hermes", "demo", mapped as string);
+      input.inferenceSelection = { ...input.inferenceSelection, endpointUrl: rawEndpoint };
+      const registered = buildCreatedSandboxRegistryEntry(input);
+      expect(registered.endpointUrl).toBe(rawEndpoint);
+      expect(registered.nativeLocalProviderAttachment).toEqual(input.nativeLocalProviderAttachment);
+    },
+  );
+  it.each(["http://localhost:11436/v1", "http://localhost:11434/other"])(
+    "rejects an attachment that does not map from %s",
+    (endpointUrl) => {
+      const input = makeInput("hermes", "demo", "http://host.openshell.internal:11434/v1");
+      input.inferenceSelection = { ...input.inferenceSelection, endpointUrl };
+      expect(() => buildCreatedSandboxRegistryEntry(input)).toThrow(
+        "does not match the selected Hermes sandbox",
+      );
+    },
+  );
+  it("accepts the existing qualifier's canonical trailing slash while preserving the selection", () => {
+    const input = makeInput("hermes");
+    input.inferenceSelection = {
+      ...input.inferenceSelection,
+      endpointUrl: "http://host.openshell.internal:8000/v1/",
+    };
+    const registered = buildCreatedSandboxRegistryEntry(input);
+    expect(registered.endpointUrl).toBe(input.inferenceSelection.endpointUrl);
+    expect(registered.nativeLocalProviderAttachment).toEqual(input.nativeLocalProviderAttachment);
+  });
+  it("retains its exact Hermes provider receipt", () => {
+    const input = makeInput("hermes");
+    expect(buildCreatedSandboxRegistryEntry(input).nativeLocalProviderAttachment).toEqual(
+      input.nativeLocalProviderAttachment,
+    );
+  });
+  it.each([
+    { name: "another agent", input: () => makeInput() },
+    { name: "a sibling sandbox", input: () => makeInput("hermes", "sibling") },
+  ])("rejects an attachment scoped to $name", ({ input }) => {
+    expect(() => buildCreatedSandboxRegistryEntry(input())).toThrow(
+      "does not match the selected Hermes sandbox",
+    );
   });
 });

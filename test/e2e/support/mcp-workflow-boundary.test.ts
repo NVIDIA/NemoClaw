@@ -12,6 +12,67 @@ import { validateMcpOpenShellWorkflowBoundary } from "../../../tools/e2e/mcp-wor
 import { requireFixture } from "./require-fixture";
 
 describe("MCP workflow artifact boundary", () => {
+  it.each(
+    ["mcp-bridge", "mcp-bridge-dev"].flatMap((jobName) =>
+      [
+        { contents: "read" },
+        { contents: "write", "pull-requests": "read" },
+        { contents: "read", "pull-requests": "write" },
+        { contents: "read", "pull-requests": "read", packages: "write" },
+      ].map((permissions) => ({ jobName, permissions })),
+    ),
+  )("rejects permissions $permissions in $jobName", ({ jobName, permissions }) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
+    const workflowPath = path.join(directory, "e2e.yaml");
+    try {
+      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8"));
+      workflow.jobs[jobName].permissions = permissions;
+      fs.writeFileSync(workflowPath, YAML.stringify(workflow));
+
+      expect(validateMcpOpenShellWorkflowBoundary(workflowPath)).toContain(
+        `${jobName} must use only contents:read and pull-requests:read permissions`,
+      );
+    } finally {
+      fs.rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
+  it("rejects a stable MCP lane without the reviewed SDK producer and install boundary", () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
+    const workflowPath = path.join(directory, "e2e.yaml");
+    try {
+      const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
+        jobs: Record<
+          string,
+          {
+            needs?: string | string[];
+            steps: Array<{ name?: string; uses?: string; with?: Record<string, unknown> }>;
+          }
+        >;
+      };
+      const stable = workflow.jobs["mcp-bridge"];
+      stable.needs = ["base-image-publication", "generate-matrix"];
+      stable.steps = stable.steps.filter(
+        (step) =>
+          step.name !== "Download reviewed OpenShell SDK archive" &&
+          step.name !== "Install reviewed OpenShell SDK archive without package credentials",
+      );
+      fs.writeFileSync(workflowPath, YAML.stringify(workflow));
+
+      expect(validateMcpOpenShellWorkflowBoundary(workflowPath)).toEqual(
+        expect.arrayContaining([
+          "mcp-bridge must depend on its reviewed artifact producers",
+          "mcp-bridge must use the reviewed SDK artifact downloader",
+          "mcp-bridge must restore exactly the run-scoped reviewed SDK archive",
+          "mcp-bridge must install the reviewed SDK with the shared action",
+          "mcp-bridge must install the reviewed SDK before restoring candidate execution artifacts",
+        ]),
+      );
+    } finally {
+      fs.rmSync(directory, { force: true, recursive: true });
+    }
+  });
+
   it.each(["mcp-bridge", "mcp-bridge-dev"])(
     "rejects missing canonical risk-signal evidence in %s",
     (jobName) => {
@@ -107,7 +168,7 @@ describe("MCP workflow artifact boundary", () => {
       expect(validateMcpOpenShellWorkflowBoundary(workflowPath)).toEqual(
         expect.arrayContaining([
           "mcp-bridge must not serialize the independent credential generation-window proof",
-          "openshell-credential-generation-window must depend on publication and matrix generation",
+          "openshell-credential-generation-window must depend on publication, matrix generation, and SDK packaging",
         ]),
       );
     } finally {
@@ -520,18 +581,23 @@ describe("MCP workflow artifact boundary", () => {
     }
   });
 
-  it("rejects skipping post-install dependency preparation (#9051)", () => {
+  it.each([
+    "Download reviewed OpenShell SDK archive",
+    "Prepare E2E workspace",
+    "Install reviewed OpenShell SDK archive without package credentials",
+    "Restore exact-commit CLI artifact",
+  ])("rejects skipping the reviewed SDK transition step %s (#9051)", (stepName) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-mcp-workflow-"));
     const workflowPath = path.join(directory, "e2e.yaml");
     try {
       const workflow = YAML.parse(fs.readFileSync(".github/workflows/e2e.yaml", "utf8")) as {
         jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
       };
-      const prepare = workflow.jobs["mcp-bridge-dev"].steps.find(
-        (step) => step.name === "Prepare E2E workspace",
+      const transition = workflow.jobs["mcp-bridge-dev"].steps.find(
+        (step) => step.name === stepName,
       );
-      requireFixture(prepare, "post-install dependency preparation fixture is missing");
-      prepare.if = "${{ false }}";
+      requireFixture(transition, "post-install SDK transition fixture is missing");
+      transition.if = "${{ false }}";
       fs.writeFileSync(workflowPath, YAML.stringify(workflow));
 
       expect(validateMcpOpenShellWorkflowBoundary(workflowPath)).toContain(

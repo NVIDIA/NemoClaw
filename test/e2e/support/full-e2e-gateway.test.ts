@@ -6,6 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fullE2eGateway } from "../fixtures/full-e2e-gateway.ts";
+import { withGroupWritableReadinessHome } from "../fixtures/launch-readiness-home.ts";
+import * as readinessLease from "../../../src/lib/state/launch-readiness-lease.ts";
+import { captureNativePluginFailureReadiness } from "../fixtures/native-plugin-failure-diagnostics.ts";
+import { CleanupRegistry } from "../fixtures/cleanup.ts";
 
 const directories: string[] = [];
 const disposables: (() => Promise<void>)[] = [];
@@ -16,7 +20,14 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-const captured = vi.hoisted(() => ({ test: vi.fn() }));
+const captured = vi.hoisted(() => ({
+  test: vi.fn(),
+  getSandbox: vi.fn<() => { name: string } | null>(() => null),
+}));
+vi.mock("../../../src/lib/state/registry.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../src/lib/state/registry.ts")>()),
+  getSandbox: captured.getSandbox,
+}));
 vi.mock("../fixtures/e2e-test.ts", async () => ({
   expect: (await import("vitest")).expect,
   test: captured.test,
@@ -61,14 +72,40 @@ function declaration(
 
 describe("full E2E gateway ownership", () => {
   it.each([
-    { preinstalled: true, targetId: "staging-brev-launchable", measuresColdOnboard: false },
-    { preinstalled: false, targetId: "staging-brev-launchable", measuresColdOnboard: false },
-    { preinstalled: false, targetId: "full-e2e", measuresColdOnboard: true },
+    {
+      preinstalled: true,
+      targetId: "staging-brev-launchable",
+      measuresColdOnboard: false,
+      registered: false,
+      registeredAtCleanup: false,
+    },
+    {
+      preinstalled: false,
+      targetId: "staging-brev-launchable",
+      measuresColdOnboard: false,
+      registered: false,
+      registeredAtCleanup: false,
+    },
+    {
+      preinstalled: false,
+      targetId: "full-e2e",
+      measuresColdOnboard: true,
+      registered: false,
+      registeredAtCleanup: true,
+    },
+    {
+      preinstalled: false,
+      targetId: "security-posture",
+      measuresColdOnboard: false,
+      registered: true,
+      registeredAtCleanup: false,
+    },
   ])(
     "respects cleanup and budget contracts for $targetId (preinstalled=$preinstalled) (#9851)",
-    async ({ preinstalled, targetId, measuresColdOnboard }) => {
+    async ({ preinstalled, targetId, measuresColdOnboard, registered, registeredAtCleanup }) => {
       vi.resetModules();
       captured.test.mockClear();
+      captured.getSandbox.mockReturnValue(registered ? { name: "e2e-full" } : null);
       vi.stubEnv(
         "NEMOCLAW_E2E_SETUP_MODE",
         preinstalled ? "preinstalled-launchable" : "source-install",
@@ -78,6 +115,10 @@ describe("full E2E gateway ownership", () => {
       vi.stubEnv("NEMOCLAW_GATEWAY_MANAGEMENT", declaration().NEMOCLAW_GATEWAY_MANAGEMENT);
       const result = { exitCode: 0, stdout: "", stderr: "", timedOut: false, signal: null };
       const host = {
+        openshellCommandPath: "openshell",
+        isCommandAvailable: vi.fn(async () => true),
+        cleanupGatewayRegistration: vi.fn(async () => undefined),
+        cleanupSandbox: vi.fn(async () => undefined),
         command: vi.fn(
           async (
             command: string,
@@ -90,13 +131,11 @@ describe("full E2E gateway ownership", () => {
         ),
       };
       const sandbox = { openshell: vi.fn(async () => result), cleanupSandbox: vi.fn() };
-      const cleanup = {
-        trackGateway: vi.fn(),
-        trackDisposable: vi.fn((_name: string, dispose: () => Promise<void>) => {
-          disposables.push(dispose);
-        }),
-        trackSandbox: vi.fn(),
-      };
+      const cleanup = new CleanupRegistry();
+      vi.spyOn(cleanup, "trackGateway");
+      disposables.push(async () => {
+        await cleanup.runAll();
+      });
       const lifecycle = { trackInstallerGatewayUserService: vi.fn() };
       const declare = vi.fn();
       await import("../live/full-e2e.test.ts");
@@ -114,6 +153,9 @@ describe("full E2E gateway ownership", () => {
       expect(host.command.mock.calls.map((call) => call[0])).toContain(
         preinstalled ? "brev-quickstart" : "bash",
       );
+      expect(host.command.mock.calls.filter(([, args]) => args?.includes("destroy"))).toHaveLength(
+        preinstalled || registered ? 1 : 0,
+      );
       const install = host.command.mock.calls.find(
         ([command]) => command === (preinstalled ? "brev-quickstart" : "bash"),
       );
@@ -121,7 +163,10 @@ describe("full E2E gateway ownership", () => {
         OPENSHELL_GATEWAY: preinstalled ? "nemoclaw-18080" : "nemoclaw",
         NEMOCLAW_GATEWAY_PORT: preinstalled ? "18080" : "8080",
         ...(preinstalled
-          ? { NEMOCLAW_GATEWAY_MANAGEMENT: process.env.NEMOCLAW_GATEWAY_MANAGEMENT }
+          ? {
+              NEMOCLAW_GATEWAY_MANAGEMENT: process.env.NEMOCLAW_GATEWAY_MANAGEMENT,
+              NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR: "/var/lib/brev/openshell-gateway",
+            }
           : {}),
       });
       expect(cleanup.trackGateway).toHaveBeenCalledTimes(preinstalled ? 0 : 1);
@@ -132,13 +177,18 @@ describe("full E2E gateway ownership", () => {
         string[],
         { env: NodeJS.ProcessEnv },
       ][];
-      expect(calls.some(([args]) => args[0] === "gateway")).toBe(!preinstalled);
+      expect(host.cleanupGatewayRegistration).toHaveBeenCalledTimes(preinstalled ? 0 : 1);
       expect(calls[0]![1].env.OPENSHELL_GATEWAY).toBe(preinstalled ? "nemoclaw-18080" : "nemoclaw");
       expect(
         declare.mock.calls[0]![0].contracts.includes(
           "cold onboarding stays within the checked-in full-E2E performance budgets",
         ),
       ).toBe(measuresColdOnboard);
+      captured.getSandbox.mockReturnValue(registeredAtCleanup ? { name: "e2e-full" } : null);
+      expect((await cleanup.runAll()).failures).toEqual([]);
+      expect(host.cleanupSandbox).toHaveBeenCalledTimes(
+        preinstalled || registeredAtCleanup ? 1 : 0,
+      );
     },
     20_000,
   );
@@ -152,11 +202,21 @@ describe("full E2E gateway ownership", () => {
         env: {
           ...env,
           NEMOCLAW_GATEWAY_PORT: "18080",
+          NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR: "/var/lib/brev/openshell-gateway",
           OPENSHELL_GATEWAY: "nemoclaw-18080",
         },
       });
     },
   );
+  it("uses the declared state root even when the shell has a different override (#12389)", () => {
+    const configured = fullE2eGateway(true, {
+      ...declaration(),
+      NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR: "/home/ubuntu/.local/state/nemoclaw",
+    });
+    expect(configured.env.NEMOCLAW_OPENSHELL_GATEWAY_STATE_DIR).toBe(
+      "/var/lib/brev/openshell-gateway",
+    );
+  });
   it.each(["https://127.0.0.1", "http://127.0.0.1", "https://127.0.0.1:1023"])(
     "preserves the CLI port restriction for the declared endpoint %s (#9851)",
     (endpoint) => {
@@ -208,4 +268,96 @@ describe("full E2E gateway ownership", () => {
       fullE2eGateway(true, declaration({ version: 1, mode: "nemoclaw-managed" })),
     ).toThrow("externally supervised gateway");
   });
+});
+
+it("captures bounded readiness status after a failed plugin invocation without retrying it", async () => {
+  const execShell = vi.fn().mockResolvedValue({ exitCode: 0 });
+  await captureNativePluginFailureReadiness(
+    { execShell },
+    { exitCode: 22 },
+    "owned-sandbox",
+    "plugin",
+    {},
+  );
+  expect(execShell).toHaveBeenCalledExactlyOnceWith("owned-sandbox", expect.anything(), {
+    artifactName: "plugin-readiness-after-failure",
+    env: {},
+    captureLimitBytes: 1024,
+    timeoutMs: 10_000,
+  });
+});
+
+it("skips successful plugin calls and preserves a failed result when diagnostics are unavailable", async () => {
+  const execShell = vi.fn().mockRejectedValue(new Error("sandbox unavailable"));
+  const args = ["owned-sandbox", "plugin", {}] as const;
+  await captureNativePluginFailureReadiness({ execShell }, { exitCode: 0 }, ...args);
+  expect(execShell).not.toHaveBeenCalled();
+  await expect(
+    captureNativePluginFailureReadiness({ execShell }, { exitCode: 22 }, ...args),
+  ).resolves.toBeUndefined();
+  expect(execShell).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { scenario: "success", fails: false, leaseKind: "valid", error: undefined },
+  { scenario: "launch failure", fails: true, leaseKind: "valid", error: "launch failed" },
+  {
+    scenario: "invalid lease",
+    fails: false,
+    leaseKind: "unsafe",
+    error: "Launch readiness did not qualify: unsafe",
+  },
+])(
+  "restores home permissions and umask after launch qualification ($scenario)",
+  async ({ fails, leaseKind, error }) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "readiness-home-"));
+    fs.chmodSync(home, 0o750);
+    const user = os.userInfo();
+    vi.spyOn(os, "userInfo").mockReturnValue({ ...user, homedir: home });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(readinessLease, "readLaunchReadinessLease").mockReturnValue({
+      kind: leaseKind,
+    } as ReturnType<typeof readinessLease.readLaunchReadinessLease>);
+    const receipt = readinessLease.launchReadinessReceiptPath("test-home", 18080, home);
+    fs.mkdirSync(path.dirname(receipt), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(receipt, "old receipt", { mode: 0o600 });
+    const retained = path.join(path.dirname(receipt), "unrelated.json");
+    fs.writeFileSync(retained, "retained", { mode: 0o600 });
+    const umask = process.umask();
+    const failure = new Error("launch failed");
+    try {
+      const outcome = await withGroupWritableReadinessHome(
+        {
+          enabled: true,
+          sandboxName: "test-home",
+          gatewayName: "nemoclaw-18080",
+          gatewayPort: 18080,
+        },
+        async () => {
+          expect(fs.statSync(home).mode & 0o777).toBe(0o775);
+          expect(process.umask()).toBe(0o002);
+          expect(fs.existsSync(receipt)).toBe(false);
+          return fails ? Promise.reject(failure) : Promise.resolve();
+        },
+      ).catch((error: unknown) => error);
+      expect(outcome).toEqual(error ? new Error(error) : undefined);
+      expect(fs.statSync(home).mode & 0o777).toBe(0o750);
+      expect(process.umask()).toBe(umask);
+      expect(fs.readFileSync(retained, "utf8")).toBe("retained");
+    } finally {
+      process.umask(umask);
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  },
+);
+
+it("leaves local and preinstalled host permissions alone", async () => {
+  const userInfo = vi.spyOn(os, "userInfo");
+  const launch = vi.fn(async () => undefined);
+  await withGroupWritableReadinessHome(
+    { enabled: false, sandboxName: "test-home", gatewayName: "nemoclaw", gatewayPort: 8080 },
+    launch,
+  );
+  expect(userInfo).not.toHaveBeenCalled();
+  expect(launch).toHaveBeenCalledOnce();
 });

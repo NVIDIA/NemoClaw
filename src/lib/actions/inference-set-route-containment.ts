@@ -16,7 +16,11 @@ import {
 import { unsafeEndpointUrlViolation } from "../core/endpoint-url-safety";
 import { OLLAMA_LOCAL_CREDENTIAL_ENV } from "../inference/ollama/contract";
 import { resolveSandboxGatewayName } from "../onboard/gateway-binding";
-import { gatewayReachableCompatibleEndpointUrl } from "../onboard/inference-providers/compatible-endpoint-gateway-route";
+import { decodeManagedStartupProfile } from "../onboard/managed-startup/profile";
+import {
+  isLegacyRecordedLoopbackNoAuthCompatibleEndpointUrl,
+  isLoopbackNoAuthCompatibleEndpointUrl,
+} from "../onboard/inference-providers/compatible-endpoint-gateway-route";
 import { isAllowedOpenShellSandboxBridgeUrl } from "../private-networks";
 import { ConfigUrlValidationError } from "../sandbox/config";
 import type { ConfigValue } from "../security/credential-filter";
@@ -79,6 +83,34 @@ export interface HttpsPinProviderBinding extends InferenceSetProviderBinding {
   routeId: string;
 }
 
+/** Keep a managed Switchyard route active until onboarding performs an explicit transition. */
+export function assertHermesSwitchyardInferenceSetAvailable(
+  entry: SandboxEntry,
+  agentName: string,
+): void {
+  if (agentName !== "hermes" || entry.workload?.kind !== "managed-image") return;
+  let profile: ReturnType<typeof decodeManagedStartupProfile>;
+  try {
+    profile = decodeManagedStartupProfile(entry.workload.encodedProfile);
+  } catch {
+    throw new InferenceSetError(
+      `Cannot verify the managed startup profile for Hermes sandbox '${entry.name}'. Rebuild the sandbox before changing inference.`,
+      2,
+    );
+  }
+  if (
+    profile.agentConfig.agent === "hermes" &&
+    profile.agentConfig.switchyardRouting !== null &&
+    profile.agentConfig.switchyardRouting !== undefined
+  ) {
+    throw new InferenceSetError(
+      `Hermes adaptive Switchyard routing is enabled for sandbox '${entry.name}'. ` +
+        `inference set cannot replace its routed model. Re-onboard without --switchyard-config to use a single model.`,
+      2,
+    );
+  }
+}
+
 /** OpenShell's host verifier cannot resolve routes exposed only on its sandbox bridge. */
 export function isSandboxBridgeProviderBinding(
   binding: InferenceSetProviderBinding | null,
@@ -120,8 +152,8 @@ export function usesLoopbackNoAuthProxyRoute(
     isCustomCompatibleProvider(provider) &&
     entry.provider === provider &&
     entry.credentialEnv === OLLAMA_LOCAL_CREDENTIAL_ENV &&
-    Boolean(entry.endpointUrl) &&
-    gatewayReachableCompatibleEndpointUrl(provider, entry.endpointUrl) !== entry.endpointUrl
+    (isLoopbackNoAuthCompatibleEndpointUrl(provider, entry.endpointUrl) ||
+      isLegacyRecordedLoopbackNoAuthCompatibleEndpointUrl(provider, entry.endpointUrl))
   );
 }
 
@@ -493,6 +525,7 @@ export async function finalizeInferenceSetRoute(options: {
   resolveCredentialValue: (credentialEnv: string) => string;
   ensureHttpsPinRuntimeAdapter: EnsureHttpsPinRuntimeAdapterFn;
   effectiveInferenceApi?: string | null;
+  nativeProvider?: boolean;
 }): Promise<{
   registryMetadata: RegistryInferenceMetadata;
   explicitPreferredInferenceApi: string | null;
@@ -501,6 +534,25 @@ export async function finalizeInferenceSetRoute(options: {
   routeImpactWarning: string | null;
 }> {
   const { prepared } = options;
+  if (options.nativeProvider) {
+    const metadata = prepared.preliminaryExplicitMetadata ?? prepared.preliminaryRegistryMetadata;
+    return {
+      registryMetadata: {
+        ...metadata,
+        ...(prepared.preliminaryExplicitSourceEndpointUrl
+          ? {
+              endpointUrl: prepared.preliminaryExplicitSourceEndpointUrl,
+              endpointSource: "inference-set" as const,
+            }
+          : {}),
+      },
+      explicitPreferredInferenceApi:
+        prepared.preliminaryExplicitMetadata?.preferredInferenceApi ?? null,
+      directProviderBinding: null,
+      httpsPinProviderBinding: null,
+      routeImpactWarning: null,
+    };
+  }
   if (!prepared.preliminaryExplicitMetadata) {
     return {
       registryMetadata: prepared.preliminaryRegistryMetadata,

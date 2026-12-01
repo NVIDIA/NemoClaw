@@ -25,6 +25,11 @@ on:
         required: false
         default: false
         type: boolean
+      native_hermes_gpu_diagnostic:
+        description: "Run only the existing native Hermes GPU scenario for diagnosis. Requires jobs=hermes-gpu-startup and no targets; full qualification still requires every scenario."
+        required: false
+        default: false
+        type: boolean
       inference_mode:
         description: "Inference adapter mode for compatible Vitest E2E jobs: mock, internal-nvidia, or public-nvidia."
         required: false
@@ -49,6 +54,11 @@ on:
         type: string
       allow_jetson_dispatch:
         description: "Set true for a manual jetson-nvmap-gpu run. Main pushes dispatch it automatically. The operator-owned dispatch backend must be available, and JETSON_DISPATCH_URL must contain its verified HTTPS origin. Refer to test/e2e/docs/jetson-dispatch.md."
+        required: false
+        default: false
+        type: boolean
+      allow_dgx_spark_runner_queue:
+        description: "Allow an explicit llama-cpp-dgx-spark-qualification dispatch to queue the protected DGX Spark runner and approval environment."
         required: false
         default: false
         type: boolean
@@ -99,10 +109,13 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: e2e-${{ github.ref }}-${{ (inputs.jobs == 'staging-brev-launchable' || inputs.jobs == 'staging-brev-launchable-identity' || inputs.include_staging_brev_launchable) && format('launchable-{0}', github.run_id) || inputs.checkout_sha != '' && format('pr-{0}', inputs.pr_number) || inputs.targets || 'supported' }}-${{ inputs.checkout_sha != '' && 'manual-pr' || inputs.jobs || 'all-jobs' }}
-  cancel-in-progress: ${{ inputs.checkout_sha != '' && !inputs.allow_jetson_dispatch && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable-identity,') && !inputs.include_staging_brev_launchable }}
+  group: e2e-${{ github.ref }}-${{ inputs.jobs == 'llama-cpp-dgx-spark-qualification' && format('spark-{0}', github.run_id) || (inputs.jobs == 'staging-brev-launchable' || inputs.jobs == 'staging-brev-launchable-identity' || inputs.include_staging_brev_launchable) && format('launchable-{0}', github.run_id) || inputs.checkout_sha != '' && (inputs.checkout_sha == inputs.base_sha && format('pr-{0}-base-{1}-jobs-{2}-targets-{3}', inputs.pr_number, inputs.base_sha, toJSON(inputs.jobs), toJSON(inputs.targets)) || format('pr-{0}-candidate', inputs.pr_number)) || inputs.targets || 'supported' }}-${{ inputs.checkout_sha != '' && 'manual-pr' || inputs.jobs || 'all-jobs' }}${{ inputs.native_hermes_gpu_diagnostic && '-native-hermes-gpu-diagnostic' || '' }}
+  cancel-in-progress: ${{ inputs.checkout_sha != '' && inputs.checkout_sha != inputs.base_sha && inputs.jobs != 'llama-cpp-dgx-spark-qualification' && !inputs.allow_jetson_dispatch && !contains(format(',{0},{1},', inputs.jobs, inputs.targets), ',dgx-station-express,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable-identity,') && !inputs.include_staging_brev_launchable }}
 
 env:
+  UPGRADE_PR_NUMBER: ${{ inputs.pr_number }}
+  CANDIDATE_SHA: ${{ inputs.checkout_sha }}
+  UPGRADE_BASE_SHA: ${{ inputs.base_sha }}
   NEMOCLAW_E2E_EXPECTED_SHA: ${{ inputs.checkout_sha }}
   NEMOCLAW_E2E_CORRELATION_ID: ${{ inputs.correlation_id }}
   NEMOCLAW_E2E_SHARD: default
@@ -110,11 +123,13 @@ env:
 
 jobs:
   package-openshell-sdk:
+    if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       packages: read
+      pull-requests: read
     outputs:
       artifact_name: ${{ steps.identity.outputs.artifact_name }}
     steps:
@@ -127,7 +142,19 @@ jobs:
             .github/actions/setup-reviewed-npm
             ci/reviewed-npm-audit.json
             scripts/audit-reviewed-npm-graph.mts
+            scripts/lib/bundled-npm-package.mts
+            scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/lib/patch-openclaw-dependency-overrides.mts
+            scripts/lib/reviewed-npm-identity.mts
             scripts/checks/package-openshell-sdk-for-pr.mts
+            scripts/checks/candidate-openshell-sdk.mts
+            scripts/lib/reviewed-ci-npm-install.mts
+            scripts/lib/reviewed-npm-cache.mts
+            tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
+            tools/e2e/base-image-publication.mts
+            scripts/lib/npm-diagnostics.sh
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
             scripts/lib/reviewed-npm-audit.mts
@@ -138,7 +165,7 @@ jobs:
       - name: Set up Node for reviewed package download
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: "24.18.1"
+          node-version: "24.22.1"
           registry-url: https://npm.pkg.github.com
           scope: "@nvidia"
 
@@ -149,11 +176,27 @@ jobs:
         name: Download and verify reviewed OpenShell SDK packages
         env:
           NEMOCLAW_OPEN_SHELL_SDK_OUTPUT_DIRECTORY: ${{ runner.temp }}/openshell-sdk
-          NEMOCLAW_OPEN_SHELL_SDK_INCLUDE_AVAILABLE_REPLACEMENT: "1"
           NODE_AUTH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          artifact_path="$(node scripts/checks/package-openshell-sdk-for-pr.mts)"
+          artifact_path="$(node --input-type=module <<'NODE'
+          import { packageCandidateOpenShellSdkIfRequired, packageReviewedOpenShellSdk } from './scripts/checks/package-openshell-sdk-for-pr.mts';
+          import { githubRequest } from './tools/e2e/base-image-publication.mts';
+          const { GITHUB_TOKEN: token, GH_TOKEN: _gh, ...packageEnvironment } = process.env;
+          const output = process.env.NEMOCLAW_OPEN_SHELL_SDK_OUTPUT_DIRECTORY;
+          let artifact;
+          if (process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' && process.env.UPGRADE_PR_NUMBER && process.env.CANDIDATE_SHA !== process.env.UPGRADE_BASE_SHA) {
+            const decision = await packageCandidateOpenShellSdkIfRequired(output, {
+              prNumber: Number(process.env.UPGRADE_PR_NUMBER),
+              candidateSha: process.env.CANDIDATE_SHA,
+              baseSha: process.env.UPGRADE_BASE_SHA,
+            }, path => githubRequest(path, token ?? ''));
+            if (decision.required) artifact = decision.artifact;
+          }
+          process.stdout.write(artifact ?? packageReviewedOpenShellSdk(output, 'if-present', { env: packageEnvironment }));
+          NODE
+          )"
           test -n "$artifact_path"
           printf 'artifact_path=%s\n' "$artifact_path" >> "$GITHUB_OUTPUT"
 
@@ -176,6 +219,8 @@ jobs:
           retention-days: 1
 
   base-image-publication:
+    needs: generate-matrix
+    if: ${{ needs.generate-matrix.outputs.managed_image_required != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 55
     outputs:
@@ -241,7 +286,7 @@ jobs:
       - name: Set up Node for publication verification
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
 
       - name: Install reviewed npm
         uses: ./.github/actions/setup-reviewed-npm
@@ -355,7 +400,8 @@ jobs:
         run: node --no-warnings tools/e2e/managed-image-cohort-contract.mts "${RUNNER_TEMP}/managed-image-cohort/cohort.json"
 
   generate-matrix:
-    needs: base-image-publication
+    needs: package-openshell-sdk
+    if: ${{ !cancelled() && (needs.package-openshell-sdk.result == 'success' || (needs.package-openshell-sdk.result == 'skipped' && inputs.checkout_sha != '' && (inputs.jobs == 'native-runtime-qualification-producer' || inputs.jobs == 'llama-cpp-dgx-spark-qualification') && inputs.targets == '')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -369,15 +415,20 @@ jobs:
       matrix: ${{ steps.matrix.outputs.matrix }}
       test_matrix: ${{ steps.matrix.outputs.test_matrix }}
       hermes_selected: ${{ steps.matrix.outputs.hermes_selected }}
+      hermes_gpu_native_diagnostic_matrix: ${{ steps.matrix.outputs.hermes_gpu_native_diagnostic_matrix }}
       explicit_only_jobs: ${{ steps.matrix.outputs.explicit_only_jobs }}
       release_required_jobs: ${{ steps.matrix.outputs.release_required_jobs }}
       selected_jobs: ${{ steps.matrix.outputs.selected_jobs }}
       selected_workflow_jobs: ${{ steps.matrix.outputs.selected_workflow_jobs }}
+      managed_image_required: ${{ steps.matrix.outputs.managed_image_required }}
+      openshell_version: ${{ steps.openshell_version.outputs.version }}
+      openshell_supervisor_image: ${{ steps.openshell_version.outputs.supervisor_image }}
+      openshell_runtime_provenance: ${{ steps.openshell_version.outputs.runtime_provenance }}
       catalogue_standard_matrix: ${{ steps.matrix.outputs.catalogue_standard_matrix }}
       catalogue_nvidia_api_matrix: ${{ steps.matrix.outputs.catalogue_nvidia_api_matrix }}
       catalogue_nvidia_inference_matrix: ${{ steps.matrix.outputs.catalogue_nvidia_inference_matrix }}
+      catalogue_hosted_inference_matrix: ${{ steps.matrix.outputs.catalogue_hosted_inference_matrix }}
       catalogue_github_read_matrix: ${{ steps.matrix.outputs.catalogue_github_read_matrix }}
-      catalogue_brave_nvidia_inference_matrix: ${{ steps.matrix.outputs.catalogue_brave_nvidia_inference_matrix }}
       gateway_runtimes: ${{ steps.matrix.outputs.gateway_runtimes }}
       runtime_providers_by_job: ${{ steps.matrix.outputs.runtime_providers_by_job }}
       runner_routing: ${{ steps.runner_routing.outputs.runner_routing }}
@@ -412,6 +463,7 @@ jobs:
           CHECKOUT_REPOSITORY: ${{ inputs.checkout_repository }}
           CHECKOUT_SHA: ${{ inputs.checkout_sha }}
           EXPECTED_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
 
           INCLUDE_LAUNCHABLE: ${{ inputs.include_staging_brev_launchable && 'true' || 'false' }}
           JOBS: ${{ inputs.jobs }}
@@ -434,8 +486,10 @@ jobs:
           [[ "$CHECKOUT_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::checkout_sha must be a lowercase 40-character SHA" >&2; exit 1; }
           [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo "::error::base_sha must be a lowercase 40-character SHA" >&2; exit 1; }
           [[ "$EXPECTED_WORKFLOW_SHA" =~ ^[a-f0-9]{40}$ && "$EXPECTED_WORKFLOW_SHA" == "$WORKFLOW_SHA" ]] || { echo "::error::workflow_sha must match the trusted main workflow SHA" >&2; exit 1; }
+          [[ -n "$GITHUB_TOKEN" ]] || { echo "::error::GitHub token is required for PR identity validation" >&2; exit 1; }
 
           pull_json="$(curl --fail --silent --show-error --proto '=https' \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
             --header "Accept: application/vnd.github+json" \
             --header "X-GitHub-Api-Version: 2022-11-28" \
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
@@ -476,6 +530,7 @@ jobs:
         env:
           ACTOR: ${{ github.actor }}
           ALLOW_JETSON_DISPATCH: ${{ inputs.allow_jetson_dispatch && 'true' || 'false' }}
+          ALLOW_DGX_SPARK_RUNNER_QUEUE: ${{ inputs.allow_dgx_spark_runner_queue && 'true' || 'false' }}
           ALLOW_JETSON_RUNNER_QUEUE: "false"
           BASE_SHA: ${{ inputs.checkout_sha != '' && inputs.base_sha || github.sha }}
           CANDIDATE_REPOSITORY: ${{ inputs.checkout_repository || github.repository }}
@@ -485,6 +540,7 @@ jobs:
           DISPATCH_TARGETS: ${{ inputs.targets }}
           EVENT_NAME: ${{ github.event_name }}
           INCLUDE_STAGING_BREV_LAUNCHABLE: ${{ inputs.include_staging_brev_launchable && 'true' || 'false' }}
+          NATIVE_HERMES_GPU_DIAGNOSTIC: ${{ inputs.native_hermes_gpu_diagnostic && 'true' || 'false' }}
           PR_NUMBER: ${{ inputs.checkout_sha != '' && inputs.pr_number || '' }}
           REPOSITORY: ${{ github.repository }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -509,8 +565,10 @@ jobs:
             --arg workflowRunId "$RUN_ID" \
             --arg workflowSha "$WORKFLOW_SHA" \
             --argjson allowJetsonDispatch "$ALLOW_JETSON_DISPATCH" \
+            --argjson allowDgxSparkRunnerQueue "$ALLOW_DGX_SPARK_RUNNER_QUEUE" \
             --argjson allowJetsonRunnerQueue "$ALLOW_JETSON_RUNNER_QUEUE" \
             --argjson includeStagingBrevLaunchable "$INCLUDE_STAGING_BREV_LAUNCHABLE" \
+            --argjson nativeHermesGpuDiagnostic "$NATIVE_HERMES_GPU_DIAGNOSTIC" \
             --argjson workflowRunAttempt "$RUN_ATTEMPT" \
             '{
               kind: "nemoclaw-e2e-dispatch-v2",
@@ -526,13 +584,13 @@ jobs:
               eventName: $eventName,
               jobs: $jobs,
               targets: $targets,
-              allowDgxSparkRunnerQueue: false,
+              allowDgxSparkRunnerQueue: $allowDgxSparkRunnerQueue,
               allowJetsonDispatch: $allowJetsonDispatch,
               allowJetsonRunnerQueue: $allowJetsonRunnerQueue,
               includeStagingBrevLaunchable: $includeStagingBrevLaunchable,
               triggeringActor: $triggeringActor,
               emptySelectors: ($jobs == "" and $targets == "")
-            }' >"$DISPATCH_RECEIPT_DIR/dispatch.json"
+            } + (if $nativeHermesGpuDiagnostic then {nativeHermesGpuDiagnostic: true} else {} end)' >"$DISPATCH_RECEIPT_DIR/dispatch.json"
 
       - name: Upload trusted E2E dispatch receipt
         if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -645,7 +703,7 @@ jobs:
       - name: Set up Node for trusted E2E planning
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
 
       - name: Install reviewed npm for trusted E2E planning
         uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
@@ -656,17 +714,44 @@ jobs:
       - id: matrix
         name: Generate E2E target matrix
         env:
+          NEMOCLAW_E2E_NATIVE_HERMES_GPU_DIAGNOSTIC: ${{ github.event_name == 'workflow_dispatch' && inputs.native_hermes_gpu_diagnostic && 'true' || 'false' }}
+          NEMOCLAW_E2E_INCLUDE_STAGING_BREV_LAUNCHABLE: ${{ github.repository == 'NVIDIA/NemoClaw' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.include_staging_brev_launchable && 'true' || 'false' }}
           INFERENCE_MODE: ${{ inputs.inference_mode || 'mock' }}
-          NEMOCLAW_GATEWAY_RUNTIMES: ${{ inputs.gateway_runtimes || inputs.gateway_runtime || 'docker' }}
+          NEMOCLAW_GATEWAY_RUNTIMES: ${{ inputs.jobs == 'portable-hermes-finalization' && 'podman' || inputs.gateway_runtimes || inputs.gateway_runtime || 'docker' }}
           JOBS: ${{ inputs.jobs }}
           TARGETS: ${{ inputs.targets }}
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           CANDIDATE_SHA: ${{ github.sha }}
           NEMOCLAW_E2E_CREDENTIALS_ALLOWED: ${{ (inputs.checkout_sha == '' || steps.candidate_authorization.outputs.nvidia_owned == 'true') && 'true' || 'false' }}
-          NEMOCLAW_E2E_BRAVE_API_KEY_AVAILABLE: ${{ secrets.BRAVE_API_KEY != '' && 'true' || 'false' }}
         run: |
           set -euo pipefail
+          if [[ "${NEMOCLAW_E2E_NATIVE_HERMES_GPU_DIAGNOSTIC:-false}" == true &&
+                ( "${JOBS:-}" != hermes-gpu-startup || -n "${TARGETS:-}" ) ]]; then
+            echo "::error::Native Hermes GPU diagnostics require only jobs=hermes-gpu-startup and no targets"
+            exit 1
+          fi
+          if [[ "${JOBS:-}" == "llama-cpp-dgx-spark-qualification" && -z "${TARGETS:-}" ]]; then
+            {
+              echo 'matrix=[]'
+              echo 'test_matrix=[]'
+              echo 'catalogue_standard_matrix=[]'
+              echo 'catalogue_nvidia_api_matrix=[]'
+              echo 'catalogue_nvidia_inference_matrix=[]'
+              echo 'catalogue_hosted_inference_matrix=[]'
+              echo 'catalogue_github_read_matrix=[]'
+              echo 'gateway_runtimes=["docker"]'
+              echo 'runtime_providers_by_job={"llama-cpp-dgx-spark-qualification":["docker"]}'
+              echo 'selected_jobs=["llama-cpp-dgx-spark-qualification"]'
+              echo 'selected_workflow_jobs=["llama-cpp-dgx-spark-qualification"]'
+              echo 'hermes_selected=false'
+              echo 'hermes_gpu_native_diagnostic_matrix=[false]'
+              echo 'explicit_only_jobs=llama-cpp-dgx-spark-qualification'
+              echo 'release_required_jobs=[]'
+              echo 'managed_image_required=false'
+            } >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [[ "${JOBS:-}" == "native-runtime-qualification-producer" && -z "${TARGETS:-}" ]]; then
             {
               echo 'matrix=[]'
@@ -674,15 +759,17 @@ jobs:
               echo 'catalogue_standard_matrix=[]'
               echo 'catalogue_nvidia_api_matrix=[]'
               echo 'catalogue_nvidia_inference_matrix=[]'
+              echo 'catalogue_hosted_inference_matrix=[]'
               echo 'catalogue_github_read_matrix=[]'
-              echo 'catalogue_brave_nvidia_inference_matrix=[]'
               echo 'gateway_runtimes=["docker"]'
               echo 'runtime_providers_by_job={"native-runtime-qualification-producer":["docker"]}'
               echo 'selected_jobs=["native-runtime-qualification-producer"]'
               echo 'selected_workflow_jobs=["native-runtime-qualification-producer"]'
               echo 'hermes_selected=false'
+              echo 'hermes_gpu_native_diagnostic_matrix=[false]'
               echo 'explicit_only_jobs=native-runtime-qualification-producer'
               echo 'release_required_jobs=[]'
+              echo 'managed_image_required=false'
             } >>"$GITHUB_OUTPUT"
             exit 0
           fi
@@ -696,17 +783,29 @@ jobs:
           fi
           npx --no-install tsx tools/e2e/workflow-plan.mts --ci-output
 
-      # Publish immutable source-run toolchains before candidate checkout or
+      - id: openshell_version
+        name: Resolve reviewed candidate OpenShell version
+        if: ${{ contains(fromJSON(steps.matrix.outputs.selected_jobs), 'openshell-gateway-auth-contract') || contains(fromJSON(steps.matrix.outputs.selected_jobs), 'external-gateway-health') || contains(fromJSON(steps.matrix.outputs.selected_jobs), 'mcp-bridge') || contains(fromJSON(steps.matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}
+        env:
+          MCP_RUNTIME_REQUIRED: ${{ contains(fromJSON(steps.matrix.outputs.selected_jobs), 'mcp-bridge') || contains(fromJSON(steps.matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}
+          CANDIDATE_REPOSITORY: ${{ inputs.checkout_repository || github.repository }}
+          CANDIDATE_SHA: ${{ inputs.checkout_sha || github.sha }}
+          UPGRADE_PR_NUMBER: ${{ inputs.pr_number }}
+          UPGRADE_BASE_SHA: ${{ inputs.base_sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --no-warnings tools/e2e/candidate-openshell-version.mts
+
+      # Stage the reviewed toolchains before candidate checkout or
       # candidate-controlled workspace preparation can execute on this runner.
       - name: Stage immutable native Podman E2E toolchains
-        uses: NVIDIA/NemoClaw/.github/actions/stage-native-podman-e2e-toolchains@1385418619a2518fb79c3b603efba69d5d825f0d
+        uses: NVIDIA/NemoClaw/.github/actions/stage-native-podman-e2e-toolchains@19eb13446b3eb5e41cca2e65b44c9b33c963a595
         with:
-          enabled: ${{ contains(format(',{0},', inputs.gateway_runtimes || inputs.gateway_runtime || 'docker'), ',podman,') && 'true' || 'false' }}
+          enabled: ${{ (contains(format(',{0},', inputs.gateway_runtimes || inputs.gateway_runtime || 'docker'), ',podman,') || contains(fromJSON(steps.matrix.outputs.selected_jobs), 'portable-hermes-finalization')) && 'true' || 'false' }}
           github-token: ${{ github.token }}
 
       - name: Check out E2E candidate
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ inputs.checkout_sha == '' || inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '' }}
+        if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
         with:
           repository: ${{ inputs.checkout_repository || github.repository }}
           ref: ${{ inputs.checkout_sha || github.sha }}
@@ -714,7 +813,7 @@ jobs:
           persist-credentials: false
 
       - name: Validate manual PR checkout
-        if: ${{ inputs.checkout_sha != '' && (inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '') }}
+        if: ${{ inputs.checkout_sha != '' && ((inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '') }}
         env:
           BASE_SHA: ${{ inputs.base_sha }}
           CHECKOUT_REPOSITORY: ${{ inputs.checkout_repository }}
@@ -757,7 +856,7 @@ jobs:
 
       - id: e2e_credentials
         name: Authorize E2E credentials
-        if: ${{ inputs.checkout_sha != '' && (inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '') }}
+        if: ${{ inputs.checkout_sha != '' && ((inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '') }}
         env:
           CHECKOUT_REPOSITORY: ${{ inputs.checkout_repository }}
           CHECKOUT_SHA: ${{ inputs.checkout_sha }}
@@ -785,7 +884,7 @@ jobs:
           printf 'allowed=%s\n' "$credentials_allowed" >> "$GITHUB_OUTPUT"
 
       - name: Check out trusted compiled artifact action
-        if: ${{ inputs.checkout_sha == '' || inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '' }}
+        if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.repository }}
@@ -798,7 +897,17 @@ jobs:
             ci/reviewed-npm-audit.json
             scripts/check-dist-sourcemaps.mts
             scripts/audit-reviewed-npm-graph.mts
+            scripts/lib/bundled-npm-package.mts
+            scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/lib/patch-openclaw-dependency-overrides.mts
+            scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
+            scripts/checks/candidate-openshell-sdk.mts
+            tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
+            tools/e2e/base-image-publication.mts
+            scripts/lib/reviewed-ci-npm-install.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
             scripts/lib/reviewed-npm-cache.mts
@@ -807,13 +916,22 @@ jobs:
             scripts/lib/repository-input-path.mts
           sparse-checkout-cone-mode: false
 
+      - name: Download reviewed OpenShell SDK archive
+        if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        if: ${{ inputs.checkout_sha == '' || inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '' }}
+        if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
         uses: ./.trusted-ci-actions/.github/actions/ci-compile-artifacts
+        with:
+          package-mode: artifact
 
       - id: package_cli_artifact
         name: Package exact-commit CLI
-        if: ${{ inputs.checkout_sha == '' || inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '' }}
+        if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
         env:
           CANDIDATE_REPOSITORY: ${{ inputs.checkout_repository || github.repository }}
           CANDIDATE_SHA: ${{ inputs.checkout_sha || github.sha }}
@@ -825,7 +943,7 @@ jobs:
 
       - id: upload_cli_artifact
         name: Publish content-addressed CLI artifact
-        if: ${{ inputs.checkout_sha == '' || inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '' }}
+        if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ${{ steps.package_cli_artifact.outputs.artifact_name }}
@@ -836,7 +954,7 @@ jobs:
 
       - id: record_cli_artifact
         name: Record CLI artifact provenance
-        if: ${{ inputs.checkout_sha == '' || inputs.jobs != 'native-runtime-qualification-producer' || inputs.targets != '' }}
+        if: ${{ inputs.checkout_sha == '' || (inputs.jobs != 'native-runtime-qualification-producer' && inputs.jobs != 'llama-cpp-dgx-spark-qualification') || inputs.targets != '' }}
         env:
           ARTIFACT_DIGEST: ${{ steps.upload_cli_artifact.outputs.artifact-digest }}
           ARTIFACT_ID: ${{ steps.upload_cli_artifact.outputs.artifact-id }}
@@ -886,9 +1004,172 @@ jobs:
             echo "- Payload digest: \`${PAYLOAD_SHA256}\`"
           } >>"$GITHUB_STEP_SUMMARY"
 
+  llama-cpp-dgx-spark-plan:
+    name: Authenticate and compile the DGX Spark qualification plan
+    needs: generate-matrix
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.jobs == 'llama-cpp-dgx-spark-qualification' && inputs.targets == '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      runner: ${{ steps.plan.outputs.runner }}
+      environment: ${{ steps.plan.outputs.environment }}
+      plan: ${{ steps.plan.outputs.plan }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+      model_host_path: ${{ steps.plan.outputs.model_host_path }}
+    steps:
+      - name: Check out trusted Spark plan compiler
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Check out inert Spark candidate data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ inputs.checkout_sha }}
+          path: .candidate-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Authenticate Spark qualification dispatch
+        env:
+          ALLOW_QUEUE: ${{ inputs.allow_dgx_spark_runner_queue && 'true' || 'false' }}
+          BASE_SHA: ${{ inputs.base_sha }}
+          CHECKOUT_REPOSITORY: ${{ inputs.checkout_repository }}
+          CHECKOUT_SHA: ${{ inputs.checkout_sha }}
+          EXPECTED_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ALLOW_QUEUE" == true && "$CHECKOUT_REPOSITORY" == NVIDIA/NemoClaw ]]
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ && "$CHECKOUT_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_WORKFLOW_SHA" == "$WORKFLOW_SHA" && "$CHECKOUT_SHA" != "$BASE_SHA" ]]
+          [[ "$(git -C .candidate-source rev-parse HEAD)" == "$CHECKOUT_SHA" ]]
+          git -C .candidate-source merge-base --is-ancestor "$BASE_SHA" "$CHECKOUT_SHA"
+          pull="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
+          jq -e --arg head "$CHECKOUT_SHA" --arg base "$BASE_SHA" '
+            .state == "open" and .head.repo.full_name == "NVIDIA/NemoClaw" and
+            .head.sha == $head and .base.repo.full_name == "NVIDIA/NemoClaw" and
+            .base.ref == "main" and .base.sha == $base
+          ' <<< "$pull" >/dev/null
+          # Candidate executable build inputs must match the trusted image source.
+          git -C .candidate-source diff --exit-code "$WORKFLOW_SHA" "$CHECKOUT_SHA" -- \
+            managed-inference/images/llama-cpp ':!managed-inference/images/llama-cpp/image.yaml'
+      - name: Set up Node for Spark plan compilation
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+      - name: Install trusted Spark compiler dependencies
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+      - name: Install trusted Spark plan dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - id: plan
+        name: Export the digest-bound Spark plan
+        run: node --no-warnings scripts/checks/export-llama-cpp-dgx-spark-qualification-plan.mts --source-root "$GITHUB_WORKSPACE/.candidate-source"
+
+  llama-cpp-dgx-spark-qualification:
+    name: Protected llama.cpp DGX Spark qualification
+    needs: llama-cpp-dgx-spark-plan
+    if: ${{ !cancelled() && needs.llama-cpp-dgx-spark-plan.result == 'success' }}
+    runs-on: ${{ needs.llama-cpp-dgx-spark-plan.outputs.runner }}
+    environment: ${{ needs.llama-cpp-dgx-spark-plan.outputs.environment }}
+    timeout-minutes: 180
+    concurrency:
+      group: llama-cpp-dgx-spark-protected-runner
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      BASE_SHA: ${{ inputs.base_sha }}
+      CHECKOUT_SHA: ${{ inputs.checkout_sha }}
+      WORKFLOW_SHA: ${{ github.workflow_sha }}
+      QUALIFICATION_PLAN: ${{ needs.llama-cpp-dgx-spark-plan.outputs.plan }}
+      PLAN_SHA256: ${{ needs.llama-cpp-dgx-spark-plan.outputs.plan_sha256 }}
+      MODEL_HOST_PATH: ${{ needs.llama-cpp-dgx-spark-plan.outputs.model_host_path }}
+      E2E_TARGET_ID: llama-cpp-dgx-spark-qualification
+      E2E_JOB: "1"
+      E2E_DEFAULT_ENABLED: "0"
+      E2E_GATEWAY_RUNTIMES: docker
+      E2E_AGENT_RUNTIME: openclaw
+      E2E_OBSERVABLE_OUTCOME: "Exact candidate plan produces GPU protocol agent and cleanup evidence"
+      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "Protected physical DGX Spark GB10; verified local GGUF"
+    steps:
+      - name: Check out trusted Spark qualification harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Check out inert Spark candidate data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ inputs.checkout_sha }}
+          path: .candidate-source
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
+      - name: Set up the isolated Spark registry builder
+        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        with:
+          driver-opts: network=host
+          buildkitd-config-inline: |
+            [registry."localhost:5000"]
+              http = true
+      - id: qualification
+        name: Run the trusted Spark qualification
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact_dir="$GITHUB_WORKSPACE/e2e-artifacts/live/llama-cpp-dgx-spark-qualification"
+          install -d -m 0700 "$artifact_dir"
+          printf '%s' "$QUALIFICATION_PLAN" > "$artifact_dir/plan.json"
+          printf '%s\n' "$PLAN_SHA256" > "$artifact_dir/plan-sha256"
+          node --no-warnings --import tsx scripts/checks/run-llama-cpp-dgx-spark-qualification.cts \
+            --base-sha "$BASE_SHA" --head-sha "$CHECKOUT_SHA" --workflow-sha "$WORKFLOW_SHA" \
+            --candidate-root "$GITHUB_WORKSPACE/.candidate-source" \
+            --model-host-path "$MODEL_HOST_PATH" \
+            --plan "$artifact_dir/plan.json" --plan-sha256 "$PLAN_SHA256" \
+            --output "$artifact_dir/receipt.json" \
+            --registry-name "nemoclaw-llama-cpp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+      - id: cleanup
+        name: Remove owned Spark qualification resources
+        if: ${{ always() && steps.qualification.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          node --no-warnings --import tsx scripts/checks/run-llama-cpp-dgx-spark-qualification.cts \
+            --cleanup-only --registry-name "nemoclaw-llama-cpp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"
+      - id: evidence
+        name: Validate the revision-bound Spark receipt
+        if: ${{ always() && steps.qualification.outcome != 'skipped' }}
+        env:
+          EXECUTION_OUTCOME: ${{ steps.qualification.outcome }}
+          CLEANUP_OUTCOME: ${{ steps.cleanup.outcome }}
+        shell: bash
+        run: |
+          artifact_dir="$GITHUB_WORKSPACE/e2e-artifacts/live/llama-cpp-dgx-spark-qualification"
+          node --no-warnings scripts/checks/validate-llama-cpp-dgx-spark-receipt.mts \
+            --publish "$artifact_dir" "$EXECUTION_OUTCOME" "$CLEANUP_OUTCOME" "$PLAN_SHA256"
+      - name: Upload validated Spark qualification evidence
+        if: ${{ always() && steps.evidence.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/upload-e2e-artifacts@7768e15eb90d3ee2d33432f481dfe8747e4f6d57
+        with:
+          name: e2e-llama-cpp-dgx-spark-qualification
+          path: e2e-artifacts/live/llama-cpp-dgx-spark-qualification/published/
+
   native-runtime-qualification-producer-plan:
     needs: generate-matrix
-    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -906,6 +1187,7 @@ jobs:
           sparse-checkout: |
             .github/actions/setup-reviewed-npm
             ci/reviewed-npm-audit.json
+            scripts/lib/npm-diagnostics.sh
             scripts/lib/reviewed-npm-audit.mts
             src/lib/onboard/runtime-provider/native-qualification-authority.ts
             test/e2e/registry/native-runtime-qualification.ts
@@ -924,7 +1206,7 @@ jobs:
       - name: Set up Node for trusted qualification planning
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
 
       - name: Install reviewed npm
         uses: ./.github/actions/setup-reviewed-npm
@@ -1027,7 +1309,7 @@ jobs:
   native-runtime-qualification-podman-toolchain:
     name: Build pinned native Podman toolchain / ${{ matrix.architecture }}
     needs: [generate-matrix, native-runtime-qualification-producer-plan]
-    if: ${{ needs.native-runtime-qualification-producer-plan.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'native-runtime-qualification-producer') }}
+    if: ${{ !cancelled() && needs.native-runtime-qualification-producer-plan.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'native-runtime-qualification-producer') }}
     strategy:
       fail-fast: false
       matrix:
@@ -1222,13 +1504,190 @@ jobs:
           name: native-runtime-podman-toolchain-${{ matrix.architecture }}
           path: ${{ runner.temp }}/native-runtime-podman-toolchain/
 
+  portable-podman-toolchain:
+    name: Build pinned Portable Podman 5.7 toolchain
+    needs: generate-matrix
+    if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'portable-hermes-finalization') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the pinned Podman 5.7 source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: podman-container-tools/podman
+          ref: 0370128fc8dcae93533334324ef838db8f8da8cb # v5.7.0
+          path: .podman-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up pinned Go for the Podman 5.7 build
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.25.9
+          cache: false
+
+      - name: Install pinned Podman build dependencies from the signed Ubuntu snapshot
+        env:
+          UBUNTU_SNAPSHOT_ID: 20260911T000000Z
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(
+            "gcc=4:13.2.0-7ubuntu1"
+            "git=1:2.43.0-1ubuntu7.3"
+            "libapparmor-dev=4.0.1really4.0.1-0ubuntu0.24.04.7"
+            "libbtrfs-dev=6.6.3-1.1build2"
+            "libc6-dev=2.39-0ubuntu8.9"
+            "libdevmapper-dev=2:1.02.185-3ubuntu3.2"
+            "libglib2.0-dev=2.80.0-6ubuntu3.8"
+            "libprotobuf-c-dev=1.4.1-1ubuntu4"
+            "libprotobuf-dev=3.21.12-8.2ubuntu0.3"
+            "libseccomp-dev=2.5.5-1ubuntu3.1"
+            "libselinux1-dev=3.5-2ubuntu2.1"
+            "libsqlite3-dev=3.45.1-1ubuntu2.7"
+            "libsystemd-dev=255.4-1ubuntu8.17"
+            "make=4.3-4.1build2"
+            "pkg-config=1.8.1-2build1"
+            "protobuf-compiler=3.21.12-8.2ubuntu0.3"
+          )
+          snapshot_sources="$RUNNER_TEMP/ubuntu-snapshot.sources"
+          snapshot_lists="$RUNNER_TEMP/ubuntu-snapshot-lists"
+          snapshot_preferences="$RUNNER_TEMP/ubuntu-snapshot.pref"
+          cat >"$snapshot_sources" <<EOF
+          Types: deb
+          URIs: https://snapshot.ubuntu.com/ubuntu/$UBUNTU_SNAPSHOT_ID
+          Suites: noble noble-updates noble-backports noble-security
+          Components: main restricted universe multiverse
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+          cat >"$snapshot_preferences" <<'EOF'
+          Package: *
+          Pin: origin snapshot.ubuntu.com
+          Pin-Priority: 1001
+          EOF
+          sudo install -d -m 0755 -o root -g root "$snapshot_lists"
+          sudo install -d -m 0700 -o _apt -g root "$snapshot_lists/partial"
+          apt_sources=(
+            -o "Dir::Etc::sourcelist=$snapshot_sources"
+            -o 'Dir::Etc::sourceparts=-'
+            -o "Dir::Etc::preferences=$snapshot_preferences"
+            -o 'Dir::Etc::preferencesparts=-'
+            -o "Dir::State::lists=$snapshot_lists"
+            -o 'APT::Get::AllowUnauthenticated=false'
+            -o 'Acquire::AllowInsecureRepositories=false'
+          )
+          sudo env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get \
+            "${apt_sources[@]}" update
+          sudo env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get \
+            "${apt_sources[@]}" install --yes --no-install-recommends --allow-downgrades \
+            "${packages[@]}"
+          for package_spec in "${packages[@]}"; do
+            package_name="${package_spec%%=*}"
+            expected_version="${package_spec#*=}"
+            actual_version="$(dpkg-query --show --showformat='${Version}' "$package_name")"
+            [[ "$actual_version" == "$expected_version" ]]
+          done
+
+      - name: Download the reviewed native helper toolchain
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: native-podman-e2e-toolchain-amd64
+          path: ${{ runner.temp }}/portable-podman-e2e-toolchain
+
+      - name: Replace only Podman with the pinned portable runtime
+        env:
+          PODMAN_SOURCE_SHA: 0370128fc8dcae93533334324ef838db8f8da8cb
+          TOOLCHAIN_DIRECTORY: ${{ runner.temp }}/portable-podman-e2e-toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(dpkg --print-architecture)" == amd64 ]]
+          [[ "$(git -C .podman-source rev-parse --verify 'HEAD^{commit}')" == "$PODMAN_SOURCE_SHA" ]]
+          [[ -d "$TOOLCHAIN_DIRECTORY" && ! -L "$TOOLCHAIN_DIRECTORY" ]]
+          [[ -z "$(find -P "$TOOLCHAIN_DIRECTORY" -type l -print -quit)" ]]
+          (
+            cd "$TOOLCHAIN_DIRECTORY"
+            sha256sum --check --strict SHA256SUMS
+          )
+          jq -e '
+            .schemaVersion == 1 and
+            .kind == "nemoclaw-native-podman-toolchain-v1" and
+            .architecture == "amd64" and
+            .podmanVersion == "6.1.0" and
+            .podmanSourceSha == "cade97a52ebdf9dbf9e81de8009015776837a074" and
+            .netavarkVersion == "2.1.0" and
+            .netavarkSourceSha == "8e91ad1d947ed325327b638f0cb906bea1f7d0ab" and
+            .aardvarkDnsVersion == "2.1.0" and
+            .aardvarkDnsSourceSha == "cd7417681229219059939bdd9f0b3bd9ac9abb08" and
+            .pastaVersion == "2026_07_28.f8df3f1" and
+            .pastaSourceArchiveSha256 == "54fc6a3b39b0fcb13182078662886a629032852e186e47a371fd9d7fd20d3958" and
+            .pastaSourceSha == "f8df3f1b228fe19a74a269334fdfe6cc7d0605ce" and
+            .goVersion == "1.25.9" and
+            .rustVersion == "1.88.0"
+          ' "$TOOLCHAIN_DIRECTORY/manifest.json" >/dev/null
+          [[ -z "$(git -C .podman-source status --porcelain --untracked-files=no)" ]]
+          [[ "$(go version)" == go\ version\ go1.25.9\ * ]]
+
+          SOURCE_DATE_EPOCH=1762886964 \
+            BUILD_ORIGIN="NVIDIA/NemoClaw Portable Podman qualification" \
+            EXTRA_BUILDTAGS=containers_image_openpgp \
+            make --directory=.podman-source --jobs=2 \
+              podman rootlessport PREFIX=/usr/local
+
+          podman_dependencies="$(ldd .podman-source/bin/podman)"
+          printf '%s\n' "$podman_dependencies"
+          if grep -F "not found" <<<"$podman_dependencies"; then
+            echo "::error::Pinned Portable Podman build has an unresolved runtime dependency" >&2
+            exit 1
+          fi
+          if grep -E "libgpgme|libsubid" <<<"$podman_dependencies"; then
+            echo "::error::Pinned Portable Podman build must not require an optional host ABI" >&2
+            exit 1
+          fi
+
+          install -m 0755 .podman-source/bin/podman "$TOOLCHAIN_DIRECTORY/bin/podman"
+          install -m 0755 .podman-source/bin/rootlessport \
+            "$TOOLCHAIN_DIRECTORY/libexec/podman/rootlessport"
+          install -m 0644 \
+            .podman-source/vendor/go.podman.io/common/pkg/config/containers.conf \
+            "$TOOLCHAIN_DIRECTORY/share/containers/containers.conf"
+          [[ "$("$TOOLCHAIN_DIRECTORY/bin/podman" --version)" == "podman version 5.7.0" ]]
+          jq \
+            --arg podmanSourceSha "$PODMAN_SOURCE_SHA" \
+            '.podmanVersion = "5.7.0" | .podmanSourceSha = $podmanSourceSha' \
+            "$TOOLCHAIN_DIRECTORY/manifest.json" \
+            >"$TOOLCHAIN_DIRECTORY/manifest.next.json"
+          mv "$TOOLCHAIN_DIRECTORY/manifest.next.json" "$TOOLCHAIN_DIRECTORY/manifest.json"
+          (
+            cd "$TOOLCHAIN_DIRECTORY"
+            sha256sum \
+              bin/pasta \
+              bin/podman \
+              libexec/podman/aardvark-dns \
+              libexec/podman/netavark \
+              libexec/podman/rootlessport \
+              manifest.json \
+              share/containers/containers.conf >SHA256SUMS
+          )
+
+      - name: Upload the pinned Portable Podman toolchain
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: portable-podman-e2e-toolchain-amd64
+          path: ${{ runner.temp }}/portable-podman-e2e-toolchain/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
   native-runtime-qualification-producer:
     name: ${{ matrix.jobName }}
     needs:
       - generate-matrix
       - native-runtime-qualification-podman-toolchain
       - native-runtime-qualification-producer-plan
-    if: ${{ needs.native-runtime-qualification-producer-plan.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'native-runtime-qualification-producer') }}
+    if: ${{ !cancelled() && needs.native-runtime-qualification-podman-toolchain.result == 'success' && needs.native-runtime-qualification-producer-plan.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'native-runtime-qualification-producer') }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.native-runtime-qualification-producer-plan.outputs.matrix) }}
@@ -1261,6 +1720,7 @@ jobs:
           sparse-checkout: |
             .github/actions/setup-reviewed-npm
             ci/reviewed-npm-audit.json
+            scripts/lib/npm-diagnostics.sh
             scripts/lib/reviewed-npm-audit.mts
             src/lib/onboard/runtime-provider/native-qualification-authority.ts
             scripts/checks/run-native-runtime-installer-qualification.sh
@@ -1281,7 +1741,7 @@ jobs:
       - name: Set up Node for candidate execution
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
 
       - name: Install reviewed npm
         uses: ./.qualification-workflow/.github/actions/setup-reviewed-npm
@@ -2049,7 +2509,13 @@ jobs:
           set -euo pipefail
           install -d -m 0700 "$INSTALLER_RECEIPT_PARENT"
           sudo chown "$ACCOUNT_UID:$ACCOUNT_GID" "$INSTALLER_RECEIPT_PARENT"
-          sudo -u "$ACCOUNT" env -i \
+          telemetry_env=()
+          for telemetry_name in CI GITHUB_ACTIONS GITHUB_RUN_ID GITHUB_RUN_ATTEMPT NEMOCLAW_TELEMETRY_TEST_LABEL NEMOCLAW_DISABLE_TELEMETRY; do
+            if [[ ${!telemetry_name+x} ]]; then
+              telemetry_env+=("$telemetry_name=${!telemetry_name}")
+            fi
+          done
+          sudo -u "$ACCOUNT" env -i "${telemetry_env[@]}" \
             CONTAINERS_CONF="$CONTAINERS_CONFIG" \
             CONTAINERS_STORAGE_CONF="$STORAGE_CONFIG" \
             HOME="$QUALIFICATION_HOME" \
@@ -2480,6 +2946,7 @@ jobs:
           sparse-checkout: |
             .github/actions/setup-reviewed-npm
             ci/reviewed-npm-audit.json
+            scripts/lib/npm-diagnostics.sh
             scripts/lib/reviewed-npm-audit.mts
             src/lib/onboard/runtime-provider/native-qualification-authority.ts
             test/e2e/registry/native-runtime-qualification.ts
@@ -2539,7 +3006,7 @@ jobs:
       - name: Set up Node for qualification aggregation
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
 
       - name: Install reviewed npm
         uses: ./.qualification-aggregate/.github/actions/setup-reviewed-npm
@@ -2735,7 +3202,7 @@ jobs:
       E2E_MANAGED_IMAGE_COHORT_RECEIPT: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
       E2E_WORKLOAD_SOURCE: ${{ needs.generate-matrix.outputs.workload_source }}
       NEMOCLAW_E2E_MANAGED_IMAGE_CATALOG_JSON: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
-      NEMOCLAW_LANGCHAIN_DEEPAGENTS_CODE_SANDBOX_BASE_IMAGE_REF: ${{ needs.generate-matrix.outputs.workload_source == 'managed-image' && needs.base-image-publication.outputs.managed_image_catalog == '' && needs.base-image-publication.outputs.dcode_base_ref || '' }}
+      NEMOCLAW_LANGCHAIN_DEEPAGENTS_CODE_SANDBOX_BASE_IMAGE_REF: ${{ needs.generate-matrix.outputs.workload_source == 'managed-image' && needs.base-image-publication.outputs.dcode_base_ref || '' }}
       NEMOCLAW_CLI_BIN: ${{ github.workspace }}/bin/nemoclaw.js
       NEMOCLAW_RUN_LIVE_E2E: "1"
       NEMOCLAW_E2E_USE_HOSTED_INFERENCE: "1"
@@ -2748,6 +3215,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up pinned v1 compatibility toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          toolchain: 1.98.1
+          cache: false
+          rustflags: ""
+
       # Keep only the credential-bearing step anchored. Cleanup mappings stay
       # explicit because strict YAML decoders reject 100 or more aliases here.
       - &dockerhub-auth
@@ -2757,6 +3231,10 @@ jobs:
           auth-required: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && '1' || '0' }}
           username: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
           token: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
+
+      # Not a local action: this credential-bearing job runs only reviewed local actions.
+      - name: Set up the pinned v1 protoc
+        run: bash .github/actions/setup-v1-protoc/install.sh "${{ runner.os }}-${{ runner.arch }}"
 
       - name: Configure live E2E trace directory
         env:
@@ -2780,25 +3258,26 @@ jobs:
       # expect or the acceptance check no longer requires a PTY.
       - name: Install Deep Agents Code TUI host dependencies
         if: ${{ matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' }}
-        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@4def1501b34ce586f83b91af50a66b5d22b31d75
+        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           packages: expect
 
       # Configure NEMOCLAW_TRACE_DIR before workspace prep so every child
       # command writes raw traces under runner temp, never under upload roots.
-      - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
-        with:
-          build-cli: "false"
-
       - name: Download reviewed OpenShell SDK archive
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
           path: ${{ runner.temp }}/openshell-sdk
 
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
+        with:
+          build-cli: "false"
+          install-dependencies: "false"
+
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@f880dd17b871a9a9440aa8468b55e96a4541dfd6
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Record immutable Deep Agents Code base evidence
         if: ${{ matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && needs.generate-matrix.outputs.workload_source == 'managed-image' && needs.base-image-publication.outputs.managed_image_catalog == '' }}
@@ -2835,12 +3314,12 @@ jobs:
             "${test_evidence_dir}/dcode-base-image.json"
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -2952,7 +3431,25 @@ jobs:
       - name: Require automatic config export evidence
         if: ${{ success() }}
         shell: bash
-        run: test -f "e2e-artifacts/live/${{ matrix.id }}/config-export-evidence.v1.json"
+        run: |
+          set -euo pipefail
+          evidence="e2e-artifacts/live/${{ matrix.id }}/config-export-evidence.v1.json"
+          yaml="e2e-artifacts/live/${{ matrix.id }}/config-export.yaml"
+          test -f "$evidence"
+          jq -e '.passed == true' "$evidence" >/dev/null
+          case "$(jq -er '.classification' "$evidence")" in
+            success)
+              test -f "$yaml"
+              jq -e '.consumer.passed == true' "$evidence" >/dev/null
+              jq -er '.consumer.revision | strings | select(test("^[0-9a-f]{40}$"))' "$evidence" >/dev/null
+              expected_sha="$(jq -er '.export.sha256 | strings | select(test("^[0-9a-f]{64}$"))' "$evidence")"
+              actual_sha="$(sha256sum -- "$yaml")"
+              actual_sha="${actual_sha%% *}"
+              test "$actual_sha" = "$expected_sha"
+              ;;
+            expected-refusal|no-usable-sandbox) ;;
+            *) exit 1 ;;
+          esac
 
       - name: Upload E2E artifacts
         if: always()
@@ -2968,6 +3465,7 @@ jobs:
             e2e-artifacts/live/${{ matrix.id }}/onboarding.result.json
             e2e-artifacts/live/${{ matrix.id }}/state-validation.result.json
             e2e-artifacts/live/${{ matrix.id }}/config-export-evidence.v1.json
+            e2e-artifacts/live/${{ matrix.id }}/config-export.yaml
             e2e-artifacts/live/${{ matrix.id }}/dcode-base-image.json
             e2e-artifacts/live/${{ matrix.id }}/cloud-onboard-trace-timing-summary.json
             e2e-artifacts/live/${{ matrix.id }}/onboard-progress-budget.json
@@ -2978,7 +3476,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -2992,7 +3490,7 @@ jobs:
   # the shared job's runner, setup, timeout, permissions, and artifact policy.
   shared-e2e:
     name: Shared E2E (${{ matrix.execution_id }})
-    needs: generate-matrix
+    needs: [generate-matrix, package-openshell-sdk]
     if: ${{ needs.generate-matrix.outputs.test_matrix != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -3018,18 +3516,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -3052,9 +3560,60 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
+
+  catalogue-hosted-inference:
+    name: ${{ matrix.display_name }} (${{ matrix.runtime_provider }})
+    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
+    if: ${{ needs.generate-matrix.outputs.catalogue_hosted_inference_matrix != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.generate-matrix.outputs.catalogue_hosted_inference_matrix) }}
+    uses: ./.github/workflows/e2e-standard-profile.yaml
+    with:
+      candidate_repository: ${{ inputs.checkout_repository || github.repository }}
+      candidate_sha: ${{ inputs.checkout_sha || github.sha }}
+      upgrade_pr_number: ${{ inputs.pr_number }}
+      upgrade_base_sha: ${{ inputs.base_sha }}
+      runtime_provider: ${{ matrix.runtime_provider }}
+      execution_id: ${{ matrix.execution_id }}
+      coverage_variant: ${{ matrix.coverage_variant }}
+      risk_signal_expected_sha: ${{ github.event_name == 'workflow_dispatch' && inputs.checkout_sha != '' && inputs.checkout_sha || '' }}
+      risk_signal_correlation_id: ${{ github.event_name == 'workflow_dispatch' && inputs.checkout_sha != '' && inputs.correlation_id || '' }}
+      cli_artifact_provenance: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
+      openshell_sdk_artifact_name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+      managed_image_revision: ${{ needs.base-image-publication.outputs.managed_image_revision }}
+      managed_image_receipt: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
+      managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
+      workload_source: ${{ needs.generate-matrix.outputs.workload_source }}
+      credential_boundary: selected hosted inference API key
+      target_id: ${{ matrix.target_id }}
+      catalogue_id: ${{ matrix.id }}
+      hosted_inference_model: ${{ vars[matrix.model_env] }}
+      runner: ${{ matrix.runner_key != '' && fromJSON(needs.generate-matrix.outputs.runner_routing)[matrix.runner_key] || matrix.runner }}
+      checkout_sha: ${{ inputs.checkout_sha }}
+      workflow_sha: ${{ inputs.workflow_sha }}
+      test_file: ${{ matrix.test_file }}
+      timeout_minutes: ${{ matrix.timeout_minutes }}
+      install_mode: ${{ matrix.install_mode }}
+      install_non_interactive: ${{ matrix.install_non_interactive }}
+      restore_cli: ${{ matrix.restore_cli }}
+      cloudflared: ${{ matrix.cloudflared }}
+      host_packages: ${{ matrix.host_packages }}
+      host_preparation: ${{ matrix.host_preparation }}
+      runner_comparison: ${{ matrix.runner_comparison }}
+      compatible_api_key: ${{ matrix.compatible_api_key }}
+      github_token: false
+      shard: ${{ matrix.shard }}
+      artifact_layout: ${{ matrix.artifact_layout }}
+      trusted_main: ${{ github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main' && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}
+    secrets:
+      DOCKERHUB_USERNAME: ${{ github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main' && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
+      DOCKERHUB_TOKEN: ${{ github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main' && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
+      HOSTED_INFERENCE_API_KEY: ${{ github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main' && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}
 
   catalogue-standard:
     name: ${{ matrix.display_name }} (${{ matrix.runtime_provider }})
@@ -3068,6 +3627,8 @@ jobs:
     with:
       candidate_repository: ${{ inputs.checkout_repository || github.repository }}
       candidate_sha: ${{ inputs.checkout_sha || github.sha }}
+      upgrade_pr_number: ${{ inputs.pr_number }}
+      upgrade_base_sha: ${{ inputs.base_sha }}
       runtime_provider: ${{ matrix.runtime_provider }}
       execution_id: ${{ matrix.execution_id }}
       coverage_variant: ${{ matrix.coverage_variant }}
@@ -3115,6 +3676,8 @@ jobs:
     with:
       candidate_repository: ${{ inputs.checkout_repository || github.repository }}
       candidate_sha: ${{ inputs.checkout_sha || github.sha }}
+      upgrade_pr_number: ${{ inputs.pr_number }}
+      upgrade_base_sha: ${{ inputs.base_sha }}
       runtime_provider: ${{ matrix.runtime_provider }}
       execution_id: ${{ matrix.execution_id }}
       coverage_variant: ${{ matrix.coverage_variant }}
@@ -3163,6 +3726,8 @@ jobs:
     with:
       candidate_repository: ${{ inputs.checkout_repository || github.repository }}
       candidate_sha: ${{ inputs.checkout_sha || github.sha }}
+      upgrade_pr_number: ${{ inputs.pr_number }}
+      upgrade_base_sha: ${{ inputs.base_sha }}
       runtime_provider: ${{ matrix.runtime_provider }}
       execution_id: ${{ matrix.execution_id }}
       coverage_variant: ${{ matrix.coverage_variant }}
@@ -3211,6 +3776,8 @@ jobs:
     with:
       candidate_repository: ${{ inputs.checkout_repository || github.repository }}
       candidate_sha: ${{ inputs.checkout_sha || github.sha }}
+      upgrade_pr_number: ${{ inputs.pr_number }}
+      upgrade_base_sha: ${{ inputs.base_sha }}
       runtime_provider: ${{ matrix.runtime_provider }}
       execution_id: ${{ matrix.execution_id }}
       coverage_variant: ${{ matrix.coverage_variant }}
@@ -3246,58 +3813,8 @@ jobs:
       DOCKERHUB_USERNAME: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
       DOCKERHUB_TOKEN: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
 
-  catalogue-brave-nvidia-inference:
-    name: ${{ matrix.display_name }} (${{ matrix.runtime_provider }})
-    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
-    if: ${{ needs.generate-matrix.outputs.catalogue_brave_nvidia_inference_matrix != '[]' }}
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include: ${{ fromJSON(needs.generate-matrix.outputs.catalogue_brave_nvidia_inference_matrix) }}
-    uses: ./.github/workflows/e2e-standard-profile.yaml
-    with:
-      candidate_repository: ${{ inputs.checkout_repository || github.repository }}
-      candidate_sha: ${{ inputs.checkout_sha || github.sha }}
-      runtime_provider: ${{ matrix.runtime_provider }}
-      execution_id: ${{ matrix.execution_id }}
-      coverage_variant: ${{ matrix.coverage_variant }}
-      risk_signal_expected_sha: ${{ github.event_name == 'workflow_dispatch' && inputs.checkout_sha != '' && inputs.checkout_sha || '' }}
-      risk_signal_correlation_id: ${{ github.event_name == 'workflow_dispatch' && inputs.checkout_sha != '' && inputs.correlation_id || '' }}
-      cli_artifact_provenance: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
-      openshell_sdk_artifact_name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
-      managed_image_revision: ${{ needs.base-image-publication.outputs.managed_image_revision }}
-      managed_image_receipt: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
-      managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
-      workload_source: ${{ needs.generate-matrix.outputs.workload_source }}
-      credential_boundary: Brave and NVIDIA inference API keys
-      target_id: ${{ matrix.target_id }}
-      catalogue_id: ${{ matrix.id }}
-      runner: ${{ matrix.runner_key != '' && fromJSON(needs.generate-matrix.outputs.runner_routing)[matrix.runner_key] || matrix.runner }}
-      checkout_sha: ${{ inputs.checkout_sha }}
-      workflow_sha: ${{ inputs.workflow_sha }}
-      test_file: ${{ matrix.test_file }}
-      timeout_minutes: ${{ matrix.timeout_minutes }}
-      install_mode: ${{ matrix.install_mode }}
-      install_non_interactive: ${{ matrix.install_non_interactive }}
-      restore_cli: ${{ matrix.restore_cli }}
-      cloudflared: ${{ matrix.cloudflared }}
-      host_packages: ${{ matrix.host_packages }}
-      host_preparation: ${{ matrix.host_preparation }}
-      runner_comparison: ${{ matrix.runner_comparison }}
-      compatible_api_key: ${{ matrix.compatible_api_key }}
-      github_token: false
-      shard: ${{ matrix.shard }}
-      artifact_layout: ${{ matrix.artifact_layout }}
-      trusted_main: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}
-    secrets:
-      DOCKERHUB_USERNAME: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
-      DOCKERHUB_TOKEN: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
-      BRAVE_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.BRAVE_API_KEY || '' }}
-      NVIDIA_INFERENCE_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_INFERENCE_API_KEY || '' }}
-
   openshell-gateway-auth-contract:
-    needs: generate-matrix
+    needs: [generate-matrix, package-openshell-sdk]
     if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-gateway-auth-contract') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -3311,9 +3828,9 @@ jobs:
       E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts/live/openshell-gateway-auth-contract
       NEMOCLAW_RUN_LIVE_E2E: "1"
       NEMOCLAW_NON_INTERACTIVE: "1"
-      NEMOCLAW_CANDIDATE_VERSION: "0.0.116"
-      NEMOCLAW_OPENSHELL_PIN_VERSION: "0.0.116"
-      DOCKER_GRPC_PROBE_IMAGE: "node:24.18.1-trixie-slim@sha256:ac39e4b5fcb2b1b34b20364fd58b2e898f3bb80731ee6f62a7536f9df3d6aadc"
+      NEMOCLAW_CANDIDATE_VERSION: ${{ needs.generate-matrix.outputs.openshell_version }}
+      NEMOCLAW_OPENSHELL_PIN_VERSION: ${{ needs.generate-matrix.outputs.openshell_version }}
+      DOCKER_GRPC_PROBE_IMAGE: "node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3324,13 +3841,23 @@ jobs:
 
       - *dockerhub-auth
 
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
@@ -3386,11 +3913,11 @@ jobs:
       E2E_TARGET_ID: "external-gateway-health"
       E2E_AGENT_RUNTIME: "none"
       E2E_OBSERVABLE_OUTCOME: "The exact Blueprint Runner observes public gateway health over explicit HTTPS and CA"
-      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "Ubuntu host with OpenShell 0.0.116; no inference endpoint"
+      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "Ubuntu host with reviewed candidate OpenShell; no inference endpoint"
       E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts/live/external-gateway-health
       NEMOCLAW_RUN_LIVE_E2E: "1"
       NEMOCLAW_NON_INTERACTIVE: "1"
-      NEMOCLAW_OPENSHELL_PIN_VERSION: "0.0.116"
+      NEMOCLAW_OPENSHELL_PIN_VERSION: ${{ needs.generate-matrix.outputs.openshell_version }}
       NEMOCLAW_E2E_REQUIRE_EXECUTED_TEST: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -3400,24 +3927,25 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
-        with:
-          build-cli: "false"
-
-      - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
-        with:
-          provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
-
       - name: Download reviewed OpenShell SDK archive
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
           path: ${{ runner.temp }}/openshell-sdk
 
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
+        with:
+          build-cli: "false"
+          install-dependencies: "false"
+
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@f880dd17b871a9a9440aa8468b55e96a4541dfd6
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
+
+      - name: Restore exact-commit CLI artifact
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
+        with:
+          provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
       - name: Install OpenShell CLI
         run: env -u NODE_AUTH_TOKEN -u GITHUB_TOKEN bash scripts/install-openshell.sh
@@ -3438,10 +3966,11 @@ jobs:
 
   mcp-bridge:
     name: MCP bridge (${{ matrix.agent }}, ${{ matrix.runtime_provider }})
-    needs: [base-image-publication, generate-matrix]
+    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
     if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}
     runs-on: ${{ fromJSON(needs.generate-matrix.outputs.runner_routing)[format('mcp-bridge-{0}', matrix.agent)] }}
     permissions:
+      pull-requests: read
       contents: read
     # Keep each destructive agent lifecycle on a fresh runner. This bounds the
     # blast radius of runner loss and gives every adapter independent evidence.
@@ -3479,7 +4008,7 @@ jobs:
       NEMOCLAW_OPENSHELL_EXACT_MAIN_PROOF: ${{ matrix.runtime_provider == 'docker' && '1' || '0' }}
       NEMOCLAW_RUN_LIVE_E2E: "1"
       NEMOCLAW_GATEWAY_RUNTIME: ${{ matrix.runtime_provider }}
-      OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ghcr.io/nvidia/openshell/supervisor@sha256:c8c42aef16c200063e32cbf72e553e4ead027085427b555efafd95063ecead42
+      OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ${{ needs.generate-matrix.outputs.openshell_supervisor_image }}
     steps:
       - id: trusted_hermes_swap
         name: Provision trusted Hermes E2E swap
@@ -3686,13 +4215,23 @@ jobs:
 
       - *dockerhub-auth
 
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
@@ -3703,7 +4242,7 @@ jobs:
         run: npx tsx tools/e2e/runner-comparison.mts initialize
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -3736,22 +4275,32 @@ jobs:
       - name: Install OpenShell CLI
         env:
           NEMOCLAW_OPENSHELL_FORCE_INSTALL: "1"
+          OPENSHELL_RUNTIME_PROVENANCE: ${{ needs.generate-matrix.outputs.openshell_runtime_provenance }}
         run: |
           set -euo pipefail
           bash scripts/install-openshell.sh
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          node --input-type=module - "$(command -v openshell)" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import { dirname, join } from 'node:path';
+          const directory = dirname(process.argv[2]);
+          const expected = JSON.parse(process.env.OPENSHELL_RUNTIME_PROVENANCE);
+          for (const [role, binary] of [
+            ['cli', 'openshell'],
+            ['gateway', 'openshell-gateway'],
+            ['standaloneSandbox', 'openshell-sandbox'],
+          ]) {
+            const bytes = readFileSync(join(directory, binary));
+            const actual = createHash('sha256').update(bytes).digest('hex');
+            if (actual !== expected.artifacts?.[role]?.binarySha256) {
+              throw new Error(`Installed OpenShell ${role} differs from reviewed provenance`);
+            }
+          }
+          NODE
           if [[ "$NEMOCLAW_MCP_BRIDGE_AGENT" == "deepagents" ]]; then
             mkdir -p "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents"
-            jq -n '{
-              schemaVersion: 1,
-              sourceRepository: "NVIDIA/OpenShell",
-              releaseTag: "v0.0.116",
-              sourceSha: "d1155aa70042d3e2ee49dbfa15346b108b7c1d92",
-              artifacts: {
-                cli: {binarySha256: "24e85062073d512d1951c76cd3890b7bce1ab01cc36a08f88b3b43c067a402da"},
-                gateway: {binarySha256: "780fc7ad871e2163f3fb866a2d0254ee682fc0d83e6261a84b350c8dcdd9f47b"},
-                standaloneSandbox: {binarySha256: "326ee26df8f8575ba761470757a12fe5c1cdc904ba064b81946692dd0328dd40"}
-              }
-            }' > "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents/openshell-exact-main-provenance.json"
+            printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents/openshell-exact-main-provenance.json"
           fi
 
       - name: Run MCP OpenShell provider live test
@@ -3791,7 +4340,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -3802,10 +4351,11 @@ jobs:
 
   openshell-credential-generation-window:
     name: OpenShell credential generation window (${{ matrix.runtime_provider }})
-    needs: [base-image-publication, generate-matrix]
+    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
     if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}
     runs-on: ubuntu-latest
     permissions:
+      pull-requests: read
       contents: read
     # Keep the credential-generation lifecycle on a fresh runner so it can
     # execute in parallel with, and fail independently from, the Deep Agents
@@ -3832,7 +4382,7 @@ jobs:
       NEMOCLAW_OPENSHELL_EXACT_MAIN_PROOF: "1"
       NEMOCLAW_RUN_LIVE_E2E: "1"
       NEMOCLAW_GATEWAY_RUNTIME: ${{ matrix.runtime_provider }}
-      OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ghcr.io/nvidia/openshell/supervisor@sha256:c8c42aef16c200063e32cbf72e553e4ead027085427b555efafd95063ecead42
+      OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ${{ needs.generate-matrix.outputs.openshell_supervisor_image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -3843,18 +4393,28 @@ jobs:
 
       - *dockerhub-auth
 
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -3883,21 +4443,31 @@ jobs:
       - name: Install OpenShell CLI
         env:
           NEMOCLAW_OPENSHELL_FORCE_INSTALL: "1"
+          OPENSHELL_RUNTIME_PROVENANCE: ${{ needs.generate-matrix.outputs.openshell_runtime_provenance }}
         run: |
           set -euo pipefail
           bash scripts/install-openshell.sh
-          mkdir -p "$E2E_ARTIFACT_DIR/openshell-credential-generation-window"
-          jq -n '{
-            schemaVersion: 1,
-            sourceRepository: "NVIDIA/OpenShell",
-            releaseTag: "v0.0.116",
-            sourceSha: "d1155aa70042d3e2ee49dbfa15346b108b7c1d92",
-            artifacts: {
-              cli: {binarySha256: "24e85062073d512d1951c76cd3890b7bce1ab01cc36a08f88b3b43c067a402da"},
-              gateway: {binarySha256: "780fc7ad871e2163f3fb866a2d0254ee682fc0d83e6261a84b350c8dcdd9f47b"},
-              standaloneSandbox: {binarySha256: "326ee26df8f8575ba761470757a12fe5c1cdc904ba064b81946692dd0328dd40"}
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          node --input-type=module - "$(command -v openshell)" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import { dirname, join } from 'node:path';
+          const directory = dirname(process.argv[2]);
+          const expected = JSON.parse(process.env.OPENSHELL_RUNTIME_PROVENANCE);
+          for (const [role, binary] of [
+            ['cli', 'openshell'],
+            ['gateway', 'openshell-gateway'],
+            ['standaloneSandbox', 'openshell-sandbox'],
+          ]) {
+            const bytes = readFileSync(join(directory, binary));
+            const actual = createHash('sha256').update(bytes).digest('hex');
+            if (actual !== expected.artifacts?.[role]?.binarySha256) {
+              throw new Error(`Installed OpenShell ${role} differs from reviewed provenance`);
             }
-          }' > "$E2E_ARTIFACT_DIR/openshell-credential-generation-window/openshell-exact-main-provenance.json"
+          }
+          NODE
+          mkdir -p "$E2E_ARTIFACT_DIR/openshell-credential-generation-window"
+          printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/openshell-credential-generation-window/openshell-exact-main-provenance.json"
 
       - name: Run OpenShell credential generation-window live test
         run: |
@@ -3934,7 +4504,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -3965,6 +4535,7 @@ jobs:
           sparse-checkout: |
             .github/actions/setup-reviewed-npm
             ci/reviewed-npm-audit.json
+            scripts/lib/npm-diagnostics.sh
             scripts/lib/reviewed-npm-audit.mts
             scripts/install-openshell.sh
             tools/e2e/openshell-dev-artifact.mts
@@ -3972,7 +4543,7 @@ jobs:
       - name: Set up Node for OpenShell dev artifact resolution
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
 
       - name: Install reviewed npm
         uses: ./.trusted-openshell-dev-artifact/.github/actions/setup-reviewed-npm
@@ -3991,10 +4562,11 @@ jobs:
 
   mcp-bridge-dev:
     name: MCP bridge dev (${{ matrix.agent }}, ${{ matrix.runtime_provider }})
-    needs: [base-image-publication, generate-matrix, openshell-dev-artifact]
+    needs: [base-image-publication, generate-matrix, openshell-dev-artifact, package-openshell-sdk]
     if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge-dev') }}
     runs-on: ubuntu-latest
     permissions:
+      pull-requests: read
       contents: read
     timeout-minutes: 90
     strategy:
@@ -4036,7 +4608,7 @@ jobs:
       - name: Set up Node.js for trusted OpenShell verification
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
           package-manager-cache: false
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -4124,20 +4696,28 @@ jobs:
       # Dependency preparation can read candidate project configuration. Keep
       # it after the trusted installer has consumed the verified OpenShell
       # assets and Docker credentials have been revoked.
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
 
-      # The restore action executes the candidate CLI for its final identity
-      # check. Candidate-controlled state starts with dependency preparation.
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
+
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -4205,7 +4785,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -4217,11 +4797,12 @@ jobs:
   # Manual PR qualification also requires the exact candidate activation contract.
   managed-image-multiarch-startup:
     name: Protected managed-image startup (${{ matrix.platform }})
-    needs: [base-image-publication, generate-matrix]
+    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
     if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'managed-image-multiarch-startup') || contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'managed-image-protected-runtime')) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 210
     permissions:
+      pull-requests: read
       contents: read
     strategy:
       fail-fast: false
@@ -4331,9 +4912,30 @@ jobs:
           repository: ${{ github.repository }}
           ref: ${{ inputs.workflow_sha || github.workflow_sha }}
           path: .trusted-hermes-resolver
-          sparse-checkout: .github/actions/resolve-reviewed-hermes-platform
+          sparse-checkout: |
+            .github/actions/resolve-reviewed-hermes-platform
+            scripts/checks/resolve-managed-pr-base.sh
+            scripts/lib/dockerfile-copy-sources.mts
           fetch-depth: 1
           persist-credentials: false
+
+      - name: Bind protected managed-image Buildx configuration
+        env:
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SHARD" =~ ^linux-(amd64|arm64)$ ]] || {
+            echo "::error::Protected managed-image Buildx shard is invalid" >&2
+            exit 1
+          }
+          buildx_config="${RUNNER_TEMP}/nemoclaw-protected-buildx-${SHARD}"
+          [[ ! -e "$buildx_config" && ! -L "$buildx_config" ]] || {
+            echo "::error::Protected managed-image Buildx configuration path already exists" >&2
+            exit 1
+          }
+          install -d -m 0700 "$buildx_config"
+          printf 'BUILDX_CONFIG=%s\n' "$buildx_config" >>"$GITHUB_ENV"
 
       - name: Set up protected managed-image Buildx
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
@@ -4343,23 +4945,51 @@ jobs:
             [registry."localhost:5000"]
               http = true
 
+      - id: openclaw-base
+        name: Reuse only an input-equivalent published OpenClaw base
+        if: ${{ inputs.checkout_sha != '' }}
+        env:
+          AGENT: openclaw
+          BASE_ALIAS: ghcr.io/nvidia/nemoclaw/sandbox-base:latest
+          BASE_DOCKERFILE: Dockerfile.base
+          BASE_REPOSITORY: ghcr.io/nvidia/nemoclaw/sandbox-base
+          BASE_SHA: ${{ inputs.base_sha }}
+          CANDIDATE_SHA: ${{ inputs.checkout_sha }}
+          DISPLAY_NAME: OpenClaw
+          LOCAL_BASE_REFERENCE: nemoclaw-managed-pr/openclaw-base:${{ inputs.checkout_sha }}
+          PLATFORM: ${{ matrix.platform }}
+          RESOLUTION_MODE: reference-or-candidate
+        shell: bash
+        run: .trusted-hermes-resolver/scripts/checks/resolve-managed-pr-base.sh
+
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
 
-      - name: Build shared policy boundary
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
+
+      - name: Build candidate CLI and shared policy boundary
         shell: bash
         run: |
           set -euo pipefail
-          [[ ! -e nemoclaw/dist && ! -L nemoclaw/dist ]] || {
-            echo "::error::Shared policy boundary output exists before the candidate build" >&2
+          [[ ! -e dist && ! -L dist && ! -e nemoclaw/dist && ! -L nemoclaw/dist ]] || {
+            echo "::error::CLI or shared policy boundary output exists before the candidate build" >&2
             exit 1
           }
-          npm run build:policy-boundary
+          npm run build:cli
           for artifact in \
             nemoclaw/dist/shared/openshell-policy-boundary.cjs \
-            nemoclaw/dist/shared/sandbox-name.cjs; do
+            nemoclaw/dist/shared/sandbox-name.cjs \
+            dist/lib/actions/sandbox/channel-status.js; do
             [[ -f "$artifact" && ! -L "$artifact" && -s "$artifact" ]] || {
               echo "::error::Shared policy boundary artifact is missing or invalid: $artifact" >&2
               exit 1
@@ -4368,7 +4998,8 @@ jobs:
 
       - *dockerhub-auth
 
-      - name: Validate candidate activation contract
+      - id: candidate-contract
+        name: Validate candidate activation contract
         env:
           CHECKOUT_SHA: ${{ inputs.checkout_sha || github.sha }}
         shell: bash
@@ -4384,8 +5015,11 @@ jobs:
             exit 1
           }
           jq -e '
-            (keys | sort) == ["agents", "contractVersion", "jobId", "platforms"] and
-            .contractVersion == 1 and
+            (
+              ((keys | sort) == ["agents", "contractVersion", "jobId", "platforms"] and .contractVersion == 1) or
+              ((keys | sort) == ["agents", "contractVersion", "dcodeBaseSource", "jobId", "platforms"] and
+               .contractVersion == 2 and .dcodeBaseSource == "candidate")
+            ) and
             .jobId == "managed-image-multiarch-startup" and
             .agents == ["openclaw", "hermes", "langchain-deepagents-code"] and
             .platforms == ["linux/amd64", "linux/arm64"]
@@ -4393,10 +5027,12 @@ jobs:
             echo "::error::Protected managed-image activation contract is invalid" >&2
             exit 1
           }
+          printf 'dcode_source=%s\n' "$(jq -r '.dcodeBaseSource // "published"' "$activation")" >> "$GITHUB_OUTPUT"
           install -d -m 0700 "$E2E_ARTIFACT_DIR"
 
       - id: hermes-base
         name: Resolve reviewed Hermes platform base image
+        if: ${{ inputs.checkout_sha == '' }}
         uses: ./.trusted-hermes-resolver/.github/actions/resolve-reviewed-hermes-platform
         with:
           dockerfile-path: agents/hermes/Dockerfile
@@ -4423,11 +5059,27 @@ jobs:
       - id: bases
         name: Resolve digest-pinned platform base images
         env:
+          CANDIDATE_BASES: ${{ inputs.checkout_sha != '' }}
           DCODE_BASE_CONTRACT: ${{ needs.base-image-publication.outputs.dcode_base_contract }}
+          HERMES_BASE_REF: ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@${{ steps.hermes-base.outputs.digest }}
+          OPENCLAW_BASE_REF: ${{ steps.openclaw-base.outputs.ref }}
           PLATFORM: ${{ matrix.platform }}
         shell: bash
         run: |
           set -euo pipefail
+          case "$CANDIDATE_BASES" in
+            true)
+              [[ "$OPENCLAW_BASE_REF" == candidate ||
+                "$OPENCLAW_BASE_REF" =~ ^ghcr[.]io/nvidia/nemoclaw/sandbox-base@sha256:[a-f0-9]{64}$ ]] || {
+                echo "::error::Trusted OpenClaw base resolver returned an invalid reference" >&2
+                exit 1
+              }
+              printf 'openclaw=%s\nhermes=candidate\ndcode=candidate\n' "$OPENCLAW_BASE_REF" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+            false) ;;
+            *) echo "::error::Invalid candidate base selection" >&2; exit 1 ;;
+          esac
           arch="${PLATFORM#linux/}"
           work_dir="$(mktemp -d "${RUNNER_TEMP}/nemoclaw-protected-bases.XXXXXX")"
           trap 'rm -rf -- "$work_dir"' EXIT
@@ -4484,6 +5136,8 @@ jobs:
             exit 1
           }
           printf 'dcode=%s\n' "$dcode_reference" >> "$GITHUB_OUTPUT"
+          [[ "$HERMES_BASE_REF" =~ ^ghcr[.]io/nvidia/nemoclaw/hermes-sandbox-base@sha256:[a-f0-9]{64}$ ]]
+          printf 'hermes=%s\n' "$HERMES_BASE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Start isolated protected managed-image registry
         shell: bash
@@ -4514,8 +5168,8 @@ jobs:
 
       - name: Build exact all-agent protected managed images
         env:
-          BASE_DCODE: ${{ steps.bases.outputs.dcode }}
-          BASE_HERMES: ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@${{ steps.hermes-base.outputs.digest }}
+          BASE_DCODE: ${{ steps.candidate-contract.outputs.dcode_source == 'candidate' && 'candidate' || steps.bases.outputs.dcode }}
+          BASE_HERMES: ${{ steps.bases.outputs.hermes }}
           BASE_OPENCLAW: ${{ steps.bases.outputs.openclaw }}
           CHECKOUT_SHA: ${{ inputs.checkout_sha || github.sha }}
         shell: bash
@@ -4555,6 +5209,10 @@ jobs:
               echo "::error::Protected managed-image contract changed platform" >&2
               exit 1
             }
+            if [[ "$agent" == "hermes" ]]; then
+              npx --no-install tsx scripts/checks/run-hermes-discord-runtime-contract.mts \
+                --image "$reference" --platform "$platform"
+            fi
             npx --no-install tsx scripts/checks/run-managed-image-direct-e2e.ts \
               --agent "$agent" \
               --image "$reference" \
@@ -4564,7 +5222,8 @@ jobs:
               --arg digest "$digest" \
               --arg platform "$platform" \
               --arg reference "$reference" \
-              '{agent: $agent, digest: $digest, platform: $platform, reference: $reference}' \
+              '{agent: $agent, digest: $digest, platform: $platform, reference: $reference} +
+                (if $agent == "hermes" then {hermesDiscordStatus: "passed"} else {} end)' \
               >> "$direct_runs"
           done < <(jq -c '.[]' "$NEMOCLAW_PROTECTED_MANAGED_IMAGE_CONTRACT")
 
@@ -4675,7 +5334,8 @@ jobs:
           path: ${{ env.NEMOCLAW_PROTECTED_MANAGED_IMAGE_BUILD_CACHE }}/
           if-no-files-found: error
           retention-days: 1
-          compression-level: 0
+          # The cache includes an uncompressed Docker image archive.
+          compression-level: 1
           overwrite: true
 
       - name: Upload protected managed-image evidence
@@ -4693,8 +5353,11 @@ jobs:
   # This lane runs after managed-image startup succeeds. Manual PR qualification
   # requires the exact candidate activation contract. Its
   # hosted amd64 prerequisite exports the exact candidate build cache.
-  # This GPU lane imports the exact candidate build cache and its complete
-  # locked npm cache seed, then rebuilds with BuildKit networking disabled.
+  # This GPU lane imports the candidate build cache and locked npm cache seed.
+  # It reuses the completed sandbox-user OpenClaw image only from this attempt,
+  # after checking the receipt, archive, image identity, and isolated-registry
+  # publication. Earlier-attempt and legacy root OpenClaw inputs still rebuild.
+  # Hermes and Deep Agents Code also rebuild with BuildKit networking disabled.
   # invalidState: Cold managed-image builds on the protected GPU runner can
   # stall in npm and terminate with "Exit handler never called!" before any
   # GPU, Ollama, NIM, or vLLM assertion executes.
@@ -4717,13 +5380,21 @@ jobs:
   # assertions without the hosted cache.
   managed-image-protected-runtime:
     name: Protected managed-image GPU and local inference
-    needs: [base-image-publication, generate-matrix, managed-image-multiarch-startup]
-    if: ${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs['base-image-publication'].result == 'success' && needs['generate-matrix'].result == 'success' && needs['managed-image-multiarch-startup'].result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'managed-image-protected-runtime') }}
+    needs:
+      [
+        base-image-publication,
+        generate-matrix,
+        managed-image-multiarch-startup,
+        package-openshell-sdk,
+      ]
+    if: ${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs['base-image-publication'].result == 'success' && needs['generate-matrix'].result == 'success' && needs['managed-image-multiarch-startup'].result == 'success' && needs['package-openshell-sdk'].result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'managed-image-protected-runtime') }}
     runs-on: linux-amd64-gpu-rtxpro6000-latest-1
-    timeout-minutes: 75
+    timeout-minutes: 90
     permissions:
       contents: read
+      pull-requests: read
     env:
+      CHECKOUT_SHA: ${{ inputs.checkout_sha || github.sha }}
       E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts/live/managed-image-protected-runtime
       E2E_JOB: "1"
       E2E_GATEWAY_RUNTIMES: docker
@@ -4761,6 +5432,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          printf 'NEMOCLAW_PROTECTED_RUNTIME_STARTED_AT_MS=%s000\n' "$(date +%s)" >> "$GITHUB_ENV"
           [[ "$REPOSITORY" == "NVIDIA/NemoClaw" && ( ( "$EVENT_NAME" == "push" && "$REF" == "refs/heads/main" ) || ( "$EVENT_NAME" == "workflow_dispatch" && "$REF" == refs/heads/* ) ) ]] || {
             echo "::error::Protected managed-image runtime must run from NVIDIA/NemoClaw" >&2
             exit 1
@@ -4798,6 +5470,10 @@ jobs:
       - name: Reuse or refresh reviewed audit evidence before the offline build
         uses: ./.github/actions/ci-reviewed-npm-audit
         with:
+          sdk-admission-token: ${{ github.token }}
+          sdk-admission-pr-number: ${{ inputs.pr_number }}
+          sdk-admission-candidate-sha: ${{ env.CHECKOUT_SHA }}
+          sdk-admission-base-sha: ${{ env.NEMOCLAW_PROTECTED_MANAGED_IMAGE_BASE_SHA }}
           target-root: ${{ github.workspace }}/.candidate-runtime
           report-dir: artifacts/reviewed-npm-audit
           cache-directory: ${{ runner.temp }}/reviewed-npm-audit-cache
@@ -4819,7 +5495,9 @@ jobs:
               http = true
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
+        with:
+          build-cli: "false"
 
       - id: runtime-contract
         name: Validate protected runtime activation contract
@@ -4865,8 +5543,41 @@ jobs:
           printf 'runtime_user=%s\n' "$runtime_user" >> "$GITHUB_OUTPUT"
           install -d -m 0700 "$E2E_ARTIFACT_DIR"
 
+      - id: openshell-projection
+        name: Bind reviewed candidate OpenShell runtime
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPGRADE_PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          node tools/e2e/protected-openshell-workspace.mts prepare > "$E2E_ARTIFACT_DIR/openshell-projection.json"
+
+      - name: Verify reviewed candidate OpenShell runtime before consumption
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPGRADE_PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          node tools/e2e/protected-openshell-workspace.mts verify > "$E2E_ARTIFACT_DIR/openshell-projection-initially-verified.json"
+
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
+      - name: Install reviewed OpenShell SDK from trusted controller
+        uses: ./.github/actions/install-reviewed-openshell-sdk
+
+      - name: Build trusted CLI with reviewed OpenShell runtime
+        shell: bash
+        run: npm run build:cli
+
       - id: runtime-hermes-base
         name: Resolve reviewed Hermes runtime base image
+        if: ${{ inputs.checkout_sha == '' }}
         uses: ./.github/actions/resolve-reviewed-hermes-platform
         with:
           dockerfile-path: .candidate-runtime/agents/hermes/Dockerfile
@@ -4875,61 +5586,63 @@ jobs:
       - id: runtime-bases
         name: Resolve digest-pinned amd64 runtime base images
         env:
+          CANDIDATE_BASES: ${{ inputs.checkout_sha != '' }}
+          CHECKOUT_SHA: ${{ inputs.checkout_sha || github.sha }}
           DCODE_BASE_REF: ${{ needs.base-image-publication.outputs.dcode_base_ref }}
+          HERMES_BASE_REF: ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@${{ steps.runtime-hermes-base.outputs.digest }}
         shell: bash
         run: |
           set -euo pipefail
           work_dir="$(mktemp -d "${RUNNER_TEMP}/nemoclaw-runtime-bases.XXXXXX")"
           trap 'rm -rf -- "$work_dir"' EXIT
 
-          resolve_base() {
-            local output_name="$1"
-            local alias="$2"
-            local repository="$3"
-            local alias_raw="$work_dir/${output_name}-alias.raw"
-            local exact_raw="$work_dir/${output_name}-exact.raw"
-            docker buildx imagetools inspect "$alias" --raw > "$alias_raw"
-            local digest
-            digest="$(
-              jq -er '
-                if (
-                  .mediaType == "application/vnd.oci.image.index.v1+json" or
-                  .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json"
-                ) then
-                  [.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")]
-                  | if length == 1 then .[0].digest else error("not one exact amd64 descriptor") end
-                else
-                  error("base alias is not a platform index")
-                end
-              ' "$alias_raw"
-            )"
-            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || {
-              echo "::error::${output_name} base alias returned an invalid digest" >&2
-              exit 1
-            }
-            local reference="${repository}@${digest}"
-            docker buildx imagetools inspect "$reference" --raw > "$exact_raw"
-            [[ "sha256:$(sha256sum "$exact_raw" | awk '{print $1}')" == "$digest" ]] || {
-              echo "::error::${output_name} exact base bytes do not match the selected digest" >&2
-              exit 1
-            }
-            printf '%s=%s\n' "$output_name" "$reference" >> "$GITHUB_OUTPUT"
-          }
-
-          resolve_base openclaw \
-            ghcr.io/nvidia/nemoclaw/sandbox-base:latest \
-            ghcr.io/nvidia/nemoclaw/sandbox-base
-          [[ "$DCODE_BASE_REF" =~ ^ghcr[.]io/nvidia/nemoclaw/langchain-deepagents-code-sandbox-base@sha256:[a-f0-9]{64}$ ]] || {
-            echo "::error::dcode base publication returned an invalid exact reference" >&2
+          [[ "$CANDIDATE_BASES" == true || "$CANDIDATE_BASES" == false ]] || exit 1
+          # Consume the CPU job's immutable bases, not aliases resolved again on the GPU host.
+          prepared_inputs="$NEMOCLAW_PROTECTED_MANAGED_IMAGE_BUILD_CACHE/prepared-inputs"
+          [[ -f "$prepared_inputs" && ! -L "$prepared_inputs" ]] || {
+            echo "::error::protected build cache has no safe prepared-input identity" >&2
             exit 1
           }
-          dcode_digest="${DCODE_BASE_REF##*@}"
-          docker buildx imagetools inspect "$DCODE_BASE_REF" --raw > "$work_dir/dcode-exact.raw"
-          [[ "sha256:$(sha256sum "$work_dir/dcode-exact.raw" | awk '{print $1}')" == "$dcode_digest" ]] || {
-            echo "::error::dcode exact base bytes do not match the published digest" >&2
+          read -r cached_revision cached_platform cached_openclaw cached_hermes cached_dcode extra < "$prepared_inputs"
+          [[ -z "$extra" &&
+             "$cached_revision" == "$CHECKOUT_SHA" &&
+             "$cached_platform" == "linux/amd64" &&
+             "$(cat "$prepared_inputs")" == "$cached_revision $cached_platform $cached_openclaw $cached_hermes $cached_dcode" ]] || {
+            echo "::error::protected build-cache identity does not match this run" >&2
             exit 1
           }
-          printf 'dcode=%s\n' "$DCODE_BASE_REF" >> "$GITHUB_OUTPUT"
+          resolve_cached_base() {
+            local name="$1" agent="$2" reference="$3" repository="$4" expected_published="$5"
+            local candidate_prefix="localhost:5000/nemoclaw-managed-protected-base/${agent}@"
+            local digest="${reference##*@}"
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+            if [[ "$reference" == "${candidate_prefix}${digest}" ]]; then
+              local verified
+              verified="$(node scripts/checks/protected-dcode-base-receipt.mts verify-reusable \
+                "$NEMOCLAW_PROTECTED_MANAGED_IMAGE_BUILD_CACHE/${name}-base" \
+                "$NEMOCLAW_PROTECTED_MANAGED_IMAGE_BUILD_CACHE/${name}-base-receipt.json" "$agent")"
+              [[ "$verified" == "$reference" ]] || {
+                echo "::error::prepared ${agent} base does not match this run's verified OCI artifact" >&2
+                exit 1
+              }
+            else
+              [[ ( "$CANDIDATE_BASES" == false || "$agent" == openclaw ) &&
+                 "$reference" == "${repository}@${digest}" &&
+                 ( -z "$expected_published" || "$reference" == "$expected_published" ) ]] || {
+                echo "::error::prepared ${agent} base does not match the selected source" >&2
+                exit 1
+              }
+              docker buildx imagetools inspect "$reference" --raw > "$work_dir/${name}-exact.raw"
+              [[ "sha256:$(sha256sum "$work_dir/${name}-exact.raw" | awk '{print $1}')" == "$digest" ]] || {
+                echo "::error::${agent} exact base bytes do not match the prepared digest" >&2
+                exit 1
+              }
+            fi
+            printf '%s=%s\n' "$name" "$reference" >> "$GITHUB_OUTPUT"
+          }
+          resolve_cached_base openclaw openclaw "$cached_openclaw" ghcr.io/nvidia/nemoclaw/sandbox-base ''
+          resolve_cached_base hermes hermes "$cached_hermes" ghcr.io/nvidia/nemoclaw/hermes-sandbox-base "$HERMES_BASE_REF"
+          resolve_cached_base dcode langchain-deepagents-code "$cached_dcode" ghcr.io/nvidia/nemoclaw/langchain-deepagents-code-sandbox-base "$DCODE_BASE_REF"
 
       - name: Start isolated protected runtime registry
         shell: bash
@@ -4961,7 +5674,7 @@ jobs:
       - name: Build exact all-agent protected runtime images
         env:
           BASE_DCODE: ${{ steps.runtime-bases.outputs.dcode }}
-          BASE_HERMES: ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@${{ steps.runtime-hermes-base.outputs.digest }}
+          BASE_HERMES: ${{ steps.runtime-bases.outputs.hermes }}
           BASE_OPENCLAW: ${{ steps.runtime-bases.outputs.openclaw }}
           CHECKOUT_SHA: ${{ inputs.checkout_sha || github.sha }}
           RUNTIME_USER: ${{ steps.runtime-contract.outputs.runtime_user }}
@@ -4985,6 +5698,15 @@ jobs:
         shell: bash
         run: env -u DOCKER_CONFIG -u DOCKERHUB_USERNAME -u DOCKERHUB_TOKEN -u NVIDIA_API_KEY -u NVIDIA_INFERENCE_API_KEY -u GITHUB_TOKEN bash scripts/install-openshell.sh
 
+      - name: Verify reviewed candidate OpenShell runtime
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPGRADE_PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          node tools/e2e/protected-openshell-workspace.mts verify > "$E2E_ARTIFACT_DIR/openshell-projection-verified.json"
+
       - name: Run all-agent GPU, local inference, rollback, and cleanup qualification
         env:
           NVIDIA_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}
@@ -4996,11 +5718,13 @@ jobs:
             exit 1
           }
           export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
-          export OPENSHELL_BIN="$(command -v openshell)"
+          OPENSHELL_BIN="$(command -v openshell)"
+          export OPENSHELL_BIN
           "$OPENSHELL_BIN" --version
           npx tsx tools/e2e/live-vitest-invocation.mts run --test-path test/e2e/live/managed-image-protected-runtime.test.ts
 
       - name: Remove isolated protected runtime registry
+        timeout-minutes: 2
         if: always()
         shell: bash
         run: |
@@ -5026,7 +5750,21 @@ jobs:
             exit 1
           fi
 
+      - name: Restore trusted OpenShell sources
+        timeout-minutes: 1
+        if: ${{ always() }}
+        shell: bash
+        env:
+          PROJECTION_OUTCOME: ${{ steps.openshell-projection.outcome }}
+        run: |
+          set -euo pipefail
+          receipt="$GITHUB_WORKSPACE/.git/nemoclaw-openshell-projection.json"
+          if [[ "${PROJECTION_OUTCOME:-}" == success || -e "$receipt" || -L "$receipt" ]]; then
+            node tools/e2e/protected-openshell-workspace.mts restore > "$E2E_ARTIFACT_DIR/openshell-projection-restored.json"
+          fi
+
       - name: Upload protected managed-image runtime artifacts
+        timeout-minutes: 4
         if: always()
         uses: NVIDIA/NemoClaw/.github/actions/upload-e2e-artifacts@7768e15eb90d3ee2d33432f481dfe8747e4f6d57
         with:
@@ -5034,6 +5772,7 @@ jobs:
           path: e2e-artifacts/live/managed-image-protected-runtime/
 
       - name: Clean up Docker auth
+        timeout-minutes: 1
         if: always()
         shell: bash
         run: bash .github/scripts/docker-auth-cleanup.sh
@@ -5105,12 +5844,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Set up pinned v1 compatibility toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          toolchain: 1.98.1
+          cache: false
+          rustflags: ""
+
       - *dockerhub-auth
 
-      - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
-        with:
-          build-cli: "false"
+      # Not a local action: this credential-bearing job runs only reviewed local actions.
+      - name: Set up the pinned v1 protoc
+        run: bash .github/actions/setup-v1-protoc/install.sh "${{ runner.os }}-${{ runner.arch }}"
 
       - name: Download reviewed OpenShell SDK archive
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
@@ -5118,11 +5863,17 @@ jobs:
           name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
           path: ${{ runner.temp }}/openshell-sdk
 
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
+        with:
+          build-cli: "false"
+          install-dependencies: "false"
+
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@f880dd17b871a9a9440aa8468b55e96a4541dfd6
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
@@ -5133,7 +5884,7 @@ jobs:
         run: npx tsx tools/e2e/runner-comparison.mts initialize
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -5159,7 +5910,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -5168,9 +5919,476 @@ jobs:
         shell: bash
         run: bash .github/scripts/docker-auth-cleanup.sh
 
+  portable-hermes-finalization:
+    name: Portable Hermes finalization (Podman 5.7, NVIDIA GPU)
+    needs: [generate-matrix, portable-podman-toolchain, package-openshell-sdk]
+    if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'portable-hermes-finalization') }}
+    runs-on: linux-amd64-gpu-rtxpro6000-latest-1
+    timeout-minutes: 90
+    permissions:
+      pull-requests: read
+      contents: read
+    env:
+      E2E_JOB: "1"
+      E2E_DEFAULT_ENABLED: "0"
+      E2E_GATEWAY_RUNTIMES: podman
+      E2E_TARGET_ID: portable-hermes-finalization
+      E2E_AGENT_RUNTIME: hermes
+      E2E_OBSERVABLE_OUTCOME: "Portable Hermes lifecycle completes on the supported NVIDIA GPU and Podman 5.7 boundary"
+      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "x86-64 NVIDIA GPU runner; rootless Podman 5.7; local Ollama"
+      E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts/live/portable-hermes-finalization
+      E2E_SOURCE_REVISION: ${{ inputs.checkout_sha || github.sha }}
+      NEMOCLAW_NATIVE_PODMAN_SERVICE_TASKS_MAX: "1024"
+      NEMOCLAW_CLI_BIN: ${{ github.workspace }}/bin/nemoclaw.js
+      NEMOCLAW_RUN_LIVE_E2E: "1"
+      NEMOCLAW_GATEWAY_RUNTIME: podman
+      NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1"
+      NEMOCLAW_NON_INTERACTIVE: "1"
+    steps:
+      - name: Install Portable Podman host dependencies
+        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@e85857e2a7bfb2af01241ecbce5947ee774c1280
+        with:
+          packages: conmon crun fuse-overlayfs golang-github-containers-common iptables nftables slirp4netns uidmap
+
+      - name: Check out trusted workflow cleanup authority
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install immutable native Podman cleanup fixture
+        env:
+          CLEANUP_FIXTURE: /usr/local/libexec/nemoclaw/native-podman-e2e-restore.${{ github.run_id }}.${{ github.run_attempt }}
+          TRUSTED_FIXTURE_SHA256: f9b26c07e5b84660a0f2710307cefc9c0c811d3d88628bb0a9500e031ec02ba8
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          source_action=.github/actions/restore-native-podman-e2e/action.yaml
+          extracted_fixture="$(mktemp)"
+          cleanup_extracted_fixture() {
+            rm -f -- "$extracted_fixture"
+          }
+          trap cleanup_extracted_fixture EXIT
+          awk '
+            found { sub(/^        /, ""); print }
+            /^      run: \|$/ { found = 1; next }
+          ' "$source_action" >"$extracted_fixture"
+          printf '%s  %s\n' "$TRUSTED_FIXTURE_SHA256" "$extracted_fixture" | sha256sum --check --strict
+          sudo install -d --owner=root --group=root --mode=0755 /usr/local/libexec/nemoclaw
+          sudo install --owner=root --group=root --mode=0555 "$extracted_fixture" "$CLEANUP_FIXTURE"
+          [[ "$(sudo stat -c '%u:%g:%a' "$CLEANUP_FIXTURE")" == "0:0:555" ]]
+          sudo cmp -s "$extracted_fixture" "$CLEANUP_FIXTURE"
+
+      - name: Install pinned OpenShell
+        env:
+          XDG_BIN_HOME: ${{ runner.temp }}/nemoclaw-portable-hermes-openshell-bin.${{ github.run_id }}.${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          install_root="${XDG_BIN_HOME:?}"
+          [[ "$install_root" == "$RUNNER_TEMP"/nemoclaw-portable-hermes-openshell-bin.* ]]
+          rm -rf -- "$install_root"
+          install -d -m 0700 "$install_root"
+          installer_sentinel="nemoclaw-openshell-install-sentinel:${install_root}"
+          cat >"$install_root/openshell" <<'EOF'
+          #!/bin/sh
+          printf '%s\n' 'openshell 0.0.0-dev'
+          EOF
+          printf '# %s\n' "$installer_sentinel" >>"$install_root/openshell"
+          chmod 0700 "$install_root/openshell"
+          env -u GH_TOKEN -u GITHUB_TOKEN \
+            PATH="$install_root:$PATH" \
+            NEMOCLAW_NON_INTERACTIVE=1 \
+            bash scripts/install-openshell.sh
+          openshell_install_root_is_complete() {
+            local root="$1" component
+            for component in openshell openshell-gateway openshell-sandbox; do
+              [[ -f "$root/$component" && ! -L "$root/$component" && -x "$root/$component" ]] \
+                || return 1
+            done
+          }
+          if ! openshell_install_root_is_complete "$install_root"; then
+            echo "::error::The pinned OpenShell installer did not populate the isolated install root." >&2
+            exit 1
+          fi
+          if grep -Fq "$installer_sentinel" "$install_root/openshell"; then
+            echo "::error::The pinned OpenShell installer did not replace its trusted reinstall sentinel." >&2
+            exit 1
+          fi
+          for component in openshell openshell-gateway openshell-sandbox; do
+            source="$install_root/$component"
+            [[ -f "$source" && ! -L "$source" && -x "$source" ]]
+            destination="/usr/bin/$component"
+            if [[ "$source" -ef "$destination" ]]; then
+              [[ -f "$destination" && ! -L "$destination" ]]
+              sudo chown root:root "$destination"
+              sudo chmod 0755 "$destination"
+            else
+              sudo install -o root -g root -m 0755 "$source" "$destination"
+            fi
+          done
+          echo /usr/bin >>"$GITHUB_PATH"
+
+      - name: Recover stale Docker isolation before Portable Podman E2E
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
+        with:
+          enabled: "true"
+
+      - name: Prepare Portable Podman 5.7 runtime
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
+        with:
+          cleanup-fixture: /usr/local/libexec/nemoclaw/native-podman-e2e-restore.${{ github.run_id }}.${{ github.run_attempt }}
+          disable-container-cgroups: "true"
+          enabled: "true"
+          toolchain: portable-5.7
+          isolate-docker-cli: "false"
+          service-tasks-max: ${{ env.NEMOCLAW_NATIVE_PODMAN_SERVICE_TASKS_MAX }}
+
+      - name: Select pinned compatible Portable crun
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          # Ubuntu Noble's crun 1.14.1 rejects the OCI spec emitted by Podman 5.7.
+          # Keep the replacement beside the immutable cleanup fixture, outside
+          # the shared Podman toolchain root whose restore contract is closed.
+          runtime=/usr/local/libexec/nemoclaw/portable-crun.${{ github.run_id }}.${{ github.run_attempt }}
+          config="$RUNNER_TEMP/native-podman-e2e-containers.conf"
+          socket="${OPENSHELL_PODMAN_SOCKET:?}"
+          service=nemoclaw-native-podman-e2e.service
+          expected_sha=2aa6b7024a9c9f153895c0d11ae233d3758f54844011c3a039e3e89048d01d42
+          [[ "$(uname -m)" == x86_64 ]]
+          [[ "${CONTAINERS_CONF:?}" == "$config" && -f "$config" && ! -L "$config" ]]
+          [[ ! -e "$runtime" && ! -L "$runtime" ]]
+          ! grep -Fq '[engine.runtimes]' "$config"
+          download="$(mktemp "$RUNNER_TEMP/portable-crun.XXXXXXXX")"
+          trap 'rm -f -- "$download"' EXIT
+          curl --fail --location --silent --show-error --proto '=https' \
+            --proto-redir '=https' --tlsv1.2 \
+            --max-time 120 \
+            https://github.com/containers/crun/releases/download/1.28/crun-1.28-linux-amd64 \
+            --output "$download"
+          printf '%s  %s\n' "$expected_sha" "$download" | sha256sum --check --strict
+          sudo install --owner=root --group=root --mode=0755 "$download" "$runtime"
+          [[ "$(sudo stat -c '%u:%g:%a' "$runtime")" == 0:0:755 ]]
+          [[ "$(sudo sha256sum "$runtime" | cut -d ' ' -f1)" == "$expected_sha" ]]
+          [[ "$("$runtime" --version | head -n 1)" == 'crun version 1.28' ]]
+          printf '\n[engine.runtimes]\ncrun = ["%s"]\n' "$runtime" >>"$config"
+          /usr/bin/systemctl --user restart "$service"
+          /usr/bin/systemctl --user is-active --quiet "$service"
+          podman --url "unix://$socket" info --format json | jq -e --arg runtime "$runtime" '
+            (.host.ociRuntime.name // .Host.OCIRuntime.Name) == "crun" and
+            (.host.ociRuntime.path // .Host.OCIRuntime.Path) == $runtime
+          ' >/dev/null
+          podman info --format json | jq -e --arg runtime "$runtime" '
+            (.host.ociRuntime.path // .Host.OCIRuntime.Path) == $runtime
+          ' >/dev/null
+          jq -n --arg path "$runtime" --arg sha256 "$expected_sha" \
+            '{schemaVersion: 1, runtime: "crun", version: "1.28", path: $path,
+              sha256: $sha256, remoteServiceSelected: true, localCliSelected: true}' \
+            >"$RUNNER_TEMP/portable-podman-crun-authority.json"
+
+      - name: Set Portable Podman registry process headroom
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          # The shared setup action is pinned and runs before candidate checkout.
+          # The job selects the limit; the action owns service-unit rendering and startup.
+          minimum=128
+          service_tasks_max="${NEMOCLAW_NATIVE_PODMAN_SERVICE_TASKS_MAX:?}"
+          config="$RUNNER_TEMP/native-podman-e2e-containers.conf"
+          [[ "${CONTAINERS_CONF:?}" == "$config" && -f "$config" && ! -L "$config" ]]
+          [[ "$(grep -Fxc '[containers]' "$config")" == 1 ]]
+          [[ "$(grep -Fxc '[engine]' "$config")" == 1 ]]
+          if grep -Eq '^[[:space:]]*(pids_limit|cgroup_manager)[[:space:]]*=' "$config"; then
+            echo "::error::Portable Podman containers.conf already sets process or cgroup policy" >&2
+            exit 1
+          fi
+          [[ "$(grep -Fxc 'cgroups = "disabled"' "$config")" == 1 ]]
+          # Podman can place a rootless registry in a sibling scope even with
+          # container cgroups disabled. The live probe verifies its actual
+          # cgroup and every limiting ancestor after registry HTTP readiness.
+          service=nemoclaw-native-podman-e2e.service
+          service_pid="$(/usr/bin/systemctl --user show "$service" --property=MainPID --value)"
+          [[ "$service_pid" =~ ^[1-9][0-9]*$ ]]
+          # Portable host preparation changes the client configuration and podman.service.
+          # The registry socket belongs to this separate service and must retain this configuration.
+          service_config="$(tr '\0' '\n' <"/proc/$service_pid/environ" | sed -n 's/^CONTAINERS_CONF=//p')"
+          [[ "$service_config" == "$config" ]] || {
+            echo "::error::Portable registry Podman service is using a different containers.conf" >&2
+            exit 1
+          }
+          printf 'NEMOCLAW_NATIVE_PODMAN_SERVICE_PID=%s\n' "$service_pid" >>"$GITHUB_ENV"
+          nproc_soft="$(awk '$1 == "Max" && $2 == "processes" { print $3; exit }' "/proc/$service_pid/limits" || true)"
+          user_tasks="$(ps -u "$(id -u)" -L --no-headers | wc -l | tr -d ' ')" || user_tasks=unavailable
+          host_max="$(cat /proc/sys/kernel/threads-max 2>/dev/null || true)"
+          host_tasks="$(awk '{ split($4, tasks, "/"); print tasks[2] }' /proc/loadavg 2>/dev/null || true)"
+          tasks_max="$(/usr/bin/systemctl --user show "$service" --property=TasksMax --value || true)"
+          tasks_current="$(/usr/bin/systemctl --user show "$service" --property=TasksCurrent --value || true)"
+          limit_nproc="$(/usr/bin/systemctl --user show "$service" --property=LimitNPROC --value || true)"
+          failure=none
+          if [[ "$tasks_max" != "$service_tasks_max" ]]; then
+            failure=service_tasks_configuration
+          fi
+          if [[ ! "$user_tasks" =~ ^[0-9]+$ || -z "$tasks_max" || -z "$tasks_current" || -z "$limit_nproc" ]] || \
+            { [[ "$nproc_soft" != unlimited ]] && \
+              { [[ ! "$nproc_soft" =~ ^[0-9]+$ ]] || (( nproc_soft - user_tasks < minimum )); }; }; then
+            failure=rlimit_nproc
+          fi
+          if [[ ! "$tasks_max" =~ ^[0-9]+$ || ! "$tasks_current" =~ ^[0-9]+$ ]] || \
+            (( tasks_max - tasks_current < minimum )); then
+            failure=service_tasks
+          fi
+          if [[ ! "$host_max" =~ ^[0-9]+$ || ! "$host_tasks" =~ ^[0-9]+$ ]] || \
+            (( host_max - host_tasks < minimum )); then
+            failure=host_threads
+          fi
+          group="$(awk -F: '$1 == "0" { print $3; exit }' "/proc/$service_pid/cgroup")"
+          cgroups='[]'
+          if [[ "$group" != /* || "$group" == *'..'* ]]; then
+            failure=service_cgroup
+            group=/
+          fi
+          depth=0
+          while (( depth < 24 )); do
+            [[ "$group" != / ]] || break
+            current="$(cat "/sys/fs/cgroup$group/pids.current" 2>/dev/null || true)"
+            maximum="$(cat "/sys/fs/cgroup$group/pids.max" 2>/dev/null || true)"
+            cgroups="$(jq -cn --argjson rows "$cgroups" \
+              --arg path "$group" --arg current "$current" --arg maximum "$maximum" \
+              '$rows + [{path: $path, current: $current, maximum: $maximum}]')"
+            if [[ ! "$current" =~ ^[0-9]+$ ]] || \
+              { [[ "$maximum" != max ]] && \
+                { [[ ! "$maximum" =~ ^[0-9]+$ ]] || (( maximum - current < minimum )); }; }; then
+              failure=cgroup_pids
+            fi
+            group="${group%/*}"
+            [[ -n "$group" ]] || group=/
+            depth=$((depth + 1))
+          done
+          if [[ "$group" != / ]]; then failure=cgroup_depth; fi
+          jq -n --arg failure "$failure" --argjson minimum "$minimum" \
+            --arg containerCgroups observed-after-registry-launch \
+            --arg tasksMax "$tasks_max" --arg tasksCurrent "$tasks_current" \
+            --arg limitNproc "$limit_nproc" \
+            --arg nprocSoft "$nproc_soft" --arg userTasks "$user_tasks" \
+            --arg hostMax "$host_max" --arg hostTasks "$host_tasks" --argjson cgroups "$cgroups" \
+            '{schemaVersion: 1, failure: $failure, minimumHeadroom: $minimum,
+              containerCgroups: $containerCgroups,
+              service: {tasksMax: $tasksMax, tasksCurrent: $tasksCurrent, limitNproc: $limitNproc,
+                nprocSoft: $nprocSoft, userTasks: $userTasks},
+              host: {threadsMax: $hostMax, tasks: $hostTasks}, cgroups: $cgroups}' \
+            >"$RUNNER_TEMP/portable-podman-process-headroom.json"
+          if [[ "$failure" != none ]]; then
+            echo "::error::Portable Podman infrastructure has insufficient process headroom ($failure)" >&2
+            exit 1
+          fi
+          printf 'PORTABLE_REGISTRY_MINIMUM_PROCESS_HEADROOM=%s\n' "$minimum" >>"$GITHUB_ENV"
+
+      - name: Check out the exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.checkout_repository || github.repository }}
+          ref: ${{ inputs.checkout_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - *dockerhub-auth
+
+      - name: Prove Portable Podman OCI execution before Hermes
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          # Exercise the API service used by the managed registry before candidate behavior.
+          podman --url "unix://${OPENSHELL_PODMAN_SOCKET:?}" run --rm --pull=always \
+            --entrypoint /bin/sh \
+            docker.io/library/registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373 \
+            -c ':'
+
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
+        with:
+          build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
+
+      - name: Restore exact-commit CLI artifact
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
+        with:
+          provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
+
+      - name: Compile Portable Hermes authorities
+        run: |
+          set -euo pipefail
+          npm run catalog:compile
+          npm run build:policy-boundary
+
+      - name: Run Portable Hermes finalization live Vitest test
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        env:
+          CLEANUP_FIXTURE: /usr/local/libexec/nemoclaw/native-podman-e2e-restore.${{ github.run_id }}.${{ github.run_attempt }}
+          E2E_HERMES_BASE_STORAGE_HOME: ${{ runner.temp }}/nemoclaw-hermes-base-storage
+          NEMOCLAW_HERMES_E2E_BASE_IMAGE: localhost/nemoclaw-hermes-base:portable-e2e
+          XDG_DATA_HOME: ${{ runner.temp }}/nemoclaw-hermes-base-storage
+        run: |
+          set -euo pipefail
+          restore_runner() {
+            local command_status=$?
+            local cleanup_status=0
+            trap - EXIT INT TERM
+            set +e
+            /usr/bin/env -i \
+              HOME="$HOME" \
+              PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+              RUNNER_TEMP="$RUNNER_TEMP" \
+              /bin/bash "$CLEANUP_FIXTURE"
+            cleanup_status=$?
+            set -e
+            if [[ "$cleanup_status" -ne 0 ]]; then
+              echo "::error::Portable Podman cleanup failed after restoring Docker" >&2
+              exit "$cleanup_status"
+            fi
+            exit "$command_status"
+          }
+          [[ "$(sudo stat -c '%u:%g:%a' "$CLEANUP_FIXTURE")" == "0:0:555" ]]
+          trap restore_runner EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          [[ "$(uname -m)" == x86_64 ]]
+          gpu_name="$(nvidia-smi --query-gpu=name --format=csv,noheader | sed -n '1p')"
+          [[ -n "$gpu_name" ]]
+          mkdir -p "$E2E_ARTIFACT_DIR"
+          jq -n \
+            --arg architecture x86_64 \
+            --arg gpuName "$gpu_name" \
+            --arg podmanVersion "$(podman --version)" \
+            '{schemaVersion: 1, architecture: $architecture, gpuName: $gpuName, podmanVersion: $podmanVersion}' \
+            >"$E2E_ARTIFACT_DIR/host-authority.json"
+
+          podman build \
+            --runtime "/usr/local/libexec/nemoclaw/portable-crun.${{ github.run_id }}.${{ github.run_attempt }}" \
+            --file agents/hermes/Dockerfile.base \
+            --tag localhost/nemoclaw-hermes-base:portable-e2e \
+            .
+          npx tsx tools/e2e/live-vitest-invocation.mts run \
+            --test-path test/e2e/live/portable-profile-rootless-linux.test.ts
+
+      - name: Retain Portable Podman process headroom
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in portable-podman-process-headroom portable-podman-crun-authority; do
+            source="$RUNNER_TEMP/$name.json"
+            if [[ ! -f "$source" || -L "$source" ]]; then continue; fi
+            [[ ! -L "$E2E_ARTIFACT_DIR" ]]
+            install -d -m 0700 "$E2E_ARTIFACT_DIR"
+            install -m 0600 "$source" "$E2E_ARTIFACT_DIR/$name.json"
+          done
+
+      - name: Upload Portable Hermes finalization artifacts
+        if: always()
+        uses: NVIDIA/NemoClaw/.github/actions/upload-e2e-artifacts@7768e15eb90d3ee2d33432f481dfe8747e4f6d57
+        with:
+          name: e2e-portable-hermes-finalization
+          path: e2e-artifacts/live/portable-hermes-finalization/
+
+      - name: Remove pinned Portable crun
+        if: always()
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          runtime=/usr/local/libexec/nemoclaw/portable-crun.${{ github.run_id }}.${{ github.run_attempt }}
+          if ! sudo test -e "$runtime" && ! sudo test -L "$runtime"; then exit 0; fi
+          uid="$(id -u)"
+          manager_state="$(/usr/bin/systemctl is-active "user@${uid}.service" 2>/dev/null || true)"
+          if [[ "$manager_state" == active ]]; then
+            service=nemoclaw-native-podman-e2e
+            runtime_dir="/run/user/$uid"
+            user_systemctl() {
+              env DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
+                XDG_RUNTIME_DIR="$runtime_dir" /usr/bin/systemctl --user "$@"
+            }
+            user_systemctl stop "$service.socket" "$service.service" 2>/dev/null || true
+            socket_state="$(user_systemctl is-active "$service.socket" 2>/dev/null || true)"
+            service_state="$(user_systemctl is-active "$service.service" 2>/dev/null || true)"
+            if [[ "$socket_state" != inactive && "$socket_state" != unknown ]] ||
+              [[ "$service_state" != inactive && "$service_state" != unknown ]]; then
+              echo "::error::Portable crun cleanup could not prove Podman socket and service inactive" >&2
+              exit 1
+            fi
+          elif [[ "$manager_state" != inactive ]]; then
+            echo "::error::Portable crun cleanup could not prove user manager inactive" >&2
+            exit 1
+          fi
+          sudo test -f "$runtime"
+          sudo test ! -L "$runtime"
+          # A failed install can leave a partial root-owned file before chmod.
+          [[ "$(sudo stat -c '%u:%g' "$runtime")" == 0:0 ]]
+          sudo rm -f -- "$runtime"
+          sudo test ! -e "$runtime"
+
+      - name: Restore Docker and retire Portable Podman runtime
+        if: always()
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
+        with:
+          enabled: "true"
+
+      - name: Remove pinned Portable crun after restoration
+        if: always()
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        run: |
+          set -euo pipefail
+          runtime=/usr/local/libexec/nemoclaw/portable-crun.${{ github.run_id }}.${{ github.run_attempt }}
+          if ! sudo test -e "$runtime" && ! sudo test -L "$runtime"; then exit 0; fi
+          uid="$(id -u)"
+          manager_state="$(/usr/bin/systemctl is-active "user@${uid}.service" 2>/dev/null || true)"
+          if [[ "$manager_state" == active ]]; then
+            runtime_dir="/run/user/$uid"
+            user_systemctl() {
+              env DBUS_SESSION_BUS_ADDRESS="unix:path=$runtime_dir/bus" \
+                XDG_RUNTIME_DIR="$runtime_dir" /usr/bin/systemctl --user "$@"
+            }
+            socket_state="$(user_systemctl is-active nemoclaw-native-podman-e2e.socket 2>/dev/null || true)"
+            service_state="$(user_systemctl is-active nemoclaw-native-podman-e2e.service 2>/dev/null || true)"
+            if [[ "$socket_state" != inactive && "$socket_state" != unknown ]] ||
+              [[ "$service_state" != inactive && "$service_state" != unknown ]]; then
+              echo "::error::Portable crun cleanup after restoration could not prove Podman inactive" >&2
+              exit 1
+            fi
+          elif [[ "$manager_state" != inactive ]]; then
+            echo "::error::Portable crun cleanup after restoration could not prove user manager inactive" >&2
+            exit 1
+          fi
+          sudo test -f "$runtime"
+          sudo test ! -L "$runtime"
+          [[ "$(sudo stat -c '%u:%g' "$runtime")" == 0:0 ]]
+          sudo rm -f -- "$runtime"
+          sudo test ! -e "$runtime"
+
+      - name: Remove immutable native Podman cleanup fixture
+        if: always()
+        env:
+          CLEANUP_FIXTURE: /usr/local/libexec/nemoclaw/native-podman-e2e-restore.${{ github.run_id }}.${{ github.run_attempt }}
+        shell: bash
+        run: sudo rm -f -- "$CLEANUP_FIXTURE"
+
+      - name: Clean up Docker auth
+        if: always()
+        shell: bash
+        run: bash .github/scripts/docker-auth-cleanup.sh
+
   hermes-gpu-startup:
     name: Hermes GPU startup (${{ matrix.scenario }}, ${{ matrix.runtime_provider }})
-    needs: [base-image-publication, generate-matrix]
+    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
     if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'hermes-gpu-startup') }}
     runs-on: linux-amd64-gpu-rtxpro6000-latest-1
     timeout-minutes: 90
@@ -5179,12 +6397,17 @@ jobs:
       max-parallel: 2
       matrix:
         scenario: [native, fallback, compatibility-only]
+        native_diagnostic: ${{ fromJSON(needs.generate-matrix.outputs.hermes_gpu_native_diagnostic_matrix) }}
         runtime_provider: ${{ fromJSON(needs.generate-matrix.outputs.runtime_providers_by_job)['hermes-gpu-startup'] }}
         exclude:
           - scenario: fallback
             runtime_provider: podman
           - scenario: compatibility-only
             runtime_provider: podman
+          - scenario: fallback
+            native_diagnostic: true
+          - scenario: compatibility-only
+            native_diagnostic: true
     env:
       E2E_MANAGED_IMAGE_REVISION: ${{ needs.base-image-publication.outputs.managed_image_revision }}
       E2E_MANAGED_IMAGE_COHORT_RECEIPT: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
@@ -5210,6 +6433,12 @@ jobs:
       NEMOCLAW_SANDBOX_NAME: ${{ matrix.scenario }}
       NEMOCLAW_ONBOARD_VALIDATION_TIMEOUT_SECONDS: "60"
     steps:
+      - name: Install native Podman host dependencies
+        if: ${{ matrix.runtime_provider == 'podman' }}
+        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@e85857e2a7bfb2af01241ecbce5947ee774c1280
+        with:
+          packages: conmon fuse-overlayfs golang-github-containers-common iptables nftables slirp4netns uidmap
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.checkout_repository || github.repository }}
@@ -5289,13 +6518,23 @@ jobs:
 
       - *dockerhub-auth
 
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
@@ -5307,19 +6546,19 @@ jobs:
           ENV: /dev/null
           NODE_OPTIONS: ""
         with:
-          node-version: "24.18.1"
+          node-version: "24.22.1"
 
       - name: Reinstall reviewed npm after Node reassertion
         uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
 
       - name: Recover Docker CLI before native Podman E2E
         if: ${{ matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -5463,7 +6702,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -5494,7 +6733,7 @@ jobs:
       - name: Set up Node for Jetson controller
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 24.18.1
+          node-version: 24.22.1
 
       - name: Install reviewed npm
         uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
@@ -5514,9 +6753,60 @@ jobs:
           name: e2e-jetson-nvmap-gpu
           path: ${{ runner.temp }}/e2e-artifacts/live/jetson-nvmap-gpu/
 
+  dgx-station-express:
+    needs: [base-image-publication, generate-matrix]
+    if: ${{ always() && needs['base-image-publication'].result == 'success' && needs['base-image-publication'].outputs.managed_image_revision != '' && needs['generate-matrix'].result == 'success' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || inputs.checkout_sha != inputs.base_sha) && (inputs.checkout_repository == '' || inputs.checkout_repository == github.repository) && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'dgx-station-express') && ((inputs.jobs == 'dgx-station-express' && inputs.targets == '') || (inputs.targets == 'dgx-station-express' && inputs.jobs == '')) }}
+    concurrency:
+      group: dgx-station-express-dispatch
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      E2E_JOB: "1"
+      E2E_TARGET_ID: dgx-station-express
+      E2E_TEST_FILE: test/e2e/live/dgx-express.test.ts
+      E2E_DEFAULT_ENABLED: "0"
+      E2E_GATEWAY_RUNTIMES: agnostic
+      E2E_AGENT_RUNTIME: openclaw
+      E2E_OBSERVABLE_OUTCOME: Station Express installs managed Super VL vLLM and NemoClaw, serves sandbox inference, and removes job runtime
+      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: Dedicated DGX Station GB300 with cached Nemotron 3.5 Super VL 120B
+    steps:
+      - name: Check out trusted Station controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Set up Node for Station controller
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.22.1
+
+      - name: Install reviewed npm
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+
+      - name: Dispatch exact commit to Station through operator backend
+        env:
+          E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-artifacts/live/dgx-station-express
+          DGX_STATION_DISPATCH_CANDIDATE_SHA: ${{ inputs.checkout_sha || github.sha }}
+          DGX_STATION_DISPATCH_MANAGED_IMAGE_REVISION: ${{ needs.base-image-publication.outputs.managed_image_revision }}
+          DGX_STATION_DISPATCH_URL: ${{ vars.DGX_STATION_DISPATCH_URL }}
+        run: node --no-warnings tools/e2e/dgx-station-dispatch-client.mts
+
+      - name: Upload Station Express artifacts
+        if: always()
+        uses: NVIDIA/NemoClaw/.github/actions/upload-e2e-artifacts@7768e15eb90d3ee2d33432f481dfe8747e4f6d57
+        with:
+          name: e2e-dgx-station-express
+          path: ${{ runner.temp }}/e2e-artifacts/live/dgx-station-express/
+
   cloud-onboard:
     name: Cloud onboard (${{ matrix.runtime_provider }})
-    needs: [base-image-publication, generate-matrix]
+    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
     if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'cloud-onboard') }}
     runs-on: ubuntu-latest
     timeout-minutes: 70
@@ -5573,22 +6863,32 @@ jobs:
       # removalCondition: remove when the hosted runner supplies expect or the
       # cloud-onboard acceptance check no longer requires a PTY.
       - name: Install cloud-onboard DCode TUI host dependencies
-        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@4def1501b34ce586f83b91af50a66b5d22b31d75
+        uses: NVIDIA/NemoClaw/.github/actions/host-dependency-setup@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           packages: expect
 
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -5672,7 +6972,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman public install
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -5683,7 +6983,7 @@ jobs:
 
   messaging-providers:
     name: Messaging providers (${{ matrix.runtime_provider }})
-    needs: [base-image-publication, generate-matrix]
+    needs: [base-image-publication, generate-matrix, package-openshell-sdk]
     if: ${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'messaging-providers') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -5720,18 +7020,28 @@ jobs:
 
       - *dockerhub-auth
 
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ needs.package-openshell-sdk.outputs.artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@afffe9cdedd168bfd7116c53846ddffe32eadd4c
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351
         with:
           build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@855b8b80e13c4dbd59411672e3c3dd7720bc590f
 
       - name: Restore exact-commit CLI artifact
-        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@4e9f579183477b984c009cce0f47a1361e5eddef
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
         with:
           provenance-json: ${{ needs.generate-matrix.outputs.cli_artifact_provenance }}
 
       - name: Prepare native Podman E2E runtime
-        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
         with:
           enabled: ${{ matrix.runtime_provider == 'podman' && 'true' || 'false' }}
 
@@ -5764,7 +7074,7 @@ jobs:
 
       - name: Restore Docker CLI after native Podman E2E
         if: ${{ always() && matrix.runtime_provider == 'podman' }}
-        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@b39c9ee2bba1bffaabcfe97ae4a7787a5c603ee8
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
         with:
           enabled: "true"
 
@@ -5783,6 +7093,8 @@ jobs:
       &e2e-result-jobs [
         base-image-publication,
         generate-matrix,
+        llama-cpp-dgx-spark-plan,
+        llama-cpp-dgx-spark-qualification,
         staging-brev-launchable,
         staging-brev-launchable-identity,
         live,
@@ -5790,8 +7102,8 @@ jobs:
         catalogue-standard,
         catalogue-nvidia-api,
         catalogue-nvidia-inference,
+        catalogue-hosted-inference,
         catalogue-github-read,
-        catalogue-brave-nvidia-inference,
         openshell-gateway-auth-contract,
         external-gateway-health,
         mcp-bridge,
@@ -5802,13 +7114,15 @@ jobs:
         managed-image-protected-runtime,
         hermes-e2e,
         hermes-gpu-startup,
+        portable-hermes-finalization,
         messaging-providers,
         jetson-nvmap-gpu,
+        dgx-station-express,
         cloud-onboard,
         native-runtime-qualification-producer,
         native-runtime-qualification-producer-aggregate,
       ]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && inputs.checkout_sha == '' }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || (github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && needs.generate-matrix.result == 'success' && (contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'catalogue-hosted-inference') || contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'llama-cpp-dgx-spark-qualification')))) }}
     permissions:
       actions: read
       contents: read
@@ -5830,8 +7144,16 @@ jobs:
         env:
           EXPLICIT_ONLY_JOBS: ${{ needs.generate-matrix.outputs.explicit_only_jobs }}
           TEST_MATRIX: ${{ needs.generate-matrix.outputs.test_matrix }}
+          JOB_CHECKOUT_SHA: ${{ inputs.checkout_sha }}
+          JOB_CHECKOUT_REPOSITORY: ${{ inputs.checkout_repository }}
+          JOB_BASE_SHA: ${{ inputs.base_sha }}
+          JOB_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          MATRIX_RESULT: ${{ needs.generate-matrix.result }}
+          SELECTED_WORKFLOW_JOBS: ${{ needs.generate-matrix.outputs.selected_workflow_jobs }}
           JOB_PR_NUMBER: ${{ inputs.pr_number }}
           JOB_TARGETS: ${{ inputs.targets }}
+          JOB_NATIVE_HERMES_GPU_DIAGNOSTIC: ${{ inputs.native_hermes_gpu_diagnostic && 'true' || 'false' }}
           JOBS: ${{ inputs.jobs }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         with:
@@ -5882,6 +7204,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Require every selected E2E result
         env:
+          MANAGED_IMAGE_REQUIRED: ${{ needs.generate-matrix.outputs.managed_image_required }}
           NEEDS_JSON: ${{ toJSON(needs) }}
           RELEASE_REQUIRED_JOBS: ${{ needs.generate-matrix.outputs.selected_workflow_jobs }}
           E2E_RESULT_PATH: ${{ inputs.checkout_sha != '' && format('{0}/review-queue-e2e-result.json', runner.temp) || '' }}

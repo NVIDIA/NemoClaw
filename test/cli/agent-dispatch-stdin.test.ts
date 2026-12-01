@@ -9,6 +9,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 
 import {
+  readAgentStdinWithinDeadline,
   runAgentDispatch,
   runOpenClawAgentDispatch,
   type AgentDispatchRunner,
@@ -17,6 +18,27 @@ import { createCliOpenShellSandboxSessionExecutor } from "../../src/lib/adapters
 import { runAgentNonJsonPassthrough } from "../../src/lib/actions/sandbox/agent/passthrough";
 import { runAgentJsonPassthrough } from "../../src/lib/actions/sandbox/agent/passthrough-json";
 import { withMcpLifecycleLock } from "../../src/lib/state/mcp-lifecycle-lock-acquisition";
+import { patchAgentMessageInput } from "../../scripts/lib/patch-openclaw-agent-message-input.mts";
+
+const messageParser = patchAgentMessageInput(
+  fs.readFileSync(
+    path.join(import.meta.dirname, "../agents/openclaw/fixtures/agent-message-input.js.txt"),
+    "utf8",
+  ),
+).replace(/^import .*;\n/u, "");
+
+// A real child that resolves its message with the patched OpenClaw parser.
+function parserChildScript(options: Record<string, unknown>): string {
+  return `const fs = require('node:fs/promises');
+const nemoclawStdinStat = () => require('node:fs').fstatSync(0);
+const readFileDescriptorBounded = async (fd) => require('node:fs').readFileSync(fd);
+const MESSAGE_FILE_DECODER = new TextDecoder('utf-8', {fatal: true});
+const formatCliCommand = (command) => command;
+${messageParser}
+resolveAgentMessageOpts(${JSON.stringify(options)}).then(({message: input}) => {
+console.log(JSON.stringify({payloads: [{text: JSON.stringify({input, args: process.argv.slice(2)})}]}));
+}).catch((error) => { console.error(error.message); process.exitCode = 1; });`;
+}
 
 function openPipe(inputPath: string): number {
   expect(spawnSync("mkfifo", [inputPath]).status).toBe(0);
@@ -69,16 +91,22 @@ function childDispatch(
 
 describe.skipIf(process.platform === "win32")("agent dispatch stdin", () => {
   it.each(
-    (["inline", "redirected", "symlink"] as const).flatMap((input) =>
-      [false, true].map((json) => ({ input, json })),
+    (["inline", "redirected", "stdin-symlink", "regular-file-symlink-chain"] as const).flatMap(
+      (input) => [false, true].map((json) => ({ input, json })),
     ),
-  )("dispatches $input input (JSON: $json) (#11371)", async ({ input, json }) => {
+  )("dispatches $input input (JSON: $json) (#11371, #12230)", async ({ input, json }) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-agent-stdin-"));
     const inputPath = path.join(root, "input");
     let closeInput = () => {};
     try {
-      const messageFile = input === "symlink" ? path.join(root, "message-chain") : undefined;
-      fs.symlinkSync("/dev/stdin", path.join(root, "source"));
+      const messageFile =
+        input === "stdin-symlink" || input === "regular-file-symlink-chain"
+          ? path.join(root, "message-chain")
+          : undefined;
+      const sourceTarget =
+        input === "regular-file-symlink-chain" ? "message source with spaces.txt" : "/dev/stdin";
+      fs.writeFileSync(path.join(root, "message source with spaces.txt"), "FILE_MESSAGE");
+      fs.symlinkSync(sourceTarget, path.join(root, "source"));
       fs.symlinkSync("source", path.join(root, "message-chain"));
       const inputFd = input === "inline" ? openPipe(inputPath) : finiteInput(inputPath);
       closeInput = () => fs.closeSync(inputFd);
@@ -106,14 +134,23 @@ describe.skipIf(process.platform === "win32")("agent dispatch stdin", () => {
           getGatewayName: () => "nemoclaw-8081",
           runDispatch: childDispatch(
             inputFd,
-            `const input = require('node:fs').readFileSync(process.argv[1], 'utf8');
-console.log(JSON.stringify({payloads: [{text: JSON.stringify({input, args: process.argv.slice(2)})}]}));`,
+            parserChildScript({
+              ...(input === "inline" ? { message: "ARG_MESSAGE" } : {}),
+              ...(messageFile ? { messageFile } : {}),
+              json,
+            }),
             { messageFile },
           ),
         }),
       ).rejects.toThrow("exit:0");
       const received = JSON.parse(JSON.parse(stdout.join("")).payloads[0].text);
-      expect(received.input).toBe(input === "inline" ? "" : "PIPED_INPUT");
+      expect(received.input).toBe(
+        input === "inline"
+          ? "ARG_MESSAGE"
+          : input === "regular-file-symlink-chain"
+            ? "FILE_MESSAGE"
+            : "PIPED_INPUT",
+      );
       expect(received.args.slice(-command.length)).toEqual(command);
       expect(stderr.join("")).toBe("");
     } finally {
@@ -121,6 +158,55 @@ console.log(JSON.stringify({payloads: [{text: JSON.stringify({input, args: proce
       fs.rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it.each([false, true])(
+    "hands closed piped input from the default dispatch to a real child (JSON: %s) (#13621)",
+    async (json) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-agent-buffered-"));
+      const inputPath = path.join(root, "input");
+      fs.writeFileSync(inputPath, "PIPED_INPUT");
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      const fdZero: unknown[] = [];
+      const command = ["openclaw", "agent", "--agent", "main", ...(json ? ["--json"] : [])];
+      try {
+        const invoke = json ? runAgentJsonPassthrough : runAgentNonJsonPassthrough;
+        await expect(
+          invoke(
+            "alpha",
+            command,
+            {
+              exit(code: number): never {
+                throw new Error(`exit:${code}`);
+              },
+              stdout: { write: (value: string) => stdout.push(value) },
+              stderr: { write: (value: string) => stderr.push(value) },
+            },
+            {
+              getGatewayName: () => "nemoclaw-8081",
+              getOpenshellBinary: () => process.execPath,
+              stdinIsTty: () => false,
+              readStdin: (deadlineMs) =>
+                readAgentStdinWithinDeadline(fs.createReadStream(inputPath), deadlineMs),
+              spawnChild: (_binary, args, { stdio }) => {
+                fdZero.push(Array.isArray(stdio) ? stdio[0] : stdio);
+                return spawn(
+                  process.execPath,
+                  ["-e", parserChildScript({ json }), "--", "/dev/stdin", ...args],
+                  { stdio },
+                );
+              },
+            },
+          ),
+        ).rejects.toThrow("exit:0");
+        expect(fdZero).toEqual(["pipe"]);
+        expect(JSON.parse(JSON.parse(stdout.join("")).payloads[0].text).input).toBe("PIPED_INPUT");
+        expect(stderr.join("")).toBe("");
+      } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.each([
     { signal: "SIGTERM" as const, code: 143 },

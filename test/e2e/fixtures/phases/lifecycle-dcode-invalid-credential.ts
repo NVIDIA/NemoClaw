@@ -3,6 +3,10 @@
 
 import { randomUUID } from "node:crypto";
 
+import { DCODE_MANAGED_EXEC_LAUNCHER } from "../../../../src/lib/actions/sandbox/connect-inference-route-probe.ts";
+import { nativeHostedAuthHeaderScript } from "../../../../src/lib/inference/native-provider/contract.ts";
+import { hostedNativeProviderForAttachment } from "../../../../src/lib/inference/native-provider/hosted-attachment.ts";
+import { recordedNativeProviderAttachment } from "../../../../src/lib/inference/native-provider/recorded-selection.ts";
 import { buildAvailabilityProbeEnv } from "../availability-env.ts";
 import { assertExitZero, outputContainsReadySandbox, resultText } from "../clients/command.ts";
 import type { HostCliClient } from "../clients/host.ts";
@@ -18,16 +22,34 @@ import type { NemoClawInstance } from "./onboarding.ts";
 import { latestRebuildBackupDir } from "./state-validation.ts";
 
 const AGENT = "langchain-deepagents-code";
-const MARKER_PATH = "/sandbox/.deepagents/.state/nemoclaw-invalid-credential-rebuild-marker";
-const MARKER_VALUE = "NEMOCLAW_DCODE_INVALID_CREDENTIAL_REBUILD_MARKER";
+const MARKER_PATH = "/sandbox/.nemoclaw-dcode-rebuild-marker";
+const MARKER_VALUE = "NEMOCLAW_DCODE_REBUILD_MARKER";
 const ROUTE_ATTEMPTS = 8;
 const ROUTE_DELAY_MS = 2_000;
-const REBUILD_TIMEOUT_MS = 3 * 60_000;
+const INVALID_REBUILD_TIMEOUT_MS = 3 * 60_000;
+const SUCCESSFUL_REBUILD_TIMEOUT_MS = 20 * 60_000;
+const DCODE_ACTION_TIMEOUT_MS = 2 * 60_000;
+const SQL_CONVERSATION_PROMPT =
+  "Do not use tools or execute SQL. Keep these examples as conversation context: " +
+  "'SELECT id FROM users WHERE (password = ?)' and " +
+  "'SELECT id FROM users WHERE ((password = ?))'. Reply with exactly one word: PONG";
+const NATIVE_STATE_CASES = [
+  ["/sandbox/.nemoclaw-dcode-unknown.txt", "unknown-home"],
+  ["/sandbox/workspace/nemoclaw-dcode/project.txt", "workspace"],
+  ["/sandbox/.local/share/nemoclaw-dcode/packages/tool.txt", "package"],
+  ["/sandbox/.npm/_cacache/nemoclaw-dcode-cache-marker", "npm-cache"],
+  ["/sandbox/.deepagents/plugins/nemoclaw-dcode/plugin.txt", "plugin"],
+  ["/sandbox/.deepagents/hooks/nemoclaw-dcode/preflight.sh", "hook"],
+  ["/sandbox/.deepagents/cron/nemoclaw-dcode/jobs.json", "cron"],
+  ["/sandbox/.deepagents/agents/nemoclaw-child/history.jsonl", "child-agent"],
+  ["/sandbox/.deepagents/nemoclaw-dcode-config/config.json", "configuration"],
+] as const;
 
 export interface DcodeInvalidCredentialRebuildOptions {
   gatewayName: string;
   providerName: string;
   credentialEnv: string;
+  endpoint: string;
   model: string;
   validCredential: string;
 }
@@ -62,10 +84,10 @@ export function dcodeInvalidCredentialRebuildOptionsFromRegistryEntry(
   if (!validCredential) {
     throw new Error("DCode invalid-credential lifecycle requires the original provider credential");
   }
-  const providerName = requiredString(entry, "provider");
-  if (providerName !== HOSTED_INFERENCE_PROVIDER_NAME) {
+  const logicalProvider = requiredString(entry, "provider");
+  if (logicalProvider !== HOSTED_INFERENCE_PROVIDER_NAME) {
     throw new Error(
-      `DCode invalid-credential lifecycle requires provider '${HOSTED_INFERENCE_PROVIDER_NAME}', got '${providerName}'`,
+      `DCode invalid-credential lifecycle requires provider '${HOSTED_INFERENCE_PROVIDER_NAME}', got '${logicalProvider}'`,
     );
   }
   const credentialEnv =
@@ -77,10 +99,29 @@ export function dcodeInvalidCredentialRebuildOptionsFromRegistryEntry(
       `DCode invalid-credential lifecycle requires credential env '${HOSTED_INFERENCE_CREDENTIAL_ENV}'`,
     );
   }
+  const attachment = recordedNativeProviderAttachment({
+    provider: logicalProvider,
+    endpointUrl: typeof entry.endpointUrl === "string" ? entry.endpointUrl : undefined,
+    credentialEnv,
+    preferredInferenceApi:
+      typeof entry.preferredInferenceApi === "string" ? entry.preferredInferenceApi : undefined,
+    nativeHostedProviderAttachment: entry.nativeHostedProviderAttachment,
+  });
+  const nativeProvider = attachment && hostedNativeProviderForAttachment(attachment);
+  if (
+    !nativeProvider?.custom ||
+    nativeProvider.api !== "openai-completions" ||
+    nativeProvider.credentialEnv !== credentialEnv
+  ) {
+    throw new Error(
+      "DCode invalid-credential lifecycle requires an attached native completion provider",
+    );
+  }
   return {
     gatewayName: requiredString(entry, "gatewayName"),
-    providerName,
+    providerName: nativeProvider.providerName,
     credentialEnv,
+    endpoint: `${nativeProvider.endpoint.replace(/\/+$/u, "")}/chat/completions`,
     model: requiredString(entry, "model"),
     validCredential,
   };
@@ -93,6 +134,7 @@ export function isDcodeInvalidCredentialRebuildOptions(
     "gatewayName" in options &&
     "providerName" in options &&
     "credentialEnv" in options &&
+    "endpoint" in options &&
     "model" in options &&
     "validCredential" in options
   );
@@ -158,7 +200,9 @@ async function managedContainerIds(
       "-a",
       "--no-trunc",
       "--filter",
-      "label=openshell.ai/managed-by=openshell",
+      deps.runtimeProvider.id === "podman"
+        ? "label=openshell.managed=true"
+        : "label=openshell.ai/managed-by=openshell",
       "--filter",
       `label=openshell.ai/sandbox-name=${sandboxName}`,
       "--format",
@@ -191,21 +235,19 @@ async function probeRoute(
   return await deps.sandbox.exec(
     sandboxName,
     [
-      "curl",
-      "-sS",
-      "-o",
-      "/dev/null",
-      "-w",
-      "%{http_code}",
-      "--connect-timeout",
-      "5",
-      "--max-time",
-      "15",
-      "-H",
-      "Content-Type: application/json",
-      "--data-binary",
+      DCODE_MANAGED_EXEC_LAUNCHER,
+      "/bin/sh",
+      "-c",
+      [
+        nativeHostedAuthHeaderScript({
+          credentialEnv: options.credentialEnv,
+          api: "openai-completions",
+        }),
+        'exec curl -q -sS -o /dev/null -w "%{http_code}" --connect-timeout 5 --max-time 15 -H "Content-Type: application/json" -H "$AUTH_HEADER" --data-binary "$1" "$2"',
+      ].join("; "),
+      "dcode-native-inference-probe",
       payload,
-      "https://inference.local/v1/chat/completions",
+      options.endpoint,
     ],
     {
       artifactName: `lifecycle-dcode-route-${phase}-${attempt}`,
@@ -290,6 +332,42 @@ function assertFailedBeforeDestructiveWork(result: ShellProbeResult): void {
   }
 }
 
+function assertDcodeActionSucceeded(result: ShellProbeResult, phase: string): unknown {
+  assertExitZero(result, `run DCode action ${phase}`);
+  let envelope: unknown;
+  try {
+    envelope = JSON.parse(result.stdout);
+  } catch {
+    throw new Error(`DCode action did not return JSON ${phase}: ${resultText(result)}`);
+  }
+  if (envelope === null || typeof envelope !== "object" || Array.isArray(envelope)) {
+    throw new Error(`DCode action returned a non-object JSON envelope ${phase}`);
+  }
+  const record = envelope as Record<string, unknown>;
+  const data = record.data;
+  if (
+    record.schema_version !== 1 ||
+    record.command !== "non-interactive" ||
+    data === null ||
+    typeof data !== "object" ||
+    Array.isArray(data)
+  ) {
+    throw new Error(`DCode action returned an invalid JSON envelope ${phase}`);
+  }
+  const action = data as Record<string, unknown>;
+  const completion = action.completion as { thread_id?: unknown } | null | undefined;
+  const threadId = completion?.thread_id;
+  if (
+    action.status !== "success" ||
+    action.exit_code !== 0 ||
+    typeof action.response !== "string" ||
+    action.response.trim() !== "PONG"
+  ) {
+    throw new Error(`DCode action was not usable ${phase}: ${resultText(result)}`);
+  }
+  return threadId;
+}
+
 export async function simulateDcodeInvalidCredentialRebuild(
   instance: NemoClawInstance,
   options: DcodeInvalidCredentialRebuildOptions,
@@ -344,6 +422,25 @@ export async function simulateDcodeInvalidCredentialRebuild(
   );
   assertExitZero(markerWrite, "write DCode rebuild marker");
   record("marker-write", markerWrite);
+
+  const nativeStateWrite = await deps.sandbox.exec(
+    instance.sandboxName,
+    [
+      "sh",
+      "-c",
+      'set -eu; while [ "$#" -gt 0 ]; do path="$1"; value="$2"; shift 2; mkdir -p "$(dirname "$path")"; printf \'%s\' "$value" > "$path"; done',
+      "sh",
+      ...NATIVE_STATE_CASES.flatMap(([statePath, value]) => [statePath, value]),
+    ],
+    {
+      artifactName: "lifecycle-dcode-native-state-write",
+      env: gatewayEnv(options.gatewayName),
+      redactionValues: baseRedactions,
+      timeoutMs: 30_000,
+    },
+  );
+  assertExitZero(nativeStateWrite, "write representative DCode native state");
+  record("native-state-write", nativeStateWrite);
 
   const idsBeforeResult = await managedContainerIds(
     deps,
@@ -425,7 +522,7 @@ export async function simulateDcodeInvalidCredentialRebuild(
         artifactName: "lifecycle-dcode-rebuild-invalid-credential",
         env: gatewayEnv(options.gatewayName),
         redactionValues,
-        timeoutMs: REBUILD_TIMEOUT_MS,
+        timeoutMs: INVALID_REBUILD_TIMEOUT_MS,
       },
     );
     record("nemoclaw-rebuild:invalid-credential", rebuild);
@@ -477,6 +574,168 @@ export async function simulateDcodeInvalidCredentialRebuild(
   }
   if (primaryError) throw primaryError;
   if (restorationError) throw restorationError;
+
+  const seedConversation = await deps.sandbox.exec(
+    instance.sandboxName,
+    ["dcode", "-n", SQL_CONVERSATION_PROMPT, "--json"],
+    {
+      artifactName: "lifecycle-dcode-conversation-seed",
+      env: gatewayEnv(options.gatewayName),
+      redactionValues,
+      timeoutMs: DCODE_ACTION_TIMEOUT_MS,
+    },
+  );
+  const threadId = assertDcodeActionSucceeded(seedConversation, "before successful rebuild");
+  if (
+    typeof threadId !== "string" ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u.test(threadId)
+  ) {
+    throw new Error("DCode did not return a native thread UUID before rebuild");
+  }
+  record("dcode-conversation:seed", seedConversation);
+  const readConversation = async (phase: string): Promise<ShellProbeResult> => {
+    const result = await deps.sandbox.exec(
+      instance.sandboxName,
+      [
+        "/opt/venv/bin/python3",
+        "-I",
+        "-c",
+        "import importlib.resources, runpy, sys; " +
+          "inspector = importlib.resources.files('deepagents_code').joinpath('built_in_skills/deepagents-thread-inspector/scripts/inspect_sessions.py'); " +
+          "sys.argv = [str(inspector), *sys.argv[1:]]; " +
+          "runpy.run_path(str(inspector), run_name='__main__')",
+        threadId,
+        "--db",
+        "/sandbox/.deepagents/.state/sessions.db",
+        "--mode",
+        "transcript",
+      ],
+      {
+        artifactName: `lifecycle-dcode-conversation-${phase}`,
+        env: gatewayEnv(options.gatewayName),
+        redactionValues,
+        timeoutMs: 30_000,
+      },
+    );
+    assertExitZero(result, `read native DCode conversation ${phase}`);
+    record(`dcode-conversation:${phase}`, result);
+    return result;
+  };
+  const conversationBefore = await readConversation("before");
+  const historyBefore = JSON.parse(conversationBefore.stdout) as {
+    thread?: { thread_id?: unknown };
+    turns?: Array<{ messages?: Array<{ role?: unknown; content?: unknown }> }>;
+  };
+  if (
+    historyBefore.thread?.thread_id !== threadId ||
+    !historyBefore.turns?.some((turn) =>
+      turn.messages?.some(
+        (message) => message.role === "user" && message.content === SQL_CONVERSATION_PROMPT,
+      ),
+    )
+  ) {
+    throw new Error("DCode did not persist the SQL-bearing user conversation before rebuild");
+  }
+
+  const successfulRebuild = await deps.host.nemoclaw(
+    [instance.sandboxName, "rebuild", "--yes", "--verbose"],
+    {
+      artifactName: "lifecycle-dcode-rebuild-valid-credential",
+      env: gatewayEnv(options.gatewayName),
+      redactionValues,
+      timeoutMs: SUCCESSFUL_REBUILD_TIMEOUT_MS,
+    },
+  );
+  assertExitZero(successfulRebuild, "rebuild DCode with the restored valid credential");
+  record("nemoclaw-rebuild:valid-credential", successfulRebuild);
+
+  const idsRebuiltResult = await managedContainerIds(
+    deps,
+    instance.sandboxName,
+    "rebuilt",
+    redactionValues,
+  );
+  const idsRebuilt = sortedLines(idsRebuiltResult.stdout);
+  if (idsRebuilt.length === 0 || sameStrings(idsRebuilt, idsBefore)) {
+    throw new Error("DCode successful rebuild did not create a replacement managed container");
+  }
+  record("container-ids:rebuilt", idsRebuiltResult);
+
+  const rebuiltMarker = await deps.sandbox.exec(instance.sandboxName, ["cat", MARKER_PATH], {
+    artifactName: "lifecycle-dcode-marker-read-rebuilt",
+    env: gatewayEnv(options.gatewayName),
+    redactionValues,
+    timeoutMs: 30_000,
+  });
+  assertExitZero(rebuiltMarker, "read DCode marker after successful rebuild");
+  if (rebuiltMarker.stdout !== MARKER_VALUE) {
+    throw new Error("DCode marker changed or disappeared after successful rebuild");
+  }
+  record("marker-read:rebuilt", rebuiltMarker);
+
+  const rebuiltNativeState = await deps.sandbox.exec(
+    instance.sandboxName,
+    [
+      "sh",
+      "-c",
+      'set -eu; while [ "$#" -gt 0 ]; do path="$1"; expected="$2"; shift 2; actual="$(cat "$path")"; [ "$actual" = "$expected" ] || { echo "native state mismatch: $path" >&2; exit 41; }; printf \'%s\\n\' "$actual"; done',
+      "sh",
+      ...NATIVE_STATE_CASES.flatMap(([statePath, value]) => [statePath, value]),
+    ],
+    {
+      artifactName: "lifecycle-dcode-native-state-read-rebuilt",
+      env: gatewayEnv(options.gatewayName),
+      redactionValues,
+      timeoutMs: 30_000,
+    },
+  );
+  assertExitZero(rebuiltNativeState, "read representative DCode native state after rebuild");
+  const expectedNativeState = `${NATIVE_STATE_CASES.map(([, value]) => value).join("\n")}\n`;
+  if (rebuiltNativeState.stdout !== expectedNativeState) {
+    throw new Error(
+      `DCode representative native state changed after successful rebuild: ${resultText(rebuiltNativeState)}`,
+    );
+  }
+  record("native-state-read:rebuilt", rebuiltNativeState);
+  record(
+    "sandbox-ready:rebuilt",
+    await assertReady(deps, instance.sandboxName, options, "rebuilt", redactionValues),
+  );
+
+  const conversationRebuilt = await readConversation("rebuilt");
+  const historyRebuilt = JSON.parse(conversationRebuilt.stdout) as typeof historyBefore;
+  if (
+    historyRebuilt.thread?.thread_id !== threadId ||
+    JSON.stringify(historyRebuilt.turns) !== JSON.stringify(historyBefore.turns)
+  ) {
+    throw new Error("DCode SQL conversation changed or disappeared after successful rebuild");
+  }
+
+  const resumePrompt = "Reply with exactly one word: PONG";
+  const dcodeAction = await deps.sandbox.exec(
+    instance.sandboxName,
+    ["dcode", "-r", threadId, "-n", resumePrompt, "--json"],
+    {
+      artifactName: "lifecycle-dcode-action-rebuilt",
+      env: gatewayEnv(options.gatewayName),
+      redactionValues,
+      timeoutMs: DCODE_ACTION_TIMEOUT_MS,
+    },
+  );
+  assertDcodeActionSucceeded(dcodeAction, "after successful rebuild");
+  record("dcode-action:rebuilt", dcodeAction);
+
+  const conversationResumed = await readConversation("resumed");
+  const historyResumed = JSON.parse(conversationResumed.stdout) as typeof historyBefore;
+  if (
+    historyResumed.thread?.thread_id !== threadId ||
+    JSON.stringify(historyResumed.turns?.slice(0, -1)) !== JSON.stringify(historyRebuilt.turns) ||
+    !historyResumed.turns
+      ?.at(-1)
+      ?.messages?.some((message) => message.role === "user" && message.content === resumePrompt)
+  ) {
+    throw new Error("DCode resumed user turn was not appended to the original thread");
+  }
 
   return { profile: "dcode-rebuild-invalid-credential", steps };
 }

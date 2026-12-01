@@ -32,6 +32,7 @@ import {
   fingerprintSandboxRecreateValue,
   ownSandboxRecreateTransaction,
   type SandboxRecreateSourcePresence,
+  type SandboxRecreateObservation,
   sandboxRecreatePhaseReached,
 } from "../../onboard/sandbox-recreate-transaction";
 import { isValidName } from "../../sandbox-name-contract";
@@ -396,6 +397,14 @@ export function findRebuildRecoveryBackup(
 }
 
 /** Retire the bounded recovery record after restore and post-restore succeed. */
+export class RebuildRecoveryMarkerSyncError extends Error {
+  constructor(cause: unknown) {
+    super("The rebuild recovery marker was removed, but its directory could not be synchronized.", {
+      cause,
+    });
+  }
+}
+
 export function clearRebuildRecoveryBackup(
   input: RebuildRecoveryBackupIdentity & {
     readonly backupManifest: RebuildManifest;
@@ -408,7 +417,11 @@ export function clearRebuildRecoveryBackup(
     throw new Error("Rebuild recovery backup record is missing or changed.");
   }
   fs.unlinkSync(recoveryPath(manifest.backupPath));
-  syncDirectory(manifest.backupPath);
+  try {
+    syncDirectory(manifest.backupPath);
+  } catch (error) {
+    throw new RebuildRecoveryMarkerSyncError(error);
+  }
 }
 
 export type RetiredRebuildRecovery = Readonly<{
@@ -416,6 +429,37 @@ export type RetiredRebuildRecovery = Readonly<{
   gatewayName: string;
   transactionId: string;
 }>;
+
+export type RebuildRecoveryRoute = Readonly<{
+  gatewayName: string;
+  gatewayPort: number;
+}>;
+
+/** Read the routing authority for one exact retained recovery marker. */
+export function readRebuildRecoveryRoute(
+  input: Readonly<{ sandboxName: string; transactionId: string }>,
+  backupPath: string,
+): RebuildRecoveryRoute | null {
+  validateRecoveryIdentity({ ...input, agentName: null });
+  const record = readRecoveryRecord(backupPath);
+  if (record?.transactionId !== input.transactionId) return null;
+  if (record.sandboxName !== input.sandboxName) {
+    throw new Error(
+      `Rebuild recovery identity does not match sandbox '${input.sandboxName}'. Recovery remains at '${backupPath}'.`,
+    );
+  }
+  if (record.backupTimestamp !== path.basename(backupPath)) {
+    throw new Error(
+      `Rebuild recovery identity changed before routing. Recovery remains at '${backupPath}'.`,
+    );
+  }
+  if (record.schemaVersion === 1) {
+    throw new Error(
+      `Rebuild recovery '${input.transactionId}' does not contain recorded gateway authority. Recovery remains at '${backupPath}'.`,
+    );
+  }
+  return { gatewayName: record.gatewayName, gatewayPort: record.gatewayPort };
+}
 
 /**
  * Retire one credential-bearing rebuild handoff only after its recorded
@@ -556,6 +600,7 @@ export function fingerprintRebuildRecreateTargetIntent(
     | "recreateModel"
     | "recreatePreferredInferenceApi"
     | "fromDockerfile"
+    | "fromImage"
     | "sandboxGpu"
     | "sandboxGpuDevice"
     | "controlUiPort"
@@ -586,6 +631,7 @@ export function fingerprintRebuildRecreateTargetIntent(
     model: options.recreateModel,
     preferredInferenceApi: options.recreatePreferredInferenceApi,
     fromDockerfile: options.fromDockerfile,
+    ...(options.fromImage ? { fromImage: options.fromImage } : {}),
     sandboxGpu: options.sandboxGpu,
     sandboxGpuDevice: options.sandboxGpuDevice,
     controlUiPort: options.controlUiPort,
@@ -606,6 +652,45 @@ export function fingerprintRebuildRecreateTargetIntent(
 
 export const observeRebuildSandbox = observeSandboxOnGateway;
 
+/** A retained archive cannot prove that the surviving source has no newer writes. */
+function assertRetainedRebuildObservation(
+  transaction: CheckpointSandboxRecreateTransaction,
+  observation: SandboxRecreateObservation,
+  backupPath: string,
+): void {
+  if (observation.state === "missing") return;
+  if (
+    transaction.targetLiveIdentityFingerprint &&
+    observation.liveIdentityFingerprint === transaction.targetLiveIdentityFingerprint &&
+    observation.liveIdentityFingerprint !== transaction.sourceLiveIdentityFingerprint
+  )
+    return;
+  const detail =
+    observation.liveIdentityFingerprint === transaction.sourceLiveIdentityFingerprint
+      ? "The original sandbox still exists. The retained backup may exclude newer conversations or MCP changes."
+      : "The live same-name sandbox is not the journaled source or replacement.";
+  throw new Error(
+    `Cannot resume interrupted rebuild '${transaction.id}' for sandbox '${transaction.sandboxName}': ${detail} ` +
+      "No sandbox deletion was attempted. Preserve the sandbox, backup, and recovery files. " +
+      "Ask a NemoClaw maintainer to reconcile this interrupted rebuild before retrying. " +
+      `Backup: ${backupPath}`,
+  );
+}
+
+export function assertRetainedRebuildSourceAbsent(
+  sandboxName: string,
+  backupPath: string,
+  runtimeSelection?: OpenShellRuntimeSelection,
+): void {
+  const transaction = onboardSession.loadRebuildSession(sandboxName)?.checkpoint?.sandboxRecreate;
+  if (transaction?.sandboxName !== sandboxName) return;
+  assertRetainedRebuildObservation(
+    transaction,
+    observeRebuildSandbox(transaction, undefined, runtimeSelection),
+    backupPath,
+  );
+}
+
 export function assertRebuildRecoverySource(
   transaction: CheckpointSandboxRecreateTransaction,
   target: SandboxRecreateTarget,
@@ -620,6 +705,7 @@ export function assertRebuildRecoverySource(
 }
 
 export interface OpenRebuildRecreateJournalInput {
+  readonly retainedBackupPath?: string;
   readonly target: RebuildRecreateJournalTarget;
   readonly expectedGatewayAuthority: CheckpointGatewayAuthority;
   readonly agentName: string;
@@ -639,12 +725,20 @@ export function openRebuildRecreateJournal(
   input: OpenRebuildRecreateJournalInput,
 ): RebuildRecreateJournal {
   const { target, agentName, targetIntentFingerprint, log } = input;
+  const retainedTransaction = input.retainedBackupPath
+    ? onboardSession.loadSession()?.checkpoint?.sandboxRecreate
+    : null;
   const observeTarget = (
     runtimeSelection = input.runtimeSelection,
-  ): ReturnType<RebuildSandboxObserver> =>
-    input.observe
+  ): ReturnType<RebuildSandboxObserver> => {
+    const observation = input.observe
       ? input.observe(target)
       : observeRebuildSandbox(target, undefined, runtimeSelection);
+    if (retainedTransaction?.sandboxName === target.sandboxName && input.retainedBackupPath) {
+      assertRetainedRebuildObservation(retainedTransaction, observation, input.retainedBackupPath);
+    }
+    return observation;
+  };
   // Authority revalidation runs before the destroy phase. Handing the refusal
   // to the caller lets rebuild report the migration and its remedy instead of
   // crashing with a Node stack trace (#8103). The dedicated rebuild resolver

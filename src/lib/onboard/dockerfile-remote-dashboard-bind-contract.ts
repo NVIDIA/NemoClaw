@@ -18,15 +18,9 @@ const SAFE_VALIDATION_GENERATOR_RE =
   /^RUN\s+validation_home="\$validation_root\/progressive";\s+HOME=(?:"\$validation_home"|\$validation_home)\s+node\s+\/scripts\/generate-openclaw-config\.mts$/;
 const PASSIVE_FINAL_STAGE_INSTRUCTION_RE = /^(?:ARG|ENV|WORKDIR|USER|HEALTHCHECK|ENTRYPOINT|CMD)\b/;
 const CONFIG_MODE_RE = /^RUN\s+chmod\s+660\s+\/sandbox\/\.openclaw\/openclaw\.json$/;
-const CONFIG_HASH_RE =
-  /^RUN\s+sha256sum\s+\/sandbox\/\.openclaw\/openclaw\.json\s+>\s+\/sandbox\/\.openclaw\/\.config-hash(?:\s+&&\s+chmod\s+660\s+\/sandbox\/\.openclaw\/\.config-hash)?(?:\s+&&\s+chown\s+sandbox:sandbox\s+\/sandbox\/\.openclaw\/\.config-hash)?$/;
 const MESSAGING_BUILD_APPLIER_RE =
   /^RUN\s+OPENCLAW_VERSION="\$\{OPENCLAW_VERSION\}"\s+node\s+\/src\/lib\/messaging\/applier\/build\/messaging-build-applier\.mts\s+--agent\s+openclaw\s+--phase\s+(?:agent-install|post-agent-install)$/;
-const EXACT_CUSTOM_POST_GENERATOR_RUN_RE = [
-  CONFIG_MODE_RE,
-  CONFIG_HASH_RE,
-  MESSAGING_BUILD_APPLIER_RE,
-] as const;
+const EXACT_CUSTOM_POST_GENERATOR_RUN_RE = [CONFIG_MODE_RE, MESSAGING_BUILD_APPLIER_RE] as const;
 
 // Complex RUN instructions and reviewed payload copies in the shipped
 // Dockerfile are accepted only as exact normalized instructions. Prefix
@@ -70,12 +64,22 @@ const CANONICAL_POST_GENERATOR_INSTRUCTION_SHA256 = new Set([
   "7e6a6879382f833f17be02ca7d287685b6afa1c423b1e087b3b05dd677d6e325",
   "4a54da2c1c33c681ae0dad181a5a7456c926051d91420aa60cf7edef6330ba65",
   "e69b86c132e44c502b3dce8b9359c8798079e93489bd2d27f75d514b45502d4e",
-  "d4b6c80ecc6f243f2141a439e2690aa563c55e19e7d6f3965d3d8685507866c1",
+  "a2f5db30933d1ce0c62e9f5a582bc5e0652e4b500e5f2df8e87bf3f196059224",
   "e1b6dca3e6b30624f364b36ff52e654978bc120cc7800df2ff209c14949acd64",
   "c682148fc7efec9f947c326c6029181cd879b7cba3e8361246aba7d0e6fe70a3",
   "2801e488822e10a39a5586bd150279e54df4612e30c2fa782453534a466def59",
   "8f0861e48c0cec37faa662fccd130ab21f972ac3ed2a0ce5f4e5a1e9ec223130",
-  "6364b77bae0a2a4449737beefac36c439333a5e37993ac404c02e375aa170515",
+  // Security inventory verification with matching Debian OpenSSL u3 pins.
+  "8d0214ab5fec6f6c255e5177ba91c579b36be81ae98c4c5301c483effd750d30",
+  // Updated system-library inventory and read-only installed-version checks.
+  "a9ac5dafe116add404a89434534c626719f6752a7d8f26a7b997560789986c38",
+  // Shared package inventory probe and runtime checks preserve dashboard config.
+  "e96d02526fb3449d631f2a7f551d5dc81a2071ae747cdeb0ac0107a5b878c7be",
+  // Standalone inventory probe reads the same pins and preserves dashboard config.
+  "58888f93a5f7c1bd8067137a7593399939903810354cbd4406c7b94b28e19335",
+  // Sandbox-user native OpenClaw state modes with root-mode shared access;
+  // this exact instruction changes filesystem metadata, not dashboard config.
+  "402ffef36760a20e70316a145fa37908c99774496d3dcd0da5f8547b9ac80071",
   // Reviewed late messaging inputs, metadata setup, npm 12 helper, and runtime assertions.
   "7e5f7e1dfb90e5e4b863afdfb9ba58e57e3693bdc6f47ac8c13e80bdc9eff56b",
   "8f5966da093ef75cefd35c2b7f1361fbf5b32e63a4a8a34cb3ac7f76a1330e5e",
@@ -91,9 +95,37 @@ const CANONICAL_POST_GENERATOR_INSTRUCTION_SHA256 = new Set([
   // The same reviewed install with npm forced offline for every optional
   // plugin command; it still preserves the generated dashboard config.
   "a72a06b293274fb997f5a4b8b1c61cf3daa8a7cc4b8385baa0d9dc63400b8d52",
+  // The same offline optional-plugin install with reviewed 2026.9.2 pins.
+  "8754faf5ce97000259b81e36ec447e9fd13051260a8be1f5018e5db11d6414b9",
+  // Reviewed Tavily preinstall with archive verification before native installation.
+  "51dcdf8ba66279d7c1bee2b14d45fcd0ebf7ce1a8284241c9302b479ca2602a0",
+  // Reviewed separate disposable WeChat and official-channel caches for both
+  // selected and union installs. The messaging applier preserves the dashboard binding.
+  "b8f2bac1bdf5f0d2f9cfdc1d4b0d4c74f7e7d7923cdd810c78cec39a6c0f9261",
+  // The same Tavily-aware installation with reviewed 2026.9.5 pins.
+  "b1d8e91af9b2f10986a27a6bd4c3fc4dda19e22a4a8c44460a0685331a59a1fe",
+  // Exact 2026.10.5 offline registry install with disposable cache cleanup
+  // and native official-plugin provenance checks; dashboard config is retained.
+  "c359205331650476a9bf06a8f09e588ab5923b545938f13453d15ca6ec443e23",
+  // Read-only payload metadata checks, including the migration and plugin helpers.
+  "f53c4efbf400bfb560ce6ba72cb963a7fae234c25cff6f4034c68cbf0f83c29f",
+  // Extracted offline optional-plugin installation, 10.5 neutral channel
+  // validation, and read-only helper metadata checks preserve dashboard config.
+  "39f628e29aedd08d3999e0fd9cc2afec626e9052fa1284997dc75bcc6ab6006d",
+  "54ec28d6b81281ad524d119edcb689683186b500ca19c366e3fff686a834ae83",
+  "85c2394c101b9ca593293e053ff466c14a4b84eb11e6c9e7257660e7377a15d4",
+  // The same read-only checks with the committed executable helper modes.
+  "acf3fcc15d20f086b453fb75fdb6ca787aa944a6e4fae171574afd7fe1e9b558",
+  // Read-only metadata checks including both reviewed dependency remediation helpers.
+  "023af5e7ce435663cd10bb8f3e4cd465b82b094fcb00c6b8c5e481cbbe323514",
+  // The same read-only checks with the shared native gateway ownership helper.
+  "0b1c2f17c7a79b253d86f443e3229be8ae17669317eca08382344fa1c2a91aca",
   // Reviewed local NemoClaw plugin installation with explicit capability
   // acceptance; the following inspect and pruning steps are unchanged.
   "464abc5ff104c8bdeae57e6fdb775b7bda7dd756cba0dd1a7752b7d03e8f8372",
+  // The same install with Teams dependency-only metadata pruning; the primary
+  // plugin tree is excluded and the generated dashboard config is untouched.
+  "b9d97e1cabe52b08a1cdff1851ae295419c4238112062e2303791ffa9bc39ba8",
   // Reviewed neutral-union validation for OpenClaw 2026.9.1's bundled a2a,
   // reef, and Telegram channel inventory.
   "6727034f71f9fadce7d076d0e9518c288f904b13b2be8037565b61a87b1dfbb0",
@@ -109,6 +141,26 @@ const CANONICAL_POST_GENERATOR_INSTRUCTION_SHA256 = new Set([
   // The reviewed scratch payload has no /sandbox/.openclaw content, so this
   // exact late copy preserves the generated remote-dashboard configuration.
   "0416afe770a7a4281aca9db4cf13d58f90bbf2b46e8225cbd4d6c2571eb7a9c0",
+  // Direct managed-startup runtime validation, modes, and metadata after
+  // retiring the standard managed-bootstrap payload.
+  "bf6df41d55eb02903bb30facc2cd4952cc0a947ae22eab171ecb7e08f14939d6",
+  "8f73b4550983c6eaef623d5a23ffdbdbde46e96ea301f98c6ffcf29c1ba4843b",
+  "53b08d415b78bfdebf6939f38293041af436b38f8ae890c409c32aad9a8a3e04",
+  // Exact metadata normalization after the managed-bootstrap binary and
+  // trampoline were retired; it preserves the generated dashboard config.
+  "e24efa55ce02a2d625f14b176393e2000c48a69e55a07ee71200d721dbcad1d1",
+  // Exact non-root startup hold copy and image-mode normalization.
+  "d54adeffc53c42612daf871fc0d46e2e782976ce8629bebe27758a63065476f0",
+  "5966651fd0de01944c8c30587ff99b3f45f69659a7a4b62ed1369a8236d098b7",
+  // Main-image chmod for NemoClaw startup helpers, source, preloads, policy,
+  // and plugin payloads; it does not write OpenClaw configuration.
+  "4baee14013357ee190f418985d6b58457ab7a0c414f7ae3d8d308704da1696cf",
+  // NEMOCLAW_DARWIN_VM_COMPAT chmod for the OpenClaw and NemoClaw state trees;
+  // it changes modes only and preserves the generated dashboard binding.
+  "295282a4f06106c93df72b4e035f980a2fc0e8a7dcbf6d270e102d7c75be27fb",
+  // Root-owned explicit-proxy endpoint authority; this exact instruction writes
+  // only openclaw-proxy-url and preserves the generated dashboard config.
+  "db9871787f8503167e34995ffe2e2c903d22fbde7007d8e529d1618c2bd61561",
 ]);
 
 function instructionSha256(text: string): string {

@@ -61,8 +61,8 @@ That root-entrypoint topology runs the gateway as the separate `gateway` user an
 |---|---|
 | Default | A stock Dockerfile build declares `USER sandbox`. The OpenShell-managed topology runs the gateway and agent under the same sandbox UID because `no-new-privileges` prevents the non-root entrypoint from changing users. |
 | What you can change | OpenClaw managed and custom images must keep `USER sandbox` as the default for OpenShell 0.0.116. A direct container runtime outside OpenShell can still override the image user to `root`. |
-| Risk if relaxed | A same-UID agent can signal peer processes and can attempt to imitate the expected gateway process shape. The root managed controller prevents PID-reuse mistakes, but it cannot prove provenance against a malicious same-UID process or provide the direct root-entrypoint restart seal for mutable config. |
-| Recommendation | Keep the OpenShell-managed image user as `sandbox`. Use a direct root-entrypoint deployment only outside OpenShell when separate gateway and agent UIDs are required. Treat an OpenShell-managed controller that shares the `sandbox` UID as an authenticated lifecycle control, not as proof that the target process is trustworthy. |
+| Risk if relaxed | A same-UID agent can signal peer processes and can attempt to imitate the expected gateway process shape. Native restart and host health checks prove service availability, not provenance against a malicious same-user process. |
+| Recommendation | Keep the OpenShell-managed image user as `sandbox`. Use a direct root-entrypoint deployment only outside OpenShell when separate gateway and agent UIDs are required. Treat native lifecycle and readiness checks as availability controls, not proof that the target process is trustworthy. |
 
 </AgentOnly>
 <AgentOnly variant="hermes">
@@ -143,8 +143,8 @@ If the container runtime restricts `ulimit` modification, the entrypoint logs a 
 Managed Deep Agents uses stricter enforcement than the best-effort entrypoint behavior described above.
 The managed Deep Agents image applies the 512-process and 65,536-file-descriptor caps to the long-running sandbox entrypoint tree and to direct managed `dcode` launches.
 
-During Docker-driver onboarding, NemoClaw also configures the container with `nproc=512:512` and `nofile=65536:65536` limits so the managed entrypoint and fresh exec or connect processes start under the same hard caps.
-The container-level limits and managed startup command remain in effect when you stop and start the sandbox or restart the OpenShell gateway.
+CPU onboarding keeps the container created by OpenShell and relies on the image entrypoint and managed launcher to apply and verify these limits on each launch.
+When GPU compatibility requires a replacement Docker container, NemoClaw also configures that container with `nproc=512:512` and `nofile=65536:65536` limits.
 
 It also applies and verifies the caps in Bash login and interactive shells because fresh `openshell sandbox exec` and connect shells do not inherit the dcode entrypoint child's lowered limits.
 
@@ -192,6 +192,7 @@ The sandbox boundary limits where commands run and what external resources they 
 ## Headless Deep Agents Approval Boundary
 
 Interactive `dcode` sessions keep destructive tools behind the Deep Agents Code approval UI.
+For an `edit_file` request with a nonempty file path, its approval card shows the full requested path.
 Headless `dcode -n` is an explicit automation boundary with no approval UI.
 
 The managed headless path automatically approves non-shell tool requests such as file writes and edits, while still disabling shell execution, startup commands, interpreter tool calling, executable hooks, unmanaged MCP files, nested remote sandboxes, remote async subagents, and alternate model routes.
@@ -290,12 +291,16 @@ A registry-side tag change cannot silently select another managed sandbox image.
 
 ## Auth Profile Permissions
 
-The entrypoint and migration flows enforce `chmod 600` on all `auth-profiles.json` files under `~/.openclaw`.
-This prevents other users on the host from reading stored credentials.
+For managed `inference.local` routes, the entrypoint clears the NVIDIA credential aliases before setup and command execution.
+It removes only the exact legacy NemoClaw-generated profile for the selected managed provider and preserves other profiles.
+The native NVIDIA route uses `integrate.api.nvidia.com` with an OpenShell-managed placeholder credential. It does not retain a supplied NVIDIA credential in the sandbox.
+Other unmanaged direct routes retain supplied credentials.
+The entrypoint and migration flows enforce `chmod 600` on auth-profile files under `~/.openclaw`.
+This prevents other users on the host from reading stored credentials that remain.
 
 | Aspect | Detail |
 |---|---|
-| Default | `600` permissions applied recursively at startup and after migration restores. |
+| Default | The selected managed provider's generated profile is removed. Other auth profiles receive `600` permissions recursively at startup and after migration restores. |
 | What you can change | This is not a user-facing knob. The entrypoint enforces it. |
 | Risk if relaxed | Looser permissions let other users or processes on the host read provider API keys and tokens stored in auth profiles. |
 | Recommendation | No action needed. If you see a `permission denied` error when reading auth profiles, verify that you are running as the same user who created them. |

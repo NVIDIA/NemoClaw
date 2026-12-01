@@ -18,7 +18,6 @@ import {
 import {
   capturePodmanDestroyIdentity,
   capturePodmanDestroyIdentityByName,
-  createCurrentPodmanOperationEngine,
   createPodmanRuntimeProviderSnapshotSurface,
   NATIVE_PODMAN_SANDBOX_HOST_ADDRESS,
   prepareNativePodmanGatewayHostRuntime,
@@ -91,6 +90,55 @@ function exactLabels(): Readonly<Record<string, string>> {
 }
 
 describe("current Podman runtime provider", () => {
+  it("preserves private transport bounds while resolving the current engine", async () => {
+    vi.resetModules();
+    const capture = vi.fn(() => ({ status: 0, stdout: "ok", stderr: "" }));
+    vi.doMock("../../adapters/podman", async (importOriginal) => {
+      const actual = await importOriginal<typeof import("../../adapters/podman")>();
+      return {
+        ...actual,
+        capturePodmanSocketAuthority: vi.fn(() => ({})),
+        createPodmanContainerEngine: vi.fn(
+          () =>
+            ({
+              operation: "sandbox-lifecycle",
+              engineId: "podman",
+              displayName: "Podman",
+              authorityId: "podman:test-current",
+              endpointAuthorityId: "podman-path-sha256:test-current",
+              capture,
+              captureHost: vi.fn(() => ({ status: 0, stdout: "", stderr: "" })),
+              assertAuthority: vi.fn(),
+            }) satisfies PodmanBoundContainerEngine,
+        ),
+      };
+    });
+
+    try {
+      const { createCurrentPodmanOperationEngine } = await import("./podman-runtime-surfaces");
+      const engine = createCurrentPodmanOperationEngine("sandbox-lifecycle", {
+        HOME: "/tmp/nemoclaw-test-home",
+        PATH: "/usr/bin:/bin",
+        XDG_RUNTIME_DIR: "/run/user/1000",
+      });
+      const input = Buffer.from("private startup state", "utf8");
+      const privateTransport = { maxInputBytes: 4096, maxOutputBytes: 8192 };
+
+      expect(
+        engine.capture(["container", "exec", "sandbox"], 12_345, input, privateTransport),
+      ).toEqual({ status: 0, stdout: "ok", stderr: "" });
+      expect(capture).toHaveBeenCalledWith(
+        ["container", "exec", "sandbox"],
+        12_345,
+        input,
+        privateTransport,
+      );
+    } finally {
+      vi.doUnmock("../../adapters/podman");
+      vi.resetModules();
+    }
+  });
+
   it("binds destroy continuity to the full Podman ownership identity", () => {
     let labels = exactLabels();
     const engine = runtimeEngine(() => labels);
@@ -125,6 +173,27 @@ describe("current Podman runtime provider", () => {
     );
   });
 
+  it("does not inspect after container lookup exhausts the shared snapshot timeout", () => {
+    let nowMs = 1_000;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    const engine = runtimeEngine(() => exactLabels());
+    vi.mocked(engine.capture).mockImplementation(() => {
+      nowMs = 2_000;
+      return { status: 0, stdout: `${CONTAINER_ID}\n`, stderr: "" };
+    });
+    const surface = createPodmanRuntimeProviderSnapshotSurface(engine);
+    const supported = surface as Extract<typeof surface, { readonly supported: true }>;
+
+    expect(() => supported.preflight("backup", sandbox(), 1_000)).toThrow(
+      "Podman runtime observation deadline expired",
+    );
+    expect(engine.capture).not.toHaveBeenCalledWith(
+      expect.arrayContaining(["container", "inspect"]),
+      expect.anything(),
+    );
+    now.mockRestore();
+  });
+
   it("does not inherit the portable Docker compatibility socket", () => {
     expect(
       resolveNativePodmanSocketPath({
@@ -153,7 +222,7 @@ describe("current Podman runtime provider", () => {
     });
 
     expect(bundle.identity.id).toBe("podman");
-    expect(bundle.bootstrap.supported).toBe(true);
+    expect(bundle.bootstrap).toMatchObject({ supported: false });
     expect(bundle.snapshot.supported).toBe(true);
     expect(bundle.recovery.supported).toBe(true);
     expect(bundle.cleanup.supported).toBe(true);
@@ -161,6 +230,7 @@ describe("current Podman runtime provider", () => {
       supported: true,
       identities: expect.arrayContaining([
         expect.objectContaining({ operation: "host-doctor", engineId: "podman" }),
+        expect.objectContaining({ operation: "external-image-preparation", engineId: "podman" }),
         expect.objectContaining({ operation: "gateway-inspection", engineId: "podman" }),
         expect.objectContaining({ operation: "host-local-inference", engineId: "podman" }),
         expect.objectContaining({ operation: "sandbox-lifecycle", engineId: "podman" }),
@@ -189,17 +259,6 @@ describe("current Podman runtime provider", () => {
     );
   });
 
-  it("projects managed workspace preparation through the lazy production engine", () => {
-    const engine = createCurrentPodmanOperationEngine("managed-bootstrap", {
-      HOME: "/nonexistent/nemoclaw-podman-home",
-      PATH: "/nonexistent/nemoclaw-podman-bin",
-      OPENSHELL_PODMAN_SOCKET: "/nonexistent/run/podman/podman.sock",
-    });
-
-    expect(engine.prepareManagedWorkspaceRoot).toBeTypeOf("function");
-    expect(engine.prepareManagedVolumeRoot).toBeTypeOf("function");
-  });
-
   it("projects native gateway authority independently from the portable profile", () => {
     expect(
       prepareNativePodmanGatewayHostRuntime({
@@ -226,6 +285,7 @@ describe("current Podman runtime provider", () => {
         hostGatewayIp: NATIVE_PODMAN_SANDBOX_HOST_ADDRESS,
         includeSupervisorBin: false,
         processOwnership: "runtime-marker",
+        driverConfigLayout: "inline-supervisor",
       },
       network: {
         sandboxSourceCidrs: expect.any(Function),

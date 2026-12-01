@@ -53,10 +53,14 @@ const {
   anyRegistryModelFits,
   describeOllamaModelCapacity,
   effectiveGpuMemoryMB,
+  hasAvailableGpuMemory,
   modelFitsAvailableMemory,
 } = require("../ollama-model-registry");
 const { formatBytes } = require("./model-size");
 const { isOllamaAuthProxyCommandLine }: typeof import("./process") = require("./process");
+const {
+  probeOllamaAuthProxyHealth: probeSharedOllamaAuthProxyHealth,
+}: typeof import("../local") = require("../local");
 const { buildSubprocessEnv } = require("../../subprocess-env");
 const { prompt } = require("../../credentials/store");
 const { promptManualModelId } = require("../model-prompts");
@@ -67,6 +71,7 @@ const {
 } = require("../../state/mcp-lifecycle-lock");
 const { openRegularFileNoFollow } = require("../../adapters/fs/regular-file");
 const {
+  assertNoAuthProxyEndpointEligible,
   formatOllamaProxyUnreachableMessage,
   probeOllamaProxySandboxReachability,
 } = require("../../onboard/ollama-proxy-reachability");
@@ -403,20 +408,52 @@ function isOllamaProxyProcess(pid: number | null | undefined): boolean {
   return isLocalAdapterProcess(pid, isOllamaAuthProxyCommandLine, runCapture);
 }
 
+const SKIP_BIND_PROBE_ENV = "NEMOCLAW_OLLAMA_PROXY_SKIP_BIND_PROBE";
+
+// The proxy process reads its own env (see assertBackendBoundToLoopback in
+// ollama-auth-proxy.mts), but it is spawned with an explicit allowlisted env
+// rather than inheriting the parent's. An override the operator sets on
+// the parent `nemoclaw onboard` command must be forwarded explicitly here to
+// take effect (#10240).
+function buildOllamaAuthProxySpawnEnv(token: string, url: string | null): Record<string, string> {
+  return {
+    OLLAMA_PROXY_TOKEN: token,
+    OLLAMA_PROXY_PORT: String(OLLAMA_PROXY_PORT),
+    OLLAMA_BACKEND_PORT: String(OLLAMA_PORT),
+    [PROXY_STATUS_ENV]: PROXY_STATUS_PATH,
+    ...(url ? { OLLAMA_BACKEND_URL: url } : {}),
+    ...(process.env[SKIP_BIND_PROBE_ENV] === "1" ? { [SKIP_BIND_PROBE_ENV]: "1" } : {}),
+  };
+}
+
+/**
+ * Print the audit warning for a forwarded bind-probe override.
+ *
+ * The proxy emits its own `SECURITY PROBE SKIPPED` warning, but the managed
+ * launch spawns it with `stdio: "ignore"`, so that copy reaches nobody. Until
+ * a durable record exists (#9846), the host is the only surface an operator
+ * can see, so print it here whenever the override is actually forwarded.
+ */
+function printBindProbeSkipWarning(): void {
+  console.error("");
+  console.error(`  ⚠ SECURITY PROBE SKIPPED: ${SKIP_BIND_PROBE_ENV}=1 disabled the Ollama auth`);
+  console.error("    proxy's loopback bind check for this run.");
+  console.error("    A selected backend reachable on a non-loopback interface bypasses");
+  console.error("    the proxy's token check entirely.");
+  console.error(`    Unset ${SKIP_BIND_PROBE_ENV} to restore enforcement.`);
+  console.error("");
+}
+
 function spawnOllamaAuthProxy(token: string, backendUrl?: string): number | null {
   // Clear any stale status file so a read after this spawn observes the new
   // proxy's exit reason (or finds no file when the proxy starts cleanly).
   clearStaleProxyStatus(PROXY_STATUS_PATH);
   const url = backendUrl || readProxyStateFile(PROXY_BACKEND_PATH);
+  const env = buildOllamaAuthProxySpawnEnv(token, url);
+  if (env[SKIP_BIND_PROBE_ENV] === "1") printBindProbeSkipWarning();
   const child = spawnDetachedNodeAdapter({
     scriptPath: path.join(SCRIPTS, "ollama-auth-proxy.mts"),
-    env: {
-      OLLAMA_PROXY_TOKEN: token,
-      OLLAMA_PROXY_PORT: String(OLLAMA_PROXY_PORT),
-      OLLAMA_BACKEND_PORT: String(OLLAMA_PORT),
-      [PROXY_STATUS_ENV]: PROXY_STATUS_PATH,
-      ...(url ? { OLLAMA_BACKEND_URL: url } : {}),
-    },
+    env,
     buildEnv: buildSubprocessEnv,
   });
   persistProxyPid(child.pid);
@@ -447,6 +484,15 @@ function killStaleProxy(): void {
   } catch {
     /* ignore */
   }
+}
+
+/** Stop the host-global proxy only when a lock-scoped registry read finds no owner. */
+function killStaleProxyIfUnused(hasRemainingOwner: () => boolean): boolean {
+  return withOllamaProxyLifecycleLock(() => {
+    if (hasRemainingOwner()) return false;
+    killStaleProxy();
+    return true;
+  });
 }
 
 // ── Port-conflict diagnostics ────────────────────────────────────
@@ -620,15 +666,31 @@ function startOllamaAuthProxyWithTokenUnlocked(
   }
 }
 
-function startOllamaAuthProxyWithToken(proxyToken: string, backendUrl?: string): boolean {
-  return withOllamaProxyLifecycleLock(() => {
-    const releaseReservedPortOnFailure = !readProxyStateFile(PROXY_TOKEN_PATH);
-    return startOllamaAuthProxyWithTokenUnlocked(
-      proxyToken,
-      backendUrl,
-      releaseReservedPortOnFailure,
+function sharedProxyBackendConflict(): Error {
+  return new Error(
+    "The shared protected loopback route already serves another inference backend. " +
+      "NemoClaw will not replace it while existing sandboxes may depend on it. " +
+      "Use the already configured endpoint. To select a different backend, back up your sandboxes, " +
+      "remove the final NemoClaw gateway with the uninstaller, and then reinstall; moving or removing a sandbox alone does not release this host-global binding.",
+  );
+}
+
+/** A retained backend remains owned even when its credential cannot be recovered. */
+function assertSharedProxyBackend(
+  establishedBackendUrl: string | null,
+  requestedBackendUrl: string,
+  token: string | null,
+): void {
+  if (establishedBackendUrl !== null && establishedBackendUrl !== requestedBackendUrl) {
+    throw sharedProxyBackendConflict();
+  }
+  if (establishedBackendUrl !== null && !token) {
+    throw new Error(
+      "The shared protected loopback route credential is missing. " +
+        "Restore the existing proxy credential from backup before retrying. " +
+        "NemoClaw preserved the recorded backend and proxy process.",
     );
-  });
+  }
 }
 
 function startOllamaAuthProxy(backendUrl?: string): boolean {
@@ -637,6 +699,14 @@ function startOllamaAuthProxy(backendUrl?: string): boolean {
     // already mounted in the sandbox. A compatible custom endpoint uses the
     // explicit fresh-token path below until provider selection commits it.
     let proxyToken = loadPersistedProxyToken();
+    const requestedBackendUrl = backendUrl ?? `http://127.0.0.1:${OLLAMA_PORT}`;
+    const persistedBackend = readProxyBackendIdentity();
+    // Token-only legacy state predates backend identity persistence and has
+    // always implied local Ollama. A recorded backend, however, is ownership
+    // evidence and must never be replaced with a different route.
+    const establishedBackendUrl =
+      persistedBackend.url ?? (proxyToken ? `http://127.0.0.1:${OLLAMA_PORT}` : null);
+    assertSharedProxyBackend(establishedBackendUrl, requestedBackendUrl, proxyToken);
     const reservedNewToken = !proxyToken;
     if (!proxyToken) {
       proxyToken = generateProxyToken();
@@ -648,7 +718,7 @@ function startOllamaAuthProxy(backendUrl?: string): boolean {
     try {
       const started = startOllamaAuthProxyWithTokenUnlocked(
         proxyToken,
-        backendUrl,
+        requestedBackendUrl,
         reservedNewToken,
       );
       if (!started && reservedNewToken) removeLocalAdapterFile(PROXY_TOKEN_PATH);
@@ -660,19 +730,30 @@ function startOllamaAuthProxy(backendUrl?: string): boolean {
   });
 }
 
-function noAuthProxy(endpointUrl: string) {
-  const endpoint = new URL(endpointUrl);
-  if (!startOllamaAuthProxyWithToken(generateProxyToken(), endpoint.origin)) {
-    restorePersistedOllamaAuthProxy();
-    throw new Error("Could not start the protected loopback route.");
-  }
-  return {
-    baseUrl: `http://host.openshell.internal:${OLLAMA_PROXY_PORT}${endpoint.pathname}`,
-    credentialValue: getOllamaProxyToken()!,
-    persist: () =>
-      persistProxyToken(getOllamaProxyToken()!, endpoint.origin, "compatible-endpoint"),
-    restore: restorePersistedOllamaAuthProxy,
-  };
+function noAuthProxy(endpointUrl: string, options: { allowLegacyRecordedEndpoint?: boolean } = {}) {
+  return withOllamaProxyLifecycleLock(() => {
+    const endpoint = new URL(endpointUrl);
+    const persistedToken = loadPersistedProxyToken();
+    const persistedBackend = readProxyBackendIdentity();
+    const establishedBackendUrl =
+      persistedBackend.url ?? (persistedToken ? `http://127.0.0.1:${OLLAMA_PORT}` : null);
+    assertSharedProxyBackend(establishedBackendUrl, endpoint.origin, persistedToken);
+    assertNoAuthProxyEndpointEligible(endpointUrl, options);
+
+    const proxyToken = persistedToken ?? generateProxyToken();
+    if (
+      !startOllamaAuthProxyWithTokenUnlocked(proxyToken, endpoint.origin, persistedToken === null)
+    ) {
+      restorePersistedOllamaAuthProxy();
+      throw new Error("Could not start the protected loopback route.");
+    }
+    return {
+      baseUrl: `http://host.openshell.internal:${OLLAMA_PROXY_PORT}${endpoint.pathname}`,
+      credentialValue: proxyToken,
+      persist: () => persistProxyToken(proxyToken, endpoint.origin, "compatible-endpoint"),
+      restore: restorePersistedOllamaAuthProxy,
+    };
+  });
 }
 
 function restorePersistedOllamaAuthProxy(): void {
@@ -693,7 +774,7 @@ function restorePersistedOllamaAuthProxy(): void {
  * Targets 127.0.0.1 (not `localhost`): the proxy binds IPv4 0.0.0.0, and
  * `localhost` can resolve to ::1 first — on a host where an unrelated IPv6-only
  * service holds the port, that would probe the wrong listener. This matches the
- * other proxy probes (isProxyHealthy, probeOllamaAuthProxyHealth). See #4820.
+ * other proxy probes (isProxyHealthy and the shared health probe). See #4820.
  */
 function probeProxyToken(token: string): "accepted" | "rejected" | "unreachable" {
   const result = runCurlWithAuthConfig(
@@ -786,102 +867,29 @@ function getOllamaProxyToken(): string | null {
 }
 
 /**
- * Check whether the Ollama auth proxy is actually healthy — not just that
- * the PID exists, but that the proxy endpoint responds to HTTP requests.
+ * Check whether the Ollama auth proxy is healthy: it must answer an
+ * authenticated request with an Ollama model list.
  *
- * This is the correct check for the setupInference fallback: if the
- * container reachability test fails (Docker bridge issue) but the proxy
- * is confirmed healthy on the host, onboarding can safely continue.
+ * This is the check for the setupInference fallback: if the container
+ * reachability test fails (Docker bridge issue) but the proxy is confirmed
+ * healthy on the host, onboarding can safely continue.
+ *
+ * A live proxy PID is not enough. The proxy answers 502 when Ollama behind it
+ * is down, so its process can outlive the backend it fronts. The probe is the
+ * one that local provider health reporting already uses, so both agree on what
+ * healthy means.
+ *
+ * Callers only receive a Boolean, so an unhealthy result prints the probe's
+ * detail first. It names the endpoint and the recovery action, which the
+ * callers' own errors do not.
  */
 function isProxyHealthy(): boolean {
-  // 1. PID check — informational, but don't early-return on failure.
-  //    The proxy may have been restarted with a new PID that isn't in our
-  //    PID file, so the HTTP probe is the authoritative signal.
-  const pid = loadPersistedProxyPid();
-  const hasValidPid = isOllamaProxyProcess(pid);
-
-  // 2. HTTP probe — confirm the proxy actually responds. This is the
-  //    authoritative check: a successful probe wins even if the PID file
-  //    is missing or stale (e.g., after a manual restart).
-  const proxyUrl = `http://127.0.0.1:${OLLAMA_PROXY_PORT}/api/tags`;
-  const token = loadPersistedProxyToken();
-  const output = runCurlCaptureWithAuthConfig(
-    ["-sf", "--connect-timeout", "3", "--max-time", "5"],
-    proxyUrl,
-    token,
+  const health = probeSharedOllamaAuthProxyHealth();
+  if (health?.ok) return true;
+  console.error(
+    `  ${health?.detail ?? "Ollama auth proxy token is missing. Re-run NemoClaw onboarding for the Ollama-local sandbox."}`,
   );
-  if (output) return true;
-
-  // HTTP probe failed — fall back to PID as a weaker signal.
-  // This covers edge cases where the probe transiently fails but the
-  // process is confirmed alive.
-  return hasValidPid;
-}
-
-function probeOllamaAuthProxyHealth(): { ok: boolean; endpoint: string; detail: string } {
-  const endpoint = `http://127.0.0.1:${OLLAMA_PROXY_PORT}/v1/models`;
-  const token = loadPersistedProxyToken();
-  if (!token) {
-    return {
-      ok: false,
-      endpoint,
-      detail:
-        "Ollama auth proxy token is missing. Re-run NemoClaw onboarding for the Ollama-local sandbox.",
-    };
-  }
-
-  const result = runCurlWithAuthConfig(
-    ["-sS", "-o", "/dev/null", "-w", "%{http_code}", "--connect-timeout", "3", "--max-time", "5"],
-    endpoint,
-    token,
-  );
-
-  const status = Number(String(result.stdout || "").trim());
-  if (result.status === 0 && Number.isFinite(status) && status >= 200 && status < 300) {
-    return {
-      ok: true,
-      endpoint,
-      detail: `Ollama auth proxy is reachable on ${endpoint}.`,
-    };
-  }
-
-  if (status === 401) {
-    return {
-      ok: false,
-      endpoint,
-      detail:
-        "Ollama auth proxy rejected the persisted token. Re-run NemoClaw onboarding for the Ollama-local sandbox.",
-    };
-  }
-
-  if (Number.isFinite(status) && status >= 300 && status < 500) {
-    return {
-      ok: false,
-      endpoint,
-      detail:
-        `Ollama auth proxy is reachable on ${endpoint}, but returned HTTP ${status}. ` +
-        "Check auth, route, and proxy configuration.",
-    };
-  }
-
-  if (Number.isFinite(status) && status >= 500) {
-    return {
-      ok: false,
-      endpoint,
-      detail:
-        `Ollama auth proxy is running on ${endpoint}, but its backend returned HTTP ${status}. ` +
-        `Verify host Ollama on localhost:${OLLAMA_PORT} and retry.`,
-    };
-  }
-
-  const failure = String(result.stderr || result.error?.message || "").trim();
-  return {
-    ok: false,
-    endpoint,
-    detail: failure
-      ? `Ollama auth proxy is not reachable on ${endpoint}. (${failure})`
-      : `Ollama auth proxy is not reachable on ${endpoint}.`,
-  };
+  return false;
 }
 
 function formatOllamaMemoryMB(memoryMB: number): string {
@@ -890,8 +898,7 @@ function formatOllamaMemoryMB(memoryMB: number): string {
 
 function annotateOllamaModelOption(tag: string, gpu: GpuInfo | null): string {
   const facts = describeOllamaModelCapacity(tag, gpu);
-  const hasAvailableMemory =
-    typeof gpu?.availableMemoryMB === "number" && gpu.availableMemoryMB > 0;
+  const hasAvailableMemory = hasAvailableGpuMemory(gpu);
   const parts: string[] = [];
   if (typeof facts.downloadSizeBytes === "number") {
     parts.push(`${formatBytes(facts.downloadSizeBytes)} download`);
@@ -949,8 +956,7 @@ async function promptOllamaModel(
   console.log("");
   console.log(usingInstalled ? "  Ollama models:" : "  Ollama starter models:");
   const effectiveMemoryMB = effectiveGpuMemoryMB(gpu);
-  const hasAvailableMemory =
-    typeof gpu?.availableMemoryMB === "number" && gpu.availableMemoryMB > 0;
+  const hasAvailableMemory = hasAvailableGpuMemory(gpu);
   const capacityLabel = hasAvailableMemory ? "currently available GPU memory" : "total GPU memory";
   if (typeof effectiveMemoryMB === "number") {
     const memoryKind = hasAvailableMemory ? "Available" : "Total";
@@ -1754,6 +1760,7 @@ function unloadOllamaModels(
 }
 
 export {
+  buildOllamaAuthProxySpawnEnv,
   checkOllamaModelToolSupport,
   clearPendingOllamaModelCleanup,
   ensureOllamaAuthProxy,
@@ -1762,6 +1769,7 @@ export {
   isLocalOllamaRouteOwner,
   isProxyHealthy,
   killStaleProxy,
+  killStaleProxyIfUnused,
   loadPendingOllamaModelCleanup,
   loadPersistedOllamaHost,
   noAuthProxy,
@@ -1770,7 +1778,6 @@ export {
   persistProxyToken,
   prepareOllamaModel,
   printOllamaExposureWarning,
-  probeOllamaAuthProxyHealth,
   promptOllamaModel,
   pullOllamaModel,
   startOllamaAuthProxy,

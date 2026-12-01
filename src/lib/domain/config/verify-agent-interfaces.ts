@@ -1,13 +1,13 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { HERMES_INTERFACE_DEFAULTS } from "../../config/model";
 import type { ManagedStartupProfile } from "../../onboard/managed-startup/profile";
 import type {
   ExportFinding,
   ObservedExportRegistry,
   VerifiedExportSource,
 } from "./export-evidence";
+import { HERMES_INTERFACE_DEFAULTS } from "../../config/model";
 
 type InterfaceInspection = Readonly<{
   findings: readonly ExportFinding[];
@@ -20,7 +20,7 @@ function mismatch(
   category: ExportFinding["category"],
   diagnostic: string,
 ): ExportFinding {
-  return { field: `spec.sandboxes[].agents[].interfaces.${leaf}`, category, diagnostic };
+  return { field: `spec.sandboxes[].harness.interfaces.${leaf}`, category, diagnostic };
 }
 
 type OpenClawDashboard = Extract<ManagedStartupProfile["dashboard"], { agent: "openclaw" }>;
@@ -60,13 +60,9 @@ function inspectOpenClawDashboard(
 ): InterfaceInspection {
   const { port, bindAddress } = dashboard;
   const remote = bindAddress === "0.0.0.0";
-  const projected = {
-    ...(port === 18_789 ? {} : { port }),
-    ...(remote ? { bind: bindAddress } : {}),
-  };
   return {
     findings: openClawDashboardFindings(entry, dashboard),
-    ...(Object.keys(projected).length ? { interfaces: { dashboard: projected } } : {}),
+    interfaces: { dashboard: { port, bind: bindAddress } },
     dashboard: {
       agent: "openclaw",
       mode: remote ? "remote" : "loopback",
@@ -80,6 +76,25 @@ function inspectOpenClawDashboard(
 
 type HermesDashboard = Extract<ManagedStartupProfile["dashboard"], { agent: "hermes" }>;
 type EnabledHermesDashboard = Extract<HermesDashboard, { mode: "loopback-forwarded" }>;
+
+const ALLOCATED_LOOPBACK_DASHBOARD_URL = /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/u;
+
+function allocatedLoopbackDashboardPort(dashboard: HermesDashboard): number | null {
+  const port = Number(ALLOCATED_LOOPBACK_DASHBOARD_URL.exec(dashboard.url)?.[1]);
+  return port >= 1024 && port <= 65_535 ? port : null;
+}
+
+function isAllocatedLoopbackDashboard(
+  entry: ObservedExportRegistry,
+  dashboard: HermesDashboard,
+): boolean {
+  const port = allocatedLoopbackDashboardPort(dashboard);
+  return (
+    port !== null &&
+    (entry.dashboardPort === port || (entry.dashboardPort === undefined && port === 18_789)) &&
+    [undefined, dashboard.url].includes(dashboard.browserUrl)
+  );
+}
 
 function hermesApiFindings(
   entry: ObservedExportRegistry,
@@ -97,14 +112,20 @@ function hermesApiFindings(
   ];
 }
 
-function disabledHermesDashboardFindings(entry: ObservedExportRegistry): ExportFinding[] {
+function disabledHermesDashboardFindings(
+  entry: ObservedExportRegistry,
+  dashboard: HermesDashboard,
+): ExportFinding[] {
+  const port = allocatedLoopbackDashboardPort(dashboard);
   const stale =
     [entry.hermesDashboardEnabled, entry.hermesDashboardTui].some(
       (value) => ![undefined, null, false].includes(value),
     ) ||
     [entry.hermesDashboardPort, entry.hermesDashboardInternalPort].some(
       (value) => value !== undefined && value !== null,
-    );
+    ) ||
+    (entry.dashboardPort !== undefined &&
+      (typeof entry.dashboardPort !== "number" || (port !== null && entry.dashboardPort !== port)));
   return stale
     ? [
         mismatch(
@@ -148,13 +169,9 @@ function hermesDashboardFindings(
 function projectHermesDashboard(dashboard: EnabledHermesDashboard) {
   return {
     enabled: true as const,
-    ...(dashboard.publicPort === HERMES_INTERFACE_DEFAULTS.dashboardPort
-      ? {}
-      : { port: dashboard.publicPort }),
-    ...(dashboard.internalPort === HERMES_INTERFACE_DEFAULTS.dashboardInternalPort
-      ? {}
-      : { internalPort: dashboard.internalPort }),
-    ...(dashboard.tuiEnabled ? { tui: { enabled: true } } : {}),
+    port: dashboard.publicPort,
+    internalPort: dashboard.internalPort,
+    tui: { enabled: dashboard.tuiEnabled },
   };
 }
 
@@ -163,15 +180,20 @@ function inspectHermesDashboard(
   dashboard: HermesDashboard,
 ): InterfaceInspection {
   const findings = hermesApiFindings(entry, dashboard.mode === "loopback-forwarded");
-  const api =
-    typeof entry.hermesApiPort === "number" &&
-    entry.hermesApiPort !== HERMES_INTERFACE_DEFAULTS.apiPort
-      ? { api: { port: entry.hermesApiPort } }
-      : {};
+  // v0 serves the API on its allocated port, or on its own default when none is recorded.
+  const api = {
+    api: {
+      port:
+        typeof entry.hermesApiPort === "number"
+          ? entry.hermesApiPort
+          : HERMES_INTERFACE_DEFAULTS.apiPort,
+    },
+  };
   if (dashboard.mode === "disabled") {
     return {
-      findings: [...findings, ...disabledHermesDashboardFindings(entry)],
-      ...(Object.keys(api).length ? { interfaces: api } : {}),
+      findings: [...findings, ...disabledHermesDashboardFindings(entry, dashboard)],
+      interfaces: { dashboard: { enabled: false as const }, ...api },
+      ...(isAllocatedLoopbackDashboard(entry, dashboard) ? { dashboard } : {}),
     };
   }
   const url = `http://127.0.0.1:${dashboard.publicPort}`;

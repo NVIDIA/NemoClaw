@@ -9,6 +9,7 @@ import {
   requireDist,
 } from "../../../../test/support/connect-flow-test-harness";
 import { HermesPortableRecoveryRollbackError } from "../../onboard/experimental/hermes-portable-lifecycle";
+import { OPENCLAW_GATEWAY_STARTUP_WAIT_SECONDS } from "./process-recovery";
 
 describe("connectSandbox probe-only observe mode", () => {
   let exitSpy: MockInstance;
@@ -200,6 +201,74 @@ describe("connectSandbox probe-only observe mode", () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
+  it.each([null, { name: "openclaw" }])(
+    "waits for a just-started OpenClaw gateway with session agent %j (#12280)",
+    async (sessionAgent) => {
+      const harness = createConnectHarness({
+        sessionAgent,
+        registryEntry: { stopped: true, gatewayPort: 8091 },
+        listOutput: "alpha Ready",
+      });
+
+      await expect(harness.connectSandbox("alpha", { probeOnly: true })).resolves.toBeUndefined();
+
+      expect(harness.waitForStartedNativeGatewayProcessSpy).toHaveBeenCalledWith(
+        "alpha",
+        "openclaw",
+        "nemoclaw-8091",
+        { defaultTimeoutSeconds: OPENCLAW_GATEWAY_STARTUP_WAIT_SECONDS, log: console.log },
+      );
+      expect(
+        harness.waitForStartedNativeGatewayProcessSpy.mock.invocationCallOrder[0],
+      ).toBeLessThan(harness.checkAndRecoverSpy.mock.invocationCallOrder[0]!);
+      expect(harness.publishLaunchReadinessSpy).toHaveBeenCalled();
+    },
+  );
+
+  it.each([false, null])(
+    "rejects a just-started OpenClaw with startup result %s (#12280)",
+    async (gatewayProcessSettlement) => {
+      const harness = createConnectHarness({
+        registryEntry: { stopped: true },
+        listOutput: "alpha Ready",
+        gatewayProcessSettlement,
+      });
+
+      await expect(harness.connectSandbox("alpha", { probeOnly: true })).rejects.toThrow(
+        "process.exit(1)",
+      );
+
+      expect(harness.waitForStartedNativeGatewayProcessSpy).toHaveBeenCalledOnce();
+      expect(harness.checkAndRecoverSpy).not.toHaveBeenCalled();
+      expect(harness.publishLaunchReadinessSpy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("continues stopped OpenClaw recovery when the startup wait is disabled (#12280)", async () => {
+    vi.stubEnv("NEMOCLAW_GATEWAY_RECOVERY_WAIT_SECONDS", "0");
+    const harness = createConnectHarness({
+      registryEntry: { stopped: true },
+      listOutput: "alpha Ready",
+      gatewayProcessSettlement: false,
+    });
+
+    await expect(harness.connectSandbox("alpha", { probeOnly: true })).resolves.toBeUndefined();
+
+    expect(harness.waitForStartedNativeGatewayProcessSpy).not.toHaveBeenCalled();
+    expect(harness.checkAndRecoverSpy).toHaveBeenCalledOnce();
+    expect(harness.registryEntries[0]?.stopped).toBe(false);
+    expect(harness.publishLaunchReadinessSpy).toHaveBeenCalled();
+  });
+
+  it("does not wait for startup when recovery did not start OpenClaw (#12280)", async () => {
+    const harness = createConnectHarness();
+
+    await expect(harness.connectSandbox("alpha", { probeOnly: true })).resolves.toBeUndefined();
+
+    expect(harness.waitForStartedNativeGatewayProcessSpy).not.toHaveBeenCalled();
+    expect(harness.checkAndRecoverSpy).toHaveBeenCalledOnce();
+  });
+
   it("waits for a just-started Hermes gateway before process recovery", async () => {
     const harness = createConnectHarness({
       agentName: "hermes",
@@ -219,6 +288,31 @@ describe("connectSandbox probe-only observe mode", () => {
     expect(harness.waitForStartedHermesGatewayProcessSpy.mock.invocationCallOrder[0]).toBeLessThan(
       harness.checkAndRecoverSpy.mock.invocationCallOrder[0]!,
     );
+    const recoveryOptions = harness.checkAndRecoverSpy.mock.calls[0]?.[1];
+    expect(recoveryOptions?.isSandboxGatewayRunningImpl).toBeTypeOf("function");
+    await expect(recoveryOptions?.isSandboxGatewayRunningImpl?.("alpha")).resolves.toBe(true);
+  });
+
+  it("reuses the Hermes process observation accepted by the start command", async () => {
+    const harness = createConnectHarness({
+      agentName: "hermes",
+      gatewayProcessSettlement: null,
+      sessionAgent: { name: "hermes" },
+      registryEntry: { stopped: true },
+      listOutput: "alpha Ready",
+    });
+
+    await expect(
+      harness.connectSandbox("alpha", {
+        managedHermesGatewayProcessObserved: true,
+        probeOnly: true,
+      }),
+    ).resolves.toBeUndefined();
+
+    expect(harness.waitForStartedHermesGatewayProcessSpy).toHaveBeenCalledOnce();
+    const recoveryOptions = harness.checkAndRecoverSpy.mock.calls[0]?.[1];
+    expect(recoveryOptions?.isSandboxGatewayRunningImpl).toBeTypeOf("function");
+    await expect(recoveryOptions?.isSandboxGatewayRunningImpl?.("alpha")).resolves.toBe(true);
   });
 
   it("stops before recovery when a just-started Hermes gateway stays stopped", async () => {
@@ -287,14 +381,14 @@ describe("connectSandbox probe-only observe mode", () => {
       dockerRuntime: { containerName: "openshell-alpha", running: false, paused: false },
       dockerStartStatus: 1,
       sandboxLifecycleStartStatus: 1,
-      expectedDockerStartCalls: 1,
+      expectedDockerStartCalls: 0,
     },
     {
       condition: "Docker reports no start status",
       dockerRuntime: { containerName: "openshell-alpha", running: false, paused: false },
       dockerStartStatus: null,
       sandboxLifecycleStartStatus: 1,
-      expectedDockerStartCalls: 1,
+      expectedDockerStartCalls: 0,
     },
     {
       condition: "the container is already running",
@@ -346,6 +440,7 @@ describe("connectSandbox probe-only observe mode", () => {
   it("fails before recovery when the initial Error persists after the start (#10466)", async () => {
     const harness = createConnectHarness({
       dockerRuntime: { containerName: "openshell-alpha", running: false, paused: false },
+      sandboxGetPhase: "Stopped",
       listOutputs: Array.from({ length: 21 }, () => "alpha Error"),
     });
 
@@ -367,19 +462,20 @@ describe("connectSandbox probe-only observe mode", () => {
     expect(harness.publishLaunchReadinessSpy).not.toHaveBeenCalled();
   });
 
-  it("continues readiness polling when neither start recovers the container (#8967)", async () => {
+  it("continues readiness polling when OpenShell cannot start the container (#8967)", async () => {
     const harness = createConnectHarness({
       dockerRuntime: { containerName: "openshell-alpha", running: false, paused: false },
       dockerStartStatus: 1,
       sandboxLifecycleStartStatus: 1,
+      sandboxGetPhase: "Stopped",
       listOutput: "alpha Ready",
     });
 
     await expect(harness.connectSandbox("alpha", { probeOnly: true })).resolves.toBeUndefined();
 
-    expect(harness.dockerStartSpy).toHaveBeenCalledOnce();
+    expect(harness.dockerStartSpy).not.toHaveBeenCalled();
     expect(harness.errorSpy.mock.calls.map(([line]) => String(line)).join("\n")).toContain(
-      "Docker could not start container 'openshell-alpha' (exit 1); continuing with readiness checks.",
+      "OpenShell could not start sandbox 'alpha': OpenShell is unavailable (Error, code 1).",
     );
     expect(
       harness.captureOpenshellSpy.mock.calls.some(
@@ -389,23 +485,21 @@ describe("connectSandbox probe-only observe mode", () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
-  it("falls back to Docker when OpenShell reports no lifecycle-start status (#8967)", async () => {
+  it("does not fall back to Docker when OpenShell reports no lifecycle-start status (#8967)", async () => {
     const harness = createConnectHarness({
       dockerRuntime: { containerName: "openshell-alpha", running: false, paused: false },
       sandboxLifecycleStartStatus: null,
+      sandboxGetPhase: "Stopped",
       listOutput: "alpha Ready",
     });
 
     await expect(harness.connectSandbox("alpha", { probeOnly: true })).resolves.toBeUndefined();
 
-    expect(harness.dockerStartSpy).toHaveBeenCalledOnce();
+    expect(harness.dockerStartSpy).not.toHaveBeenCalled();
     const lifecycleStartIndices = harness.captureOpenshellSpy.mock.calls.flatMap(([args], index) =>
       Array.isArray(args) && args[0] === "sandbox" && args[1] === "start" ? [index] : [],
     );
     expect(lifecycleStartIndices).toHaveLength(1);
-    expect(
-      harness.captureOpenshellSpy.mock.invocationCallOrder[lifecycleStartIndices[0]!],
-    ).toBeLessThan(harness.dockerStartSpy.mock.invocationCallOrder[0]!);
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
@@ -460,6 +554,35 @@ describe("connectSandbox probe-only observe mode", () => {
     expect(exitSpy).not.toHaveBeenCalled();
   });
 
+  it("starts a stopped sibling-root sandbox through its owning gateway", async () => {
+    const harness = createConnectHarness({
+      registryEntry: { gatewayName: "nemoclaw", gatewayPort: 8245 },
+      sandboxGetPhase: "Stopped",
+      listOutput: "alpha Ready",
+    });
+    const selectedRegistry = requireDist("../../src/lib/state/registry.js");
+    selectedRegistry.getSandbox.mockReturnValue(null);
+
+    await expect(harness.connectSandbox("alpha", { probeOnly: true })).resolves.toBeUndefined();
+
+    expect(harness.captureOpenshellSpy).toHaveBeenCalledWith(
+      ["sandbox", "get", "-g", "nemoclaw-8245", "alpha"],
+      expect.objectContaining({ ignoreError: true }),
+    );
+    expect(harness.connectManagedOpenShellSdkSpy).toHaveBeenCalledWith(
+      { kind: "named", gatewayName: "nemoclaw-8245" },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(harness.captureOpenshellSpy).toHaveBeenCalledWith([
+      "sandbox",
+      "start",
+      "-g",
+      "nemoclaw-8245",
+      "alpha",
+    ]);
+    expect(exitSpy).not.toHaveBeenCalled();
+  });
+
   it("suggests a longer equivalent retry when probe-only readiness times out", async () => {
     vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(300_001);
     const harness = createConnectHarness({ listOutput: "alpha Starting" });
@@ -473,4 +596,26 @@ describe("connectSandbox probe-only observe mode", () => {
     expect(errors).toContain("NEMOCLAW_CONNECT_TIMEOUT=600 nemoclaw alpha connect --probe-only");
     expect(harness.checkAndRecoverSpy).not.toHaveBeenCalled();
   });
+  it.each(["paired.clientMode", "secret-token"])(
+    "probe-only reports only allowlisted pairing field %s (#13668)",
+    async (field) => {
+      const harness = createConnectHarness({
+        readinessPublicationResult: {
+          kind: "evidence-failed",
+          diagnostic: {
+            stage: "publication-validation",
+            reason: "pairing-state-incompatible",
+            pairingMismatchField: field,
+          },
+        },
+      });
+      await expect(harness.connectSandbox("alpha", { probeOnly: true })).rejects.toThrow(
+        "process.exit(1)",
+      );
+      expect(harness.errorSpy).toHaveBeenCalledWith(
+        `  Readiness evidence: stage=publication-validation reason=pairing-state-incompatible${field === "paired.clientMode" ? " (paired.clientMode)" : ""}`,
+      );
+      expect(harness.errorSpy.mock.calls.flat().join("\n")).not.toContain("secret-token");
+    },
+  );
 });

@@ -122,7 +122,7 @@ describe("DGX Station documentation ownership", () => {
     expect(stationPreparation).toContain("## Next Step\n");
     expect(stationPreparation).not.toContain("## Next Steps\n");
     expect(stationPreparation).not.toContain(
-      "Station Express selects `nemotron-3-ultra-550b-a55b`",
+      "selects `nemotron-3-ultra-550b-a55b` for distributed serving",
     );
     expect(stationPreparation).not.toContain("owner-only pair state");
     expect(stationPreparation).not.toContain("Trusted Pair Boundary");
@@ -131,7 +131,13 @@ describe("DGX Station documentation ownership", () => {
     expect(dualStationVllmSetup).not.toContain(
       "Configure SSH host-key trust and non-interactive authentication",
     );
-    expect(dualStationVllmSetup).toContain("Station Express selects `nemotron-3-ultra-550b-a55b`");
+    expect(dualStationVllmSetup).toContain(
+      "selects `nemotron-3-ultra-550b-a55b` for distributed serving",
+    );
+    expect(dualStationVllmSetup).toContain(
+      "catalog's single-Station default, Nemotron 3.5 Super VL NVFP4",
+    );
+    expect(dualStationVllmSetup).toContain("legacy single-Station Ultra workload retains Ultra");
     expect(dualStationVllmSetup).toContain(
       "preparation binds the preparing non-root account's UID",
     );
@@ -269,7 +275,7 @@ describe("DGX Station documentation ownership", () => {
           expect(redirects?.filter((redirect) => redirect.source === source)).toEqual([
             {
               source,
-              destination: `${prefix}/get-started/additional-setup/${page}${destinationSuffix}`,
+              destination: `/nemoclaw/v0/user-guide/:variant/get-started/additional-setup/${page}${destinationSuffix}`,
             },
           ]);
         }
@@ -277,8 +283,8 @@ describe("DGX Station documentation ownership", () => {
     }
 
     for (const [legacyPrefix, destinationPrefix] of [
-      ["/nemoclaw/latest", "/nemoclaw/latest/user-guide/openclaw"],
-      ["/nemoclaw", "/nemoclaw/user-guide/openclaw"],
+      ["/nemoclaw/latest", "/nemoclaw/v0/user-guide/openclaw"],
+      ["/nemoclaw", "/nemoclaw/v0/user-guide/openclaw"],
     ]) {
       for (const page of pages) {
         for (const suffix of ["", ".html", "/index.html", ".md", ".mdx"]) {
