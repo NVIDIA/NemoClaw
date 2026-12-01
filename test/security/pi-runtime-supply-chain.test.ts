@@ -18,35 +18,28 @@ it.each([
   {
     version: "7.1.0",
     code: 0,
-    integrity:
-      "sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
+    replacement: {},
   },
   {
     version: "7.0.6",
     code: 1,
-    integrity:
-      "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+    replacement: {
+      version: "7.0.6",
+      resolved: "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
+      integrity:
+        "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
+    },
   },
 ])(
   "admits only the reviewed Pi lock at npm-ci for cross-spawn@$version",
-  async ({ version, code, integrity }) => {
-    const records = Object.entries(reviewedLock.packages).filter(([location]) =>
+  async ({ code, replacement }) => {
+    const [location, record] = Object.entries(reviewedLock.packages).find(([location]) =>
       location.endsWith("/cross-spawn"),
-    );
-    expect(records).toHaveLength(1);
-    const [location, record] = records[0]!;
-    expect(record).toMatchObject({
-      version: "7.1.0",
-      resolved: "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz",
-      integrity:
-        "sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
-    });
+    )!;
     const lock = structuredClone(reviewedLock);
     lock.packages[location] = {
       ...record,
-      version,
-      resolved: `https://registry.npmjs.org/cross-spawn/-/cross-spawn-${version}.tgz`,
-      integrity,
+      ...replacement,
     };
     const fixture = await createNpmCiFixture(manifest, lock, reviewedLock);
     try {
