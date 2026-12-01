@@ -272,6 +272,56 @@ describe("Spark candidate-bound dispatch evidence", () => {
       sparkVectors.request,
     );
   });
+  it("retains a completed Spark cleanup result when the artifact download fails", async () => {
+    const directory = artifactDirectory();
+    const status = {
+      ...sparkVectors.completedStatus,
+      conclusion: "cleanup-failed",
+      cleanup: "failed",
+    };
+    await expect(
+      runDispatchClient({
+        request: parseDgxSparkDispatchRequest(sparkVectors.request),
+        baseUrl: new URL("https://example.test"),
+        artifactDirectory: directory,
+        receiptName: "spark.json",
+        archiveName: "spark.tar.gz",
+        requestImpl: vi
+          .fn<typeof dispatcherRequest>()
+          .mockResolvedValueOnce({ job: status })
+          .mockImplementationOnce(async ({ path }) => {
+            expect(path).toBe(`v1/jobs/${status.jobId}/artifact`);
+            throw new Error("artifact unavailable");
+          }),
+      }),
+    ).rejects.toThrow("artifact unavailable");
+    const receipt = JSON.parse(fs.readFileSync(path.join(directory, "spark.json"), "utf8"));
+    expect(receipt.status).toEqual(status);
+  });
+
+  it("retains terminal cleanup failure when the Spark artifact claims success", async () => {
+    const directory = artifactDirectory();
+    const status = {
+      ...sparkVectors.completedStatus,
+      conclusion: "cleanup-failed",
+      cleanup: "failed",
+    };
+    await expect(
+      runDispatchClient({
+        request: parseDgxSparkDispatchRequest(sparkVectors.request),
+        baseUrl: new URL("https://example.test"),
+        artifactDirectory: directory,
+        receiptName: "spark.json",
+        archiveName: "spark.tar.gz",
+        requestImpl: async ({ path }) =>
+          path.endsWith("/artifact") ? sparkVectors.artifact : { job: status },
+      }),
+    ).rejects.toThrow("terminal status");
+    const receipt = JSON.parse(fs.readFileSync(path.join(directory, "spark.json"), "utf8"));
+    expect(receipt.status).toEqual(status);
+    expect(fs.existsSync(path.join(directory, "spark.tar.gz"))).toBe(false);
+  });
+
   const sparkRequest = {
     ...request,
     schemaVersion: 4,

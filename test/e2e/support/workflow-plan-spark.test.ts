@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, it } from "vitest";
+import { focusedE2eJobsForChangedFiles } from "../../../tools/e2e/workflow-boundary.mts";
 import {
   buildE2eWorkflowPlan,
   releaseRequiredWorkflowJobs,
@@ -18,4 +19,14 @@ it("keeps Spark qualification explicit and records its own hardware coverage", (
   expect(plan.explicitOnlyJobs).toContain("spark-vllm-extra-arguments");
   expect(releaseRequiredWorkflowJobs()).not.toContain("spark-vllm-extra-arguments");
   expect(renderE2eWorkflowPlanSummary(plan)).toContain("spark-vllm-extra-arguments");
+});
+
+it("keeps Station coverage for a change to the shared live test", () => {
+  const changedFiles = ["test/e2e/live/dgx-express.test.ts"];
+  expect(focusedE2eJobsForChangedFiles(changedFiles).map((job) => job.id)).toEqual([
+    "dgx-station-express",
+  ]);
+  expect(buildE2eWorkflowPlan({}, { changedFiles }).selectedJobs).not.toContain(
+    "spark-vllm-extra-arguments",
+  );
 });

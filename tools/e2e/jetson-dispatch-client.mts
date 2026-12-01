@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   decodeJetsonArtifactArchive,
@@ -504,7 +505,7 @@ export async function runDispatchClient(options: {
     const dispatched = submission.status;
     console.log(`${request.target} dispatch accepted as ${jobId}`);
     const deadline = Date.now() + (options.waitMs ?? MAX_WAIT_MS);
-    await pollJetsonDispatch({
+    const terminalStatus = await pollJetsonDispatch({
       baseUrl,
       cancel: cancelDispatch,
       deadlineMs: deadline,
@@ -514,6 +515,11 @@ export async function runDispatchClient(options: {
       stopping: () => stopping,
     });
 
+    writePrivateRegularFile(
+      receiptFile,
+      `${JSON.stringify({ schemaVersion: 1, jobId, request, status: terminalStatus }, null, 2)}\n`,
+    );
+
     const artifactValue = await requestImpl({
       baseUrl,
       method: "GET",
@@ -521,6 +527,13 @@ export async function runDispatchClient(options: {
       maxBytes: MAX_JETSON_DISPATCH_ARTIFACT_RESPONSE_BYTES,
     });
     const artifact: DispatchArtifact = parseDispatchArtifact(artifactValue, jobId);
+    if (!isDeepStrictEqual(artifact.status, terminalStatus)) {
+      writePrivateRegularFile(
+        receiptFile,
+        `${JSON.stringify({ status: terminalStatus, artifactStatus: artifact.status }, null, 2)}\n`,
+      );
+      throw new Error(`Dispatch artifact disagrees with the terminal status for ${jobId}`);
+    }
     const { artifactArchiveBase64, ...artifactReceipt } = artifact;
     writePrivateRegularFile(receiptFile, `${JSON.stringify(artifactReceipt, null, 2)}\n`);
     if (artifactArchiveBase64 !== undefined) {

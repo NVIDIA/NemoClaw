@@ -51,7 +51,10 @@ The receiver must verify the OIDC audience and trusted main workflow identity, t
 It must prepare and build that candidate without exposing controller credentials to candidate code.
 Use a dedicated DGX Spark GB10 reporting at least 60 GB and less than 64 GB of unified memory.
 Prepare Docker, NVIDIA Container Toolkit, OpenShell, sufficient model storage, and a clean runner account with no unrelated sandbox or `nemoclaw-vllm` container.
-Run the candidate's canonical entrypoint with `E2E_TARGET_ID=spark-vllm-extra-arguments`:
+Supply `E2E_MANAGED_IMAGE_REVISION` and its verified `E2E_MANAGED_IMAGE_COHORT_RECEIPT` for the OpenClaw `linux/arm64` image.
+Attach the test to the operator's foreground terminal. The operator must reserve the gateway exclusively before onboarding.
+During teardown, the operator uses a separate management terminal to remove the sandbox with the ID the test captured, then confirms that ID in the foreground terminal. The test verifies removal.
+Run the candidate's entrypoint in that terminal:
 
 ```bash
 E2E_JOB=1 NEMOCLAW_RUN_LIVE_E2E=1 E2E_TARGET_ID=spark-vllm-extra-arguments npx tsx tools/e2e/live-vitest-invocation.mts run --test-path test/e2e/live/dgx-express.test.ts --selector '^spark-vllm-extra-arguments:'

@@ -81,7 +81,14 @@ function validateDgxDispatchBoundary(workflow: unknown, target: string): string[
       env.E2E_TEST_FILE,
       env.E2E_AGENT_RUNTIME,
     ],
-    ["1", target, "0", "agnostic", "test/e2e/live/dgx-express.test.ts", "openclaw"],
+    [
+      "1",
+      target,
+      "0",
+      "agnostic",
+      spark ? undefined : "test/e2e/live/dgx-express.test.ts",
+      "openclaw",
+    ],
     `${platform} must be an explicit-only external E2E target`,
   );
   requireEqual(
