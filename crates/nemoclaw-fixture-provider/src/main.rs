@@ -63,7 +63,6 @@ impl Backend for Fixture {
         capacity.set_gpus(vec![Gpu {
             index: 0,
             uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
-            pci_device_id: None,
             name: "NVIDIA GB10".into(),
             driver_major: if self.mode() == "old-driver" {
                 570

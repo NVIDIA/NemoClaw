@@ -299,7 +299,7 @@ They don't enable a full compute tray or NVL72 rack.
 
 System profiles fix ARM64.
 An optional `architecture` must agree.
-They check GPU family and CPU architecture, not chassis identity.
+They check GPU family and CPU architecture. Spark firmware can identify a placeholder GPU as described below.
 `dgx-station` shares the `gb300` checks and excludes earlier Volta and A100 Stations.
 GPU-only profiles require `architecture` because GPU identity doesn't determine the host CPU.
 There are no `spark`, `gb100`, or B100/B200/B300 profile names.
@@ -307,16 +307,18 @@ There are no `spark`, `gb100`, or B100/B200/B300 profile names.
 The runtime reads the GPU family from the name that `nvidia-smi --query-gpu=name` reports in the model container.
 `dgx-spark` accepts `NVIDIA GB10`, and `rtx-spark` requires one of the N1X names below.
 The other profiles accept a name that starts with their family, such as `NVIDIA H100 80GB HBM3` for `h100`.
-For the placeholder name `NVIDIA JMJWOA-Generic-GPU`, the collector also queries `pci.device_id` and matches the result by GPU UUID.
-The placeholder qualifies as GB10 only with device/vendor ID `0x2E1210DE` and compute capability 12.1; this applies to both hardware profiles and recipes requiring `NVIDIA GB10`.
-Missing or different PCI identities remain unsupported.
+An `NVIDIA JMJWOA-Generic-*` placeholder qualifies as GB10 only when the execution host's firmware identifies DGX Spark, exactly one GPU is observed, and its compute capability is 12.1.
+This applies to both hardware profiles and recipes requiring `NVIDIA GB10`.
+The collector reads `/sys/class/dmi/id/{product_name,product_family,board_name}` and `/sys/firmware/devicetree/base/model` on the execution host, including inside the model container and over SSH.
+At least one value must identify DGX Spark; missing or conflicting firmware identities do not qualify a placeholder.
 Check the identity before applying, on the host whose Docker engine runs the service:
 
 ```sh
-nvidia-smi --query-gpu=name,pci.device_id,compute_cap,driver_version --format=csv,noheader
+nvidia-smi --query-gpu=name,compute_cap,driver_version --format=csv,noheader
+cat /sys/class/dmi/id/product_name
 ```
 
-The named GPU must report `NVIDIA GB10`, or the placeholder with the PCI identity above, and driver major 580 or newer.
+The named GPU must report `NVIDIA GB10`, or the placeholder with the firmware identity above, and driver major 580 or newer.
 The profile's architecture, compute, and memory checks still apply.
 
 The `rtx-spark` profile accepts the base `NVIDIA RTX Spark N1X` identity and the documented 5120-core and 6144-core GPU names from NVIDIA's [GPU identification guide](https://docs.nvidia.com/rtx-spark/rtx-spark-porting-guide/latest/gpu-identification.html) and [pinned system-readiness reference](https://github.com/NVIDIA/NemoClaw/blob/4ce30c292c0a518ee713f2d10460d473bb904637/docs/reference/system-readiness.mdx).

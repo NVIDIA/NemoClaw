@@ -22,16 +22,16 @@ root=$(docker info --format '{{.DockerRootDir}}')
 case $root in /*) ;; *) exit 1 ;; esac
 section disk; stat -f -c '%a %S' -- "$root"
 section memory; head -c 65537 /proc/meminfo
-section gpu; rows=$(smi --query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version)
-printf '%s\n' "$rows"
-case "$rows" in
-  *'NVIDIA JMJWOA-Generic-GPU'*) section pci; smi --query-gpu=uuid,pci.device_id ;;
-esac
+for field in product_name product_family board_name; do
+  section "$field"; head -c 258 "/sys/class/dmi/id/$field" 2>/dev/null || :
+done
+section model; head -c 258 /sys/firmware/devicetree/base/model 2>/dev/null || :
+section gpu; smi --query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version
 section processes; smi --query-compute-apps=pid
 "#;
 
 const MARKER: &str = "\n==nemoclaw:";
-const SECTIONS: [&str; 10] = [
+const SECTIONS: [&str; 13] = [
     "os",
     "machine",
     "context",
@@ -40,7 +40,10 @@ const SECTIONS: [&str; 10] = [
     "disk",
     "memory",
     "gpu",
-    "pci",
+    "product_name",
+    "product_family",
+    "board_name",
+    "model",
     "processes",
 ];
 
@@ -166,13 +169,12 @@ fn decode(bytes: &[u8]) -> Result<HostObservation, Error> {
     let mut capacity = super::read_memory(memory.as_bytes())?;
     capacity.architecture = daemon_architecture.into();
     super::nvidia::apply_observations(&mut capacity, get("gpu")?, get("processes")?)?;
-    if capacity
-        .gpus
-        .iter()
-        .any(|gpu| gpu.name == "NVIDIA JMJWOA-Generic-GPU")
-    {
-        super::nvidia::apply_pci_ids(&mut capacity, get("pci")?)?;
-    }
+    capacity.firmware = super::firmware::FirmwareIdentity::from_observations([
+        get("product_name")?,
+        get("product_family")?,
+        get("board_name")?,
+        get("model")?,
+    ]);
     capacity.disk_free = disk_free;
     Ok(HostObservation {
         engine_id: info.id,
@@ -229,6 +231,9 @@ mod tests {
             _ => None,
         };
         push(&mut text, "gpu", gpu);
+        for name in ["product_name", "product_family", "board_name", "model"] {
+            push(&mut text, name, Some(field(name).unwrap_or_default()));
+        }
         push(&mut text, "processes", field("processes"));
         text.into_bytes()
     }
@@ -247,21 +252,33 @@ mod tests {
     }
 
     #[test]
-    fn ssh_observation_uses_pci_identity_for_the_reported_spark_placeholder() {
+    fn ssh_observation_uses_remote_firmware_for_the_spark_placeholder() {
         let mut value = spark();
         value["gpu"] = json!("NVIDIA JMJWOA-Generic-GPU");
-        let mut bytes = output(&value);
-        bytes.extend_from_slice(
-            b"\n==nemoclaw:pci==\nGPU-00000000-0000-0000-0000-000000000000, 0x2E1210DE\n",
-        );
-        let capacity = super::decode(&bytes).unwrap().capacity;
+        value["product_name"] = json!("NVIDIA_DGX_Spark\n");
+        value["product_family"] = json!("DGX Spark\n");
+        value["board_name"] = json!("P4242\n");
+        let capacity = decode(&value).unwrap().capacity;
         let hardware = nemoclaw_runtime::vllm::ServiceHardware::Profile {
             profile: nemoclaw_runtime::vllm::HardwareProfile::DgxSpark,
             architecture: None,
             min_gpu_memory_bytes: None,
         };
         hardware.check_compatibility(&capacity).unwrap();
-        assert!(super::decode(&output(&value)).is_err());
+        value["model"] = json!("Jetson\0");
+        assert!(
+            hardware
+                .check_compatibility(&decode(&value).unwrap().capacity)
+                .is_err()
+        );
+        for name in ["product_name", "product_family", "board_name", "model"] {
+            value.as_object_mut().unwrap().remove(name);
+        }
+        assert!(
+            hardware
+                .check_compatibility(&decode(&value).unwrap().capacity)
+                .is_err()
+        );
     }
 
     #[test]
@@ -371,20 +388,6 @@ mod tests {
     }
     #[cfg(target_os = "linux")]
     impl FakeHost {
-        fn spark_placeholder() -> Self {
-            let inventory = crate::hardware::fake_nvidia_smi(&[
-                "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 580.142",
-            ]);
-            Self::new(&format!(
-                r#"
-if [ "$1" = --query-gpu=uuid,pci.device_id ]; then
-  printf '%s\n' 'GPU-00000000-0000-0000-0000-000000000000, 0x2E1210DE'
-  exit 0
-fi
-{inventory}"#
-            ))
-        }
-
         fn new(nvidia_smi: &str) -> Self {
             use std::fs;
             let root = tempfile::tempdir().unwrap();
@@ -403,6 +406,10 @@ fi
                     ),
                 ),
                 ("nvidia-smi", nvidia_smi.into()),
+                (
+                    "head",
+                    "case \"$3\" in\n/sys/class/dmi/id/product_name) printf 'NVIDIA_DGX_Spark\\n' ;;\n/sys/class/dmi/id/product_family) printf 'DGX Spark\\n' ;;\n/sys/class/dmi/id/board_name) printf 'P4242\\n' ;;\n/sys/firmware/devicetree/base/model) exit 1 ;;\n*) exec /usr/bin/head \"$@\" ;;\nesac\n".into(),
+                ),
             ];
             for (name, body) in fakes {
                 crate::executable::write_executable(
@@ -465,8 +472,10 @@ fi
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn collector_script_reads_pci_identity_for_a_placeholder_gpu() {
-        let host = FakeHost::spark_placeholder();
+    fn collector_script_reads_remote_firmware_for_a_placeholder_gpu() {
+        let host = FakeHost::new(&crate::hardware::fake_nvidia_smi(&[
+            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 580.142",
+        ]));
         let result = host.run(&remote_command(Some("0")));
         assert!(
             result.status.success(),
@@ -474,11 +483,11 @@ fi
             String::from_utf8_lossy(&result.stderr)
         );
         let capacity = super::decode(&result.stdout).unwrap().capacity;
-        assert!(capacity.gpus[0].matches_name("NVIDIA GB10"));
-        assert!(
-            host.calls()
-                .contains("--query-gpu=uuid,pci.device_id --format=csv,noheader,nounits --id=0")
+        assert_eq!(
+            capacity.firmware,
+            super::super::firmware::FirmwareIdentity::DgxSpark
         );
+        assert!(capacity.matches_gpu_name(&capacity.gpus[0], "NVIDIA GB10"));
     }
 
     /// A named GPU limits every `nvidia-smi` query to that GPU. Without one,

@@ -90,7 +90,6 @@ fn dedicated_gpu_checks_use_vram_and_preserve_host_memory_protection() {
     capacity.set_gpus(vec![Gpu {
         index: 0,
         uuid: "GPU-79b44e99-d10d-a381-8cd6-5ccb073eaea3".into(),
-        pci_device_id: None,
         name: "NVIDIA fixture GPU".into(),
         driver_major: 580,
         compute_capability: 90,

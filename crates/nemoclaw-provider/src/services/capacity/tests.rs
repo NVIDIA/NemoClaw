@@ -53,7 +53,6 @@ pub(crate) fn capacity() -> Capacity {
         gpus: vec![Gpu {
             index: 0,
             uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
-            pci_device_id: None,
             name: "NVIDIA GB10".into(),
             driver_major: 580,
             compute_capability: 121,
@@ -162,7 +161,6 @@ fn h100(index: u32, total_gib: u64) -> Gpu {
     Gpu {
         index,
         uuid: uuid(index),
-        pci_device_id: None,
         name: "NVIDIA H100 80GB HBM3".into(),
         driver_major: 580,
         compute_capability: 90,

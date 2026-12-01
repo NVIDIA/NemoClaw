@@ -3,12 +3,13 @@
 
 use nemoclaw_runtime::{
     RuntimeSpec,
-    hardware::{Capacity, GIB, nvidia},
+    hardware::{Capacity, GIB, firmware::FirmwareIdentity, nvidia},
 };
 use serde_json::json;
 
 fn capacity() -> Capacity {
     let mut capacity = Capacity {
+        firmware: FirmwareIdentity::DgxSpark,
         architecture: "arm64".into(),
         total: 128 * GIB,
         available: 120 * GIB,
@@ -21,12 +22,11 @@ fn capacity() -> Capacity {
         "",
     )
     .unwrap();
-    capacity.gpus[0].pci_device_id = Some(0x2E1210DE);
     capacity
 }
 
 #[test]
-fn dgx_spark_admits_the_placeholder_only_with_the_gb10_pci_identity() {
+fn dgx_spark_admits_a_single_placeholder_with_spark_firmware() {
     let fixture: serde_json::Value =
         serde_saphyr::from_str(include_str!("fixtures/vllm.yaml")).unwrap();
     for recipe in [false, true] {
@@ -40,29 +40,34 @@ fn dgx_spark_admits_the_placeholder_only_with_the_gb10_pci_identity() {
         };
         service
             .check_capacity(&capacity(), true, 0, 0)
-            .expect("GB10 PCI identity must qualify the placeholder for profiles and recipes");
+            .expect("Spark firmware must qualify the placeholder for profiles and recipes");
+        let mut variant = capacity();
+        variant.gpus[0].name = "NVIDIA JMJWOA-Generic-GB10".into();
+        service.check_capacity(&variant, true, 0, 0).unwrap();
         for mismatch in [
-            "missing-id",
-            "device",
-            "vendor",
+            "unknown",
+            "other",
+            "conflict",
+            "station",
+            "jetson",
             "name",
+            "empty-suffix",
             "compute",
-            "driver",
-            "architecture",
-            "total",
-            "available",
+            "higher-compute",
+            "two-gpus",
         ] {
             let mut bad = capacity();
             match mismatch {
-                "missing-id" => bad.gpus[0].pci_device_id = None,
-                "device" => bad.gpus[0].pci_device_id = Some(0x2E1310DE),
-                "vendor" => bad.gpus[0].pci_device_id = Some(0x2E120001),
+                "unknown" => bad.firmware = FirmwareIdentity::Unknown,
+                "other" => bad.firmware = FirmwareIdentity::Other,
+                "conflict" => bad.firmware = FirmwareIdentity::Conflict,
+                "station" => bad.firmware = FirmwareIdentity::DgxStation,
+                "jetson" => bad.firmware = FirmwareIdentity::Jetson,
                 "name" => bad.gpus[0].name = "unrecognized GPU".into(),
+                "empty-suffix" => bad.gpus[0].name = "NVIDIA JMJWOA-Generic-".into(),
                 "compute" => bad.gpus[0].compute_capability = 120,
-                "driver" => bad.gpus[0].driver_major = 579,
-                "architecture" => bad.architecture = "amd64".into(),
-                "total" => bad.total = 117 * GIB,
-                "available" => bad.available = GIB,
+                "higher-compute" => bad.gpus[0].compute_capability = 122,
+                "two-gpus" => bad.gpus.push(bad.gpus[0].clone()),
                 _ => unreachable!(),
             }
             assert!(

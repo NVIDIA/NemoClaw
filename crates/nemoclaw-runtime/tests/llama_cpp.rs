@@ -101,7 +101,6 @@ fn admission_checks_one_gpu_host_headroom_and_remaining_disk() {
     c.set_gpus(vec![Gpu {
         index: 0,
         uuid: "GPU-test".into(),
-        pci_device_id: None,
         name: "NVIDIA L40S".into(),
         driver_major: 580,
         compute_capability: 89,

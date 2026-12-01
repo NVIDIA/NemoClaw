@@ -144,7 +144,7 @@ fn check_compatibility(service: &Service, c: &Capacity) -> Result<(), Error> {
         if c.architecture != required.architecture
             || c.total < required.min_host_memory_gi_b * GIB
             || gpus.iter().any(|gpu| {
-                !gpu.matches_name(&required.gpu)
+                !c.matches_gpu_name(gpu, &required.gpu)
                     || (gpu.driver_major as u64) < required.min_driver_major
             })
         {

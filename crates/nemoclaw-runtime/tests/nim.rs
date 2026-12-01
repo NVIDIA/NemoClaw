@@ -88,7 +88,6 @@ fn native_profile_admission_requires_gpu_host_headroom_and_cache_reserve() {
     capacity.set_gpus(vec![Gpu {
         index: 0,
         uuid: "GPU-test".into(),
-        pci_device_id: None,
         name: "NVIDIA L40S".into(),
         driver_major: 580,
         compute_capability: 89,
@@ -108,7 +107,6 @@ fn native_profile_admission_requires_gpu_host_headroom_and_cache_reserve() {
     capacity.set_gpus(vec![Gpu {
         index: 0,
         uuid: "GPU-small".into(),
-        pci_device_id: None,
         name: "small".into(),
         driver_major: 580,
         compute_capability: 89,
