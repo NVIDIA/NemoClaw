@@ -15,6 +15,8 @@ import {
   printableDispatchError,
 } from "./jetson-dispatch-client.mts";
 
+export const DGX_SPARK_DISPATCH_WAIT_MINUTES = 75;
+
 export function dgxSparkDispatchRequestFromEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
 ) {
@@ -32,7 +34,7 @@ async function main(): Promise<void> {
   const tokenProvider = createGitHubOidcTokenProvider({ audience: DGX_SPARK_DISPATCH_AUDIENCE });
   await runDispatchClient({
     request: dgxSparkDispatchRequestFromEnvironment(),
-    waitMs: 90 * 60_000,
+    waitMs: DGX_SPARK_DISPATCH_WAIT_MINUTES * 60_000,
     baseUrl: dispatcherBaseUrl(process.env.DGX_SPARK_DISPATCH_URL, "DGX_SPARK_DISPATCH_URL"),
     artifactDirectory: process.env.E2E_ARTIFACT_DIR ?? "",
     receiptName: "dgx-spark-dispatch.json",

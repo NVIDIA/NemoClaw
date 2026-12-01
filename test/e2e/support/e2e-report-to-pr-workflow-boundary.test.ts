@@ -987,6 +987,47 @@ function hostedCandidatePr() {
   };
 }
 
+it.each([
+  ["JOBS", "success"],
+  ["JOBS", "failure"],
+  ["JOBS", "skipped"],
+  ["JOB_TARGETS", "success"],
+  ["JOB_TARGETS", "failure"],
+  ["JOB_TARGETS", "skipped"],
+])(
+  "reports the selected Spark result for the matching PR through %s on %s",
+  async (selector, result) => {
+    const target = "spark-vllm-extra-arguments";
+    const env = {
+      ...HOSTED_CANDIDATE_ENV,
+      JOB_TARGETS: "",
+      [selector]: target,
+      SELECTED_WORKFLOW_JOBS: JSON.stringify([target]),
+    };
+    const core = { info: vi.fn(), setFailed: vi.fn(), warning: vi.fn() };
+    const github = reportGithub({ get: vi.fn(async () => ({ data: hostedCandidatePr() })) });
+    expect(await resolveReportPr({ github, context: REPORT_CONTEXT, core, env })).toBe(12886);
+    const report = renderE2eReport({
+      context: REPORT_CONTEXT,
+      env,
+      apiJobs: [],
+      apiJobsLoaded: true,
+      needs: {
+        "generate-matrix": { result: "success" },
+        "base-image-publication": { result: "success" },
+        "catalogue-hosted-inference": { result: "skipped" },
+        [target]: { result },
+      },
+    });
+    const row = report.body
+      .split("\n")
+      .find((line) => line.startsWith("|") && line.includes(target));
+    expect(row).toContain(" " + result + " |");
+    expect(report.body).not.toContain("| catalogue-hosted-inference |");
+    expect(report.body.includes("tests passed")).toBe(result === "success");
+  },
+);
+
 it.each(["failure", "cancelled"])(
   "reports the Spark plan %s alongside a skipped runner for the exact PR",
   async (result) => {

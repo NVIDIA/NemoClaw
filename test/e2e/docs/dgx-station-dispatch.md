@@ -66,7 +66,7 @@ The controller checks the returned job identity and requires an archive for a su
 It saves `dgx-spark-dispatch.json` and `dgx-spark-e2e-artifacts.tar.gz` for upload, including the receipt when execution fails.
 OIDC tokens stay in controller memory and are not part of the request or saved receipt.
 
-Allow the existing 65-minute scenario deadline, cleanup, and evidence transfer within the controller's 90-minute wait and 95-minute job deadline.
+The 95-minute job allows up to four minutes each for checkout, Node setup, and npm setup. The controller counts submission against its 75-minute wait, which includes the 65-minute scenario. Its 77-minute step leaves two minutes for cancellation and the recovery receipt. Even if setup and dispatch use their full budgets, six minutes remain to upload the artifacts.
 A controller deadline, cancellation, or ambiguous submission requests cancellation of the same job and retains its recovery receipt.
 A failed or missing cleanup result cannot become successful qualification.
 Local support tests and a standalone hardware run do not prove deployment or successful execution of this trusted dispatch path.

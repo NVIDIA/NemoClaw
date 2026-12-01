@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import {
   validateDgxStationDispatchBoundary,
   validateDgxSparkDispatchBoundary,
 } from "../../../tools/e2e/dgx-station-workflow-boundary.mts";
 import { validateE2eWorkflow } from "../../../tools/e2e/workflow-boundary.mts";
-import { buildE2eWorkflowPlan } from "../../../tools/e2e/workflow-plan.mts";
+import { buildE2eWorkflowPlan, selectedWorkflowJobs } from "../../../tools/e2e/workflow-plan.mts";
 import { readWorkflow } from "../../helpers/e2e-workflow-contract.ts";
 
 describe("Station workflow authorization and ownership", () => {
@@ -187,6 +188,51 @@ it.each(["jobs", "targets"] as const)(
 );
 
 describe("Spark workflow authorization and evidence", () => {
+  it("admits a Spark-only plan at the trusted PR reporting job", () => {
+    const target = "spark-vllm-extra-arguments";
+    const plan = buildE2eWorkflowPlan({ jobs: target });
+    const { jobs } = readWorkflow() as { jobs: Record<string, { if: string }> };
+    const condition = jobs["report-to-pr"].if
+      .slice(3, -2)
+      .replaceAll("needs.generate-matrix", "needs.matrix");
+    const result = execFileSync(
+      process.execPath,
+      [
+        "--permission",
+        "--input-type=module",
+        "-e",
+        `import { readFileSync } from "node:fs";
+       import { runInNewContext } from "node:vm";
+       const { condition, selected } = JSON.parse(readFileSync(0, "utf8"));
+       const repo = "NVIDIA/NemoClaw";
+       const context = { github: { repository: repo, ref: "refs/heads/main", event_name: "workflow_dispatch" },
+         inputs: { checkout_sha: "a".repeat(40), base_sha: "b".repeat(40), checkout_repository: repo },
+         needs: { matrix: { result: "success", outputs: { selected_workflow_jobs: JSON.stringify(selected) } } },
+         always: () => true, fromJSON: JSON.parse, contains: (items, id) => items.includes(id) };
+       process.stdout.write(String(runInNewContext(condition, context, { timeout: 1000 })));`,
+      ],
+      {
+        env: {},
+        encoding: "utf8",
+        timeout: 5000,
+        input: JSON.stringify({ condition, selected: selectedWorkflowJobs(plan) }),
+      },
+    );
+    expect(result).toBe("true");
+  });
+
+  it.each([76, 78])(
+    "rejects a %i-minute Spark dispatch step that starves cancellation or upload",
+    (minutes) => {
+      const workflow = readWorkflow();
+      const { jobs } = workflow as { jobs: Record<string, { steps: Record<string, unknown>[] }> };
+      jobs["spark-vllm-extra-arguments"].steps[3]["timeout-minutes"] = minutes;
+      expect(validateDgxSparkDispatchBoundary(workflow)).toContain(
+        "Spark dispatch must reserve time for recovery and upload",
+      );
+    },
+  );
+
   it("rejects Spark dispatch without an explicit same-repository candidate", () => {
     const workflow = readWorkflow();
     const job = (workflow.jobs as Record<string, { if: string }>)["spark-vllm-extra-arguments"];

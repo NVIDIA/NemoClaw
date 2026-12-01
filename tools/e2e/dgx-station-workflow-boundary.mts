@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { DGX_SPARK_DISPATCH_WAIT_MINUTES } from "./dgx-spark-dispatch-client.mts";
 import { E2E_ACTION_PROVENANCE } from "./workflow-boundary-policy.mts";
 
 const TARGET = "dgx-station-express";
@@ -110,6 +111,7 @@ function validateDgxDispatchBoundary(workflow: unknown, target: string): string[
     checkout,
     {
       name: `Check out trusted ${platform} controller`,
+      ...(spark ? { "timeout-minutes": 4 } : {}),
       uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
       with: {
         repository: "NVIDIA/NemoClaw",
@@ -123,6 +125,7 @@ function validateDgxDispatchBoundary(workflow: unknown, target: string): string[
     step(`Set up Node for ${platform} controller`),
     {
       name: `Set up Node for ${platform} controller`,
+      ...(spark ? { "timeout-minutes": 4 } : {}),
       uses: "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020",
       with: { "node-version": "24.22.1" },
     },
@@ -130,10 +133,27 @@ function validateDgxDispatchBoundary(workflow: unknown, target: string): string[
   );
   requireEqual(
     step("Install reviewed npm"),
-    { name: "Install reviewed npm", uses: E2E_ACTION_PROVENANCE.reviewedNpmSetup.reference },
+    {
+      name: "Install reviewed npm",
+      ...(spark ? { "timeout-minutes": 4 } : {}),
+      uses: E2E_ACTION_PROVENANCE.reviewedNpmSetup.reference,
+    },
     `${platform} controller must install reviewed npm immutably`,
   );
   const dispatch = step(`Dispatch exact commit to ${platform} through operator backend`);
+  if (spark) {
+    const dispatchMinutes = dispatch["timeout-minutes"];
+    // The three setup steps above each have a four-minute limit.
+    const setupMinutes = 3 * 4;
+    if (
+      typeof dispatchMinutes !== "number" ||
+      !Number.isInteger(dispatchMinutes) ||
+      dispatchMinutes < DGX_SPARK_DISPATCH_WAIT_MINUTES + 2 ||
+      setupMinutes + dispatchMinutes + 6 > Number(job["timeout-minutes"])
+    ) {
+      errors.push("Spark dispatch must reserve time for recovery and upload");
+    }
+  }
   requireEqual(
     dispatch.env,
     {

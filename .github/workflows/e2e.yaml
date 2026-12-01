@@ -6825,6 +6825,7 @@ jobs:
       E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: Dedicated DGX Spark GB10 reporting 60 GB to below 64 GB unified memory
     steps:
       - name: Check out trusted Spark controller
+        timeout-minutes: 4
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NVIDIA/NemoClaw
@@ -6832,14 +6833,17 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node for Spark controller
+        timeout-minutes: 4
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.22.1
 
       - name: Install reviewed npm
+        timeout-minutes: 4
         uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
 
       - name: Dispatch exact commit to Spark through operator backend
+        timeout-minutes: 77
         env:
           E2E_ARTIFACT_DIR: ${{ runner.temp }}/e2e-artifacts/live/spark-vllm-extra-arguments
           DGX_SPARK_DISPATCH_CANDIDATE_SHA: ${{ inputs.checkout_sha || github.sha }}
@@ -7173,7 +7177,7 @@ jobs:
         native-runtime-qualification-producer,
         native-runtime-qualification-producer-aggregate,
       ]
-    if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || (github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && needs.generate-matrix.result == 'success' && (contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'catalogue-hosted-inference') || contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'llama-cpp-dgx-spark-qualification')))) }}
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.checkout_sha == '' || (github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && needs.generate-matrix.result == 'success' && (contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'catalogue-hosted-inference') || contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'llama-cpp-dgx-spark-qualification') || (inputs.checkout_sha != inputs.base_sha && inputs.checkout_repository == github.repository && contains(fromJSON(needs.generate-matrix.outputs.selected_workflow_jobs || '[]'), 'spark-vllm-extra-arguments'))))) }}
     permissions:
       actions: read
       contents: read

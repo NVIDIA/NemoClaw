@@ -463,6 +463,8 @@ export async function runDispatchClient(options: {
   waitMs?: number;
 }): Promise<void> {
   const { request, baseUrl, artifactDirectory } = options;
+  const submissionDeadlineMs =
+    options.waitMs === undefined ? undefined : Date.now() + options.waitMs;
   const requestImpl = options.requestImpl ?? dispatcherRequest;
   if (!path.isAbsolute(artifactDirectory)) throw new Error("E2E_ARTIFACT_DIR must be absolute");
   fs.mkdirSync(artifactDirectory, { recursive: true, mode: 0o700 });
@@ -504,11 +506,10 @@ export async function runDispatchClient(options: {
     });
     const dispatched = submission.status;
     console.log(`${request.target} dispatch accepted as ${jobId}`);
-    const deadline = Date.now() + (options.waitMs ?? MAX_WAIT_MS);
     const terminalStatus = await pollJetsonDispatch({
       baseUrl,
       cancel: cancelDispatch,
-      deadlineMs: deadline,
+      deadlineMs: submissionDeadlineMs ?? Date.now() + MAX_WAIT_MS,
       initialStatus: dispatched,
       request: requestImpl,
       receiptFile,

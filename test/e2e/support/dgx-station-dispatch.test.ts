@@ -251,6 +251,45 @@ describe("Spark candidate-bound dispatch evidence", () => {
     );
   });
 
+  it("cancels a delayed Spark submission within the original controller budget and saves its receipt", async () => {
+    const directory = artifactDirectory();
+    vi.useFakeTimers();
+    try {
+      const transport = vi
+        .fn<typeof dispatcherRequest>()
+        .mockImplementationOnce(async () => {
+          vi.setSystemTime(Date.now() + 1000);
+          return sparkVectors.queuedResponse;
+        })
+        .mockResolvedValueOnce({ job: sparkVectors.completedStatus })
+        .mockResolvedValueOnce(sparkVectors.artifact);
+      const result = runDispatchClient({
+        request: parseDgxSparkDispatchRequest(sparkVectors.request),
+        baseUrl: new URL("https://example.test"),
+        artifactDirectory: directory,
+        receiptName: "spark.json",
+        archiveName: "spark.tar.gz",
+        waitMs: 1000,
+        requestImpl: transport,
+      }).catch((error: Error) => error.message);
+      await vi.runAllTimersAsync();
+      expect(await result).toContain("controller deadline");
+      expect(transport.mock.calls.map(([options]) => [options.method, options.path])).toEqual([
+        ["POST", "v1/jobs"],
+        ["DELETE", `v1/jobs/${sparkVectors.completedStatus.jobId}`],
+      ]);
+      expect(JSON.parse(fs.readFileSync(path.join(directory, "spark.json"), "utf8"))).toMatchObject(
+        {
+          jobId: sparkVectors.completedStatus.jobId,
+          request: sparkVectors.request,
+          cancellation: { outcome: "succeeded", reason: "controller-deadline" },
+        },
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fails a Spark success that omits its evidence archive", async () => {
     const directory = artifactDirectory();
     const transport = vi.fn(async (options: Parameters<typeof dispatcherRequest>[0]) =>
