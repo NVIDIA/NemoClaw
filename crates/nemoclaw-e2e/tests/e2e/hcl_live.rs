@@ -42,7 +42,8 @@ async fn case() {
         fs::create_dir_all(directory).unwrap();
     }
     let config = var("NEMOCLAW_HCL_DOCUMENT").unwrap_or_else(|_| format!("cases/{case}.yaml"));
-    if var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true") {
+    let persistent = var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true");
+    if persistent {
         assert!(!run.join("deployment").exists(), "use a fresh run");
         assert_eq!(
             fs::canonicalize(&config).unwrap().parent().unwrap(),
@@ -86,11 +87,8 @@ async fn case() {
         fs::write(&config, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
         fs::write(reports.join("identity.json"), json!({"candidate":var("GITHUB_SHA").unwrap(),"uid":document["metadata"]["uid"],"case":case}).to_string()).unwrap();
     }
-    let mut model_cache = if nemoclaw_build::hcl_cases::STATION_CASES.contains(&case.as_str())
-        && var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true")
-    {
-        let document: Value =
-            serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let document: Value = serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let mut model_cache = if persistent && nemoclaw_build::ci::model_cache::supports(&document) {
         Some(
             nemoclaw_build::ci::model_cache::Session::start(
                 nemoclaw_build::ci::model_cache::Installed,
@@ -100,6 +98,13 @@ async fn case() {
             .expect("host model cache preparation failed; preserve this run for recovery"),
         )
     } else {
+        if persistent {
+            nemoclaw_build::ci::model_cache::record_unused(
+                document["metadata"]["uid"].as_str().unwrap(),
+                &reports,
+            )
+            .expect("cannot record that this run did not use the host model cache");
+        }
         None
     };
     // The dummy case's middleware and effect recorder listen on the ports its
@@ -209,20 +214,21 @@ async fn case() {
 }
 
 #[test]
-#[ignore = "live: recover this Station run's cached mount after SDK destroy"]
+#[ignore = "live: recover this run's cached model mount after SDK destroy"]
 fn model_cache_cleanup() {
-    if !var("NEMOCLAW_HCL_CASE")
-        .is_ok_and(|id| nemoclaw_build::hcl_cases::STATION_CASES.contains(&id.as_str()))
-    {
-        return;
-    }
     let config = var("NEMOCLAW_HCL_DOCUMENT").unwrap();
     let document: Value = serde_saphyr::from_str(&fs::read_to_string(config).unwrap()).unwrap();
+    if !nemoclaw_build::ci::model_cache::supports_cleanup(&document) {
+        return;
+    }
     let uid = document["metadata"]["uid"].as_str().unwrap();
-    let result =
-        nemoclaw_build::ci::model_cache::cleanup(nemoclaw_build::ci::model_cache::Installed, uid);
     let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
     fs::create_dir_all(run.join("reports")).unwrap();
+    let result = nemoclaw_build::ci::model_cache::cleanup(
+        nemoclaw_build::ci::model_cache::Installed,
+        uid,
+        &run.join("reports"),
+    );
     fs::write(
         run.join("reports/model-cache-cleanup.json"),
         json!({"succeeded": result.is_ok()}).to_string(),
