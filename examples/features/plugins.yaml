@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
 
-# Existing Docker gateway and inference endpoint. Replace UID, images, and model.
+# Local Docker and an inference endpoint. Replace UID, images, and model.
 # Prepare plugin folders and dependencies before applying; see
 # docs/agents-inference/agents.md#configuring-plugins.
 # Replace my-plugin with each plugin's manifest identity and folder name.
@@ -15,10 +15,12 @@ metadata:
   uid: b8ed0269-c597-4b1a-8446-62d6f9685a15
 spec:
   gateway:
-    management: external
+    management: managed
     target:
       docker: {}
-    endpoint: http://127.0.0.1:17681
+    config:
+      openshell.drivers.docker:
+        allow_driver_config: true
   inferenceProviders:
     local:
       provider: openai
