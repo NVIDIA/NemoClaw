@@ -272,8 +272,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/agents/hermes/hermes-image-build-probes.test.ts"),
   },
   {
-    pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.txt$/,
-    testsToRun: runTests("src/lib/onboard/experimental/hermes-portable-build-context.test.ts"),
+    pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.py$/,
+    testsToRun: runTests(
+      "src/lib/onboard/experimental/hermes-portable-build-context.test.ts",
+      "test/runtime/messaging/hermes-messaging-package-constraints.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)src\/lib\/messaging\/applier\/build\/messaging-build-applier\.mts$/,

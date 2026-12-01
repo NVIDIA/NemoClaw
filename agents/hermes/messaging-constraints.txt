@@ -1,6 +1,0 @@
-# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
-# SPDX-License-Identifier: Apache-2.0
-
-# Retain the HTTP versions checked by dependency-security-probes.py after messaging installs.
-httpx2==2.12.0
-httpcore2==2.12.0
