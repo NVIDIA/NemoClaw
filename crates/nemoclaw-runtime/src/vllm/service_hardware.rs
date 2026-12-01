@@ -61,7 +61,7 @@ impl ServiceHardware {
                 min_gpu_memory_bytes,
                 ..
             } => {
-                if !profile.matches_gpu(&gpu.name) {
+                if !profile.matches_gpu(&gpu.name) && !gpu.matches_name(profile.gpu_family()) {
                     return Err(crate::Error::Hardware(HardwareDiagnostic::Mismatch {
                         field: "hardware.profile",
                         required: profile.gpu_family(),

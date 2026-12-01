@@ -72,11 +72,26 @@ pub struct Gpu {
     pub index: u32,
     pub uuid: String,
     pub name: String,
+    /// Combined PCI device/vendor ID, queried when the GPU name is a placeholder.
+    pub pci_device_id: Option<u32>,
     pub driver_major: u32,
     /// Major times ten plus minor.
     pub compute_capability: u32,
     /// Framebuffer counters; None means the device reports them as unsupported.
     pub memory: Option<GpuMemory>,
+}
+
+impl Gpu {
+    /// Match an exact family name, retaining the observed name for diagnostics.
+    pub fn matches_name(&self, required: &str) -> bool {
+        // GB10 device 2E12, NVIDIA vendor 10DE:
+        // https://github.com/NVIDIA/open-gpu-kernel-modules/blob/a4b95f6a2db0bba10ccaccef79190a3c18dcf14a/README.md#compatible-gpus
+        self.name == required
+            || (required == "NVIDIA GB10"
+                && self.name == "NVIDIA JMJWOA-Generic-GPU"
+                && self.pci_device_id == Some(0x2E1210DE)
+                && self.compute_capability == 121)
+    }
 }
 /// GPU framebuffer memory counters in bytes, independent of compute capability.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -39,6 +39,7 @@ impl HostObserver for FixedHost {
                 gpus: vec![Gpu {
                     index: 0,
                     uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
+                    pci_device_id: None,
                     name: "NVIDIA GB300".into(),
                     driver_major: 610,
                     compute_capability: 103,

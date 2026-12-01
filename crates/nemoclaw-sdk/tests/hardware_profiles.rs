@@ -18,6 +18,7 @@ fn with_gpu(
     capacity.set_gpus(vec![Gpu {
         index: 0,
         uuid: UUID.into(),
+        pci_device_id: None,
         name: name.into(),
         driver_major,
         compute_capability,

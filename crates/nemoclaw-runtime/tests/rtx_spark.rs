@@ -146,6 +146,7 @@ fn rtx_spark_capacity(gpu: &str) -> Capacity {
     capacity.set_gpus(vec![Gpu {
         index: 0,
         uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
+        pci_device_id: None,
         name: gpu.into(),
         driver_major: 580,
         compute_capability: 121,

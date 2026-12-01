@@ -53,6 +53,7 @@ fn explicit_spark_profile_preserves_its_hardware_and_memory_requirements() {
     capacity.set_gpus(vec![Gpu {
         index: 0,
         uuid: "GPU-00000000-0000-0000-0000-000000000000".into(),
+        pci_device_id: None,
         name: "NVIDIA GB10".into(),
         driver_major: 580,
         compute_capability: 121,

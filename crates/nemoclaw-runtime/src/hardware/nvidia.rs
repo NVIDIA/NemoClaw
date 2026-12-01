@@ -8,6 +8,33 @@ pub const GPU_QUERY: &str =
     "--query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version";
 /// Lists the processes that hold GPU memory.
 pub const PROCESS_QUERY: &str = "--query-compute-apps=pid";
+/// Stable device/vendor IDs, joined to the inventory by GPU UUID.
+const PCI_QUERY: &str = "--query-gpu=uuid,pci.device_id";
+
+/// Join PCI device/vendor observations to the inventory by UUID, refusing incomplete reads.
+pub fn apply_pci_ids(capacity: &mut Capacity, text: &str) -> Result<(), Error> {
+    let incomplete = || Error::State("GPU PCI identity observation is incomplete or ambiguous");
+    let mut ids = std::collections::BTreeMap::new();
+    for line in text.trim().lines() {
+        let (uuid, id) = line.split_once(',').ok_or_else(incomplete)?;
+        let id = id.trim();
+        let id = id
+            .strip_prefix("0x")
+            .or_else(|| id.strip_prefix("0X"))
+            .ok_or_else(incomplete)?;
+        let id = u32::from_str_radix(id, 16).map_err(|_| incomplete())?;
+        if ids.insert(uuid.trim(), id).is_some() {
+            return Err(incomplete());
+        }
+    }
+    if ids.len() != capacity.gpus.len() {
+        return Err(incomplete());
+    }
+    for gpu in &mut capacity.gpus {
+        gpu.pci_device_id = Some(*ids.get(gpu.uuid.as_str()).ok_or_else(incomplete)?);
+    }
+    Ok(())
+}
 
 #[cfg(target_os = "linux")]
 pub async fn query(query: &str) -> Result<String, Error> {
@@ -63,6 +90,7 @@ pub fn gpus(text: &str) -> Result<Vec<Gpu>, Error> {
             index,
             uuid: uuid.into(),
             name: name.into(),
+            pci_device_id: None,
             driver_major: driver_major(driver)?,
             compute_capability: compute_capability(compute)?,
             memory: framebuffer_memory(total, free)?,
@@ -140,7 +168,6 @@ pub async fn populate(capacity: &mut Capacity) -> Result<(), Error> {
 
 /// Observe this host's GPUs through `query`, which runs one `nvidia-smi` query
 /// and returns its CSV output.
-#[cfg(target_os = "linux")]
 pub async fn populate_with<F, Fut>(capacity: &mut Capacity, mut query: F) -> Result<(), Error>
 where
     F: FnMut(&'static str) -> Fut,
@@ -154,7 +181,15 @@ where
     .into();
     let gpus = query(GPU_QUERY).await?;
     let processes = query(PROCESS_QUERY).await?;
-    apply_observations(capacity, &gpus, &processes)
+    apply_observations(capacity, &gpus, &processes)?;
+    if capacity
+        .gpus
+        .iter()
+        .any(|gpu| gpu.name == "NVIDIA JMJWOA-Generic-GPU")
+    {
+        apply_pci_ids(capacity, &query(PCI_QUERY).await?)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -164,6 +199,74 @@ mod tests {
 
     const GB10: &str =
         "0, GPU-a0a0a0a0-0000-0000-0000-000000000000, NVIDIA GB10, 12.1, [N/A], [N/A], 580.95.05";
+
+    #[tokio::test]
+    async fn native_collector_resolves_a_placeholder_by_uuid_without_changing_its_name() {
+        let mut capacity = Capacity::default();
+        populate_with(&mut capacity, |query| {
+            std::future::ready(Ok(match query {
+                GPU_QUERY => GB10.replace("NVIDIA GB10", "NVIDIA JMJWOA-Generic-GPU"),
+                PROCESS_QUERY => String::new(),
+                "--query-gpu=uuid,pci.device_id" => {
+                    "GPU-a0a0a0a0-0000-0000-0000-000000000000, 0x2E1210DE".into()
+                }
+                _ => panic!("unexpected query: {query}"),
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(capacity.gpus[0].pci_device_id, Some(0x2E1210DE));
+        assert_eq!(capacity.gpus[0].name, "NVIDIA JMJWOA-Generic-GPU");
+    }
+
+    #[tokio::test]
+    async fn native_collector_rejects_missing_ambiguous_or_failed_pci_observations() {
+        let uuid = "GPU-a0a0a0a0-0000-0000-0000-000000000000";
+        for pci in [
+            Ok(String::new()),
+            Ok("GPU-other, 0x2E1210DE".into()),
+            Ok(format!("{uuid}, [N/A]")),
+            Ok(format!("{uuid}, 0xnot-hex")),
+            Ok(format!("{uuid}, 0x100000000")),
+            Ok(format!("{uuid}, 0x2E1210DE\n{uuid}, 0x2E1210DE")),
+            Err(Error::State("query failed")),
+        ] {
+            let mut pci = Some(pci);
+            let result = populate_with(&mut Capacity::default(), |query| {
+                std::future::ready(match query {
+                    GPU_QUERY => Ok(GB10.replace("NVIDIA GB10", "NVIDIA JMJWOA-Generic-GPU")),
+                    PROCESS_QUERY => Ok(String::new()),
+                    PCI_QUERY => pci.take().unwrap(),
+                    _ => panic!("unexpected query: {query}"),
+                })
+            })
+            .await;
+            assert!(result.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn native_collector_joins_pci_observations_by_uuid_instead_of_row_order() {
+        let mut capacity = Capacity::default();
+        populate_with(&mut capacity, |query| {
+            std::future::ready(Ok(match query {
+                GPU_QUERY => format!(
+                    "{}\n1, GPU-other, NVIDIA H100, 9.0, 81920, 71680, 580.142",
+                    GB10.replace("NVIDIA GB10", "NVIDIA JMJWOA-Generic-GPU")
+                ),
+                PROCESS_QUERY => String::new(),
+                PCI_QUERY => {
+                    "GPU-other, 0x233010DE\nGPU-a0a0a0a0-0000-0000-0000-000000000000, 0x2E1210DE"
+                        .into()
+                }
+                _ => panic!("unexpected query: {query}"),
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(capacity.gpus[0].pci_device_id, Some(0x2E1210DE));
+        assert_eq!(capacity.gpus[1].pci_device_id, Some(0x233010DE));
+    }
     #[cfg(target_os = "linux")]
     const H100: &str = "0, GPU-b1b1b1b1-0000-0000-0000-000000000000, NVIDIA H100 80GB HBM3, 9.0, 81920, 71680, 580.65.06";
 
