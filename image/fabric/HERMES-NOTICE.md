@@ -17,4 +17,5 @@ Its Regular, Bold, and Italic webfonts match the three shipped `fonts-terminal` 
 The TUI's `entry.js` also retains its inline bundled-license comments.
 Unresolved upstream notices and font redistribution coverage are tracked in [#14719](https://github.com/NVIDIA/NemoClaw/issues/14719).
 [Hermes Native Image Library Sources](HERMES-SOURCES.md) describes the retained Pillow-HEIF, libheif, libde265, and x265 sources and rebuild instructions.
-NemoClaw installs the source and these builds unmodified.
+Before installation, NemoClaw changes only the Python project version in `pyproject.toml` from `0.0.0` to the pinned release's `0.22.7`, so installed package metadata identifies that release.
+The retained source archive, dependency lock, and built dashboard and TUI assets remain unmodified.
