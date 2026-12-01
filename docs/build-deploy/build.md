@@ -330,7 +330,7 @@ For the rest of the cluster procedure, refer to [Kubernetes deployment](kubernet
 ### Agent Image Contents
 
 Agent images share a Python 3.14.10 base without pip.
-Only OpenClaw, Hermes, and Pi add Node.js 26.13.1 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
+Only OpenClaw, Hermes, and Pi add Node.js 26.14.0 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
 Image qualification checks that interpreter against every Python adapter's declared version range in the pinned Fabric source.
 
 [The Bake file](../../docker-bake.hcl) selects the target platform, qualified harnesses, and named stages in the [shared agent Dockerfile](../../image/fabric/Dockerfile).
