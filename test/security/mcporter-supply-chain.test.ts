@@ -123,6 +123,13 @@ describe("mcporter image supply-chain controls", () => {
         version: expectedHonoVersion,
       }),
     );
+    expect(findDependency(graph, "cross-spawn")).toEqual(
+      expect.objectContaining({
+        overridden: true,
+        resolved: "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz",
+        version: "7.1.0",
+      }),
+    );
     expect(findDependency(graph, "fast-uri")).toEqual(
       expect.objectContaining({
         overridden: true,
