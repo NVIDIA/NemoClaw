@@ -368,10 +368,8 @@ async fn compiled_projects_select_publication_for_the_requested_engine() {
     let nemoclaw_sdk::config::Gateway::Managed(gateway) = &mut document.spec.gateway else {
         panic!("managed Docker fixture");
     };
-    gateway.target.local_mut().unwrap().engine = format!(
-        "unix://{}",
-        directory.path().join("absent-engine.sock").display()
-    );
+    gateway.target.local_mut().unwrap().engine =
+        "unix:///nemoclaw-compile-test/absent-engine.sock".into();
     let input = directory.path().join("deployment.yaml");
     fs::write(&input, serde_json::to_vec(&document).unwrap()).unwrap();
     let configuration = directory.path().join("providers.tfrc");
