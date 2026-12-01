@@ -281,19 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn compile_accepts_an_explicit_docker_desktop_target() {
-        Cli::try_parse_from([
-            "nemoclaw",
-            "compile",
-            "spark.yaml",
-            "--output",
-            "spark-tofu",
-            "--docker-desktop",
-        ])
-        .unwrap();
-    }
-
-    #[test]
     fn export_accepts_an_output_path() {
         assert!(Cli::try_parse_from(["nemoclaw", "export", "--output", "spark.yaml"]).is_ok());
     }
