@@ -99,6 +99,9 @@ pub(crate) enum Command {
         /// New or empty directory for the project.
         #[arg(short, long, value_name = "DIR")]
         output: PathBuf,
+        /// Publish managed model services for Docker Desktop without querying the engine.
+        #[arg(long)]
+        docker_desktop: bool,
     },
     /// Export observed configuration without secret values.
     #[command(after_help = "Examples:\n  nemoclaw export --output spark.yaml\n  nemoclaw export")]
@@ -261,7 +264,7 @@ mod tests {
         .unwrap();
         assert!(matches!(
             &cli.command,
-            Command::Compile { file, output }
+            Command::Compile { file, output, docker_desktop: false }
                 if file.as_path() == std::path::Path::new("spark.yaml")
                     && output.as_path() == std::path::Path::new("spark-tofu")
         ));
@@ -275,6 +278,19 @@ mod tests {
                 ErrorKind::MissingRequiredArgument
             );
         }
+    }
+
+    #[test]
+    fn compile_accepts_an_explicit_docker_desktop_target() {
+        Cli::try_parse_from([
+            "nemoclaw",
+            "compile",
+            "spark.yaml",
+            "--output",
+            "spark-tofu",
+            "--docker-desktop",
+        ])
+        .unwrap();
     }
 
     #[test]

@@ -352,3 +352,110 @@ fn the_cli_writes_a_project_once_and_refuses_managed_clusters() {
     );
     assert!(!cluster.exists());
 }
+
+/// Exercise the CLI, HCL renderer and OpenTofu reader without an engine.
+#[tokio::test]
+#[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE"]
+async fn compiled_projects_select_publication_for_the_requested_engine() {
+    let bundle = Bundle::from_env();
+    let directory = tempfile::tempdir().unwrap();
+    let mut document = Document::parse(
+        fs::read(Path::new(super::CASES).join("docker-openclaw-vllm.yaml"))
+            .unwrap()
+            .as_slice(),
+    )
+    .unwrap();
+    let nemoclaw_sdk::config::Gateway::Managed(gateway) = &mut document.spec.gateway else {
+        panic!("managed Docker fixture");
+    };
+    gateway.target.local_mut().unwrap().engine = format!(
+        "unix://{}",
+        directory.path().join("absent-engine.sock").display()
+    );
+    let input = directory.path().join("deployment.yaml");
+    fs::write(&input, serde_json::to_vec(&document).unwrap()).unwrap();
+    let configuration = directory.path().join("providers.tfrc");
+    fs::write(
+        &configuration,
+        format!(
+            "provider_installation {{ filesystem_mirror {{ path = {} }} }}",
+            serde_json::to_string(&bundle.root().join("providers")).unwrap()
+        ),
+    )
+    .unwrap();
+    let environment = BTreeMap::from([(
+        "TF_CLI_CONFIG_FILE".into(),
+        configuration.to_string_lossy().into_owned(),
+    )]);
+    for (desktop, bind, endpoint) in [
+        (true, "127.0.0.1", "http://host.openshell.internal:18898/v1"),
+        (false, "172.30.121.1", "http://172.30.121.1:18898/v1"),
+    ] {
+        let output = directory
+            .path()
+            .join(if desktop { "desktop" } else { "bridge" });
+        let mut command = std::process::Command::new(
+            bundle
+                .root()
+                .join("bin")
+                .join(nemoclaw_sdk::bundle::executable("nemoclaw")),
+        );
+        command
+            .args(["--progress", "off", "compile"])
+            .arg(&input)
+            .arg("--output")
+            .arg(&output)
+            .env("NEMOCLAW_DISABLE_TELEMETRY", "1");
+        if desktop {
+            command.arg("--docker-desktop");
+        }
+        let written = command.output().unwrap();
+        assert!(
+            written.status.success(),
+            "{}",
+            String::from_utf8_lossy(&written.stderr)
+        );
+        let read = configured(&bundle, &output, &environment, false).await;
+        let resources = read["root_module"]["resources"].as_array().unwrap();
+        let model = resources
+            .iter()
+            .find(|resource| {
+                resource["type"] == "docker_container"
+                    && resource["expressions"]["ports"][0]["internal"]["constant_value"] == 18898
+            })
+            .expect("the written project must publish the model service");
+        assert_eq!(
+            model["expressions"]["ports"][0]["ip"]["constant_value"],
+            bind
+        );
+        let registration = resources
+            .iter()
+            .find(|resource| resource["type"] == "openshell_inference")
+            .expect("the written project must register inference");
+        assert_eq!(
+            registration["expressions"]["server"]["constant_value"]["endpoint"],
+            endpoint
+        );
+        let agent = resources
+            .iter()
+            .find(|resource| resource["type"] == "fabric_agent")
+            .unwrap();
+        assert_eq!(
+            agent["expressions"]["models"]["primary"]["base_url"]["constant_value"],
+            endpoint
+        );
+        let sandbox = resources
+            .iter()
+            .find(|resource| resource["type"] == "openshell_sandbox")
+            .unwrap();
+        let host = if desktop {
+            "host.openshell.internal"
+        } else {
+            bind
+        };
+        assert_eq!(
+            sandbox["expressions"]["policy"][0]["managed"][0]["endpoints"][0]["host"]["constant_value"],
+            host
+        );
+    }
+}

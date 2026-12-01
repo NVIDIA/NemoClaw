@@ -7,7 +7,10 @@ use crate::{
     deployment::create as deployment,
     io::document,
 };
-use nemoclaw_sdk::{CancellationToken, OperationResult, Progress, config::Document};
+use nemoclaw_sdk::{
+    CancellationToken, OperationResult, Progress,
+    config::{Document, Gateway, ManagedGateway, ManagedTarget},
+};
 use std::{path::Path, sync::Arc};
 use tokio::io::{AsyncBufReadExt, AsyncRead};
 
@@ -94,8 +97,23 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             })
         };
     }
-    if let Command::Compile { file, output } = &command {
-        let document = document(file, &mut stdin, cancel).await?;
+    if let Command::Compile {
+        file,
+        output,
+        docker_desktop,
+    } = &command
+    {
+        let mut document = document(file, &mut stdin, cancel).await?;
+        if *docker_desktop {
+            let Gateway::Managed(ManagedGateway {
+                target: ManagedTarget::Docker(local),
+                ..
+            }) = &mut document.spec.gateway
+            else {
+                return Err("--docker-desktop requires a managed Docker gateway".into());
+            };
+            local.docker_desktop = true;
+        }
         let bundle = crate::deployment::bundle_directory(bundle_dir.as_deref())?;
         let source = if file == Path::new("-") {
             "standard input".to_owned()
