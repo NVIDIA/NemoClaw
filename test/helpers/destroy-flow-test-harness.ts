@@ -142,6 +142,7 @@ type DestroyHarnessOptions = {
   promptResponses?: string[];
   provider?: string;
   registryEntryPresent?: boolean;
+  registryGatewayPort?: number;
   registryEntryOverrides?: Partial<SandboxEntry>;
   registeredSandboxCount?: number;
   recoveredGatewayRuntimeProviderId?: string | null;
@@ -416,6 +417,15 @@ export function createDestroyHarness(options: DestroyHarnessOptions = {}): Destr
     ...(options.workload ? { workload: options.workload } : {}),
     ...options.registryEntryOverrides,
   } as SandboxEntry;
+  if (options.registryGatewayPort !== undefined) {
+    const crossPort = requireSource("../../state/registry/cross-port.js");
+    vi.spyOn(crossPort, "findSandboxAcrossGatewayRoots").mockReturnValue({
+      entry: configuredRegistryEntry,
+      gatewayPort: options.registryGatewayPort,
+      registryGatewayPort: options.registryGatewayPort,
+      registryFile: "owning-registry.json",
+    });
+  }
   let registryEntryPresent = options.registryEntryPresent !== false;
   vi.spyOn(registry, "getSandbox").mockImplementation(() =>
     registryEntryPresent ? configuredRegistryEntry : null,

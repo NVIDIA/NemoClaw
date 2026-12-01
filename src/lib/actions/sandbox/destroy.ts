@@ -882,7 +882,10 @@ async function destroySandboxUnlocked(
       `  Diagnostic reference: retained recovery record ID${diagnosticRecordIds.includes(",") ? "s" : ""} ${diagnosticRecordIds}.`,
     );
     // The user's files may exist only in the pre-upgrade backup (#14323), so name it here.
-    printRetainedBackupLocation(sandboxName);
+    printRetainedBackupLocation(
+      sandboxName,
+      registeredSandbox ? registryAuthority.gatewayPort : null,
+    );
     requestSandboxDestroyExit(1);
   }
   const retainedSandboxIdentityFingerprint =

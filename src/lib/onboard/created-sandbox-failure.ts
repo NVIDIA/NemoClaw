@@ -50,7 +50,7 @@ export function formatCreateOutputTail(output: string | null | undefined): strin
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\p{Cf}]/gu,
     "",
   );
-  const lines = redactFullWithUrls(visibleOutput)
+  const lines = redactFullWithUrls(visibleOutput, { unquotedValues: "line" })
     .replace(/\r\n?/gu, "\n")
     .split(/\r?\n/u)
     .map((line) => line.trimEnd())

@@ -4101,13 +4101,19 @@ export function isManagedImageRecoveryAllowed(
 }
 
 /** Locate a sandbox's backup directory without trusting manifest-recorded paths. */
-export function getSandboxBackupDirectory(sandboxName: string): string {
-  return path.join(REBUILD_BACKUPS_DIR, sandboxName);
+export function getSandboxBackupDirectory(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): string {
+  return path.join(nemoclawStateRoot(HOME_DIR, gatewayPort), "rebuild-backups", sandboxName);
 }
 
 /** List complete recovery backups for a sandbox, newest first. */
-export function listBackups(sandboxName: string): SnapshotEntry[] {
-  const dir = getSandboxBackupDirectory(sandboxName);
+export function listBackups(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): SnapshotEntry[] {
+  const dir = getSandboxBackupDirectory(sandboxName, gatewayPort);
   if (!existsSync(dir)) return [];
 
   const rawEntries = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
@@ -4132,7 +4138,10 @@ export function listBackups(sandboxName: string): SnapshotEntry[] {
 /**
  * Get the most recent backup for a sandbox, or null.
  */
-export function getLatestBackup(sandboxName: string): SnapshotEntry | null {
-  const backups = listBackups(sandboxName);
+export function getLatestBackup(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): SnapshotEntry | null {
+  const backups = listBackups(sandboxName, gatewayPort);
   return backups[0] || null;
 }

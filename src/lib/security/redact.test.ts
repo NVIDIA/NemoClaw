@@ -38,6 +38,33 @@ describe("redactFullWithUrls", () => {
   ])("fully redacts URL credentials for %s", (_case, value, expected) => {
     expect(redactFullWithUrls(value)).toBe(expected);
   });
+  it.each(
+    [
+      "credential",
+      "secret",
+      "token",
+      "password",
+      "SSH_PASSPHRASE",
+      "API_TOKEN",
+      "clientSecret",
+      "OPENAI_API_KEY",
+    ].flatMap((key) => ["=", ": ", " ", " = ", " : "].map((separator) => [key, separator])),
+  )(
+    "redacts complete unquoted %s values in raw-output mode with separator %s",
+    (key, separator) => {
+      const input = `${key}${separator}correct horse battery staple\nnext diagnostic`;
+      const expected = `${key}${separator}<REDACTED>\nnext diagnostic`;
+      expect(redactFullWithUrls(input, { unquotedValues: "line" })).toBe(expected);
+      expect(redactFullWithUrls(expected, { unquotedValues: "line" })).toBe(expected);
+    },
+  );
+
+  it("preserves quoted value boundaries in raw-output mode", () => {
+    expect(
+      redactFullWithUrls('credential="correct horse" safe diagnostic', { unquotedValues: "line" }),
+    ).toBe('credential="<REDACTED>" safe diagnostic');
+  });
+
   it.each([
     ["passphrase=opaquePhraseValue", "passphrase=<REDACTED>"],
     ["SSH_PASSPHRASE=opaquePhraseValue", "SSH_PASSPHRASE=<REDACTED>"],

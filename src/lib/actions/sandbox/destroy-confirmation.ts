@@ -88,10 +88,11 @@ export async function confirmSandboxDestroy(
 }
 
 /** Report backup metadata without claiming the recorded location or archive is verified. */
-export function printRetainedBackupLocation(sandboxName: string): void {
+export function printRetainedBackupLocation(sandboxName: string, gatewayPort: number | null): void {
   let backupPath: string | null = null;
   try {
-    backupPath = getLatestBackup(sandboxName)?.backupPath ?? null;
+    backupPath =
+      gatewayPort === null ? null : (getLatestBackup(sandboxName, gatewayPort)?.backupPath ?? null);
   } catch {
     console.error(
       `  NemoClaw could not read the rebuild-backups directory for '${sandboxName}', so it cannot say whether a backup exists. Check the directory permissions before any manual cleanup.`,
@@ -99,7 +100,8 @@ export function printRetainedBackupLocation(sandboxName: string): void {
     return;
   }
   // A manifest can name an unrelated path or contain terminal display controls.
-  const backupDirectory = getSandboxBackupDirectory(sandboxName);
+  const backupDirectory =
+    gatewayPort === null ? null : getSandboxBackupDirectory(sandboxName, gatewayPort);
   if (
     backupPath &&
     path.resolve(backupPath) === backupPath &&

@@ -419,11 +419,14 @@ describe("unconfirmed create reporting (#14323)", () => {
     },
   );
 
-  it("retains no words of an unquoted passphrase", () => {
-    expect(
-      formatCreateOutputTail("passphrase: correct horse battery staple\nnext diagnostic"),
-    ).toBe("passphrase: <REDACTED>\nnext diagnostic");
-  });
+  it.each(["passphrase", "credential", "secret", "token", "password"])(
+    "retains no words of an unquoted %s",
+    (key) => {
+      expect(formatCreateOutputTail(`${key}: correct horse battery staple\nnext diagnostic`)).toBe(
+        `${key}: <REDACTED>\nnext diagnostic`,
+      );
+    },
+  );
 
   it("returns null for empty create output", () => {
     expect(formatCreateOutputTail("")).toBeNull();

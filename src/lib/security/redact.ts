@@ -118,6 +118,23 @@ function quotedSecretAssignmentPatterns(keySource: string, flags: string): [RegE
   ];
 }
 
+function redactUnquotedAssignmentLines(text: string): string {
+  let result = text;
+  for (const [keySource, flags] of [
+    [UNDERSCORE_SECRET_ASSIGNMENT_KEY_SOURCE, "gi"],
+    [CAMEL_SECRET_ASSIGNMENT_KEY_SOURCE, "g"],
+    ["KEY", "g"],
+  ]) {
+    // Raw process output gives no safe word boundary for an unquoted credential.
+    const prefix = `((?:^|[^A-Za-z0-9])${keySource}["']?(?:[ \\t]{0,32}[=:][ \\t]{0,32}|[ \\t]{1,32}(?![ \\t]*[=:])))`;
+    result = result.replace(
+      new RegExp(`${prefix}(?![ \\t]*["'])[^\\r\\n]*`, flags),
+      "$1<REDACTED>",
+    );
+  }
+  return result;
+}
+
 const FULL_REDACT_PATTERNS: [RegExp, string][] = [
   ...SECRET_BLOCK_PATTERNS.map((p): [RegExp, string] => [
     new RegExp(p.source, p.flags),
@@ -205,9 +222,13 @@ export function redactFull(text: string): string {
 }
 
 /** Fully redact secret patterns and credentials embedded in URL tokens. */
-export function redactFullWithUrls(text: string): string {
+export function redactFullWithUrls(
+  text: string,
+  options: { unquotedValues?: "line" } = {},
+): string {
   const redactedUrls = replaceUrlTokens(text, (url) => redactUrl(url) ?? "<REDACTED>");
-  return redactFull(redactedUrls);
+  const result = redactFull(redactedUrls);
+  return options.unquotedValues === "line" ? redactUnquotedAssignmentLines(result) : result;
 }
 
 function redactStandaloneSecrets(text: string, replacement: string): string {
