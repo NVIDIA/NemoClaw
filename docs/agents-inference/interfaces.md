@@ -26,7 +26,7 @@ For an external gateway with only a token (`credential`) and no sign-in settings
 In the commands below, replace `nemoclaw osh --` with `openshell` after selecting the gateway and workspace as follows.
 
 Use an OpenShell CLI matching the deployment implementation revision on the client host.
-Follow [Preparing the Standalone OpenShell CLI](../get-started/prerequisites.md#preparing-the-standalone-openshell-cli) to find and verify the matching client.
+Follow [Preparing the Standalone OpenShell CLI](../get-started/prerequisites.md#preparing-the-standalone-openshell-cli) to find and verify the matching client, which can be the one in the NemoClaw bundle.
 These selectors choose an existing OpenShell gateway and deployment.
 They don't create services or provision credentials.
 Run them in every terminal used for forwarding or sandbox commands, from any directory.
@@ -105,6 +105,7 @@ On an authentication or missing-sandbox error, check the endpoint, workspace, sa
 After [selecting the gateway and workspace](#selecting-the-gateway-and-workspace), send requests through `nemoclaw osh -- sandbox exec`.
 Plan and apply print an `Invoke:` command for each agent with a recorded runtime ID; [Run one request](agents.md#running-one-agent-request) shows how to send a prompt and read its result.
 Where the bundled CLI can't reach the gateway, they say why instead.
+In that case, read the following values from the JSON result of `nemoclaw apply -o json`, and run the command with your [standalone CLI](#selecting-a-standalone-cli-for-bearer-token-gateways) in place of `nemoclaw osh --`.
 
 JSON results carry the same facts under `agents`, keyed by sandbox name: `agent`, the agent's name, and `runtimeId`.
 A plan lists them under **Agents, as last applied**: its changes can replace a runtime, and the next apply reports the new ID.
@@ -187,7 +188,7 @@ Changing an agent's settings, including its interfaces, replaces its sandbox, de
 
 ### Forwarding, Reading the Token, and Signing In
 
-After apply, NemoClaw lists each enabled interface with the commands to reach it, and never prints a token.
+After a successful apply, NemoClaw lists each enabled interface with the commands to reach it, and never prints a token.
 For example:
 
 ```text
@@ -200,6 +201,16 @@ Agent interfaces:
 ```
 
 JSON results carry the same facts under `interfaces`.
+Where the bundled CLI cannot reach the gateway, text output omits this list and says why.
+In that case, build the commands from the `interfaces` entries in the JSON result of `nemoclaw apply -o json`, and run them with your [standalone CLI](#selecting-a-standalone-cli-for-bearer-token-gateways) in place of `nemoclaw osh --`:
+
+| Field | Use |
+|---|---|
+| `sandbox`, `interface` | The sandbox and interface names. |
+| `port` | The interface's loopback port in the sandbox, for the `forward service` command. Absent for an interface without a port and for one that `signIn: terminal_command` opens. |
+| `tokenPath` | The token file to read with `sandbox exec ... -- cat`. Absent when NemoClaw knows no token for the interface or cannot locate it, such as when an agent without kept state has no recorded runtime ID. |
+| `signIn` | How to sign in: `token_in_url_fragment`, `bearer_token`, `none`, `terminal_command`, or `adapter_documented`. |
+| `terminal` | The command that opens a terminal UI inside the sandbox, run with `sandbox exec -n SANDBOX --tty --`. Unless `signIn` is `terminal_command`, replace `TOKEN` in it with the token. |
 
 1. Run the `Forward` command in a terminal and keep it running. Bind it to loopback; stopping the forward does not stop the runtime.
 2. If the interface requires a token, read it with the `Token` command in a separate private terminal. Do not paste a token into shell history or shared logs.

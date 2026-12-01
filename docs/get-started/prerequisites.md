@@ -91,6 +91,11 @@ Match the `components.gateway.version` pin in the release's [`version-pins.json`
 NemoClaw v0.1.0 pins OpenShell 0.1.10.
 If `command -v openshell` selects a compatible client and `openshell --version` confirms the pin, reuse it.
 
+On Linux, WSL2, and macOS on Apple silicon, the NemoClaw bundle already includes the pinned client at `libexec/openshell`: `/usr/local/nemoclaw/libexec/openshell` for the macOS package, or `dist/PLATFORM/libexec/openshell` in an extracted archive or a source build.
+Use its full path in place of `openshell` in the examples.
+Run directly, it reads your own OpenShell configuration and profiles, not the deployment's state directory.
+Install the standalone archive only when neither client matches the pin.
+
 <Warning>
 
 Use the standalone archive to preserve existing clients and gateways.
