@@ -15,10 +15,10 @@ Dashed gray arrows show an agent request and the model requests the harness make
 config:
   htmlLabels: false
   flowchart:
-    rankSpacing: 70
+    rankSpacing: 80
     subGraphTitleMargin:
-      top: 8
-      bottom: 20
+      top: 12
+      bottom: 16
   themeCSS: ".cluster-label text, .cluster-label span { fill: currentColor; color: inherit; font-weight: bold; } .marker { fill: #8C8C8C; stroke: #8C8C8C; }"
 ---
 flowchart TB
