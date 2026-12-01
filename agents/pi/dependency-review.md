@@ -10,7 +10,7 @@ Update it whenever `agents/pi/pi-runtime/package-lock.json` changes.
 - npm integrity: `sha512-ncAqFrG+iybuPGOhMiZoEHkEzTpJgz3guYD32pD+M7ucc0WeHmauP6wa7qwP8V/KWvsZDVNa5XGsdZ7fkC7w7A==`
 - npm SHA-1: `e098cada629fdeeb9df6e77c6d480d43e1b2c553`
 - Lockfile: `agents/pi/pi-runtime/package-lock.json`
-- Lockfile SHA-256: `3987ef6aa03d92708c947d2c24ec44cf2c10317e5f393e38b1ad7f1aa9769f56`
+- Lockfile SHA-256: `335b13a815f861eb81f8a69c4a75f2cee56d39ec14ca90cc6ad66983880ce345`
 - Locked packages: 144
 - Audit command: `npm --prefix agents/pi/pi-runtime audit --registry=https://registry.yarnpkg.com --omit=dev`
 - Audit date: November 2, 2026
@@ -47,3 +47,7 @@ Remove the override when the reviewed Pi graph resolves a patched Undici without
 The final image scan also found npm 12.0.2’s private `undici@6.27.0`, affected by CVE-2026-87018.
 All managed base and final images now invoke the existing registry- and SRI-verified `patch-bundled-npm-undici.mts` helper after the npm upgrade to install `6.29.1`.
 Final images repeat the check so older bases cannot restore the affected package.
+
+## cross-spawn override
+
+The production lock pins `cross-spawn@7.1.0` to prevent command injection when launching Windows batch files ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)). Remove this override when the upstream runtime resolves a patched release.
