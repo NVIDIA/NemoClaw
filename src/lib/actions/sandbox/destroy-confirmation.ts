@@ -1,13 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import path from "node:path";
+
 import { resolveOpenshell } from "../../adapters/openshell/resolve";
 import type { OpenShellRuntimeSelection } from "../../adapters/openshell/runtime-selection";
 import { R, YW } from "../../cli/terminal-style";
 import { prompt as askPrompt } from "../../credentials/store";
 import type { DestroySandboxOptions } from "../../domain/lifecycle/options";
 import { assertHermesPortableCommandUnavailable } from "../../onboard/experimental/portable-agent-lifecycle";
-import { getLatestBackup } from "../../state/sandbox";
+import { getLatestBackup, getSandboxBackupDirectory } from "../../state/sandbox";
 import {
   createSystemDeps as createSessionDeps,
   getActiveSandboxSessions,
@@ -96,7 +98,14 @@ export function printRetainedBackupLocation(sandboxName: string): void {
     );
     return;
   }
-  if (backupPath) {
+  // A manifest can name an unrelated path or contain terminal display controls.
+  const backupDirectory = getSandboxBackupDirectory(sandboxName);
+  if (
+    backupPath &&
+    path.resolve(backupPath) === backupPath &&
+    path.dirname(backupPath) === backupDirectory &&
+    !/[\p{C}\u2028\u2029]/u.test(backupPath)
+  ) {
     console.error(
       `  Latest backup record lists: ${backupPath} (native-home.tar should hold the agent home and workspace). NemoClaw has not verified this recorded location or archive. Confirm the location, copy the backup somewhere safe, and verify its contents before any manual cleanup.`,
     );

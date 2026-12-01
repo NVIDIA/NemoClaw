@@ -4100,9 +4100,14 @@ export function isManagedImageRecoveryAllowed(
   );
 }
 
+/** Locate a sandbox's backup directory without trusting manifest-recorded paths. */
+export function getSandboxBackupDirectory(sandboxName: string): string {
+  return path.join(REBUILD_BACKUPS_DIR, sandboxName);
+}
+
 /** List complete recovery backups for a sandbox, newest first. */
 export function listBackups(sandboxName: string): SnapshotEntry[] {
-  const dir = path.join(REBUILD_BACKUPS_DIR, sandboxName);
+  const dir = getSandboxBackupDirectory(sandboxName);
   if (!existsSync(dir)) return [];
 
   const rawEntries = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());

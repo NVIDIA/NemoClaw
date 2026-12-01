@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 
@@ -13,6 +14,7 @@ import {
 } from "../../../../test/helpers/destroy-flow-test-harness";
 import type { SessionCancellationRecovery } from "../../state/onboard-session";
 import type { RetainedSandboxRecoveryRecord } from "../../state/onboard-session/retained-sandbox-recovery";
+import { getNemoclawStateRoot } from "../../state/state-root";
 
 function retainedRecoveryRecord(sandboxId = "sb-alpha"): RetainedSandboxRecoveryRecord {
   return {
@@ -908,30 +910,44 @@ describe("destroySandbox retained recovery flow", () => {
     },
   );
 
-  const backupPath = "/tmp/rebuild-backups/alpha/2026-11-23";
+  const backupPath = path.join(getNemoclawStateRoot(), "rebuild-backups", "alpha", "2026-11-23");
+  const backupRecord = {
+    version: 2,
+    sandboxName: "alpha",
+    timestamp: "2026-11-23T00:00:00.000Z",
+    agentType: "openclaw",
+    agentVersion: null,
+    expectedVersion: null,
+    nativeState: { root: "/sandbox", archive: "native-home.tar", sha256: "a".repeat(64) },
+    backupPath,
+    blueprintDigest: null,
+    backupComplete: true,
+  };
+  const unconfirmedBackupMessage =
+    "  NemoClaw could not identify a backup location for 'alpha'. Backup files or unreadable records may still exist under the NemoClaw rebuild-backups directory. Inspect it before any manual cleanup.";
   it.each([
     {
       backupState: "recorded",
-      lookup: () => ({
-        version: 2,
-        sandboxName: "alpha",
-        timestamp: "2026-11-23T00:00:00.000Z",
-        agentType: "openclaw",
-        agentVersion: null,
-        expectedVersion: null,
-        nativeState: { root: "/sandbox", archive: "native-home.tar", sha256: "a".repeat(64) },
-        backupPath,
-        blueprintDigest: null,
-        backupComplete: true,
-      }),
+      lookup: () => backupRecord,
       expectedMessage: `  Latest backup record lists: ${backupPath} (native-home.tar should hold the agent home and workspace). NemoClaw has not verified this recorded location or archive. Confirm the location, copy the backup somewhere safe, and verify its contents before any manual cleanup.`,
     },
     {
       backupState: "unconfirmed",
       lookup: () => null,
-      expectedMessage:
-        "  NemoClaw could not identify a backup location for 'alpha'. Backup files or unreadable records may still exist under the NemoClaw rebuild-backups directory. Inspect it before any manual cleanup.",
+      expectedMessage: unconfirmedBackupMessage,
     },
+    ...[
+      "/tmp/untrusted-location",
+      path.join(getNemoclawStateRoot(), "rebuild-backups", "other", "untrusted-location"),
+      `${backupPath}/../untrusted-location`,
+      `${backupPath}\u001b]52;c;untrusted-location\u0007`,
+      `${backupPath}\nuntrusted-location`,
+      `${backupPath}\u202euntrusted-location`,
+    ].map((untrustedPath) => ({
+      backupState: `untrusted ${JSON.stringify(untrustedPath)}`,
+      lookup: () => ({ ...backupRecord, backupPath: untrustedPath }),
+      expectedMessage: unconfirmedBackupMessage,
+    })),
     {
       backupState: "unreadable",
       lookup: () => {
@@ -973,6 +989,9 @@ describe("destroySandbox retained recovery flow", () => {
         .map(([message]) => String(message))
         .filter((message) => /backup/i.test(message));
       expect(backupMessages).toEqual([expectedMessage]);
+      expect(harness.errorSpy.mock.calls.flat().join("\n")).not.toMatch(
+        /untrusted-location|[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202e]/u,
+      );
       expect(harness.runOpenshellSpy).not.toHaveBeenCalledWith(
         ["sandbox", "delete", "alpha"],
         expect.anything(),

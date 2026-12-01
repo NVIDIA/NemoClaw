@@ -734,7 +734,8 @@ Keep the recovery record and retry `destroy` only after resolving the identity d
 
 If OpenShell did not return a durable identity fingerprint, `destroy` cannot authorize deletion of a live sandbox.
 
-When `destroy` refuses, it also prints where the latest backup record points, if it can read one.
+If `destroy` cannot select exactly one retained recovery record, it also reports backup metadata.
+It prints a recorded location only within that sandbox's `rebuild-backups/` directory and only if the path contains no display controls.
 Treat that location as unverified.
 NemoClaw has not checked that the record is current or that the archive is intact.
 A missing or unreadable record does not prove that no backup exists, so look in the `rebuild-backups/` directory yourself.
