@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  hashPackageTree,
+  patchOpenClawBundledWebSocket,
+} from "../../../scripts/lib/openclaw-npm-remediation.mts";
+
+const temporaryDirectories: string[] = [];
+const archiveFor = (version: string) =>
+  path.resolve(import.meta.dirname, `../../fixtures/npm/ws-${version}/ws-${version}.tgz`);
+
+function fixture(name: "discord" | "whatsapp") {
+  const root = mkdtempSync(path.join(tmpdir(), "nemoclaw-bundled-ws-"));
+  temporaryDirectories.push(root);
+  const plugin = path.join(root, "plugin");
+  mkdirSync(plugin);
+  writeFileSync(
+    path.join(plugin, "package.json"),
+    JSON.stringify({
+      name: `@openclaw/${name}`,
+      version: "2026.10.5",
+      dependencies: name === "discord" ? { ws: "8.22.0" } : { baileys: "7.0.0-rc14" },
+    }),
+  );
+  const owner = name === "discord" ? plugin : path.join(plugin, "node_modules/baileys");
+  mkdirSync(owner, { recursive: true });
+  writeFileSync(
+    path.join(owner, "package.json"),
+    JSON.stringify(
+      {
+        discord: {
+          name: "@openclaw/discord",
+          version: "2026.10.5",
+          dependencies: { ws: "8.22.0" },
+        },
+        whatsapp: { name: "baileys", version: "7.0.0-rc14", dependencies: { ws: "^8.13.0" } },
+      }[name],
+    ),
+  );
+  const ws = path.join(owner, "node_modules/ws");
+  mkdirSync(ws, { recursive: true });
+  execFileSync("tar", ["-xzf", archiveFor("8.22.0"), "--strip-components=1", "-C", ws]);
+  const archives = path.join(root, "archives");
+  mkdirSync(archives);
+  copyFileSync(archiveFor("8.23.0"), path.join(archives, "ws-8.23.0.tgz"));
+  return {
+    root,
+    plugin,
+    owner,
+    ws,
+    archives,
+    env: { PATH: process.env.PATH, NEMOCLAW_REVIEWED_NPM_ARCHIVE_DIR: archives },
+  };
+}
+
+afterEach(() => {
+  for (const root of temporaryDirectories.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe("OpenClaw bundled WebSocket repair", () => {
+  it.each(["discord", "whatsapp"] as const)(
+    "replaces the %s consumer's private copy and tolerates repeat application",
+    (name) => {
+      const f = fixture(name);
+      patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+      const consumerRequire = createRequire(path.join(f.owner, "package.json"));
+      expect(consumerRequire.resolve("ws/package.json")).toBe(path.join(f.ws, "package.json"));
+      expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+      expect(typeof consumerRequire("ws").WebSocketServer).toBe("function");
+      const repaired = hashPackageTree(f.plugin);
+      patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+      expect(hashPackageTree(f.plugin)).toBe(repaired);
+    },
+  );
+
+  it.each(["source", "archive"] as const)(
+    "preserves the installed package when %s bytes fail verification",
+    (corruption) => {
+      const f = fixture("whatsapp");
+      const target =
+        corruption === "source"
+          ? path.join(f.ws, "index.js")
+          : path.join(f.archives, "ws-8.23.0.tgz");
+      writeFileSync(target, "unreviewed bytes");
+      const before = hashPackageTree(f.plugin);
+      expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+        "integrity mismatch",
+      );
+      expect(hashPackageTree(f.plugin)).toBe(before);
+    },
+  );
+
+  it.each(["plugin", "consumer", "declaration"] as const)(
+    "rejects an unexpected %s contract before changing installed bytes",
+    (drift) => {
+      const f = fixture("whatsapp");
+      const filename = path.join(drift === "plugin" ? f.plugin : f.owner, "package.json");
+      const metadata = JSON.parse(readFileSync(filename, "utf8"));
+      Object.assign(
+        metadata,
+        {
+          plugin: { version: "0.0.0" },
+          consumer: { version: "0.0.0" },
+          declaration: { dependencies: { ws: "*" } },
+        }[drift],
+      );
+      writeFileSync(filename, JSON.stringify(metadata));
+      const before = hashPackageTree(f.plugin);
+      expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+        drift === "consumer" ? "must be baileys@7.0.0-rc14" : "drifted",
+      );
+      expect(hashPackageTree(f.plugin)).toBe(before);
+    },
+  );
+
+  it("rejects a linked dependency parent before changing its target", () => {
+    const f = fixture("discord");
+    const outside = path.join(f.root, "outside");
+    renameSync(path.join(f.plugin, "node_modules"), outside);
+    symlinkSync(outside, path.join(f.plugin, "node_modules"));
+    const before = hashPackageTree(outside);
+    expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+      "real package directories",
+    );
+    expect(hashPackageTree(outside)).toBe(before);
+  });
+
+  it("preserves the original package when replacement staging is denied", () => {
+    const f = fixture("whatsapp");
+    const parent = path.dirname(f.ws);
+    const before = hashPackageTree(f.plugin);
+    chmodSync(parent, 0o555);
+    try {
+      expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow();
+      expect(hashPackageTree(f.plugin)).toBe(before);
+    } finally {
+      chmodSync(parent, 0o755);
+    }
+  });
+});

@@ -230,6 +230,13 @@ const BUNDLED_ZOD_VERSIONS: Readonly<Record<string, string>> = {
 };
 
 export const PLUGIN_SECURITY_REPLACEMENTS = {
+  ws: {
+    version: "8.23.0",
+    integrity:
+      "sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==",
+    tarball: "https://registry.npmjs.org/ws/-/ws-8.23.0.tgz",
+    tree: "sha512-qLN02dl9sZ73D6EXFYCV4Oh2WnGQQnDDu0f1ic6YyEK4vfFZyRFWQiED1WTuvsnG5sdo3zQH66FkRSZCX+mYEw==",
+  },
   undici: {
     version: "8.12.3",
     integrity:
@@ -269,6 +276,7 @@ export const PLUGIN_SECURITY_REPLACEMENTS = {
   },
 } as const;
 const PLUGIN_SECURITY_SOURCE_TREES: Readonly<Record<string, string>> = {
+  ws: "sha512-EmlhhXQf+70YvNSpUjWd1pZ8kPfPAn1LFZwqmV2KLHcidzDQ/x8kylRtTUNvh09IQC3a5niS9oX+PLa81thAPA==",
   undici:
     "sha512-EVXENEOE+lbjDT2ZClNs4dOhne8iqLzRjflhAq7ybVTMAkv6k6VLj9TukF3sIO5FYKV87CUSwqX5ZshL1Cvylg==",
   zod: "sha512-jEk1wOBwNSnzN007AAgq/4I4pqOYDklmvMerB7WqzajKP5PIZDpM+ceeLIYIbLOKkkqaos0UjkEIQqdJi7oXKQ==",
@@ -277,6 +285,12 @@ const PLUGIN_SECURITY_SOURCE_TREES: Readonly<Record<string, string>> = {
 };
 
 const REMEDIATIONS: Readonly<Record<string, Remediation>> = Object.freeze({
+  "@openclaw/whatsapp@2026.10.5": {
+    kind: "plugin-security",
+    version: "2026.10.5",
+    expectedPatchedTreeIntegrity:
+      "sha512-8X5OxIhZkhwzSGFQR9fn9ORJHi0+v9wvDm8xHwC+aRNNu2NYiahsF+8oHw5XukAKLpvBA073joBtyB69apngJQ==",
+  },
   "@openclaw/whatsapp@2026.9.2": {
     kind: "music-metadata",
     version: "2026.9.2",
@@ -293,7 +307,7 @@ const REMEDIATIONS: Readonly<Record<string, Remediation>> = Object.freeze({
     kind: "plugin-security",
     version: "2026.10.5",
     expectedPatchedTreeIntegrity:
-      "sha512-saU2KynfnHtwat1AnNh0/iHmAOILfecUXRXEGBEtlZfyIu2eA9yYeG8L2dBq7cgJqcRABNpv7LBHiSzLXACdPw==",
+      "sha512-YBX2PJnxLXiT1HPuY/GVbOQRnDO/e4t+YXscm5lWQgELwOMJmlLvyGn7i2M/oQEKV/8QtzouJOulVkdufLCPXQ==",
   },
   "@openclaw/googlechat@2026.10.5": {
     kind: "plugin-security",
@@ -1766,6 +1780,60 @@ function requireRealPackagePath(root: string, relativePath: string): string {
   return current;
 }
 
+/** Replace the private WebSocket copies that npm overrides cannot reach. */
+export function patchOpenClawBundledWebSocket(
+  packageDirectory: string,
+  workingDirectory: string,
+  env: NodeJS.ProcessEnv = process.env,
+): void {
+  requireRealPackagePath(packageDirectory, "");
+  const plugin = readSafeJson(join(packageDirectory, "package.json"), "WebSocket plugin");
+  if (
+    plugin.version !== "2026.10.5" ||
+    !["@openclaw/discord", "@openclaw/whatsapp"].includes(String(plugin.name))
+  )
+    throw new Error("OpenClaw WebSocket plugin identity has drifted");
+  const whatsapp = plugin.name === "@openclaw/whatsapp";
+  const ownerRoot = whatsapp
+    ? requireRealPackagePath(packageDirectory, "node_modules/baileys")
+    : packageDirectory;
+  const owner = whatsapp
+    ? readSafeJson(join(ownerRoot, "package.json"), "WhatsApp WebSocket consumer")
+    : plugin;
+  if (whatsapp) requirePackageIdentity(owner, "baileys", "7.0.0-rc14", "WhatsApp consumer");
+  if (
+    whatsapp
+      ? owner.dependencies?.ws !== "^8.13.0"
+      : !["8.22.0", "8.23.0"].includes(owner.dependencies?.ws)
+  ) {
+    throw new Error("OpenClaw WebSocket dependency declaration has drifted");
+  }
+  const destination = requireRealPackagePath(ownerRoot, "node_modules/ws");
+  const current = hashPackageTree(destination);
+  const identity = PLUGIN_SECURITY_REPLACEMENTS.ws;
+  if (current !== identity.tree) {
+    if (current !== PLUGIN_SECURITY_SOURCE_TREES.ws) {
+      throw new Error("OpenClaw bundled WebSocket source integrity mismatch");
+    }
+    const root = mkdtempSync(join(workingDirectory, "plugin-websocket-"));
+    try {
+      const archive = packReplacement(
+        `ws@${identity.version}`,
+        identity.integrity,
+        identity.tarball,
+        root,
+        env,
+      );
+      const source = extractArchive(archive.archivePath, join(root, "ws"), root, env);
+      if (hashPackageTree(source) !== identity.tree)
+        throw new Error("OpenClaw WebSocket replacement tree integrity mismatch");
+      copyReplacementPackage(source, destination);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+}
+
 /** Repair bundled copies that npm's overrides do not replace. */
 export function patchOpenClaw105PluginDependencies(
   packageDirectory: string,
@@ -1777,11 +1845,18 @@ export function patchOpenClaw105PluginDependencies(
   const originalManifest = JSON.stringify(manifest);
   if (
     manifest.version !== "2026.10.5" ||
-    !["@openclaw/discord", "@openclaw/googlechat", "@openclaw/slack"].includes(
-      String(manifest.name),
-    )
+    ![
+      "@openclaw/discord",
+      "@openclaw/googlechat",
+      "@openclaw/slack",
+      "@openclaw/whatsapp",
+    ].includes(String(manifest.name))
   ) {
     throw new Error("OpenClaw plugin security remediation identity has drifted");
+  }
+  if (manifest.name === "@openclaw/whatsapp") {
+    patchOpenClawBundledWebSocket(packageDirectory, workingDirectory, env);
+    return;
   }
   const root = mkdtempSync(join(workingDirectory, "plugin-security-"));
   try {
@@ -1849,6 +1924,10 @@ export function patchOpenClaw105PluginDependencies(
         "node_modules/@discord/embedded-app-sdk",
       );
       patchDiscordEmbeddedZodPackage(sdk, join(packageDirectory, "node_modules/zod"));
+    }
+    if (manifest.name === "@openclaw/discord") {
+      patchOpenClawBundledWebSocket(packageDirectory, root, env);
+      dependencies.ws = PLUGIN_SECURITY_REPLACEMENTS.ws.version;
     }
     dependencies.zod = "4.6.6";
     if (manifest.name !== "@openclaw/googlechat") dependencies.undici = "8.12.3";
