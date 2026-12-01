@@ -14,6 +14,7 @@ Dashed gray arrows show an agent request and the model requests the harness make
 ---
 config:
   htmlLabels: false
+  themeCSS: ".cluster-label text, .cluster-label span { fill: #76B900; color: #76B900; } .marker { fill: #8C8C8C; stroke: #8C8C8C; }"
 ---
 flowchart TB
     accTitle: NemoClaw deployment and agent request flow
@@ -57,9 +58,9 @@ flowchart TB
     class HARNESS agent
     class ENDPOINT external
 
-    style HOST fill:transparent,stroke:#999999,stroke-width:1px,color:#76B900
-    style OPENSHELL fill:transparent,stroke:#76B900,stroke-width:2px,color:#76B900
-    style SANDBOX fill:transparent,stroke:#76B900,stroke-width:1px,stroke-dasharray:5 4,color:#76B900
+    style HOST fill:transparent,stroke:#999999,stroke-width:1px
+    style OPENSHELL fill:transparent,stroke:#76B900,stroke-width:2px
+    style SANDBOX fill:transparent,stroke:#76B900,stroke-width:1px,stroke-dasharray:5 4
 
     linkStyle 0,1,2,3,4 stroke:#76B900,stroke-width:2px
     linkStyle 5,6,7,8 stroke:#8C8C8C,stroke-width:2px
