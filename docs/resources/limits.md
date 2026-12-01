@@ -58,7 +58,7 @@ The following platform, model, and placement limits apply:
 | Local GPU deployment on Windows/WSL or macOS. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`cb8ef25`][v1-cb8ef25]: code, issue |
 | A model service on a separate physical SSH host. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`cb8ef25`][v1-cb8ef25]: code, issue |
 | Serving one model across several GPUs on one host: `container.gpuDevices` takes one entry, so vLLM refuses a [parallel layout](../agents-inference/models.md#setting-the-parallel-layout) larger than one GPU. | [#14384](https://github.com/NVIDIA/NemoClaw/issues/14384) | [`cb8ef25`][v1-cb8ef25]: code, issue |
-| DGX Spark systems whose driver reports a placeholder GPU name, such as `NVIDIA JMJWOA-Generic-GPU`, instead of `NVIDIA GB10`: the `dgx-spark` profile and recipes that require `NVIDIA GB10` [don't match them](../agents-inference/models.md#choosing-a-hardware-profile). | [#14698](https://github.com/NVIDIA/NemoClaw/issues/14698) | [`c30c3f1`][v1-c30c3f1]: code, issue |
+| DGX Spark systems reporting `NVIDIA JMJWOA-Generic-*` without observable, consistent Spark firmware: the `dgx-spark` profile and recipes requiring `NVIDIA GB10` [reject unverified identities](../agents-inference/models.md#choosing-a-hardware-profile). | [#14698](https://github.com/NVIDIA/NemoClaw/issues/14698) | Code, issue |
 | Distributed inference across several Sparks or Stations. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`cb8ef25`][v1-cb8ef25]: code, issue |
 | Podman beyond a local rootless Linux gateway: rootful operation, remote engines, and model services on the Podman host. A Podman gateway can use one on a Docker host through [SSH placement](../agents-inference/remote-service.md). | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`cb8ef25`][v1-cb8ef25]: code, docs, issue |
 | A [managed Kubernetes gateway](../build-deploy/kubernetes.md#deploying-with-a-managed-gateway) on a cluster other than kind: automated tests run one only on kind, with Kubernetes 1.37 and Agent Sandbox 1.0.3, and other distributions, versions, and network plugins are untested. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`6da649a`][v1-6da649a]: code, issue |
@@ -165,9 +165,9 @@ The following SDK and provider limits apply:
 
 | Limit | Issue | Last Verified |
 |---|---|---|
-| Configuration or state migration between releases | Not during alpha, as [compatibility](../references/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
+| Configuration or state migration between releases | Not during alpha, as [compatibility](../reference/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
 | A hosted Rust API reference | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| `tofu import`, adoption, and remote state for CLI and SDK deployments | Not supported, as [compatibility](../references/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
+| `tofu import`, adoption, and remote state for CLI and SDK deployments | Not supported, as [compatibility](../reference/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
 | [Hand-written HCL](../build-deploy/opentofu-project.md) under Terraform: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and their tests run only under OpenTofu. | [#14725](https://github.com/NVIDIA/NemoClaw/issues/14725) | [`1b5574f`][v1-1b5574f]: code, issue |
 | A guard against lost creation replies in hand-written HCL: only the SDK records the OpenShell and Fabric objects an apply might create. | [#14726](https://github.com/NVIDIA/NemoClaw/issues/14726) | [`1b5574f`][v1-1b5574f]: code, issue |
 | Handing an existing CLI deployment over to hand-written HCL | [#14721](https://github.com/NVIDIA/NemoClaw/issues/14721) | [`1b5574f`][v1-1b5574f]: code, issue |

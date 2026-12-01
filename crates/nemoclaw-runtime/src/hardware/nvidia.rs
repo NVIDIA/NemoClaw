@@ -154,6 +154,7 @@ where
     .into();
     let gpus = query(GPU_QUERY).await?;
     let processes = query(PROCESS_QUERY).await?;
+    capacity.firmware = super::firmware::FirmwareIdentity::read(std::path::Path::new("/"));
     apply_observations(capacity, &gpus, &processes)
 }
 

@@ -124,6 +124,18 @@ What the project gives up compared with the CLI is listed in [Choosing a Path](.
 The command writes projects for Docker, Podman, and external gateways.
 It refuses a managed Kubernetes or OpenShift gateway, whose configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies.
 
+For a managed Docker gateway on Docker Desktop, add `--docker-desktop`:
+
+```sh
+nemoclaw compile deployment.yaml --output deployment-tofu --docker-desktop
+```
+
+This publishes managed model services without an explicit placement on `127.0.0.1` and gives sandboxes the endpoint `http://host.openshell.internal:PORT/v1`.
+Without the flag, those services publish on their Docker network's bridge address, which Docker Desktop cannot bind on the host.
+The flag requires a managed Docker gateway and leaves explicit service placements unchanged.
+Compilation does not query the engine; select the option for the engine where the project will run, including when compiling on another host.
+Loopback service ports must be free across deployments on that engine.
+
 ## Credential Resolution
 
 Plan and apply derive credential requirements from the parsed document.
