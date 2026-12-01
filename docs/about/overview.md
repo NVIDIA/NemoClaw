@@ -4,26 +4,59 @@
 # Overview of NemoClaw Agent Configs
 
 NemoClaw Agent Configs uses reusable YAML to deploy supported AI agents in NVIDIA OpenShell sandboxes.
-Define the gateway, inference connections, sandbox policies, and agent settings, then preview and apply changes with the CLI or Rust SDK.
-NVIDIA NeMo Fabric manages the selected agent runtime, and OpenShell provides sandbox isolation and inference routing.
-Deployment state supports change review and recovery from interrupted operations.
-For agent files and conversations, follow the [retention guidance for your harness](../build-deploy/state.md#choosing-what-to-retain-for-each-harness).
+Define the gateway, inference connections, sandbox policies, and agent settings, then use the NemoClaw CLI or Rust SDK to preview and apply changes.
 
-## What You Can Do
+<a name="where-to-start"></a>
 
-Use the v0.1.0 bundle, configuration schema, and agent image together. The following workflows cover first deployment and ongoing operations:
+## Skip Ahead
 
-- [Deploy an OpenClaw agent](../get-started/first-deployment.md) with local Docker and NVIDIA Endpoints, then send a native request to verify the reply.
-- [Manage multiple sandboxes](../build-deploy/usage.md#configuring-sandboxes-and-inference), each with one agent, and connect them to hosted or managed inference providers.
-- [Plan, apply, export, and destroy](../build-deploy/usage.md) resources, with retained state for recovery and separate cleanup for persistent data.
-- [Using the Rust SDK](../reference/sdk.md) to integrate deployment operations, or deploy to [Kubernetes](../build-deploy/kubernetes.md) or [OpenShift](../build-deploy/openshift.md) when the cluster prerequisites are available.
-- [Use the providers from your own OpenTofu project](../build-deploy/opentofu-project.md), with your own pipelines and state backend, instead of the CLI or SDK.
+Choose a guide based on where you are in your deployment.
 
-The CLI doesn't invoke agents, manage channels, or take snapshots. An apply checks configuration and runtime readiness, not a model response. Refer to [native agent access](../agents-inference/agents.md#choosing-native-access) and [current limits](../resources/limits.md) before choosing a workflow.
-Refer to [Release Notes](../changelog/overview.md).
+| Goal | Guide |
+|---|---|
+| Verify host, runtime, and model requirements | [Checking Prerequisites](../get-started/prerequisites.md) |
+| Launch OpenClaw and verify a reply | [Deploying Your First OpenClaw Agent](../get-started/first-deployment.md) |
+| Evaluate Agent Configs alongside your existing NemoClaw v0 deployment | [Evaluating Agent Configs Alongside NemoClaw v0](../get-started/migration.md) |
+| Investigate a deployment or runtime failure | [Troubleshooting](../observability/troubleshooting.md) |
 
-## Where to Start
+<a name="what-you-can-do"></a>
 
-If you use NemoClaw v0, start with [Evaluating NemoClaw Agent Configs Alongside NemoClaw v0](../get-started/migration.md).
+## Use Cases
 
-The [guided OpenClaw deployment](../get-started/first-deployment.md) leads from CLI installation to a verified reply. For a separate deployment of your own, use [interactive YAML authoring](../get-started/onboard.md). For a different environment, [Architecture Overview](architecture-overview.md) explains the deployment flow and ownership, and [Ecosystem](ecosystem.md) distinguishes the adjacent products. Before changing an existing deployment, [review data retention](../build-deploy/state.md#deletion-and-retention) and [recovery](../build-deploy/usage.md#updates-and-recovery).
+Choose a workflow based on what you want to deploy and how you manage infrastructure.
+
+- [Manage Multiple Agent Sandboxes](../build-deploy/usage.md#configuring-sandboxes-and-inference).
+  Define one agent per sandbox and connect each sandbox to a hosted or managed inference provider.
+- [Review and Apply Deployment Changes](../build-deploy/usage.md).
+  Preview changes, apply them, export deployed configuration, or remove resources.
+  Deployment state supports recovery after an interruption.
+- [Deploy on Kubernetes](../build-deploy/kubernetes.md) or [OpenShift](../build-deploy/openshift.md).
+  Use a supported cluster configuration and an inference endpoint that the sandboxes can reach.
+- [Automate Deployments With the Rust SDK](../reference/sdk.md).
+  Integrate the desired-state operations into an application.
+- [Use the Providers in Your Own OpenTofu Project](../build-deploy/opentofu-project.md).
+  Manage configuration, pipelines, and state through your OpenTofu workflow.
+
+## Core Concepts
+
+A desired-state document describes the deployment you want.
+A plan shows proposed resource changes, and an apply reconciles resources with the document and checks readiness.
+To verify an agent and model response, send a request through the [agent's native interface](../agents-inference/agents.md#choosing-native-access).
+
+Deployment state records resource ownership and supports recovery.
+Use the [retention guidance for your harness](../build-deploy/state.md#choosing-what-to-retain-for-each-harness) when saving agent files or conversations.
+For tasks such as managing channels or taking snapshots, refer to [Current Limits](../resources/limits.md) and [Out of Scope](../resources/out-of-scope.md) for the component that owns the task.
+
+## Release Compatibility
+
+Use the v0.1.0 bundle, configuration schema, and images together.
+For a source build, match them to the same source revision.
+Refer to [Compatibility Across Releases](../reference/compatibility.md) and [Release Notes](../changelog/overview.md).
+
+## Related Topics
+
+Use these guides to write a deployment document or explore the components.
+
+- [Authoring Deployment YAML With Onboarding](../get-started/onboard.md)
+- [Architecture Overview](architecture-overview.md)
+- [Ecosystem](ecosystem.md)
