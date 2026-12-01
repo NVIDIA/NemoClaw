@@ -9,6 +9,10 @@ Each sandbox runs one agent harness through NVIDIA NeMo Fabric.
 The diagram follows a deployment from YAML to a running agent and shows how a native agent request reaches the model.
 
 ```mermaid
+---
+config:
+  htmlLabels: false
+---
 flowchart TB
     accTitle: NemoClaw deployment and agent request flow
     accDescr: NemoClaw compiles deployment YAML into an OpenTofu graph. Providers configure OpenShell resources and Fabric runs the agent in a sandbox. A request enters through the agent's native interface and OpenShell routes model calls to the inference endpoint.
