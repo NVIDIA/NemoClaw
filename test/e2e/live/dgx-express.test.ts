@@ -459,9 +459,9 @@ test.for([
         onboard?.exitCode === 0 ? [] : await captureOnboardFailureDiagnostics(host, SANDBOX_NAME);
       await recordSparkObservationErrors([...captures, ...diagnostics], artifacts, progress);
     }
+    expect(onboard.exitCode, resultText(onboard)).toBe(0);
     const inspectionResult = await containerCapture;
     await sandboxCapture;
-    expect(onboard.exitCode, resultText(onboard)).toBe(0);
     expect(
       createdSandboxId,
       "onboarding did not create the expected sandbox identity",

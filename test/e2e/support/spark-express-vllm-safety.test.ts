@@ -460,13 +460,7 @@ describe("DGX Spark callback safety", () => {
           progress: { phase: vi.fn() },
         }),
       ).rejects.toThrow(
-        onboardRejected
-          ? "could not write onboarding artifacts"
-          : inspectRejected
-            ? "could not write inspection artifacts"
-            : state === "sandbox-capture-failed-present"
-              ? "sandbox inspection failed"
-              : "interrupted onboarding",
+        onboardRejected ? "could not write onboarding artifacts" : "interrupted onboarding",
       );
       expect(
         host.command.mock.calls.filter(([, , options]) =>
