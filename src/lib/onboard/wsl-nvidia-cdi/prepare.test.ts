@@ -60,27 +60,29 @@ describe("Docker Desktop NVIDIA CDI release gate", () => {
     expect(deps.runCapture).toHaveBeenCalledTimes(2);
     expect(info.DiscoveredDevices).toEqual([nvidia]);
   });
-  it.each(["4.94.0", "4.96.0", "4.96.99"])(
-    "gives bounded upgrade advice for Desktop %s before any generation",
+  it.each(["4.94.0", "4.96.0", "4.96.99", "4.99.1", "4.100.0", "4.100.1", "4.100.99"])(
+    "recommends native CDI in Desktop 4.101.0 when unsupported Desktop %s has no device",
     (version) => {
       const { deps } = fixture(`Docker Desktop ${version}`);
       expect(() => prepareWslNvidiaCdi(deps)).toThrow(
-        `NVIDIA CDI is missing and Docker Desktop ${version} is below the workaround's minimum version. ` +
-          "Upgrade Docker Desktop to version 4.97.0 through 4.99.0 and retry GPU setup.",
+        `NVIDIA CDI is missing on Docker Desktop ${version}. ` +
+          "Upgrade Docker Desktop to 4.101.0 or newer for native NVIDIA CDI support. " +
+          "Restart Docker Desktop. Then retry GPU setup.",
       );
       expect(deps.runCapture.mock.calls.map(([args]) => args)).toEqual([
         ["wslinfo", "--networking-mode"],
       ]);
     },
   );
-  it.each(["4.99.1", "4.100.0", "5.0.0", "29.9.2"])(
-    "stops missing CDI preparation on unreviewed Desktop %s",
+  it.each(["4.101.0", "4.101.1", "4.102.0", "5.0.0", "29.9.2"])(
+    "requests diagnostics when Desktop %s has no native NVIDIA CDI device",
     (version) => {
       const { deps } = fixture(`Docker Desktop ${version}`);
       expect(() => prepareWslNvidiaCdi(deps)).toThrow(
-        `NVIDIA CDI is missing on Docker Desktop ${version}, outside the workaround range ` +
-          "4.97.0 through 4.99.0. No CDI file was generated. " +
-          "Report the Docker Desktop version and missing NVIDIA CDI inventory for compatibility review.",
+        `NVIDIA CDI is missing on Docker Desktop ${version}. ` +
+          "Native NVIDIA CDI is expected on Docker Desktop 4.101.0 or newer. " +
+          "Verify Docker Desktop can access the NVIDIA GPU through WSL 2. " +
+          "Report the Docker Desktop version and CDI inventory for diagnosis. No CDI file was generated.",
       );
       expect(deps.runCapture).toHaveBeenCalledTimes(1);
     },
@@ -145,7 +147,7 @@ describe("WSL NVIDIA CDI preparation", () => {
       ),
     ).toBe(true);
   });
-  it.each(["4.96.0", "4.99.1", "5.0.0", "unknown"])(
+  it.each(["4.96.0", "4.99.1", "4.101.0", "5.0.0", "unknown"])(
     "preserves existing NVIDIA CDI on Desktop %s without looking up its version",
     (version) => {
       const { info, deps } = fixture(`Docker Desktop ${version}`);
@@ -192,7 +194,7 @@ describe("WSL NVIDIA CDI preparation", () => {
   it.each(["mirrored", "virtioproxy", "", "unknown"])(
     "rejects networking mode %s without changing it",
     (mode) => {
-      const { deps } = fixture();
+      const { deps } = fixture("Docker Desktop 4.101.0");
       deps.runCapture.mockReset().mockReturnValue(mode);
       expect(() => prepareWslNvidiaCdi(deps)).toThrow(/requires NAT/);
       expect(deps.runCapture.mock.calls.map(([args]) => args)).toEqual([

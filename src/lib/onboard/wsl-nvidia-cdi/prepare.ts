@@ -9,11 +9,12 @@ import { detectWsl } from "../wsl-docker-desktop-gpu";
 import { WSL_NVIDIA_CDI_PREPARE_SCRIPT } from "./script";
 
 // Approved candidate range; hardware evidence currently covers Docker Desktop 4.97.0.
-// Do not extend this to unreviewed future releases or infer Docker's fixed release.
+// Native CDI releases do not expand the range allowed to generate a replacement spec.
 export const DOCKER_DESKTOP_NVIDIA_CDI_GENERATION_RANGE = {
   minimum: "4.97.0",
   maximum: "4.99.0",
 } as const;
+const DOCKER_DESKTOP_NATIVE_NVIDIA_CDI_VERSION = "4.101.0";
 
 type Capture = (args: readonly string[], options?: DockerCaptureOptions) => string;
 export type WslNvidiaCdiDeps = {
@@ -74,19 +75,25 @@ export function requireWslNvidiaCdiGenerationVersion(desktopName: unknown): void
     throw new Error("Docker Desktop product version is unknown; CDI preparation stopped.");
   const current = versionParts(match[1]);
   const { minimum, maximum } = DOCKER_DESKTOP_NVIDIA_CDI_GENERATION_RANGE;
-  if (compareVersions(current, versionParts(minimum)) < 0) {
+  if (
+    compareVersions(current, versionParts(minimum)) >= 0 &&
+    compareVersions(current, versionParts(maximum)) <= 0
+  ) {
+    return;
+  }
+  if (compareVersions(current, versionParts(DOCKER_DESKTOP_NATIVE_NVIDIA_CDI_VERSION)) < 0) {
     throw new Error(
-      `NVIDIA CDI is missing and Docker Desktop ${match[1]} is below the workaround's minimum version. ` +
-        `Upgrade Docker Desktop to version ${minimum} through ${maximum} and retry GPU setup.`,
+      `NVIDIA CDI is missing on Docker Desktop ${match[1]}. ` +
+        `Upgrade Docker Desktop to ${DOCKER_DESKTOP_NATIVE_NVIDIA_CDI_VERSION} or newer for native NVIDIA CDI support. ` +
+        "Restart Docker Desktop. Then retry GPU setup.",
     );
   }
-  if (compareVersions(current, versionParts(maximum)) > 0) {
-    throw new Error(
-      `NVIDIA CDI is missing on Docker Desktop ${match[1]}, outside the workaround range ` +
-        `${minimum} through ${maximum}. No CDI file was generated. ` +
-        "Report the Docker Desktop version and missing NVIDIA CDI inventory for compatibility review.",
-    );
-  }
+  throw new Error(
+    `NVIDIA CDI is missing on Docker Desktop ${match[1]}. ` +
+      `Native NVIDIA CDI is expected on Docker Desktop ${DOCKER_DESKTOP_NATIVE_NVIDIA_CDI_VERSION} or newer. ` +
+      "Verify Docker Desktop can access the NVIDIA GPU through WSL 2. " +
+      "Report the Docker Desktop version and CDI inventory for diagnosis. No CDI file was generated.",
+  );
 }
 
 type DockerInfo = {
