@@ -10,7 +10,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remediateReviewedOpenClawPluginArchive } from "./lib/openclaw-npm-remediation.mts";
 import { remediateOpenClawRuntimeDependencies } from "./lib/remediate-openclaw-runtime-dependencies.mts";
-import { canonicalAuditReceipt, createAuditReceipt } from "./lib/npm-audit-receipt.mts";
+import {
+  canonicalAuditReceipt,
+  createAuditReceipt,
+  isReviewedLockedGraphReplacement,
+} from "./lib/npm-audit-receipt.mts";
 import { resolvePathWithinRoot } from "./lib/repository-input-path.mts";
 import {
   packReviewedNpmArchive,
@@ -274,10 +278,7 @@ export function parseAuditConfig(contents: string): AuditConfig {
             graph.signatureAudit !== undefined)) ||
         (graph.replacement !== undefined &&
           (!isLockedGraphIdentity(graph.replacement) ||
-            exactPackageName(graph.replacement.packageSpec) !==
-              exactPackageName(graph.packageSpec) ||
-            graph.replacement.packageSpec === graph.packageSpec ||
-            graph.replacement.lockSha256 === graph.lockSha256)),
+            !isReviewedLockedGraphReplacement(graph, graph.replacement))),
     ) ||
     new Set(parsed.lockedGraphs.map(({ id }) => id)).size !== parsed.lockedGraphs.length
   ) {
