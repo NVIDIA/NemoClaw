@@ -18,7 +18,12 @@ Refer to [the overview](../../docs/about/overview.md) for implemented boundaries
 
 ### Changes Since v0.1.0-rc.7
 
-No change since `fa6f2638c4`, the commit that `v0.1.0-rc.7` tagged, has reached `v1` yet.
+These changes reached `v1` after `fa6f2638c4`, the commit that `v0.1.0-rc.7` tagged.
+
+Images:
+
+- Releases after `v0.1.0-rc.8` don't stage the `deepagents` agent image, because Deep Agents is deprioritized for v0.1.0.
+  Build it locally as [Building Agent Images](../../docs/build-deploy/build.md#building-agent-images) describes; CI still builds and checks it.
 
 ### Changes in v0.1.0-rc.7
 

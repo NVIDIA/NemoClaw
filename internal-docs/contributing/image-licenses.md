@@ -9,10 +9,13 @@ A technical audit is evidence for a release decision; it does not authorize publ
 
 ## Images Releases Don't Publish
 
-Releases don't publish the `claude` image.
-Its claude-agent-sdk wheels bundle the Claude Code CLI, which is Anthropic's proprietary software, "© Anthropic PBC. All rights reserved"; redistributing it needs Anthropic's permission, which NVIDIA doesn't have.
-Staging takes its agent images from the Bake file's `release-agents` group, which leaves `claude` out, so a release doesn't push, list, assess, attest, or publish it.
-CI still builds and checks the image, and users build it locally, as [Building Agent Images](../../docs/build-deploy/build.md#building-agent-images) describes.
+Releases don't publish the `claude` and `deepagents` images:
+
+- The `claude` image's claude-agent-sdk wheels bundle the Claude Code CLI, which is Anthropic's proprietary software, "© Anthropic PBC. All rights reserved"; redistributing it needs Anthropic's permission, which NVIDIA doesn't have.
+- Deep Agents is deprioritized for v0.1.0, so releases leave out the `deepagents` image.
+
+Staging takes its agent images from the Bake file's `release-agents` group, which leaves both out, so a release doesn't push, list, assess, attest, or publish them.
+CI still builds and checks both images, and users build them locally, as [Building Agent Images](../../docs/build-deploy/build.md#building-agent-images) describes.
 The other images proceed through the review below.
 
 ## When an Image Needs OSRB

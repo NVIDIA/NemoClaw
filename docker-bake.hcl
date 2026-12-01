@@ -70,10 +70,11 @@ target "agents" {
 
 # The agent images a release stages. claude stays out: its claude-agent-sdk
 # wheels bundle Anthropic's proprietary Claude Code CLI, which NVIDIA has no
-# permission to redistribute (#13524). CI still builds and checks it with the
-# other agents, and users build it locally.
+# permission to redistribute (#13524). deepagents stays out because Deep
+# Agents is deprioritized for v0.1.0. CI still builds and checks both with the
+# other agents, and users build them locally.
 group "release-agents" {
-  targets = [for harness in keys(HARNESSES) : harness if harness != "claude"]
+  targets = [for harness in keys(HARNESSES) : harness if !contains(["claude", "deepagents"], harness)]
 }
 
 target "ollama-proxy" {

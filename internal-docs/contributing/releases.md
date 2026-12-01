@@ -17,7 +17,7 @@ A package that a workflow's token creates inherits this public repository's visi
 Before the first push, a maintainer creates each package as internal, which makes them its administrator, and grants this repository's Actions write access:
 
 - `v1-ci`, which holds every per-commit image. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits.
-- `v1/<image>` for each agent image a release stages (`codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`.
+- `v1/<image>` for each agent image a release stages (`codex`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`.
 - Create a package by pushing any image to it with a personal token that has `write:packages`; it starts internal.
 - Then, in the package's settings under **Manage Actions access**, add `NVIDIA/NemoClaw` with the **Write** role.
 
@@ -43,9 +43,9 @@ The [staging workflow](../../.github/workflows/release.yml):
 
 Only users with push access see a draft release, and the `v1` packages stay internal.
 
-Staging takes the agent images from the Bake file's `release-agents` group: every harness in `HARNESSES` except `claude`, which bundles Anthropic's proprietary Claude Code CLI ([image licenses](image-licenses.md#images-releases-dont-publish)).
-A release doesn't push, list, assess, attest, or publish the `claude` image, and staging doesn't need a `v1/claude` package.
-CI / Images still builds, checks, and pushes it to `v1-ci` with the other agent images.
+Staging takes the agent images from the Bake file's `release-agents` group: every harness in `HARNESSES` except `claude`, which bundles Anthropic's proprietary Claude Code CLI, and `deepagents`, because Deep Agents is deprioritized for v0.1.0 ([image licenses](image-licenses.md#images-releases-dont-publish)).
+A release doesn't push, list, assess, attest, or publish those images, and staging doesn't need a `v1/claude` or `v1/deepagents` package.
+CI / Images still builds, checks, and pushes them to `v1-ci` with the other agent images.
 
 ## CLI Bundles
 
