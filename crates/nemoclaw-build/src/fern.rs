@@ -122,7 +122,8 @@ impl Release {
     pub fn tag(&self) -> Result<&str> {
         let tag = self.ref_name.as_deref().unwrap_or("");
         let version = tag.strip_prefix('v').and_then(crate::version::core);
-        let valid = self.ref_type.as_deref() == Some("tag") && matches!(version, Some((0, minor, _)) if minor >= 1);
+        let valid = self.ref_type.as_deref() == Some("tag")
+            && matches!(version, Some((0, minor, _)) if minor >= 1);
         if valid {
             Ok(tag)
         } else {
