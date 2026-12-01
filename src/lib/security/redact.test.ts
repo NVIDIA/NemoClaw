@@ -48,7 +48,20 @@ describe("redactFullWithUrls", () => {
       "API_TOKEN",
       "clientSecret",
       "OPENAI_API_KEY",
-    ].flatMap((key) => ["=", ": ", " ", " = ", " : "].map((separator) => [key, separator])),
+      "KEY",
+    ].flatMap((key) =>
+      [
+        "=",
+        ": ",
+        " ",
+        " = ",
+        " : ",
+        `${" ".repeat(33)}=`,
+        `${"\t".repeat(33)}: `,
+        `=${" ".repeat(33)}`,
+        `:${" \t".repeat(40)}`,
+      ].map((separator) => [key, separator]),
+    ),
   )(
     "redacts complete unquoted %s values in raw-output mode with separator %s",
     (key, separator) => {
@@ -58,6 +71,30 @@ describe("redactFullWithUrls", () => {
       expect(redactFullWithUrls(expected, { unquotedValues: "line" })).toBe(expected);
     },
   );
+
+  it.each(
+    ["credential", "API_TOKEN", "clientSecret", "KEY"].flatMap((key) =>
+      [`${" ".repeat(33)}=`, `${"\t".repeat(33)}:${" ".repeat(33)}`].flatMap((separator) =>
+        ["'", '"'].map((quote) => [key, separator, quote]),
+      ),
+    ),
+  )(
+    "redacts aligned %s assignments without changing quoted boundaries",
+    (key, separator, quote) => {
+      expect(redactFull(`${key}${separator}opaqueValue`)).toBe(`${key}${separator}<REDACTED>`);
+      const input = `${key}${separator}${quote}correct horse${quote} safe diagnostic`;
+      const expected = `${key}${separator}${quote}<REDACTED>${quote} safe diagnostic`;
+      expect(redactFullWithUrls(input)).toBe(expected);
+      expect(redactFullWithUrls(input, { unquotedValues: "line" })).toBe(expected);
+    },
+  );
+
+  it("handles long aligned unquoted values that begin with assignment punctuation", () => {
+    const separator = `${" ".repeat(10_000)}=${"\t".repeat(10_000)}`;
+    expect(
+      redactFullWithUrls(`password${separator}=:correct horse`, { unquotedValues: "line" }),
+    ).toBe(`password${separator}<REDACTED>`);
+  });
 
   it("preserves quoted value boundaries in raw-output mode", () => {
     expect(
