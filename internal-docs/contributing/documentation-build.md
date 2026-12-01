@@ -131,8 +131,8 @@ Manual runs perform validation only.
 | Same-repository PR targeting `v1` with `FERN_TOKEN` | Isolated v1 product at `nvidia-preview-nemoclaw-v1-pr-N.docs.buildwithfern.com/nemoclaw/v1/home`, linked in the PR comment |
 | PR targeting another branch, fork PR, Dependabot PR, or PR without the token | Validation only |
 | Push to `v1` | Publish the official v1 staging site, then delete associated merged v1 PR previews |
-| Final `v0.1.<patch>` tag on a commit reachable from `origin/v1` | Publish the tagged guides to the [public v1 home](https://docs.nvidia.com/nemoclaw/v1/home) |
-| `v0.1.*` release candidate | Validate the docs. Publication waits for the final tag. |
+| Final `v0.<minor>.<patch>` tag, with minor 1 or later, on a commit reachable from `origin/v1` | Publish the tagged guides to the [public v1 home](https://docs.nvidia.com/nemoclaw/v1/home) |
+| `v0.*` tag with `-`, `+`, or `rc`, such as a release candidate | Validate the docs. Publication waits for the final tag. |
 | `v0.0.<patch>` tag on the v0 release branch | The v0 release workflow publishes v0. The v1 workflow does not run. |
 
 The [official v1 staging home](https://nvidia-nemoclaw-staging.docs.buildwithfern.com/nemoclaw/v1/home) uses the shared home layout. Its product selector links to NemoClaw v0.
