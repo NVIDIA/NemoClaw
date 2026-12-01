@@ -2986,6 +2986,7 @@ dependencies = [
  "jsonschema 0.61.2",
  "nemoclaw-discovery",
  "nemoclaw-onboarding",
+ "nemoclaw-runtime",
  "nemoclaw-sdk",
  "nix 0.29.0",
  "ratatui",
