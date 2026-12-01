@@ -45,7 +45,8 @@ To verify an agent and model response, send a request through the [agent's nativ
 
 Deployment state records resource ownership and supports recovery.
 Use the [retention guidance for your harness](../build-deploy/state.md#choosing-what-to-retain-for-each-harness) when saving agent files or conversations.
-For tasks such as managing channels or taking snapshots, refer to [Current Limits](../resources/limits.md) and [Out of Scope](../resources/out-of-scope.md) for the component that owns the task.
+The NemoClaw CLI doesn't invoke agents, manage channels, or take snapshots.
+[Out of Scope](../resources/out-of-scope.md) lists what to use instead, and [Current Limits](../resources/limits.md) lists what Agent Configs does not do yet or has not tested.
 
 ## Release Compatibility
 

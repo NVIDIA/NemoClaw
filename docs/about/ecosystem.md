@@ -17,7 +17,7 @@ Each component owns a part of the deployment or runtime.
 | Component | Responsibility |
 |---|---|
 | NemoClaw Agent Configs | Turns deployment YAML into resources, connects inference, and retains deployment information for recovery. |
-| [OpenTofu](../reference/provider.md) | Orders resource changes and records resource state. |
+| [OpenTofu](https://opentofu.org/docs/) | Orders resource changes and records resource state through the [NemoClaw providers](../reference/provider.md). |
 | [NVIDIA OpenShell](https://docs.nvidia.com/openshell/about/overview) | Runs sandboxes, enforces filesystem, process, and network policy, and delivers provider credentials to authorized destinations. |
 | [NVIDIA NeMo Fabric](https://docs.nvidia.com/nemo/fabric/) | Discovers adapters, validates and maps native configuration, and starts, invokes, and stops agent runtimes. |
 | Agent harness, such as OpenClaw, Hermes, or Pi | Handles requests, calls models and tools, and manages native sessions. |
@@ -27,9 +27,7 @@ The [Overview of NemoClaw Agent Configs](overview.md) describes deployment workf
 [Architecture Overview](architecture-overview.md) traces sandbox creation and model requests.
 The [accepted scope](../../internal-docs/design/scope.md#upstream-boundaries) defines upstream responsibilities.
 
-<a name="choosing-where-to-start"></a>
-
-## Compare Each Related Product's Purpose by Use Case
+## Choosing Where to Start
 
 Start with the component that owns the deployment or runtime task you want to perform.
 
