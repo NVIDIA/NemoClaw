@@ -373,6 +373,95 @@ async fn credential_requests_reads_and_exec_keep_backend_rejection_text_private(
     }
 }
 
+/// Every create carries its own request ID. A gateway without the key
+/// material to admit them gets each create again without one.
+#[tokio::test]
+async fn creates_carry_request_ids_unless_the_gateway_cannot_admit_them() {
+    for refused in [false, true] {
+        let fixture = Fixture::start().await;
+        fixture.state.lock().unwrap().refuse_request_ids = refused;
+        let client = client(&fixture, Arc::new(EnvironmentSecrets));
+        create_sandbox(&client, "local").await;
+        let state = fixture.state.lock().unwrap();
+        let ids = &state.request_ids;
+        let methods: std::collections::BTreeSet<_> = ids.iter().map(|(rpc, _)| *rpc).collect();
+        assert_eq!(
+            methods,
+            [
+                "CreateProvider",
+                "CreateSandbox",
+                "CreateWorkspace",
+                "ImportProviderProfiles"
+            ]
+            .into()
+        );
+        let (with, without): (Vec<_>, Vec<_>) = ids.iter().partition(|(_, id)| !id.is_empty());
+        let distinct: std::collections::BTreeSet<_> = with.iter().map(|(_, id)| id).collect();
+        assert_eq!(distinct.len(), with.len());
+        if refused {
+            // The gateway refuses each sandbox, provider, and profile create's
+            // ID before any work, so that create is sent again without one.
+            // Workspace creates need no key material.
+            assert!(without.iter().all(|(rpc, _)| *rpc != "CreateWorkspace"));
+            let protected = with
+                .iter()
+                .filter(|(rpc, _)| *rpc != "CreateWorkspace")
+                .count();
+            assert_eq!(protected, without.len());
+        } else {
+            assert!(without.is_empty());
+        }
+        assert_eq!(state.sandboxes.len(), 1);
+    }
+}
+
+/// A create whose replies keep getting lost fails without saying that it
+/// created nothing, and applying the same row again binds the object it
+/// created instead of creating another.
+#[tokio::test]
+async fn a_create_the_gateway_never_confirms_is_bound_by_the_next_apply() {
+    let fixture = Fixture::start().await;
+    let connection = nemoclaw_openshell::Connection {
+        endpoint: fixture.endpoint.clone(),
+        credential_env: None,
+        tls: None,
+    };
+    let mut gateway = ConnectedOpenShellGateway::connect(
+        &connection,
+        &EnvironmentSecrets,
+        Arc::new(EnvironmentSecrets),
+        Arc::new(DockerServices),
+    )
+    .unwrap();
+    gateway.retry_window = std::time::Duration::from_secs(1);
+    let client = OpenShell::with_gateway(Arc::new(gateway));
+    let rows = fixture_rows("local");
+    let (_, workspace) = &rows[0];
+    fixture.state.lock().unwrap().lose_create_replies = true;
+    let unconfirmed = client.ensure("workspace", workspace).await;
+    assert_eq!(
+        unconfirmed.error(),
+        Some(ObservationError::Backend(crate::creation::UNCONFIRMED))
+    );
+    assert!(unconfirmed.state().is_none());
+    let effects = {
+        let mut state = fixture.state.lock().unwrap();
+        state.lose_create_replies = false;
+        assert!(state.replays > 0);
+        assert_eq!(state.workspaces.len(), 1);
+        state.effects
+    };
+    let bound = client.ensure("workspace", workspace).await;
+    assert!(bound.error().is_none(), "{:?}", bound.error());
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.effects, effects);
+    let created = state.workspaces.values().next().unwrap();
+    assert_eq!(
+        bound.into_parts().0.unwrap()["id"],
+        created.metadata.as_ref().unwrap().id
+    );
+}
+
 #[tokio::test]
 async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates() {
     let fixture = Fixture::start().await;
@@ -393,13 +482,27 @@ async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates(
             .is_none()
     );
     fixture.state.lock().unwrap().lose_create = true;
+    let effects = fixture.state.lock().unwrap().effects;
+    // The create is sent again with its request ID, and the gateway answers
+    // with the registration the first attempt created.
     let first = client.ensure("provider", registration).await;
-    assert!(first.error().is_some());
+    assert!(first.error().is_none(), "{:?}", first.error());
+    {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!((state.effects, state.replays), (effects + 1, 1));
+        let creates: Vec<_> = state
+            .request_ids
+            .iter()
+            .filter(|(rpc, _)| *rpc == "CreateProvider")
+            .collect();
+        assert!(matches!(creates.as_slice(), [first, again] if first == again));
+    }
     let effects = fixture.state.lock().unwrap().effects;
     let recovered = client.ensure("provider", registration).await;
     assert!(recovered.error().is_none());
     assert_eq!(fixture.state.lock().unwrap().effects, effects);
     let mut provider = recovered.into_parts().0.unwrap();
+    assert_eq!(provider["id"], first.into_parts().0.unwrap()["id"]);
     let id = provider["id"].clone();
     let mut changed_endpoint = provider.clone();
     changed_endpoint.insert("endpoint".into(), "https://changed.example/v1".into());
