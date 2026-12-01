@@ -9,7 +9,8 @@ export function writeSuccessfulOpenShell(tmpDir: string): string {
 
 export function simulatedInitialProvisioning(onboardPath: string): string {
   return `
-const fromLib = require("node:module").createRequire(${JSON.stringify(onboardPath)});
+const { join } = require("node:path");
+const fromLib = (relativePath) => require(join(${JSON.stringify(path.dirname(onboardPath))}, relativePath));
 const initialPhases = fromLib("./onboard/machine/initial-flow-phases");
 const corePhases = fromLib("./onboard/machine/core-flow-phases");
 const finalPhases = fromLib("./onboard/machine/final-flow-phases");

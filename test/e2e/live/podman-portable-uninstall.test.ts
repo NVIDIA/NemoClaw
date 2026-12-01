@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import type { ContainerEngine } from "../../../src/lib/adapters/container-engine";
 import {
   capturePodmanSocketAuthority,
   createPodmanContainerEngine,
@@ -91,6 +92,11 @@ function unrelatedCreateArgs(): string[] {
     "sleep",
     "infinity",
   ];
+}
+
+function containerState(engine: ContainerEngine, id: string): string | null {
+  const result = engine.capture(["container", "inspect", "--format", "{{.State.Status}}", id]);
+  return result.status === 0 ? result.stdout.trim() : null;
 }
 
 function writePortableUninstallSummary(artifactDir: string | undefined, uid: number): void {
@@ -221,11 +227,11 @@ test(
       const registryContainerId = registryCreate.stdout.trim();
       expect(registryContainerId, registryCreate.stderr).toMatch(/^[a-f0-9]{64}$/u);
       createdContainerIds.push(registryContainerId);
-      expect(
-        createdContainerIds.every((containerId) =>
-          Object.is(engine.capture(["start", containerId]).status, 0),
-        ),
-      ).toBe(true);
+      const failedStarts = createdContainerIds.filter((id) => {
+        const start = engine.capture(["start", id]);
+        return start.status !== 0 || containerState(engine, id) !== "running";
+      });
+      expect(failedStarts).toEqual([]);
 
       const runtimeAuthority = {
         schemaVersion: 1,
@@ -342,10 +348,10 @@ test(
       );
       expect(fs.readFileSync(SESSION_FILE)).toEqual(damaged);
       expect(fs.readFileSync(registryFile)).toEqual(originalRegistry);
-      const missingContainerIds = createdContainerIds.filter(
-        (id) => engine.capture(["container", "exists", id]).status !== 0,
+      const interruptedContainers = createdContainerIds.filter(
+        (id) => containerState(engine, id) !== "running",
       );
-      expect(missingContainerIds).toEqual([]);
+      expect(interruptedContainers).toEqual([]);
       fs.writeFileSync(backup, original, { flag: "wx", mode: 0o600 });
       fs.renameSync(backup, SESSION_FILE);
 
@@ -381,7 +387,7 @@ test(
       });
       expect(postUninstallEngine.capture(["inspect", sandboxContainerId]).status).not.toBe(0);
       expect(postUninstallEngine.capture(["inspect", registryContainerId]).status).not.toBe(0);
-      expect(postUninstallEngine.capture(["inspect", unrelatedContainerId]).status).toBe(0);
+      expect(containerState(postUninstallEngine, unrelatedContainerId)).toBe("running");
       expect(postUninstallEngine.capture(["image", "exists", BASE_IMAGE]).status).toBe(0);
       expect(postUninstallEngine.capture(["image", "exists", UNRELATED_IMAGE]).status).toBe(0);
       expect(postUninstallEngine.capture(["image", "exists", UNUSED_IMAGE]).status).toBe(0);
