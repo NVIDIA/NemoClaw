@@ -586,10 +586,12 @@ jobs:
           # identity reaches main. Retain the base-owned primary artifact and audit policy.
           node --input-type=module - \
             "$trusted_root/ci/reviewed-npm-audit.json" \
-            "$GITHUB_WORKSPACE/ci/reviewed-npm-audit.json" "$audit_config" <<'NODE'
+            "$GITHUB_WORKSPACE/ci/reviewed-npm-audit.json" "$audit_config" \
+            "$GITHUB_WORKSPACE/agents/openclaw/mcporter-runtime/package-lock.json" <<'NODE'
+          import { createHash } from "node:crypto";
           import { readFileSync, writeFileSync } from "node:fs";
           import { isDeepStrictEqual } from "node:util";
-          const [trustedPath, candidatePath, outputPath] = process.argv.slice(2);
+          const [trustedPath, candidatePath, outputPath, lockPath] = process.argv.slice(2);
           const trusted = JSON.parse(readFileSync(trustedPath, "utf8"));
           const candidate = JSON.parse(readFileSync(candidatePath, "utf8"));
           const baseGraph = trusted.lockedGraphs.find((graph) => graph.id === "mcporter-runtime");
@@ -600,7 +602,19 @@ jobs:
           )) {
             throw new Error("Candidate mcporter package identity differs from the trusted base");
           }
-          baseGraph.lockSha256 = candidateGraph.lockSha256;
+          const sourceLockSha256 = createHash("sha256").update(readFileSync(lockPath)).digest("hex");
+          const selected = [candidateGraph, candidateGraph.replacement].find(
+            (identity) => identity?.lockSha256 === sourceLockSha256,
+          );
+          if (!selected) {
+            throw new Error("Source mcporter lock does not match a reviewed candidate identity");
+          }
+          if (["packageSpec", "integrity", "tarballUrl"].some(
+            (field) => selected[field] !== baseGraph[field],
+          )) {
+            throw new Error("Candidate mcporter package identity differs from the trusted base");
+          }
+          baseGraph.lockSha256 = sourceLockSha256;
           // Keep the temporary receipt policy limited to the audited lock.
           delete baseGraph.replacement;
           writeFileSync(outputPath, JSON.stringify(trusted), { mode: 0o600 });
