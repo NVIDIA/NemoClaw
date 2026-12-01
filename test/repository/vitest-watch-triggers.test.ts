@@ -24,7 +24,6 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/e2e/support/hermes-workflow-boundary.test.ts",
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
-  "test/e2e/support/jetson-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
@@ -74,7 +73,7 @@ const OPAQUE_INPUTS = [
   "nemoclaw/src/shared/openshell-policy-boundary.cts",
   "nemoclaw/tsconfig.shared.json",
   "scripts/setup-jetson.sh",
-  "tools/e2e/contracts/v1/jetson-dispatch.json",
+  "tools/e2e/contracts/v3/dgx-station-dispatch.json",
   ".github/workflows/base-image.yaml",
   ".github/workflows/base-image-platform.yaml",
   "test/e2e/live/managed-image-activation-e2e-helpers.ts",
@@ -314,11 +313,12 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/e2e/support/hosted-inference.test.ts",
     ]);
     expect(triggeredBy("scripts/setup-jetson.sh")).toEqual(["test/install/setup-jetson.test.ts"]);
+    expect(triggeredBy("tools/e2e/contracts/v3/dgx-station-dispatch.json")).toEqual([
+      "test/e2e/support/dispatch-client.test.ts",
+      "test/e2e/support/dgx-station-dispatch.test.ts",
+    ]);
     expect(triggeredBy("scripts/backup-workspace.sh")).toEqual([
       "test/scripts/backup-workspace.test.ts",
-    ]);
-    expect(triggeredBy("tools/e2e/contracts/v1/jetson-dispatch.json")).toEqual([
-      "test/e2e/support/jetson-dispatch-client.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/base-image.yaml")).toEqual([
       "test/inference/managed/managed-base-image-contract.test.ts",
