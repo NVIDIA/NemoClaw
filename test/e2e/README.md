@@ -2506,13 +2506,16 @@ Separate installer tests own those earlier boundaries.
 The live target refuses to replace a pre-existing sandbox or `nemoclaw-vllm` container.
 Run these diagnostics from a foreground terminal on a gateway reserved exclusively for the attempt. Before onboarding, the test asks the runner owner to confirm the reservation. Without confirmation, it creates nothing.
 It preserves the shared Hugging Face cache and removes only the captured managed container, by ID. OpenShell deletes sandboxes by name, so the test never issues a sandbox delete. If the captured sandbox still exists, the owner must verify its ID and remove it from a separate management terminal while other clients are excluded. Enter the captured ID at the prompt after removal. The test rechecks absence. A changed ID, lost ownership, timeout, or remaining sandbox fails cleanup; do not retry deletion or reuse the host until reconciled.
-If onboarding exits nonzero, the target captures the managed-container log tail and sandbox details before cleanup.
+If onboarding fails, the target attempts to capture both resource IDs, the managed-container log tail, and sandbox details before cleanup.
 The standard E2E artifacts retain bounded command output.
 After onboarding, both physical-host cases request vLLM health on loopback and the private OpenShell bridge.
 Spark and Station record the TCP result for every unintended IPv4 and IPv6 address in `*-publication-denied.json`. Only `ECONNREFUSED` passes.
 
 Before either standalone Spark command, select independently verified managed-image authority.
 Set `verified_image_revision` to the publication's 40-character source commit and `verified_cohort_receipt_file` to its complete cohort receipt JSON file.
+For a foreground run outside GitHub Actions, build the candidate CLI from an untagged checkout of that same source commit.
+Onboarding uses the checkout's installed build identity to select its managed-image catalog.
+The diagnostic stops before onboarding if the installer selects a different revision or a release catalog alias.
 Do not derive the expected authority from the sandbox under test.
 Export the revision and receipt contents in the shell that runs the target:
 

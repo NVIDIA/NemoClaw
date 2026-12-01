@@ -797,25 +797,40 @@ describe("fixed catalog vLLM installs", () => {
     expect(mocks.dockerPullWithProgressWatchdog).not.toHaveBeenCalled();
   });
 
-  it("defers custom arguments to the registry when no automatic recipe matches", async () => {
-    process.env.NEMOCLAW_VLLM_EXTRA_ARGS_JSON = '["--max-model-len","32768"]';
-    const profile = detectVllmProfile({ platform: "spark", type: "nvidia" })!;
-    const readinessReports = vllmInstallTestReadinessAtMemory(profile, 1_000_000_000);
-    await withActualSelectionGuard(readinessReports);
-    mockSuccessfulVllmInstall(mocks, profile.containerName);
+  const qwen = "qwen3.6-35b-a3b-nvfp4";
+  it.each([
+    { mode: "automatic", memoryBytes: 1_000_000_000, env: {}, modelIntent: undefined },
+    {
+      mode: "explicit",
+      memoryBytes: 59_000_000_000,
+      env: { NEMOCLAW_VLLM_MODEL: qwen },
+      modelIntent: undefined,
+    },
+    { mode: "resume", memoryBytes: 59_000_000_000, env: {}, modelIntent: qwen },
+  ])(
+    "uses the registry for $mode selection below the Spark recipe memory floor with extra arguments",
+    async ({ env, modelIntent, memoryBytes }) => {
+      Object.assign(process.env, env);
+      process.env.NEMOCLAW_VLLM_EXTRA_ARGS_JSON = '["--max-model-len","8192"]';
+      const profile = detectVllmProfile({ platform: "spark", type: "nvidia" })!;
+      const readinessReports = vllmInstallTestReadinessAtMemory(profile, memoryBytes);
+      await withActualSelectionGuard(readinessReports);
+      mockSuccessfulVllmInstall(mocks, profile.containerName);
 
-    const result = await installVllm(profile, {
-      hasImage: true,
-      nonInteractive: true,
-      promptFn: vi.fn(),
-    });
+      const result = await installVllm(profile, {
+        hasImage: true,
+        nonInteractive: true,
+        promptFn: vi.fn(),
+        modelIntent,
+        readinessReports,
+      });
 
-    expect(result).toEqual({ ok: true });
-    expect(mocks.resolveHostLocalVllmSelection).toHaveReturnedWith({ kind: "not-selected" });
-    const [runArgs] = mocks.dockerRunDetached.mock.calls[0] as [string[]];
-    expect(runArgs.at(-1)).toContain("--max-model-len");
-    expect(runArgs.at(-1)).toContain("32768");
-  });
+      expect(result, spies.errSpy.mock.calls.flat().join("\n")).toEqual({ ok: true });
+      expect(mocks.resolveHostLocalVllmSelection).toHaveReturnedWith({ kind: "not-selected" });
+      const [runArgs] = mocks.dockerRunDetached.mock.calls[0] as [string[]];
+      expect(runArgs.at(-1)).toMatch(/ --max-model-len 8192$/u);
+    },
+  );
 
   it("replays and refreshes a checkpointed model before Docker download work", async () => {
     const profile = detectVllmProfile({ platform: "spark", type: "nvidia" })!;

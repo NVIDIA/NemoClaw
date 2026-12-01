@@ -1,0 +1,45 @@
+#!/bin/bash
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+set -eu
+if [[ "$1" == context ]]; then
+  if [[ -n "${DOCKER_CONTEXT:-}" ]]; then echo "$DOCKER_CONTEXT"; else node -p 'require(process.env.HOME + "/.docker/config.json").currentContext'; fi
+  exit 0
+fi
+[[ "$DOCKER_CONTEXT" == default ]] || exit 98
+case "$1" in
+  inspect)
+    case "$CLEANUP_STATE" in
+      absent | capture-failed-absent)
+        echo 'Error: No such object: nemoclaw-vllm' >&2
+        exit 1
+        ;;
+      daemon)
+        echo 'Cannot connect to the Docker daemon' >&2
+        exit 1
+        ;;
+      permission)
+        echo 'permission denied connecting to Docker' >&2
+        exit 1
+        ;;
+    esac
+    if [[ "$3" == '{{.Id}}' ]]; then
+      if [[ "$CLEANUP_STATE" == replacement ]]; then printf '%064d\n' 0; else echo "$CREATED_ID"; fi
+    else
+      [[ "$CLEANUP_STATE" != label-failure ]] || {
+        echo 'Docker label inspection failed' >&2
+        exit 1
+      }
+      if [[ "$CLEANUP_STATE" == unmanaged ]]; then echo false; else echo true; fi
+    fi
+    ;;
+  rm)
+    printf '%s\n' "$*" >"$REMOVE_MARKER"
+    [[ "$CLEANUP_STATE" != remove-failure ]] || {
+      echo 'Docker removal failed' >&2
+      exit 1
+    }
+    ;;
+  *) exit 99 ;;
+esac

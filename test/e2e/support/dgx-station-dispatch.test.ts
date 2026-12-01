@@ -209,11 +209,13 @@ it("removes terminal controls from a dispatcher error before printing it", () =>
 });
 
 it("rejects Spark requests without a supported dispatch controller", () => {
-  expect(() =>
-    parseDispatchRequest({
-      ...vectors.request,
-      schemaVersion: 4,
-      target: "spark-vllm-extra-arguments",
-    }),
-  ).toThrow();
+  const { request: jetson } = JSON.parse(
+    fs.readFileSync("tools/e2e/contracts/v2/jetson-dispatch.json", "utf8"),
+  );
+  expect(parseDispatchRequest(jetson)).toEqual(jetson);
+  const spark = { ...jetson, target: "spark-vllm-extra-arguments" };
+  expect(() => parseDispatchRequest(spark)).toThrow("dispatch target must be jetson-nvmap-gpu");
+  expect(() => parseDispatchRequest({ ...spark, schemaVersion: 4 })).toThrow(
+    "dispatch request schemaVersion must be 1 or 2",
+  );
 });

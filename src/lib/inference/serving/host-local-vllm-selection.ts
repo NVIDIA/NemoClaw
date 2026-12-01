@@ -222,8 +222,12 @@ export function resolveHostLocalVllmSelection(
         : { provider: "vllm" },
   });
   if (resolution.outcome !== "selected") {
-    if (operatorServeArguments && resolution.outcome === "no-match")
+    if (
+      operatorServeArguments &&
+      (resolution.outcome === "no-match" || resolution.modelHostRequirementsUnmet)
+    ) {
       return { kind: "not-selected" };
+    }
     const hostFacts =
       resolution.outcome === "no-match"
         ? readinessReports[0]?.report.observations

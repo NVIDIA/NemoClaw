@@ -51,7 +51,7 @@ type RequirementEvaluation<TOutput> =
       readonly outcome: "matched";
       readonly topologyQualifications: readonly ManagedInferenceTopologyQualification<TOutput>[];
     }
-  | { readonly outcome: "unmet"; readonly message: string }
+  | { readonly outcome: "unmet" | "topology-unmet"; readonly message: string }
   | { readonly outcome: "invalid-topology"; readonly message: string };
 
 interface MatchingCandidate<TOutput> {
@@ -349,7 +349,7 @@ function evaluateTopologyRequirement<TOutput>(
       readonly outcome: "matched";
       readonly artifact: ManagedInferenceTopologyQualification<TOutput>;
     }
-  | { readonly outcome: "unmet"; readonly message: string }
+  | { readonly outcome: "unmet" | "topology-unmet"; readonly message: string }
   | { readonly outcome: "invalid-topology"; readonly message: string } {
   const descriptor = getManagedInferenceTopologyQualificationDescriptor(
     requirement.id,
@@ -366,7 +366,7 @@ function evaluateTopologyRequirement<TOutput>(
   );
   if (matching.length === 0) {
     return {
-      outcome: "unmet",
+      outcome: "topology-unmet",
       message: `Topology requirement ${requirement.id} did not match.`,
     };
   }
@@ -379,7 +379,7 @@ function evaluateTopologyRequirement<TOutput>(
   const artifact = matching[0]!;
   if (artifact.status !== requirement.status) {
     return {
-      outcome: "unmet",
+      outcome: "topology-unmet",
       message: `Topology requirement ${requirement.id} did not match.`,
     };
   }
@@ -515,7 +515,7 @@ function matchingCandidate<TOutput>(
       readonly candidate: MatchingCandidate<TOutput>;
     }
   | RuntimeRequirementFailure
-  | { readonly outcome: "unmet"; readonly message: string }
+  | { readonly outcome: "unmet" | "topology-unmet"; readonly message: string }
   | { readonly outcome: "invalid-topology"; readonly message: string }
   | { readonly outcome: "incompatible-intent"; readonly message: string } {
   const preset = compiledPreset;
@@ -698,6 +698,7 @@ export function resolveManagedInferenceServing<TOutput>(
           { readonly outcome: "matched" } | RuntimeRequirementFailure
         >
       | undefined;
+    let onlyHostRequirementsUnmet = true;
     for (const compiledPreset of modelPresets) {
       const evaluated = matchingCandidate(catalog, compiledPreset, input);
       if (evaluated.outcome === "matched") matching.push(evaluated.candidate);
@@ -705,12 +706,16 @@ export function resolveManagedInferenceServing<TOutput>(
         if (!runtimeFailure || compareRuntimeRequirementFailures(evaluated, runtimeFailure) < 0) {
           runtimeFailure = evaluated;
         }
-      } else firstFailure ??= evaluated;
+      } else {
+        if (evaluated.outcome !== "unmet") onlyHostRequirementsUnmet = false;
+        firstFailure ??= evaluated;
+      }
     }
     if (matching.length === 0) {
       const failure = runtimeFailure ?? firstFailure;
       return {
         outcome: "rejected",
+        ...(onlyHostRequirementsUnmet ? { modelHostRequirementsUnmet: true as const } : {}),
         code: failure?.outcome === "invalid-topology" ? "invalid-topology" : "requirements-not-met",
         message:
           failure?.message ?? `No compatible managed vLLM profile defines model ${explicitModel}.`,

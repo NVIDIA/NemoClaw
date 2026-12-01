@@ -19,6 +19,7 @@ import {
   type ManagedClusterTopologyOutput,
   managedClusterTopologyOutputDigest,
 } from "./managed-cluster-topology.js";
+import { readinessReportForPreset } from "./readiness-report.test-support.js";
 import { resolveManagedInferenceServing } from "./resolver.js";
 import type {
   CompiledManagedInferenceCatalog,
@@ -141,82 +142,27 @@ function hostLocalFixtureCatalog(): CompiledManagedInferenceCatalog {
   return { ...catalog, recipes: [recipe], presets: [preset] };
 }
 
-function catalogReadinessEntities(
-  preset: ManagedInferenceServingPreset = shippedPreset(),
-): Pick<SystemReadinessReport, "observations" | "capabilities" | "qualifications"> {
-  const readinessRequirements = preset.spec.requirements.all.flatMap((requirement) =>
-    "readiness" in requirement ? [requirement.readiness] : [],
-  );
-  return {
-    observations: [
-      ...readinessRequirements.flatMap((readiness) =>
-        readiness.kind !== "observation"
-          ? []
-          : "state" in readiness
-            ? [
-                {
-                  id: readiness.id,
-                  state: readiness.state as SystemReadinessReport["observations"][number]["state"],
-                },
-              ]
-            : [
-                {
-                  id: readiness.id,
-                  state: "present" as const,
-                  value:
-                    readiness.comparison.operator === "one-of"
-                      ? readiness.comparison.values[0]
-                      : readiness.comparison.value,
-                },
-              ],
-      ),
-      { id: "host.gpu.unified_memory", state: "present", value: true },
-      { id: "host.gpu.memory_total_bytes", state: "present", value: 500_000_000_000 },
-      { id: "host.gpu.memory_per_device_bytes", state: "present", value: 500_000_000_000 },
-    ],
-    capabilities: readinessRequirements.flatMap((readiness) =>
-      readiness.kind === "capability"
-        ? [
-            {
-              id: readiness.id,
-              state: readiness.state as SystemReadinessReport["capabilities"][number]["state"],
-            },
-          ]
-        : [],
-    ),
-    qualifications: readinessRequirements.flatMap((readiness) =>
-      readiness.kind === "qualification"
-        ? [
-            {
-              id: readiness.id,
-              status: readiness.status as SystemReadinessReport["qualifications"][number]["status"],
-            },
-          ]
-        : [],
-    ),
-  };
-}
-
 function readinessReport(
   overrides: Partial<SystemReadinessReport> = {},
   preset: ManagedInferenceServingPreset = shippedPreset(),
 ): SystemReadinessReport {
-  const entities = catalogReadinessEntities(preset);
-  return {
-    schemaVersion: "1.1.0",
-    mutated: false,
+  const report = readinessReportForPreset(preset, {
     provenance: {
       nemoclawVersion: "0.1.0",
       sourceRevision: SOURCE_REVISION,
       observedAt: "2026-08-02T17:59:50.000Z",
     },
-    ...entities,
-    findings: [],
-    evidence: [],
-    status: "supported",
-    exitCode: 0,
     ...overrides,
-  } as SystemReadinessReport;
+  });
+  return {
+    ...report,
+    observations: overrides.observations ?? [
+      ...report.observations,
+      { id: "host.gpu.unified_memory", state: "present", value: true },
+      { id: "host.gpu.memory_total_bytes", state: "present", value: 500_000_000_000 },
+      { id: "host.gpu.memory_per_device_bytes", state: "present", value: 500_000_000_000 },
+    ],
+  };
 }
 
 function withGpuMemoryCapacity(
@@ -831,6 +777,30 @@ describe("managed inference resolver", () => {
     },
   );
 
+  it("keeps an invalid topology blocking when another model candidate fails host requirements", () => {
+    const catalog = shippedFixtureCatalog();
+    const preset = shippedPreset(catalog);
+    const otherHost = {
+      ...preset,
+      metadata: { ...preset.metadata, id: "test.different-node-count" },
+      spec: {
+        ...preset.spec,
+        requirements: {
+          all: [{ fact: "cluster.nodeCount", operator: "equals", value: 3, state: "present" }],
+        },
+      },
+    } satisfies ManagedInferenceServingPreset;
+    const result = resolveManagedInferenceServing(
+      resolverInput({
+        intent: { vllmModel: shippedRecipe(catalog).spec.model.servedName },
+        topologyQualifications: [topology(), topology()],
+      }),
+      { ...catalog, presets: [otherHost, preset] },
+    );
+    expect(result.outcome).toBe("rejected");
+    expect(result).not.toHaveProperty("modelHostRequirementsUnmet");
+  });
+
   it("rejects equal-priority automatic matches as ambiguous", () => {
     const { catalog, secondPresetId } = catalogWithSecondProfile({
       firstPriority: 100,
@@ -1144,14 +1114,14 @@ describe("managed inference resolver", () => {
       code: "requirements-not-met",
     },
   ] as const)("routes declarative provider and model intent through selection", (expected) => {
-    expect(
-      resolveManagedInferenceServing({
-        readinessReports: [],
-        topologyQualifications: [],
-        intent: expected.intent,
-        now: NOW,
-      }),
-    ).toMatchObject({ outcome: expected.outcome, code: expected.code });
+    const result = resolveManagedInferenceServing({
+      readinessReports: [],
+      topologyQualifications: [],
+      intent: expected.intent,
+      now: NOW,
+    });
+    expect(result).toMatchObject({ outcome: expected.outcome, code: expected.code });
+    expect(result).not.toHaveProperty("modelHostRequirementsUnmet");
   });
 
   it("rejects an unknown explicit preset", () => {

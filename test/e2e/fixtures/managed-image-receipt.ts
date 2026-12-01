@@ -15,6 +15,7 @@ import {
 } from "../../../src/lib/onboard/managed-image/contract.ts";
 import { readManagedWorkloadAuthority } from "../../../src/lib/onboard/workload/authority.ts";
 import {
+  installedManagedImageCatalogRevision,
   liveE2eManagedImageCatalog,
   readLiveE2eManagedImageCatalogContracts,
 } from "../../../src/lib/onboard/workload/preparation.ts";
@@ -54,6 +55,28 @@ function selectedManagedImageRevision(environment: NodeJS.ProcessEnv): string {
     throw new Error("stock onboarding requires one exact managed-image cohort revision");
   }
   return catalog.revision;
+}
+
+export function checkStandaloneSparkCatalogRevision(
+  environment: NodeJS.ProcessEnv,
+  rootDir: string,
+): void {
+  if (environment.GITHUB_ACTIONS === "true") return;
+  const installed = installedManagedImageCatalogRevision(environment, rootDir);
+  const selected = selectedManagedImageRevision(environment);
+  requireMatchingManagedImageRevision(
+    installed,
+    selected,
+    `Standalone Spark installer catalog revision does not match the selected cohort: expected ${selected}, got ${installed ?? "the release catalog"}.`,
+  );
+}
+
+function requireMatchingManagedImageRevision(
+  observed: string | null,
+  selected: string,
+  message: string,
+): void {
+  if (observed !== selected) throw new Error(message);
 }
 
 interface SelectedManagedImageAuthority {
@@ -202,11 +225,11 @@ export function assertStockManagedImageReceipt(options: {
       `stock sandbox '${options.sandboxName}' must record a managed-image receipt, got '${receipt?.kind ?? "missing"}'`,
     );
   }
-  if (authority.receipt.sourceRevision !== revision) {
-    throw new Error(
-      `stock sandbox '${options.sandboxName}' managed-image revision does not match the selected cohort`,
-    );
-  }
+  requireMatchingManagedImageRevision(
+    authority.receipt.sourceRevision,
+    revision,
+    `stock sandbox '${options.sandboxName}' managed-image revision does not match the selected cohort`,
+  );
   if (options.expectedPlatform && authority.contract.platform !== options.expectedPlatform) {
     throw new Error(
       `stock sandbox '${options.sandboxName}' must use a ${options.expectedPlatform} managed image`,

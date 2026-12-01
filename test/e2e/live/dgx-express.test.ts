@@ -34,7 +34,10 @@ import { type CommandExitResult, resultText } from "../fixtures/clients/command.
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import { trustedSandboxShellScript, validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { assertStockManagedImageReceipt } from "../fixtures/managed-image-receipt.ts";
+import {
+  assertStockManagedImageReceipt,
+  checkStandaloneSparkCatalogRevision,
+} from "../fixtures/managed-image-receipt.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.ts";
 import {
@@ -45,6 +48,7 @@ import {
   inspectDockerContainerIdentity,
   inspectSandboxIdentity,
   listedSandboxNames,
+  recordSparkObservationErrors,
 } from "../support/spark-express-vllm-safety.ts";
 import {
   expectOpenAiChatThroughSandbox,
@@ -198,20 +202,19 @@ async function reconcileSparkSandbox(
   );
 }
 
-async function captureOnboardFailureDiagnostics(
-  host: HostCliClient,
-  sandboxName: string,
-): Promise<void> {
-  await host.command("docker", ["logs", "--tail", "300", VLLM_CONTAINER], {
-    artifactName: "failure-spark-express-vllm-container-logs",
-    env: e2eEnv(),
-    timeoutMs: 30_000,
-  });
-  await host.command("openshell", ["sandbox", "get", sandboxName], {
-    artifactName: "failure-spark-express-sandbox-get",
-    env: e2eEnv(),
-    timeoutMs: 30_000,
-  });
+function captureOnboardFailureDiagnostics(host: HostCliClient, sandboxName: string) {
+  return Promise.allSettled([
+    host.command("docker", ["logs", "--tail", "300", VLLM_CONTAINER], {
+      artifactName: "failure-spark-express-vllm-container-logs",
+      env: e2eEnv(),
+      timeoutMs: 30_000,
+    }),
+    host.command("openshell", ["sandbox", "get", sandboxName], {
+      artifactName: "failure-spark-express-sandbox-get",
+      env: e2eEnv(),
+      timeoutMs: 30_000,
+    }),
+  ]);
 }
 
 async function removeExactVllmContainer(
@@ -300,6 +303,7 @@ test.for([
           }
         : {},
     );
+    checkStandaloneSparkCatalogRevision(installEnv, REPO_ROOT);
     const plan = extraArguments ? await boundedSparkVllmProfilePlan() : vllmProfilePlan();
     assert(plan, "the bounded Spark recipe is unavailable");
     const baseProfile = detectVllmProfile({ platform: "spark" });
@@ -392,62 +396,71 @@ test.for([
     cleanup.add(`remove sandbox ${SANDBOX_NAME}`, () =>
       reconcileSparkSandbox(host, SANDBOX_NAME, createdSandboxId),
     );
-    const onboard = await host.command(
-      "bash",
-      [
-        "--noprofile",
-        "--norc",
-        "-c",
-        (extraArguments
-          ? [
-              "set -euo pipefail",
-              "exec node bin/nemoclaw.js onboard --fresh --non-interactive --yes --yes-i-accept-third-party-software",
-            ]
-          : [
-              "set -euo pipefail",
-              "source scripts/install.sh >/dev/null",
-              "exec 9<<<'2'",
-              "select_spark_express_inference 9",
-              "exec 9<&-",
-              '[[ "${_SPARK_EXPRESS_INFERENCE_SELECTION:-}" == "fixed-vllm" ]]',
-              'activate_express_install "DGX Spark"',
-              '[[ "${NEMOCLAW_ENABLE_LOCAL_MODEL_PROFILE:-}" == "1" ]]',
-              '[[ "${NEMOCLAW_LOCAL_MODEL_RUNTIME:-}" == "vllm" ]]',
-              '[[ -z "${NEMOCLAW_PROVIDER:-}" ]]',
-              '[[ -z "${NEMOCLAW_MODEL:-}" ]]',
-              '[[ -z "${NEMOCLAW_VLLM_MODEL:-}" ]]',
-              "exec node bin/nemoclaw.js onboard --fresh --non-interactive --yes --yes-i-accept-third-party-software",
-            ]
-        ).join("\n"),
-      ],
-      {
-        artifactName: "spark-express-vllm-onboard",
-        cwd: REPO_ROOT,
-        env: installEnv,
-        timeoutMs: ONBOARD_TIMEOUT_MS,
-      },
-    );
-
-    let inspectionResult: CommandExitResult;
+    let onboard: CommandExitResult | undefined;
+    let containerCapture: Promise<CommandExitResult>;
+    let sandboxCapture: Promise<void>;
     try {
-      inspectionResult = await host.command("docker", ["inspect", VLLM_CONTAINER], {
-        artifactName: "spark-express-vllm-container-inspect",
-        env: e2eEnv(),
-        timeoutMs: 30_000,
-      });
-      createdContainerId = capturedVllmContainerId(inspectionResult);
-      const sandboxInspection = await inspectSandbox(
+      onboard = await host.command(
+        "bash",
+        [
+          "--noprofile",
+          "--norc",
+          "-c",
+          (extraArguments
+            ? [
+                "set -euo pipefail",
+                "exec node bin/nemoclaw.js onboard --fresh --non-interactive --yes --yes-i-accept-third-party-software",
+              ]
+            : [
+                "set -euo pipefail",
+                "source scripts/install.sh >/dev/null",
+                "exec 9<<<'2'",
+                "select_spark_express_inference 9",
+                "exec 9<&-",
+                '[[ "${_SPARK_EXPRESS_INFERENCE_SELECTION:-}" == "fixed-vllm" ]]',
+                'activate_express_install "DGX Spark"',
+                '[[ "${NEMOCLAW_ENABLE_LOCAL_MODEL_PROFILE:-}" == "1" ]]',
+                '[[ "${NEMOCLAW_LOCAL_MODEL_RUNTIME:-}" == "vllm" ]]',
+                '[[ -z "${NEMOCLAW_PROVIDER:-}" ]]',
+                '[[ -z "${NEMOCLAW_MODEL:-}" ]]',
+                '[[ -z "${NEMOCLAW_VLLM_MODEL:-}" ]]',
+                "exec node bin/nemoclaw.js onboard --fresh --non-interactive --yes --yes-i-accept-third-party-software",
+              ]
+          ).join("\n"),
+        ],
+        {
+          artifactName: "spark-express-vllm-onboard",
+          cwd: REPO_ROOT,
+          env: installEnv,
+          timeoutMs: ONBOARD_TIMEOUT_MS,
+        },
+      );
+    } finally {
+      containerCapture = host
+        .command("docker", ["inspect", VLLM_CONTAINER], {
+          artifactName: "spark-express-vllm-container-inspect",
+          env: e2eEnv(),
+          timeoutMs: 30_000,
+        })
+        .then((inspection) => {
+          createdContainerId = capturedVllmContainerId(inspection);
+          return inspection;
+        });
+      sandboxCapture = inspectSandbox(
         host,
         SANDBOX_NAME,
         "spark-express-vllm-sandbox-inspect",
-      );
-      createdSandboxId = sandboxInspection.kind === "present" ? sandboxInspection.id : null;
-    } finally {
-      await (onboard.exitCode !== 0
-        ? captureOnboardFailureDiagnostics(host, SANDBOX_NAME)
-        : Promise.resolve());
+      ).then((inspection) => {
+        createdSandboxId = inspection.kind === "present" ? inspection.id : null;
+      });
+      // Cleanup needs both observations, including when onboarding cannot write its artifacts.
+      const captures = await Promise.allSettled([containerCapture, sandboxCapture]);
+      const diagnostics =
+        onboard?.exitCode === 0 ? [] : await captureOnboardFailureDiagnostics(host, SANDBOX_NAME);
+      await recordSparkObservationErrors([...captures, ...diagnostics], artifacts, progress);
     }
-
+    const inspectionResult = await containerCapture;
+    await sandboxCapture;
     expect(onboard.exitCode, resultText(onboard)).toBe(0);
     expect(
       createdSandboxId,

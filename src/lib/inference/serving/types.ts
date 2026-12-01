@@ -737,5 +737,7 @@ export type ManagedInferenceResolution<TTopologyOutput = unknown> =
         | "invalid-topology"
         | "ambiguous-selection"
         | "requirements-not-met";
+      /** Every enabled candidate for the requested model failed a host requirement. */
+      readonly modelHostRequirementsUnmet?: true;
       readonly message: string;
     };

@@ -15,6 +15,7 @@ import {
   boundedSparkVllmProfilePlan,
   vllmPublicationProbes,
 } from "../../../tools/e2e/spark-vllm-probes.mts";
+import * as workloadPreparation from "../../../src/lib/onboard/workload/preparation.ts";
 import { MANAGED_IMAGE_REPOSITORIES } from "../../../src/lib/onboard/managed-image/contract.ts";
 import {
   REVISION,
@@ -47,6 +48,8 @@ vi.mock("./spark-express-vllm-safety.ts", async (importOriginal) => ({
   confirmSparkOwnerAction: ownerAction,
 }));
 const SPARK_SANDBOX_NAME = process.env.NEMOCLAW_SANDBOX_NAME ?? "e2e-spark-vllm";
+const sandboxCleanup = `remove sandbox ${SPARK_SANDBOX_NAME}`;
+const fakeDockerBin = path.resolve(import.meta.dirname, "../fixtures/spark-cleanup-bin");
 const directories: string[] = [];
 function persistRemoteContext(home: string) {
   fs.mkdirSync(path.join(home, ".docker"));
@@ -218,13 +221,90 @@ describe("DGX Spark callback safety", () => {
     expect(host.command).not.toHaveBeenCalled();
     expect(cleanup.add).not.toHaveBeenCalled();
   });
+  it("stops before onboarding when the standalone catalog revision differs", async () => {
+    const installed = "a".repeat(40);
+    vi.spyOn(workloadPreparation, "installedManagedImageCatalogRevision").mockReturnValue(
+      installed,
+    );
+    vi.stubEnv("GITHUB_ACTIONS", undefined);
+    vi.stubEnv("E2E_MANAGED_IMAGE_REVISION", REVISION);
+    vi.stubEnv("DOCKER_HOST", "");
+    vi.stubEnv("DOCKER_CONTEXT", "");
+    const host = {
+      command: vi.fn().mockRejectedValue(new Error("standalone run reached a host probe")),
+    };
+    const cleanup = { add: vi.fn() };
+    const run = capturedDgx.run as (
+      selection: readonly string[],
+      fixtures: object,
+    ) => Promise<void>;
+    await expect(
+      run(["spark-vllm-extra-arguments", "extra-arguments"], {
+        host,
+        cleanup,
+        artifacts: { target: { declare: vi.fn() } },
+        progress: { phase: vi.fn() },
+      }),
+    ).rejects.toThrow(
+      `Standalone Spark installer catalog revision does not match the selected cohort: expected ${REVISION}, got ${installed}`,
+    );
+    expect(host.command).not.toHaveBeenCalled();
+    expect(cleanup.add).not.toHaveBeenCalled();
+  });
+  const onboardingArtifactFailures = {
+    "spark-express-vllm-onboard": () =>
+      Promise.reject(new Error("could not write onboarding artifacts")),
+    "failure-spark-express-vllm-container-logs": () =>
+      Promise.reject(new Error("could not write diagnostic artifacts")),
+  };
+  const inspectionArtifactFailure = {
+    "spark-express-vllm-container-inspect": () =>
+      Promise.reject(new Error("could not write inspection artifacts")),
+  };
+  const diagnosticError = {
+    operation: "collect container logs",
+    error: "Error: could not write diagnostic artifacts",
+  };
+  const inspectionError = {
+    operation: "inspect container",
+    error: "Error: could not write inspection artifacts",
+  };
   it.each([
     {
+      state: "onboard-rejected",
+      failure: false,
+      removalAttempted: true,
+      rejectArtifacts: onboardingArtifactFailures,
+      observationErrors: [diagnosticError],
+    },
+    {
+      state: "inspect-rejected",
+      failure: true,
+      removalAttempted: false,
+      rejectArtifacts: inspectionArtifactFailure,
+      observationErrors: [inspectionError],
+      lostOwnership: ["remove nemoclaw-vllm"],
+    },
+    {
+      state: "onboard-and-inspect-rejected",
+      failure: true,
+      removalAttempted: false,
+      rejectArtifacts: { ...onboardingArtifactFailures, ...inspectionArtifactFailure },
+      observationErrors: [inspectionError, diagnosticError],
+      lostOwnership: ["remove nemoclaw-vllm"],
+    },
+    {
       state: "sandbox-capture-failed-present",
+      observationErrors: [
+        {
+          operation: "inspect sandbox",
+          error: "Error: OpenShell sandbox inspection failed: gateway unavailable",
+        },
+      ],
       sandboxFailure: true,
       failure: false,
       removalAttempted: true,
-      lostOwnership: ["remove sandbox e2e-spark-vllm"],
+      lostOwnership: [sandboxCleanup],
     },
     { state: "sandbox-present", sandboxFailure: false, failure: false, removalAttempted: true },
     {
@@ -232,7 +312,7 @@ describe("DGX Spark callback safety", () => {
       sandboxFailure: true,
       failure: false,
       removalAttempted: true,
-      lostOwnership: ["remove sandbox e2e-spark-vllm"],
+      lostOwnership: [sandboxCleanup],
     },
     {
       state: "sandbox-replaced-after",
@@ -257,10 +337,27 @@ describe("DGX Spark callback safety", () => {
     { state: "remove-failure", failure: true, removalAttempted: true },
   ])(
     "records $state without hiding inspection or removal failures",
-    async ({ state, failure, removalAttempted, sandboxFailure = false, lostOwnership = [] }) => {
+    async ({
+      state,
+      failure,
+      removalAttempted,
+      sandboxFailure = false,
+      lostOwnership = [],
+      rejectArtifacts = {},
+      observationErrors = [],
+    }) => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), "spark-cleanup-"));
       directories.push(directory);
       const marker = path.join(directory, "removed");
+      vi.spyOn(workloadPreparation, "installedManagedImageCatalogRevision").mockReturnValue(
+        REVISION,
+      );
+      vi.stubEnv("GITHUB_ACTIONS", undefined);
+      vi.stubEnv("E2E_MANAGED_IMAGE_REVISION", REVISION);
+      const onboardRejected = state.startsWith("onboard-");
+      const inspectRejected = state.endsWith("inspect-rejected");
+      const writeJson = vi.fn().mockResolvedValue("");
+      const sandboxPresent = state === "sandbox-present" || onboardRejected || inspectRejected;
       let removedSandbox = false;
       ownerAction
         .mockResolvedValueOnce(undefined)
@@ -270,36 +367,6 @@ describe("DGX Spark callback safety", () => {
         });
       persistRemoteContext(directory);
       const id = "a".repeat(64);
-      fs.writeFileSync(
-        path.join(directory, "docker"),
-        `#!/bin/bash
-set -eu
-if [[ "$1" == context ]]; then
-  if [[ -n "\${DOCKER_CONTEXT:-}" ]]; then echo "$DOCKER_CONTEXT"; else node -p 'require(process.env.HOME + "/.docker/config.json").currentContext'; fi
-  exit 0
-fi
-[[ "$DOCKER_CONTEXT" == default ]] || exit 98
-case "$1" in
-inspect)
-  case "$CLEANUP_STATE" in
-    absent|capture-failed-absent) echo 'Error: No such object: nemoclaw-vllm' >&2; exit 1 ;;
-    daemon) echo 'Cannot connect to the Docker daemon' >&2; exit 1 ;;
-    permission) echo 'permission denied connecting to Docker' >&2; exit 1 ;;
-  esac
-  if [[ "$3" == '{{.Id}}' ]]; then
-    if [[ "$CLEANUP_STATE" == replacement ]]; then printf '%064d\n' 0; else echo "$CREATED_ID"; fi
-  else
-    [[ "$CLEANUP_STATE" != label-failure ]] || { echo 'Docker label inspection failed' >&2; exit 1; }
-    if [[ "$CLEANUP_STATE" == unmanaged ]]; then echo false; else echo true; fi
-  fi ;;
-rm)
-  printf '%s\n' "$*" > "$REMOVE_MARKER"
-  [[ "$CLEANUP_STATE" != remove-failure ]] || { echo 'Docker removal failed' >&2; exit 1; } ;;
-*) exit 99 ;;
-esac
-`,
-        { mode: 0o700 },
-      );
       vi.stubEnv("DOCKER_HOST", "");
       const cleanup = new CleanupRegistry();
       const deleteByName = vi.fn((identity: string) => result(0, identity));
@@ -318,23 +385,20 @@ esac
         "spark-express-vllm-container-inspect": state.startsWith("capture-failed")
           ? result(1, "", "inspection interrupted")
           : result(0, JSON.stringify([{ Id: id }])),
-        "spark-express-vllm-sandbox-inspect": [
-          "sandbox-present",
-          "sandbox-replaced",
-          "sandbox-replaced-after",
-        ].includes(state)
-          ? originalSandbox
-          : result(
-              1,
-              "",
-              state === "sandbox-capture-failed-present"
-                ? "gateway unavailable"
-                : "sandbox not found",
-            ),
+        "spark-express-vllm-sandbox-inspect":
+          sandboxPresent || ["sandbox-replaced", "sandbox-replaced-after"].includes(state)
+            ? originalSandbox
+            : result(
+                1,
+                "",
+                state === "sandbox-capture-failed-present"
+                  ? "gateway unavailable"
+                  : "sandbox not found",
+              ),
         "cleanup-spark-express-sandbox-inspect":
           state === "sandbox-replaced"
             ? observedSandbox("05d120e4-484c-47d4-9a59-77a08cbb6e68")
-            : sandboxFailure || state === "sandbox-present"
+            : sandboxFailure || sandboxPresent
               ? originalSandbox
               : result(1, "", "sandbox not found"),
         "failure-spark-express-vllm-container-logs": result(0),
@@ -346,7 +410,7 @@ esac
           timeout: 5_000,
           env: {
             ...env,
-            PATH: `${directory}:${process.env.PATH}`,
+            PATH: `${fakeDockerBin}:${process.env.PATH}`,
             CLEANUP_STATE: state,
             CREATED_ID: id,
             REMOVE_MARKER: marker,
@@ -356,14 +420,16 @@ esac
           ? Promise.reject(child.error)
           : result(child.status ?? 1, child.stdout, child.stderr);
       };
+      const rejected: Readonly<Record<string, (() => Promise<never>) | undefined>> =
+        rejectArtifacts;
       const host = {
         command: vi.fn(
           async (
             command: string,
             args: string[],
             options: { artifactName: string; env: NodeJS.ProcessEnv },
-          ) =>
-            options.artifactName === "cleanup-spark-express-sandbox-verify"
+          ) => {
+            return options.artifactName === "cleanup-spark-express-sandbox-verify"
               ? removedSandbox && state !== "sandbox-replaced-after"
                 ? result(1, "", "sandbox not found")
                 : observedSandbox("05d120e4-484c-47d4-9a59-77a08cbb6e68")
@@ -372,8 +438,10 @@ esac
                 : options.artifactName.startsWith("cleanup-") &&
                     options.artifactName !== "cleanup-spark-express-sandbox-inspect"
                   ? executeCleanup(command, args, options.env)
-                  : (responses[options.artifactName as keyof typeof responses] ??
-                    Promise.reject(new Error(`Unexpected command: ${options.artifactName}`))),
+                  : (rejected[options.artifactName]?.() ??
+                    responses[options.artifactName as keyof typeof responses] ??
+                    Promise.reject(new Error(`Unexpected command: ${options.artifactName}`)));
+          },
         ),
       };
       const run = capturedDgx.run as (
@@ -382,7 +450,7 @@ esac
       ) => Promise<void>;
       await expect(
         run(["spark-vllm-extra-arguments", "extra-arguments"], {
-          artifacts: { target: { declare: vi.fn() } },
+          artifacts: { target: { declare: vi.fn() }, writeJson },
           cleanup,
           host,
           sandbox: {
@@ -392,9 +460,13 @@ esac
           progress: { phase: vi.fn() },
         }),
       ).rejects.toThrow(
-        state === "sandbox-capture-failed-present"
-          ? "sandbox inspection failed"
-          : "interrupted onboarding",
+        onboardRejected
+          ? "could not write onboarding artifacts"
+          : inspectRejected
+            ? "could not write inspection artifacts"
+            : state === "sandbox-capture-failed-present"
+              ? "sandbox inspection failed"
+              : "interrupted onboarding",
       );
       expect(
         host.command.mock.calls.filter(([, , options]) =>
@@ -412,28 +484,27 @@ esac
           expect.objectContaining({ timeoutMs: 30_000 }),
         ],
       ]);
-      const receipt = await cleanup.runAll();
-      expect(removedSandbox).toBe(
-        state === "sandbox-present" || state === "sandbox-replaced-after",
+      expect(writeJson.mock.calls).toEqual(
+        observationErrors.length
+          ? [["spark-resource-observation-errors.json", observationErrors]]
+          : [],
       );
+      const receipt = await cleanup.runAll();
+      expect(removedSandbox).toBe(sandboxPresent || state === "sandbox-replaced-after");
       const dockerContexts = await Promise.all(
         host.command.mock.calls
           .filter(([command]) => ["docker", "bash"].includes(command))
           .map(async ([, , { env }]) =>
             (
-              await executeCleanup(path.join(directory, "docker"), ["context", "show"], env)
+              await executeCleanup(path.join(fakeDockerBin, "docker"), ["context", "show"], env)
             ).stdout.trim(),
           ),
       );
       expect(new Set(dockerContexts)).toEqual(new Set(["default"]));
       expect(receipt.failures.map(({ name }) => name)).toEqual(
-        sandboxFailure
-          ? ["remove sandbox e2e-spark-vllm"]
-          : failure
-            ? ["remove nemoclaw-vllm"]
-            : [],
+        sandboxFailure ? [sandboxCleanup] : failure ? ["remove nemoclaw-vllm"] : [],
       );
-      expect(receipt.passed.includes("remove sandbox e2e-spark-vllm")).toBe(!sandboxFailure);
+      expect(receipt.passed.includes(sandboxCleanup)).toBe(!sandboxFailure);
       expect(deleteByName.mock.calls).toEqual([]);
       expect(
         receipt.failures

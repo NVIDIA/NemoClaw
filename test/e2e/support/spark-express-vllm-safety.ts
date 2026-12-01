@@ -5,6 +5,8 @@ import { openSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { ReadStream } from "node:tty";
 
+import type { ArtifactSink } from "../fixtures/artifacts.ts";
+import type { TestProgress } from "../fixtures/progress.ts";
 import type { CommandExitResult } from "../fixtures/clients/command.ts";
 import { resultText } from "../fixtures/clients/command.ts";
 
@@ -129,4 +131,27 @@ export function inspectSandboxIdentity(
     throw new Error("OpenShell sandbox inspection did not match the expected identity.");
   }
   return { kind: "present", id: record.id };
+}
+
+export async function recordSparkObservationErrors(
+  observations: readonly PromiseSettledResult<unknown>[],
+  artifacts: Pick<ArtifactSink, "writeJson">,
+  progress: Pick<TestProgress, "event">,
+): Promise<void> {
+  const operations = [
+    "inspect container",
+    "inspect sandbox",
+    "collect container logs",
+    "collect sandbox details",
+  ];
+  const failures = observations.flatMap((observation, index) =>
+    observation.status === "rejected"
+      ? [{ operation: operations[index], error: String(observation.reason).slice(0, 2048) }]
+      : [],
+  );
+  if (failures.length) {
+    await artifacts
+      .writeJson("spark-resource-observation-errors.json", failures)
+      .catch(() => progress.event("Spark resource observation error artifact unavailable"));
+  }
 }
