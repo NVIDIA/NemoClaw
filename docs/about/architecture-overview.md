@@ -14,7 +14,7 @@ Dashed gray arrows show an agent request and the model requests the harness make
 ---
 config:
   htmlLabels: false
-  themeCSS: ".cluster-label text, .cluster-label span { fill: #76B900; color: #76B900; } .marker { fill: #8C8C8C; stroke: #8C8C8C; }"
+  themeCSS: ".cluster-label text, .cluster-label span { fill: currentColor; color: inherit; font-weight: bold; } .marker { fill: #8C8C8C; stroke: #8C8C8C; }"
 ---
 flowchart TB
     accTitle: NemoClaw deployment and agent request flow
