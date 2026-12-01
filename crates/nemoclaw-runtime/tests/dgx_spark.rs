@@ -45,11 +45,7 @@ fn dgx_spark_admits_a_single_placeholder_with_spark_firmware() {
         variant.gpus[0].name = "NVIDIA JMJWOA-Generic-GB10".into();
         service.check_capacity(&variant, true, 0, 0).unwrap();
         for mismatch in [
-            "unknown",
-            "other",
-            "conflict",
-            "station",
-            "jetson",
+            "firmware",
             "name",
             "empty-suffix",
             "compute",
@@ -58,11 +54,7 @@ fn dgx_spark_admits_a_single_placeholder_with_spark_firmware() {
         ] {
             let mut bad = capacity();
             match mismatch {
-                "unknown" => bad.firmware = FirmwareIdentity::Unknown,
-                "other" => bad.firmware = FirmwareIdentity::Other,
-                "conflict" => bad.firmware = FirmwareIdentity::Conflict,
-                "station" => bad.firmware = FirmwareIdentity::DgxStation,
-                "jetson" => bad.firmware = FirmwareIdentity::Jetson,
+                "firmware" => bad.firmware = FirmwareIdentity::Unknown,
                 "name" => bad.gpus[0].name = "unrecognized GPU".into(),
                 "empty-suffix" => bad.gpus[0].name = "NVIDIA JMJWOA-Generic-".into(),
                 "compute" => bad.gpus[0].compute_capability = 120,

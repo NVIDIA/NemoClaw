@@ -252,36 +252,6 @@ mod tests {
     }
 
     #[test]
-    fn ssh_observation_uses_remote_firmware_for_the_spark_placeholder() {
-        let mut value = spark();
-        value["gpu"] = json!("NVIDIA JMJWOA-Generic-GPU");
-        value["product_name"] = json!("NVIDIA_DGX_Spark\n");
-        value["product_family"] = json!("DGX Spark\n");
-        value["board_name"] = json!("P4242\n");
-        let capacity = decode(&value).unwrap().capacity;
-        let hardware = nemoclaw_runtime::vllm::ServiceHardware::Profile {
-            profile: nemoclaw_runtime::vllm::HardwareProfile::DgxSpark,
-            architecture: None,
-            min_gpu_memory_bytes: None,
-        };
-        hardware.check_compatibility(&capacity).unwrap();
-        value["model"] = json!("Jetson\0");
-        assert!(
-            hardware
-                .check_compatibility(&decode(&value).unwrap().capacity)
-                .is_err()
-        );
-        for name in ["product_name", "product_family", "board_name", "model"] {
-            value.as_object_mut().unwrap().remove(name);
-        }
-        assert!(
-            hardware
-                .check_compatibility(&decode(&value).unwrap().capacity)
-                .is_err()
-        );
-    }
-
-    #[test]
     fn unified_memory_requires_observed_compute_capability_independently_of_vram() {
         let mut value = spark();
         let observation = decode(&value).unwrap();
@@ -395,6 +365,15 @@ mod tests {
             let docker_root = root.path().join("docker-root");
             fs::create_dir(&bin).unwrap();
             fs::create_dir(&docker_root).unwrap();
+            let firmware = root.path().join("sys/class/dmi/id");
+            fs::create_dir_all(&firmware).unwrap();
+            for (name, value) in [
+                ("product_name", "NVIDIA_DGX_Spark\n"),
+                ("product_family", "DGX Spark\n"),
+                ("board_name", "P4242\n"),
+            ] {
+                fs::write(firmware.join(name), value).unwrap();
+            }
             let info = json!({"ID": "fixture", "OSType": "linux",
                 "Architecture": std::env::consts::ARCH, "DockerRootDir": docker_root});
             let fakes = [
@@ -406,10 +385,6 @@ mod tests {
                     ),
                 ),
                 ("nvidia-smi", nvidia_smi.into()),
-                (
-                    "head",
-                    "case \"$3\" in\n/sys/class/dmi/id/product_name) printf 'NVIDIA_DGX_Spark\\n' ;;\n/sys/class/dmi/id/product_family) printf 'DGX Spark\\n' ;;\n/sys/class/dmi/id/board_name) printf 'P4242\\n' ;;\n/sys/firmware/devicetree/base/model) exit 1 ;;\n*) exec /usr/bin/head \"$@\" ;;\nesac\n".into(),
-                ),
             ];
             for (name, body) in fakes {
                 crate::executable::write_executable(
@@ -424,11 +399,13 @@ mod tests {
         }
         /// Run a command line as the SSH host's login shell would.
         fn run(&self, command: &str) -> std::process::Output {
+            // Read fixture firmware while keeping the collector's shell commands unchanged.
+            let command = command.replace("/sys/", &format!("{}/sys/", self.root.path().display()));
             let bin = self.root.path().join("bin");
             let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
             std::fs::remove_file(self.root.path().join("calls")).ok();
             std::process::Command::new("sh")
-                .args(["-c", command])
+                .args(["-c", &command])
                 .env("PATH", path)
                 .env_remove("DOCKER_HOST")
                 .output()

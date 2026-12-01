@@ -44,6 +44,7 @@ impl Capacity {
                     .name
                     .strip_prefix("NVIDIA JMJWOA-Generic-")
                     .is_some_and(|suffix| !suffix.is_empty())
+                // This identifies GB10; higher capability alone does not establish its identity.
                 && gpu.compute_capability == 121)
     }
     /// Managed inference serves a model on one GPU, so it refuses a host or
