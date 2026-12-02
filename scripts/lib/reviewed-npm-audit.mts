@@ -163,7 +163,7 @@ const EXCEPTION_KEYS = new Set([
 ]);
 const NEMOCLAW_TRACKING_URL = /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/(?:issues|pull)\/\d+$/u;
 const ADVISORY_ID = /^(?:GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d+|NPM-\d+)$/u;
-const GRAPH_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const GRAPH_ID = /^[a-z0-9]+(?:-(?:[a-z0-9]+|[0-9]+\.[0-9]+\.[0-9]+))*$/u;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const MAX_EXCEPTION_LIFETIME_DAYS = 30;
 const GHSA_ID_IN_URL = /GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}/gi;
