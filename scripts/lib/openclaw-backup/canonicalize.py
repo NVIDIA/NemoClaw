@@ -160,7 +160,13 @@ def canonicalize(source, output):
 if __name__ == "__main__":
     try:
         if sys.platform == "linux":
-            resource.setrlimit(resource.RLIMIT_AS, (256 * 1024**2,) * 2)
+            # Bound additional address space after interpreter and loader reservations.
+            with open("/proc/self/statm", encoding="ascii") as status:
+                mapped = int(status.read().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+            soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            limit = min(value for value in (mapped + 256 * 1024**2, soft, hard)
+                        if value != resource.RLIM_INFINITY)
+            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
         fd = os.open(sys.argv[1], os.O_RDONLY | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as src:
             canonicalize(src, sys.argv[2])
