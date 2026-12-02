@@ -179,6 +179,60 @@ describe("OpenClaw bundled WebSocket repair", () => {
     expect(existsSync(recovery)).toBe(false);
   });
 
+  it("recovers after repeated interruptions leave multiple reviewed backups", () => {
+    const f = fixture("whatsapp");
+    const first = path.join(f.owner, "node_modules/.ws-replacement-first");
+    const second = path.join(f.owner, "node_modules/.ws-replacement-second");
+    const original = path.join(f.root, "original");
+    cpSync(f.ws, original, { recursive: true });
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    mkdirSync(first);
+    mkdirSync(second);
+    renameSync(original, path.join(first, "previous"));
+    renameSync(f.ws, path.join(second, "previous"));
+    expect(existsSync(path.join(first, "previous/package.json"))).toBe(true);
+    expect(existsSync(path.join(second, "previous/package.json"))).toBe(true);
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    const consumerRequire = createRequire(path.join(f.owner, "package.json"));
+    expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+    expect(existsSync(first)).toBe(false);
+    expect(existsSync(second)).toBe(false);
+  });
+
+  it("rejects an unreviewed backup even when another complete reviewed backup exists", () => {
+    const f = fixture("whatsapp");
+    const first = path.join(f.owner, "node_modules/.ws-replacement-first");
+    const second = path.join(f.owner, "node_modules/.ws-replacement-second");
+    mkdirSync(first);
+    mkdirSync(second);
+    cpSync(f.ws, path.join(first, "previous"), { recursive: true });
+    renameSync(f.ws, path.join(second, "previous"));
+    writeFileSync(path.join(first, "previous/index.js"), "unreviewed bytes");
+    const before = hashPackageTree(f.plugin);
+    expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+      "source integrity mismatch",
+    );
+    expect(existsSync(f.ws)).toBe(false);
+    expect(hashPackageTree(f.plugin)).toBe(before);
+  });
+
+  it("cleans an incomplete backup without replacing the verified active package", () => {
+    const f = fixture("whatsapp");
+    const original = path.join(f.root, "original");
+    cpSync(f.ws, original, { recursive: true });
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    const recovery = path.join(f.owner, "node_modules/.ws-replacement-interrupted");
+    mkdirSync(recovery);
+    renameSync(original, path.join(recovery, "previous"));
+    rmSync(path.join(recovery, "previous/index.js"));
+    const repaired = hashPackageTree(f.ws);
+    vi.mocked(renameSync).mockClear();
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    expect(vi.mocked(renameSync)).not.toHaveBeenCalled();
+    expect(hashPackageTree(f.ws)).toBe(repaired);
+    expect(existsSync(recovery)).toBe(false);
+  });
+
   it("preserves an unreviewed recovery package without activating it", () => {
     const f = fixture("whatsapp");
     const recovery = path.join(f.owner, "node_modules/.ws-replacement-interrupted");
@@ -198,7 +252,7 @@ describe("OpenClaw bundled WebSocket repair", () => {
     rmSync(f.ws, { recursive: true });
     const before = hashPackageTree(f.plugin);
     expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
-      "one reviewed recovery package",
+      "a reviewed recovery package",
     );
     expect(hashPackageTree(f.plugin)).toBe(before);
   });
