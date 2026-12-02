@@ -1348,7 +1348,9 @@ function mockDockerSandboxLifecycleReleaseFromRunner() {
     const run = runner.run;
     const wrappedRun = (command, options) => {
       const normalized = normalizeCommand(command);
-      const captured = captureOutput(normalized);
+      const captured = isOpenClawSecurityInventoryProbe(command)
+        ? "nemoclaw-security-inventory-ok"
+        : captureOutput(normalized);
       if (captured !== null) {
         return {
           status: 0,
