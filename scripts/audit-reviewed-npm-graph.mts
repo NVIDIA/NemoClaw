@@ -308,6 +308,7 @@ export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
       npm: { ".": "12.2.1", undici: "6.29.1" },
       "proxy-addr": "2.0.8",
       tar: archiveTarVersion,
+      ws: "8.23.0",
       zod: "4.6.6",
       "undici@>=8.0.0 <8.12.3": "8.12.3",
       "undici@>=7.18.0 <7.30.1": "7.30.1",
