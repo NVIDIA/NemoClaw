@@ -326,7 +326,8 @@ mod tests {
         let intent = fs::read(state.path().join("intent.json")).unwrap();
         let deployment = Deployment::new(state.path(), bundle.path());
         let cancel = CancellationToken::new();
-        let refusals = [
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut refusals = vec![
             ("plan", deployment.plan(&document(), &cancel).await.err()),
             ("apply", deployment.apply(&document(), &cancel).await.err()),
             (
@@ -335,8 +336,10 @@ mod tests {
             ),
             ("destroy", deployment.destroy(&cancel).await.err()),
             ("export", deployment.export(&cancel).await.err()),
-            ("openshell", deployment.openshell(&[]).err()),
         ];
+        // The SDK runs the bundled OpenShell CLI only on Unix clients.
+        #[cfg(unix)]
+        refusals.push(("openshell", deployment.openshell(&[]).err()));
         let named = project.path().display().to_string();
         for (operation, refusal) in refusals {
             let message = refusal.map(|error| error.to_string()).unwrap_or_default();
