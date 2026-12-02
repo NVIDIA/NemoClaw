@@ -13,24 +13,30 @@ DIST = Path(sys.argv[1])
 SOURCE = Path(__file__).resolve().parent
 
 
-def patch(name, digest, replacements):
+def patch(name, digest, patched_digest, replacements):
     target = DIST / name
     data = target.read_bytes()
-    if hashlib.sha256(data).hexdigest() != digest:
+    current = hashlib.sha256(data).hexdigest()
+    if current == patched_digest:
+        return
+    if current != digest:
         raise ValueError(f"Unreviewed OpenClaw module: {name}")
     text = data.decode()
     for old, new in replacements:
         if text.count(old) != 1:
             raise ValueError(f"Missing or ambiguous backup hook in {name}")
         text = text.replace(old, new)
-    target.write_text(text)
+    patched = text.encode()
+    if hashlib.sha256(patched).hexdigest() != patched_digest:
+        raise ValueError(f"Unexpected patched module: {name}")
+    target.write_bytes(patched)
 
 
 if json.loads((DIST.parent / "package.json").read_text())["version"] != "2026.10.5":
     sys.exit("Unreviewed OpenClaw backup version")
 # The upstream postinstall removes unlisted files from dist.
 helpers = DIST.parent / "nemoclaw-backup"
-helpers.mkdir()
+helpers.mkdir(exist_ok=True)
 shutil.copyfile(SOURCE / "canonicalize.py", helpers / "canonicalize.py")
 # Node cannot strip types from dependencies inside node_modules at runtime.
 for module in ("admission", "consume"):
@@ -43,7 +49,8 @@ for module in ("admission", "consume"):
     (helpers / (module + ".mjs")).write_bytes(compiled)
 
 admission = 'from "../nemoclaw-backup/admission.mjs";\n'
-patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e0eb224181ea480912641c", [
+patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e0eb224181ea480912641c",
+      "5ae6df42878eadeebabf9684b833aca560998c7c368a40a605d3e71e058be955", [
     ('import path from', 'import { verifyOrRestore, restoreLink, reachesOutside, validateHardlinks } ' + admission + 'import path from'),
     ('const preparedSymbolicLinks = [];', '''validateHardlinks(hardlinkTargets, rawEntries);
     const internalLinks = [];
@@ -52,7 +59,8 @@ patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e
         preparedSymbolicLinks.push(prepared);
         if (!external) internalLinks.push({ record, prepared });'''),
     ('const reportedLinks =', '''const linkTargets = new Map(preparedSymbolicLinks.map(link => [resolvePortableArchivePathKey(link.entryPath), link]));
-    const roots = manifest.externalSymbolicLinks !== undefined && state ? [state.archivePath] : manifest.assets.map(asset => asset.archivePath);
+    const rootAssets = manifest.externalSymbolicLinks !== undefined && state ? [state] : manifest.assets;
+    const roots = rootAssets.map(asset => normalizeArchivePath(asset.archivePath, "Backup manifest asset path"));
     for (const { record, prepared } of internalLinks) {
         if (reachesOutside(prepared, linkTargets, roots)) externalSymbolicLinks.push(record);
     }
@@ -61,7 +69,8 @@ patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e
     if (manifest.externalSymbolicLinks !== void 0 &&'''),
     ('return (await prepareBackupArchive(archive, requiredSnapshots)).result;', '''return await verifyOrRestore(resolveUserPath(archive), { requiredSnapshots });'''),
 ])
-patch("backup-restore-BdAeSNgA.mjs", "0bae9bc3b9cbe6701829f8d4dc618cce687505fbe1c509de8e1fd6d01994ad95", [
+patch("backup-restore-BdAeSNgA.mjs", "0bae9bc3b9cbe6701829f8d4dc618cce687505fbe1c509de8e1fd6d01994ad95",
+      "b1578048800e546a1effb2d76831e66e92e7fdbdb9b257510e471dfa43c0dd0c", [
     ('import path from', 'import { restoreToTarget } ' + admission + 'import { o as resolveUserPath } from "./home-dir-Dc6nN6HB.mjs";\nimport path from'),
     ('async function backupRestoreCommand(runtime, options)', 'async function restorePreparedBackup(runtime, options)'),
     ('export { backupRestoreCommand };', '''async function backupRestoreCommand(runtime, options) {
@@ -76,7 +85,8 @@ patch("backup-restore-BdAeSNgA.mjs", "0bae9bc3b9cbe6701829f8d4dc618cce687505fbe1
     }
     export { backupRestoreCommand, restorePreparedBackup };'''),
 ])
-patch("backup-remote-BAfNoQWq.mjs", "674707b2c4788f0d1be85b7f4dba7c97b93cef5c0da7c6d2aadc307efdc08b2c", [
+patch("backup-remote-BAfNoQWq.mjs", "674707b2c4788f0d1be85b7f4dba7c97b93cef5c0da7c6d2aadc307efdc08b2c",
+      "4648a70aed9f6daffec41d420a912874c5342d78705f564106b319504841c05a", [
     ('import path from', 'import { downloadBackup } ' + admission + 'import path from'),
     ('await pipeline(body, createWriteStream(archive, {\n\t\t\tflags: "wx",\n\t\t\tmode: 384\n\t\t}));',
      'await downloadBackup(body, archive, createWriteStream);'),
