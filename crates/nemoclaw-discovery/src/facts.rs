@@ -36,7 +36,10 @@ async fn read_info(engines: &dyn Engines, endpoint: &str) -> InfoRead {
 /// `OperatingSystem`; `None` when the engine can't be read.
 pub async fn docker_desktop(engines: &dyn Engines, endpoint: &str) -> Option<bool> {
     let info = read_info(engines, endpoint).await?.ok()?;
-    Some(info.operating_system.as_deref() == Some("Docker Desktop"))
+    Some(
+        info.operating_system
+            .is_some_and(|name| name.contains("Docker Desktop")),
+    )
 }
 
 /// The SDK's engine probe, reading each engine through its Docker API.
