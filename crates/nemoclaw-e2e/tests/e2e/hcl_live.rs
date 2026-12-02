@@ -67,7 +67,8 @@ async fn case() {
             (scenario.0.to_owned(), scenario.1.to_owned())
         }
     };
-    if var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true") {
+    let persistent = var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true");
+    if persistent {
         assert!(!run.join("deployment").exists(), "use a fresh run");
         assert_eq!(
             fs::canonicalize(&config).unwrap().parent().unwrap(),
@@ -111,21 +112,26 @@ async fn case() {
         fs::write(&config, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
         fs::write(reports.join("identity.json"), json!({"candidate":var("GITHUB_SHA").unwrap(),"uid":document["metadata"]["uid"],"case":case}).to_string()).unwrap();
     }
-    let mut model_cache =
-        if on_station(&case) && var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true") {
-            let document: Value =
-                serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
-            Some(
-                nemoclaw_build::ci::model_cache::Session::start(
-                    nemoclaw_build::ci::model_cache::Installed,
-                    &document,
-                    &reports,
-                )
-                .expect("host model cache preparation failed; preserve this run for recovery"),
+    let document: Value = serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let mut model_cache = if persistent && nemoclaw_build::ci::model_cache::supports(&document) {
+        Some(
+            nemoclaw_build::ci::model_cache::Session::start(
+                nemoclaw_build::ci::model_cache::Installed,
+                &document,
+                &reports,
             )
-        } else {
-            None
-        };
+            .expect("host model cache preparation failed; preserve this run for recovery"),
+        )
+    } else {
+        if persistent {
+            nemoclaw_build::ci::model_cache::record_unused(
+                document["metadata"]["uid"].as_str().unwrap(),
+                &reports,
+            )
+            .expect("cannot record that this run did not use the host model cache");
+        }
+        None
+    };
     // The dummy case's middleware and effect recorder listen on the ports its
     // document names until the case ends, including after a failed run block.
     let _middleware = if case == "docker-dummy" {
@@ -292,35 +298,22 @@ fn write_results(case: &str, report: &str, reports: &Path) {
     .unwrap();
 }
 
-/// Whether `case` runs on the DGX Station runner, whose runs mount the host's
-/// model cache. The workflow runs this binary from the repository root or
-/// from this crate's directory.
-fn on_station(case: &str) -> bool {
-    let root = if Path::new("crates/nemoclaw-e2e").is_dir() {
-        "."
-    } else {
-        "../.."
-    };
-    nemoclaw_build::hcl_cases::placements(Path::new(root)).is_ok_and(|placements| {
-        placements
-            .get(case)
-            .is_some_and(|needs| needs.runner == nemoclaw_build::hcl_cases::Runner::DgxStation)
-    })
-}
-
 #[test]
-#[ignore = "live: recover this Station run's cached mount after SDK destroy"]
+#[ignore = "live: recover this run's cached model mount after SDK destroy"]
 fn model_cache_cleanup() {
-    if !var("NEMOCLAW_HCL_CASE").is_ok_and(|id| on_station(&id)) {
-        return;
-    }
     let config = var("NEMOCLAW_HCL_DOCUMENT").unwrap();
     let document: Value = serde_saphyr::from_str(&fs::read_to_string(config).unwrap()).unwrap();
+    if !nemoclaw_build::ci::model_cache::supports_cleanup(&document) {
+        return;
+    }
     let uid = document["metadata"]["uid"].as_str().unwrap();
-    let result =
-        nemoclaw_build::ci::model_cache::cleanup(nemoclaw_build::ci::model_cache::Installed, uid);
     let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
     fs::create_dir_all(run.join("reports")).unwrap();
+    let result = nemoclaw_build::ci::model_cache::cleanup(
+        nemoclaw_build::ci::model_cache::Installed,
+        uid,
+        &run.join("reports"),
+    );
     fs::write(
         run.join("reports/model-cache-cleanup.json"),
         json!({"succeeded": result.is_ok()}).to_string(),

@@ -27,7 +27,7 @@ The other sections of Fabric's agent configuration go where they belong, under F
 | `instructions` | `agent` | The agent's system prompt and instruction files |
 | `tools` | `agent` | Fabric's `enabled`, `blocked`, and `definitions` tool lists |
 | `skills` | `agent` | Skill folders; see [skills on a mounted volume](#skills-on-a-mounted-volume) |
-| `mcp` | `agent` | MCP servers |
+| `mcp` | `agent` | [MCP servers](#configuring-mcp-servers) |
 | `workflow` | `agent` | The registered workflow target the agent runs |
 | `runtime` | `harness` | Limits such as `timeout_seconds` and `max_turns` |
 | `environment` | `harness` | Environment variables for the harness and its tools |
@@ -407,7 +407,7 @@ sandboxes:
 The `assistant` agent loads `summarize`, `translate`, and the skill in `review-skill`.
 The `researcher` agent loads `summarize` and `translate`.
 
-In HCL, use `openshell_sandbox`'s [`driver_config`](../references/provider.md#openshell-resources-and-data-sources) and `fabric_agent`'s `skills` block, with one `directories` block per entry:
+In HCL, use `openshell_sandbox`'s [`driver_config`](../reference/provider.md#openshell-resources-and-data-sources) and `fabric_agent`'s `skills` block, with one `directories` block per entry:
 
 ```hcl
 resource "openshell_sandbox" "assistant" {
@@ -458,6 +458,36 @@ Fabric doesn't expand `~` or `${VAR}` in a path.
 Use absolute sandbox paths.
 The [pinned Fabric skills guide](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/skills.mdx) lists every difference Fabric knows of.
 
+## Configuring MCP Servers
+
+Set `agent.mcp.servers` to connect OpenClaw or Hermes to an existing MCP server.
+The [MCP example](../../examples/features/mcp.yaml) configures both harnesses with Streamable HTTP and an explicit network grant.
+Replace its endpoint and tool name with those of your server; NemoClaw doesn't provision the service.
+For `stdio`, the executable and its dependencies must already exist in the sandbox; `url` names the executable, and `args` and `env` configure it.
+
+Both adapters accept HTTP `custom_headers`; Hermes also supports OAuth through `authentication`, which OpenClaw rejects.
+For API keys, use a [credential reference](#key-authenticated-apis) and configure the client to send its sandbox placeholder in the required header.
+Keep secret values out of YAML.
+See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
+
+## Configuring Plugins
+
+Set `harness.settings.plugins.bundled.entries` for shipped plugins and `external.paths` plus `external.entries` for prepared plugin folders.
+The [plugins example](../../examples/features/plugins.yaml) shows both forms for OpenClaw and Hermes.
+An external entry's key must match its manifest identity; a path alone doesn't enable it.
+Each ID must appear in only one section.
+
+| Harness | External folder prerequisites |
+| --- | --- |
+| OpenClaw | `openclaw.plugin.json`, built code, and `node_modules`, owned by the Gateway's Unix user (UID 10001 in NemoClaw images). |
+| Hermes | `plugin.yaml` and plugin code, with Python dependencies already importable in the image. |
+
+Prepare and label the volumes using [mounted-volume prerequisites](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes).
+Use absolute sandbox paths and grant the plugin's required filesystem and network access.
+NemoClaw doesn't install plugin dependencies.
+OpenClaw also supports native agent installation; Hermes requires prepared external folders instead.
+For entry options and native installer behavior, see the pinned Fabric [OpenClaw plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/hermes/hermes.mdx#plugins) guides.
+
 ## Web Search
 
 Declare the credential reference and attach the definition to each agent that searches:
@@ -476,7 +506,7 @@ agent:
 Use `provider: tavily` for Tavily.
 The [web search example](../../examples/features/web-search.yaml) shows two agents sharing one definition.
 Set the referenced variable on the applying host through your secret-management mechanism.
-NemoClaw registers the search API as an [`openshell_api`](../references/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
+NemoClaw registers the search API as an [`openshell_api`](../reference/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
 The sandbox receives a placeholder, `BRAVE_API_KEY` or `TAVILY_API_KEY` even when the host reference has another name, and OpenShell substitutes the real key for authorized requests to the search API.
 Set `sandboxEnv` when the harness reads the key under another name.
 Hermes's Brave plugin, for example, reads `BRAVE_SEARCH_API_KEY`:

@@ -26,7 +26,7 @@ The following table lists what this guide builds and which deployments need each
 
 | Artifact | Build Host | Result | Needed By |
 |---|---|---|---|
-| [Native bundle](#building-a-native-bundle) | The client's platform, or another target with its toolchain | `dist/PLATFORM`, with the CLI in `dist/PLATFORM/bin` | Every deployment, through the CLI or the [Rust SDK](../references/sdk.md) |
+| [Native bundle](#building-a-native-bundle) | The client's platform, or another target with its toolchain | `dist/PLATFORM`, with the CLI in `dist/PLATFORM/bin` | Every deployment, through the CLI or the [Rust SDK](../reference/sdk.md) |
 | [Agent image](#building-agent-images) | Linux ARM64 or AMD64 engine, matching the sandbox host; includes Docker Desktop ARM64 for the macOS Hermes path | A local image such as `nc-fabric:openclaw`, selected by digest in `sandboxes.<name>.image.ref` | Every sandbox |
 | [Runtime image](#building-a-runtime-image) | Native Linux ARM64 or AMD64, matching the model host | A local image such as `nc-prototype-vllm:rust-v1`, selected by digest in `spec.services.<name>.image` | Deployments with a managed vLLM, Ollama, or llama.cpp service |
 
@@ -217,7 +217,7 @@ Before you build an agent image, check the following:
 
 To build an agent image and select it, perform the following steps:
 
-1. Choose a harness name from the [harness matrix](../references/fabric-harnesses.md), such as `openclaw`, `hermes`, `pi`, or `deepagents`, or choose `agents` to build every harness.
+1. Choose a harness name from the [harness matrix](../reference/fabric-harnesses.md), such as `openclaw`, `hermes`, `pi`, or `deepagents`, or choose `agents` to build every harness.
 
    Both platforms build every harness in the Bake file's `HARNESSES` map.
    Releases do not include a `claude` image: it bundles Anthropic's proprietary Claude Code CLI, which NVIDIA cannot redistribute.
@@ -330,7 +330,7 @@ For the rest of the cluster procedure, refer to [Kubernetes deployment](kubernet
 ### Agent Image Contents
 
 Agent images share a Python 3.14.10 base without pip.
-Only OpenClaw, Hermes, and Pi add Node.js 26.13.1 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
+Only OpenClaw, Hermes, and Pi add Node.js 26.14.0 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
 Image qualification checks that interpreter against every Python adapter's declared version range in the pinned Fabric source.
 
 [The Bake file](../../docker-bake.hcl) selects the target platform, qualified harnesses, and named stages in the [shared agent Dockerfile](../../image/fabric/Dockerfile).
@@ -371,7 +371,7 @@ The following table lists the build command and local image for each service:
 
 To build a runtime image and select it, perform the following steps:
 
-1. For the Ollama or llama.cpp image, or for all three, place the licenses that those images retain, as `versions.json` pins them:
+1. Place the source files and licenses that the images copy, as `versions.json` pins them:
 
    ```sh
    cargo images fetch
@@ -456,7 +456,7 @@ For invalid input, the runtime reports its expected specification version and th
 
 To replace an image that fails these checks, perform the following steps:
 
-1. Rebuild the selected image from the bundle's source revision with its command from [building a runtime image](#building-a-runtime-image), such as `docker buildx bake vllm`, or `cargo images fetch` and then `docker buildx bake ollama`.
+1. Rebuild the selected image from the bundle's source revision: run `cargo images fetch`, then its command from [building a runtime image](#building-a-runtime-image), such as `docker buildx bake vllm`.
 2. Load the rebuilt image on the execution daemon.
 3. Update `spec.services.<name>.image` to the rebuilt image's digest.
 4. Keep the deployment state, and reapply.

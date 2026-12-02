@@ -389,7 +389,7 @@ jobs:
           test "$destroyed" = true
       - name: Release this run's cached model mount
         id: model_cache_cleanup
-        if: always() && inputs.target == 'dgx-station'
+        if: always() && needs.cases.outputs.persistent == 'true'
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -f ${NEMOCLAW_HCL_DOCUMENT:-} ]] || exit 0
           executable="$GITHUB_WORKSPACE/.build/e2e"
@@ -398,8 +398,8 @@ jobs:
       - name: Remove this hardware run's retained Docker resources
         if: >-
           always() && steps.destroy.outcome == 'success' &&
-          (inputs.target == 'dgx-spark' ||
-          (inputs.target == 'dgx-station' && steps.model_cache_cleanup.outcome == 'success'))
+          steps.model_cache_cleanup.outcome == 'success' &&
+          (inputs.target == 'dgx-spark' || inputs.target == 'dgx-station')
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -d $NEMOCLAW_HCL_RUN/deployment ]] || exit 0
           executable="$GITHUB_WORKSPACE/.build/e2e"

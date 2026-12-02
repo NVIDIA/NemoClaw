@@ -22,12 +22,16 @@ root=$(docker info --format '{{.DockerRootDir}}')
 case $root in /*) ;; *) exit 1 ;; esac
 section disk; stat -f -c '%a %S' -- "$root"
 section memory; head -c 65537 /proc/meminfo
+for field in product_name product_family board_name; do
+  section "$field"; head -c 258 "/sys/class/dmi/id/$field" 2>/dev/null || :
+done
+section model; head -c 258 /sys/firmware/devicetree/base/model 2>/dev/null || :
 section gpu; smi --query-gpu=index,uuid,name,compute_cap,memory.total,memory.free,driver_version
 section processes; smi --query-compute-apps=pid
 "#;
 
 const MARKER: &str = "\n==nemoclaw:";
-const SECTIONS: [&str; 9] = [
+const SECTIONS: [&str; 13] = [
     "os",
     "machine",
     "context",
@@ -36,6 +40,10 @@ const SECTIONS: [&str; 9] = [
     "disk",
     "memory",
     "gpu",
+    "product_name",
+    "product_family",
+    "board_name",
+    "model",
     "processes",
 ];
 
@@ -161,6 +169,12 @@ fn decode(bytes: &[u8]) -> Result<HostObservation, Error> {
     let mut capacity = super::read_memory(memory.as_bytes())?;
     capacity.architecture = daemon_architecture.into();
     super::nvidia::apply_observations(&mut capacity, get("gpu")?, get("processes")?)?;
+    capacity.firmware = super::firmware::FirmwareIdentity::from_observations([
+        get("product_name")?,
+        get("product_family")?,
+        get("board_name")?,
+        get("model")?,
+    ]);
     capacity.disk_free = disk_free;
     Ok(HostObservation {
         engine_id: info.id,
@@ -217,6 +231,9 @@ mod tests {
             _ => None,
         };
         push(&mut text, "gpu", gpu);
+        for name in ["product_name", "product_family", "board_name", "model"] {
+            push(&mut text, name, Some(field(name).unwrap_or_default()));
+        }
         push(&mut text, "processes", field("processes"));
         text.into_bytes()
     }
@@ -348,6 +365,15 @@ mod tests {
             let docker_root = root.path().join("docker-root");
             fs::create_dir(&bin).unwrap();
             fs::create_dir(&docker_root).unwrap();
+            let firmware = root.path().join("sys/class/dmi/id");
+            fs::create_dir_all(&firmware).unwrap();
+            for (name, value) in [
+                ("product_name", "NVIDIA_DGX_Spark\n"),
+                ("product_family", "DGX Spark\n"),
+                ("board_name", "P4242\n"),
+            ] {
+                fs::write(firmware.join(name), value).unwrap();
+            }
             let info = json!({"ID": "fixture", "OSType": "linux",
                 "Architecture": std::env::consts::ARCH, "DockerRootDir": docker_root});
             let fakes = [
@@ -373,11 +399,13 @@ mod tests {
         }
         /// Run a command line as the SSH host's login shell would.
         fn run(&self, command: &str) -> std::process::Output {
+            // Read fixture firmware while keeping the collector's shell commands unchanged.
+            let command = command.replace("/sys/", &format!("{}/sys/", self.root.path().display()));
             let bin = self.root.path().join("bin");
             let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
             std::fs::remove_file(self.root.path().join("calls")).ok();
             std::process::Command::new("sh")
-                .args(["-c", command])
+                .args(["-c", &command])
                 .env("PATH", path)
                 .env_remove("DOCKER_HOST")
                 .output()
@@ -417,6 +445,26 @@ mod tests {
                 "{calls}"
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn collector_script_reads_remote_firmware_for_a_placeholder_gpu() {
+        let host = FakeHost::new(&crate::hardware::fake_nvidia_smi(&[
+            "0, GPU-00000000-0000-0000-0000-000000000000, NVIDIA JMJWOA-Generic-GPU, 12.1, [N/A], [N/A], 580.142",
+        ]));
+        let result = host.run(&remote_command(Some("0")));
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let capacity = super::decode(&result.stdout).unwrap().capacity;
+        assert_eq!(
+            capacity.firmware,
+            super::super::firmware::FirmwareIdentity::DgxSpark
+        );
+        assert!(capacity.matches_gpu_name(&capacity.gpus[0], "NVIDIA GB10"));
     }
 
     /// A named GPU limits every `nvidia-smi` query to that GPU. Without one,

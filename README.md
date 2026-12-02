@@ -75,7 +75,7 @@ The [43-second lifecycle recording](docs/assets/terminal-lifecycle-verbose.mp4) 
 - [Build NemoClaw from source](docs/build-deploy/build.md) for a custom revision or build-only target.
 - [Build and onboard from source](docs/get-started/from-source.md) on an Apple silicon Mac or in WSL2.
 - [Configure and operate a deployment](docs/build-deploy/usage.md).
-- [Use the SDK](docs/references/sdk.md).
+- [Use the SDK](docs/reference/sdk.md).
 - [Browse all documentation](docs/README.md).
 
 ### Community Recipes
@@ -96,6 +96,7 @@ For current support, check the [NemoClaw v0 task comparison](docs/get-started/mi
 
 ## Contributing
 
+Follow the [commit sign-off instructions](CONTRIBUTING.md#signing-your-work) for every contribution.
 Read the [accepted scope](internal-docs/design/scope.md) and follow [AGENTS.md](AGENTS.md) for repository workflow and required checks.
 Follow [WRITING.md](WRITING.md) for explanatory text and the [documentation contributor guide](internal-docs/contributing/documentation.md) for documentation changes.
 Report potential vulnerabilities through the private channels in [SECURITY.md](SECURITY.md).
@@ -103,3 +104,8 @@ Report potential vulnerabilities through the private channels in [SECURITY.md](S
 ## Licenses
 
 Original NemoClaw code uses [Apache-2.0](LICENSE).
+
+The repository includes the following vendored crates:
+
+- `tf-provider` uses [Apache-2.0](crates/vendor/tf-provider/LICENSE). Its [source notice](crates/vendor/tf-provider/NOTICE.md) identifies the upstream revision and NemoClaw changes.
+- `openshell-sdk` uses [Apache-2.0](crates/vendor/openshell-sdk/LICENSE). Its [source notice](crates/vendor/openshell-sdk/NOTICE.md) records the upstream revision and manifest changes. The SDK also includes [third-party licenses and notices](crates/vendor/openshell-sdk/THIRD-PARTY-NOTICES).

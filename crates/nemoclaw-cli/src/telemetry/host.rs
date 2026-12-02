@@ -6,15 +6,12 @@
 //! `record.rs`; nothing read from the machine is ever sent as written.
 
 use super::record::{Arch, Cloud, DeploymentSource, Hardware, HostContext, Os};
-use std::io::Read;
+use nemoclaw_runtime::hardware::firmware::{self, FirmwareIdentity};
 use std::path::{Path, PathBuf};
 
 /// The marker a machine image sets to name the NVIDIA platform it belongs to.
 /// One word, such as `brev`, on one line.
 pub const DEPLOYMENT_SOURCE_MARKER: &str = "/etc/nemoclaw/deployment-source";
-
-/// The longest firmware or marker value read, as in Classic.
-const VALUE_MAX_BYTES: usize = 256;
 
 /// RTX Spark (N1X) GPU device IDs: the documented ones and the prototypes in
 /// Classic's `bin/lib/n1x-pci-policy.json`.
@@ -76,7 +73,7 @@ impl Probe<'_> {
     }
 
     fn value(&self, absolute: &str) -> Option<String> {
-        bounded(&self.path(absolute))
+        firmware::read_value(&self.path(absolute))
     }
 
     /// WSL kernels carry `microsoft` in their release string.
@@ -130,29 +127,19 @@ impl Probe<'_> {
     /// Firmware product strings first, as Classic's `detectNvidiaPlatform`
     /// reads them; then the PCI GPUs.
     fn hardware(&self) -> Hardware {
-        let products: Vec<String> = [
-            "/sys/class/dmi/id/product_name",
-            "/sys/class/dmi/id/product_family",
-            "/sys/class/dmi/id/board_name",
-            "/sys/firmware/devicetree/base/model",
-        ]
-        .into_iter()
-        .filter_map(|path| self.value(path))
-        .collect();
-        let mut found = None;
-        for class in products.iter().filter_map(|product| product_class(product)) {
-            if found.is_some_and(|seen| seen != class) {
-                return Hardware::Other;
-            }
-            found = Some(class);
+        match FirmwareIdentity::read(self.0) {
+            FirmwareIdentity::DgxSpark => Hardware::DgxSpark,
+            FirmwareIdentity::DgxStation => Hardware::DgxStation,
+            FirmwareIdentity::Jetson => Hardware::Jetson,
+            FirmwareIdentity::Conflict => Hardware::Other,
+            identity => self
+                .pci_gpu()
+                .unwrap_or(if identity == FirmwareIdentity::Unknown {
+                    Hardware::Unknown
+                } else {
+                    Hardware::Other
+                }),
         }
-        found
-            .or_else(|| self.pci_gpu())
-            .unwrap_or(if products.is_empty() {
-                Hardware::Unknown
-            } else {
-                Hardware::Other
-            })
     }
 
     /// An NVIDIA display device: an RTX Spark GPU by its ID, else any NVIDIA GPU.
@@ -160,7 +147,7 @@ impl Probe<'_> {
         let devices = std::fs::read_dir(self.path("/sys/bus/pci/devices")).ok()?;
         let mut found = None;
         for entry in devices.take(256).flatten() {
-            let field = |name: &str| bounded(&entry.path().join(name));
+            let field = |name: &str| firmware::read_value(&entry.path().join(name));
             let display = field("class").is_some_and(|class| class.starts_with("0x03"));
             if field("vendor").as_deref() != Some("0x10de") || !display {
                 continue;
@@ -171,53 +158,6 @@ impl Probe<'_> {
             found = Some(Hardware::NvidiaGpu);
         }
         found
-    }
-}
-
-/// A short value, or `None` when it is missing, too long, not UTF-8, holds
-/// control characters, or is blank. Classic's `readBoundedNvidiaFirmwareValue`:
-/// devicetree strings end in a NUL, other files in a newline.
-fn bounded(path: &Path) -> Option<String> {
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .and_then(|file| {
-            file.take(VALUE_MAX_BYTES as u64 + 2)
-                .read_to_end(&mut bytes)
-        })
-        .ok()?;
-    let devicetree = path
-        .components()
-        .any(|part| part.as_os_str() == "devicetree");
-    if bytes.last() == Some(if devicetree { &0 } else { &b'\n' }) {
-        bytes.pop();
-    }
-    let text = String::from_utf8(bytes).ok()?;
-    if text.len() > VALUE_MAX_BYTES || text.chars().any(char::is_control) {
-        return None;
-    }
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_string())
-}
-
-/// Classic's `nvidiaFirmwareProductClass`. The Station's PCI
-/// GPU check is left out: it guards inference choices, not the machine's name.
-fn product_class(product: &str) -> Option<Hardware> {
-    let has = |pattern: &str| {
-        regex::Regex::new(&format!("(?i){pattern}")).is_ok_and(|regex| regex.is_match(product))
-    };
-    let gap = r"[\t\n\x0B\x0C\r _-]+";
-    if has(&format!("DGX{gap}Spark")) {
-        Some(Hardware::DgxSpark)
-    } else if has(&format!(
-        "Station{gap}(DGX{gap})?GB300|GB300{gap}(DGX{gap})?Station"
-    )) || has(r"(^|[^A-Za-z0-9])P3830($|[^A-Za-z0-9])")
-        || has(&format!("DGX{gap}Station"))
-    {
-        Some(Hardware::DgxStation)
-    } else if has("Jetson|Tegra|Thor|Orin|Xavier") {
-        Some(Hardware::Jetson)
-    } else {
-        None
     }
 }
 
