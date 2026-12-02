@@ -53,10 +53,18 @@ const BOB_SLACK = planEntry(
   }),
 ) as SandboxEntry;
 
+const ALPHA_SLACK = planEntry(
+  "alpha",
+  makePlan("alpha", {
+    channels: [slackChannel()],
+    credentialBindings: slackBindings("alpha-bot-hash", "alpha-app-hash", "alpha"),
+  }),
+) as SandboxEntry;
+
 let alpha: SandboxEntry;
 
-function arrangeSandboxes(other: SandboxEntry): void {
-  alpha = { name: "alpha", agent: "openclaw" } as SandboxEntry;
+function arrangeSandboxes(other: SandboxEntry, messaging?: SandboxEntry["messaging"]): void {
+  alpha = { name: "alpha", agent: "openclaw", messaging } as SandboxEntry;
   const all = () => [alpha, other];
   vi.spyOn(registry, "listSandboxes").mockImplementation(() => ({
     sandboxes: all(),
@@ -203,15 +211,32 @@ describe("channels add --force rebuild offer (#14072)", () => {
     },
   );
 
-  it("does not offer a rebuild that would refuse a forced Slack gateway conflict", async () => {
-    arrangeSandboxes(BOB_SLACK);
-    vi.mocked(store.prompt).mockResolvedValue("y");
+  it.each([
+    { channel: "slack", messaging: undefined },
+    { channel: "telegram", messaging: ALPHA_SLACK.messaging },
+  ])(
+    "names the Slack gateway conflict when adding $channel with --force",
+    async ({ channel, messaging }) => {
+      arrangeSandboxes(BOB_SLACK, messaging);
+      vi.mocked(store.prompt).mockResolvedValue("y");
 
-    await addSandboxChannel("alpha", { channel: "slack", force: true });
+      await addSandboxChannel("alpha", { channel, force: true });
 
-    expect(output()).toContain("Slack Socket Mode is already enabled for sandbox 'bob'");
-    expect(output()).toContain("Rebuild would stop on the slack conflict you overrode");
-    expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
+      expect(output()).toContain("Slack Socket Mode is already enabled for sandbox 'bob'");
+      expect(output()).toContain("Rebuild would stop on the slack conflict you overrode");
+      expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
+      expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+    },
+  );
+
+  it("suggests removing Slack when its hook blocks adding Telegram without --force", async () => {
+    arrangeSandboxes(BOB_SLACK, ALPHA_SLACK.messaging);
+
+    await expect(addSandboxChannel("alpha", { channel: "telegram" })).rejects.toThrow(
+      "process.exit(1)",
+    );
+
+    expect(output()).toContain("channels remove slack` on the other sandbox");
     expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
   });
 });

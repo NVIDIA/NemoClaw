@@ -835,15 +835,15 @@ async function checkChannelAddConflict(
 // Channel-owned pre-enable checks run after `checkChannelAddConflict` so the
 // shared credential axis is reported first. Hook failure policy controls
 // whether registry read failures or detected conflicts require --force.
-// "overridden" means a detected conflict was accepted, which every rebuild
-// rechecks and refuses.
+// An accepted hook conflict belongs to the channel whose hook ran. The plan
+// can include channels that were enabled before this add.
 async function checkMessagingPreEnableHooks(
   sandboxName: string,
   channelName: string,
   plan: SandboxMessagingPlan,
   force: boolean,
   injectedHookRegistry?: MessagingHookRegistry,
-): Promise<"proceed" | "overridden" | "declined"> {
+): Promise<"proceed" | "declined" | { readonly overriddenChannel: string }> {
   const requests = MessagingSetupApplier.listPreEnableChecks(plan);
   if (requests.length === 0) return "proceed";
   const abortOnFailure = requests.some((request) => (request.onFailure ?? "abort") === "abort");
@@ -906,24 +906,25 @@ async function checkMessagingPreEnableHooks(
         console.log(`  ${YW}⚠${R} ${line}`);
       }
     }
+    const removeHint = err.channelId
+      ? `, run \`${CLI_NAME} <sandbox> channels remove ${err.channelId}\` on the other sandbox`
+      : "";
+    const abortMessage = `  Aborting: resolve the messaging pre-enable conflict above${removeHint}, or re-run with --force.`;
     if (failedHookAborts && !force) {
-      console.error(
-        `  Aborting: resolve the messaging pre-enable conflict above, run \`${CLI_NAME} <sandbox> channels remove ${channelName}\` on the other sandbox, or re-run with --force.`,
-      );
+      console.error(abortMessage);
       process.exit(1);
     }
+    const override = { overriddenChannel: err.channelId ?? "pre-enable" };
     if (force) {
       console.log("  --force: proceeding despite the messaging pre-enable conflict above.");
-      return "overridden";
+      return override;
     }
     if (isNonInteractive()) {
-      console.error(
-        `  Aborting: resolve the messaging pre-enable conflict above, run \`${CLI_NAME} <sandbox> channels remove ${channelName}\` on the other sandbox, or re-run with --force.`,
-      );
+      console.error(abortMessage);
       process.exit(1);
     }
     const answer = (await askPrompt("  Continue anyway? [y/N]: ")).trim().toLowerCase();
-    if (answer === "y" || answer === "yes") return "overridden";
+    if (answer === "y" || answer === "yes") return override;
     console.log("  Aborting channel add.");
     return "declined";
   }
@@ -1190,7 +1191,7 @@ async function applyChannelRemoveToGatewayAndRegistry(
 interface OverriddenChannelConflicts {
   readonly channel: string;
   readonly accepted: readonly AcceptedMessagingConflict[];
-  readonly preEnable: boolean;
+  readonly preEnableChannel: string | null;
 }
 
 function deferForcedChannelRebuild(sandboxName: string, actionDesc: string, channel: string) {
@@ -1210,10 +1211,10 @@ async function promptAndRebuild(
   overridden: OverriddenChannelConflicts | null = null,
 ): Promise<boolean> {
   recordConfigurationResult(sandboxName, "completed", "pending");
-  if (overridden?.preEnable) {
+  if (overridden?.preEnableChannel) {
     console.log("");
     console.log(
-      `  Rebuild would stop on the ${overridden.channel} conflict you overrode, so it is not offered.`,
+      `  Rebuild would stop on the ${overridden.preEnableChannel} conflict you overrode, so it is not offered.`,
     );
     console.log(
       `  Resolve that conflict, then run '${CLI_NAME} ${sandboxName} rebuild' to apply (${actionDesc}).`,
@@ -1591,9 +1592,10 @@ async function addSandboxChannelUnlocked(
     recordConfigurationResult(sandboxName, "cancelled", "unchanged");
     return; // user aborted; nothing registered or widened
   }
+  const preEnableChannel = preEnable === "proceed" ? null : preEnable.overriddenChannel;
   const overridden =
-    acceptedConflicts.length > 0 || preEnable === "overridden"
-      ? { channel: canonical, accepted: acceptedConflicts, preEnable: preEnable === "overridden" }
+    acceptedConflicts.length > 0 || preEnableChannel
+      ? { channel: canonical, accepted: acceptedConflicts, preEnableChannel }
       : null;
   assertAddChannelPlanActive(sandboxName, manifest, plan);
 
