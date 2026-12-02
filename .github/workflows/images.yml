@@ -50,7 +50,7 @@ jobs:
           # The base of the PR introducing the gate lacks its planner and driver.
           # Pin that first implementation until the base contains the controller.
           if ! git cat-file -e "$BASE:.github/scripts/assess-pr-images.sh" 2>/dev/null; then
-            revision=ad9625d3ebea53ef375aca76dc9ba5c3d8b59487
+            revision=7970213aa925996bb592e0d9059f4b0991eb0a85
           fi
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
