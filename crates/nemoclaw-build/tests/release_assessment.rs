@@ -229,6 +229,17 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
                 .as_str()
                 .unwrap()
                 .trim_start_matches("sha256:");
+            if variant == "safe" {
+                let artifact = root
+                    .path()
+                    .join(format!("pr-sboms/pr-sboms-agents-linux_{architecture}"));
+                fs::create_dir_all(&artifact).unwrap();
+                fs::write(
+                    artifact.join(format!("safe-{architecture}.image-id")),
+                    format!("sha256:{image_id}"),
+                )
+                .unwrap();
+            }
             let output = Command::new(&syft)
                 .env_clear()
                 .env("SYFT_CHECK_FOR_APP_UPDATE", "false")
@@ -366,28 +377,37 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
         );
         reports.push(report);
     }
-    // Offer a valid safe catalog in place of the image the native build recorded.
     let catalogs = root.path().join("pr-sboms");
     for arch in ["amd64", "arm64"] {
-        let catalogs = catalogs.join(format!("pr-sboms-agents-linux_{arch}"));
-        fs::create_dir_all(&catalogs).unwrap();
+        let artifact = catalogs.join(format!("pr-sboms-agents-linux_{arch}"));
         let file = format!("safe-{arch}.spdx.json");
-        fs::copy(root.path().join(&file), catalogs.join(file)).unwrap();
-        fs::write(
-            catalogs.join(format!("safe-{arch}.image-id")),
-            format!("sha256:{}", "0".repeat(64)),
-        )
-        .unwrap();
+        fs::copy(root.path().join(&file), artifact.join(file)).unwrap();
     }
-    let script =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/scripts/assess-pr-images.sh");
-    let mismatch = Command::new("bash")
-        .arg(script)
-        .env("AGENTS", r#"["safe"]"#)
-        .env("RUNTIMES", "[]")
-        .env("RUNNER_TEMP", root.path())
-        .output()
-        .unwrap();
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let assess_pr = || {
+        Command::new("bash")
+            .current_dir(&project)
+            .arg(".github/scripts/assess-pr-images.sh")
+            .args([&grype, &database])
+            .env("AGENTS", r#"["safe"]"#)
+            .env("RUNTIMES", "[]")
+            .env("RUNNER_TEMP", root.path())
+            .output()
+            .unwrap()
+    };
+    let clean = assess_pr();
+    assert!(
+        clean.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&clean.stdout),
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    fs::write(
+        catalogs.join("pr-sboms-agents-linux_amd64/safe-amd64.image-id"),
+        format!("sha256:{}", "0".repeat(64)),
+    )
+    .unwrap();
+    let mismatch = assess_pr();
     assert_eq!(mismatch.status.code(), Some(3));
     assert!(
         String::from_utf8_lossy(&mismatch.stderr)

@@ -46,5 +46,5 @@ jq -s . "$dir/images" > "$dir/inventory.json"
 jq -s . "$dir/mapping" > "$dir/sboms.json"
 cargo run --locked -q -p nemoclaw-build --no-default-features -- release-assess \
   --inventory "$dir/inventory.json" --sboms "$dir/sboms.json" --sbom-directory "$sboms" \
-  --grype "$RUNNER_TEMP/grype-tool/grype" --database "$RUNNER_TEMP/grype-db" --max-db-age-hours 72 \
+  --grype "$1" --database "$2" --max-db-age-hours 72 \
   --exception-policy .github/security/v1-vulnerability-exceptions.json

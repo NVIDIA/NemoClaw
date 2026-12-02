@@ -313,7 +313,7 @@ jobs:
           AGENTS: ${{ needs.selection.outputs.agents }}
           RUNTIMES: ${{ needs.selection.outputs.runtimes }}
         run: |
-          bash .github/scripts/assess-pr-images.sh
+          bash .github/scripts/assess-pr-images.sh "$RUNNER_TEMP/grype-tool/grype" "$RUNNER_TEMP/grype-db"
   required:
     needs: [selection, images, runtimes, assess]
     if: ${{ !cancelled() }}
