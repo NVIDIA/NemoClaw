@@ -10,6 +10,7 @@
   "overrides": {
     "@modelcontextprotocol/sdk": "1.32.0",
     "body-parser": "2.4.0",
+    "cross-spawn": "7.1.0",
     "fast-uri": "3.1.9",
     "hono": "4.13.11",
     "npm": {
@@ -18,6 +19,7 @@
     },
     "tar": "7.5.22",
     "undici": "8.12.3",
+    "ws": "8.23.0",
     "zod": "4.6.6"
   },
   "engines": {

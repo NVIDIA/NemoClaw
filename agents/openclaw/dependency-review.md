@@ -16,8 +16,10 @@ Update it and `agents/openclaw/mcporter-runtime/package*.json` together whenever
 - Locked graph: `agents/openclaw/mcporter-runtime/package-lock.json` (npm lockfile version 3).
 - Lock regeneration command: `npm --prefix agents/openclaw/mcporter-runtime install --package-lock-only --ignore-scripts --omit=dev`
 - Advisory command: `npm --prefix agents/openclaw/mcporter-runtime ci --ignore-scripts --omit=dev && node scripts/lib/reviewed-npm-audit.mts --directory agents/openclaw/mcporter-runtime --exceptions ci/npm-audit-exceptions.json --graph mcporter-runtime --threshold high && npm --prefix agents/openclaw/mcporter-runtime audit signatures --registry=https://registry.yarnpkg.com --omit=dev`
-- Advisory review date: 2026-10-20.
-- Advisory result: the updated production graph reports `4` moderate findings and no high or critical findings. All 121 installed package registry signatures verified; 16 packages have verified attestations.
+- Historical advisory review date: 2026-10-20, before the cross-spawn override below.
+- Historical advisory result: that graph reported `4` moderate findings and no high or critical findings. All 121 installed package registry signatures verified; 16 packages had verified attestations.
+- Audit evidence for the changed lock: [cross-spawn repair #14956](https://github.com/NVIDIA/NemoClaw/pull/14956). Historical results do not qualify this lock.
+- Security override: `cross-spawn@7.1.0` prevents command injection when launching Windows batch files ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)). The CLI, plugin, OpenClaw, managed messaging, mcporter, tool discovery, migration and Pi production graphs pin this release. Offline archive seeds and lock digests must change with the pin. Remove the override when the upstream graphs resolve a patched release.
 - Security override: `@modelcontextprotocol/sdk@1.32.0` (`sha512-8BviX/hK4Gd2eL1KdTwm0gfl4d3wdoErW0Jd00h6nomUAtk6IJk5vwQJc6kfWtJTzN5OEV/lgIiJKI8fiDGAlA==`) replaces `1.31.0` for [GHSA-22jm-h49p-29qw](https://github.com/advisories/GHSA-22jm-h49p-29qw) and retains the earlier fix for [GHSA-6qxp-vccf-f47h](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-6qxp-vccf-f47h). The replacement stays within mcporter's declared `^1.25.1` range and preserves the MIT license and Node.js `>=18` floor. Mcporter persists complete token and client-information objects, preserving the patched SDK's `issuer` field. Existing OAuth credentials saved without `issuer` require clearing and a new sign-in, as specified by the earlier advisory. Remove this override when the reviewed graph resolves to a patched SDK.
 - SDK compatibility: `1.32.0` binds experimental tasks to their creating session and restricts HTTP redirects to the same origin by default. Mcporter uses the SDK's client transports; it does not configure a server task store. The managed discovery client already refuses redirects. OpenClaw, managed messaging, the reviewed archive audit, and the generated discovery bundle use the same SDK release.
 - Security override: `@hono/node-server@2.0.11` (`sha512-bjD221KPLoJTWUwso1J6fGKiTXEUFedG/s0visavY4zakFPkeGURMRNly+FhBHs7T8Dz4qHaZIMX9ZoJHSJtKA==`) replaces the SDK's vulnerable `1.19.14` resolution for `GHSA-frvp-7c67-39w9` and the previously reviewed `2.0.5` resolution affected by `GHSA-9mqv-5hh9-4cgg`. `2.0.5` is the first patched release for `GHSA-frvp-7c67-39w9`. The reviewed v2 range retains the `getRequestListener` API used by `@modelcontextprotocol/sdk`; its Node.js 20 floor is below NemoClaw's Node.js 22.19 floor, and the `/vercel` adapter is not consumed. Mcporter's production path imports the SDK's client transport, not the server adapter, and the image build still exercises the installed CLI after the locked install. Remove the override when the SDK's declared range resolves to a reviewed release outside both affected ranges.
@@ -29,7 +31,9 @@ Update it and `agents/openclaw/mcporter-runtime/package*.json` together whenever
 - Security override: `ip-address@10.3.1` (`sha512-1e9d3kb97NHJTIJDZW9rKqW2h6+dFa50Dy0fpPSMQp2ADje5gvKsXmdiK6dwY5t76TaTt5+P5N1Y/LoToIxP6g==`) replaces `express-rate-limit`'s vulnerable `10.2.0` resolution. `GHSA-mwp4-54f8-5fhr` affects releases through `10.3.0`; the replacement remains within the declared `^10.2.0` range, adds the leading-zero IPv4 rejection and host-only subnet classification required for trust-boundary checks, and preserves Node `>= 12`. Remove the override when the declared graph resolves to a reviewed release outside the affected range.
 
 Both image paths install the committed graph with `npm ci --ignore-scripts --omit=dev` because the published package declares no install-time lifecycle script and NemoClaw needs only its already-built CLI.
-The reviewed audit wrapper reports lower-severity production findings and blocks unaccepted high or critical advisories. The default `ci/npm-audit-exceptions.json` registry is empty. Any future exception must match one advisory, graph, package, installed version, and severity; identify an owner and NemoClaw tracking issue; state a decision, rationale, and expiry no more than 30 days away; and include compensating controls for temporary risk acceptance. Missing, malformed, expired, overlong, mismatched, or unused exceptions fail closed. The repository-wide audit also rejects exceptions for unknown graph IDs. Registry signature verification remains a separate control.
+The reviewed audit wrapper reports lower-severity production findings and blocks unaccepted high or critical advisories. Each entry in `ci/npm-audit-exceptions.json` must match one advisory, graph, package, installed version and severity. Entries identify an owner and a NemoClaw tracking issue, explain the decision and expire within 30 days. Temporary risk acceptances also record compensating controls. Missing, malformed, expired, overlong, mismatched, or unused exceptions fail closed. The repository-wide audit also rejects exceptions for unknown graph IDs. Registry signature verification remains a separate control.
+
+The tar 7.5.22 decisions cover the reviewed OpenClaw 2026.10.5, 2026.9.5 and 2026.9.7 runtimes and the copy bundled with npm in the reviewed archive graph. Reassess the extraction paths when the callers or archive recipe change, and remove the entries by December 29, 2026. [Tar advisory follow-up](https://github.com/NVIDIA/NemoClaw/issues/14974)
 
 ## Managed messaging proxy address remediation
 
@@ -58,7 +62,7 @@ The PR and main `real-openclaw-dist-harness` jobs run those three runtime probes
 
 ### OpenClaw 2026.10.5 plugins
 
-The audit inventory also includes the reviewed `@openclaw/discord`, `@openclaw/googlechat`, and `@openclaw/slack` 2026.10.5 archives.
+The audit inventory also includes the reviewed `@openclaw/discord`, `@openclaw/googlechat`, `@openclaw/slack`, and `@openclaw/whatsapp` 2026.10.5 archives.
 `patchOpenClaw105PluginDependencies` in `scripts/lib/openclaw-npm-remediation.mts` owns their installed-tree remediation.
 It checks each plugin's name, version, dependency declarations, and affected dependency tree before replacement.
 Each replacement must match both its registry archive integrity and its reviewed extracted-tree digest.
@@ -66,9 +70,18 @@ A completed replacement must match the same final tree before a retry can reuse 
 
 | Plugin | Reviewed replacement |
 |---|---|
-| Discord | Zod 4.6.6 and Undici 8.12.3. The embedded Discord SDK retains its `zod/v3` API and receives the digest-checked bounded-collection repair. |
+| Discord | ws 8.23.0, Zod 4.6.6, and Undici 8.12.3. The embedded Discord SDK retains its `zod/v3` API and receives the digest-checked bounded-collection repair. |
 | Google Chat | Zod 4.6.6. This recipe does not replace its HTTP client. |
 | Slack | Zod 4.6.6, Undici 8.12.3, and body-parser 2.4.0. The parser retains local content-type 2.1.0 and qs 6.16.1 so incompatible ancestor copies cannot satisfy its imports. |
+| WhatsApp | ws 8.23.0 inside Baileys 7.0.0-rc14. The recipe verifies Baileys and its declared `^8.13.0` range before replacing its private WebSocket package. |
+
+The production OpenClaw, migration, managed messaging, and Pi locks also pin ordinary ws resolutions to 8.23.0 for [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
+The bundled recipe accepts only the reviewed ws 8.22.0 source tree or the complete 8.23.0 replacement tree. It verifies the replacement archive integrity and extracted tree before atomic activation. The default pending-pong limit remains enabled.
+
+The retained 2026.9.2 and 2026.9.5 Discord and WhatsApp archives bundle the unmodified upstream ws 8.21.3. The same recipe replaces it with 8.23.0 in those archives and in installed sandboxes that still select them. It accepts only the 8.21.3 source tree for those versions, and updates Discord's exact ws declaration. The archives' reviewed full-package digests include the replacement.
+`test/agents/openclaw/openclaw-bundled-ws.test.ts` covers private consumer resolution, integrity rejection, repeated application, and activation failure recovery.
+`test/install/remediate-openclaw-runtime-dependencies.test.ts` exercises the installed WhatsApp runtime path and lock update.
+Remove the ws rewrites and overrides only when all supported upstream graphs and reviewed plugin archives resolve a patched release and the real consumers pass without remediation.
 
 The archive audit verifies the final remediated plugin tree before installation.
 The official-install path verifies OpenClaw's trusted provenance record before invoking the same recipe.
@@ -107,6 +120,10 @@ The lock records the exact version, registry URL, and integrity for every transi
 
 - `invalidState`: the image installs a package graph, tarball, license, or advisory state that differs from the independently queried npm registry records for `mcporter@0.7.3`, resolves `@hono/node-server` to any version other than exact `2.0.11`, resolves `fast-uri` to any version other than exact `3.1.9`, resolves `hono` to any version other than exact `4.12.34`, resolves `ip-address` to any version other than exact `10.3.1`, resolves `@modelcontextprotocol/sdk` to any version other than exact `1.32.0`, or leaves any final managed-messaging `proxy-addr` installation at a version other than exact `2.0.8`.
 - `sourceBoundary`: npm owns registry metadata, tarball integrity, provenance signatures, and advisory responses; NemoClaw owns the exact lock, script-disabled install, Docker integrity assertion, empty-by-default audit exception registry, and review record.
+  `ci/reviewed-npm-audit.json` owns the primary and optional replacement lock digests.
+  A transitive-only replacement at the same package version must preserve the package specification, archive integrity, and tarball URL.
+  Consumers select the reviewed identity matching the actual committed lock; unreviewed digests fail closed.
+  A separately reviewed package-version transition retains its own archive identity.
 - `whyNotSourceFix`: a repository note cannot make external registry state trustworthy, so the required `reviewed-npm-audit` CI check materializes the exact locked production graph and verifies its registry signatures.
 - `imageBuildBoundary`: image builds verify the committed lock, registry origin, tarball integrity, installed graph, and lifecycle suppression.
   Builds without supplied audit evidence evaluate the reviewed advisory policy directly.
@@ -116,7 +133,7 @@ The lock records the exact version, registry URL, and integrity for every transi
   They do not attest that trusted CI verified registry signatures.
 - `enforcementBoundary`: any nonzero `npm audit signatures` status fails the required CI check.
   The PR workflow requires this check before merge.
-  The `pr-reviewed-npm-audit` job loads its audit implementation, policy, and dependency files from the commit under review.
+  The `pr-reviewed-npm-audit` job uses its trusted controller's audit implementation and policy to evaluate the candidate dependency files.
   The managed-image build job requires that result before local builds and same-repository digest publication.
   The base-image workflow requires its audit result before it builds or publishes any base image.
   It also requires the result before it invokes managed-image publication.
@@ -125,7 +142,7 @@ The lock records the exact version, registry URL, and integrity for every transi
   A matching marker from a local base or mutable tag is package metadata without independent CI attestation.
   It cannot authorize reuse; the existing version checks reinstall the locked runtime or reject a newer base.
 - `regressionTest`: `test/security/mcporter-supply-chain.test.ts` keeps the version, integrity, lock metadata, Docker install flags, image-build audit boundary, `reviewed-npm-audit` CI check, and this review synchronized.
-  `test/inference/managed/managed-image-publication-workflow.test.ts` verifies that the candidate checkout supplies the audit action and inputs, and that publication depends on the audit.
+  `test/inference/managed/managed-image-publication-workflow.test.ts` verifies the audit inputs and publication's dependency on the audit result.
   `test/automation/releases/reviewed-npm-audit.test.ts` proves exact matching and fail-closed exception validation.
 - `removalCondition`: remove this runtime dependency and review when OpenClaw provides the required authenticated Streamable HTTP client lifecycle without mcporter, or repeat the independent review for a newly pinned version.
 

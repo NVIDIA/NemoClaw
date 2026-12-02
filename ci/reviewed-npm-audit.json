@@ -12,9 +12,7 @@
     "integrity": "sha512-MFnyX2vs47f/yVJRUXKmA7C6wZDH03ZGFFg+R5gZME+yMQDg9WF6G4Kdz/APM7nCUpaoGk2bwNEdUUmR60J54A==",
     "tarballUrl": "https://npm.pkg.github.com/download/@nvidia/openshell-sdk/0.0.116/3380652847354127ed1bb8010490f8815040ada3"
   },
-  "sourceNestedShrinkwrapPackages": [
-    "@earendil-works/pi-coding-agent@0.80.6"
-  ],
+  "sourceNestedShrinkwrapPackages": ["@earendil-works/pi-coding-agent@0.80.6"],
   "sourceRegistryPackagesWithoutIntegrity": [
     {
       "label": "Pi agent core 0.80.6 nested shrinkwrap entry",
@@ -113,7 +111,14 @@
       "integrity": "sha512-9rCuXMweqVKZIK3KBtGcLzesz9G6+FmQ30lvwomRhmcNWDcOtlBoqdLbPditoJMuTP55jPqXpt1AA0L8tSzFHg==",
       "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.10.5.tgz",
       "directory": "agents/openclaw/openclaw-runtime",
-      "lockSha256": "16b8c902f7760658e54ccc697a6ec7dbe38768e3fcd78876e1b8a1fd018c6a21"
+      "lockSha256": "604b15bc34f5b8ce2b87c0c08c0b9daa797fe8845e90fda6db908f015aa3f6b2",
+      "replacement": {
+        "label": "OpenClaw 2026.10.5 locked runtime graph",
+        "packageSpec": "openclaw@2026.10.5",
+        "integrity": "sha512-9rCuXMweqVKZIK3KBtGcLzesz9G6+FmQ30lvwomRhmcNWDcOtlBoqdLbPditoJMuTP55jPqXpt1AA0L8tSzFHg==",
+        "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.10.5.tgz",
+        "lockSha256": "4a70b6aa6b7be9aa37a16e891814a6a85d5e187885bb8b8a8fd4495a083b6ce6"
+      }
     },
     {
       "id": "mcporter-runtime",
@@ -122,7 +127,7 @@
       "integrity": "sha512-egoPVYqTnWb3NjRIxo+xc8OrAI0dlPrJm9pAiZx0pImuNIV5rKhGtTnIfH/Y1ldGPVu74ibj3KR5c9U/QSdQFA==",
       "tarballUrl": "https://registry.npmjs.org/mcporter/-/mcporter-0.7.3.tgz",
       "directory": "agents/openclaw/mcporter-runtime",
-      "lockSha256": "3ceba9f127c51160a930a0581b0978774d23d727ec32c019c9915f37b3180d54"
+      "lockSha256": "46619c66502618c7b85c6e309a50b5ad8075c2f6453f603e28c9edd87c6e7548"
     },
     {
       "id": "wechat-runtime",
@@ -144,7 +149,7 @@
       "integrity": "sha512-8BviX/hK4Gd2eL1KdTwm0gfl4d3wdoErW0Jd00h6nomUAtk6IJk5vwQJc6kfWtJTzN5OEV/lgIiJKI8fiDGAlA==",
       "tarballUrl": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.0.tgz",
       "directory": "tools/mcp-tool-discovery-runtime",
-      "lockSha256": "5d7cb5cc5afcfc18e26b17be615b0fbe46bfbfe4fce1a1b072b6bf4b2a4b633c"
+      "lockSha256": "f8ab33d1bd4acf1ef9b33a674d65a2c1d1aa85641072e0c21b4cf88eb58e05b7"
     },
     {
       "id": "openclaw-migration-2026.9.5-runtime",
@@ -153,7 +158,14 @@
       "integrity": "sha512-TCO/ImVLh5HkF4tdfo7iriIa7kT6iYkIr/jR5ZOkePGFGhUx5Oe7DE716Y1DzzG2teRAVDdCjgJDu1A24Yta7w==",
       "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.5.tgz",
       "directory": "agents/openclaw/openclaw-migration-2026.9.5-runtime",
-      "lockSha256": "b2864b729531e606de939b50d6b64001b1e97e0b17acf1e2f69c0a5792aa9c93"
+      "lockSha256": "0c6f29dbc797f0ff67a1303a2e738e3749dd04c869a75a0416890d9006e995d0",
+      "replacement": {
+        "label": "OpenClaw 2026.9.5 legacy migration runtime",
+        "packageSpec": "openclaw@2026.9.5",
+        "integrity": "sha512-TCO/ImVLh5HkF4tdfo7iriIa7kT6iYkIr/jR5ZOkePGFGhUx5Oe7DE716Y1DzzG2teRAVDdCjgJDu1A24Yta7w==",
+        "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.5.tgz",
+        "lockSha256": "a49f02c2ccb341c13e61c73d70eee1541e17f37f6d2b43f3e2eb037b09cf6e1e"
+      }
     },
     {
       "id": "openclaw-migration-2026.9.7-runtime",
@@ -162,7 +174,14 @@
       "integrity": "sha512-/8N2LnfTFQPvnZizi8qKSFfnLQaPvSG3Cb4xo1YV7b4JhYiUc43ZNRpXJ01bWghLK0Ezk3HVeo/DGHcIRQwRWA==",
       "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.7.tgz",
       "directory": "agents/openclaw/openclaw-migration-2026.9.7-runtime",
-      "lockSha256": "35020ee3d2638c8b5f784387085836c0d7fb62dfe1309097d53da235247197a5"
+      "lockSha256": "a6f07654c7133168b022fbc7c08039fba95a1bdc5a77ee49c671065c30986c69",
+      "replacement": {
+        "label": "OpenClaw 2026.9.7 legacy migration runtime",
+        "packageSpec": "openclaw@2026.9.7",
+        "integrity": "sha512-/8N2LnfTFQPvnZizi8qKSFfnLQaPvSG3Cb4xo1YV7b4JhYiUc43ZNRpXJ01bWghLK0Ezk3HVeo/DGHcIRQwRWA==",
+        "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.7.tgz",
+        "lockSha256": "8d2e2b054ccd293edb6d23a7e0411ee643ab51afc831ef88b505d2df2ffe96a0"
+      }
     }
   ],
   "sourceRegistryPackageReplacement": {

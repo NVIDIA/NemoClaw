@@ -10,14 +10,15 @@ Update it whenever `agents/pi/pi-runtime/package-lock.json` changes.
 - npm integrity: `sha512-ncAqFrG+iybuPGOhMiZoEHkEzTpJgz3guYD32pD+M7ucc0WeHmauP6wa7qwP8V/KWvsZDVNa5XGsdZ7fkC7w7A==`
 - npm SHA-1: `e098cada629fdeeb9df6e77c6d480d43e1b2c553`
 - Lockfile: `agents/pi/pi-runtime/package-lock.json`
-- Lockfile SHA-256: `3987ef6aa03d92708c947d2c24ec44cf2c10317e5f393e38b1ad7f1aa9769f56`
+- Lockfile SHA-256: `b9864f962f0df7b0a47b00580e19368a74f01cf39f47e5be11dcbc1add23586e`
 - Locked packages: 144
-- Audit command: `npm --prefix agents/pi/pi-runtime audit --registry=https://registry.yarnpkg.com --omit=dev`
-- Audit date: November 2, 2026
-- Audit result: 5 affected packages (2 high, 3 moderate); no Undici advisory remains.
+- Historical audit command: `npm --prefix agents/pi/pi-runtime audit --registry=https://registry.yarnpkg.com --omit=dev`
+- Historical audit date: November 2, 2026, before the cross-spawn override below.
+- Historical audit result: 5 affected packages (2 high, 3 moderate); no Undici advisory remained in that graph.
   The remaining brace-expansion, Zod, glob, and minimatch findings (including their Pi dependency effect) also occur on main at `97c8fb760565053bb8399eb8994bfb1dd464bd12` and are outside the supplied vulnerability list.
 - Historical audit: August 14, 2026 reported `found 0 vulnerabilities` for the earlier lockfile.
 - Registry metadata independently queried from npm: August 14, 2026
+- Audit evidence for the changed lock: [ws repair #14973](https://github.com/NVIDIA/NemoClaw/pull/14973). Historical results do not qualify this lock.
 
 The package and integrity values match the accepted decision record for the Pi 0.84.1 candidate.
 The image build asserts the version against `package.json` and the integrity value against the lockfile before installing, so an edited pin fails the build instead of shipping.
@@ -47,3 +48,7 @@ Remove the override when the reviewed Pi graph resolves a patched Undici without
 The final image scan also found npm 12.0.2’s private `undici@6.27.0`, affected by CVE-2026-87018.
 All managed base and final images now invoke the existing registry- and SRI-verified `patch-bundled-npm-undici.mts` helper after the npm upgrade to install `6.29.1`.
 Final images repeat the check so older bases cannot restore the affected package.
+
+## cross-spawn override
+
+The production lock pins `cross-spawn@7.1.0` to prevent command injection when launching Windows batch files ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)). Remove this override when the upstream runtime resolves a patched release.

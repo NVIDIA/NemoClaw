@@ -1,5 +1,4 @@
 {
-  "$comment": "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.\nSPDX-License-Identifier: Apache-2.0",
   "name": "nemoclaw-pi-runtime",
   "version": "0.0.0",
   "private": true,
@@ -8,10 +7,13 @@
   "dependencies": {
     "@earendil-works/pi-coding-agent": "0.84.1"
   },
+  "overrides": {
+    "cross-spawn": "7.1.0",
+    "undici@>=8.0.0 <8.12.2": "8.12.2",
+    "ws": "8.23.0"
+  },
   "engines": {
     "node": ">=22.19.0"
   },
-  "overrides": {
-    "undici@>=8.0.0 <8.12.2": "8.12.2"
-  }
+  "$comment": "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.\nSPDX-License-Identifier: Apache-2.0"
 }

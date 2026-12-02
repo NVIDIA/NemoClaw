@@ -370,6 +370,14 @@ function packReviewedTarball(tarballUrl: string, destination: string): PackComma
   return first.status === 0 ? first : runPack();
 }
 
+function verifyTarExtractionCallers(executable: string, runtime: string): void {
+  const proof = path.join(REPO_ROOT, "test/helpers/openclaw-tar-extraction-proof.mts");
+  requireSpawnSuccess(
+    spawnSync(executable, [proof, runtime], { encoding: "utf8", timeout: 40_000 }),
+    "exercise published tar callers with a valid archive and a broken hard link",
+  );
+}
+
 function materializeReviewedTarball(
   tarballUrl: string,
   destination: string,
@@ -606,6 +614,33 @@ it.skipIf(!process.env.NEMOCLAW_REAL_OPENCLAW_PROOF_DIST)(
 describe.skipIf(process.env.NEMOCLAW_REAL_OPENCLAW_DIST_HARNESS !== "1")(
   "OpenClaw real patched-dist harness",
   () => {
+    it.each(["openclaw-migration-2026.9.5-runtime", "openclaw-migration-2026.9.7-runtime"])(
+      "%s completes archive extraction and rejects a broken hard link before writing",
+      (graph) => {
+        const runtime = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-tar-migration-"));
+        try {
+          const source = path.join(REPO_ROOT, "agents/openclaw", graph);
+          fs.copyFileSync(path.join(source, "package.json"), path.join(runtime, "package.json"));
+          fs.copyFileSync(
+            path.join(source, "package-lock.json"),
+            path.join(runtime, "package-lock.json"),
+          );
+          requireSpawnSuccess(
+            spawnSync("npm", ["ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"], {
+              cwd: runtime,
+              encoding: "utf8",
+              timeout: PATCH_COMMAND_TIMEOUT_MS,
+            }),
+            "install the reviewed migration lock without scripts",
+          );
+          verifyTarExtractionCallers(resolveRealOpenClawNodeRuntime().executable, runtime);
+        } finally {
+          fs.rmSync(runtime, { recursive: true, force: true });
+        }
+      },
+      REAL_DIST_TIMEOUT_MS,
+    );
+
     // source-shape-contract: compatibility -- Exact installed plugin manifest bytes must survive interrupted remediation before retrying the real messaging consumers.
     it.each(["discord", "googlechat", "slack"])(
       "runs npm and messaging consumers after retrying an interrupted %s manifest write",
@@ -863,6 +898,7 @@ try {
             });
           verifyRuntimeGraph();
 
+          verifyTarExtractionCallers(nodeRuntime.executable, runtimeRoot);
           const dist = path.join(runtimeRoot, "node_modules", "openclaw", "dist");
           fs.statSync(dist).isDirectory() || runtimeMismatch("not a directory", "directory", dist);
 
