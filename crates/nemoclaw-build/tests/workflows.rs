@@ -615,6 +615,82 @@ fi
         assert!(!body.contains("PRIVATE-SENTINEL"));
     }
 
+    /// The catalog metadata `changes cases` reports for a page row's case.
+    fn scenario(title: &str, example: &str) -> Value {
+        serde_json::json!({"title": title, "example": example})
+    }
+
+    #[test]
+    fn selected_catalog_cases_say_what_they_cover_and_link_their_example() {
+        let fixture = Fixture::new();
+        let mut selection = fixture.selection();
+        let example = "examples/platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml";
+        selection["scenarios"] = serde_json::json!({
+            "station-two": scenario("Hermes with Nemotron 3.5 Super VL on DGX Station", example),
+            "ignored-case": scenario("Unselected catalog row", "examples/ignored.yaml"),
+        });
+        let writes = fixture
+            .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
+            .unwrap();
+        let body = writes[0]["body"].as_str().unwrap();
+        assert!(
+            body.contains(&format!(
+                "- `station-two`: Hermes with Nemotron 3.5 Super VL on DGX Station ([example](https://github.com/NVIDIA/NemoClaw/blob/{}/{example}))",
+                fixture.sha
+            )),
+            "Say what a catalog case covers and link its example at the analyzed commit: {body}"
+        );
+        assert!(
+            body.lines().any(|line| line == "- `gpu-one`"),
+            "Keep a case without catalog metadata as its ID: {body}"
+        );
+        assert!(
+            !body.contains("Unselected catalog row"),
+            "Describe only selected cases: {body}"
+        );
+    }
+
+    #[test]
+    fn unsafe_catalog_metadata_falls_back_to_the_case_id() {
+        let fixture = Fixture::new();
+        let mut selections = Vec::new();
+        for metadata in [
+            scenario(
+                "Hermes](https://PRIVATE-SENTINEL.invalid)",
+                "examples/a.yaml",
+            ),
+            scenario("Hermes @PRIVATE-SENTINEL", "examples/a.yaml"),
+            scenario(&"x".repeat(200), "examples/a.yaml"),
+            scenario(
+                "Hermes on DGX Station",
+                "https://PRIVATE-SENTINEL.invalid/a.yaml",
+            ),
+            scenario("Hermes on DGX Station", "examples/../PRIVATE-SENTINEL.yaml"),
+            serde_json::json!("PRIVATE-SENTINEL"),
+        ] {
+            let mut selection = fixture.selection();
+            selection["scenarios"] = serde_json::json!({"station-two": metadata});
+            selections.push(selection);
+        }
+        let mut whole = fixture.selection();
+        whole["scenarios"] = serde_json::json!("PRIVATE-SENTINEL");
+        selections.push(whole);
+        for selection in selections {
+            let writes = fixture
+                .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
+                .unwrap();
+            let body = writes[0]["body"].as_str().unwrap();
+            assert!(
+                body.lines().any(|line| line == "- `station-two`"),
+                "Fall back to the case ID: {body}"
+            );
+            assert!(
+                !body.contains("PRIVATE-SENTINEL") && !body.contains("xxxxxxxxxx"),
+                "{body}"
+            );
+        }
+    }
+
     fn own_comment() -> Value {
         serde_json::json!({"id":99,"user":{"login":"github-actions[bot]","type":"Bot"},"body":format!("{MARKER}\nold recommendations")})
     }

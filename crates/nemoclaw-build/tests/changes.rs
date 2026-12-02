@@ -1531,6 +1531,14 @@ fn station_rows_select_by_their_own_example_and_together_by_what_they_share() {
             selection["documents"]["docker-one"],
             "crates/nemoclaw-e2e/cases/docker-one.yaml"
         );
+        assert_eq!(
+            selection["scenarios"]["station-hermes"],
+            serde_json::json!({"title": "x", "example": "examples/platforms/hermes-dgx-station.yaml"})
+        );
+        assert!(
+            selection["scenarios"].get("docker-one").is_none(),
+            "A case without a page row has no catalog metadata"
+        );
         let expected = if changed.contains("hermes") {
             vec!["station-hermes"]
         } else if changed.contains("openclaw") {
