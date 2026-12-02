@@ -1228,7 +1228,10 @@ async function promptAndRebuild(
         `  Refresh the missing credential identity by rerunning '${CLI_NAME} <sandbox> channels add ${overridden.channel}' on the peer with its intended credential.`,
       );
       console.log(
-        "  If the peer confirms a match you intend to share, repeat the peer add with --force. You can decline the peer's rebuild once its credential identity is saved.",
+        "  If the peer confirms a match you intend to share, repeat the peer add with --force to save its credential hash.",
+      );
+      console.log(
+        "  If the peer offers a rebuild, decline it. If it queues the change, follow its recovery instructions before retrying here.",
       );
     } else if (overridden.credentialCheckIssue === "unreadable-registry") {
       console.log("  Correct the registry read error, then retry the credential check.");
@@ -1606,8 +1609,8 @@ async function addSandboxChannelUnlocked(
     acquired,
     force,
   );
-  // Credential axis passed; now channel-owned pre-enable hooks can catch
-  // channel-specific conflicts before provider/policy mutation.
+  // Run pre-enable checks even after a forced credential match. A shared
+  // resource can still require the add to queue without offering a rebuild.
   const preEnable = await checkMessagingPreEnableHooks(
     sandboxName,
     canonical,

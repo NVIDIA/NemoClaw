@@ -315,6 +315,9 @@ describe("channels add --force rebuild offer (#14072)", () => {
     expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
     expect(output()).toContain("Refresh the missing credential identity");
     expect(output()).toContain("repeat the peer add with --force");
+    expect(alpha.messaging?.plan.credentialBindings).toContainEqual(
+      expect.objectContaining({ channelId: "telegram", credentialHash: BOB_TELEGRAM_HASH }),
+    );
     await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
       "Rebuild aborted: messaging channel conflict.",
     );

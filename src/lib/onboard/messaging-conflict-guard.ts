@@ -93,9 +93,11 @@ function findChannelsWithIncompleteCredentialHashes(plan: SandboxMessagingPlan):
 }
 
 /**
- * Run both conflict axes and abort when a hard conflict is found. Calls the
- * injected `exit` and never returns when a credential conflict or an
- * abort-on-failure hook conflict is found.
+ * Recheck active channels against the registry. The rebuild offered by
+ * `channels add --force` can proceed with a credential match it verifies
+ * again for the accepted peer, channel and hashes. An unaccepted match or
+ * an incomplete required check aborts. Channel pre-enable hooks still run
+ * and enforce their own conflict rules.
  */
 export async function enforceMessagingChannelConflicts(
   deps: MessagingConflictGuardDeps,
@@ -153,9 +155,8 @@ export async function enforceMessagingChannelConflicts(
     }
   }
 
-  // Axis 2: channel-owned pre-enable checks. These may run even when credential
-  // hashes are unavailable because a channel may have a non-credential conflict
-  // axis.
+  // Channel-owned checks also cover resources without a credential hash,
+  // such as a local listener.
   if (currentPlan) {
     await enforceMessagingPreEnableHooks(deps, currentPlan);
   }
