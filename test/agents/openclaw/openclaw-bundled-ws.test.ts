@@ -3,8 +3,9 @@
 
 import { execFileSync } from "node:child_process";
 import {
-  chmodSync,
   copyFileSync,
+  cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -16,11 +17,16 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   hashPackageTree,
   patchOpenClawBundledWebSocket,
 } from "../../../scripts/lib/openclaw-npm-remediation.mts";
+
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return { ...actual, renameSync: vi.fn(actual.renameSync) };
+});
 
 const temporaryDirectories: string[] = [];
 const archiveFor = (version: string) =>
@@ -142,16 +148,77 @@ describe("OpenClaw bundled WebSocket repair", () => {
     expect(hashPackageTree(outside)).toBe(before);
   });
 
-  it("preserves the original package when replacement staging is denied", () => {
+  it.each(["discord", "whatsapp"] as const)(
+    "resumes the %s replacement after the original package was moved aside",
+    (name) => {
+      const f = fixture(name);
+      const recovery = path.join(f.owner, "node_modules/.ws-replacement-interrupted");
+      mkdirSync(recovery);
+      renameSync(f.ws, path.join(recovery, "previous"));
+      patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+      const consumerRequire = createRequire(path.join(f.owner, "package.json"));
+      expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+      expect(existsSync(recovery)).toBe(false);
+      const repaired = hashPackageTree(f.plugin);
+      patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+      expect(hashPackageTree(f.plugin)).toBe(repaired);
+    },
+  );
+
+  it("reconciles a retained previous package after replacement activation", () => {
     const f = fixture("whatsapp");
-    const parent = path.dirname(f.ws);
+    const original = path.join(f.root, "original");
+    cpSync(f.ws, original, { recursive: true });
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    const recovery = path.join(f.owner, "node_modules/.ws-replacement-interrupted");
+    mkdirSync(recovery);
+    renameSync(original, path.join(recovery, "previous"));
+    const repaired = hashPackageTree(f.ws);
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    expect(hashPackageTree(f.ws)).toBe(repaired);
+    expect(existsSync(recovery)).toBe(false);
+  });
+
+  it("preserves an unreviewed recovery package without activating it", () => {
+    const f = fixture("whatsapp");
+    const recovery = path.join(f.owner, "node_modules/.ws-replacement-interrupted");
+    mkdirSync(recovery);
+    renameSync(f.ws, path.join(recovery, "previous"));
+    writeFileSync(path.join(recovery, "previous/index.js"), "unreviewed bytes");
     const before = hashPackageTree(f.plugin);
-    chmodSync(parent, 0o555);
+    expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+      "source integrity mismatch",
+    );
+    expect(existsSync(f.ws)).toBe(false);
+    expect(hashPackageTree(f.plugin)).toBe(before);
+  });
+
+  it("rejects a missing package without a retained recovery package", () => {
+    const f = fixture("whatsapp");
+    rmSync(f.ws, { recursive: true });
+    const before = hashPackageTree(f.plugin);
+    expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+      "one reviewed recovery package",
+    );
+    expect(hashPackageTree(f.plugin)).toBe(before);
+  });
+
+  it("restores the original package when replacement activation fails", async () => {
+    const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const f = fixture("whatsapp");
+    const before = hashPackageTree(f.plugin);
+    vi.mocked(renameSync)
+      .mockImplementationOnce(actual.renameSync)
+      .mockImplementationOnce(() => {
+        throw Object.assign(new Error("fixture activation denied"), { code: "EACCES" });
+      });
     try {
-      expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow();
+      expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+        "fixture activation denied",
+      );
       expect(hashPackageTree(f.plugin)).toBe(before);
     } finally {
-      chmodSync(parent, 0o755);
+      vi.mocked(renameSync).mockReset().mockImplementation(actual.renameSync);
     }
   });
 });

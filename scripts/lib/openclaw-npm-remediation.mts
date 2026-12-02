@@ -1808,11 +1808,23 @@ export function patchOpenClawBundledWebSocket(
   ) {
     throw new Error("OpenClaw WebSocket dependency declaration has drifted");
   }
-  const destination = requireRealPackagePath(ownerRoot, "node_modules/ws");
-  const current = hashPackageTree(destination);
+  const parent = requireRealPackagePath(ownerRoot, "node_modules");
+  const destination = join(parent, "ws");
+  const missing = pathIsMissing(destination);
+  const recovery = findReplacementRecoveryDirectories(parent, destination, "ws");
+  if (recovery.length > 1 || (missing && recovery.length !== 1))
+    throw new Error("OpenClaw WebSocket replacement requires one reviewed recovery package");
+  const retained = recovery[0] ? join(recovery[0], "previous") : undefined;
   const identity = PLUGIN_SECURITY_REPLACEMENTS.ws;
-  if (current !== identity.tree) {
-    if (current !== PLUGIN_SECURITY_SOURCE_TREES.ws) {
+  if (retained) {
+    const previous = hashPackageTree(retained);
+    if (previous !== identity.tree && previous !== PLUGIN_SECURITY_SOURCE_TREES.ws)
+      throw new Error("OpenClaw bundled WebSocket source integrity mismatch");
+  }
+  const installed = missing ? retained! : requireRealPackagePath(ownerRoot, "node_modules/ws");
+  const current = hashPackageTree(installed);
+  if (missing || retained || current !== identity.tree) {
+    if (current !== identity.tree && current !== PLUGIN_SECURITY_SOURCE_TREES.ws) {
       throw new Error("OpenClaw bundled WebSocket source integrity mismatch");
     }
     const root = mkdtempSync(join(workingDirectory, "plugin-websocket-"));

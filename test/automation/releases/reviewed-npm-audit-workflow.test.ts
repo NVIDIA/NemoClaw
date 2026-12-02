@@ -543,16 +543,17 @@ describe("trusted npm audit workflow (#5896)", () => {
     "keeps the committed $id graph coherent with its referenced lock",
     (graph) => {
       const lockfilePath = path.join(REPO_ROOT, graph.directory, "package-lock.json");
+      const identity = selectReviewedLockedGraphIdentity(lockfilePath, graph);
       expect(() =>
         verifyReviewedNpmLock(
           {
-            expectedIntegrity: graph.integrity,
-            expectedLockSha256: graph.lockSha256,
-            label: graph.label,
+            expectedIntegrity: identity.integrity,
+            expectedLockSha256: identity.lockSha256,
+            label: identity.label,
             lockfilePath,
-            packageSpec: graph.packageSpec,
+            packageSpec: identity.packageSpec,
             registryOrigin: REVIEWED_AUDIT_CONFIG.registryOrigin,
-            tarballUrl: graph.tarballUrl,
+            tarballUrl: identity.tarballUrl,
           },
           (args, request) =>
             ({
