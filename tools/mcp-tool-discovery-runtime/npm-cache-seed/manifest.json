@@ -50,10 +50,10 @@
       "size": 4952
     },
     {
-      "archive": "cross-spawn-7.0.6.tgz",
-      "integrity": "sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==",
-      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.0.6.tgz",
-      "size": 6255
+      "archive": "cross-spawn-7.1.0.tgz",
+      "integrity": "sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
+      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz",
+      "size": 8198
     },
     {
       "archive": "deep-eql-4.0.2.tgz",
@@ -513,7 +513,7 @@
     }
   ],
   "kind": "nemoclaw-locked-npm-cache-seed-v1",
-  "lockSha256": "b068d818f3a685538009e0258c62074a55328b21563d74c172546464259d9cbe",
+  "lockSha256": "1046f64dc7dfc37f1a01d26f131896d217db51be6e483624ad32b1a3a31dcdea",
   "target": {
     "cpu": "x64",
     "libc": "glibc",

@@ -36,6 +36,9 @@
     "typescript": "6.0.3",
     "vitest": "^4.1.9"
   },
+  "overrides": {
+    "cross-spawn": "7.1.0"
+  },
   "engines": {
     "node": ">=22.19.0"
   },
