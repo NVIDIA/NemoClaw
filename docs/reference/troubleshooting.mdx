@@ -2622,7 +2622,11 @@ A repeating line like the following confirms the conflict:
 [telegram] getUpdates conflict: 409: Conflict: terminated by other getUpdates request; retrying in 30s.
 ```
 
-Stop the channel on the sandbox that should stop polling with `$$nemoclaw <other-sandbox> channels stop <channel>`, or give each sandbox its own credential.
+On the sandbox that should stop polling, run `$$nemoclaw <other-sandbox> channels stop telegram` and accept the offered rebuild.
+If you declined the rebuild or ran the stop without a terminal, run `$$nemoclaw <other-sandbox> rebuild` to apply the stop.
+To keep both Telegram bridges running, give each sandbox its own bot token and rebuild the sandbox whose token changed.
+Check that the gateway log on the sandbox you kept polling no longer repeats the 409 error.
+
 NemoClaw checks the sandboxes in the selected OpenShell gateway's registry.
 Run only one active Slack sandbox per gateway, and use distinct bot and app tokens across gateways.
 

@@ -38,8 +38,8 @@ function resolveChannelHashesFromEntry(
 
 /**
  * True when `channel` is active (present and not disabled) in `entry`.
- * Disabled channels must not block another sandbox from claiming the same
- * token: the bridge is paused so the credential is not in use.
+ * Conflict checks use the saved plan. A queued stop takes effect in the
+ * running sandbox after rebuild.
  */
 export function hasStoredChannelInEntry(entry: ConflictRegistryEntry, channel: string): boolean {
   return resolveActiveChannelsFromEntry(entry)?.includes(channel) ?? false;
@@ -112,43 +112,16 @@ export function conflictReasonForRequest(
   return conflictForRequest(entry, request)?.reason ?? null;
 }
 
-/**
- * Determine the conflict reason between two registry entries sharing `channel`,
- * or `null` if there is no conflict. Returns each pair at most once (the
- * caller is responsible for ordered iteration).
- *
- * Comparison keys are taken from manifest-declared credentials for the channel
- * so that a missing hash on either side conservatively produces "unknown-token"
- * rather than null for multi-credential channels like Slack.
- */
 export function conflictReasonForPair(
   channel: string,
   left: ConflictRegistryEntry,
   right: ConflictRegistryEntry,
 ): ConflictReason | null {
-  if (!hasStoredChannelInEntry(left, channel) || !hasStoredChannelInEntry(right, channel)) {
-    return null;
-  }
-  const lh = resolveChannelHashesFromEntry(left, channel);
-  const rh = resolveChannelHashesFromEntry(right, channel);
-  const manifestKeys = CHANNEL_CREDENTIAL_ENV_KEYS[channel];
-  const keys =
-    manifestKeys && manifestKeys.length > 0
-      ? [...manifestKeys]
-      : [...new Set([...Object.keys(lh), ...Object.keys(rh)])];
-  if (keys.length === 0) return null;
-
-  let sawUnknown = false;
-  for (const key of keys) {
-    const l = lh[key] ?? null;
-    const r = rh[key] ?? null;
-    if (l && r) {
-      if (l === r) return "matching-token";
-      continue;
-    }
-    sawUnknown = true;
-  }
-  return sawUnknown ? "unknown-token" : null;
+  if (!hasStoredChannelInEntry(left, channel)) return null;
+  return conflictReasonForRequest(right, {
+    channel,
+    credentialHashes: resolveChannelHashesFromEntry(left, channel),
+  });
 }
 
 /**
