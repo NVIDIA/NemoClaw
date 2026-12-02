@@ -263,6 +263,17 @@ impl Record {
     pub fn destroyed(&self) -> bool {
         self.destroyed
     }
+    /// The record without what an operation records only while it runs: its
+    /// unfinished creations and whether it has succeeded yet. An apply that
+    /// changes nothing else, such as an unchanged reapply, keeps no backup.
+    fn settled(&self) -> Self {
+        Self {
+            pending: false,
+            pending_creations: BTreeMap::new(),
+            succeeded: false,
+            ..self.clone()
+        }
+    }
     fn validate(&self) -> Result<(), Error> {
         if self.version != RECORD_VERSION {
             return Err(Error::StateFromOtherRelease {
@@ -427,6 +438,20 @@ impl StateBinding {
 pub(crate) struct Store {
     pub directory: PathBuf,
     lock: File,
+    backup: std::sync::Mutex<Backup>,
+}
+/// An operation's progress toward keeping the record it loaded as
+/// `intent.json.backup`. Like OpenTofu's `terraform.tfstate.backup`, the
+/// backup is written once, by the first save that changes the record.
+enum Backup {
+    /// Nothing loaded yet.
+    Unloaded,
+    /// The operation found no record: a new deployment has nothing to keep.
+    Absent,
+    /// The record as loaded, and the file it came from.
+    Loaded(Box<Record>, Vec<u8>),
+    /// The operation kept its backup.
+    Kept,
 }
 impl Drop for Store {
     fn drop(&mut self) {
@@ -464,12 +489,19 @@ impl Store {
         Ok(Self {
             directory: directory.into(),
             lock,
+            backup: std::sync::Mutex::new(Backup::Unloaded),
         })
     }
     pub fn load(&self) -> Result<Option<Record>, Error> {
         let bytes = match fs::read(self.directory.join("intent.json")) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let mut backup = self.backup.lock().expect("intent backup");
+                if matches!(*backup, Backup::Unloaded) {
+                    *backup = Backup::Absent;
+                }
+                return Ok(None);
+            }
             Err(_) => return Err(Error::State("cannot read deployment intent")),
         };
         let corrupt =
@@ -488,10 +520,21 @@ impl Store {
         // Unfinished creations were compiled with the recorded engine facts.
         record.own_engine_facts();
         record.validate()?;
+        let mut backup = self.backup.lock().expect("intent backup");
+        if matches!(*backup, Backup::Unloaded) {
+            *backup = Backup::Loaded(Box::new(record.clone()), bytes);
+        }
         Ok(Some(record))
     }
     pub fn save(&self, record: &Record) -> Result<(), Error> {
         record.validate()?;
+        let mut backup = self.backup.lock().expect("intent backup");
+        if let Backup::Loaded(loaded, bytes) = &*backup
+            && loaded.settled() != record.settled()
+        {
+            atomic_write(&self.directory.join("intent.json.backup"), bytes)?;
+            *backup = Backup::Kept;
+        }
         save_json(&self.directory.join("intent.json"), record).map_err(Into::into)
     }
     pub async fn bindings(

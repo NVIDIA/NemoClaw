@@ -18,11 +18,14 @@ They are implementation details for identifying retained state, not a manual edi
 | Location under the state directory | Purpose |
 |---|---|
 | `intent.json` | Desired document, ownership generations, digest, and operation progress |
+| `intent.json.backup` | The intent record from before the last apply or destroy that changed it; NemoClaw never reads it |
 | `deployment.lock` | Excludes concurrent NemoClaw operations on this state directory |
 | `terraform.tfstate` | OpenTofu resource state and durable bindings |
 | `main.tf.json`, `providers.tfrc` | SDK-generated graph and provider configuration |
 | `helm-recovery.json` | Private checkpoint for a bound Helm release during destroy; keep it with the OpenTofu state until recovery or removal completes |
 | `kubernetes/` | Managed Kubernetes ownership receipt, development issuer key material, and gateway client credentials |
+
+An apply that changes only its own progress, such as an unchanged reapply, keeps the earlier `intent.json.backup`.
 
 The [state store](../../crates/nemoclaw-sdk/src/state/mod.rs), [deployment lifecycle](../../crates/nemoclaw-sdk/src/deployment/mod.rs), and [OpenTofu configuration](../../crates/nemoclaw-sdk/src/deployment/opentofu.rs) define these files.
 Keep the whole directory after failure.
