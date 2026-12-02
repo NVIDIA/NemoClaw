@@ -2850,7 +2850,7 @@ Correct the token or host access, then retry `$$nemoclaw <name> channels add dis
 After registering the channel, an interactive add offers to rebuild when the required checks complete without a shared-resource conflict.
 If `--force` accepted a confirmed credential match with another sandbox, accepting this rebuild carries that match into recreation.
 If you decline or ran headlessly, repeat the forced add interactively and accept the rebuild to keep the match.
-With `--force`, the add queues the change if missing hashes prevent a credential comparison, the registry is unreadable, or a channel check reports a shared-resource conflict.
+With `--force`, the add queues the change if any required credential hash is missing, the registry is unreadable, or a channel check reports a shared-resource conflict.
 To refresh a missing hash, run `channels add <channel>` on the affected peer with its intended token.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` and decline its rebuild.
 Correct any registry or resource conflict before retrying on the original sandbox.

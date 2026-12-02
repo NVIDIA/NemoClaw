@@ -18,9 +18,32 @@ import type { ConflictMatch } from "./types";
 
 export type AcceptedMessagingConflict = ConflictMatch & { readonly reason: "matching-token" };
 
+// Keep credential evidence out of the public conflict record, logs and serialized plans.
+const verifiedCredentials = new WeakMap<ConflictMatch, ReadonlyMap<string, string>>();
+
+export function verifiedCredentialConflict(
+  channel: string,
+  sandbox: string,
+  credentials: ReadonlyMap<string, string>,
+): AcceptedMessagingConflict {
+  const conflict = Object.freeze({ channel, sandbox, reason: "matching-token" } as const);
+  verifiedCredentials.set(conflict, new Map(credentials));
+  return conflict;
+}
+
+export function hasVerifiedCredentialMatch(
+  conflict: ConflictMatch,
+): conflict is AcceptedMessagingConflict {
+  return (verifiedCredentials.get(conflict)?.size ?? 0) > 0;
+}
+
 interface AcceptedMessagingConflictScope {
   readonly sandboxName: string;
-  readonly conflicts: readonly AcceptedMessagingConflict[];
+  readonly conflicts: readonly {
+    readonly channel: string;
+    readonly sandbox: string;
+    readonly credentials: ReadonlyMap<string, string> | undefined;
+  }[];
 }
 
 const acceptedConflictScope = new AsyncLocalStorage<AcceptedMessagingConflictScope>();
@@ -30,23 +53,28 @@ export function withAcceptedMessagingConflicts<T>(
   conflicts: readonly AcceptedMessagingConflict[],
   operation: () => Promise<T>,
 ): Promise<T> {
-  const scope = {
-    sandboxName,
-    conflicts: conflicts.map((conflict) => ({ ...conflict })),
-  };
-  return acceptedConflictScope.run(scope, operation);
+  return acceptedConflictScope.run(
+    {
+      sandboxName,
+      conflicts: conflicts.map((conflict) => ({
+        channel: conflict.channel,
+        sandbox: conflict.sandbox,
+        credentials: verifiedCredentials.get(conflict),
+      })),
+    },
+    operation,
+  );
 }
 
 export function isAcceptedMessagingConflict(sandboxName: string, conflict: ConflictMatch): boolean {
   const scope = acceptedConflictScope.getStore();
-  return (
-    conflict.reason === "matching-token" &&
-    scope?.sandboxName === sandboxName &&
-    scope.conflicts.some(
-      (accepted) =>
-        accepted.channel === conflict.channel &&
-        accepted.sandbox === conflict.sandbox &&
-        accepted.reason === conflict.reason,
-    )
+  const observed = verifiedCredentials.get(conflict);
+  if (conflict.reason !== "matching-token" || scope?.sandboxName !== sandboxName || !observed?.size)
+    return false;
+  return scope.conflicts.some(
+    (accepted) =>
+      accepted.channel === conflict.channel &&
+      accepted.sandbox === conflict.sandbox &&
+      [...observed].every(([key, hash]) => accepted.credentials?.get(key) === hash),
   );
 }

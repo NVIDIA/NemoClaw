@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { hasVerifiedCredentialMatch, verifiedCredentialConflict } from "./accepted-conflicts";
 import { CHANNEL_CREDENTIAL_ENV_KEYS } from "./manifest-metadata";
 import { getActiveChannelIdsFromPlan, getCredentialHashesFromPlan } from "./plan";
 import type {
@@ -54,10 +55,10 @@ export function hasStoredChannelInEntry(entry: ConflictRegistryEntry, channel: s
  * result as "unknown-token" rather than silently returning null. Falls back to
  * the union of present stored/requested keys for channels not in the manifest.
  */
-export function conflictReasonForRequest(
+function conflictForRequest(
   entry: ConflictRegistryEntry,
   request: ConflictRequest,
-): ConflictReason | null {
+): ConflictMatch | null {
   if (!hasStoredChannelInEntry(entry, request.channel)) return null;
   const requestedHashes = request.credentialHashes ?? {};
   const storedHashes = resolveChannelHashesFromEntry(entry, request.channel);
@@ -65,22 +66,50 @@ export function conflictReasonForRequest(
   const keys =
     manifestKeys && manifestKeys.length > 0
       ? [...manifestKeys]
-      : Object.keys(storedHashes).length > 0
-        ? Object.keys(storedHashes)
-        : Object.keys(requestedHashes);
+      : [...new Set([...Object.keys(storedHashes), ...Object.keys(requestedHashes)])];
   if (keys.length === 0) return null;
 
+  const matches = new Map<string, string>();
   let sawUnknown = false;
   for (const key of keys) {
     const rh = (requestedHashes[key] as string | null | undefined) ?? null;
     const sh = storedHashes[key] ?? null;
     if (rh && sh) {
-      if (rh === sh) return "matching-token";
+      if (rh === sh) matches.set(key, rh);
       continue;
     }
     sawUnknown = true;
   }
-  return sawUnknown ? "unknown-token" : null;
+  if (matches.size) {
+    // A known match still blocks ordinary operations. Only a complete comparison
+    // can identify every credential the operator is accepting for this rebuild.
+    return sawUnknown
+      ? { channel: request.channel, sandbox: entry.name, reason: "matching-token" }
+      : verifiedCredentialConflict(request.channel, entry.name, matches);
+  }
+  return sawUnknown
+    ? { channel: request.channel, sandbox: entry.name, reason: "unknown-token" }
+    : null;
+}
+
+export function describeCredentialConflict(conflict: ConflictMatch): string {
+  const { channel, sandbox } = conflict;
+  let detail: string;
+  if (conflict.reason === "unknown-token") {
+    detail = `already has ${channel} enabled, but its credential hash is unavailable`;
+  } else {
+    detail = `uses the same ${channel} credential`;
+    if (!hasVerifiedCredentialMatch(conflict))
+      detail += ", but another credential hash is unavailable";
+  }
+  return `Sandbox '${sandbox}' ${detail}. Shared channel credentials only allow one sandbox to poll/connect.`;
+}
+
+export function conflictReasonForRequest(
+  entry: ConflictRegistryEntry,
+  request: ConflictRequest,
+): ConflictReason | null {
+  return conflictForRequest(entry, request)?.reason ?? null;
 }
 
 /**
@@ -135,8 +164,8 @@ export function findConflictsInEntries(
   const others = entries.filter((e) => e.name !== currentSandbox && e.messaging?.plan != null);
   return requests.flatMap((request) =>
     others.flatMap((entry) => {
-      const reason = conflictReasonForRequest(entry, request);
-      return reason ? [{ channel: request.channel, sandbox: entry.name, reason }] : [];
+      const conflict = conflictForRequest(entry, request);
+      return conflict ? [conflict] : [];
     }),
   );
 }

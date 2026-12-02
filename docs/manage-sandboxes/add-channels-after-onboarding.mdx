@@ -93,7 +93,7 @@ Inspect the channel's gateway providers, restore the preset YAML, and correct th
 When the gateway is reachable, run the `$$nemoclaw <name> channels remove <channel>` command printed by the CLI, then rerun `$$nemoclaw <name> channels add <channel>`.
 
 Accept the interactive rebuild offer to apply the channel to the running sandbox.
-If `channels add --force` confirmed that another sandbox uses the same credential, only the rebuild you accept in that command can proceed with that match.
+When `channels add --force` completes the credential checks and finds a match, only the rebuild you accept in that command can proceed with it.
 If you decline or ran the add without a terminal, repeat the forced add interactively and accept its rebuild, or remove the credential conflict before rebuilding separately.
 
 A forced add queues the change without offering a rebuild when a required conflict check is incomplete or a channel check reports a shared resource, such as Slack Socket Mode on the same gateway.

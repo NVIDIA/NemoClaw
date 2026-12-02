@@ -37,8 +37,10 @@ import {
   createBuiltInMessagingHookRegistry,
   createBuiltInRenderTemplateResolver,
   createMessagingPreEnableHookInputs,
+  describeCredentialConflict,
   findChannelConflicts,
   getMessagingManifestAvailabilityContext,
+  hasVerifiedCredentialMatch,
   isMessagingChannelSupportedByAgent,
   isMessagingHookConflictError,
   markPlanChannelPendingRemoval,
@@ -808,12 +810,8 @@ async function checkChannelAddConflict(
   }
   if (conflicts.length === 0) return [];
 
-  for (const { channel, sandbox, reason } of conflicts) {
-    const detail =
-      reason === "matching-token"
-        ? `uses the same ${channel} credential`
-        : `already has ${channel} enabled, but its credential hash is unavailable`;
-    const message = `Sandbox '${sandbox}' ${detail}. Shared channel credentials only allow one sandbox to poll/connect.`;
+  for (const conflict of conflicts) {
+    const message = describeCredentialConflict(conflict);
     if (!force) {
       console.error(`  Conflict: ${message}`);
     } else {
@@ -912,9 +910,10 @@ async function checkMessagingPreEnableHooks(
         console.log(`  ${YW}⚠${R} ${line}`);
       }
     }
-    const removeHint = err.channelId
-      ? `, run \`${CLI_NAME} <sandbox> channels remove ${err.channelId}\` on the other sandbox`
-      : "";
+    const removeHint =
+      err.channelId && err.conflictingSandboxes?.length
+        ? `, run \`${CLI_NAME} <sandbox> channels remove ${err.channelId}\` on the other sandbox`
+        : "";
     const abortMessage = `  Aborting: resolve the messaging pre-enable conflict above${removeHint}, or re-run with --force.`;
     if (failedHookAborts && !force) {
       console.error(abortMessage);
@@ -1621,14 +1620,11 @@ async function addSandboxChannelUnlocked(
     return; // user aborted; nothing registered or widened
   }
   const preEnableWarning = preEnable === "proceed" ? null : preEnable.rebuildWarning;
-  const accepted =
-    credentialConflicts?.filter(
-      (conflict): conflict is AcceptedMessagingConflict => conflict.reason === "matching-token",
-    ) ?? [];
+  const accepted = credentialConflicts?.filter(hasVerifiedCredentialMatch) ?? [];
   const credentialCheckIssue =
     credentialConflicts === null
       ? "unreadable-registry"
-      : credentialConflicts.some((conflict) => conflict.reason === "unknown-token")
+      : credentialConflicts.length !== accepted.length
         ? "missing-hash"
         : null;
   const overridden: OverriddenChannelConflicts | null =

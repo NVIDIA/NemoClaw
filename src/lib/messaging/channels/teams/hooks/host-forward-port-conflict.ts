@@ -91,7 +91,9 @@ export function createTeamsHostForwardPortConflictHook(
     const conflicts = findConflicts(currentSandbox, port, entries);
     if (conflicts.length > 0) {
       const formatConflict = options.formatConflict ?? formatTeamsHostForwardPortConflictMessage;
-      throw new MessagingHookConflictError(conflicts.map(formatConflict).join("\n"));
+      throw new MessagingHookConflictError(conflicts.map(formatConflict).join("\n"), {
+        conflictingSandboxes: conflicts.map(({ sandbox }) => sandbox),
+      });
     }
 
     if (!options.checkPortAvailable) return {};

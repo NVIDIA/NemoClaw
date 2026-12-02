@@ -2615,7 +2615,16 @@ A repeating line like the following confirms the conflict:
 [telegram] getUpdates conflict: 409: Conflict: terminated by other getUpdates request; retrying in 30s.
 ```
 
-To fix, run `$$nemoclaw <other-sandbox> destroy` on whichever sandbox should stop polling, or rerun onboarding on it with the channel disabled. NemoClaw checks only the sandboxes in the selected OpenShell gateway's sandbox registry. It cannot detect or prevent Slack credential reuse across independent OpenShell gateways. Run only one active Slack sandbox on each OpenShell gateway. Use distinct Slack bot and app tokens for Slack sandboxes on different OpenShell gateways. Within the selected registry, onboarding, rebuild, and `channels add` abort on a conflict or an incomplete required check, including unavailable credential hashes. Only `channels add <channel> --force` can accept the duplicate-consumer or shared-resource risk. Sandboxes created before these checks were added, or managed by independent gateways, may still have a conflict without a NemoClaw warning.
+Stop the channel on the sandbox that should stop polling with `$$nemoclaw <other-sandbox> channels stop <channel>`, or give each sandbox its own credential.
+NemoClaw checks the sandboxes in the selected OpenShell gateway's registry.
+Run only one active Slack sandbox per gateway, and use distinct bot and app tokens across gateways.
+
+Onboarding, a standalone rebuild, and an ordinary channel add stop on a conflict or an incomplete required check.
+If all required checks complete and you intend to keep a confirmed credential match, run `$$nemoclaw <name> channels add <channel> --force` in a terminal and accept the rebuild it offers.
+If you deferred that rebuild, repeat the forced add interactively.
+Sharing a credential can still interrupt message delivery.
+For an incomplete check or a shared-resource conflict, follow [Apply Policy and Rebuild](../manage-sandboxes/messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild).
+Older sandboxes and sandboxes on independent gateways may share a credential without a warning.
 
 </AgentOnly>
 

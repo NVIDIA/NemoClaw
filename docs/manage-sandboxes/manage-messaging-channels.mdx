@@ -172,7 +172,9 @@ Onboarding, standalone rebuilds, and ordinary channel adds stop on conflicts or 
 A credential check is incomplete if missing hashes prevent a comparison or the command cannot read the registry.
 
 Use `channels add --force` only when you accept the risk of duplicate consumers or a shared resource.
-If the command confirms that another sandbox uses the same credential, its interactive rebuild can proceed with that specific match.
+After all required checks complete, the interactive rebuild can proceed with the specific credential match you accepted.
+For Slack, NemoClaw compares both the bot token and the app token.
+If either hash is missing, the add queues the change even when the other token matches.
 A separate rebuild, including one you start after an interruption, checks for conflicts again.
 If a required check is incomplete or you override a channel's shared-resource check, the add queues the change.
 When missing hashes prevent a comparison, run `channels add <channel>` on the affected peer with its intended token.

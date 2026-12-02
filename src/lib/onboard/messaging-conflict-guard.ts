@@ -16,6 +16,7 @@
 import type { ConflictRegistry, ConflictRegistryEntry } from "../messaging/applier";
 import {
   createMessagingPreEnableHookInputs,
+  describeCredentialConflict,
   findChannelConflictsFromPlan,
   getActiveChannelIdsFromPlan,
   MessagingSetupApplier,
@@ -70,7 +71,7 @@ function abortIncompleteConflictCheck(
   const message = error instanceof Error ? error.message : String(error);
   deps.error(`  Could not verify ${check}: ${message}`);
   deps.error(
-    "  Aborting: restore messaging registry access and rerun. Onboarding and rebuild do not support a conflict override.",
+    "  Aborting: restore messaging registry access and rerun. An incomplete check must succeed before onboarding or rebuild can continue.",
   );
   return abort(deps);
 }
@@ -126,7 +127,7 @@ export async function enforceMessagingChannelConflicts(
         `  Could not verify messaging channel conflicts: credential hashes are unavailable for ${incompleteChannels.join(", ")}`,
       );
       deps.error(
-        "  Aborting: provide the intended channel credentials and rerun. Onboarding and rebuild do not support a conflict override.",
+        "  Aborting: provide the intended channel credentials and rerun. An incomplete check must succeed before onboarding or rebuild can continue.",
       );
       abort(deps);
     }
@@ -141,12 +142,8 @@ export async function enforceMessagingChannelConflicts(
       (conflict) => !isAcceptedMessagingConflict(sandboxName, conflict),
     );
     if (blocking.length > 0) {
-      for (const { channel, sandbox, reason } of blocking) {
-        const detail =
-          reason === "matching-token"
-            ? `uses the same ${channel} credential`
-            : `already has ${channel} enabled, but its credential hash is unavailable`;
-        const message = `Sandbox '${sandbox}' ${detail}. Shared channel credentials only allow one sandbox to poll/connect.`;
+      for (const conflict of blocking) {
+        const message = describeCredentialConflict(conflict);
         deps.error(`  Conflict: ${message}`);
       }
       deps.error(
@@ -217,16 +214,12 @@ async function enforceMessagingPreEnableHooks(
         deps.log(`  ⚠ ${line}`);
       }
     }
-    if (abortOnFailure) {
-      deps.error(
-        `  Aborting: resolve the messaging pre-enable conflict above or run \`${deps.cliName()} <sandbox> channels stop <channel>\` / \`${deps.cliName()} <sandbox> channels remove <channel>\` on the other sandbox.`,
-      );
-      abort(deps);
-    }
-    if (deps.isNonInteractive()) {
-      deps.error(
-        `  Aborting: resolve the messaging pre-enable conflict above or run \`${deps.cliName()} <sandbox> channels stop <channel>\` / \`${deps.cliName()} <sandbox> channels remove <channel>\` on the other sandbox.`,
-      );
+    if (abortOnFailure || deps.isNonInteractive()) {
+      const peerHint =
+        error.channelId && error.conflictingSandboxes?.length
+          ? `, or stop or remove ${error.channelId} on the conflicting sandbox`
+          : "";
+      deps.error(`  Aborting: resolve the messaging pre-enable conflict above${peerHint}.`);
       abort(deps);
     }
     if (!(await deps.promptContinue())) {

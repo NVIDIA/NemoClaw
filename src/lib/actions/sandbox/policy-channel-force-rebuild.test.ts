@@ -320,6 +320,28 @@ describe("channels add --force rebuild offer (#14072)", () => {
     );
   });
 
+  it("queues a confirmed Slack bot match when the peer app hash is missing", async () => {
+    const peer = planEntry(
+      "bob",
+      makePlan("bob", {
+        channels: [slackChannel()],
+        credentialBindings: slackBindings(
+          hashCredential(CREDENTIALS.SLACK_BOT_TOKEN) ?? undefined,
+          undefined,
+          "bob",
+        ),
+      }),
+    );
+    arrangeSandboxes({ ...peer, gatewayName: "another-gateway" } as SandboxEntry);
+    await addSandboxChannel("alpha", { channel: "slack", force: true });
+    expect(output()).toContain(
+      "uses the same slack credential, but another credential hash is unavailable",
+    );
+    expect(output()).toContain("Refresh the missing credential identity");
+    expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
+    expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+  });
+
   it("refreshes a legacy peer's hash only after it accepts the confirmed credential match", async () => {
     const missing = makePlan("alpha", {
       channels: [tgChannel()],
