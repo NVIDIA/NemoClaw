@@ -1131,6 +1131,7 @@ jobs:
       security-events: write
     outputs:
       images: ${{ steps.recheck.outputs.images }}
+      gate_digest: ${{ steps.receipt.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1262,6 +1263,7 @@ jobs:
             --expected "$inputs/inventory.json" --actual "$RUNNER_TEMP/observed-inventory.json"
           echo "images=$(jq -c '[.[] | {name, repository, digest: .index_digest}]' "$RUNNER_TEMP/observed-inventory.json")" >> "$GITHUB_OUTPUT"
       - name: Attach the assessment evidence to the draft
+        id: receipt
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -1269,6 +1271,23 @@ jobs:
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/security-report/gate.json" \
             "$RUNNER_TEMP/security-report/assessment.json" "$RUNNER_TEMP/security-report/assessment.sarif"
+          digest=$(sha256sum "$RUNNER_TEMP/security-report/gate.json" | cut -d ' ' -f1)
+          echo "digest=sha256:$digest" >> "$GITHUB_OUTPUT"
+  attest-gate:
+    name: Attest the final assessment receipt
+    needs: assess
+    if: ${{ !cancelled() && needs.assess.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: gate.json
+          subject-digest: ${{ needs.assess.outputs.gate_digest }}
   # Only final releases are attested: Sigstore's log is public, and release
   # candidates and internal packages stay private (#13521).
   attest:
@@ -1287,14 +1306,25 @@ jobs:
       checksums: ${{ needs.stage.outputs.cli_checksums }}
   release:
     name: Publish the release
-    needs: [assess, attest]
+    needs: [assess, attest, attest-gate]
     if: >-
-      !cancelled() && needs.assess.result == 'success' && needs.attest.result == 'success'
+      !cancelled() && needs.assess.result == 'success' && needs.attest.result == 'success' && needs.attest-gate.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       attestations: read
       contents: write
     steps:
+      - name: Verify the draft's assessment receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          GATE_DIGEST: ${{ needs.assess.outputs.gate_digest }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern gate.json --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "${GATE_DIGEST#sha256:}" "$RUNNER_TEMP/gate.json" | sha256sum --check --strict
+          gh attestation verify "$RUNNER_TEMP/gate.json" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA"
       # The draft's archives and SHA256SUMS must be the attested ones; the
       # checks' output joins the release's evidence.
       - name: Verify the CLI archives' attestations

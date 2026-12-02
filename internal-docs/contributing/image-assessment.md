@@ -175,6 +175,26 @@ Its per-release analysis category and finding fingerprints remain stable across 
 Uploads exceeding the supported result limit fail rather than silently dropping findings; the complete local report is retained.
 Successful local schema validation does not establish successful hosted ingestion or alert rendering.
 
+## Verifying the Final Release Receipt
+
+For a published final release, download `gate.json` and verify its build provenance before reading its fields.
+Resolve the published tag to its commit and supply that commit as `COMMIT`.
+
+```sh
+gh release download "$TAG" --repo NVIDIA/NemoClaw --pattern gate.json --dir "$DIR"
+gh attestation verify "$DIR/gate.json" --repo NVIDIA/NemoClaw \
+  --signer-workflow NVIDIA/NemoClaw/.github/workflows/release.yml \
+  --source-ref "refs/tags/$TAG" --source-digest "$COMMIT"
+```
+
+Require schema version 1, status `passed`, and `release_tag` equal to the selected tag.
+The monitoring manifest's `tag`, `inventory_sha256`, `sboms_sha256`, and `policy_sha256`
+correspond to the receipt's `release_tag`, `inventory_sha256`, `sboms_sha256`, and `policy.policy_sha256`.
+The first two hashes bind the exact published `inventory.json` and `sboms.json` bytes.
+Each `images[].subjects[]` entry records the platform manifest reference, platform, SPDX asset name, and SHA-256.
+The policy hash identifies the exception policy used at tag time.
+Support dates and enrollment belong to the monitor.
+
 ## Monitoring Supported Releases
 
 `.github/security/v1-supported-releases.json` explicitly lists supported published releases and defaults to an empty list.

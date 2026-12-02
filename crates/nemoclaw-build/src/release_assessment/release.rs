@@ -669,6 +669,68 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn final_assessment_supplies_the_digest_of_the_uploaded_gate_for_attestation() {
+        use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+        let workflow: Value =
+            serde_saphyr::from_str(include_str!("../../../../.github/workflows/release.yml"))
+                .unwrap();
+        let script = workflow["jobs"]["assess"]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["name"] == "Attach the assessment evidence to the draft")
+            .unwrap()["run"]
+            .as_str()
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let report = root.path().join("security-report");
+        fs::create_dir(&report).unwrap();
+        let (subjects, assessment, inventory, mapping) = fixture();
+        let gate = evidence(&subjects, &assessment, &inventory, &mapping).unwrap();
+        let bytes = serde_json::to_vec_pretty(&gate).unwrap();
+        fs::write(report.join("gate.json"), &bytes).unwrap();
+        let gh = root.path().join("gh");
+        fs::write(
+            &gh,
+            r#"#!/bin/sh
+case "$2" in
+  view) echo true ;;
+  upload) cp "$7" "$RUNNER_TEMP/uploaded" ;;
+  *) exit 1 ;;
+esac
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(gh, fs::Permissions::from_mode(0o700)).unwrap();
+        let outputs = root.path().join("outputs");
+        fs::write(&outputs, "").unwrap();
+        let status = Command::new("bash")
+            .args(["-euo", "pipefail", "-c", script])
+            .env(
+                "PATH",
+                format!(
+                    "{}:{}",
+                    root.path().display(),
+                    std::env::var("PATH").unwrap()
+                ),
+            )
+            .env("RUNNER_TEMP", root.path())
+            .env("GITHUB_OUTPUT", &outputs)
+            .env("GITHUB_REPOSITORY", "NVIDIA/NemoClaw")
+            .env("TAG", "v0.1.0")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let uploaded = fs::read(root.path().join("uploaded")).unwrap();
+        assert_eq!(uploaded, bytes);
+        assert_eq!(
+            fs::read_to_string(outputs).unwrap().trim(),
+            format!("digest=sha256:{}", hash(&uploaded))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn incomplete_and_blocked_assessments_remain_available_but_cannot_publish() {
         use std::{fs, os::unix::fs::PermissionsExt, process::Command};
         let workflow: Value =
