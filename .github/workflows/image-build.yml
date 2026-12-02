@@ -23,6 +23,13 @@ on:
         description: JSON array of release Bake targets or groups from impact analysis.
         type: string
         default: "[]"
+      reviewed-targets:
+        description: Affected release targets selected by the reviewed planner.
+        type: string
+        default: "[]"
+      controller:
+        description: Immutable controller revision for the PR assessment.
+        type: string
       push:
         description: Push the checked images to the per-commit package.
         type: boolean
@@ -48,11 +55,14 @@ jobs:
       - name: Expand selected release groups
         id: targets
         env:
-          TARGETS: ${{ inputs.scan-targets }}
+          PROPOSED: ${{ inputs.scan-targets }}
+          REVIEWED: ${{ inputs.reviewed-targets }}
           BUILD: ${{ inputs.run }}
           PLAN: ${{ inputs.plan }}
         run: |
           test "$PLAN" = success
+          # The proposed planner can add coverage and the reviewed selection supplies its minimum.
+          TARGETS=$(jq -cne --argjson reviewed "$REVIEWED" --argjson proposed "$PROPOSED" '($reviewed | arrays) + ($proposed | arrays) | unique')
           jq -ne --argjson targets "$TARGETS" '$targets | type == "array" and all(.[]; test("^[a-z0-9][a-z0-9-]*$"))' > /dev/null
           agents='[]' runtimes='[]'
           if [[ $TARGETS != '[]' ]]; then
@@ -263,9 +273,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Run the scanner, driver, and exceptions from the reviewed PR base.
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ inputs.controller }}
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.controller != github.event.pull_request.base.sha
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: reviewed-policy
+          sparse-checkout: .github/security
+          persist-credentials: false
+      - name: Use the base exception policy during controller rollout
+        if: inputs.controller != github.event.pull_request.base.sha
+        run: cp reviewed-policy/.github/security/v1-vulnerability-exceptions.json .github/security/v1-vulnerability-exceptions.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pr-sboms-*

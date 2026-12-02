@@ -571,6 +571,7 @@ Use the [reference image procedure](agent-image-maintenance.md#qualifying-the-re
 
 The image workflow obtains its image decision from the shared validation plan and skips image steps when their inputs are unaffected; the `Build` checks still report.
 For a pull request targeting `v1`, the planner also selects the shipped images affected by its changes.
+A second copy of the planner, built from the base revision, checks the same diff in parallel. The workflow takes the union so proposed planner changes can add coverage. For bases that predate the gate, the workflow pins the initial controller by commit and still reads exceptions from the PR base.
 The native builds catalog those images with Syft. Both required Build checks require a complete assessment of every selected AMD64 and ARM64 image under the [release vulnerability policy](image-assessment.md).
 An empty selection passes without running Syft or Grype.
 On `v1` pushes that build images, it then pushes the checked agent and proxy images, and the reference image the live suites pull, by digest to `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<commit>-<arch>`, an internal package that releases promote from ([#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).

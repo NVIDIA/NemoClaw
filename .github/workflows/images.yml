@@ -25,8 +25,51 @@ jobs:
     uses: ./.github/workflows/validation-plan.yml
     with:
       full: ${{ github.event_name == 'workflow_dispatch' }}
+  reviewed-plan:
+    if: github.event_name == 'pull_request' && github.base_ref == 'v1'
+    runs-on: ubuntu-24.04
+    outputs:
+      controller: ${{ steps.controller.outputs.revision }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select the assessment controller revision
+        id: controller
+        working-directory: candidate
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE^{commit}"
+          revision=$BASE
+          # The base of the PR introducing the gate lacks its planner and driver.
+          # Pin that first implementation until the base contains the controller.
+          if ! git cat-file -e "$BASE:.github/scripts/assess-pr-images.sh" 2>/dev/null; then
+            revision=cf63fea512c43da56131dc80d5e4b8aea62094c9
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.controller.outputs.revision }}
+          path: controller
+          persist-credentials: false
+      - name: Build the controller's planner
+        working-directory: controller
+        run: cargo build --locked --quiet -p nemoclaw-build --no-default-features --target-dir "$RUNNER_TEMP/planner"
+      - name: Select affected images from the candidate diff
+        id: plan
+        working-directory: candidate
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          "$RUNNER_TEMP/planner/debug/nemoclaw-build" changes plan --base "$BASE" > "$RUNNER_TEMP/plan.json"
+          targets=$(jq -ce '.scan_images | arrays' "$RUNNER_TEMP/plan.json")
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
   images:
-    needs: plan
+    needs: [plan, reviewed-plan]
     # A failed planner must fail the required Build checks, not skip them.
     if: ${{ !cancelled() }}
     name: Build
@@ -35,7 +78,9 @@ jobs:
       packages: write
     uses: ./.github/workflows/image-build.yml
     with:
-      plan: ${{ needs.plan.result }}
+      plan: ${{ (needs.reviewed-plan.result == 'failure' || needs.reviewed-plan.result == 'cancelled') && 'failure' || needs.plan.result }}
+      controller: ${{ needs.reviewed-plan.outputs.controller }}
+      reviewed-targets: ${{ needs.reviewed-plan.outputs.targets }}
       run: ${{ needs.plan.outputs.images == 'true' }}
       scan: ${{ github.event_name == 'pull_request' && github.base_ref == 'v1' }}
       scan-targets: ${{ needs.plan.outputs.scan_images }}
