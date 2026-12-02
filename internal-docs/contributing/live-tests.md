@@ -206,7 +206,7 @@ The shared HCL workflow downloads CI / Bundle's Linux ARM64 bundle, test executa
 | Target | Runner label | Example and model |
 |---|---|---|
 | Station | `colossus-gb300` | `openclaw-dgx-station.yaml` or `hermes-dgx-station.yaml`, which select Nemotron 3.5 Super VL |
-| Spark | `colossus-gb10` | `openclaw-dgx-spark.yaml`, retaining its pinned Nemotron 3 Super NVFP4 model and Spark memory settings |
+| Spark | `colossus-gb10` | `openclaw-dgx-spark.yaml` or `hermes-dgx-spark.yaml`, retaining their pinned Nemotron 3 Super NVFP4 model and Spark memory settings |
 
 Each case runs the QA plan's 005-DEPLOY as `005-DEPLOY-E2E`: a plan that adds no Docker object, apply, `READY` and then `391` from the agent, and destroy; independent Docker observations verify owned runtime cleanup. The uploaded reports include `results.json`, the QA team's run record for each deployment: test ID, run ID such as `STATION-HERMES-005-E2E`, commit, result, and run link. Record the E2E commit, job URL, actual runner identity, and uploaded identity, inference and cleanup outcomes. A successful run establishes that case on that host; it does not establish renewal or replacement readiness. Leave #13934 open until its remaining capacity acceptance criteria have evidence.
 
