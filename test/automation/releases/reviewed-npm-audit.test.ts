@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -37,6 +38,7 @@ import {
   runReviewedNpmAudit,
   vulnerabilityCounts,
 } from "../../../scripts/lib/reviewed-npm-audit.mts";
+import { windowsNpmCli } from "../../../scripts/checks/validation-command.mts";
 import { resolveReviewedNpmImageIdentity } from "../../../scripts/lib/reviewed-npm-identity.mts";
 import { reviewedNpmAuditWorkflowDeadlines } from "../../helpers/reviewed-npm-audit-workflow";
 
@@ -183,8 +185,66 @@ function exceptionPolicy(
 
 describe("npm audit gate", () => {
   it("removes the checked-in brace-expansion exception after remediation (#8116)", () => {
-    expect(CHECKED_IN_POLICY).toEqual(EMPTY_POLICY);
+    expect(CHECKED_IN_POLICY.exceptions).not.toContainEqual(
+      expect.objectContaining({ package: "brace-expansion", advisory: "GHSA-3jxr-9vmj-r5cp" }),
+    );
+    expect(CHECKED_IN_POLICY.exceptions).not.toContainEqual(
+      expect.objectContaining({ package: "brace-expansion", advisory: "GHSA-mh99-v99m-4gvg" }),
+    );
   });
+
+  const npmCallers = {
+    "node_modules/npm": "12.2.1",
+    "node_modules/npm/node_modules/libnpmdiff": "9.0.4",
+    "node_modules/npm/node_modules/node-gyp": "13.0.0",
+    "node_modules/npm/node_modules/pacote": "22.0.0",
+  };
+  const reviewedCallers: Record<string, Record<string, string>> = {
+    "openclaw-runtime": { "node_modules/openclaw": "2026.10.5", ...npmCallers },
+    "openclaw-migration-2026.9.5-runtime": { "node_modules/openclaw": "2026.9.5" },
+    "openclaw-migration-2026.9.7-runtime": { "node_modules/openclaw": "2026.9.7", ...npmCallers },
+  };
+  const activeTarGraphs = CHECKED_IN_POLICY.exceptions
+    .filter(({ advisory }) => advisory === "GHSA-25mm-r35j-6hgm")
+    .map(({ graph }) => graph);
+
+  it("limits the tar advisory to reviewed graphs", () => {
+    expect([...Object.keys(reviewedCallers), "reviewed-archive-graph"]).toEqual(
+      expect.arrayContaining(activeTarGraphs),
+    );
+  });
+
+  describe.each(Object.entries(reviewedCallers))(
+    "tar consumers in %s",
+    (graph, expectedCallers) => {
+      it.runIf(activeTarGraphs.includes(graph))(
+        "retains the evaluated tar callers while the exception is active",
+        () => {
+          const cwd = path.join(REPO_ROOT, "agents/openclaw", graph);
+          const npmCli = windowsNpmCli(cwd, "npm", process.env);
+          const args = [
+            "query",
+            ':has(> #tar[version="7.5.22"])',
+            "--package-lock-only",
+            "--offline",
+          ];
+          const result = execFileSync(
+            npmCli ? process.execPath : "npm",
+            npmCli ? [npmCli, ...args] : args,
+            {
+              cwd,
+              encoding: "utf-8",
+              timeout: 30_000,
+            },
+          );
+          const callers = JSON.parse(result) as { location: string; version: string }[];
+          expect(
+            Object.fromEntries(callers.map(({ location, version }) => [location, version])),
+          ).toEqual(expectedCallers);
+        },
+      );
+    },
+  );
 
   it("fails at high or critical findings while retaining lower severities", () => {
     const report = {
@@ -574,6 +634,29 @@ describe("npm audit gate", () => {
         }),
       ).toThrow(/unused npm audit exceptions/);
     });
+  });
+
+  const migrationGraphs = new Set([
+    "openclaw-migration-2026.9.5-runtime",
+    "openclaw-migration-2026.9.7-runtime",
+  ]);
+
+  it.each([...migrationGraphs])("accepts configured versioned graph %s", (graph) => {
+    expect(() => assertExceptionGraphs(exceptionPolicy({ graph }), migrationGraphs)).not.toThrow();
+  });
+
+  it("rejects an unconfigured migration version", () => {
+    const unknown = exceptionPolicy({ graph: "openclaw-migration-2026.9.8-runtime" });
+    expect(() => assertExceptionGraphs(unknown, migrationGraphs)).toThrow(/unknown graphs/);
+  });
+
+  it.each([
+    "openclaw-2026..5-runtime",
+    "openclaw-2026.9.x-runtime",
+    "../openclaw",
+    "openclaw-2026.9.5/runtime",
+  ])("rejects malformed exception graph %s", (graph) => {
+    expect(() => exceptionPolicy({ graph })).toThrow(/graph is invalid/);
   });
 
   it("rejects exception graph IDs outside the configured production inventory", () => {
