@@ -2460,8 +2460,15 @@ $$nemoclaw <sandbox> channels remove <channel>
 ```
 
 For channels with OpenShell gateway credentials, `channels add` registers those credentials and `channels remove` removes them.
-When a channel change requires rebuilding, the command prompts to rebuild the sandbox.
-In non-interactive mode (`NEMOCLAW_NON_INTERACTIVE=1`, or any run without a terminal on stdin), it queues that required rebuild for `$$nemoclaw <sandbox> rebuild`.
+If the change requires a rebuild and the conflict checks pass, accept the rebuild offered in the terminal.
+With `NEMOCLAW_NON_INTERACTIVE=1` or no terminal on stdin, apply a queued change with `$$nemoclaw <sandbox> rebuild` after resolving any conflicts.
+
+Only the rebuild offered by `channels add --force` can keep a confirmed shared credential.
+If you deferred that rebuild or ran the add non-interactively, repeat the forced add in a terminal and accept its rebuild to keep the match.
+If a required check is incomplete or a shared resource is in use, the forced add queues the change without offering a rebuild.
+Correct the condition reported by the command before retrying.
+For recovery steps, refer to [Apply Policy and Rebuild](../manage-sandboxes/messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild).
+
 For absent WhatsApp removal and session-cleanup prerequisites, refer to [Manage Messaging Channels](../manage-sandboxes/messaging-channels/manage-messaging-channels#remove-a-channel).
 Review [Choose Messaging Channels](../manage-sandboxes/messaging-channels/choose-messaging-channels) for the supported channel IDs, prerequisites, and experimental status before enabling a channel.
 

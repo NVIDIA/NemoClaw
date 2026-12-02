@@ -54,9 +54,14 @@ It cannot detect or prevent Slack credential reuse across independent OpenShell 
 
 Run only one active Slack sandbox on each OpenShell gateway.
 Use distinct bot and app tokens for Slack sandboxes on different OpenShell gateways.
-Onboarding, rebuild, and `channels add slack` abort when they detect a conflict in the selected OpenShell gateway's sandbox registry.
-Onboarding and rebuild have no override.
-For `channels add slack` only, pass `--force` to accept the conflict risk.
+Onboarding and standalone rebuilds have no override for a detected Slack conflict.
+By default, `channels add slack` also stops on that conflict.
+If another sandbox on the same gateway has Slack enabled, `channels add slack --force` queues the change without offering a rebuild.
+Resolve the Socket Mode conflict before retrying.
+
+Sharing a Slack token can interrupt message delivery.
+If NemoClaw compares both tokens and a shared credential is the only conflict, you can keep that match by running `channels add slack --force` in a terminal and accepting the rebuild it offers.
+For missing credential hashes or a deferred rebuild, refer to [Avoid Cross-Sandbox Conflicts](manage-messaging-channels#avoid-cross-sandbox-conflicts).
 
 <AgentOnly variant="openclaw">
 ## Wait for Slack Readiness
