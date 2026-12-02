@@ -268,7 +268,7 @@ def validate(stream, compressed_size, profile):
             fields = {**global_headers, **local}
             item.name = fields.get("path", item.name)
             item.linkname = fields.get("linkpath", item.linkname)
-            if item.type in REGULAR_TYPES and item.name.endswith("/"):
+            if item.type in {tarfile.REGTYPE, tarfile.AREGTYPE} and item.name.endswith("/"):
                 item.type = tarfile.DIRTYPE
             if profile == "worker":
                 require(item.type in REGULAR_TYPES, "Worker archives must contain regular files")
