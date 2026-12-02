@@ -35,6 +35,8 @@ The reviewed audit wrapper reports lower-severity production findings and blocks
 
 The tar 7.5.22 decisions cover the reviewed OpenClaw 2026.10.5, 2026.9.5 and 2026.9.7 runtimes and the copy bundled with npm in the reviewed archive graph. Reassess the extraction paths when the callers or archive recipe change, and remove the entries by December 29, 2026. [Tar advisory follow-up](https://github.com/NVIDIA/NemoClaw/issues/14974)
 
+The remaining tar advisories on 7.5.21 and 7.5.22 are temporary risk acceptances that expire on December 4, 2026. No tar 7.x release fixes them, except 7.5.24 for GHSA-ph3c-p786-j4rp. tar 8 fixes them, but its stream API breaks npm 12 and OpenClaw, so it cannot replace these copies.
+
 ## Managed messaging proxy address remediation
 
 - Advisory: [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) affects `proxy-addr@2.0.7`; `2.0.8` contains the reviewed fix.
