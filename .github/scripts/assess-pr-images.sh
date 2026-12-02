@@ -6,7 +6,8 @@ set -euo pipefail
 sboms="$RUNNER_TEMP/pr-sboms"
 dir=$(mktemp -d "$RUNNER_TEMP/pr-assessment.XXXXXXXX")
 jq -ner --argjson agents "$AGENTS" --argjson runtimes "$RUNTIMES" \
-  '($agents + $runtimes)[]' > "$dir/expected"
+  '($agents + $runtimes) | select(length > 0 and length == (unique | length) and
+     all(.[]; type == "string" and test("^[a-z0-9][a-z0-9-]{0,63}$"))) | .[]' > "$dir/expected"
 while read -r name; do
   repository="ghcr.io/nvidia/nemoclaw/v1/$name"
   for arch in amd64 arm64; do
@@ -31,8 +32,7 @@ while read -r name; do
 done < "$dir/expected"
 jq -s . "$dir/images" > "$dir/inventory.json"
 jq -s . "$dir/mapping" > "$dir/sboms.json"
-git show 'HEAD^1:.github/security/v1-vulnerability-exceptions.json' > "$dir/reviewed-policy.json"
 cargo run --locked -q -p nemoclaw-build --no-default-features -- release-assess \
   --inventory "$dir/inventory.json" --sboms "$dir/sboms.json" --sbom-directory "$sboms" \
   --grype "$RUNNER_TEMP/grype-tool/grype" --database "$RUNNER_TEMP/grype-db" --max-db-age-hours 72 \
-  --exception-policy "$dir/reviewed-policy.json"
+  --exception-policy .github/security/v1-vulnerability-exceptions.json
