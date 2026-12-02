@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -32,8 +33,10 @@ const temporaryDirectories: string[] = [];
 const archiveFor = (version: string) =>
   path.resolve(import.meta.dirname, `../../fixtures/npm/ws-${version}/ws-${version}.tgz`);
 
-function fixture(name: "discord" | "whatsapp") {
-  const root = mkdtempSync(path.join(tmpdir(), "nemoclaw-bundled-ws-"));
+function fixture(name: "discord" | "whatsapp", version = "2026.10.5") {
+  // The remediation resolves real paths; macOS tmpdir() is a symlink.
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "nemoclaw-bundled-ws-")));
+  const sourceWs = version === "2026.10.5" ? "8.22.0" : "8.21.3";
   temporaryDirectories.push(root);
   const plugin = path.join(root, "plugin");
   mkdirSync(plugin);
@@ -41,8 +44,8 @@ function fixture(name: "discord" | "whatsapp") {
     path.join(plugin, "package.json"),
     JSON.stringify({
       name: `@openclaw/${name}`,
-      version: "2026.10.5",
-      dependencies: name === "discord" ? { ws: "8.22.0" } : { baileys: "7.0.0-rc14" },
+      version,
+      dependencies: name === "discord" ? { ws: sourceWs } : { baileys: "7.0.0-rc14" },
     }),
   );
   const owner = name === "discord" ? plugin : path.join(plugin, "node_modules/baileys");
@@ -53,8 +56,8 @@ function fixture(name: "discord" | "whatsapp") {
       {
         discord: {
           name: "@openclaw/discord",
-          version: "2026.10.5",
-          dependencies: { ws: "8.22.0" },
+          version,
+          dependencies: { ws: sourceWs },
         },
         whatsapp: { name: "baileys", version: "7.0.0-rc14", dependencies: { ws: "^8.13.0" } },
       }[name],
@@ -62,7 +65,7 @@ function fixture(name: "discord" | "whatsapp") {
   );
   const ws = path.join(owner, "node_modules/ws");
   mkdirSync(ws, { recursive: true });
-  execFileSync("tar", ["-xzf", archiveFor("8.22.0"), "--strip-components=1", "-C", ws]);
+  execFileSync("tar", ["-xzf", archiveFor(sourceWs), "--strip-components=1", "-C", ws]);
   const archives = path.join(root, "archives");
   mkdirSync(archives);
   copyFileSync(archiveFor("8.23.0"), path.join(archives, "ws-8.23.0.tgz"));
@@ -95,6 +98,36 @@ describe("OpenClaw bundled WebSocket repair", () => {
       expect(hashPackageTree(f.plugin)).toBe(repaired);
     },
   );
+
+  it.each([
+    ["discord", "2026.9.2"],
+    ["discord", "2026.9.5"],
+    ["whatsapp", "2026.9.2"],
+    ["whatsapp", "2026.9.5"],
+  ] as const)("replaces the retained %s %s copy of ws 8.21.3", (name, version) => {
+    const f = fixture(name, version);
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    const consumerRequire = createRequire(path.join(f.owner, "package.json"));
+    expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+    const repaired = hashPackageTree(f.plugin);
+    patchOpenClawBundledWebSocket(f.plugin, f.root, f.env);
+    expect(hashPackageTree(f.plugin)).toBe(repaired);
+  });
+
+  it.each([
+    ["2026.10.5", "8.21.3"],
+    ["2026.9.5", "8.22.0"],
+  ] as const)("rejects a %s plugin carrying ws %s", (version, wrongWs) => {
+    const f = fixture("whatsapp", version);
+    rmSync(f.ws, { recursive: true });
+    mkdirSync(f.ws);
+    execFileSync("tar", ["-xzf", archiveFor(wrongWs), "--strip-components=1", "-C", f.ws]);
+    const before = hashPackageTree(f.plugin);
+    expect(() => patchOpenClawBundledWebSocket(f.plugin, f.root, f.env)).toThrow(
+      "source integrity mismatch",
+    );
+    expect(hashPackageTree(f.plugin)).toBe(before);
+  });
 
   it.each(["source", "archive"] as const)(
     "preserves the installed package when %s bytes fail verification",
