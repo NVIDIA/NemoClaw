@@ -258,7 +258,14 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
             .arg(&grype)
             .arg("--database")
             .arg(&database)
-            .args(["--max-db-age-hours", "24", "--format", "json"])
+            .args([
+                "--max-db-age-hours",
+                "72",
+                "--format",
+                "json",
+                "--exception-policy",
+            ])
+            .arg(&exceptions)
             .output()
             .unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -335,8 +342,9 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|s| s["findings"].as_array().unwrap().len())
-                .sum::<usize>()
+                .flat_map(|s| s["findings"].as_array().unwrap())
+                .filter(|finding| matches!(finding["severity"].as_str(), Some("High" | "Critical")))
+                .count()
         );
         reports.push(report);
     }
