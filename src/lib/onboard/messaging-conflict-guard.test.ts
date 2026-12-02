@@ -381,7 +381,6 @@ describe("enforceMessagingChannelConflicts — Microsoft Teams host port axis", 
 describe("enforceMessagingChannelConflicts — conflicts accepted by channels add --force (#14072)", () => {
   const telegramMatch = (sandbox: string, channel = "telegram") =>
     verifiedCredentialConflict(channel, sandbox, new Map([["TELEGRAM_BOT_TOKEN", "shared"]]));
-  const aliceTelegram = telegramMatch("alice");
   const telegramPlan = (sandboxName: string) =>
     makePlan(sandboxName, { channels: [tgChannel()], credentialBindings: [tgBinding("shared")] });
   const sharedTelegramDeps = (others: readonly string[]) =>
@@ -394,6 +393,13 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
         updateSandbox: vi.fn(() => true),
       },
     });
+
+  const { deps: matchingPeer } = sharedTelegramDeps(["alice"]);
+  const [aliceTelegram] = findChannelConflictsFromPlan(
+    "bob",
+    matchingPeer.currentPlan,
+    matchingPeer.registry,
+  ).filter(hasVerifiedCredentialMatch);
 
   it("passes the shared telegram credential that --force accepted for this sandbox", async () => {
     const { deps, error, exit } = sharedTelegramDeps(["alice"]);
@@ -408,6 +414,11 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
 
   it.each([
     { scope: "outside the offered rebuild", run: (check: () => Promise<void>) => check() },
+    {
+      scope: "with a copy of the detector result",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("bob", [{ ...aliceTelegram }], check),
+    },
     {
       scope: "for another sandbox",
       run: (check: () => Promise<void>) =>

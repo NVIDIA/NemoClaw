@@ -3710,7 +3710,13 @@ NemoClaw reports any MCP restoration failure and does not present the operation 
 Ambiguous state preserves the bounded MCP handoff and recovery metadata without attempting to stop NIM or claiming the original sandbox remains intact.
 Before backup or deletion, rebuild checks the staged messaging configuration against other sandboxes in the selected OpenShell gateway's sandbox registry.
 A rebuild cannot detect messaging conflicts in an independent OpenShell gateway's registry.
-A conflict aborts with the original sandbox registered and intact so you can resolve the conflict before retrying.
+If these checks find an unaccepted conflict or cannot complete, the rebuild stops before deletion and leaves the original sandbox registered and intact.
+
+<AgentOnly variant="openclaw,hermes">
+  Only the rebuild you accept during `channels add <channel> --force` can reuse a verified credential match with another sandbox.
+  It checks the match again before deleting the original sandbox and when creating its replacement.
+</AgentOnly>
+
 After OpenShell accepts the sandbox deletion, `rebuild` waits until OpenShell explicitly reports that the old sandbox is absent.
 Only then can NemoClaw perform any required local registry removal and begin creating the replacement.
 If OpenShell does not confirm absence within the bounded wait, including when gateway transport errors block the probes, `rebuild` exits nonzero before registry removal or replacement creation and preserves both the local registry entry and the state backup.
