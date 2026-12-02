@@ -14,16 +14,22 @@ To run the `openshell` commands below against a deployment, use `nemoclaw osh --
 
 The SDK and OpenTofu manage these files.
 They are implementation details for identifying retained state, not a manual editing interface.
+The last column says which files a [restore](#backing-up-and-restoring-deployment-state) needs.
 
-| Location under the state directory | Purpose |
-|---|---|
-| `intent.json` | Desired document, ownership generations, digest, and operation progress |
-| `intent.json.backup` | The intent record from before the last apply or destroy that changed it; NemoClaw never reads it |
-| `deployment.lock` | Excludes concurrent NemoClaw operations on this state directory |
-| `terraform.tfstate` | OpenTofu resource state and durable bindings |
-| `main.tf.json`, `providers.tfrc` | SDK-generated graph and provider configuration |
-| `helm-recovery.json` | Private checkpoint for a bound Helm release during destroy; keep it with the OpenTofu state until recovery or removal completes |
-| `kubernetes/` | Managed Kubernetes ownership receipt, development issuer key material, and gateway client credentials |
+| Location under the state directory | Purpose | Restore |
+|---|---|---|
+| `intent.json` | Desired document, ownership generations, digest, and operation progress | Required |
+| `terraform.tfstate` | OpenTofu resource state and durable bindings | Required |
+| `helm-recovery.json` | Private checkpoint for a bound Helm release during destroy; keep it with the OpenTofu state until recovery or removal completes | Required when present |
+| `kubernetes/` | Managed Kubernetes ownership receipt, development issuer key material, and gateway client credentials | Required when present |
+| `intent.json.backup` | The intent record from before the last apply or destroy that changed it; NemoClaw never reads it | For support |
+| `terraform.tfstate.backup` | OpenTofu's state from before the last OpenTofu command that changed it | For support |
+| `diagnostics/` | Providers' messages about failed operations, which error diagnostics name | For support |
+| `openshell/` | Configuration of the OpenShell CLI that `nemoclaw osh` runs | Not needed; repeat any gateway registration or sign-in |
+| `deployment.lock` | Excludes concurrent NemoClaw operations on this state directory | Not needed |
+| `main.tf.json`, `providers.tfrc`, `.terraform/`, `.terraform.lock.hcl` | SDK-generated graph and provider configuration, and the providers OpenTofu installed | Not needed; each operation writes them again |
+| `.helm/` | Helm's settings and chart cache for a managed Kubernetes gateway's release | Not needed; Helm downloads the pinned chart again |
+| `apply.plan`, `destroy.plan` | The last saved plans | Not needed |
 
 An apply that changes only its own progress, such as an unchanged reapply, keeps the earlier `intent.json.backup`.
 
@@ -33,6 +39,34 @@ Deleting state doesn't establish that its runtime resources are absent.
 The local lock doesn't exclude other clients of the same gateway.
 State records carry a format version.
 The SDK rejects a different version without rewriting the directory or adopting its resources.
+
+## Backing Up and Restoring Deployment State
+
+Back up the state directory after each completed apply or destroy.
+A backup knows nothing of resources created after it, and NemoClaw doesn't adopt resources its state doesn't bind, so restore the latest backup.
+
+To back up, archive the state directory while no NemoClaw operation runs.
+On Linux, `flock` holds NemoClaw's deployment lock during the copy, so an operation that starts meanwhile fails instead of changing the state:
+
+```sh
+flock --nonblock .nemoclaw/deployment.lock \
+  tar -C .nemoclaw -czf nemoclaw-state.tar.gz --exclude=./.terraform --exclude=./deployment.lock .
+```
+
+Without `flock`, as on macOS, run the `tar` command alone while no NemoClaw command runs.
+The archive leaves out only files that NemoClaw writes again; a restore needs the files the [table](#local-deployment-files) marks required.
+Store it like a credential: on a managed Kubernetes gateway it holds the gateway's client credentials and, with the `development` authentication profile, the development issuer's signing key, and `openshell/` can hold OpenShell CLI sign-in tokens.
+
+To restore, extract the archive into an empty directory and plan with the same YAML and bundle:
+
+```sh
+mkdir -m 700 .nemoclaw-restored
+tar -C .nemoclaw-restored -xzf nemoclaw-state.tar.gz
+nemoclaw plan --state-dir .nemoclaw-restored deployment.yaml
+```
+
+Expect `No resource changes planned.`, then use only the restored directory.
+The deployment lock doesn't extend to copies, so operations from two copies could change the deployment at once.
 
 ## Agent Files
 
@@ -306,4 +340,6 @@ Preserve the checkpoint and current state together.
 To [evaluate NemoClaw Agent Configs alongside NemoClaw v0](../get-started/migration.md), create a separate deployment.
 The platform owns transfer of mounted native data.
 A copied volume doesn't move deployment ownership or establish compatibility with another harness version.
-Moving deployment state to another host is unqualified, and native conversation continuity depends on Fabric and the selected harness.
+[Restoring a backup](#backing-up-and-restoring-deployment-state) into another directory on the same host was verified with managed Docker and Kubernetes gateways.
+Moving deployment state to another host is unqualified: that host needs the same bundle and access to the same engine or cluster.
+Native conversation continuity depends on Fabric and the selected harness.

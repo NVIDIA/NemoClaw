@@ -746,6 +746,48 @@ async fn an_explicit_policy_without_network_rules_applies_exports_and_reapplies_
     lifecycle.destroy();
 }
 
+/// A restore needs only the intent record and the OpenTofu state on a gateway
+/// without Helm or Kubernetes files (#14995): a new directory holding copies
+/// of those two plans the deployment with no changes and destroys it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
+async fn a_restored_copy_of_the_required_state_plans_no_changes_and_destroys() {
+    let lifecycle = Lifecycle::start(include_str!(
+        "../../../../nemoclaw-sdk/tests/fixtures/config/local.yaml"
+    ))
+    .await;
+    let effects = lifecycle.apply().await;
+    let restored = tempfile::tempdir().unwrap();
+    for name in ["intent.json", "terraform.tfstate"] {
+        fs::copy(
+            lifecycle.directory.path().join(name),
+            restored.path().join(name),
+        )
+        .unwrap();
+    }
+    let deployment = Deployment::new(restored.path(), &lifecycle.bundle)
+        .with_secrets(std::sync::Arc::new(FixtureSecrets));
+
+    let planned = deployment
+        .plan(&lifecycle.document, &lifecycle.cancel)
+        .await
+        .unwrap();
+    assert!(planned.changes.is_empty(), "{:?}", planned.changes);
+    assert_eq!(
+        lifecycle.fixture.state.lock().unwrap().effects,
+        effects,
+        "planning from the restored copy changed the gateway"
+    );
+    let destroyed = deployment.destroy(&lifecycle.cancel).await.unwrap();
+    assert_eq!(destroyed.outcome, Outcome::Destroyed);
+    let state = lifecycle.fixture.state.lock().unwrap();
+    assert!(
+        state.workspaces.is_empty(),
+        "the workspace outlived destroy"
+    );
+    assert!(state.sandboxes.is_empty(), "a sandbox outlived destroy");
+}
+
 /// Progress events that the deployment's callback records.
 type Recorded<T> = std::sync::Arc<std::sync::Mutex<Vec<T>>>;
 
