@@ -20,6 +20,7 @@ import type { StdioOptions } from "node:child_process";
  */
 
 import { listMessagingCredentialMetadata } from "../messaging/channels";
+import { SUPPORTED_CREDENTIAL_ENV_NAMES } from "./credential-env";
 import { isCredentialField } from "./credential-filter";
 import { redactUrlTokenFull, redactUrlTokenPartial } from "./redact-url";
 import {
@@ -32,18 +33,7 @@ import {
 } from "./secret-patterns";
 
 const SENSITIVE_ENV_ASSIGNMENT_KEYS = [
-  "NVIDIA_INFERENCE_API_KEY",
-  "NVIDIA_API_KEY",
-  "NEMOCLAW_PROVIDER_KEY",
-  "NOUS_API_KEY",
-  "OPENAI_API_KEY",
-  "OPENROUTER_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "GEMINI_API_KEY",
-  "COMPATIBLE_API_KEY",
-  "COMPATIBLE_ANTHROPIC_API_KEY",
-  "BRAVE_API_KEY",
-  "TAVILY_API_KEY",
+  ...SUPPORTED_CREDENTIAL_ENV_NAMES,
   ...listMessagingCredentialMetadata().map((credential) => credential.providerEnvKey),
 ];
 
@@ -106,16 +96,42 @@ export function writeRedactedResult(
 // ── Full redaction (debug.ts style) ─────────────────────────────
 
 const UNDERSCORE_SECRET_ASSIGNMENT_KEY_SOURCE =
-  "(?:[A-Za-z0-9]{1,128}_(?:key|token|secret|credential|password|passwd|pass)|(?:x[-_])?api[-_]key|token|secret|credential|password|passwd|pass)";
+  "(?:[A-Za-z0-9]{1,128}_(?:key|token|secret|credential|password|passwd|passphrase|pass)|(?:x[-_])?api[-_]key|token|secret|credential|password|passwd|passphrase|pass)";
 const CAMEL_SECRET_ASSIGNMENT_KEY_SOURCE =
-  "(?:[A-Za-z0-9]{1,128}(?:Token|Secret|Credential)|[A-Za-z0-9]{0,128}(?:[Aa]ccess|[Rr]efresh|[Cc]lient|[Bb]earer|[Aa]uth|[Aa][Pp][Ii]|[Pp]rivate|[Ss]igning|[Ss]ession|[Bb]ot|[Aa]pp|[Rr]esolved)Key|[A-Za-z0-9]{1,128}(?:Password|Passwd|Pass))";
+  "(?:[A-Za-z0-9]{1,128}(?:Token|Secret|Credential)|[A-Za-z0-9]{0,128}(?:[Aa]ccess|[Rr]efresh|[Cc]lient|[Bb]earer|[Aa]uth|[Aa][Pp][Ii]|[Pp]rivate|[Ss]igning|[Ss]ession|[Bb]ot|[Aa]pp|[Rr]esolved)Key|[A-Za-z0-9]{1,128}(?:Password|Passwd|Passphrase|Pass))";
+
+const SECRET_ASSIGNMENT_KEY_SOURCES = [
+  [`(?:${SENSITIVE_ENV_ASSIGNMENT_KEYS.map(escapeRegExp).join("|")})`, "gi"],
+  [UNDERSCORE_SECRET_ASSIGNMENT_KEY_SOURCE, "gi"],
+  [CAMEL_SECRET_ASSIGNMENT_KEY_SOURCE, "g"],
+  ["KEY", "g"],
+] as const;
+
+function secretAssignmentPrefix(keySource: string): string {
+  // Consume alignment completely. Constant-time guards prevent backtracking
+  // through whitespace from turning a quoted assignment into an unquoted one.
+  return `(?:^|[^A-Za-z0-9])${keySource}["']?(?:[ \\t]*[=:][ \\t]*(?![ \\t])|[ \\t]+(?![ \\t=:]))`;
+}
 
 function quotedSecretAssignmentPatterns(keySource: string, flags: string): [RegExp, string][] {
-  const prefix = `((?:^|[^A-Za-z0-9])${keySource}["']?(?:[ \\t]{0,32}[=:][ \\t]{0,32}|[ \\t]{1,32}))`;
+  const prefix = `(${secretAssignmentPrefix(keySource)})`;
   return [
     [new RegExp(`${prefix}${DOUBLE_QUOTED_SECRET_ASSIGNMENT_VALUE}`, flags), '$1"<REDACTED>"'],
     [new RegExp(`${prefix}${SINGLE_QUOTED_SECRET_ASSIGNMENT_VALUE}`, flags), "$1'<REDACTED>'"],
   ];
+}
+
+function unquotedLineAssignmentPattern(keySource: string, flags: string): RegExp {
+  return new RegExp(`(${secretAssignmentPrefix(keySource)})(?!["'])[^\\r\\n]*`, flags);
+}
+
+function redactUnquotedAssignmentLines(text: string): string {
+  let result = text;
+  for (const [keySource, flags] of SECRET_ASSIGNMENT_KEY_SOURCES) {
+    // Raw process output gives no safe word boundary for an unquoted credential.
+    result = result.replace(unquotedLineAssignmentPattern(keySource, flags), "$1<REDACTED>");
+  }
+  return result;
 }
 
 const FULL_REDACT_PATTERNS: [RegExp, string][] = [
@@ -160,21 +176,15 @@ const FULL_REDACT_PATTERNS: [RegExp, string][] = [
     "$1 <REDACTED>",
   ],
   [/(\b(?:cookie|set-cookie)[ \t]*[:=][ \t]*)[^\r\n]*/gi, "$1<REDACTED>"],
-  ...quotedSecretAssignmentPatterns(UNDERSCORE_SECRET_ASSIGNMENT_KEY_SOURCE, "gi"),
-  ...quotedSecretAssignmentPatterns(CAMEL_SECRET_ASSIGNMENT_KEY_SOURCE, "g"),
-  ...quotedSecretAssignmentPatterns("KEY", "g"),
-  [
-    /((?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]{1,128}_(?:key|token|secret|credential|password|passwd|pass)|(?:x[-_])?api[-_]key|token|secret|credential|password|passwd|pass)["']?(?:[ \t]{0,32}[=:][ \t]{0,32}|[ \t]{1,32})["']?)[^\s'"]+((?:"|')?)/gi,
+  ...SECRET_ASSIGNMENT_KEY_SOURCES.flatMap(([keySource, flags]) =>
+    quotedSecretAssignmentPatterns(keySource, flags),
+  ),
+  [unquotedLineAssignmentPattern("(?:[A-Za-z0-9]{1,128}_)?passphrase", "gi"), "$1<REDACTED>"],
+  [unquotedLineAssignmentPattern("[A-Za-z0-9]{1,128}Passphrase", "g"), "$1<REDACTED>"],
+  ...SECRET_ASSIGNMENT_KEY_SOURCES.map(([keySource, flags]): [RegExp, string] => [
+    new RegExp(`(${secretAssignmentPrefix(keySource)}["']?)[^\\s'"]+((?:"|')?)`, flags),
     "$1<REDACTED>$2",
-  ],
-  [
-    /((?:^|[^A-Za-z0-9])(?:[A-Za-z0-9]{1,128}(?:Token|Secret|Credential)|[A-Za-z0-9]{0,128}(?:[Aa]ccess|[Rr]efresh|[Cc]lient|[Bb]earer|[Aa]uth|[Aa][Pp][Ii]|[Pp]rivate|[Ss]igning|[Ss]ession|[Bb]ot|[Aa]pp|[Rr]esolved)Key|[A-Za-z0-9]{1,128}(?:Password|Passwd|Pass))["']?(?:[ \t]{0,32}[=:][ \t]{0,32}|[ \t]{1,32})["']?)[^\s'"]+((?:"|')?)/g,
-    "$1<REDACTED>$2",
-  ],
-  [
-    /((?:^|[^A-Za-z0-9])KEY["']?(?:[ \t]{0,32}[=:][ \t]{0,32}|[ \t]{1,32})["']?)[^\s'"]+((?:"|')?)/g,
-    "$1<REDACTED>$2",
-  ],
+  ]),
   ...TOKEN_PREFIX_PATTERNS.map((p): [RegExp, string] => [
     new RegExp(p.source, p.flags),
     "<REDACTED>",
@@ -197,9 +207,13 @@ export function redactFull(text: string): string {
 }
 
 /** Fully redact secret patterns and credentials embedded in URL tokens. */
-export function redactFullWithUrls(text: string): string {
+export function redactFullWithUrls(
+  text: string,
+  options: { unquotedValues?: "line" } = {},
+): string {
   const redactedUrls = replaceUrlTokens(text, (url) => redactUrl(url) ?? "<REDACTED>");
-  return redactFull(redactedUrls);
+  const result = redactFull(redactedUrls);
+  return options.unquotedValues === "line" ? redactUnquotedAssignmentLines(result) : result;
 }
 
 function redactStandaloneSecrets(text: string, replacement: string): string {

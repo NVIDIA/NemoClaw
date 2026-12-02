@@ -13,6 +13,21 @@ import {
 } from "./redact.js";
 
 describe("redactFullWithUrls", () => {
+  it.each(["AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK"])(
+    "redacts supported %s assignments at both diagnostic boundaries",
+    (key) => {
+      expect(redactSensitiveText(`${key}=syntheticOpaqueValue`)).toBe(`${key}=<REDACTED>`);
+      expect(redactFullWithUrls(`${key}=syntheticOpaqueValue`, { unquotedValues: "line" })).toBe(
+        `${key}=<REDACTED>`,
+      );
+      expect(
+        redactFullWithUrls(`${key} = "synthetic opaque value" safe diagnostic`, {
+          unquotedValues: "line",
+        }),
+      ).toBe(`${key} = "<REDACTED>" safe diagnostic`);
+    },
+  );
+
   it.each([
     [
       "username and password",
@@ -38,6 +53,104 @@ describe("redactFullWithUrls", () => {
   ])("fully redacts URL credentials for %s", (_case, value, expected) => {
     expect(redactFullWithUrls(value)).toBe(expected);
   });
+  it.each(
+    [
+      "credential",
+      "secret",
+      "token",
+      "password",
+      "SSH_PASSPHRASE",
+      "API_TOKEN",
+      "clientSecret",
+      "OPENAI_API_KEY",
+      "KEY",
+    ].flatMap((key) =>
+      [
+        "=",
+        ": ",
+        " ",
+        " = ",
+        " : ",
+        `${" ".repeat(33)}=`,
+        `${"\t".repeat(33)}: `,
+        `=${" ".repeat(33)}`,
+        `:${" \t".repeat(40)}`,
+      ].map((separator) => [key, separator]),
+    ),
+  )(
+    "redacts complete unquoted %s values in raw-output mode with separator %s",
+    (key, separator) => {
+      const input = `${key}${separator}correct horse battery staple\nnext diagnostic`;
+      const expected = `${key}${separator}<REDACTED>\nnext diagnostic`;
+      expect(redactFullWithUrls(input, { unquotedValues: "line" })).toBe(expected);
+      expect(redactFullWithUrls(expected, { unquotedValues: "line" })).toBe(expected);
+    },
+  );
+
+  it.each(
+    ["credential", "API_TOKEN", "clientSecret", "KEY"].flatMap((key) =>
+      [`${" ".repeat(33)}=`, `${"\t".repeat(33)}:${" ".repeat(33)}`].flatMap((separator) =>
+        ["'", '"'].map((quote) => [key, separator, quote]),
+      ),
+    ),
+  )(
+    "redacts aligned %s assignments without changing quoted boundaries",
+    (key, separator, quote) => {
+      expect(redactFull(`${key}${separator}opaqueValue`)).toBe(`${key}${separator}<REDACTED>`);
+      const input = `${key}${separator}${quote}correct horse${quote} safe diagnostic`;
+      const expected = `${key}${separator}${quote}<REDACTED>${quote} safe diagnostic`;
+      expect(redactFullWithUrls(input)).toBe(expected);
+      expect(redactFullWithUrls(input, { unquotedValues: "line" })).toBe(expected);
+    },
+  );
+
+  it("handles long aligned unquoted values that begin with assignment punctuation", () => {
+    const separator = `${" ".repeat(10_000)}=${"\t".repeat(10_000)}`;
+    expect(
+      redactFullWithUrls(`password${separator}=:correct horse`, { unquotedValues: "line" }),
+    ).toBe(`password${separator}<REDACTED>`);
+  });
+
+  it("preserves quoted value boundaries in raw-output mode", () => {
+    expect(
+      redactFullWithUrls('credential="correct horse" safe diagnostic', { unquotedValues: "line" }),
+    ).toBe('credential="<REDACTED>" safe diagnostic');
+  });
+
+  it.each([
+    ["passphrase=opaquePhraseValue", "passphrase=<REDACTED>"],
+    ["SSH_PASSPHRASE=opaquePhraseValue", "SSH_PASSPHRASE=<REDACTED>"],
+    ["sshPassphrase=opaquePhraseValue", "sshPassphrase=<REDACTED>"],
+  ])("redacts passphrase assignment vector %#", (input, expected) => {
+    expect(redactFull(input)).toBe(expected);
+    expect(redactFullWithUrls(input)).toBe(expected);
+  });
+
+  it.each(
+    ["passphrase", "SSH_PASSPHRASE", "sshPassphrase"].flatMap((key) =>
+      ["=", ": ", " ", " = ", " : "].map((separator) => [key, separator]),
+    ),
+  )("redacts complete unquoted %s values separated by %s", (key, separator) => {
+    const input = `${key}${separator}correct horse battery staple\nnext diagnostic`;
+    const expected = `${key}${separator}<REDACTED>\nnext diagnostic`;
+    expect(redactFull(input)).toBe(expected);
+    expect(redactFullWithUrls(input)).toBe(expected);
+    expect(redactFullWithUrls(expected)).toBe(expected);
+  });
+
+  it.each(
+    ["passphrase", "SSH_PASSPHRASE", "sshPassphrase"].flatMap((key) =>
+      [" = ", " : "].flatMap((separator) => ["'", '"'].map((quote) => [key, separator, quote])),
+    ),
+  )(
+    "preserves diagnostics after quoted %s assignments with separator %s and quote %s",
+    (key, separator, quote) => {
+      const input = `${key}${separator}${quote}synthetic multiword phrase${quote} safe diagnostic`;
+      const expected = `${key}${separator}${quote}<REDACTED>${quote} safe diagnostic`;
+      expect(redactFull(input)).toBe(expected);
+      expect(redactFullWithUrls(input)).toBe(expected);
+    },
+  );
 });
 
 describe("redact", () => {
@@ -125,6 +238,11 @@ describe("redactForLog", () => {
     [
       "CUSTOM_SECRET='opaque secret value' safe diagnostic",
       "CUSTOM_SECRET='<REDACTED>' safe diagnostic",
+    ],
+    ['passphrase="opaque phrase value" safe diagnostic', 'passphrase="<REDACTED>" safe diagnostic'],
+    [
+      "sshPassphrase='opaque phrase value' safe diagnostic",
+      "sshPassphrase='<REDACTED>' safe diagnostic",
     ],
   ])("redacts the complete quoted assignment in %s", (assignment, expected) => {
     expect(redactFull(assignment)).toBe(expected);
