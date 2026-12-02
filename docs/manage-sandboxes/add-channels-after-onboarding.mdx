@@ -47,7 +47,7 @@ $$nemoclaw my-assistant channels add googlechat
 Refer to [Set Up Google Chat](set-up-google-chat) before running the command.
 
 `channels add` accepts mixed-case input such as `Telegram`, then stores and prints the canonical lowercase name.
-After the channel inputs pass their configured checks, it validates or registers the OpenShell bridge provider profile, records the channel, and asks whether to rebuild immediately.
+After the channel inputs pass their configured checks, it validates or registers the OpenShell bridge provider profile and records the channel.
 For Discord, rejected, rate-limited, unreachable, or timed-out token verification skips enrollment without changing its provider, registry entry, or rebuild state.
 Correct the token or host access, then follow [Retry Authentication](set-up-discord#retry-authentication) to rerun the complete channel-add command.
 Before provider reuse, NemoClaw validates the complete checked-in profile contract, including endpoints, binaries, credential keys, and refresh settings when applicable.
@@ -92,7 +92,15 @@ NemoClaw flags `gateway-providers` as residual.
 Inspect the channel's gateway providers, restore the preset YAML, and correct the gateway failure.
 When the gateway is reachable, run the `$$nemoclaw <name> channels remove <channel>` command printed by the CLI, then rerun `$$nemoclaw <name> channels add <channel>`.
 
-Choose the rebuild so the running sandbox image picks up the new channel.
+Accept the interactive rebuild offer to apply the channel to the running sandbox.
+If `channels add --force` confirmed that another sandbox uses the same credential, only the rebuild you accept in that command can proceed with that match.
+If you decline or ran the add without a terminal, repeat the forced add interactively and accept its rebuild, or remove the credential conflict before rebuilding separately.
+
+A forced add queues the change without offering a rebuild when a required conflict check is incomplete or a channel check reports a shared resource, such as Slack Socket Mode on the same gateway.
+If missing hashes prevent a credential comparison, run `channels add <channel>` with the intended token on the peer named in the warning.
+If the peer confirms a match you intend to share, repeat the peer add with `--force` and decline its rebuild.
+Correct any registry read error or shared-resource conflict.
+Back on the original sandbox, repeat the forced add interactively to keep a confirmed match, or resolve all conflicts before a standalone rebuild.
 After a successful rebuild, `channels add` checks the selected Telegram, Discord, or Slack bridge and reports startup, credential, or missing-plugin warnings before returning.
 
 <AgentOnly variant="openclaw">
@@ -100,7 +108,7 @@ An official-plugin provenance failure stops the image build before these runtime
 Follow the recovery procedure in [Official messaging plugin verification stops the build](../../reference/troubleshooting#official-messaging-plugin-verification-stops-the-build).
 </AgentOnly>
 
-If you defer the rebuild, apply the change later:
+If you defer the rebuild and all conflicts are resolved, apply the change later:
 
 ```bash
 $$nemoclaw my-assistant rebuild
@@ -118,7 +126,8 @@ NEMOCLAW_PROVIDER=install-vllm \
 Set required environment variables before running `channels add`.
 A run without a terminal on stdin is non-interactive even when `NEMOCLAW_NON_INTERACTIVE=1` is unset.
 An SSH command without `-t`, a service unit, and a CI job all run without a terminal.
-Missing credentials fail fast, and the command queues the change for a manual rebuild:
+Missing credentials stop the add.
+With valid credentials and no conflicts, you can queue the change and rebuild separately:
 
 ```bash
 NEMOCLAW_NON_INTERACTIVE=1 TELEGRAM_BOT_TOKEN="<your-bot-token>" \

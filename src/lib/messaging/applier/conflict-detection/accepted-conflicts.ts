@@ -16,7 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { ConflictMatch } from "./types";
 
-export type AcceptedMessagingConflict = ConflictMatch;
+export type AcceptedMessagingConflict = ConflictMatch & { readonly reason: "matching-token" };
 
 interface AcceptedMessagingConflictScope {
   readonly sandboxName: string;
@@ -37,12 +37,10 @@ export function withAcceptedMessagingConflicts<T>(
   return acceptedConflictScope.run(scope, operation);
 }
 
-export function isAcceptedMessagingConflict(
-  sandboxName: string,
-  conflict: AcceptedMessagingConflict,
-): boolean {
+export function isAcceptedMessagingConflict(sandboxName: string, conflict: ConflictMatch): boolean {
   const scope = acceptedConflictScope.getStore();
   return (
+    conflict.reason === "matching-token" &&
     scope?.sandboxName === sandboxName &&
     scope.conflicts.some(
       (accepted) =>

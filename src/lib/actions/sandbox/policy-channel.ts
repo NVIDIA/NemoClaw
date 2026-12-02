@@ -55,6 +55,7 @@ import {
   tryGetMessagingAgentId,
 } from "../../messaging";
 import type { AcceptedMessagingConflict } from "../../messaging/applier/conflict-detection/accepted-conflicts";
+import type { ConflictMatch } from "../../messaging/applier/conflict-detection/types";
 import type { GooglechatNonInteractiveAudienceCapability } from "../../messaging/channels/googlechat/hooks/tunnel-audience-gate";
 import {
   hydrateMessagingChannelConfig,
@@ -767,7 +768,7 @@ async function checkChannelAddConflict(
   channelName: string,
   acquired: Record<string, string>,
   force: boolean,
-): Promise<AcceptedMessagingConflict[]> {
+): Promise<ConflictMatch[] | null> {
   // Build credential hashes from the manifest's declared providerEnvKey values.
   // This scopes the lookup to the channel's known credential keys, mirroring
   // what planToConflictChannelRequests() produces from bindings. QR-only
@@ -798,7 +799,7 @@ async function checkChannelAddConflict(
     console.error(`  Could not verify messaging channel conflicts for ${channelName}: ${message}`);
     if (force) {
       console.log("  --force: proceeding without a completed messaging channel conflict check.");
-      return [];
+      return null;
     }
     console.error(
       `  Aborting: resolve the messaging channel conflict check for ${channelName} or re-run with --force.`,
@@ -843,7 +844,7 @@ async function checkMessagingPreEnableHooks(
   plan: SandboxMessagingPlan,
   force: boolean,
   injectedHookRegistry?: MessagingHookRegistry,
-): Promise<"proceed" | "declined" | { readonly overriddenChannel: string }> {
+): Promise<"proceed" | "declined" | { readonly rebuildWarning: string }> {
   const requests = MessagingSetupApplier.listPreEnableChecks(plan);
   if (requests.length === 0) return "proceed";
   const abortOnFailure = requests.some((request) => (request.onFailure ?? "abort") === "abort");
@@ -861,7 +862,12 @@ async function checkMessagingPreEnableHooks(
       process.exit(1);
     }
     console.log(`  ${YW}⚠${R} Could not verify messaging pre-enable checks: ${message}`);
-    return "proceed";
+    return abortOnFailure
+      ? {
+          rebuildWarning:
+            "A required channel check could not read the registry. Correct the read error before rebuilding.",
+        }
+      : "proceed";
   }
 
   const hookRegistry =
@@ -914,7 +920,9 @@ async function checkMessagingPreEnableHooks(
       console.error(abortMessage);
       process.exit(1);
     }
-    const override = { overriddenChannel: err.channelId ?? "pre-enable" };
+    const override = {
+      rebuildWarning: `Rebuild would stop on the ${err.channelId ?? "pre-enable"} conflict you overrode, so it is not offered.`,
+    };
     if (force) {
       console.log("  --force: proceeding despite the messaging pre-enable conflict above.");
       return override;
@@ -1191,7 +1199,8 @@ async function applyChannelRemoveToGatewayAndRegistry(
 interface OverriddenChannelConflicts {
   readonly channel: string;
   readonly accepted: readonly AcceptedMessagingConflict[];
-  readonly preEnableChannel: string | null;
+  readonly credentialCheckIssue: "missing-hash" | "unreadable-registry" | null;
+  readonly preEnableWarning: string | null;
 }
 
 function deferForcedChannelRebuild(sandboxName: string, actionDesc: string, channel: string) {
@@ -1211,14 +1220,28 @@ async function promptAndRebuild(
   overridden: OverriddenChannelConflicts | null = null,
 ): Promise<boolean> {
   recordConfigurationResult(sandboxName, "completed", "pending");
-  if (overridden?.preEnableChannel) {
+  if (overridden && (overridden.preEnableWarning || overridden.credentialCheckIssue)) {
     console.log("");
+    console.log(`  Change queued (${actionDesc}).`);
+    if (overridden.preEnableWarning) console.log(`  ${overridden.preEnableWarning}`);
+    if (overridden.credentialCheckIssue === "missing-hash") {
+      console.log(
+        `  Refresh the missing credential identity by rerunning '${CLI_NAME} <sandbox> channels add ${overridden.channel}' on the peer with its intended credential.`,
+      );
+      console.log(
+        "  If the peer confirms a match you intend to share, repeat the peer add with --force. You can decline the peer's rebuild once its credential identity is saved.",
+      );
+    } else if (overridden.credentialCheckIssue === "unreadable-registry") {
+      console.log("  Correct the registry read error, then retry the credential check.");
+    }
     console.log(
-      `  Rebuild would stop on the ${overridden.preEnableChannel} conflict you overrode, so it is not offered.`,
+      `  Resolve all reported conflicts before running '${CLI_NAME} ${sandboxName} rebuild'.`,
     );
-    console.log(
-      `  Resolve that conflict, then run '${CLI_NAME} ${sandboxName} rebuild' to apply (${actionDesc}).`,
-    );
+    if (overridden.accepted.length > 0 || overridden.credentialCheckIssue) {
+      console.log(
+        "  To keep a confirmed shared credential, resolve any other conflicts, then rerun this command in an interactive terminal and accept its rebuild.",
+      );
+    }
     return false;
   }
   if (isNonInteractive()) {
@@ -1578,7 +1601,12 @@ async function addSandboxChannelUnlocked(
       ? await loadValidateAndDiscloseChannelPreset(sandboxName, canonical, "add", messagingConfig)
       : initialDisclosedPresetState;
   const acquired = collectManifestCredentials(manifest);
-  const acceptedConflicts = await checkChannelAddConflict(sandboxName, canonical, acquired, force);
+  const credentialConflicts = await checkChannelAddConflict(
+    sandboxName,
+    canonical,
+    acquired,
+    force,
+  );
   // Credential axis passed; now channel-owned pre-enable hooks can catch
   // channel-specific conflicts before provider/policy mutation.
   const preEnable = await checkMessagingPreEnableHooks(
@@ -1592,10 +1620,20 @@ async function addSandboxChannelUnlocked(
     recordConfigurationResult(sandboxName, "cancelled", "unchanged");
     return; // user aborted; nothing registered or widened
   }
-  const preEnableChannel = preEnable === "proceed" ? null : preEnable.overriddenChannel;
-  const overridden =
-    acceptedConflicts.length > 0 || preEnableChannel
-      ? { channel: canonical, accepted: acceptedConflicts, preEnableChannel }
+  const preEnableWarning = preEnable === "proceed" ? null : preEnable.rebuildWarning;
+  const accepted =
+    credentialConflicts?.filter(
+      (conflict): conflict is AcceptedMessagingConflict => conflict.reason === "matching-token",
+    ) ?? [];
+  const credentialCheckIssue =
+    credentialConflicts === null
+      ? "unreadable-registry"
+      : credentialConflicts.some((conflict) => conflict.reason === "unknown-token")
+        ? "missing-hash"
+        : null;
+  const overridden: OverriddenChannelConflicts | null =
+    accepted.length > 0 || credentialCheckIssue || preEnableWarning
+      ? { channel: canonical, accepted, credentialCheckIssue, preEnableWarning }
       : null;
   assertAddChannelPlanActive(sandboxName, manifest, plan);
 

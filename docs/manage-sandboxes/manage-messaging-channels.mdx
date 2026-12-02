@@ -168,9 +168,17 @@ Use distinct credentials and resources for each active messaging sandbox. Follow
 - Use distinct bot and Socket Mode app tokens across OpenShell gateways.
 - Use a local webhook port that no unrelated process or active Microsoft Teams sandbox uses.
 
-When you onboard, rebuild, or add a channel, the command aborts on a conflict or an incomplete required check within the selected OpenShell gateway's sandbox registry. Legacy entries without credential hashes count as incomplete. An unreadable messaging registry also causes onboarding and rebuild to abort. Onboarding and rebuild have no conflict override.
+Onboarding, standalone rebuilds, and ordinary channel adds stop on conflicts or incomplete required checks in the selected OpenShell gateway's sandbox registry.
+A credential check is incomplete if missing hashes prevent a comparison or the command cannot read the registry.
 
-For `channels add` only, `--force` overrides conflict and incomplete-check aborts. Use it only when you accept the duplicate-consumer or shared-resource risk. Rerun `channels add <channel>` with the intended token to refresh stored non-secret identity metadata.
+Use `channels add --force` only when you accept the risk of duplicate consumers or a shared resource.
+If the command confirms that another sandbox uses the same credential, its interactive rebuild can proceed with that specific match.
+A separate rebuild, including one you start after an interruption, checks for conflicts again.
+If a required check is incomplete or you override a channel's shared-resource check, the add queues the change.
+When missing hashes prevent a comparison, run `channels add <channel>` on the affected peer with its intended token.
+If the peer confirms a match you intend to share, repeat the peer add with `--force` and decline its rebuild.
+Correct any registry or resource conflict, then return to the original sandbox.
+Repeat the forced add interactively to accept a confirmed match, or resolve all conflicts before a standalone rebuild.
 
 For Microsoft Teams, an unrelated host listener causes `channels add` to abort before it changes the channel unless you use `--force`.
 A direct OpenShell forward can keep the selected port only when NemoClaw verifies its listener belongs to the current sandbox and gateway.
@@ -179,7 +187,7 @@ A port probe that cannot verify availability also aborts.
 Free an unrelated listener, or set `MSTEAMS_PORT` or `TEAMS_PORT` to a free port.
 
 Before a rebuild, NemoClaw checks the messaging plan before backup and checks it again after MCP preparation, before deletion.
-A registry or Microsoft Teams host-port conflict stops rebuild before sandbox deletion.
+An unaccepted credential conflict, an incomplete required check, or a Microsoft Teams host-port conflict stops rebuild before sandbox deletion.
 NemoClaw attempts to restore MCP changes made during preparation.
 Resolve the conflict and any reported MCP recovery failure, then rerun the operation.
 `$$nemoclaw status` reports cross-sandbox overlaps within the selected OpenShell gateway's sandbox registry.

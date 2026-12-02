@@ -912,6 +912,8 @@ describe("addSandboxChannel cross-sandbox conflict check (#4305)", () => {
 
     const text = loggedText();
     expect(text).toContain("proceeding without a completed messaging channel conflict check");
+    expect(text).toContain("Correct the registry read error");
+    expect(rebuildSandboxMock).not.toHaveBeenCalled();
     expect(exitMock).not.toHaveBeenCalled();
     expect(upsertMock).toHaveBeenCalledTimes(1);
   });

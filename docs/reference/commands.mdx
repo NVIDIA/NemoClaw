@@ -2847,7 +2847,14 @@ Discord token verification must succeed before enrollment.
 Rejected, rate-limited, unreachable, or timed-out verification skips Discord without changing its provider, registry entry, or rebuild state.
 Correct the token or host access, then retry `$$nemoclaw <name> channels add discord`.
 
-After registering the channel, NemoClaw asks whether to rebuild immediately.
+After registering the channel, an interactive add offers to rebuild when the required checks complete without a shared-resource conflict.
+If `--force` accepted a confirmed credential match with another sandbox, accepting this rebuild carries that match into recreation.
+If you decline or ran headlessly, repeat the forced add interactively and accept the rebuild to keep the match.
+With `--force`, the add queues the change if missing hashes prevent a credential comparison, the registry is unreadable, or a channel check reports a shared-resource conflict.
+To refresh a missing hash, run `channels add <channel>` on the affected peer with its intended token.
+If the peer confirms a match you intend to share, repeat the peer add with `--force` and decline its rebuild.
+Correct any registry or resource conflict before retrying on the original sandbox.
+Resolve all reported conflicts before running a standalone rebuild.
 Running `add` for an already-configured channel overwrites the stored credentials where applicable.
 Repeating a successful add with identical inputs is idempotent.
 A failed re-add can leave residual gateway-provider state when prior refresh material cannot be restored.
@@ -2892,7 +2899,19 @@ $$nemoclaw my-assistant channels add telegram
 | `--dry-run` | Validate the channel name and matching policy preset without prompting for credentials, contacting the gateway, or rebuilding                                                                                                |
 | `--force`   | Add the channel despite a credential conflict, shared-resource conflict, or another forceable check. This flag does not bypass missing or partial credentials or authorize replacing a provider attached to another sandbox. |
 
-Slack requires both `SLACK_BOT_TOKEN` (bot user OAuth) and `SLACK_APP_TOKEN` (app-level Socket Mode token); the command prompts for each in turn. The conflict check compares only sandboxes in the selected OpenShell gateway's sandbox registry. It cannot detect Slack token reuse across independent OpenShell gateways. Run only one active Slack sandbox on each OpenShell gateway, and use distinct Slack bot and app tokens across gateways. Optional Slack allowlists come from `SLACK_ALLOWED_USERS` and `SLACK_ALLOWED_CHANNELS` at rebuild time. Telegram and Discord mention mode default to `1` when no environment, session, or saved state value exists for that setting. Discord applies that default only when a server ID is configured. A run with `NEMOCLAW_NON_INTERACTIVE=1`, or a run without a terminal on stdin, fails fast on any missing token and shows no rebuild prompt. Instead, the change is queued and you are told to run `$$nemoclaw <name> rebuild` manually. An SSH command without `-t`, a service unit, or a CI job has no terminal on stdin, so it does not need `NEMOCLAW_NON_INTERACTIVE=1` to reach this path. If you omit the required `<channel>` argument, the CLI prints the `channels add <channel>` usage with the supported channel list instead of falling back to top-level help.
+Slack requires both `SLACK_BOT_TOKEN` (bot user OAuth) and `SLACK_APP_TOKEN` (app-level Socket Mode token).
+The command prompts for each in turn.
+The conflict check compares only sandboxes in the selected OpenShell gateway's sandbox registry.
+It cannot detect Slack token reuse across independent OpenShell gateways.
+Run only one active Slack sandbox on each OpenShell gateway, and use distinct Slack bot and app tokens across gateways.
+Optional Slack allowlists come from `SLACK_ALLOWED_USERS` and `SLACK_ALLOWED_CHANNELS` at rebuild time.
+Telegram and Discord mention mode default to `1` when no environment, session, or saved state value exists for that setting.
+Discord applies that default only when a server ID is configured.
+A run with `NEMOCLAW_NON_INTERACTIVE=1`, or a run without a terminal on stdin, fails fast on any missing token and shows no rebuild prompt.
+A successful add queues the change.
+Run `$$nemoclaw <name> rebuild` after resolving any reported conflicts.
+An SSH command without `-t`, a service unit, or a CI job has no terminal on stdin, so it does not need `NEMOCLAW_NON_INTERACTIVE=1` to reach this path.
+If you omit the required `<channel>` argument, the CLI prints the `channels add <channel>` usage with the supported channel list instead of falling back to top-level help.
 
 ### `$$nemoclaw <name> channels remove <channel>`
 

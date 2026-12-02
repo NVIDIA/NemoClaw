@@ -4,6 +4,7 @@
 // `channels add --force` must not offer a rebuild that always aborts on the
 // conflict --force just overrode (#14072).
 
+import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -14,12 +15,23 @@ import {
   tgBinding,
   tgChannel,
 } from "../../../../test/helpers/messaging-conflict-fixtures";
+import {
+  createRebuildFlowHarness,
+  installRebuildFlowTestHooks,
+} from "../../../../test/helpers/rebuild-flow-generic-harness";
+import { registry as rebuildRegistry } from "../../../../test/helpers/rebuild-flow-harness";
+import { prepareSandboxMessagingPreflight } from "../../onboard/sandbox-messaging-preflight";
+import { listChannels } from "../../sandbox/channels";
 import * as runtime from "../../adapters/openshell/runtime";
 import * as commandTransport from "../../adapters/sandbox/command-transport";
 import * as defs from "../../agent/defs";
 import * as store from "../../credentials/store";
 import * as gatewayRuntime from "../../gateway-runtime-action";
-import { createBuiltInMessagingHookRegistry } from "../../messaging";
+import {
+  createBuiltInMessagingHookRegistry,
+  MessagingSetupApplier,
+  type MessagingOpenShellRunner,
+} from "../../messaging";
 import * as policy from "../../policy";
 import { hashCredential } from "../../security/credential-hash";
 import * as onboardSession from "../../state/onboard-session";
@@ -174,19 +186,76 @@ describe("channels add --force rebuild offer (#14072)", () => {
       : Reflect.deleteProperty(process.stdin, "isTTY");
   });
 
-  it("applies the forced telegram channel through the rebuild it offers", async () => {
-    arrangeSandboxes(BOB_TELEGRAM);
-    rebuildRunsMessagingPreflight();
+  describe("offered rebuild through recreation", () => {
+    installRebuildFlowTestHooks();
+    it("applies Telegram to the replacement and refuses the same match on a standalone rebuild", async () => {
+      arrangeSandboxes(BOB_TELEGRAM);
+      const writeConfig = vi.fn<MessagingOpenShellRunner>().mockReturnValue({ status: 0 });
+      vi.mocked(policyChannelDependencies.rebuildSandbox).mockImplementation(async (name, args) => {
+        const harness = createRebuildFlowHarness({
+          sandboxEntry: { messaging: alpha.messaging },
+          buildMessagingRebuildPlan: () => alpha.messaging?.plan,
+          onboard: async (_session, options) => {
+            expect(options.resume).toBe(true);
+            const staged = MessagingSetupApplier.readPlanFromEnv();
+            assert.ok(staged, "Missing replacement messaging plan");
+            expect(staged.sandboxName).toBe(name);
+            await prepareSandboxMessagingPreflight(
+              {
+                sandboxName: staged.sandboxName,
+                agentName: staged.agent,
+                channels: listChannels(),
+                enabledChannels: staged.channels.map(({ channelId }) => channelId),
+                webSearchConfig: null,
+                env: process.env,
+              },
+              {
+                readMessagingPlanFromEnv: () => MessagingSetupApplier.readPlanFromEnv(),
+                resolveDisabledChannels: () => [],
+                gatewayName: () => "nemoclaw",
+                registry: rebuildRegistry,
+                isNonInteractive: () => true,
+                promptYesNoOrDefault: async () => false,
+                cliName: () => "nemoclaw",
+                log: console.log,
+                error: console.error,
+                exitProcess: (code) => {
+                  throw new Error(`onboard exit ${code}`);
+                },
+                providerExistsInGateway: () => false,
+                providerMatchesGatewayCredential: () => false,
+                getValidatedMessagingTokenByEnvKey: (_channels, key) => CREDENTIALS[key] ?? null,
+                getCredential: (key) => CREDENTIALS[key] ?? null,
+                normalizeCredentialValue: store.normalizeCredentialValue,
+                registerExtraPlaceholderProviders: () => [],
+                getMessagingChannelForEnvKey: () => "telegram",
+              },
+            );
+            await MessagingSetupApplier.applyAgentConfigAtOpenShell(staged, {
+              runOpenshell: writeConfig,
+            });
+          },
+        });
+        harness.preflightMessagingConflictsSpy.mockImplementation(
+          preflightRebuildMessagingConflicts,
+        );
+        vi.mocked(rebuildRegistry.listSandboxes).mockReturnValue({ sandboxes: [BOB_TELEGRAM] });
+        await harness.rebuildSandbox(name, args, { throwOnError: true });
+        expect(harness.backupSandboxStateSpy).toHaveBeenCalledOnce();
+        expect(harness.onboardSpy).toHaveBeenCalledOnce();
+      });
 
-    await addSandboxChannel("alpha", { channel: "telegram", force: true });
+      await addSandboxChannel("alpha", { channel: "telegram", force: true });
 
-    expect(alpha.messaging?.plan.credentialBindings).toContainEqual(
-      expect.objectContaining({ channelId: "telegram", credentialHash: BOB_TELEGRAM_HASH }),
-    );
-    expect(policyChannelDependencies.rebuildSandbox).toHaveBeenCalledWith("alpha", ["--yes"]);
-    expect(output()).toContain("keeps the --force override for the telegram conflict with 'bob'");
-    expect(output()).not.toContain("Rebuild aborted");
-    expect(process.exit).not.toHaveBeenCalled();
+      const patch = writeConfig.mock.calls.find(([args]) => args.includes("patch"));
+      expect(patch?.[0]).toContain("alpha");
+      expect(JSON.parse(patch?.[1]?.input ?? "{}")).toMatchObject({
+        channels: { telegram: { enabled: true } },
+      });
+      await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
+        "Rebuild aborted: messaging channel conflict.",
+      );
+    });
   });
 
   it.each([
@@ -228,6 +297,75 @@ describe("channels add --force rebuild offer (#14072)", () => {
       expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
     },
   );
+
+  it("queues a forced Telegram add when the peer credential hash is missing", async () => {
+    const peer = planEntry(
+      "bob",
+      makePlan("bob", {
+        channels: [tgChannel()],
+        credentialBindings: [tgBinding()],
+      }),
+    ) as SandboxEntry;
+    arrangeSandboxes(peer);
+    rebuildRunsMessagingPreflight();
+    await addSandboxChannel("alpha", { channel: "telegram", force: true });
+
+    expect(alpha.messaging?.plan.channels.map(({ channelId }) => channelId)).toContain("telegram");
+    expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
+    expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+    expect(output()).toContain("Refresh the missing credential identity");
+    expect(output()).toContain("repeat the peer add with --force");
+    await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
+      "Rebuild aborted: messaging channel conflict.",
+    );
+  });
+
+  it("refreshes a legacy peer's hash only after it accepts the confirmed credential match", async () => {
+    const missing = makePlan("alpha", {
+      channels: [tgChannel()],
+      credentialBindings: [tgBinding()],
+    });
+    arrangeSandboxes(BOB_TELEGRAM, { schemaVersion: 1, plan: missing });
+    await expect(addSandboxChannel("alpha", { channel: "telegram" })).rejects.toThrow(
+      "process.exit(1)",
+    );
+    expect(alpha.messaging?.plan.credentialBindings[0]?.credentialHash).toBeUndefined();
+
+    vi.mocked(store.prompt).mockResolvedValue("n");
+    await addSandboxChannel("alpha", { channel: "telegram", force: true });
+
+    expect(alpha.messaging?.plan.credentialBindings).toContainEqual(
+      expect.objectContaining({ channelId: "telegram", credentialHash: BOB_TELEGRAM_HASH }),
+    );
+    expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+  });
+
+  it("requires both conflicts to be resolved before a standalone rebuild", async () => {
+    const peer = planEntry(
+      "bob",
+      makePlan("bob", {
+        channels: [slackChannel(), tgChannel()],
+        credentialBindings: [
+          ...slackBindings("bob-bot", "bob-app", "bob"),
+          tgBinding(BOB_TELEGRAM_HASH),
+        ],
+      }),
+    ) as SandboxEntry;
+    arrangeSandboxes(peer, ALPHA_SLACK.messaging);
+    await addSandboxChannel("alpha", { channel: "telegram", force: true });
+
+    expect(output()).toContain("uses the same telegram credential");
+    expect(output()).toContain("Rebuild would stop on the slack conflict");
+    expect(output()).toContain(
+      "Resolve all reported conflicts before running 'nemoclaw alpha rebuild'",
+    );
+    expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+    Object.assign(peer, BOB_TELEGRAM);
+    rebuildRunsMessagingPreflight();
+    await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
+      "Rebuild aborted: messaging channel conflict.",
+    );
+  });
 
   it("suggests removing Slack when its hook blocks adding Telegram without --force", async () => {
     arrangeSandboxes(BOB_SLACK, ALPHA_SLACK.messaging);
