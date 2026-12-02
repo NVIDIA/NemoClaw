@@ -22,7 +22,7 @@ They are implementation details for identifying retained state, not a manual edi
 | `terraform.tfstate` | OpenTofu resource state, durable bindings, and the deployment's identity: its resource generations and engine facts |
 | `main.tf.json`, `providers.tfrc` | SDK-generated graph and provider configuration |
 | `helm-recovery.json` | Private checkpoint for a bound Helm release during destroy; keep it with the OpenTofu state until recovery or removal completes |
-| `kubernetes/` | Managed Kubernetes ownership receipt, development issuer key material, and gateway client credentials |
+| `kubernetes/` | Managed Kubernetes ownership receipt, development issuer key material, and gateway client credentials; `terraform.tfstate` keeps a copy of the receipt and keys, which plan, apply, and destroy restore when the receipt is missing |
 
 The [state store](../../crates/nemoclaw-sdk/src/state/mod.rs), [deployment lifecycle](../../crates/nemoclaw-sdk/src/deployment/mod.rs), and [OpenTofu configuration](../../crates/nemoclaw-sdk/src/deployment/opentofu.rs) define these files.
 Keep the whole directory after failure.

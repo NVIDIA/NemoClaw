@@ -149,6 +149,7 @@ To authenticate through the issuer, follow these steps:
 ### Applying the Managed Deployment
 
 Keep the state directory for the life of the deployment, because plan, apply, and destroy need the cluster ownership receipt and, with `development`, the issuer's keys, which it holds under `kubernetes/` ([Local Deployment Files](state.md#local-deployment-files)).
+The OpenTofu state keeps a copy of both, so a state directory that lost `kubernetes/` but kept `terraform.tfstate` gets them back at the next plan, apply, or destroy; the gateway's client credentials come from the cluster.
 
 From the directory holding `deployment.yaml`, follow these steps:
 

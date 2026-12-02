@@ -5,10 +5,14 @@
 
 use super::{Deployment, plan::Plan};
 use crate::{
-    CancellationToken, Error, Secrets,
+    CancellationToken, Error, Progress, Secrets,
     bundle::Bundle,
     config::{ComputeDriver, Document},
-    state::{Store, atomic_write, save_json},
+    state::{
+        Store, atomic_write,
+        kubernetes_files::{self, KubernetesFiles},
+        save_json,
+    },
 };
 use serde_json::Value;
 use std::{
@@ -131,6 +135,121 @@ impl Deployment {
         })
         .await
     }
+    /// For a managed Kubernetes gateway, restore the receipt and issuer keys
+    /// from the OpenTofu state's copy when the state directory has none, and
+    /// declare the copy as the files now stand. Destroy passes `create: false`
+    /// so that its plan never creates a copy the state lacks; a successful
+    /// destroy copies the files in afterwards. Returns the declared copy, so
+    /// the operation can copy what its providers change into the state.
+    pub(super) fn kubernetes_files(
+        &self,
+        bundle: &Bundle,
+        store: &Store,
+        document: &Document,
+        graph: &mut Value,
+        create: bool,
+    ) -> Result<Option<KubernetesFiles>, Error> {
+        if document.spec.gateway.as_kubernetes().is_none() {
+            return Ok(None);
+        }
+        let copy = store.state_kubernetes_files();
+        if let Some(copy) = &copy {
+            copy.restore(&store.directory)?;
+        }
+        if !create && copy.is_none() {
+            return Ok(Some(KubernetesFiles::default()));
+        }
+        let files = KubernetesFiles::read(&store.directory)?;
+        files.declare(graph);
+        self.prepare(bundle, store, graph)?;
+        Ok(Some(files))
+    }
+
+    /// Copy the receipt and issuer keys that an operation's providers changed
+    /// into the OpenTofu state. The operation has finished, and a failure
+    /// leaves the earlier copy, which the next apply replaces, so it is a
+    /// warning rather than the operation's failure.
+    pub(super) async fn sync_kubernetes_files(
+        &self,
+        bundle: &Bundle,
+        store: &Store,
+        document: &Document,
+        graph: &mut Value,
+        declared: &KubernetesFiles,
+        cancel: &CancellationToken,
+    ) {
+        if let Err(error) = self
+            .copy_kubernetes_files(bundle, store, document, graph, declared, cancel)
+            .await
+        {
+            (self.progress)(Progress::Warning {
+                message: format!(
+                    "the Kubernetes receipt and keys weren't copied into the OpenTofu state ({error}); the next apply copies them"
+                ),
+            });
+        }
+    }
+
+    /// Plan only the copy, check that the plan changes nothing else, and
+    /// apply it.
+    async fn copy_kubernetes_files(
+        &self,
+        bundle: &Bundle,
+        store: &Store,
+        document: &Document,
+        graph: &mut Value,
+        declared: &KubernetesFiles,
+        cancel: &CancellationToken,
+    ) -> Result<(), Error> {
+        let files = KubernetesFiles::read(&store.directory)?;
+        if files == *declared {
+            return Ok(());
+        }
+        files.declare(graph);
+        self.prepare(bundle, store, graph)?;
+        let target = format!("-target={}", kubernetes_files::ADDRESS);
+        let plan = "kubernetes.plan";
+        let out = format!("-out={plan}");
+        self.tofu(
+            bundle,
+            store,
+            document,
+            &["plan", "-input=false", "-no-color", &target, &out],
+            cancel,
+        )
+        .await?;
+        let bytes = self
+            .tofu(bundle, store, document, &["show", "-json", plan], cancel)
+            .await?;
+        let planned: Plan = serde_json::from_slice(&bytes)
+            .map_err(|_| Error::State("invalid OpenTofu plan for the Kubernetes copy"))?;
+        let mut changed = false;
+        for change in &planned.resource_changes {
+            let actions: Vec<&str> = change.change.actions.iter().map(String::as_str).collect();
+            if change.address != kubernetes_files::ADDRESS
+                || change.deposed.is_some()
+                || !matches!(actions.as_slice(), ["no-op"] | ["create"] | ["update"])
+            {
+                return Err(Error::Conflict(
+                    "the plan that copies the Kubernetes receipt and keys changes another resource",
+                ));
+            }
+            changed |= actions != ["no-op"];
+        }
+        if changed {
+            self.tofu(
+                bundle,
+                store,
+                document,
+                &["apply", "-input=false", "-no-color", plan],
+                cancel,
+            )
+            .await?;
+        }
+        let _ = fs::remove_file(store.directory.join(plan));
+        Ok(())
+    }
+
     pub(super) async fn saved_plan(
         &self,
         bundle: &Bundle,

@@ -53,6 +53,13 @@ impl Deployment {
         if let Some(identity) = store.state_identity() {
             identity.declare(&mut compiled.graph)?;
         }
+        let kubernetes_files = self.kubernetes_files(
+            &bundle,
+            &store,
+            &record.document,
+            &mut compiled.graph,
+            false,
+        )?;
         let mut result = OperationResult::planned(Vec::new());
         result.describe_sources(&record.document)?;
         result.retained.extend(compiled.retained.iter().cloned());
@@ -109,6 +116,18 @@ impl Deployment {
         }
         record.finish_destroy();
         store.save(&record)?;
+        if let Some(declared) = &kubernetes_files {
+            let mut graph = compiled.graph.clone();
+            self.sync_kubernetes_files(
+                &bundle,
+                &store,
+                &destroy_environment(&record.document),
+                &mut graph,
+                declared,
+                cancel,
+            )
+            .await;
+        }
         result.outcome = Outcome::Destroyed;
         Ok(result)
     }

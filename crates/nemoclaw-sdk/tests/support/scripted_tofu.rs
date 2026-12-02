@@ -33,8 +33,9 @@ use std::{
 /// because a shell that waits for a child can lose it),
 /// `planning` (`ok` or `fail`, for `plan`), `state` (the `show -json` state),
 /// `outputs` (lines a successful apply prints after its events, such as
-/// OpenTofu's final `outputs` message), and the name of a saved plan (the
-/// `show -json PLAN` plan). A `show` without a control file
+/// OpenTofu's final `outputs` message), `apply-run` (a shell script a
+/// successful apply runs in the state directory, as providers write files
+/// there), and the name of a saved plan (the `show -json PLAN` plan). A `show` without a control file
 /// prints an empty state or plan. An `apply` that finds the saved record,
 /// `intent.json`, creates the control file `root.record-at-apply`. Each call
 /// saves its environment as `root.SUBCOMMAND.environment`.
@@ -67,6 +68,8 @@ case "$1" in
       fail) printf 'provider failed\n' >&2; exit 1 ;;
       *)
         if [ -f "$control/$stage.outputs" ]; then cat "$control/$stage.outputs"; fi
+        # Stands in for providers that write files in the state directory.
+        if [ -f "$control/$stage.apply-run" ]; then sh "$control/$stage.apply-run"; fi
         printf '{"version":4,"resources":[]}\n' > terraform.tfstate ;;
     esac ;;
   *) printf 'unexpected command\n' >&2; exit 64 ;;

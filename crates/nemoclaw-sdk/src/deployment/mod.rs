@@ -411,6 +411,8 @@ impl Deployment {
         if let Some(identity) = store.state_identity() {
             record.check_identity(&identity)?;
         }
+        let kubernetes_files =
+            self.kubernetes_files(&bundle, &store, &document, &mut compiled.graph, true)?;
         let expected = expected_bindings(&compiled, &bindings)?;
         (self.progress)(Progress::Planning);
         // Apply resolves every credential before it changes anything. Plan
@@ -539,6 +541,17 @@ impl Deployment {
         record.finish_apply();
         record.mark_succeeded();
         store.save(&record)?;
+        if let Some(declared) = &kubernetes_files {
+            self.sync_kubernetes_files(
+                &bundle,
+                &store,
+                &document,
+                &mut compiled.graph,
+                declared,
+                cancel,
+            )
+            .await;
+        }
         // The apply is saved; a failed or cancelled read of its state leaves
         // the URLs and runtime IDs out of its result rather than reporting the
         // apply as failed.

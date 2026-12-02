@@ -70,11 +70,12 @@ The four SDK paths that read `terraform.tfstate` read the state with `tofu show 
 
 ### Kubernetes Material
 
-The receipt and the development issuer's keys move into the state of the resources that create them, as sensitive attributes.
-OpenTofu keeps a resource's partial state when an apply fails, which the receipt needs, because it records objects as they are created.
-They do not go into the cluster: anyone who can create Secrets in a shared namespace could plant a matching receipt, and the receipt is what proves ownership.
+The providers keep the receipt and the development issuer's keys in `kubernetes/` while they work, because the receipt records objects as they are created and an interrupted operation keeps that progress.
+The SDK keeps a copy in the state, in a `terraform_data.kubernetes` resource marked sensitive: every graph declares the files as they stand, and after an apply or destroy that changed them, a plan that may change only that resource copies them in.
+Before the providers run, the SDK restores the files from the copy when `kubernetes/` has no receipt.
+The files do not go into the cluster: anyone who can create Secrets in a shared namespace could plant a matching receipt, and the receipt is what proves ownership.
 With a backend, the development issuer's private key then lives in the encrypted state instead of only on the operator's machine, and the documentation must say so.
-The gateway's client credentials stay where the chart keeps them, in the `GATEWAY-client-tls` Secret, and the SDK reads them from the cluster instead of copying them into the state directory.
+The gateway's client credentials stay where the chart keeps them, in the `GATEWAY-client-tls` Secret; the providers already fetch them at each connection, so the copy leaves them out.
 
 ### Recovery
 

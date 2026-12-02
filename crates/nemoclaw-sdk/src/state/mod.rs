@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 pub(crate) mod identity;
+pub(crate) mod kubernetes_files;
 mod observations;
 #[cfg(test)]
 mod tests;
@@ -465,6 +466,9 @@ pub(crate) struct Store {
     lock: File,
     /// The identity the OpenTofu state kept when `bindings` last read it.
     identity: std::sync::Mutex<Option<Identity>>,
+    /// The Kubernetes receipt and keys the state kept when `bindings` last
+    /// read it.
+    kubernetes: std::sync::Mutex<Option<kubernetes_files::KubernetesFiles>>,
 }
 impl Drop for Store {
     fn drop(&mut self) {
@@ -503,6 +507,7 @@ impl Store {
             directory: directory.into(),
             lock,
             identity: std::sync::Mutex::new(None),
+            kubernetes: std::sync::Mutex::new(None),
         })
     }
     pub fn load(&self) -> Result<Option<Record>, Error> {
@@ -538,19 +543,33 @@ impl Store {
         tofu: &Path,
         cancel: &crate::CancellationToken,
     ) -> Result<BTreeMap<String, StateBinding>, Error> {
-        // The identity names resources rather than being one: keep it apart,
-        // so every caller sees only the deployment's resource bindings.
+        // The identity and the Kubernetes copy are bookkeeping, not
+        // resources: keep them apart, so every caller sees only the
+        // deployment's resource bindings.
         let mut bindings = bindings(&self.directory, tofu, cancel).await?;
         let identity = bindings
             .remove(identity::ADDRESS)
             .map(|binding| Identity::parse(&binding.input))
             .transpose()?;
+        let kubernetes = bindings
+            .remove(kubernetes_files::ADDRESS)
+            .map(|binding| kubernetes_files::KubernetesFiles::parse(&binding.input))
+            .transpose()?;
         *self.identity.lock().expect("state identity") = identity;
+        *self.kubernetes.lock().expect("state Kubernetes files") = kubernetes;
         Ok(bindings)
     }
     /// The identity the OpenTofu state kept when `bindings` last read it.
     pub fn state_identity(&self) -> Option<Identity> {
         self.identity.lock().expect("state identity").clone()
+    }
+    /// The Kubernetes receipt and keys the OpenTofu state kept when
+    /// `bindings` last read it.
+    pub fn state_kubernetes_files(&self) -> Option<kubernetes_files::KubernetesFiles> {
+        self.kubernetes
+            .lock()
+            .expect("state Kubernetes files")
+            .clone()
     }
 }
 pub(crate) fn schema_environment(directory: &Path) -> BTreeMap<String, String> {

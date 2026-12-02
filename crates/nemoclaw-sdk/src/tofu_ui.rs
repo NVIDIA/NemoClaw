@@ -77,8 +77,15 @@ impl Ui {
             Some("apply_errored") => "failed",
             _ => return,
         };
-        // Writing the deployment identity is bookkeeping, not a resource change.
-        if value["hook"]["resource"]["addr"] == crate::state::identity::ADDRESS {
+        // Writing the deployment identity or the Kubernetes copy is
+        // bookkeeping, not a resource change.
+        if [
+            crate::state::identity::ADDRESS,
+            crate::state::kubernetes_files::ADDRESS,
+        ]
+        .iter()
+        .any(|address| value["hook"]["resource"]["addr"] == *address)
+        {
             return;
         }
         // Forward fixed kind labels and bounded graph identities, never provider

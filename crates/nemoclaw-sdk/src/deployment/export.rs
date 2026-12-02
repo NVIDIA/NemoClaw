@@ -115,9 +115,11 @@ impl Deployment {
         // before configuration planning. With a provider-only configuration,
         // planned_values excludes orphan resources even in refresh-only mode.
         let mut observations = crate::state::parse_resources(&plan["prior_state"]["values"])?;
-        // Bindings leave out the identity, which names resources rather than being one.
+        // Bindings leave out the bookkeeping: the identity and the Kubernetes copy.
         observations.retain(|address, _| {
-            !address.starts_with("data.") && address != crate::state::identity::ADDRESS
+            !address.starts_with("data.")
+                && address != crate::state::identity::ADDRESS
+                && address != crate::state::kubernetes_files::ADDRESS
         });
         if observations.len() != bindings.len() {
             return Err(Error::Conflict(

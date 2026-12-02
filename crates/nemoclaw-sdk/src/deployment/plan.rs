@@ -247,8 +247,11 @@ pub(super) fn check_plan(
         if observation(change, &mut observations, allowed, false)? {
             continue;
         }
-        if change.address == crate::state::identity::ADDRESS {
-            // Bookkeeping: writing the identity isn't a change to report.
+        if change.address == crate::state::identity::ADDRESS
+            || change.address == crate::state::kubernetes_files::ADDRESS
+        {
+            // Bookkeeping: writing the identity or the Kubernetes copy isn't
+            // a change to report.
             if change.deposed.is_some()
                 || !matches!(
                     change.change.actions.as_slice(),
@@ -440,6 +443,21 @@ pub(super) fn check_destroy_plan(
             if change.deposed.is_some() || change.change.actions != ["no-op"] {
                 return Err(Error::Conflict(
                     "destroy plan would change the deployment identity",
+                ));
+            }
+            continue;
+        }
+        if change.address == crate::state::kubernetes_files::ADDRESS {
+            // Destroy keeps the Kubernetes copy; it may write or refresh it,
+            // as for a deployment that an earlier release applied.
+            if change.deposed.is_some()
+                || !matches!(
+                    change.change.actions.as_slice(),
+                    [action] if ["no-op", "create", "update"].contains(&action.as_str())
+                )
+            {
+                return Err(Error::Conflict(
+                    "destroy plan would remove the Kubernetes receipt and keys from the state",
                 ));
             }
             continue;

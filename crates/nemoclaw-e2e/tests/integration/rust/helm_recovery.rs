@@ -243,7 +243,9 @@ fn document() -> Document {
     Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap()
 }
 
-/// Managed resources in a stage's OpenTofu state, by address.
+/// Managed resources in a stage's OpenTofu state, by address. The SDK's
+/// bookkeeping, the deployment identity and the Kubernetes copy, isn't a
+/// resource binding, as for the SDK's own reads.
 fn bindings(stage: &Path) -> BTreeMap<String, Value> {
     let state: Value =
         serde_json::from_slice(&fs::read(stage.join("terraform.tfstate")).unwrap()).unwrap();
@@ -252,6 +254,11 @@ fn bindings(stage: &Path) -> BTreeMap<String, Value> {
         .into_iter()
         .flatten()
         .filter(|resource| resource["mode"] == "managed")
+        .filter(|resource| {
+            resource["type"] != "terraform_data"
+                || !["identity", "kubernetes"]
+                    .contains(&resource["name"].as_str().unwrap_or_default())
+        })
         .map(|resource| {
             (
                 format!(
