@@ -33,9 +33,6 @@ enum Action {
         inputs: assessment_cli::Inputs,
         #[arg(long, value_enum, default_value = "text")]
         format: AssessmentFormat,
-        /// Reviewed exceptions for this read-only assessment.
-        #[arg(long)]
-        exception_policy: Option<PathBuf>,
     },
     /// Freshly assess and bind private release evidence; never publish anything.
     ReleaseGate(assessment_cli::GateArgs),
@@ -745,19 +742,9 @@ async fn main() -> Result<()> {
         );
         std::process::exit(if valid { 0 } else { 3 });
     }
-    if let Action::ReleaseAssess {
-        inputs,
-        format,
-        exception_policy,
-    } = cli.command
-    {
+    if let Action::ReleaseAssess { inputs, format } = cli.command {
         use nemoclaw_build::release_assessment::{self, Assessment};
-        let result = inputs.assess().and_then(|(_, mut assessment)| {
-            if let Some(policy) = exception_policy {
-                assessment_cli::apply_policy(&mut assessment, &policy)?;
-            }
-            Ok(assessment)
-        });
+        let result = inputs.assess().map(|(_, assessment)| assessment);
         let assessment = result.unwrap_or_else(Assessment::incomplete);
         match format {
             AssessmentFormat::Text => {

@@ -80,7 +80,8 @@ Without a fixed version there is nothing to update, so the finding stays in the 
 Findings of `Unknown` severity are reported without blocking.
 The report preserves the scanner's selected severity and source, package version, advisory aliases, and available fixed versions.
 The assessment configures no ignore rules, but Grype's built-in rules still apply, such as the one for kernel CVEs matched indirectly to kernel headers; the report counts those matches per platform as `suppressed_matches`.
-The raw assessment accepts no risk exceptions; exception evaluation keeps these findings intact.
+By default, the read-only assessment reports raw findings. Pass `--exception-policy` with a reviewed policy file to evaluate its exceptions against the assessed digests and platforms.
+A pull request uses the policy from its base commit. Exception evaluation retains the findings.
 
 After changing a dependency, regenerate the affected inventory and SBOM assets and reassess them.
 An old result does not apply to a new image digest.

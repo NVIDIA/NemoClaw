@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(clap::Args)]
-pub struct Inputs {
+pub struct ScanInputs {
     #[arg(long)]
     pub inventory: PathBuf,
     #[arg(long)]
@@ -33,7 +33,7 @@ pub struct Inputs {
 #[derive(clap::Args)]
 pub struct GateArgs {
     #[command(flatten)]
-    pub inputs: Inputs,
+    pub inputs: ScanInputs,
     #[arg(long)]
     pub release_tag: String,
     #[arg(long)]
@@ -52,7 +52,7 @@ fn problem(reason: &str) -> AssessmentError {
     }
 }
 
-impl Inputs {
+impl ScanInputs {
     pub fn assess(&self) -> Result<(Vec<Subject>, Assessment), AssessmentError> {
         let seconds = self
             .max_db_age_hours
@@ -74,18 +74,34 @@ impl Inputs {
     }
 }
 
-pub fn apply_policy(assessment: &mut Assessment, path: &Path) -> Result<(), AssessmentError> {
-    use sha2::{Digest, Sha256};
-    let bytes = read(path, 1 << 20)?;
-    assessment.status = release_assessment::policy::evaluate(
-        assessment,
-        &bytes,
-        &nemoclaw_build::hex(&Sha256::digest(&bytes)),
-        time::OffsetDateTime::now_utc(),
-    )
-    .map_err(|error| problem(&error.to_string()))?
-    .status;
-    Ok(())
+/// Read-only assessments may apply reviewed exceptions to the raw findings.
+/// Release gates bind their policy and its checksum separately to the staged evidence.
+#[derive(clap::Args)]
+pub struct Inputs {
+    #[command(flatten)]
+    scan: ScanInputs,
+    /// Reviewed exception policy for this assessment.
+    #[arg(long)]
+    exception_policy: Option<PathBuf>,
+}
+
+impl Inputs {
+    pub fn assess(&self) -> Result<(Vec<Subject>, Assessment), AssessmentError> {
+        let (subjects, mut assessment) = self.scan.assess()?;
+        if let Some(path) = &self.exception_policy {
+            use sha2::{Digest, Sha256};
+            let bytes = read(path, 1 << 20)?;
+            assessment.status = release_assessment::policy::evaluate(
+                &assessment,
+                &bytes,
+                &nemoclaw_build::hex(&Sha256::digest(&bytes)),
+                time::OffsetDateTime::now_utc(),
+            )
+            .map_err(|error| problem(&error.to_string()))?
+            .status;
+        }
+        Ok((subjects, assessment))
+    }
 }
 
 pub fn exit_code(status: Status) -> i32 {

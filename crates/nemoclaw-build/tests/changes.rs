@@ -352,13 +352,33 @@ fn assert_each_change_selects(workflow: &str, paths: &[&str], contents: &str) {
 }
 
 #[test]
-fn documentation_runtimes_and_other_workflows_do_not_rebuild_images() {
-    let decision = images(&[
-        ("docs/guide.md", Some("# Changed\n")),
-        ("image/vllm/Dockerfile", Some("FROM changed\n")),
-        (".github/workflows/rust.yml", Some("name: changed\n")),
-    ]);
-    assert_eq!(decision, "images=false");
+fn documentation_and_runtime_changes_select_only_affected_image_scans() {
+    let repo = Repo::new();
+    // Each plan compares one edit with the same committed fixture.
+    for (path, build, targets) in [
+        ("docs/guide.md", false, vec![]),
+        (".github/workflows/rust.yml", false, vec![]),
+        ("image/supervisor/Dockerfile", false, vec!["runtimes"]),
+        ("image/vllm/Dockerfile", false, vec!["vllm"]),
+        ("image/fabric/Dockerfile", true, vec!["release-agents"]),
+        (
+            "image/SOURCES.md",
+            true,
+            vec!["release-agents", "ollama-proxy"],
+        ),
+    ] {
+        let file = repo.0.path().join(path);
+        let previous = fs::read(&file).ok();
+        write(repo.0.path(), path, "# changed\n");
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["images"]["run"], build, "{path}");
+        assert_eq!(plan["scan_images"], serde_json::json!(targets), "{path}");
+        if let Some(previous) = previous {
+            fs::write(file, previous).unwrap();
+        } else {
+            fs::remove_file(file).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -502,22 +522,6 @@ fn documentation_changes_skip_bundle_lifecycle_images_and_live_work() {
                 .unwrap()
                 .contains("could not analyze")
         );
-    }
-}
-
-#[test]
-fn pr_scans_follow_shared_and_target_specific_image_inputs() {
-    for (path, targets) in [
-        ("image/supervisor/Dockerfile", vec!["runtimes"]),
-        ("image/vllm/Dockerfile", vec!["vllm"]),
-        ("image/fabric/Dockerfile", vec!["release-agents"]),
-        ("image/SOURCES.md", vec!["release-agents", "ollama-proxy"]),
-        ("docs/guide.md", vec![]),
-    ] {
-        let repo = Repo::new();
-        write(repo.0.path(), path, "# changed\n");
-        let plan = repo.plan("HEAD", true);
-        assert_eq!(plan["scan_images"], serde_json::json!(targets), "{path}");
     }
 }
 
