@@ -75,7 +75,7 @@ The same planner also reports image and live-suite decisions:
 cargo run --locked -p nemoclaw-build --no-default-features -- changes plan --base origin/v1 --worktree
 ```
 
-Its JSON contains `bundle`, `lifecycle` (the contract and integration steps), `images`, and `live`, each with `run` and `reason` fields.
+Its JSON contains `bundle`, `lifecycle` (the contract and integration steps), `images`, `live`, and `installer`, each with `run` and `reason` fields. The `scan_images` array lists the selected release Bake groups and targets.
 Omit `--worktree` for a clean committed checkout, as CI does; a dirty checkout then selects all checks rather than ignoring local edits.
 Image and live-suite decisions do not add those opt-in steps to `cargo ci`.
 Rebuild the bundle before explicitly running contract, integration, or live tests after relevant inputs change.

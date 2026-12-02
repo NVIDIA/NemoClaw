@@ -3,24 +3,36 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
-sboms="$RUNNER_TEMP/pr-sboms"
 dir=$(mktemp -d "$RUNNER_TEMP/pr-assessment.XXXXXXXX")
+sboms="$dir/sboms"
+mkdir "$sboms"
 jq -ner --argjson agents "$AGENTS" --argjson runtimes "$RUNTIMES" \
   '($agents + $runtimes) | select(length > 0 and length == (unique | length) and
      all(.[]; type == "string" and test("^[a-z0-9][a-z0-9-]{0,63}$"))) | .[]' > "$dir/expected"
 while read -r name; do
   repository="ghcr.io/nvidia/nemoclaw/v1/$name"
+  group=$name
+  if jq -e --arg name "$name" 'index($name) != null' <<< "$AGENTS" > /dev/null; then group=agents; fi
   for arch in amd64 arm64; do
     asset="$name-$arch.spdx.json"
-    if [[ ! -s "$sboms/$asset" ]]; then
+    artifact="$RUNNER_TEMP/pr-sboms/pr-sboms-$group-linux_$arch"
+    if [[ ! -s "$artifact/$asset" ]]; then
       echo "::error::Missing expected SBOM for $name on linux/$arch" >&2
       exit 3
     fi
-    # Syft records the manifest it read on the SPDX document's image subject.
-    digest=$(jq -er '
+    cp "$artifact/$asset" "$sboms/$asset"
+    # Syft identifies docker:sha256:<config> by the Docker config ID and records
+    # the manifest checksum on that same SPDX image subject.
+    if ! digest=$(jq -er --rawfile image "$artifact/$name-$arch.image-id" '
       [.relationships[] | select(.spdxElementId == "SPDXRef-DOCUMENT" and .relationshipType == "DESCRIBES").relatedSpdxElement] as $ids |
-      [.packages[] | select(.SPDXID as $id | $ids | index($id)) | .checksums[] | select(.algorithm == "SHA256").checksumValue] |
-      select(length == 1) | .[0] | select(test("^[a-f0-9]{64}$")) | "sha256:" + .' "$sboms/$asset")
+      [.packages[] | select(.SPDXID as $id | $ids | index($id)) |
+        select(.primaryPackagePurpose == "CONTAINER" and .name == "sha256" and
+          (.versionInfo | test("^[a-f0-9]{64}$")) and ("sha256:" + .versionInfo) == ($image | rtrimstr("\n"))) |
+        .checksums[] | select(.algorithm == "SHA256").checksumValue] |
+      select(length == 1) | .[0] | select(test("^[a-f0-9]{64}$")) | "sha256:" + .' "$sboms/$asset"); then
+      echo "::error::SBOM does not describe the built image for $name on linux/$arch" >&2
+      exit 3
+    fi
     checksum=$(sha256sum "$sboms/$asset" | cut -d' ' -f1)
     jq -cn --arg digest "$digest" --arg arch "$arch" '{digest:$digest,platform:{os:"linux",architecture:$arch}}' \
       >> "$dir/$name.manifests"

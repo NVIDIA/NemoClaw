@@ -34,6 +34,7 @@ runs:
           tag=$(docker buildx bake --print "$name" | jq -er --arg name "$name" '.target[$name].tags[0]')
           image=$(docker image inspect "$tag" | jq -er --arg platform "$PLATFORM" \
             '.[0] | select((.Os + "/" + .Architecture) == $platform) | .Id')
+          printf '%s\n' "$image" > "$dir/$name-${PLATFORM#linux/}.image-id"
           "$SYFT" "docker:$image" --platform "$PLATFORM" --select-catalogers +rust-cargo-lock-cataloger \
             -q -o "spdx-json=$dir/$name-${PLATFORM#linux/}.spdx.json"
         done < "$RUNNER_TEMP/pr-targets"

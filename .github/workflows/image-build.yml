@@ -148,9 +148,16 @@ jobs:
           docker buildx bake --print agents | jq -er '.target | to_entries[] | [.key, .value.tags[0]] | @tsv' > .build-image-list
           test -s .build-image-list
           cut -f2 .build-image-list | xargs cargo images qualify
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.scan && needs.selection.outputs.agents != '[]'
+        with:
+          ref: ${{ inputs.controller }}
+          path: reviewed-catalog
+          sparse-checkout: .github/actions/pr-image-sboms
+          persist-credentials: false
       - name: Catalog the selected local images
         if: inputs.scan && needs.selection.outputs.agents != '[]'
-        uses: ./.github/actions/pr-image-sboms
+        uses: ./reviewed-catalog/.github/actions/pr-image-sboms
         with:
           targets: ${{ needs.selection.outputs.agents }}
           platform: ${{ matrix.docker_platform }}
@@ -257,9 +264,16 @@ jobs:
         run: |
           docker run --rm --entrypoint /app/llama-server nc-prototype-llama-cpp:rust-v1 --version
           docker run --rm nc-prototype-llama-cpp:rust-v1 --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.scan && contains(fromJSON(needs.selection.outputs.runtimes), matrix.target)
+        with:
+          ref: ${{ inputs.controller }}
+          path: reviewed-catalog
+          sparse-checkout: .github/actions/pr-image-sboms
+          persist-credentials: false
       - name: Catalog the selected runtime
         if: inputs.scan && contains(fromJSON(needs.selection.outputs.runtimes), matrix.target)
-        uses: ./.github/actions/pr-image-sboms
+        uses: ./reviewed-catalog/.github/actions/pr-image-sboms
         with:
           targets: ${{ format('["{0}"]', matrix.target) }}
           platform: ${{ matrix.platform == 'linux_arm64' && 'linux/arm64' || 'linux/amd64' }}
@@ -291,7 +305,6 @@ jobs:
         with:
           pattern: pr-sboms-*
           path: ${{ runner.temp }}/pr-sboms
-          merge-multiple: true
       - uses: ./.github/actions/prepare-grype
         with:
           token: ${{ github.token }}

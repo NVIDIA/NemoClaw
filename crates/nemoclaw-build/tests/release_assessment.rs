@@ -214,11 +214,30 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
             let platform = format!("linux/{architecture}");
             let asset = format!("{variant}-{architecture}.spdx.json");
             let spdx = root.path().join(&asset);
+            // Match the Docker image-ID source name and version used by native PR builds.
+            let digest = manifest["digest"].as_str().unwrap();
+            let descriptor: Value = serde_json::from_slice(
+                &fs::read(
+                    image
+                        .join("blobs/sha256")
+                        .join(digest.trim_start_matches("sha256:")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let image_id = descriptor["config"]["digest"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("sha256:");
             let output = Command::new(&syft)
                 .env_clear()
                 .env("SYFT_CHECK_FOR_APP_UPDATE", "false")
                 .arg(format!("oci-dir:{}", image.display()))
                 .args([
+                    "--source-name",
+                    "sha256",
+                    "--source-version",
+                    image_id,
                     "--platform",
                     &platform,
                     "--select-catalogers",
@@ -232,7 +251,6 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
                 output.status.success(),
                 "Syft failed for {variant}/{architecture}"
             );
-            let digest = manifest["digest"].as_str().unwrap();
             mapping.push(json!({"reference":format!("{repository}@{digest}"),"platform":platform,"asset":asset,"sha256":nemoclaw_build::hex(&Sha256::digest(fs::read(&spdx).unwrap()))}));
         }
         let inventory = root.path().join("inventory.json");
@@ -348,6 +366,35 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
         );
         reports.push(report);
     }
+    // Offer a valid safe catalog in place of the image the native build recorded.
+    let catalogs = root.path().join("pr-sboms");
+    for arch in ["amd64", "arm64"] {
+        let catalogs = catalogs.join(format!("pr-sboms-agents-linux_{arch}"));
+        fs::create_dir_all(&catalogs).unwrap();
+        let file = format!("safe-{arch}.spdx.json");
+        fs::copy(root.path().join(&file), catalogs.join(file)).unwrap();
+        fs::write(
+            catalogs.join(format!("safe-{arch}.image-id")),
+            format!("sha256:{}", "0".repeat(64)),
+        )
+        .unwrap();
+    }
+    let script =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/scripts/assess-pr-images.sh");
+    let mismatch = Command::new("bash")
+        .arg(script)
+        .env("AGENTS", r#"["safe"]"#)
+        .env("RUNTIMES", "[]")
+        .env("RUNNER_TEMP", root.path())
+        .output()
+        .unwrap();
+    assert_eq!(mismatch.status.code(), Some(3));
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr)
+            .contains("SBOM does not describe the built image for safe on linux/amd64"),
+        "{}",
+        String::from_utf8_lossy(&mismatch.stderr)
+    );
     let targets = [
         ("lodash", "CVE-2021-23337"),
         ("urllib3", "CVE-2021-33503"),
