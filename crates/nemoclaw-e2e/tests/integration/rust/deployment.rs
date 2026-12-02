@@ -746,6 +746,108 @@ async fn an_explicit_policy_without_network_rules_applies_exports_and_reapplies_
     lifecycle.destroy();
 }
 
+/// The generations a state directory's intent record holds.
+fn recorded_generations(state: &std::path::Path) -> BTreeMap<String, String> {
+    let record: serde_json::Value =
+        serde_json::from_slice(&fs::read(state.join("intent.json")).unwrap()).unwrap();
+    serde_json::from_value(record["generations"].clone()).unwrap()
+}
+
+/// The generations the OpenTofu state's identity resource holds, if it has one.
+fn state_identity(state: &std::path::Path) -> Option<BTreeMap<String, String>> {
+    let tfstate: serde_json::Value =
+        serde_json::from_slice(&fs::read(state.join("terraform.tfstate")).unwrap()).unwrap();
+    let identity = tfstate["resources"]
+        .as_array()?
+        .iter()
+        .find(|resource| resource["type"] == "terraform_data" && resource["name"] == "identity")?;
+    // The state file keeps a dynamic attribute with its type.
+    let input: serde_json::Value =
+        serde_json::from_str(identity["instances"][0]["attributes"]["input"]["value"].as_str()?)
+            .unwrap();
+    serde_json::from_value(input["generations"].clone()).ok()
+}
+
+/// The deployment's identity lives in its OpenTofu state (#14998). An apply
+/// writes it; a plan after `intent.json` is lost takes it from the state and
+/// changes nothing; a state without it, as an earlier release left it, plans
+/// no changes and gets it at the next apply; and destroy keeps it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
+async fn the_state_keeps_the_identity_through_a_lost_record_an_upgrade_and_destroy() {
+    let lifecycle = Lifecycle::start(include_str!(
+        "../../../../nemoclaw-sdk/tests/fixtures/config/local.yaml"
+    ))
+    .await;
+    let effects = lifecycle.apply().await;
+    let state = lifecycle.directory.path();
+    let recorded = recorded_generations(state);
+    assert_eq!(
+        state_identity(state).as_ref(),
+        Some(&recorded),
+        "the apply wrote the identity"
+    );
+
+    fs::remove_file(state.join("intent.json")).unwrap();
+    let planned = lifecycle
+        .deployment
+        .plan(&lifecycle.document, &lifecycle.cancel)
+        .await
+        .unwrap();
+    assert!(planned.changes.is_empty(), "{:?}", planned.changes);
+    assert_eq!(
+        recorded_generations(state),
+        recorded,
+        "the plan recorded generations other than the state's"
+    );
+
+    let removed = Command::new(lifecycle.bundle.join("libexec").join("tofu"))
+        .args(["state", "rm", "-no-color", "terraform_data.identity"])
+        .current_dir(state)
+        .env("TF_CLI_CONFIG_FILE", state.join("providers.tfrc"))
+        .output()
+        .unwrap();
+    assert!(
+        removed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&removed.stderr)
+    );
+    let planned = lifecycle
+        .deployment
+        .plan(&lifecycle.document, &lifecycle.cancel)
+        .await
+        .unwrap();
+    assert!(planned.changes.is_empty(), "{:?}", planned.changes);
+    let applied = lifecycle
+        .deployment
+        .apply(&lifecycle.document, &lifecycle.cancel)
+        .await
+        .unwrap();
+    assert!(applied.changes.is_empty(), "{:?}", applied.changes);
+    assert_eq!(
+        state_identity(state).as_ref(),
+        Some(&recorded),
+        "the apply didn't write the identity back"
+    );
+    assert_eq!(
+        lifecycle.fixture.state.lock().unwrap().effects,
+        effects,
+        "keeping the identity changed the gateway"
+    );
+
+    let destroyed = lifecycle
+        .deployment
+        .destroy(&lifecycle.cancel)
+        .await
+        .unwrap();
+    assert_eq!(destroyed.outcome, Outcome::Destroyed);
+    assert_eq!(
+        state_identity(state).as_ref(),
+        Some(&recorded),
+        "destroy removed the identity"
+    );
+}
+
 /// Progress events that the deployment's callback records.
 type Recorded<T> = std::sync::Arc<std::sync::Mutex<Vec<T>>>;
 

@@ -415,6 +415,8 @@ async fn partial_destroy_retains_storage(s: &Scenario) {
                 .keys()
                 .map(move |name| format!("{kind}.{name}"))
         })
+        // Destroy keeps the deployment identity without reporting it.
+        .filter(|address| address != "terraform_data.identity")
         .collect();
     retained.sort();
     assert_eq!(result["retained"], json!(retained));

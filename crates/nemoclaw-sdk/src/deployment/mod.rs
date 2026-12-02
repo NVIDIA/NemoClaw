@@ -311,6 +311,21 @@ impl Deployment {
             Some(record) => record,
             None => Record::new(document.clone())?,
         };
+        if fresh {
+            // An OpenTofu state that outlived intent.json still names the
+            // deployment's objects; new generations would name others.
+            self.state_bindings(
+                &bundle,
+                &store,
+                &record.document,
+                &record.generations,
+                cancel,
+            )
+            .await?;
+            if let Some(identity) = store.state_identity() {
+                record.adopt(identity)?;
+            }
+        }
         if record.destroying() {
             return Err(Error::Conflict(
                 "unfinished destroy; rerun destroy before another operation",
@@ -386,12 +401,16 @@ impl Deployment {
                 .map(str::to_owned),
             openshell_registration: openshell_cli::registration(&document),
         });
-        let compiled =
+        let mut compiled =
             compile::deployment_graph(&document, &record.generations, &bundle.manifest.version)?;
+        record.identity().declare(&mut compiled.graph)?;
         (self.progress)(Progress::Validating);
         self.initialize(&bundle, &store, &compiled.graph, cancel)
             .await?;
         let bindings = store.bindings(&bundle.tofu(), cancel).await?;
+        if let Some(identity) = store.state_identity() {
+            record.check_identity(&identity)?;
+        }
         let expected = expected_bindings(&compiled, &bindings)?;
         (self.progress)(Progress::Planning);
         // Apply resolves every credential before it changes anything. Plan

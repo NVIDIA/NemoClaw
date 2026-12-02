@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+pub(crate) mod identity;
 mod observations;
 #[cfg(test)]
 mod tests;
 pub(crate) use observations::parse_resources;
 
 use crate::{Error, compile::Generations, config::Document};
+use identity::Identity;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -263,6 +265,37 @@ impl Record {
     pub fn destroyed(&self) -> bool {
         self.destroyed
     }
+    /// The identity the deployment's OpenTofu state keeps.
+    pub fn identity(&self) -> Identity {
+        Identity {
+            generations: self.generations.clone(),
+            docker_desktop: self.docker_desktop,
+        }
+    }
+    /// Take the identity of a deployment whose OpenTofu state outlived
+    /// `intent.json`, so this new record names the deployment's objects.
+    pub fn adopt(&mut self, identity: Identity) -> Result<(), Error> {
+        let document = self.document.clone();
+        self.generations = identity.generations;
+        self.docker_desktop = identity.docker_desktop;
+        self.allocate_missing_generations(&document)
+    }
+    /// Refuse an OpenTofu state whose identity differs from this record's.
+    /// The record can add generations and an engine fact the state doesn't
+    /// have yet; the apply writes them.
+    pub fn check_identity(&self, identity: &Identity) -> Result<(), Error> {
+        if identity
+            .generations
+            .iter()
+            .any(|(kind, generation)| self.generations.get(kind) != Some(generation))
+            || (identity.docker_desktop.is_some() && identity.docker_desktop != self.docker_desktop)
+        {
+            return Err(Error::Conflict(
+                "the deployment identity in OpenTofu state differs from intent.json; retain both for recovery",
+            ));
+        }
+        Ok(())
+    }
     fn validate(&self) -> Result<(), Error> {
         if self.version != RECORD_VERSION {
             return Err(Error::StateFromOtherRelease {
@@ -366,6 +399,9 @@ pub(crate) struct StateBinding {
     /// The ID Fabric gave an agent's running runtime.
     #[serde(default, deserialize_with = "nullable")]
     pub runtime_id: String,
+    /// A `terraform_data` resource's input, such as the identity's JSON.
+    #[serde(default, deserialize_with = "nullable")]
+    pub input: String,
     #[serde(skip)]
     pub deposed: BTreeMap<String, String>,
 }
@@ -427,6 +463,8 @@ impl StateBinding {
 pub(crate) struct Store {
     pub directory: PathBuf,
     lock: File,
+    /// The identity the OpenTofu state kept when `bindings` last read it.
+    identity: std::sync::Mutex<Option<Identity>>,
 }
 impl Drop for Store {
     fn drop(&mut self) {
@@ -464,6 +502,7 @@ impl Store {
         Ok(Self {
             directory: directory.into(),
             lock,
+            identity: std::sync::Mutex::new(None),
         })
     }
     pub fn load(&self) -> Result<Option<Record>, Error> {
@@ -499,7 +538,19 @@ impl Store {
         tofu: &Path,
         cancel: &crate::CancellationToken,
     ) -> Result<BTreeMap<String, StateBinding>, Error> {
-        bindings(&self.directory, tofu, cancel).await
+        // The identity names resources rather than being one: keep it apart,
+        // so every caller sees only the deployment's resource bindings.
+        let mut bindings = bindings(&self.directory, tofu, cancel).await?;
+        let identity = bindings
+            .remove(identity::ADDRESS)
+            .map(|binding| Identity::parse(&binding.input))
+            .transpose()?;
+        *self.identity.lock().expect("state identity") = identity;
+        Ok(bindings)
+    }
+    /// The identity the OpenTofu state kept when `bindings` last read it.
+    pub fn state_identity(&self) -> Option<Identity> {
+        self.identity.lock().expect("state identity").clone()
     }
 }
 pub(crate) fn schema_environment(directory: &Path) -> BTreeMap<String, String> {
@@ -634,6 +685,7 @@ fn parse_bindings(bytes: &[u8]) -> Result<BTreeMap<String, StateBinding>, Error>
                 binding.environment = attributes.environment;
                 binding.service_urls = attributes.service_urls;
                 binding.runtime_id = attributes.runtime_id;
+                binding.input = attributes.input;
             }
         }
     }

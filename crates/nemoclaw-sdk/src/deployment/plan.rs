@@ -247,6 +247,20 @@ pub(super) fn check_plan(
         if observation(change, &mut observations, allowed, false)? {
             continue;
         }
+        if change.address == crate::state::identity::ADDRESS {
+            // Bookkeeping: writing the identity isn't a change to report.
+            if change.deposed.is_some()
+                || !matches!(
+                    change.change.actions.as_slice(),
+                    [action] if ["no-op", "create", "update"].contains(&action.as_str())
+                )
+            {
+                return Err(Error::Conflict(
+                    "plan would remove or replace the deployment identity",
+                ));
+            }
+            continue;
+        }
         if reconstructible(&change.address) || disposable(&change.address) {
             // OpenTofu state and provider refresh own physical identities,
             // absence and replacement cleanup. The SDK only checks graph scope.
@@ -419,6 +433,15 @@ pub(super) fn check_destroy_plan(
     let mut cleanup_seen = BTreeSet::new();
     for change in &plan.resource_changes {
         if observation(change, &mut observations, allowed, true)? {
+            continue;
+        }
+        if change.address == crate::state::identity::ADDRESS {
+            // Destroy keeps the identity with the retained storage it names.
+            if change.deposed.is_some() || change.change.actions != ["no-op"] {
+                return Err(Error::Conflict(
+                    "destroy plan would change the deployment identity",
+                ));
+            }
             continue;
         }
         let expected = allowed.get(&change.address).ok_or(Error::Conflict(

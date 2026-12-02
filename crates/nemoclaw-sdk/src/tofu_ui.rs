@@ -77,6 +77,10 @@ impl Ui {
             Some("apply_errored") => "failed",
             _ => return,
         };
+        // Writing the deployment identity is bookkeeping, not a resource change.
+        if value["hook"]["resource"]["addr"] == crate::state::identity::ADDRESS {
+            return;
+        }
         // Forward fixed kind labels and bounded graph identities, never provider
         // messages, physical IDs, outputs, or arbitrary configuration values.
         let kind = value["hook"]["resource"]["resource_type"].as_str();
@@ -215,6 +219,26 @@ mod tests {
                 elapsed: Duration::from_secs(30)
             }]
         );
+    }
+
+    #[test]
+    fn writing_the_deployment_identity_reports_no_progress() {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let events = received.clone();
+        let mut ui = Ui::new(Arc::new(move |event| events.lock().unwrap().push(event)));
+        ui.feed(b"{\"type\":\"version\",\"ui\":\"1.0\"}\n");
+        for kind in ["apply_start", "apply_complete"] {
+            let line = serde_json::json!({
+                "type": kind,
+                "hook":{"resource":{"resource_type":"terraform_data", "addr":"terraform_data.identity"},
+                    "action":"create", "elapsed_seconds":0}
+            })
+            .to_string()
+                + "\n";
+            ui.feed(line.as_bytes());
+        }
+        ui.finish().unwrap();
+        assert_eq!(*received.lock().unwrap(), []);
     }
 
     #[test]

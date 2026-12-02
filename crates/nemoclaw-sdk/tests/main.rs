@@ -82,6 +82,8 @@ mod hardware_discovery;
 mod hardware_profiles;
 #[path = "harness_references.rs"]
 mod harness_references;
+#[path = "identity_state.rs"]
+mod identity_state;
 #[path = "inference_connection.rs"]
 mod inference_connection;
 #[path = "inference_discovery.rs"]

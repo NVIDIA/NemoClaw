@@ -38,14 +38,21 @@ impl Deployment {
                 cancel,
             )
             .await?;
+        if let Some(identity) = store.state_identity() {
+            record.check_identity(&identity)?;
+        }
         record.reconcile_pending_creations(&bindings);
         validate_teardown_state(&record, &bindings)?;
-        let compiled = compile::compile_teardown(
+        let mut compiled = compile::compile_teardown(
             &record.document,
             &record.generations,
             &bundle.manifest.version,
             &bindings.keys().cloned().collect(),
         )?;
+        // Destroy keeps the identity, unchanged, with the retained storage.
+        if let Some(identity) = store.state_identity() {
+            identity.declare(&mut compiled.graph)?;
+        }
         let mut result = OperationResult::planned(Vec::new());
         result.describe_sources(&record.document)?;
         result.retained.extend(compiled.retained.iter().cloned());

@@ -19,7 +19,7 @@ They are implementation details for identifying retained state, not a manual edi
 |---|---|
 | `intent.json` | Desired document, ownership generations, digest, and operation progress |
 | `deployment.lock` | Excludes concurrent NemoClaw operations on this state directory |
-| `terraform.tfstate` | OpenTofu resource state and durable bindings |
+| `terraform.tfstate` | OpenTofu resource state, durable bindings, and the deployment's identity: its resource generations and engine facts |
 | `main.tf.json`, `providers.tfrc` | SDK-generated graph and provider configuration |
 | `helm-recovery.json` | Private checkpoint for a bound Helm release during destroy; keep it with the OpenTofu state until recovery or removal completes |
 | `kubernetes/` | Managed Kubernetes ownership receipt, development issuer key material, and gateway client credentials |
@@ -28,6 +28,7 @@ The [state store](../../crates/nemoclaw-sdk/src/state/mod.rs), [deployment lifec
 Keep the whole directory after failure.
 Deleting state doesn't establish that its runtime resources are absent.
 The local lock doesn't exclude other clients of the same gateway.
+If `intent.json` is lost but `terraform.tfstate` remains, plan and apply take the identity from the OpenTofu state, so the same YAML names the same resources; `destroy`, `export`, and `osh` still need `intent.json`.
 State records carry a format version.
 The SDK rejects a different version without rewriting the directory or adopting its resources.
 
