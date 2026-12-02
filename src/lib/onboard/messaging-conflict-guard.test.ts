@@ -11,6 +11,7 @@ import {
   tgBinding,
   tgChannel,
 } from "../../../test/helpers/messaging-conflict-fixtures";
+import { withAcceptedMessagingConflicts } from "../messaging/applier/conflict-detection/accepted-conflicts";
 import { SLACK_SOCKET_MODE_GATEWAY_CONFLICT_HOOK_HANDLER_ID } from "../messaging/channels/slack/hooks";
 import { TEAMS_HOST_FORWARD_PORT_CONFLICT_HOOK_HANDLER_ID } from "../messaging/channels/teams/hooks";
 import type { SandboxMessagingPlan } from "../messaging/manifest";
@@ -362,5 +363,89 @@ describe("enforceMessagingChannelConflicts — Microsoft Teams host port axis", 
     );
     expect(checkPortAvailable).toHaveBeenCalledWith(3978);
     expect(promptContinue).not.toHaveBeenCalled();
+  });
+});
+
+describe("enforceMessagingChannelConflicts — conflicts accepted by channels add --force (#14072)", () => {
+  const ALICE_TELEGRAM = [{ channel: "telegram", sandbox: "alice" }];
+  const telegramPlan = (sandboxName: string) =>
+    makePlan(sandboxName, { channels: [tgChannel()], credentialBindings: [tgBinding("shared")] });
+  const sharedTelegramDeps = (others: readonly string[]) =>
+    makeDeps({
+      currentPlan: telegramPlan("bob"),
+      registry: {
+        listSandboxes: () => ({
+          sandboxes: others.map((name) => planEntry(name, telegramPlan(name))),
+        }),
+        updateSandbox: vi.fn(() => true),
+      },
+    });
+
+  it("passes the shared telegram credential that --force accepted for this sandbox", async () => {
+    const { deps, error, exit } = sharedTelegramDeps(["alice"]);
+
+    await withAcceptedMessagingConflicts("bob", ALICE_TELEGRAM, () =>
+      enforceMessagingChannelConflicts(deps as never),
+    );
+
+    expect(error).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { scope: "outside the offered rebuild", run: (check: () => Promise<void>) => check() },
+    {
+      scope: "for another sandbox",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("carol", ALICE_TELEGRAM, check),
+    },
+    {
+      scope: "for another sandbox's conflict",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("bob", [{ channel: "telegram", sandbox: "carol" }], check),
+    },
+    {
+      scope: "for another channel",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("bob", [{ channel: "discord", sandbox: "alice" }], check),
+    },
+  ])("still aborts the shared telegram credential accepted $scope", async ({ run }) => {
+    const { deps, error, exit } = sharedTelegramDeps(["alice"]);
+
+    await expect(run(() => enforceMessagingChannelConflicts(deps as never))).rejects.toBeInstanceOf(
+      AbortError,
+    );
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Sandbox 'alice' uses the same telegram credential"),
+    );
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("still aborts a conflict with a sandbox that --force did not accept", async () => {
+    const { deps, error, exit } = sharedTelegramDeps(["alice", "carol"]);
+
+    await expect(
+      withAcceptedMessagingConflicts("bob", ALICE_TELEGRAM, () =>
+        enforceMessagingChannelConflicts(deps as never),
+      ),
+    ).rejects.toBeInstanceOf(AbortError);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Sandbox 'carol' uses the same telegram credential"),
+    );
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining("Sandbox 'alice'"));
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("still aborts a pre-enable conflict on the channel --force accepted", async () => {
+    const { deps, error } = makeDeps();
+
+    await expect(
+      withAcceptedMessagingConflicts("bob", [{ channel: "slack", sandbox: "alice" }], () =>
+        enforceMessagingChannelConflicts(deps as never),
+      ),
+    ).rejects.toBeInstanceOf(AbortError);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Slack Socket Mode is already enabled for sandbox 'alice'"),
+    );
   });
 });

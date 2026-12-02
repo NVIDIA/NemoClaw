@@ -20,6 +20,7 @@ import {
   getActiveChannelIdsFromPlan,
   MessagingSetupApplier,
 } from "../messaging/applier";
+import { isAcceptedMessagingConflict } from "../messaging/applier/conflict-detection/accepted-conflicts";
 import { createBuiltInChannelManifestRegistry } from "../messaging/channels/built-ins";
 import {
   isMessagingHookConflictError,
@@ -136,8 +137,11 @@ export async function enforceMessagingChannelConflicts(
     } catch (error) {
       abortIncompleteConflictCheck(deps, "messaging channel conflicts", error);
     }
-    if (conflicts.length > 0) {
-      for (const { channel, sandbox, reason } of conflicts) {
+    const blocking = conflicts.filter(
+      (conflict) => !isAcceptedMessagingConflict(sandboxName, conflict),
+    );
+    if (blocking.length > 0) {
+      for (const { channel, sandbox, reason } of blocking) {
         const detail =
           reason === "matching-token"
             ? `uses the same ${channel} credential`
