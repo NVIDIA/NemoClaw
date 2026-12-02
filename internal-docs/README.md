@@ -29,6 +29,7 @@ Use the [public guide](../docs/README.md) for deployment tasks. The pages here r
 | Authoring, ownership, and validation | [Authoring domain](design/authoring-domain.md) |
 | Partial-document onboarding | [Onboarding journeys](design/onboarding-journeys.md) |
 | SDK, OpenTofu, and retained state | [Architecture](design/architecture.md) and [apply flow](design/apply-flow.md) |
+| Moving deployment state into OpenTofu's state (proposed) | [Deployment state](design/deployment-state.md) |
 | Process lifetime and Fabric ownership | [Runtime](design/runtime.md) and [Fabric management](design/fabric-management.md) |
 | Engine, network, and model placement | [Execution targets](design/execution-targets.md) |
 | Recipe artifacts | [Recipes](design/recipes.md) |

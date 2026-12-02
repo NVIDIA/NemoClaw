@@ -1,0 +1,101 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Deployment State in OpenTofu
+
+This note proposes how a CLI deployment's state moves into OpenTofu's state, so that an OpenTofu backend can hold all of it (#14997, part of #14952).
+It is under review; the [architecture guide](architecture.md) describes current behavior.
+Hand-written HCL already keeps everything in OpenTofu's state and does not change.
+
+## Current Stores
+
+A CLI deployment keeps state in four local places, and an OpenTofu backend can hold only the second:
+
+| Store | Holds | Read by |
+|---|---|---|
+| `intent.json` | The identity: per-kind resource generations and the `dockerDesktop` engine fact. The journal: pending creations, destroy progress, and success. The last applied document | Every operation. `destroy`, `export`, `plan --destroy`, and `osh` take no YAML and read the document here |
+| `terraform.tfstate` | Resource bindings | OpenTofu, and four SDK paths that read the file: [bindings](../../crates/nemoclaw-sdk/src/state/mod.rs), [state bindings](../../crates/nemoclaw-sdk/src/deployment/mod.rs), [export](../../crates/nemoclaw-sdk/src/deployment/export.rs), and [Helm recovery](../../crates/nemoclaw-sdk/src/deployment/runtime/helm_recovery.rs) |
+| `kubernetes/` | The ownership receipt, which records the namespace's and every created object's UID, the development issuer's keys, and the gateway's client credentials | The providers, through `NEMOCLAW_KUBERNETES_STATE` |
+| `deployment.lock` | A file lock | Every operation |
+
+## Decisions
+
+### Identity
+
+A `terraform_data.identity` resource in the deployment's graph holds the generations and the engine facts.
+The first apply writes it, and the SDK reads it back from the state before it compiles.
+`intent.json` keeps a copy, because a plan before the first apply allocates the generations and cannot write state.
+When the two disagree, the SDK refuses to continue.
+When only the state has it, as after `intent.json` is lost, the SDK uses the state's.
+
+The SDK keeps allocating the generations.
+The providers' [generated `generation`](../../crates/openshell-provider/src/lib.rs), which hand-written HCL uses, is known only after a resource exists, but the SDK needs every generation before it plans: it compiles them into desired values, ownership checks compare them, and the pending-creation journal records them.
+
+The resource is bookkeeping.
+Plan does not report it, destroy keeps it with the retained storage that the generations name, and `nemoclaw compile` leaves it out.
+A deployment that an earlier release applied gets it from `intent.json` at its next apply, and its plans report no changes before then.
+Reading a record that an earlier release wrote stays with #14768.
+
+### Journal
+
+The journal stays in `intent.json`, on the machine that ran the operation.
+OpenTofu writes state only while it applies, and the SDK records pending creations before OpenTofu starts.
+Without the journal, another machine cannot tell a creation whose reply was lost from a missing object, so an interrupted apply is finished on the machine that ran it.
+Revisit this once #14726's request IDs make resending a lost creation safe.
+
+### Last Applied Document
+
+A `terraform_data.document` resource holds the last applied document, and every other resource depends on it, so OpenTofu records a changed document before it changes anything else.
+That keeps what `intent.json` gives today: after a failed apply, destroy still covers what the apply created.
+`destroy`, `export`, `plan --destroy`, and `osh` read it with `tofu show -json`, so they work without YAML on any machine that reaches the state.
+Like the identity, plan does not report it.
+
+### Lock
+
+`deployment.lock` stays, for operations on one machine.
+With a backend, OpenTofu locks the state for each command, and an apply whose saved plan another machine made stale fails with `Saved plan is stale`.
+Operations that interleave between commands therefore fail instead of applying an outdated plan, and NemoClaw adds no lock of its own to the backend.
+
+### Backends
+
+The document names the backend, in an optional `spec.state` field, rather than a CLI option.
+A machine that applies the YAML without such an option would find no state and create a second deployment with new generations.
+Secret settings are environment references, like other credentials; the SDK writes the backend block into the graph and passes the secrets to `tofu init` with `-backend-config`.
+The local backend stays the default.
+CI tests the local and `kubernetes` backends; others pass through untested.
+
+A non-local backend requires state encryption, because the state then holds the identity, the document, and the Kubernetes material.
+OpenTofu reads its encryption configuration from `TF_ENCRYPTION`, which the SDK passes through to OpenTofu.
+The four SDK paths that read `terraform.tfstate` read the state with `tofu show -json` or `tofu state pull` instead.
+
+### Kubernetes Material
+
+The receipt and the development issuer's keys move into the state of the resources that create them, as sensitive attributes.
+OpenTofu keeps a resource's partial state when an apply fails, which the receipt needs, because it records objects as they are created.
+They do not go into the cluster: anyone who can create Secrets in a shared namespace could plant a matching receipt, and the receipt is what proves ownership.
+With a backend, the development issuer's private key then lives in the encrypted state instead of only on the operator's machine, and the documentation must say so.
+The gateway's client credentials stay where the chart keeps them, in the `GATEWAY-client-tls` Secret, and the SDK reads them from the cluster instead of copying them into the state directory.
+
+### Recovery
+
+With a backend, losing the local directory loses only the journal.
+With the local backend, the operator restores a backup of the state directory (#14995).
+NemoClaw adds no adoption command and keeps refusing `tofu import` (#14699, question 2): labels alone can be planted, and a proof of ownership that survives losing the state would need a secret kept somewhere else.
+#15001 stays deferred until a deployment needs it.
+
+## Order
+
+1. #14998 moves the identity. It does not need #14726.
+2. #14999 moves the Kubernetes material.
+3. #15000 adds `spec.state`, the document resource, encryption, and the four read paths, after #14998 and #14999.
+4. #15001 stays deferred.
+
+## Checked on k3s
+
+On 2026-12-02, with the bundle's OpenTofu 1.13.10 and NemoClaw's provider settings, which install providers only from the bundle:
+
+- `terraform_data` needs no provider installation.
+- The `kubernetes` backend keeps the state in a Secret, `tfstate-default-SUFFIX`, and locks it with a Lease, `lock-tfstate-default-SUFFIX`.
+- With `TF_ENCRYPTION` set, the stored state is encrypted, and `tofu state pull` and `tofu show -json` read it decrypted.
+- While one working directory's apply held the lock, another's plan failed with `Error acquiring the state lock`.
+- After one working directory applied a change, another's saved plan failed with `Saved plan is stale`.
