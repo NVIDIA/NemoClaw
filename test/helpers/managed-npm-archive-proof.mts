@@ -12,6 +12,9 @@ import { gzipSync } from "node:zlib";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import { rawEntry, record } from "./backup-archive-fixture.ts";
+import { verifyManagedNpmCommands } from "./managed-npm-command-proof.mts";
+
+process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES = "1";
 
 const npmRoot = path.resolve(process.argv[2]!);
 const load = async (filename: string) =>
@@ -56,8 +59,39 @@ const server = createServer((request, response) => {
   } else response.end(remoteBody);
 });
 try {
+  await verifyManagedNpmCommands(npmRoot, scratch);
   await fs.mkdir(destination);
   await fs.writeFile(sentinel, "preserved");
+  const operatorArchive = gzipSync(
+    Buffer.concat([
+      rawEntry({
+        name: "package/package.json",
+        body: Buffer.from('{"name":"operator-plugin","version":"1.0.0"}'),
+      }),
+      rawEntry({
+        name: "package/payload",
+        body: Buffer.from("native payload"),
+        link: "ignored-by-native-reader",
+      }),
+      Buffer.alloc(1024),
+    ]),
+  );
+  process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES = "0";
+  try {
+    const operatorContents = await getContents(
+      { name: "operator-plugin", version: "1.0.0" },
+      operatorArchive,
+    );
+    assert(operatorContents.entryCount > 0);
+    const operatorDiff = await readTarballs([{ item: operatorArchive, prefix: "a/" }]);
+    assert.match(operatorDiff.refs.get("a/package.json").content, /operator-plugin/);
+  } finally {
+    process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES = "1";
+  }
+  await assert.rejects(
+    getContents({ name: "operator-plugin", version: "1.0.0" }, operatorArchive),
+    /Non-link entry has link metadata/,
+  );
   await fs.writeFile(archivePath, valid);
   const cache = path.join(scratch, "cache");
   await assert.rejects(
@@ -235,6 +269,7 @@ try {
         name.startsWith("node-gyp-tmp-"),
     ),
     false,
+    `Archive scratch remains: ${JSON.stringify(await fs.readdir(scratch))}`,
   );
   console.log(
     JSON.stringify({

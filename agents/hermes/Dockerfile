@@ -202,6 +202,7 @@ FROM hermes-managed-teams-${NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION}-wheels AS h
 
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE} AS hermes-system
+ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=1
 
 # Keep the stock-image lazy dependency target when a published base image lags
 # Dockerfile.base. The final stage also creates and verifies the directory.
@@ -1563,3 +1564,6 @@ RUN SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
     && if [ -d /sandbox/.hermes/scripts/whatsapp-bridge ]; then \
         node /usr/local/libexec/nemoclaw-hermes-sharp-security.mts /sandbox/.hermes/scripts/whatsapp-bridge; \
     fi
+
+# Operator package operations retain their native archive handling.
+ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=0

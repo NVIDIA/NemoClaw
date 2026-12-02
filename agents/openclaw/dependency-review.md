@@ -70,6 +70,23 @@ The validator child has a 120-second CPU limit and a 125-second wall deadline.
 Linux also limits its address space to 512 MiB. Tighter inherited limits remain effective.
 
 `patch-npm-archive-ingress.mts` verifies the original source hashes before changing pacote extraction, package-content inspection, libnpmdiff and node-gyp.
+Managed package operations set `NEMOCLAW_MANAGED_NPM_ARCHIVES=1` before invoking npm or OpenClaw.
+The package guards cover pacote extraction, package listing, both diff inputs and staged-package manifest selection.
+Managed diffs wait for both archive reads to finish cleanup before reporting a failure.
+Image builds enable the guards and reset the setting before shipping the image.
+Managed messaging and optional-plugin installers enable the guards explicitly when invoked later.
+Operator-selected plugin installs and updates retain native package archive handling.
+The OpenClaw CLI wrapper emits one nonblocking warning before those operations when its tar 7 reader is affected or its version is unknown.
+The warning preserves the command arguments, output and exit status. It does not audit plugin code or dependencies.
+The warning task does not claim remediation of operator-selected plugin archive exposure.
+The reviewed cache seeder authenticates archive bytes against lockfile SRI before storing them.
+The package guard validates the original bytes without repacking them, so it does not create a second archive identity.
+The final Hermes recipe installs npm 12.0.2 and reasserts its private tar 7.5.21 replacement.
+The current OpenClaw runtime, managed messaging graph and 2026.9.7 migration graph select npm 12.2.1 with private tar 7.5.22.
+The 2026.9.5 migration graph has no private npm copy; its image-build npm remains a separate caller.
+`managed-npm-command-proof.mts` exercises real offline install and ci commands, transitive dependencies, disabled scripts, package listing, both diff inputs and staged manifest selection.
+It rejects malformed input, denies source substitution, checks the trailing file and requires clean retry and scratch cleanup.
+These caller proofs do not replace final-image qualification on Linux amd64 and arm64.
 Pacote validates before emptying the destination.
 Node-gyp verifies downloaded checksums before parsing and preserves an existing header cache when validation fails.
 `patch-openclaw-backup-archive.mts` checks reviewed function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.

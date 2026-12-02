@@ -96,7 +96,13 @@ export function singleNpmPackResult(value: unknown): Record<string, unknown> | u
 function runNpm(args: readonly string[], request: ReviewedNpmArchiveRequest): string {
   const result = spawnSync(request.npmExecutable ?? "npm", args, {
     encoding: "utf-8",
-    env: request.env,
+    env: {
+      ...process.env,
+      ...request.env,
+      NEMOCLAW_MANAGED_NPM_ARCHIVES: "1",
+      NPM_CONFIG_IGNORE_SCRIPTS: "true",
+      npm_config_ignore_scripts: "true",
+    },
     maxBuffer: NPM_OUTPUT_MAX_BUFFER,
     stdio: ["ignore", "pipe", "pipe"],
   });

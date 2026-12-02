@@ -47,6 +47,13 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
+    pattern: /(?:^|\/)scripts\/openclaw-cli-wrapper\.sh$/,
+    testsToRun: runTests(
+      "test/agents/openclaw/operator-plugin-archive-warning.test.ts",
+      "test/agents/openclaw/openclaw-lifecycle-policy.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
     testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
   },
@@ -61,7 +68,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)test\/helpers\/(?:openclaw-backup|managed-npm|managed-worker|managed-embedded)-archive-proof\.mts$/,
+      /(?:^|\/)test\/helpers\/(?:(?:openclaw-backup|managed-npm|managed-worker|managed-embedded)-archive-proof|managed-npm-command-proof)\.mts$/,
     testsToRun: runTests("test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts"),
   },
   {

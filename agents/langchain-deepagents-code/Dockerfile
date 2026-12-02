@@ -22,6 +22,7 @@ COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-di
 
 # hadolint ignore=DL3006
 FROM ${BASE_IMAGE} AS langchain-deepagents-code-system
+ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=1
 
 # The supplied base may end as a non-root runtime user. Reset the build user
 # explicitly before installing the root-owned managed-startup handoff.
@@ -414,3 +415,6 @@ RUN test ! -e /sandbox/.npm && test ! -L /sandbox/.npm
 USER ${NEMOCLAW_MANAGED_IMAGE_RUNTIME_USER}
 ENTRYPOINT ["/usr/local/bin/nemoclaw-start"]
 CMD ["/bin/bash"]
+
+# Operator package operations retain their native archive handling.
+ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=0

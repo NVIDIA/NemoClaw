@@ -16,6 +16,10 @@ const PACOTE_EXTRACT = `  async extract (dest) {
     return this.tarballStream((tarball) => this.#extract(dest, tarball))
   }`;
 const GUARDED_EXTRACT = `  async extract (dest) {
+    if (process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES !== '1') {
+      await this.#mkdir(dest)
+      return this.tarballStream((tarball) => this.#extract(dest, tarball))
+    }
     return this.tarballStream(async (tarball) => {
       const staged = await stageArchiveStream(tarball, 'package').catch(error => {
         error.message = 'Managed package ' + (this.spec.name || this.spec.type) + ': ' + error.message
@@ -74,6 +78,26 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     ],
   },
   {
+    file: "node_modules/libnpmdiff/lib/index.js",
+    sha256: "8762e2f0ad5d12e9e0cd2f9d00a3e93451a1f27b38d1b8e72848126c7018fabd",
+    edits: [
+      [
+        "const diff = async (specs, opts = {}) => {",
+        `const finishArchiveReads = async promises => {
+  if (process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES !== '1') return Promise.all(promises)
+  const results = await Promise.allSettled(promises)
+  const failure = results.find(result => result.status === 'rejected')
+  if (failure) throw failure.reason
+  return results.map(result => result.value)
+}
+
+const diff = async (specs, opts = {}) => {`,
+      ],
+      ["await Promise.all(specs.map", "await finishArchiveReads(specs.map"],
+      ["= await Promise.all([", "= await finishArchiveReads(["],
+    ],
+  },
+  {
     file: "lib/utils/tar.js",
     sha256: "4e2b3f4dd2d35e3eb31fe27c91ca89798e832aa813db946c8773fffab50ceae6",
     edits: [
@@ -83,7 +107,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
       ],
       [
         "const getContents = async (manifest, tarball) => {",
-        "const getContents = async (manifest, tarball) => {\n  tarball = validateArchiveBuffer(tarball, 'package')",
+        "const getContents = async (manifest, tarball) => {\n  if (process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES === '1') tarball = validateArchiveBuffer(tarball, 'package')",
       ],
     ],
   },
@@ -97,7 +121,21 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
       ],
       [
         "const untar = ({ files, refs }, { filterFiles, item, prefix }) => {",
-        "const untar = ({ files, refs }, { filterFiles, item, prefix }) => {\n  item = validateArchiveBuffer(item, 'package')",
+        "const untar = ({ files, refs }, { filterFiles, item, prefix }) => {\n  if (process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES === '1') item = validateArchiveBuffer(item, 'package')",
+      ],
+    ],
+  },
+  {
+    file: "lib/commands/stage/download.js",
+    sha256: "2db24308b3221cb1a0260c654961727c648c4490d8910c0c10c1f4c24e0546c5",
+    edits: [
+      [
+        "const tar = require('tar')",
+        "const tar = require('tar')\nconst { validateArchiveBuffer } = require('../../nemoclaw-archive.mjs')",
+      ],
+      [
+        "  async #readManifestFromTarball (tarballData) {",
+        "  async #readManifestFromTarball (tarballData) {\n    if (process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES === '1') tarballData = validateArchiveBuffer(tarballData, 'package')",
       ],
     ],
   },

@@ -77,7 +77,11 @@ export function stageReviewedArchiveWithNpm(request: NpmCacheStageRequest): void
       ],
       {
         encoding: "utf8",
-        env: { ...environment, NPM_CONFIG_UPDATE_NOTIFIER: "false" },
+        env: {
+          ...environment,
+          NPM_CONFIG_UPDATE_NOTIFIER: "false",
+          NEMOCLAW_MANAGED_NPM_ARCHIVES: "1",
+        },
         maxBuffer: 16 * 1024 * 1024,
         timeout: 30_000,
         stdio: ["ignore", "pipe", "pipe"],

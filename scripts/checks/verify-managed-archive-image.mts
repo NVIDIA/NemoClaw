@@ -11,6 +11,11 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(import.meta.dirname, "../..");
 
 function qualifyInstalledArchives(agent: string) {
+  assert.equal(
+    process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES,
+    "0",
+    "The final image must preserve native operator package handling",
+  );
   process.env.TMPDIR = "/tmp";
   const deadline = Date.now() + 10 * 60_000;
   const npmRoots = new Set<string>();

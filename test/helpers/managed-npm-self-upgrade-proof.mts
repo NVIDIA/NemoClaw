@@ -10,6 +10,8 @@ import { upgradeBundledNpm } from "../../scripts/upgrade-bundled-npm.mts";
 import { patchBundledNpmTar } from "../../scripts/patch-bundled-npm-tar.mts";
 import { patchNpmArchiveIngress } from "../../scripts/lib/patch-npm-archive-ingress.mts";
 
+process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES = "1";
+
 const source = path.resolve(process.argv[2]!);
 const archive = path.resolve(process.argv[3]!);
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-npm-upgrade-proof-"));

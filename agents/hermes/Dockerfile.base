@@ -64,6 +64,7 @@ RUN bash /scripts/security/build-perl-security-packages.sh \
     /out "${PERL_VERSION}" "${PERL_SHA256}" "${PERL_PACKAGE_REVISION}"
 
 FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea
+ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=1
 
 COPY --from=perl-builder /out /tmp/nemoclaw-native-security
 
@@ -690,3 +691,6 @@ RUN --mount=type=bind,source=agents/hermes/dependency-security-probes.py,target=
     done; \
     /opt/hermes/.venv/bin/python /usr/local/libexec/nemoclaw-hermes-dependency-security.py; \
     node /usr/local/libexec/nemoclaw-hermes-sharp-security.mts /opt/hermes/scripts/whatsapp-bridge
+
+# Operator package operations retain their native archive handling.
+ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=0

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 set -eu
+export NEMOCLAW_MANAGED_NPM_ARCHIVES=1
 case "${1:-}" in
   install)
     set -eu
