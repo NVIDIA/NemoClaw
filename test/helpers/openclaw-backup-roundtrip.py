@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+"""Check ordinary backup verification and restore with the packaged CLI."""
+
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+def check_archive(node, distribution, home):
+    cli = [node, str(distribution.parent / "openclaw.mjs"), "backup"]
+    env = {"HOME": str(home), "PATH": os.environ["PATH"], "TMPDIR": str(home),
+           "OPENCLAW_STATE_DIR": str(home / "state"), "NODE_DISABLE_COMPILE_CACHE": "1"}
+    archive = home / "sample.tar.gz"
+    root = "snapshot"
+    asset = root + "/payload/config"
+    filename = "saved-settings-" + "a" * 110 + ".json"
+    manifest = {"schemaVersion": 1, "archiveRoot": root, "createdAt": "2026-01-01T00:00:00Z",
+                "platform": "linux", "assets": [{"kind": "config", "sourcePath": "/config",
+                                                 "archivePath": asset}]}
+    payload = b'{"enabled":true}'
+    with tarfile.open(archive, "w:gz") as output:
+        for name, data in [(root + "/manifest.json", json.dumps(manifest).encode()),
+                           (asset + "/" + filename, payload)]:
+            entry = tarfile.TarInfo(name)
+            entry.size = len(data)
+            output.addfile(entry, io.BytesIO(data))
+
+    subprocess.run([*cli, "verify", archive], cwd=home, env=env, check=True, timeout=60)
+    target = home / "restored"
+    subprocess.run([*cli, "restore", archive, "--target", target],
+                   cwd=home, env=env, check=True, timeout=60)
+    assert (target / asset / filename).read_bytes() == payload
+    archive.write_bytes(b"not a gzip file")
+    rejected = subprocess.run([*cli, "verify", archive], cwd=home, env=env, timeout=60)
+    assert rejected.returncode > 0, "Expected a validation error for an unreadable backup"
+
+
+if __name__ == "__main__":
+    node, dist = sys.argv[1:]
+    distribution = Path(dist)
+    installer = Path(__file__).resolve().parents[2] / "scripts/lib/openclaw-backup/patch.py"
+    subprocess.run([sys.executable, installer, distribution, node], check=True, timeout=60)
+    subprocess.run([node, distribution.parent / "scripts/postinstall-bundled-plugins.mjs"],
+                   check=True, timeout=120, cwd=distribution.parent)
+    with tempfile.TemporaryDirectory(prefix="openclaw-backup-test-") as directory:
+        check_archive(node, distribution, Path(directory).resolve())
