@@ -198,6 +198,7 @@ def validate(stream, compressed_size, profile):
     reader = Reader(stream, compressed_size, profile)
     entries = {}
     entry_count = 0
+    record_count = 0
     file_bytes = 0
     local = {}
     global_headers = {}
@@ -216,6 +217,8 @@ def validate(stream, compressed_size, profile):
                 break
             continue
         require(null_blocks == 0, "Archive contains an incomplete end marker")
+        record_count += 1
+        require(record_count <= MAX_ENTRIES, "Archive exceeds its entry limit")
         # node-tar and Python must see identical string fields. In particular,
         # reject meaningful bytes after the first NUL in a fixed-width name.
         magic = header[257:265]
@@ -274,6 +277,8 @@ def validate(stream, compressed_size, profile):
                 require(value.isascii() and value.isdigit() and len(value) <= 16, "Invalid PAX size")
                 item.size = int(value)
             require(0 <= item.size <= MAX_ARCHIVE_BYTES, "Invalid archive entry size")
+            if item.type == tarfile.DIRTYPE:
+                item.size = 0
             if profile == "worker":
                 file_bytes += item.size
                 require(file_bytes <= 2 * 1024 * 1024 * 1024,
@@ -306,7 +311,6 @@ def validate(stream, compressed_size, profile):
                         and item.type in REGULAR_TYPES | {tarfile.DIRTYPE},
                         "Archive contains conflicting duplicate entry paths")
             entry_count += 1
-            require(entry_count <= MAX_ENTRIES, "Archive exceeds its entry limit")
             metadata_bytes += len(name.encode("utf-8")) + len(item.linkname.encode("utf-8"))
             require(metadata_bytes <= MAX_TOTAL_METADATA_BYTES, "Archive paths exceed their total byte limit")
             entries[name] = item

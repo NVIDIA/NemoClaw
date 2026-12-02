@@ -4,6 +4,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +12,8 @@ import {
   stageArchiveStream,
   stageBackupArchive,
   validateArchiveBuffer,
+  publishArchiveArtifact,
+  verifyArchiveArtifact,
 } from "../../../scripts/lib/managed-archive.mts";
 import { rawEntry, record } from "../../helpers/backup-archive-fixture";
 import { patchNpmArchiveIngress } from "../../../scripts/lib/patch-npm-archive-ingress.mts";
@@ -63,6 +66,26 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     );
     await expect(stageArchiveStream(input)).rejects.toThrow("integrity verification failed");
     expect(await fs.readdir(scratch)).toEqual([]);
+  });
+
+  it("rejects a producer error arriving after the pipeline completes", async () => {
+    const input = Readable.from([valid]);
+    const chmod = fs.chmod;
+    const spy = vi
+      .spyOn(fs, "chmod")
+      .mockImplementationOnce(chmod)
+      .mockImplementationOnce(async (filename, mode) => {
+        await chmod(filename, mode);
+        input.emit("error", new Error("late integrity failure"));
+      });
+    syncBuiltinESMExports();
+    try {
+      await expect(stageArchiveStream(input)).rejects.toThrow("late integrity failure");
+      expect(await fs.readdir(scratch)).toEqual([]);
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it("contains producer errors after staging fails before the pipeline starts", async () => {
@@ -146,6 +169,44 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
       Buffer.alloc(1024),
     ]);
     expect(validateArchiveBuffer(input)).toEqual(input);
+  });
+
+  it("treats directory sizes as zero without skipping the following entry", () => {
+    const directory = rawEntry({ name: "package/dir", type: "5", declaredSize: 4096 });
+    const input = Buffer.concat([
+      directory,
+      rawEntry({ name: "package/payload" }),
+      Buffer.alloc(1024),
+    ]);
+    expect(validateArchiveBuffer(input)).toEqual(input);
+    const unsafe = Buffer.concat([directory, rawEntry({ name: "../outside" }), Buffer.alloc(1024)]);
+    expect(() => validateArchiveBuffer(unsafe)).toThrow();
+  });
+
+  it("counts metadata records toward the archive entry limit", () => {
+    const metadata = rawEntry({ name: "PaxHeader", type: "g" });
+    const input = Buffer.concat([
+      ...Array(100_000).fill(metadata),
+      rawEntry({ name: "package/payload" }),
+      Buffer.alloc(1024),
+    ]);
+    expect(() => validateArchiveBuffer(input)).toThrow(/entry limit/);
+  });
+
+  it("publishes immutable validator bytes and rejects drift or symlinks", async () => {
+    const filename = path.join(scratch, "validator");
+    const expected = Buffer.from("reviewed bytes");
+    expect(verifyArchiveArtifact(filename, expected)).toBe(false);
+    publishArchiveArtifact(filename, expected);
+    publishArchiveArtifact(filename, expected);
+    expect(verifyArchiveArtifact(filename, expected)).toBe(true);
+    expect((await fs.stat(filename)).mode & 0o777).toBe(0o444);
+    expect(() => publishArchiveArtifact(filename, Buffer.from("drift"))).toThrow(/drifted/);
+    const link = path.join(scratch, "link");
+    await fs.symlink(filename, link);
+    expect(() => verifyArchiveArtifact(link, expected)).toThrow();
+    expect(() => publishArchiveArtifact(link, expected)).toThrow();
+    expect(await fs.readFile(filename)).toEqual(expected);
   });
 
   it("advances past ignored PAX attributes before validating the next record", () => {

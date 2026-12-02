@@ -8,6 +8,11 @@ import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { stageBackupArchive } from "../../../scripts/lib/managed-archive.mts";
+import {
+  backupPrepareGuard,
+  EMBEDDED_BACKUP_GUARDS,
+  SPLIT_BACKUP_RESTORE_GUARDS,
+} from "../../../scripts/lib/managed-backup-archive.mts";
 
 import {
   archive,
@@ -41,6 +46,50 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
     await expect(stageBackupArchive(await input(bytes))).rejects.toThrow(reason);
     expect(await readdir(scratch)).toEqual(["input.tgz"]);
   }
+
+  it("keeps the original archive path in generated backup verification errors", async () => {
+    const [, guard] = backupPrepareGuard("resolveUserPath");
+    const moduleUrl =
+      "data:text/javascript;base64," +
+      Buffer.from(
+        `const resolveUserPath=value=>value;export ${guard}archive){throw new Error("Native verification failed: "+archive)}`,
+      ).toString("base64");
+    const { prepareBackupArchive: prepare } = await import(/* @vite-ignore */ moduleUrl);
+    const filename = await input(Buffer.from("invalid archive"));
+    await expect(prepare(filename)).rejects.toThrow(
+      `Backup archive verification failed: ${filename}.`,
+    );
+    await writeFile(filename, archive([{ name: ASSET + "/payload", body: Buffer.from("saved") }]));
+    await expect(prepare(filename)).rejects.toThrow(`Native verification failed: ${filename}`);
+    expect(await readdir(scratch)).toEqual(["input.tgz"]);
+  });
+
+  it.each(["embedded", "split"] as const)(
+    "reports completed %s restores without success output when cleanup fails",
+    async (variant) => {
+      const embedded = variant === "embedded";
+      const guards = embedded ? EMBEDDED_BACKUP_GUARDS : SPLIT_BACKUP_RESTORE_GUARDS;
+      const start = embedded ? guards[2]![1] : guards[0]![1];
+      const end = embedded ? guards[4]![1] : guards[2]![1];
+      const parameters = embedded ? "Ot,Kt" : "e,t";
+      const result = embedded ? "Ln" : "u";
+      const prepareName = embedded ? "prepareBackupArchive" : "T";
+      const restore = new Function(
+        prepareName,
+        `async function restore(${parameters}){${start}const ${result}={restored:true};${end} unused;return restore;`,
+      )(async () => ({
+        result: {},
+        dispose: async () => {
+          throw new Error("cleanup denied");
+        },
+      }));
+      const log = vi.fn();
+      await expect(restore({ log }, { archive: "backup.tgz" })).rejects.toThrow(
+        "Backup restore completed, but staging cleanup failed",
+      );
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
 
   it("stages gzip bytes once and preserves long names and internal links", async () => {
     const longName = "x".repeat(160);
@@ -175,11 +224,16 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
   });
 
   it("rejects truncated compression input without killing its parent", async () => {
-    await reject(Buffer.from([0x28, 0xb5, 0x2f, 0xfd]));
+    const compressed = gzipSync(archive([{ name: ASSET + "/file", body: Buffer.from("saved") }]));
+    await reject(compressed.subarray(0, compressed.length - 8));
     const staged = await stageBackupArchive(
       await input(archive([{ name: ASSET + "/file", body: Buffer.from("retry") }])),
     );
     await staged.dispose();
     expect(await readdir(scratch)).toEqual(["input.tgz"]);
+  });
+
+  it("rejects unsupported compression before parser handoff", async () => {
+    await reject(Buffer.from([0x28, 0xb5, 0x2f, 0xfd]));
   });
 });

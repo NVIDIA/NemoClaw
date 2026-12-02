@@ -9,9 +9,9 @@ export function backupPrepareGuard(resolver: string): readonly [string, string] 
     `async function prepareBackupArchive(nemoclawArchive,nemoclawSnapshots){
 ${ARCHIVE_STAGING_PRELUDE}
 const nemoclawOriginal=${resolver}(nemoclawArchive);
-const nemoclawInput=await nemoclawStageArchive(nemoclawOriginal,"backup");
-try{const nemoclawPrepared=await nemoclawNativePrepareBackup(nemoclawInput.archivePath,nemoclawSnapshots);return {...nemoclawPrepared,result:{...nemoclawPrepared.result,archivePath:nemoclawOriginal},validatedArchivePath:nemoclawInput.archivePath,dispose:nemoclawInput.dispose}}
-catch(nemoclawError){await nemoclawInput.dispose();throw nemoclawError}
+let nemoclawInput;
+try{nemoclawInput=await nemoclawStageArchive(nemoclawOriginal,"backup");const nemoclawPrepared=await nemoclawNativePrepareBackup(nemoclawInput.archivePath,nemoclawSnapshots);return {...nemoclawPrepared,result:{...nemoclawPrepared.result,archivePath:nemoclawOriginal},validatedArchivePath:nemoclawInput.archivePath,dispose:nemoclawInput.dispose}}
+catch(nemoclawError){let nemoclawDetail=nemoclawError instanceof Error?nemoclawError.message:String(nemoclawError);if(nemoclawInput){nemoclawDetail=nemoclawDetail.split(nemoclawInput.archivePath).join(nemoclawOriginal);await nemoclawInput.dispose()}throw new Error("Backup archive verification failed: "+nemoclawOriginal+". "+nemoclawDetail)}
 }
 async function nemoclawNativePrepareBackup(`,
   ];
@@ -31,7 +31,7 @@ export const EMBEDDED_BACKUP_GUARDS = [
   ),
   [
     "let{result:_n,hardlinkTargets:Dn,symbolicLinks:kn,regularFileExtractionBytes:Pn}=await prepareBackupArchive(Kt.archive);",
-    "const nemoclawPrepared=await prepareBackupArchive(Kt.archive);try{let{result:_n,hardlinkTargets:Dn,symbolicLinks:kn,regularFileExtractionBytes:Pn}=nemoclawPrepared;",
+    "const nemoclawPrepared=await prepareBackupArchive(Kt.archive);let nemoclawCleanupAttempted=false;try{let{result:_n,hardlinkTargets:Dn,symbolicLinks:kn,regularFileExtractionBytes:Pn}=nemoclawPrepared;",
   ],
   [
     "await extractBackupArchive(_n.archivePath,Zt,Dn,",
@@ -39,7 +39,7 @@ export const EMBEDDED_BACKUP_GUARDS = [
   ],
   [
     "return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}var",
-    "return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}finally{await nemoclawPrepared.dispose()}}var",
+    'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){throw new Error("Backup restore completed, but staging cleanup failed",{cause:nemoclawError})}return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
   ],
 ] as const;
 
@@ -53,7 +53,7 @@ export const SPLIT_BACKUP_VERIFY_GUARDS = [
 export const SPLIT_BACKUP_RESTORE_GUARDS = [
   [
     "let{result:r,hardlinkTargets:i,symbolicLinks:a,regularFileExtractionBytes:o}=await T(t.archive);",
-    "const nemoclawPrepared=await T(t.archive);try{let{result:r,hardlinkTargets:i,symbolicLinks:a,regularFileExtractionBytes:o}=nemoclawPrepared;",
+    "const nemoclawPrepared=await T(t.archive);let nemoclawCleanupAttempted=false;try{let{result:r,hardlinkTargets:i,symbolicLinks:a,regularFileExtractionBytes:o}=nemoclawPrepared;",
   ],
   [
     "await extractBackupArchive(r.archivePath,n,i,",
@@ -61,6 +61,6 @@ export const SPLIT_BACKUP_RESTORE_GUARDS = [
   ],
   [
     "return t.json?l(e,u):e.log(formatRestoreResult(u)),u}var",
-    "return t.json?l(e,u):e.log(formatRestoreResult(u)),u}finally{await nemoclawPrepared.dispose()}}var",
+    'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){throw new Error("Backup restore completed, but staging cleanup failed",{cause:nemoclawError})}return t.json?l(e,u):e.log(formatRestoreResult(u)),u}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
   ],
 ] as const;

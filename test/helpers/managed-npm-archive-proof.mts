@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import fsSync from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
@@ -47,10 +48,12 @@ const destination = path.join(scratch, "installed");
 const sentinel = path.join(destination, "sentinel");
 let remoteBody = valid;
 let remoteChecksum = "0".repeat(64);
+let checksumRequests = 0;
 const server = createServer((request, response) => {
-  if (request.url?.endsWith("SHASUMS256.txt"))
+  if (request.url?.endsWith("SHASUMS256.txt")) {
+    checksumRequests++;
     response.end(`${remoteChecksum}  node-v24.22.1-headers.tar.gz\n`);
-  else response.end(remoteBody);
+  } else response.end(remoteBody);
 });
 try {
   await fs.mkdir(destination);
@@ -74,6 +77,35 @@ try {
   );
   await assert.rejects(readTarballs([{ item: invalid, prefix: "a/" }]), /archive rejected/i);
   await fs.writeFile(archivePath, valid);
+  const createReadStream = fsSync.createReadStream;
+  const failedReaders: fsSync.ReadStream[] = [];
+  fsSync.createReadStream = ((...args: Parameters<typeof createReadStream>) => {
+    const reader = createReadStream(...args);
+    if (String(args[0]).endsWith("/archive.tar")) {
+      failedReaders.push(reader);
+      reader.pipe = (consumer) => {
+        queueMicrotask(() => consumer.emit("error", new Error("forced extraction failure")));
+        return consumer;
+      };
+    }
+    return reader;
+  }) as typeof createReadStream;
+  try {
+    await assert.rejects(
+      pacote.extract(archivePath, destination, { cache }),
+      /forced extraction failure/,
+    );
+    assert(failedReaders.length > 0, "the failing extraction must open a staged reader");
+    assert(
+      failedReaders.every((reader) => reader.destroyed),
+      "failed extraction must destroy every staged reader",
+    );
+    await Promise.all(
+      failedReaders.filter((reader) => !reader.closed).map((reader) => once(reader, "close")),
+    );
+  } finally {
+    fsSync.createReadStream = createReadStream;
+  }
   await pacote.extract(archivePath, destination, { cache });
   assert.equal(await fs.readFile(path.join(destination, "payload"), "utf8"), "accepted payload");
   const repeated = gzipSync(
@@ -172,8 +204,19 @@ try {
   assert.equal(await fs.readFile(cachedSentinel, "utf8"), "preserved");
   remoteChecksum = createHash("sha256").update(invalid).digest("hex");
   await assert.rejects(installHeaders(gyp(opts), ["24.22.1"]), /archive rejected/i);
-  remoteBody = headers;
-  remoteChecksum = createHash("sha256").update(headers).digest("hex");
+  const remoteHeader = path.join(devDir, "24.22.1/include/node/remote-only.h");
+  assert.equal(await fs.stat(remoteHeader).catch(() => null), null);
+  remoteBody = gzipSync(
+    Buffer.concat([
+      rawEntry({
+        name: "node-v24.22.1/include/node/remote-only.h",
+        body: Buffer.from("#define REMOTE 1\n"),
+      }),
+      Buffer.alloc(1024),
+    ]),
+  );
+  remoteChecksum = createHash("sha256").update(remoteBody).digest("hex");
+  const requestsBefore = checksumRequests;
   await Promise.all([
     installHeaders(gyp(opts), ["24.22.1"]),
     installHeaders(gyp(opts), ["24.22.1"]),
@@ -182,6 +225,8 @@ try {
     await fs.readFile(path.join(devDir, "24.22.1/include/node/proof.h"), "utf8"),
     "#define PROOF 1\n",
   );
+  assert.equal(await fs.readFile(remoteHeader, "utf8"), "#define REMOTE 1\n");
+  assert.equal(checksumRequests - requestsBefore, 2, "one checksum request per concurrent install");
   assert.equal(
     (await fs.readdir(scratch)).some(
       (name) =>

@@ -5,6 +5,7 @@ export type Entry = {
   name: string;
   body?: Buffer;
   type?: string;
+  declaredSize?: number;
   link?: string;
   pax?: Record<string, string>;
 };
@@ -23,7 +24,10 @@ function header(entry: Entry): Buffer {
   result.write("0000644\0", 100);
   result.write("0000000\0", 108);
   result.write("0000000\0", 116);
-  result.write((entry.body?.length ?? 0).toString(8).padStart(11, "0") + "\0", 124);
+  result.write(
+    (entry.declaredSize ?? entry.body?.length ?? 0).toString(8).padStart(11, "0") + "\0",
+    124,
+  );
   result.write("00000000000\0", 136);
   result.fill(32, 148, 156);
   result.write(entry.type ?? "0", 156);

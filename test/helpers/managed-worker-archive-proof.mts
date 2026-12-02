@@ -56,8 +56,12 @@ try {
   assert.equal(await fs.stat(destination).catch(() => null), null);
   // Substitute the caller's original pathname after manifest verification.
   // Extraction must continue reading the same validated private snapshot.
+  let substitutions = 0;
   fs.mkdir = (async (...args: Parameters<typeof fs.mkdir>) => {
-    if (args[0] === destination) await fs.writeFile(filename, invalid);
+    if (args[0] === destination) {
+      substitutions += 1;
+      await fs.writeFile(filename, invalid);
+    }
     return Reflect.apply(mkdir, fs, args);
   }) as typeof fs.mkdir;
   await worker.t({
@@ -67,6 +71,7 @@ try {
     expectedBundleHash: hash(manifest),
   });
   assert.equal(await fs.readFile(path.join(destination, "payload.mjs"), "utf8"), "saved payload");
+  assert.ok(substitutions > 0, "Worker extraction did not exercise input substitution");
   console.log(
     JSON.stringify({
       version,

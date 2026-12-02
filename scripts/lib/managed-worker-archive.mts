@@ -12,11 +12,11 @@ const python = fs.readFileSync(
   path.join(import.meta.dirname, "validate-managed-archive.py"),
   "utf8",
 );
-helper = helper.replace(
-  'const validator = path.join(import.meta.dirname, "validate-managed-archive.py");',
-  `const validator = ${JSON.stringify(python)};`,
-);
-helper = helper.replaceAll('["-I", validator,', '["-I", "-c", validator,');
+const validatorLoader =
+  'const validatorPath = path.join(import.meta.dirname, "validate-managed-archive.py");\nconst validator = readFileSync(validatorPath, "utf8");';
+if (helper.split(validatorLoader).length !== 2)
+  throw new Error("Managed worker validator loader has drifted");
+helper = helper.replace(validatorLoader, `const validator = ${JSON.stringify(python)};`);
 const moduleUrl =
   "data:text/javascript;base64," +
   Buffer.from(stripTypeScriptTypes(helper, { mode: "strip" })).toString("base64");
