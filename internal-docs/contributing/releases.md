@@ -205,7 +205,7 @@ Docker deployments pull private images through `spec.registries`; Kubernetes dep
 ## Publishing
 
 Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and packages stay private.
-The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and the [provenance](#verifying-provenance) of every image, CLI archive, and `SHA256SUMS` is attested.
+The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and the [provenance](#verifying-provenance) of every image, CLI archive, `SHA256SUMS`, and final assessment receipt is attested.
 Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag.
 Publishing a draft by hand and package-administrator privileges bypass the workflow.
 An administrator handles package visibility changes; making a package public cannot be undone.
@@ -226,6 +226,9 @@ gh attestation verify oci://ghcr.io/nvidia/nemoclaw/v1/<image>@<digest> --owner 
 Add `--bundle-from-oci` to read the attestation from the registry instead of GitHub's API; the workflow verifies each attestation this way after creating it.
 While the packages are internal, sign in with `docker login ghcr.io` first.
 Platform manifests have no attestation of their own: verify the index that lists them.
+
+Before publishing, the workflow verifies the digest and provenance of the draft’s [final assessment receipt](image-assessment.md#verifying-the-final-release-receipt).
+The receipt binds the staged inventory and SBOM mapping to the final tag.
 
 A final release also attests the build provenance of each CLI archive and of `SHA256SUMS`, for every platform.
 Staging records their digests after it packs the signed executables, and the attestations cover those digests.
@@ -252,6 +255,6 @@ Those Rust entries describe the retained build sources, including build dependen
 Image scanning cannot recover components whose upstream images contain neither package metadata nor recognizable binaries; inspect representative OS, Python, Node, and Rust entries before publishing.
 
 The assets stay private with the draft: release candidates and internal packages publish nothing about their images.
-No release attests the inventories yet ([#13521](https://github.com/NVIDIA/NemoClaw/issues/13521)).
+The signed [final assessment receipt](image-assessment.md#verifying-the-final-release-receipt) binds each platform inventory through the checksum in `sboms.json`.
 A Syft failure fails the job that runs it, before staging uploads any SBOM asset; rerun it.
 Assets are named by digest, so a rerun can't overwrite another image's inventory.

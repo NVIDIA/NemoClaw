@@ -1321,7 +1321,8 @@ jobs:
           GATE_DIGEST: ${{ needs.assess.outputs.gate_digest }}
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern gate.json --dir "$RUNNER_TEMP"
-          printf '%s  %s\n' "${GATE_DIGEST#sha256:}" "$RUNNER_TEMP/gate.json" | sha256sum --check --strict
+          digest=$(sha256sum "$RUNNER_TEMP/gate.json" | cut -d ' ' -f1)
+          test "sha256:$digest" = "$GATE_DIGEST"
           gh attestation verify "$RUNNER_TEMP/gate.json" --repo "$GITHUB_REPOSITORY" \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref "refs/tags/$TAG" --source-digest "$GITHUB_SHA"

@@ -696,6 +696,22 @@ mod tests {
 case "$2" in
   view) echo true ;;
   upload) cp "$7" "$RUNNER_TEMP/uploaded" ;;
+  download) cp "$RUNNER_TEMP/uploaded" "$RUNNER_TEMP/gate.json" ;;
+  verify)
+    test "$1" = attestation && test "$3" = "$RUNNER_TEMP/gate.json" || exit 1
+    shift 3
+    while test "$#" -gt 0; do
+      case "$1" in
+        --repo) repo=$2 ;;
+        --signer-workflow) signer=$2 ;;
+        --source-ref) ref=$2 ;;
+        --source-digest) commit=$2 ;;
+        *) exit 1 ;;
+      esac
+      shift 2
+    done
+    test "$repo" = NVIDIA/NemoClaw && test "$signer" = "$repo/.github/workflows/release.yml" &&
+      test "$ref" = refs/tags/v0.1.0 && test "$commit" = "$GITHUB_SHA" && test "$ATTESTED" = true ;;
   *) exit 1 ;;
 esac
 "#,
@@ -723,10 +739,48 @@ esac
         assert!(status.success());
         let uploaded = fs::read(root.path().join("uploaded")).unwrap();
         assert_eq!(uploaded, bytes);
-        assert_eq!(
-            fs::read_to_string(outputs).unwrap().trim(),
-            format!("digest=sha256:{}", hash(&uploaded))
-        );
+        let outputs = fs::read_to_string(outputs).unwrap();
+        let digest = outputs.trim().strip_prefix("digest=").unwrap();
+        assert_eq!(digest, format!("sha256:{}", hash(&uploaded)));
+        let verify = workflow["jobs"]["release"]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|step| step["name"] == "Verify the draft's assessment receipt")
+            .unwrap()["run"]
+            .as_str()
+            .unwrap();
+        for (download, attested, accepted) in [
+            (uploaded.as_slice(), "true", true),
+            (b"substituted".as_slice(), "true", false),
+            (uploaded.as_slice(), "false", false),
+        ] {
+            fs::write(root.path().join("uploaded"), download).unwrap();
+            let output = Command::new("bash")
+                .args(["-euo", "pipefail", "-c", verify])
+                .env(
+                    "PATH",
+                    format!(
+                        "{}:{}",
+                        root.path().display(),
+                        std::env::var("PATH").unwrap()
+                    ),
+                )
+                .env("RUNNER_TEMP", root.path())
+                .env("GITHUB_REPOSITORY", "NVIDIA/NemoClaw")
+                .env("GITHUB_SHA", "c".repeat(40))
+                .env("TAG", "v0.1.0")
+                .env("GATE_DIGEST", digest)
+                .env("ATTESTED", attested)
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.success(),
+                accepted,
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 
     #[cfg(unix)]
