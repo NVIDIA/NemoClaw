@@ -179,9 +179,9 @@ pub fn verify_promotion(expected: &Path, actual: &Path) -> Result<(), Assessment
 }
 
 pub fn monitor_plan(
-    supported: &Path,
-) -> Result<Vec<release_assessment::monitor::SupportedRelease>, AssessmentError> {
-    release_assessment::monitor::plan(&read(supported, 1 << 20)?, time::OffsetDateTime::now_utc())
+    releases: &Path,
+) -> Result<Vec<release_assessment::monitor::SelectedRelease>, AssessmentError> {
+    release_assessment::monitor::plan(&read(releases, 16_000_000)?)
         .map_err(|error| problem(&error.to_string()))
 }
 
@@ -194,19 +194,20 @@ pub fn catalog(
 }
 
 pub fn monitor_verify(
-    supported: &Path,
+    release_id: u64,
     tag: &str,
     metadata: &Path,
+    receipt: &Path,
     inventory: &Path,
     mapping: &Path,
 ) -> Result<(), AssessmentError> {
-    let release = monitor_plan(supported)?
-        .into_iter()
-        .find(|release| release.tag == tag)
-        .ok_or_else(|| problem("release is not in the active supported-release list"))?;
     release_assessment::monitor::verify_public_release(
-        &release,
+        &release_assessment::monitor::SelectedRelease {
+            tag: tag.into(),
+            id: release_id,
+        },
         &read(metadata, 16_000_000)?,
+        &read(receipt, 16_000_000)?,
         &read(inventory, 16_000_000)?,
         &read(mapping, 16_000_000)?,
     )
