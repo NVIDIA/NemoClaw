@@ -24,6 +24,7 @@ impl Deployment {
         let mut record = store.load()?.ok_or(Error::Conflict(
             "destroy requires existing deployment state",
         ))?;
+        store.use_backend(self.state_backend(&record.document)?);
         let runtime = record.document.has_runtime();
         if runtime {
             self.recover_helm_binding(&bundle, &store, &record, preview, cancel)
@@ -59,6 +60,10 @@ impl Deployment {
             &record.document,
             &mut compiled.graph,
             false,
+            store.backend().is_some()
+                && record.succeeded()
+                && !record.pending()
+                && !record.destroying(),
         )?;
         let mut result = OperationResult::planned(Vec::new());
         result.describe_sources(&record.document)?;

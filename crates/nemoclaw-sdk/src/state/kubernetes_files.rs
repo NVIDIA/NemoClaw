@@ -62,17 +62,31 @@ impl KubernetesFiles {
     }
 
     /// Write the copy into `state`'s `kubernetes/` directory when it has no
-    /// receipt. A directory with a receipt is the providers' own and stays as
-    /// it is. Returns whether it wrote anything.
-    pub fn restore(&self, state: &Path) -> Result<bool, Error> {
+    /// receipt, or, with `replace`, in place of the receipt and keys it has.
+    /// Without `replace`, a directory with a receipt is the providers' own and
+    /// stays as it is. The client credentials always stay. Returns whether it
+    /// wrote anything.
+    pub fn restore(&self, state: &Path, replace: bool) -> Result<bool, Error> {
         let directory = state.join(DIRECTORY);
-        if self.0.is_empty()
-            || directory
-                .join(RECEIPT)
-                .try_exists()
-                .map_err(|_| Error::State("cannot inspect the Kubernetes receipt"))?
-        {
+        if self.0.is_empty() {
             return Ok(false);
+        }
+        if directory
+            .join(RECEIPT)
+            .try_exists()
+            .map_err(|_| Error::State("cannot inspect the Kubernetes receipt"))?
+        {
+            if !replace || Self::read(state)? == *self {
+                return Ok(false);
+            }
+            let removed = |result: std::io::Result<()>| match result {
+                Err(error) if error.kind() != ErrorKind::NotFound => Err(Error::State(
+                    "cannot replace the Kubernetes receipt and keys",
+                )),
+                _ => Ok(()),
+            };
+            removed(fs::remove_file(directory.join(RECEIPT)))?;
+            removed(fs::remove_dir_all(directory.join(KEYS)))?;
         }
         for (path, bytes) in &self.0 {
             let destination = destination(&directory, path)?;

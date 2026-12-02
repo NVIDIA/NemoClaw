@@ -77,6 +77,7 @@ impl Document {
         schema::validate_document(self)?;
         let mut errors = Errors::default();
         errors.check("/spec/gateway", self.validate_gateway());
+        errors.check("/spec/state", self.validate_state());
         errors.check("/spec", self.validate_harness_references());
         errors.check("/spec", self.validate_network_references());
         let selected_providers = errors.check("/spec", self.selected_providers());
@@ -92,6 +93,41 @@ impl Document {
             );
         }
         errors.finish()
+    }
+
+    /// The backend's type and setting names are OpenTofu identifiers, and a
+    /// setting has one source.
+    fn validate_state(&self) -> Result<(), ConfigError> {
+        let Some(state) = &self.spec.state else {
+            return Ok(());
+        };
+        let identifier = |name: &str| {
+            name.bytes()
+                .next()
+                .is_some_and(|byte| byte.is_ascii_lowercase())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+        };
+        require(
+            identifier(&state.backend),
+            "state backend must be a lowercase OpenTofu backend type, such as kubernetes",
+        )?;
+        require(
+            state
+                .settings
+                .keys()
+                .chain(state.settings_from_env.keys())
+                .all(|name| identifier(name) && name.len() <= 64),
+            "state backend settings must use lowercase OpenTofu setting names",
+        )?;
+        require(
+            state
+                .settings
+                .keys()
+                .all(|name| !state.settings_from_env.contains_key(name)),
+            "a state backend setting must come from settings or settingsFromEnv, not both",
+        )
     }
 
     fn validate_gateway(&self) -> Result<(), ConfigError> {

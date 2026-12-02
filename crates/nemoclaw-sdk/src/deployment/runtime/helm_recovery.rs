@@ -156,6 +156,11 @@ impl Deployment {
         record: &Record,
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
+        // Recovery restores a binding into the local state file, so a
+        // deployment whose state is in a backend keeps no checkpoint.
+        if store.backend().is_some() {
+            return Ok(());
+        }
         let bindings = store.bindings(&bundle.tofu(), cancel).await?;
         if !bindings.contains_key(ADDRESS) {
             return Ok(());

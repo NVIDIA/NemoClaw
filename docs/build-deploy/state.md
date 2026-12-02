@@ -19,7 +19,7 @@ They are implementation details for identifying retained state, not a manual edi
 |---|---|
 | `intent.json` | Desired document, ownership generations, digest, and operation progress |
 | `deployment.lock` | Excludes concurrent NemoClaw operations on this state directory |
-| `terraform.tfstate` | OpenTofu resource state, durable bindings, and the deployment's identity: its resource generations and engine facts |
+| `terraform.tfstate` | OpenTofu resource state, durable bindings, and the deployment's identity: its resource generations and engine facts; with [`spec.state`](#keeping-state-in-an-opentofu-backend), the backend holds it instead |
 | `main.tf.json`, `providers.tfrc` | SDK-generated graph and provider configuration |
 | `helm-recovery.json` | Private checkpoint for a bound Helm release during destroy; keep it with the OpenTofu state until recovery or removal completes |
 | `kubernetes/` | Managed Kubernetes ownership receipt, development issuer key material, and gateway client credentials; `terraform.tfstate` keeps a copy of the receipt and keys, which plan, apply, and destroy restore when the receipt is missing |
@@ -31,6 +31,53 @@ The local lock doesn't exclude other clients of the same gateway.
 If `intent.json` is lost but `terraform.tfstate` remains, plan and apply take the identity from the OpenTofu state, so the same YAML names the same resources; `destroy`, `export`, and `osh` still need `intent.json`.
 State records carry a format version.
 The SDK rejects a different version without rewriting the directory or adopting its resources.
+
+## Keeping State in an OpenTofu Backend
+
+By default, a deployment's OpenTofu state is `terraform.tfstate` in its state directory, so only that machine can run the deployment.
+Name an [OpenTofu backend](https://opentofu.org/docs/language/settings/backends/configuration/) in `spec.state` to keep the state there instead, so other machines can plan, apply, and destroy the deployment from the same YAML:
+
+```yaml
+spec:
+  state:
+    backend: kubernetes
+    settings:
+      secret_suffix: my-deployment
+      namespace: nemoclaw-state
+      config_context: default
+    settingsFromEnv:
+      config_path:
+        env: NEMOCLAW_STATE_KUBECONFIG
+```
+
+`settings` are the backend block's settings under OpenTofu's names.
+`settingsFromEnv` takes settings such as a kubeconfig path or an access key from environment variables; NemoClaw passes them to `tofu init` and never writes them into the configuration.
+The backend is fixed at the first plan: plan refuses a changed `spec.state`, so a deployment doesn't move between backends.
+
+A backend other than `local` requires [state encryption](https://opentofu.org/docs/language/state/encryption/), because the state holds the deployment's identity and, for a managed Kubernetes gateway, the development issuer's signing key.
+Set `TF_ENCRYPTION` to OpenTofu's encryption settings on every machine that runs the deployment, such as:
+
+```sh
+export TF_ENCRYPTION='key_provider "pbkdf2" "key" { passphrase = "REPLACE_WITH_A_LONG_PASSPHRASE" }
+method "aes_gcm" "key" { keys = key_provider.pbkdf2.key }
+state { method = method.aes_gcm.key }
+plan { method = method.aes_gcm.key }'
+```
+
+Keep the passphrase like a credential: without it, no machine can read the state.
+
+OpenTofu locks the state in the backend while a command runs, and another machine's command that starts meanwhile fails with `Error acquiring the state lock`.
+An apply whose saved plan another machine made stale fails with `Saved plan is stale`; plan and apply again.
+With the `kubernetes` backend, the state is the Secret `tfstate-default-SUFFIX` in the namespace you name, which must exist, and the lock is a Lease beside it.
+
+On another machine, run `nemoclaw plan` or `nemoclaw apply` with the same YAML first.
+Its state directory starts empty: plan reads the deployment's identity and, for a managed Kubernetes gateway, the receipt and keys from the backend, and writes `intent.json`, after which `destroy`, `export`, and `osh` work there too.
+
+These stay local to the machine that runs an operation:
+
+- An interrupted apply keeps its unfinished creations in that machine's `intent.json`, so finish it there.
+- Destroy keeps no [Helm recovery checkpoint](usage.md#recovering-an-interrupted-helm-removal) for a deployment whose state is in a backend.
+- `nemoclaw compile` refuses a document with `spec.state`.
 
 ## Agent Files
 

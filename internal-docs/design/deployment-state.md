@@ -45,10 +45,10 @@ Revisit this once #14726's request IDs make resending a lost creation safe.
 
 ### Last Applied Document
 
-A `terraform_data.document` resource holds the last applied document, and every other resource depends on it, so OpenTofu records a changed document before it changes anything else.
-That keeps what `intent.json` gives today: after a failed apply, destroy still covers what the apply created.
-`destroy`, `export`, `plan --destroy`, and `osh` read it with `tofu show -json`, so they work without YAML on any machine that reaches the state.
-Like the identity, plan does not report it.
+The document stays in `intent.json` for now.
+On another machine, a plan or apply with the YAML writes `intent.json`, and `destroy`, `export`, `plan --destroy`, and `osh` work there afterwards.
+Keeping the document in the state would let those commands run without YAML on any machine: a `terraform_data.document` resource that every other resource depends on, so OpenTofu records a changed document before it changes anything else, and after a failed apply destroy still covers what the apply created.
+That is a later step, when a machine needs to destroy a deployment whose YAML it doesn't have.
 
 ### Lock
 
@@ -60,13 +60,15 @@ Operations that interleave between commands therefore fail instead of applying a
 
 The document names the backend, in an optional `spec.state` field, rather than a CLI option.
 A machine that applies the YAML without such an option would find no state and create a second deployment with new generations.
-Secret settings are environment references, like other credentials; the SDK writes the backend block into the graph and passes the secrets to `tofu init` with `-backend-config`.
-The local backend stays the default.
-CI tests the local and `kubernetes` backends; others pass through untested.
+`spec.state` has the backend type, `settings` that the SDK writes into the configuration's backend block, and `settingsFromEnv`, environment references whose values the SDK passes to `tofu init -reconfigure` with `-backend-config`, never into the configuration.
+The backend is fixed at the first plan, like the gateway target, so a deployment never migrates its state.
+The local state directory stays the default.
+The integration tests use the `local` backend with a shared path, and the `kubernetes` backend was checked live; others pass through untested.
 
-A non-local backend requires state encryption, because the state then holds the identity, the document, and the Kubernetes material.
-OpenTofu reads its encryption configuration from `TF_ENCRYPTION`, which the SDK passes through to OpenTofu.
-The four SDK paths that read `terraform.tfstate` read the state with `tofu show -json` or `tofu state pull` instead.
+A backend other than `local` requires state encryption, because the state then holds the identity and the Kubernetes material.
+OpenTofu reads its encryption settings from `TF_ENCRYPTION`, which the SDK passes only to OpenTofu, never to providers.
+Reading bindings and export read the state through OpenTofu, so a state directory without `terraform.tfstate` reads the backend's.
+Destroy keeps no Helm recovery checkpoint on a backend, because recovery restores a binding into the local state file.
 
 ### Kubernetes Material
 
@@ -87,9 +89,9 @@ NemoClaw adds no adoption command and keeps refusing `tofu import` (#14699, ques
 ## Order
 
 1. #14998 moves the identity. It does not need #14726.
-2. #14999 moves the Kubernetes material.
-3. #15000 adds `spec.state`, the document resource, encryption, and the four read paths, after #14998 and #14999.
-4. #15001 stays deferred.
+2. #14999 copies the Kubernetes material into the state.
+3. #15000 adds `spec.state`, encryption, and the read paths, after #14998 and #14999.
+4. #15001 recovers a lost state directory on the local backend.
 
 ## Checked on k3s
 

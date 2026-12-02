@@ -83,6 +83,33 @@ pub struct Spec {
     #[schemars(default, length(max = 32))]
     /// Registries whose images NemoClaw pulls through Docker with the logins of the machine running OpenTofu, from its Docker configuration file. Lists addresses only; credentials stay in that file or its credential store.
     pub registries: Vec<Registry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The OpenTofu backend that keeps the deployment's state, fixed at the first plan. Omitted, the state stays in the local state directory. Another backend lets other machines run the deployment from the same YAML, and, unless it is local, requires state encryption settings in the caller's TF_ENCRYPTION variable.
+    pub state: Option<StateBackend>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+/// An OpenTofu backend and its settings, under OpenTofu's names.
+pub struct StateBackend {
+    #[schemars(length(min = 1, max = 64))]
+    /// OpenTofu backend type, such as kubernetes, s3, or local.
+    pub backend: String,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schemars(default)]
+    /// The backend block's settings, such as secret_suffix and namespace for kubernetes. Put credentials and machine-specific paths in settingsFromEnv instead.
+    pub settings: std::collections::BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schemars(default)]
+    /// Backend settings whose values come from caller environment variables, such as a kubeconfig path or an access key. NemoClaw passes them to tofu init and never writes them into the configuration.
+    pub settings_from_env: std::collections::BTreeMap<String, SecretRef>,
+}
+
+impl StateBackend {
+    /// Whether the backend keeps the state outside the machine running OpenTofu.
+    pub fn remote(&self) -> bool {
+        self.backend != "local"
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

@@ -23,8 +23,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    35,
-    "d6f9b983cf981de8dc535fe6639be614decb6ae74525fdea295841cdadf9d1a5",
+    36,
+    "c1f7e0f397d6b8ea4acb79ef90cc847b1a43e4e2c5e84df8b9567b99288d6158",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 
@@ -469,6 +469,22 @@ pub(crate) struct Store {
     /// The Kubernetes receipt and keys the state kept when `bindings` last
     /// read it.
     kubernetes: std::sync::Mutex<Option<kubernetes_files::KubernetesFiles>>,
+    /// The backend that keeps the state, when the document names one.
+    backend: std::sync::Mutex<Option<Backend>>,
+}
+
+/// The OpenTofu backend that keeps an operation's state, as `spec.state`
+/// names it, with the values its environment references hold.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Backend {
+    pub kind: String,
+    /// The settings the configuration's backend block declares.
+    pub settings: BTreeMap<String, String>,
+    /// `-backend-config` arguments for the settings from environment
+    /// references, which never enter the configuration.
+    pub init_arguments: Vec<String>,
+    /// OpenTofu's state encryption settings, for a backend other than local.
+    pub encryption: Option<String>,
 }
 impl Drop for Store {
     fn drop(&mut self) {
@@ -508,7 +524,24 @@ impl Store {
             lock,
             identity: std::sync::Mutex::new(None),
             kubernetes: std::sync::Mutex::new(None),
+            backend: std::sync::Mutex::new(None),
         })
+    }
+    /// Keep this operation's state in `backend`, or the state directory.
+    pub fn use_backend(&self, backend: Option<Backend>) {
+        *self.backend.lock().expect("state backend") = backend;
+    }
+    pub fn backend(&self) -> Option<Backend> {
+        self.backend.lock().expect("state backend").clone()
+    }
+    /// OpenTofu's environment for commands that read this state, with the
+    /// backend's encryption settings.
+    pub fn environment(&self) -> BTreeMap<String, String> {
+        let mut environment = schema_environment(&self.directory);
+        if let Some(encryption) = self.backend().and_then(|backend| backend.encryption) {
+            environment.insert(crate::config::STATE_ENCRYPTION_ENV.into(), encryption);
+        }
+        environment
     }
     pub fn load(&self) -> Result<Option<Record>, Error> {
         let bytes = match fs::read(self.directory.join("intent.json")) {
@@ -546,7 +579,14 @@ impl Store {
         // The identity and the Kubernetes copy are bookkeeping, not
         // resources: keep them apart, so every caller sees only the
         // deployment's resource bindings.
-        let mut bindings = bindings(&self.directory, tofu, cancel).await?;
+        let mut bindings = bindings(
+            &self.directory,
+            tofu,
+            &self.environment(),
+            self.backend().is_some(),
+            cancel,
+        )
+        .await?;
         let identity = bindings
             .remove(identity::ADDRESS)
             .map(|binding| Identity::parse(&binding.input))
@@ -586,26 +626,26 @@ pub(crate) fn schema_environment(directory: &Path) -> BTreeMap<String, String> {
         ),
     ])
 }
+/// The bindings in a state directory's state. A configured backend keeps
+/// the state elsewhere, so only the state directory's own file can show that
+/// there is none.
 pub(crate) async fn bindings(
     directory: &Path,
     tofu: &Path,
+    environment: &BTreeMap<String, String>,
+    backend: bool,
     cancel: &crate::CancellationToken,
 ) -> Result<BTreeMap<String, StateBinding>, Error> {
-    if !directory
-        .join("terraform.tfstate")
-        .try_exists()
-        .map_err(|_| Error::State("cannot inspect OpenTofu state"))?
+    if !backend
+        && !directory
+            .join("terraform.tfstate")
+            .try_exists()
+            .map_err(|_| Error::State("cannot inspect OpenTofu state"))?
     {
         return Ok(BTreeMap::new());
     }
-    let bytes = crate::process::run(
-        directory,
-        tofu,
-        &["show", "-json"],
-        &schema_environment(directory),
-        cancel,
-    )
-    .await?;
+    let bytes =
+        crate::process::run(directory, tofu, &["show", "-json"], environment, cancel).await?;
     parse_bindings(&bytes)
 }
 fn parse_bindings(bytes: &[u8]) -> Result<BTreeMap<String, StateBinding>, Error> {

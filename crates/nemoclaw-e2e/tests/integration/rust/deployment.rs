@@ -848,6 +848,68 @@ async fn the_state_keeps_the_identity_through_a_lost_record_an_upgrade_and_destr
     );
 }
 
+/// Two state directories share a deployment through its backend (#15000):
+/// the first's state goes only to the backend, and the second, from an empty
+/// directory, plans the deployment with no changes, records the same
+/// generations, and destroys it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
+async fn a_second_state_directory_plans_and_destroys_a_deployment_from_its_backend() {
+    let shared = tempfile::tempdir().unwrap();
+    let path = shared.path().join("terraform.tfstate");
+    let mut value = serde_json::to_value(
+        Document::parse(
+            include_str!("../../../../nemoclaw-sdk/tests/fixtures/config/local.yaml").as_bytes(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    value["spec"]["state"] =
+        serde_json::json!({"backend": "local", "settings": {"path": path.to_str().unwrap()}});
+    let input = Document::parse(serde_json::to_vec(&value).unwrap().as_slice())
+        .unwrap()
+        .yaml()
+        .unwrap();
+    let lifecycle = Lifecycle::start(&input).await;
+    let effects = lifecycle.apply().await;
+    assert!(path.exists(), "the backend holds no state");
+    assert!(
+        !lifecycle
+            .directory
+            .path()
+            .join("terraform.tfstate")
+            .exists(),
+        "the state stayed in the state directory"
+    );
+
+    let second = tempfile::tempdir().unwrap();
+    let deployment = Deployment::new(second.path(), &lifecycle.bundle)
+        .with_secrets(std::sync::Arc::new(FixtureSecrets));
+    let planned = deployment
+        .plan(&lifecycle.document, &lifecycle.cancel)
+        .await
+        .unwrap();
+    assert!(planned.changes.is_empty(), "{:?}", planned.changes);
+    assert_eq!(
+        recorded_generations(second.path()),
+        recorded_generations(lifecycle.directory.path()),
+        "the second state directory named the deployment's objects differently"
+    );
+    assert_eq!(
+        lifecycle.fixture.state.lock().unwrap().effects,
+        effects,
+        "planning from the second state directory changed the gateway"
+    );
+    let destroyed = deployment.destroy(&lifecycle.cancel).await.unwrap();
+    assert_eq!(destroyed.outcome, Outcome::Destroyed);
+    let state = lifecycle.fixture.state.lock().unwrap();
+    assert!(
+        state.workspaces.is_empty(),
+        "the workspace outlived destroy"
+    );
+    assert!(state.sandboxes.is_empty(), "a sandbox outlived destroy");
+}
+
 /// Progress events that the deployment's callback records.
 type Recorded<T> = std::sync::Arc<std::sync::Mutex<Vec<T>>>;
 

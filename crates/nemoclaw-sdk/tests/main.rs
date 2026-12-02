@@ -201,6 +201,8 @@ mod service_urls;
 mod spark_examples;
 #[path = "ssh_live.rs"]
 mod ssh_live;
+#[path = "state_backend.rs"]
+mod state_backend;
 #[path = "telemetry.rs"]
 mod telemetry;
 #[path = "web_search.rs"]

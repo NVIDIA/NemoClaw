@@ -228,3 +228,44 @@ async fn files_an_apply_changes_are_copied_into_the_state_after_it() {
         "the copy's plan was not applied: {calls:?}"
     );
 }
+
+/// With a backend, other machines change the deployment, so the state's
+/// copy replaces local files once this machine's own operations finished.
+#[tokio::test]
+async fn with_a_backend_the_state_copy_replaces_stale_local_files() {
+    let scripted = fresh();
+    let mut value = serde_json::to_value(original()).unwrap();
+    value["spec"]["state"] =
+        json!({"backend": "local", "settings": {"path": "/shared/terraform.tfstate"}});
+    let document = Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap();
+    let deployment = scripted.deployment(&scripted.path("missing-kubeconfig"));
+    deployment
+        .apply(&document, &CancellationToken::new())
+        .await
+        .expect("a scripted first apply");
+    let kubernetes = scripted.state().join("kubernetes");
+    write(&kubernetes.join("receipt.json"), b"stale receipt");
+    write(&kubernetes.join("auth/old.key"), b"old key");
+    let copy = files(&[
+        ("receipt.json", b"current receipt"),
+        ("auth/signing.pk8", b"signing key"),
+    ]);
+    scripted.set("root.state", state_with_copy(&copy));
+
+    deployment
+        .plan(&document, &CancellationToken::new())
+        .await
+        .expect("a plan");
+    assert_eq!(
+        fs::read(kubernetes.join("receipt.json")).unwrap(),
+        b"current receipt"
+    );
+    assert_eq!(
+        fs::read(kubernetes.join("auth/signing.pk8")).unwrap(),
+        b"signing key"
+    );
+    assert!(
+        !kubernetes.join("auth/old.key").exists(),
+        "a key the state's copy doesn't have stayed"
+    );
+}

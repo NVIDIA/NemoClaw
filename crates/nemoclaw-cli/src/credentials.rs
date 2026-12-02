@@ -173,6 +173,9 @@ pub(crate) async fn fulfill<R: AsyncBufRead + Unpin>(
     )
     .await?;
     secrets.add_available(document.credential_names(), |name| std::env::var(name).ok());
+    secrets.add_available(document.state_credential_names(), |name| {
+        std::env::var(name).ok()
+    });
     Ok(Arc::new(secrets))
 }
 

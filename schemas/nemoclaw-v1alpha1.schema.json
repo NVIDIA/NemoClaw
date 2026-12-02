@@ -5386,11 +5386,52 @@
             "x-nemoclaw-error": "names must start with a lowercase letter and use only lowercase letters, digits, and hyphens, up to 40 characters"
           },
           "type": "object"
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StateBackend"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The OpenTofu backend that keeps the deployment's state, fixed at the first plan. Omitted, the state stays in the local state directory. Another backend lets other machines run the deployment from the same YAML, and, unless it is local, requires state encryption settings in the caller's TF_ENCRYPTION variable."
         }
       },
       "required": [
         "gateway",
         "sandboxes"
+      ],
+      "type": "object"
+    },
+    "StateBackend": {
+      "additionalProperties": false,
+      "description": "An OpenTofu backend and its settings, under OpenTofu's names.",
+      "properties": {
+        "backend": {
+          "description": "OpenTofu backend type, such as kubernetes, s3, or local.",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "settings": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The backend block's settings, such as secret_suffix and namespace for kubernetes. Put credentials and machine-specific paths in settingsFromEnv instead.",
+          "type": "object"
+        },
+        "settingsFromEnv": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SecretRef"
+          },
+          "description": "Backend settings whose values come from caller environment variables, such as a kubeconfig path or an access key. NemoClaw passes them to tofu init and never writes them into the configuration.",
+          "type": "object"
+        }
+      },
+      "required": [
+        "backend"
       ],
       "type": "object"
     },

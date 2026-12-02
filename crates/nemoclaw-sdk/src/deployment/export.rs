@@ -42,14 +42,19 @@ impl Deployment {
             .tempdir_in(&store.directory)
             .map_err(|_| Error::State("cannot create export observation directory"))?;
         let stage = Store::open(temporary.path())?;
-        fs::copy(
-            store.directory.join("terraform.tfstate"),
-            stage.directory.join("terraform.tfstate"),
-        )
-        .map_err(|_| Error::State("export requires readable deployment state"))?;
+        // A backend serves the stage the same state; refresh-only planning
+        // there never writes it.
+        stage.use_backend(store.backend());
+        if stage.backend().is_none() {
+            fs::copy(
+                store.directory.join("terraform.tfstate"),
+                stage.directory.join("terraform.tfstate"),
+            )
+            .map_err(|_| Error::State("export requires readable deployment state"))?;
+        }
         self.initialize(bundle, &stage, &observation_configuration(&graph), cancel)
             .await?;
-        let schema_environment = crate::state::schema_environment(&stage.directory);
+        let schema_environment = stage.environment();
         let bindings = stage.bindings(&bundle.tofu(), cancel).await?;
         settled(&bindings)?;
         let targets: Vec<_> = targets
@@ -77,7 +82,10 @@ impl Deployment {
                 ));
             }
         }
-        let environment = self.provider_environment(&record.document, &stage.directory, true)?;
+        let environment = super::opentofu::with_encryption(
+            self.provider_environment(&record.document, &stage.directory, true)?,
+            &stage,
+        );
         crate::process::run(
             &stage.directory,
             &bundle.tofu(),
@@ -147,6 +155,7 @@ impl Deployment {
         let record = store.load()?.ok_or(Error::Conflict(
             "no saved deployment configuration; apply a configuration before exporting",
         ))?;
+        store.use_backend(self.state_backend(&record.document)?);
         if record.pending() {
             return Err(Error::Conflict(
                 "cannot export while apply is unfinished; run apply again with the same configuration and state directory",

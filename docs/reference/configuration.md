@@ -1667,6 +1667,7 @@ Paths:
 - `spec.sandboxes.{key}.inferenceProviders.{key}.credential`
 - `spec.sandboxes.{key}.inferences.{key}.routes[].provider.credential`
 - `spec.sandboxes.{key}.integrations.{key}.credential`
+- `spec.state.settingsFromEnv.{key}`
 
 | Field | Input type | Required | Default | Description and constraints |
 |---|---|---|---|---|
@@ -2039,6 +2040,23 @@ Paths:
 | `registries` | array of [Registry](#registry) | No | — | Registries whose images NemoClaw pulls through Docker with the logins of the machine running OpenTofu, from its Docker configuration file. Lists addresses only; credentials stay in that file or its credential store. Constraints: maximum items 32. |
 | `sandboxes` | map of [Sandbox](#sandbox) | Yes | — | Named sandboxes: one to 256 with a kubernetes or openshift gateway target, whose cluster schedules them, and one to 32 with docker or podman, which run every sandbox on one host. Each runs one agent through its selected Fabric adapter and attaches at most 32 providers, OpenShell's limit per sandbox: its selected inference providers, web search, and api integrations. Declaration order does not select a default sandbox or agent. Constraints: minimum entries 1; keys: pattern `^[a-z][a-z0-9-]{0,39}$`. |
 | `services` | map of [ServiceDefinition](#servicedefinition) | No | — | Named managed container services to install, verify once, and remove during destroy. Inference providers may consume their connection through serviceRef. Constraints: keys: pattern `^[a-z][a-z0-9-]{0,39}$`. |
+| `state` | [StateBackend](#statebackend) or null | No | — | The OpenTofu backend that keeps the deployment's state, fixed at the first plan. Omitted, the state stays in the local state directory. Another backend lets other machines run the deployment from the same YAML, and, unless it is local, requires state encryption settings in the caller's TF_ENCRYPTION variable. |
+
+## StateBackend
+
+An OpenTofu backend and its settings, under OpenTofu's names.
+
+Guide: [Keeping state in an OpenTofu backend](../build-deploy/state.md#keeping-state-in-an-opentofu-backend).
+
+Paths:
+
+- `spec.state`
+
+| Field | Input type | Required | Default | Description and constraints |
+|---|---|---|---|---|
+| `backend` | string | Yes | — | OpenTofu backend type, such as kubernetes, s3, or local. Constraints: minimum characters 1; maximum characters 64. |
+| `settings` | map of string | No | — | The backend block's settings, such as secret_suffix and namespace for kubernetes. Put credentials and machine-specific paths in settingsFromEnv instead. |
+| `settingsFromEnv` | map of [SecretRef](#secretref) | No | — | Backend settings whose values come from caller environment variables, such as a kubeconfig path or an access key. NemoClaw passes them to tofu init and never writes them into the configuration. |
 
 ## TLS
 

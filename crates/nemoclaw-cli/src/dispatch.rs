@@ -129,10 +129,12 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
         } => {
             let document = document(&file, &mut stdin, cancel).await?;
             let mut lines = tokio::io::BufReader::new(stdin).lines();
+            let mut required = document.plan_credential_names();
+            required.extend(document.state_credential_names());
             deployment = credentials::attach(
                 deployment,
                 &document,
-                document.plan_credential_names(),
+                required,
                 non_interactive,
                 file != Path::new("-"),
                 &mut lines,
@@ -149,10 +151,12 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             let document = document(&file, &mut stdin, cancel).await?;
             *read = Some(document.clone());
             let mut lines = tokio::io::BufReader::new(stdin).lines();
+            let mut required = document.credential_names();
+            required.extend(document.state_credential_names());
             deployment = credentials::attach(
                 deployment,
                 &document,
-                document.credential_names(),
+                required,
                 non_interactive,
                 file != Path::new("-"),
                 &mut lines,

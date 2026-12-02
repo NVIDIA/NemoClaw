@@ -305,6 +305,7 @@ impl Deployment {
             return Err(Error::Cancelled);
         }
         let (bundle, store) = self.open()?;
+        store.use_backend(self.state_backend(&document)?);
         let prior = store.load()?;
         let fresh = prior.is_none();
         let mut record = match prior {
@@ -329,6 +330,11 @@ impl Deployment {
         if record.destroying() {
             return Err(Error::Conflict(
                 "unfinished destroy; rerun destroy before another operation",
+            ));
+        }
+        if record.document.spec.state != document.spec.state {
+            return Err(Error::Conflict(
+                "state is bound to a different state backend: spec.state stays as first planned; create a separate deployment to change it",
             ));
         }
         if record.document.metadata.uid != document.metadata.uid
@@ -409,10 +415,28 @@ impl Deployment {
             .await?;
         let bindings = store.bindings(&bundle.tofu(), cancel).await?;
         if let Some(identity) = store.state_identity() {
-            record.check_identity(&identity)?;
+            record.check_identity(&identity).map_err(|error| {
+                // A new state directory took its identity from the state a
+                // moment ago, so the state changed in between.
+                if fresh {
+                    Error::Conflict(
+                        "the deployment's OpenTofu state changed while this operation read it, as when another machine is applying it; run this command again when that finishes",
+                    )
+                } else {
+                    error
+                }
+            })?;
         }
-        let kubernetes_files =
-            self.kubernetes_files(&bundle, &store, &document, &mut compiled.graph, true)?;
+        let kubernetes_files = self.kubernetes_files(
+            &bundle,
+            &store,
+            &document,
+            &mut compiled.graph,
+            true,
+            // Unfinished work here keeps its progress in the local files.
+            store.backend().is_some()
+                && (fresh || (record.succeeded() && !record.pending() && !record.destroying())),
+        )?;
         let expected = expected_bindings(&compiled, &bindings)?;
         (self.progress)(Progress::Planning);
         // Apply resolves every credential before it changes anything. Plan
@@ -577,11 +601,13 @@ impl Deployment {
         generations: &compile::Generations,
         cancel: &CancellationToken,
     ) -> Result<BTreeMap<String, StateBinding>, Error> {
-        if !store
-            .directory
-            .join("terraform.tfstate")
-            .try_exists()
-            .map_err(|_| Error::State("cannot inspect OpenTofu state"))?
+        // A backend keeps the state elsewhere, as on another machine.
+        if store.backend().is_none()
+            && !store
+                .directory
+                .join("terraform.tfstate")
+                .try_exists()
+                .map_err(|_| Error::State("cannot inspect OpenTofu state"))?
         {
             return Ok(BTreeMap::new());
         }

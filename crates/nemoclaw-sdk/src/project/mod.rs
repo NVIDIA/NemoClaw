@@ -37,6 +37,8 @@ pub enum ProjectError {
     Sdk(Error),
     /// The document's gateway is a managed Kubernetes or OpenShift gateway.
     ManagedCluster,
+    /// The document names a state backend, which a project doesn't write.
+    StateBackend,
     /// The graph has a construct the renderer can't write in HCL.
     Render(String),
     /// The output directory exists and has files.
@@ -51,6 +53,10 @@ impl std::fmt::Display for ProjectError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Sdk(error) => error.fmt(formatter),
+            Self::StateBackend => write!(
+                formatter,
+                "nemoclaw compile doesn't write the backend that spec.state names; remove spec.state, compile, and add the backend block to the project yourself"
+            ),
             Self::ManagedCluster => write!(
                 formatter,
                 "a managed Kubernetes or OpenShift gateway's configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies, so nemoclaw compile writes projects only for Docker, Podman, and external gateways; to manage this gateway from your own OpenTofu project, write it against the providers as {} describes",
@@ -92,6 +98,9 @@ impl From<Error> for ProjectError {
 pub fn check(document: &Document) -> Result<(), ProjectError> {
     if document.spec.gateway.as_kubernetes().is_some() {
         return Err(ProjectError::ManagedCluster);
+    }
+    if document.spec.state.is_some() {
+        return Err(ProjectError::StateBackend);
     }
     Ok(())
 }

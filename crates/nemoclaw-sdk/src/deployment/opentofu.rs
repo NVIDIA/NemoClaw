@@ -9,11 +9,22 @@ use crate::{
     bundle::Bundle,
     config::{ComputeDriver, Document},
     state::{
-        Store, atomic_write,
+        Backend, Store, atomic_write,
         kubernetes_files::{self, KubernetesFiles},
         save_json,
     },
 };
+
+/// `environment` with the state encryption settings of `store`'s backend.
+pub(super) fn with_encryption(
+    mut environment: BTreeMap<String, String>,
+    store: &Store,
+) -> BTreeMap<String, String> {
+    if let Some(encryption) = store.backend().and_then(|backend| backend.encryption) {
+        environment.insert(crate::config::STATE_ENCRYPTION_ENV.into(), encryption);
+    }
+    environment
+}
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -46,13 +57,22 @@ impl Deployment {
                 _ => {}
             }
         }
+        let mut arguments = vec!["init", "-upgrade", "-input=false", "-no-color"];
+        let backend = store.backend();
+        if let Some(backend) = &backend {
+            // A deployment keeps its backend, so a changed setting from the
+            // environment, such as a kubeconfig path on another machine,
+            // reaches the same state without migrating it.
+            arguments.push("-reconfigure");
+            arguments.extend(backend.init_arguments.iter().map(String::as_str));
+        }
         self.timed(
             "tofu.init",
             crate::process::run(
                 &store.directory,
                 &bundle.tofu(),
-                &["init", "-upgrade", "-input=false", "-no-color"],
-                &crate::state::schema_environment(&store.directory),
+                &arguments,
+                &store.environment(),
                 cancel,
             ),
         )
@@ -81,7 +101,11 @@ impl Deployment {
                 ));
             }
         }
-        save_json(&store.directory.join("main.tf.json"), graph)?;
+        let mut graph = graph.clone();
+        if let Some(backend) = store.backend() {
+            graph["terraform"]["backend"] = serde_json::json!({ backend.kind: backend.settings });
+        }
+        save_json(&store.directory.join("main.tf.json"), &graph)?;
         let mirror = bundle
             .directory
             .join("providers")
@@ -112,9 +136,12 @@ impl Deployment {
         };
         self.timed(operation, async {
             let env = if matches!(args.first(), Some(&"init" | &"show")) {
-                crate::state::schema_environment(&store.directory)
+                store.environment()
             } else {
-                self.provider_environment(document, &store.directory, false)?
+                with_encryption(
+                    self.provider_environment(document, &store.directory, false)?,
+                    store,
+                )
             };
             if matches!(args.first(), Some(&"plan" | &"apply")) {
                 let mut args = args.to_vec();
@@ -135,12 +162,48 @@ impl Deployment {
         })
         .await
     }
+    /// The backend `spec.state` names, with the settings its environment
+    /// references hold, and the state encryption settings that a backend
+    /// other than local requires.
+    pub(super) fn state_backend(&self, document: &Document) -> Result<Option<Backend>, Error> {
+        let Some(state) = &document.spec.state else {
+            return Ok(None);
+        };
+        let mut init_arguments = Vec::new();
+        for (name, reference) in &state.settings_from_env {
+            let value = self.secrets.resolve(&reference.env)?;
+            init_arguments.push(format!("-backend-config={name}={value}"));
+        }
+        let encryption = if state.remote() {
+            Some(
+                self.secrets
+                    .resolve(crate::config::STATE_ENCRYPTION_ENV)
+                    .map_err(|_| {
+                        Error::Conflict(
+                            "a state backend other than local needs state encryption: set TF_ENCRYPTION to OpenTofu's encryption settings",
+                        )
+                    })?,
+            )
+        } else {
+            None
+        };
+        Ok(Some(Backend {
+            kind: state.backend.clone(),
+            settings: state.settings.clone(),
+            init_arguments,
+            encryption,
+        }))
+    }
+
     /// For a managed Kubernetes gateway, restore the receipt and issuer keys
     /// from the OpenTofu state's copy when the state directory has none, and
     /// declare the copy as the files now stand. Destroy passes `create: false`
     /// so that its plan never creates a copy the state lacks; a successful
-    /// destroy copies the files in afterwards. Returns the declared copy, so
-    /// the operation can copy what its providers change into the state.
+    /// destroy copies the files in afterwards. With `replace`, the state's
+    /// copy replaces local files: on a backend, another machine's operation
+    /// can have changed the receipt since this machine's own finished.
+    /// Returns the declared copy, so the operation can copy what its
+    /// providers change into the state.
     pub(super) fn kubernetes_files(
         &self,
         bundle: &Bundle,
@@ -148,13 +211,14 @@ impl Deployment {
         document: &Document,
         graph: &mut Value,
         create: bool,
+        replace: bool,
     ) -> Result<Option<KubernetesFiles>, Error> {
         if document.spec.gateway.as_kubernetes().is_none() {
             return Ok(None);
         }
         let copy = store.state_kubernetes_files();
         if let Some(copy) = &copy {
-            copy.restore(&store.directory)?;
+            copy.restore(&store.directory, replace)?;
         }
         if !create && copy.is_none() {
             return Ok(Some(KubernetesFiles::default()));
@@ -329,9 +393,11 @@ impl Deployment {
             ),
             ComputeDriver::Kubernetes | ComputeDriver::OpenShift => return None,
         };
-        let environment = self
-            .provider_environment(document, &store.directory, false)
-            .ok()?;
+        let environment = with_encryption(
+            self.provider_environment(document, &store.directory, false)
+                .ok()?,
+            store,
+        );
         let target = format!("-target={address}");
         let refreshed = crate::process::run(
             &store.directory,
@@ -353,7 +419,7 @@ impl Deployment {
                 &store.directory,
                 &bundle.tofu(),
                 &["show", "-json", "gateway.plan"],
-                &crate::state::schema_environment(&store.directory),
+                &store.environment(),
                 cancel,
             )
             .await

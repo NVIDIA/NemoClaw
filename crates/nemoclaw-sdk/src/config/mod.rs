@@ -36,6 +36,10 @@ pub(crate) mod validation;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 pub use types::*;
+
+/// The caller environment variable that holds OpenTofu's state encryption
+/// settings, which a state backend other than local requires.
+pub const STATE_ENCRYPTION_ENV: &str = "TF_ENCRYPTION";
 pub use validation::{is_fabric_harness, valid_name, validate_endpoint, validate_endpoint_url};
 
 pub const API_VERSION: &str = "nemoclaw.nvidia.com/v1alpha1";
@@ -197,6 +201,27 @@ impl Document {
         for sandbox in self.sandboxes() {
             if let Some(metadata) = &sandbox.definition.image.metadata {
                 names.push(metadata.env.as_str());
+            }
+        }
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+    /// The references OpenTofu itself reads for the state backend: its
+    /// settings from the environment and, for a backend other than local,
+    /// the state encryption settings. Every operation reads them, and
+    /// providers never receive them.
+    pub fn state_credential_names(&self) -> Vec<&str> {
+        let mut names = Vec::new();
+        if let Some(state) = &self.spec.state {
+            names.extend(
+                state
+                    .settings_from_env
+                    .values()
+                    .map(|setting| setting.env.as_str()),
+            );
+            if state.remote() {
+                names.push(STATE_ENCRYPTION_ENV);
             }
         }
         names.sort_unstable();

@@ -267,6 +267,9 @@ fn guide(name: &str) -> &'static str {
         "ImagePullPolicy" => {
             "[Container image downloads](../build-deploy/usage.md#control-container-image-downloads)"
         }
+        "StateBackend" => {
+            "[Keeping state in an OpenTofu backend](../build-deploy/state.md#keeping-state-in-an-opentofu-backend)"
+        }
         _ => {
             "[Configuration and credentials](../build-deploy/usage.md#configuration-and-credentials)"
         }
