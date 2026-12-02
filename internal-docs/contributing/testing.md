@@ -363,7 +363,7 @@ Documentation previews publish only for PRs targeting `v1`.
 | Workflow | Checks |
 |---|---|
 | CI / Bundle | `Test / linux_arm64`, `Test / linux_amd64`, `Test / darwin_arm64`, `Test / windows_amd64`; each platform's jobs start with their test layer, such as `linux_amd64 / Contract tests 1 of 1` or `linux_amd64 / E2E / E2E Docker tests` |
-| CI / Images | `Build / linux_arm64`, `Build / linux_amd64`; beside them, `Build / llama.cpp runtime / linux_arm64` and `Build / llama.cpp runtime / linux_amd64` build the llama.cpp runtime image and run its server's and supervisor's version commands |
+| CI / Images | `Build / linux_arm64`, `Build / linux_amd64`; beside them, `Build / llama-cpp runtime / linux_arm64` and `Build / llama-cpp runtime / linux_amd64` build the llama.cpp runtime image and run its server's and supervisor's version commands |
 | CI / Dependencies | `Policy`, `Python scripts` |
 | CD / Documentation | `Validate`, then PR preview, staging, or release publication |
 | Live / Brev | In CI / Bundle's `brev` suite: image build and VM preparation alongside Linux AMD64's bundle build, then lifecycle qualification and verified VM deletion |
@@ -570,6 +570,9 @@ NemoClaw doesn't run Fabric's native adapters; their behavior is Fabric's to tes
 Use the [reference image procedure](agent-image-maintenance.md#qualifying-the-reference-contract-image) to run these locally.
 
 The image workflow obtains its image decision from the shared validation plan and skips image steps when their inputs are unaffected; the `Build` checks still report.
+For a pull request targeting `v1`, the planner also selects the shipped images affected by its changes.
+The native builds catalog those images with Syft. Both required Build checks require a complete assessment of every selected AMD64 and ARM64 image under the [release vulnerability policy](image-assessment.md).
+An empty selection passes without running Syft or Grype.
 On `v1` pushes that build images, it then pushes the checked agent and proxy images, and the reference image the live suites pull, by digest to `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<commit>-<arch>`, an internal package that releases promote from ([#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).
 It pushes only to packages that already exist and aren't public, and otherwise skips with a warning; see [provisioning the packages](releases.md#provisioning-the-packages).
 The job summary lists each digest and how long its push took.

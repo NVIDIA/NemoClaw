@@ -15,6 +15,14 @@ on:
         description: Whether image inputs changed; otherwise the checks report without work.
         type: boolean
         required: true
+      scan:
+        description: Assess the selected PR images on both architectures.
+        type: boolean
+        default: false
+      scan-targets:
+        description: JSON array of release Bake targets or groups from impact analysis.
+        type: string
+        default: "[]"
       push:
         description: Push the checked images to the per-commit package.
         type: boolean
@@ -26,8 +34,45 @@ on:
 permissions:
   contents: read
 jobs:
+  selection:
+    if: inputs.scan
+    runs-on: ubuntu-24.04
+    outputs:
+      agents: ${{ steps.targets.outputs.agents }}
+      runtimes: ${{ steps.targets.outputs.runtimes }}
+      runtime_builds: ${{ steps.targets.outputs.runtime_builds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Expand selected release groups
+        id: targets
+        env:
+          TARGETS: ${{ inputs.scan-targets }}
+          BUILD: ${{ inputs.run }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          test "$PLAN" = success
+          jq -ne --argjson targets "$TARGETS" '$targets | type == "array" and all(.[]; test("^[a-z0-9][a-z0-9-]*$"))' > /dev/null
+          agents='[]' runtimes='[]'
+          if [[ $TARGETS != '[]' ]]; then
+            mapfile -t groups < <(jq -r '.[]' <<< "$TARGETS")
+            docker buildx bake --print "${groups[@]}" > selected.json
+            runtime_names=$(docker buildx bake --print runtimes | jq -ce '.group.runtimes.targets')
+            names=$(jq -ce --argjson groups "$TARGETS" '
+              . as $plan | [$groups[] as $g | ($plan.group[$g].targets // [$g])[]] | unique |
+              select(length > 0 and all(.[]; . as $name | ($plan.target[$name].tags | length) > 0))
+            ' selected.json)
+            agents=$(jq -c --argjson runtime "$runtime_names" '. - $runtime' <<< "$names")
+            runtimes=$(jq -c --argjson agents "$agents" '. - $agents' <<< "$names")
+          fi
+          builds=$runtimes
+          if [[ $BUILD == true ]]; then builds=$(jq -c '. + ["llama-cpp"] | unique' <<< "$builds"); fi
+          printf 'agents=%s\nruntimes=%s\nruntime_builds=%s\n' "$agents" "$runtimes" "$builds" >> "$GITHUB_OUTPUT"
   images:
-    name: ${{ matrix.platform }}
+    needs: selection
+    if: ${{ !cancelled() && (!inputs.scan || needs.selection.result == 'success') }}
+    name: Agent and proxy images / ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
@@ -93,6 +138,13 @@ jobs:
           docker buildx bake --print agents | jq -er '.target | to_entries[] | [.key, .value.tags[0]] | @tsv' > .build-image-list
           test -s .build-image-list
           cut -f2 .build-image-list | xargs cargo images qualify
+      - name: Catalog the selected local images
+        if: inputs.scan && needs.selection.outputs.agents != '[]'
+        uses: ./.github/actions/pr-image-sboms
+        with:
+          targets: ${{ needs.selection.outputs.agents }}
+          platform: ${{ matrix.docker_platform }}
+          artifact: pr-sboms-agents-${{ matrix.platform }}
       # Pushing doesn't change a digest: Docker's containerd store pushes the
       # manifest it built. A release promotes these digests. Until an
       # administrator creates the packages as internal, v1 pushes skip this.
@@ -149,21 +201,25 @@ jobs:
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "Pushed $(wc -l < .build-image-list) images in $(( $(date +%s) - total )) s." >> "$GITHUB_STEP_SUMMARY"
           docker logout ghcr.io
-  # The llama.cpp runtime image builds beside the agent images, off their
-  # path, and runs its server's and the supervisor's version commands.
-  llama-cpp:
-    name: llama.cpp runtime / ${{ matrix.platform }}
-    if: inputs.run
+  # Each selected runtime builds beside the agent images on a separate native runner.
+  runtimes:
+    needs: selection
+    name: ${{ matrix.target }} runtime / ${{ matrix.platform }}
+    if: >-
+      !cancelled() && ((!inputs.scan && inputs.run) ||
+      (inputs.scan && needs.selection.result == 'success' && needs.selection.outputs.runtime_builds != '[]'))
     strategy:
       fail-fast: false
       matrix:
+        target: ${{ fromJSON(needs.selection.outputs.runtime_builds || '["llama-cpp"]') }}
+        platform: [linux_arm64, linux_amd64]
         include:
           - platform: linux_arm64
             runner: ubuntu-24.04-arm
           - platform: linux_amd64
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Require a successful validation plan
         env:
@@ -182,9 +238,71 @@ jobs:
         run: cargo images fetch
       # The classic image store loads the image; the containerd one's BuildKit
       # rejects rewrite-timestamp with unpack=false.
-      - name: Build the llama.cpp runtime image
-        run: docker buildx bake llama-cpp
+      - name: Build the runtime image
+        env:
+          TARGET: ${{ matrix.target }}
+        run: docker buildx bake "$TARGET"
       - name: Run the server's and the supervisor's version commands
+        if: matrix.target == 'llama-cpp'
         run: |
           docker run --rm --entrypoint /app/llama-server nc-prototype-llama-cpp:rust-v1 --version
           docker run --rm nc-prototype-llama-cpp:rust-v1 --version
+      - name: Catalog the selected runtime
+        if: inputs.scan && contains(fromJSON(needs.selection.outputs.runtimes), matrix.target)
+        uses: ./.github/actions/pr-image-sboms
+        with:
+          targets: ${{ format('["{0}"]', matrix.target) }}
+          platform: ${{ matrix.platform == 'linux_arm64' && 'linux/arm64' || 'linux/amd64' }}
+          artifact: pr-sboms-${{ matrix.target }}-${{ matrix.platform }}
+  assess:
+    needs: [selection, images, runtimes]
+    if: >-
+      !cancelled() && inputs.scan && needs.selection.result == 'success' &&
+      (needs.selection.outputs.agents != '[]' || needs.selection.outputs.runtimes != '[]')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pr-sboms-*
+          path: ${{ runner.temp }}/pr-sboms
+          merge-multiple: true
+      - uses: ./.github/actions/prepare-grype
+        with:
+          token: ${{ github.token }}
+      - name: Assess every planned image on both platforms
+        env:
+          AGENTS: ${{ needs.selection.outputs.agents }}
+          RUNTIMES: ${{ needs.selection.outputs.runtimes }}
+        run: |
+          bash .github/scripts/assess-pr-images.sh
+  required:
+    needs: [selection, images, runtimes, assess]
+    if: ${{ !cancelled() }}
+    name: ${{ matrix.platform }}
+    strategy:
+      matrix:
+        platform: [linux_arm64, linux_amd64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the expected builds and assessment
+        env:
+          PLAN: ${{ inputs.plan }}
+          IMAGES: ${{ needs.images.result }}
+          SCAN: ${{ inputs.scan }}
+          SELECTION: ${{ needs.selection.result }}
+          EXPECT_SCAN: ${{ needs.selection.outputs.agents != '[]' || needs.selection.outputs.runtimes != '[]' }}
+          ASSESSMENT: ${{ needs.assess.result }}
+          EXPECT_RUNTIMES: ${{ inputs.run || (inputs.scan && needs.selection.outputs.runtimes != '[]') }}
+          RUNTIMES: ${{ needs.runtimes.result }}
+        run: |
+          test "$PLAN" = success
+          test "$IMAGES" = success
+          if [[ $EXPECT_RUNTIMES == true ]]; then test "$RUNTIMES" = success; fi
+          if [[ $SCAN == true ]]; then
+            test "$SELECTION" = success
+            if [[ $EXPECT_SCAN == true ]]; then test "$ASSESSMENT" = success; fi
+          fi

@@ -506,6 +506,22 @@ fn documentation_changes_skip_bundle_lifecycle_images_and_live_work() {
 }
 
 #[test]
+fn pr_scans_follow_shared_and_target_specific_image_inputs() {
+    for (path, targets) in [
+        ("image/supervisor/Dockerfile", vec!["runtimes"]),
+        ("image/vllm/Dockerfile", vec!["vllm"]),
+        ("image/fabric/Dockerfile", vec!["release-agents"]),
+        ("image/SOURCES.md", vec!["release-agents", "ollama-proxy"]),
+        ("docs/guide.md", vec![]),
+    ] {
+        let repo = Repo::new();
+        write(repo.0.path(), path, "# changed\n");
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["scan_images"], serde_json::json!(targets), "{path}");
+    }
+}
+
+#[test]
 fn installer_inputs_select_the_installer_checks_and_a_fresh_bundle() {
     for path in [
         "tools/release/macos-installer.rs",

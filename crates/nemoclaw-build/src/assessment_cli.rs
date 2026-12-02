@@ -74,6 +74,20 @@ impl Inputs {
     }
 }
 
+pub fn apply_policy(assessment: &mut Assessment, path: &Path) -> Result<(), AssessmentError> {
+    use sha2::{Digest, Sha256};
+    let bytes = read(path, 1 << 20)?;
+    assessment.status = release_assessment::policy::evaluate(
+        assessment,
+        &bytes,
+        &nemoclaw_build::hex(&Sha256::digest(&bytes)),
+        time::OffsetDateTime::now_utc(),
+    )
+    .map_err(|error| problem(&error.to_string()))?
+    .status;
+    Ok(())
+}
+
 pub fn exit_code(status: Status) -> i32 {
     match status {
         Status::Passed => 0,

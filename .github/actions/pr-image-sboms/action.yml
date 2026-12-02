@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Catalog PR images
+description: Generate SPDX documents from the selected native Docker builds.
+inputs:
+  targets:
+    description: Nonempty JSON array of selected Bake targets.
+    required: true
+  platform:
+    description: Expected native Linux platform.
+    required: true
+  artifact:
+    description: Artifact name unique to this build.
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+      id: syft
+      with:
+        syft-version: v1.57.1
+    - name: Catalog each local image by ID
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+        PLATFORM: ${{ inputs.platform }}
+        SYFT: ${{ steps.syft.outputs.cmd }}
+        SYFT_CHECK_FOR_APP_UPDATE: "false"
+      run: |
+        dir="$RUNNER_TEMP/pr-sboms"
+        mkdir "$dir"
+        jq -er '.[]' <<< "$TARGETS" > "$RUNNER_TEMP/pr-targets"
+        while read -r name; do
+          tag=$(docker buildx bake --print "$name" | jq -er --arg name "$name" '.target[$name].tags[0]')
+          image=$(docker image inspect "$tag" | jq -er --arg platform "$PLATFORM" \
+            '.[0] | select((.Os + "/" + .Architecture) == $platform) | .Id')
+          "$SYFT" "docker:$image" --platform "$PLATFORM" --select-catalogers +rust-cargo-lock-cataloger \
+            -q -o "spdx-json=$dir/$name-${PLATFORM#linux/}.spdx.json"
+        done < "$RUNNER_TEMP/pr-targets"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ runner.temp }}/pr-sboms
+        if-no-files-found: error
+        retention-days: 1
