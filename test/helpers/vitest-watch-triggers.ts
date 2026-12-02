@@ -48,6 +48,20 @@ function runTests(...tests: string[]): () => string[] {
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern:
+      /(?:^|\/)scripts\/lib\/(?:validate-managed-archive\.py|patch-openclaw-backup-archive\.mts)$/,
+    testsToRun: runTests(
+      "test/agents/openclaw/openclaw-backup-archive.test.ts",
+      "test/agents/openclaw/managed-archive-ingress.test.ts",
+      "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)test\/helpers\/(?:openclaw-backup|managed-npm|managed-worker|managed-embedded)-archive-proof\.mts$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts"),
+  },
+  {
+    pattern:
       /(?:^|\/)test\/e2e\/fixtures\/provider-profiles\/nemoclaw-e2e-(?:extra-provider|switchyard-peer)-v1\.yaml$/,
     testsToRun: runTests("test/e2e/support/gateway-extra-provider-profile.test.ts"),
   },

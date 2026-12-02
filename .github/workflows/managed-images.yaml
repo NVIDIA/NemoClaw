@@ -222,6 +222,12 @@ jobs:
             scripts/lib/bundled-npm-package.mts \
             scripts/lib/patch-bundled-npm-ip-address.mts \
             scripts/lib/patch-bundled-npm-undici.mts \
+            scripts/lib/patch-npm-archive-ingress.mts \
+            scripts/lib/managed-archive.mts \
+            scripts/lib/validate-managed-archive.py \
+            scripts/lib/managed-worker-archive.mts \
+            scripts/lib/managed-backup-archive.mts \
+            scripts/lib/patch-openclaw-archive-ingress.mts \
             scripts/lib/reviewed-npm-archive.mts \
             scripts/lib/reviewed-npm-audit.mts \
             scripts/lib/reviewed-npm-identity.mts \
@@ -855,6 +861,7 @@ jobs:
             echo "ERROR: PR managed image ID did not resolve to itself." >&2
             exit 1
           fi
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$image_id" "$PLATFORM" "$AGENT"
           layer_count="$(
             jq -er '
               if length == 1 and (.[0].RootFS.Layers | type) == "array"
@@ -1878,6 +1885,8 @@ jobs:
         run: |
           set -euo pipefail
           image_json="$(docker image inspect "$IMAGE_REFERENCE")"
+          archive_image_id="$(jq -er '.[0].Id' <<< "$image_json")"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$archive_image_id" "$PLATFORM" pi
           if ! jq -e \
             --arg platform "$PLATFORM" \
             '
@@ -2608,6 +2617,7 @@ jobs:
           reference="$REFERENCE"
           anonymous_config="$ANONYMOUS_CONFIG"
           image_id="$IMAGE_ID"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$image_id" "$PLATFORM" "$AGENT"
           image_user="$(docker image inspect --format '{{.Config.User}}' "$reference")"
           if [ "$image_user" != "sandbox" ]; then
             echo "ERROR: managed image OCI user must be sandbox for OpenShell 0.0.116: $image_user" >&2

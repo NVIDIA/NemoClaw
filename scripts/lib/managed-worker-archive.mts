@@ -1,0 +1,61 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import fs from "node:fs";
+import path from "node:path";
+import { stripTypeScriptTypes } from "node:module";
+
+// Archived workers execute from a content-addressed cache, away from dist.
+// Carry the same validator with them instead of resolving a writable sidecar.
+let helper = fs.readFileSync(path.join(import.meta.dirname, "managed-archive.mts"), "utf8");
+const python = fs.readFileSync(
+  path.join(import.meta.dirname, "validate-managed-archive.py"),
+  "utf8",
+);
+helper = helper.replace(
+  'const validator = path.join(import.meta.dirname, "validate-managed-archive.py");',
+  `const validator = ${JSON.stringify(python)};`,
+);
+helper = helper.replaceAll('["-I", validator,', '["-I", "-c", validator,');
+const moduleUrl =
+  "data:text/javascript;base64," +
+  Buffer.from(stripTypeScriptTypes(helper, { mode: "strip" })).toString("base64");
+const prelude = `const { stageBackupArchive: nemoclawStageArchive } = await import(${JSON.stringify(moduleUrl)});`;
+export const ARCHIVE_STAGING_PRELUDE = prelude;
+
+export const TAR_FILE_GUARD = `async function nemoclawTarFile(operation,options){
+${prelude}
+const nemoclawInput=await nemoclawStageArchive(options.file,"headers");
+try{return await operation({...options,file:nemoclawInput.archivePath})}finally{await nemoclawInput.dispose()}
+}\n`;
+
+export const WORKER_MANIFEST_GUARD = [
+  "async function readWorkerBundleArchiveManifest(",
+  `${TAR_FILE_GUARD}async function readWorkerBundleArchiveManifest(nemoclawPath,nemoclawLimits){
+${prelude}
+const nemoclawInput=await nemoclawStageArchive(nemoclawPath,"worker");
+try{return await nemoclawReadWorkerManifest(nemoclawInput.archivePath,nemoclawLimits)}finally{await nemoclawInput.dispose()}
+}
+async function nemoclawReadWorkerManifest(`,
+] as const;
+
+export const WORKER_EXTRACT_GUARD = [
+  "async function extractWorkerBundleArchive(params) {",
+  `async function extractWorkerBundleArchive(params) {
+${prelude.replaceAll("nemoclawStageArchive", "nemoclawStageExtraction")}
+const nemoclawInput=await nemoclawStageExtraction(params.tarballPath,"worker");
+try{return await nemoclawExtractWorkerArchive({...params,tarballPath:nemoclawInput.archivePath})}finally{await nemoclawInput.dispose()}
+}
+async function nemoclawExtractWorkerArchive(params) {`,
+] as const;
+
+export const WORKER_NPM_EXTRACTION_GUARDS = {
+  "sqlite-store.worker.mjs": [
+    "await So({cwd:Pn,file:Dn,preservePaths:!1,strict:!0,strip:1})",
+    "await nemoclawTarFile(So,{cwd:Pn,file:Dn,preservePaths:!1,strict:!0,strip:1})",
+  ],
+  "worker-chunk-CWah5oUB.mjs": [
+    "await we({cwd:s,file:a,preservePaths:!1,strict:!0,strip:1})",
+    "await nemoclawTarFile(we,{cwd:s,file:a,preservePaths:!1,strict:!0,strip:1})",
+  ],
+} as const;

@@ -1,0 +1,186 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFile, execFileSync } from "node:child_process";
+import { constants, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { chmod, mkdtemp, open, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { createWriteStream } from "node:fs";
+import { Transform, type Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+const execute = promisify(execFile);
+const MAX_ARCHIVE_BYTES = 64n * 1024n * 1024n * 1024n;
+export type ArchiveProfile = "backup" | "package" | "headers" | "worker";
+const inputLimit = (profile: ArchiveProfile) =>
+  profile === "worker" ? 512n * 1024n * 1024n : MAX_ARCHIVE_BYTES;
+const validator = path.join(import.meta.dirname, "validate-managed-archive.py");
+const executionOptions = {
+  env: {},
+  timeout: 125_000,
+  killSignal: "SIGKILL" as const,
+  maxBuffer: 64 * 1024,
+};
+
+function validationFailure(error: unknown): Error {
+  const stderr = (error as { stderr?: unknown })?.stderr;
+  const detail = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr ?? "");
+  const reason = detail.split("\n").find((line) => line.startsWith("Managed archive rejected:"));
+  const processError = error as { code?: unknown; signal?: unknown; killed?: unknown };
+  return new Error(reason?.slice(0, 1024) ?? "Managed archive validation did not complete", {
+    cause: { code: processError?.code, signal: processError?.signal, killed: processError?.killed },
+  });
+}
+
+async function validateStagedArchive(filename: string, profile: ArchiveProfile) {
+  try {
+    await execute("/usr/bin/python3", ["-I", validator, filename, profile], executionOptions);
+  } catch (error) {
+    throw validationFailure(error);
+  }
+}
+
+export function archiveByteLimit(profile: ArchiveProfile = "package"): Transform {
+  let total = 0n;
+  return new Transform({
+    transform(chunk, _encoding, callback) {
+      total += BigInt(chunk.length);
+      callback(
+        total > inputLimit(profile)
+          ? new Error("Managed archive exceeds its input byte limit")
+          : null,
+        chunk,
+      );
+    },
+  });
+}
+
+// npm's buffered listing consumers depend on synchronous Minipass entry delivery.
+// Validate a private snapshot, then return those same bytes to the parser.
+export function validateArchiveBuffer(input: Buffer, profile: ArchiveProfile = "package"): Buffer {
+  if (!Buffer.isBuffer(input) || input.length === 0 || BigInt(input.length) > inputLimit(profile))
+    throw new Error("Invalid managed archive buffer");
+  const bytes = Buffer.from(input);
+  const directory = mkdtempSync(path.join(tmpdir(), "nemoclaw-archive-input-"));
+  try {
+    chmodSync(directory, 0o700);
+    const filename = path.join(directory, "archive.tar");
+    writeFileSync(filename, bytes, { flag: "wx", mode: 0o400 });
+    try {
+      execFileSync("/usr/bin/python3", ["-I", validator, filename, profile], {
+        ...executionOptions,
+        stdio: "pipe",
+      });
+    } catch (error) {
+      throw validationFailure(error);
+    }
+    return bytes;
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+export async function stageArchiveStream(input: Readable, profile: ArchiveProfile = "package") {
+  // Attach before the first await: an integrity stream may fail while scratch is created.
+  let inputError: Error | undefined;
+  const captureError = (error: Error) => {
+    inputError = error;
+  };
+  input.on("error", captureError);
+  input.pause();
+  let directory: string | undefined;
+  try {
+    directory = await mkdtemp(path.join(tmpdir(), "nemoclaw-archive-input-"));
+    await chmod(directory, 0o700);
+    if (inputError) throw inputError;
+    const archivePath = path.join(directory, "archive.tar");
+    await pipeline(
+      input,
+      archiveByteLimit(profile),
+      createWriteStream(archivePath, { flags: "wx", mode: 0o600 }),
+      { signal: AbortSignal.timeout(125_000) },
+    );
+    if (inputError) throw inputError;
+    await chmod(archivePath, 0o400);
+    await validateStagedArchive(archivePath, profile);
+    const ownedDirectory = directory;
+    input.removeListener("error", captureError);
+    return { archivePath, dispose: () => rm(ownedDirectory, { recursive: true, force: true }) };
+  } catch (error) {
+    input.destroy();
+    if (directory) await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export async function stageBackupArchive(
+  sourcePath: string,
+  profile: ArchiveProfile = "backup",
+): Promise<{
+  archivePath: string;
+  dispose: () => Promise<void>;
+}> {
+  const directory = await mkdtemp(path.join(tmpdir(), "nemoclaw-backup-input-"));
+  const archivePath = path.join(directory, "archive.tar");
+  const dispose = () => rm(directory, { recursive: true, force: true });
+  try {
+    await chmod(directory, 0o700);
+    const source = await open(sourcePath, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const before = await source.stat({ bigint: true });
+      if (!before.isFile() || before.size <= 0n || before.size > inputLimit(profile)) {
+        throw new Error("Archive input must be a regular file within its byte limit");
+      }
+      const staged = await open(
+        archivePath,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+        0o600,
+      );
+      try {
+        const buffer = Buffer.allocUnsafe(64 * 1024);
+        let copied = 0n;
+        for (;;) {
+          const { bytesRead } = await source.read(buffer, 0, buffer.length);
+          if (bytesRead === 0) break;
+          copied += BigInt(bytesRead);
+          if (copied > inputLimit(profile)) throw new Error("Archive input exceeds its byte limit");
+          let written = 0;
+          while (written < bytesRead) {
+            const result = await staged.write(buffer, written, bytesRead - written);
+            if (result.bytesWritten === 0) throw new Error("Backup input could not be staged");
+            written += result.bytesWritten;
+          }
+        }
+        const after = await source.stat({ bigint: true });
+        if (
+          copied !== before.size ||
+          after.size !== before.size ||
+          after.mtimeNs !== before.mtimeNs ||
+          after.ctimeNs !== before.ctimeNs
+        ) {
+          throw new Error("Backup input changed while it was staged");
+        }
+        await staged.sync();
+      } finally {
+        await staged.close();
+      }
+    } finally {
+      await source.close();
+    }
+    await chmod(archivePath, 0o400);
+    await validateStagedArchive(archivePath, profile);
+    return { archivePath, dispose };
+  } catch (error) {
+    try {
+      await dispose();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Backup input validation failed and scratch could not be cleaned",
+      );
+    }
+    throw error;
+  }
+}

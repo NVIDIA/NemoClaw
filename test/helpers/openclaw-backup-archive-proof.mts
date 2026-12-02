@@ -1,0 +1,150 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { gzipSync } from "node:zlib";
+import { archive, record } from "./backup-archive-fixture.ts";
+
+const runtime = path.resolve(process.argv[2]!);
+const cli = path.join(runtime, "node_modules/openclaw/openclaw.mjs");
+const version = JSON.parse(
+  fs.readFileSync(path.join(runtime, "node_modules/openclaw/package.json"), "utf8"),
+).version;
+const storageSupported = version === "2026.10.5";
+const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-backup-caller-"));
+const deadline = Date.now() + 120_000;
+
+try {
+  const state = path.join(directory, "state");
+  const store = path.join(directory, "store");
+  const scratch = path.join(directory, "scratch");
+  for (const name of [state, store, scratch]) fs.mkdirSync(name, { mode: 0o700 });
+  const config = path.join(state, "openclaw.json");
+  fs.writeFileSync(
+    config,
+    JSON.stringify(
+      storageSupported
+        ? {
+            storage: {
+              locations: {
+                test: {
+                  provider: "filesystem",
+                  settings: { path: store },
+                  encryption: "none",
+                },
+              },
+            },
+          }
+        : {},
+    ),
+  );
+  const env = {
+    HOME: directory,
+    TMPDIR: scratch,
+    PATH: `${path.dirname(process.execPath)}${path.delimiter}/usr/bin${path.delimiter}/bin`,
+    OPENCLAW_CONFIG_PATH: config,
+    OPENCLAW_STATE_DIR: state,
+    NODE_DISABLE_COMPILE_CACHE: "1",
+  };
+  function run(args: string[], success = true) {
+    const started = Date.now();
+    const remaining = Math.min(30_000, deadline - started);
+    assert.ok(remaining > 0, "Backup caller proof exceeded its total deadline");
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      cwd: directory,
+      env,
+      encoding: "utf8",
+      timeout: remaining,
+      maxBuffer: 1024 * 1024,
+    });
+    process.stderr.write(
+      `backup proof: ${args[0]} ${args[1]} took ${Date.now() - started}ms; status=${result.status}; signal=${result.signal}\n`,
+    );
+    if (result.error) process.stderr.write(result.stderr.slice(-600));
+    assert.ifError(result.error);
+    assert.equal(result.signal, null);
+    assert.equal(result.status === 0, success, result.stderr);
+    if (!success) assert.match(result.stderr, /Global PAX headers cannot change entry identity/);
+  }
+  if (storageSupported) run(["storage", "init", "test"]);
+  const asset = "b/payload/posix/config";
+  const longName = "x".repeat(160);
+  const external = { entryPath: asset + "/external", linkpath: path.join(directory, "outside") };
+  const manifest = {
+    schemaVersion: 1,
+    archiveRoot: "b",
+    createdAt: "2026-12-02T00:00:00Z",
+    platform: "linux",
+    assets: [{ kind: "state", sourcePath: "/config", archivePath: asset }],
+    externalSymbolicLinks: [external],
+  };
+  const valid = gzipSync(
+    archive(
+      [
+        {
+          name: asset + "/fallback",
+          pax: { path: asset + "/" + longName },
+          body: Buffer.from("saved"),
+        },
+        { name: asset + "/alias", type: "2", link: longName },
+        { name: asset + "/dangling", type: "2", link: "missing" },
+        { name: external.entryPath, type: "2", link: external.linkpath },
+      ],
+      manifest,
+    ),
+  );
+  const invalid = gzipSync(
+    archive([
+      { name: "GlobalHeader", type: "g", body: record("linkpath", "outside") },
+      { name: asset + "/file", body: Buffer.from("rejected") },
+    ]),
+  );
+  const filename = path.join(directory, "backup.tgz");
+  const modern = path.join(directory, "created-by-cli.tgz");
+  const modernTarget = path.join(directory, "created-by-cli");
+  run(["backup", "create", "--only-config", "--verify", "--output", modern]);
+  run(["backup", "verify", modern]);
+  run(["backup", "restore", modern, "--target", modernTarget]);
+  const restoredConfigs = fs.globSync(path.join(modernTarget, "**/openclaw.json"));
+  assert.equal(restoredConfigs.length, 1);
+  assert.deepEqual(fs.readFileSync(restoredConfigs[0]!), fs.readFileSync(config));
+  const backupName = "20261202T120000Z-a1b2c3d4.tar.gz";
+  const objectPath = path.join(store, "backups/test", backupName);
+  fs.mkdirSync(path.dirname(objectPath), { recursive: true });
+  for (const route of storageSupported ? ["local", "download"] : ["local"]) {
+    const target = path.join(directory, route);
+    if (route === "download") fs.mkdirSync(target);
+    const args =
+      route === "local" ? [filename] : ["--from", "test", "--namespace", "test", backupName];
+    for (const bytes of [invalid, valid]) {
+      const success = bytes === valid;
+      fs.writeFileSync(filename, bytes);
+      fs.writeFileSync(objectPath, bytes);
+      run(["backup", "verify", ...args], success);
+      run(["backup", "restore", ...args, "--target", target], success);
+      if (success) {
+        assert.equal(fs.readFileSync(path.join(target, asset, "alias"), "utf8"), "saved");
+        assert.equal(fs.readlinkSync(path.join(target, asset, "dangling")), "missing");
+        assert.equal(fs.readlinkSync(path.join(target, external.entryPath)), external.linkpath);
+        assert.equal(fs.existsSync(external.linkpath), false);
+      } else if (fs.existsSync(target)) assert.deepEqual(fs.readdirSync(target), []);
+      assert.deepEqual(fs.readdirSync(scratch), []);
+    }
+  }
+  console.log(
+    JSON.stringify({
+      version,
+      localVerifyRestore: "pass",
+      configuredStorage: storageSupported ? "pass" : "not supported by this release",
+      createRoundTrip: "pass",
+      cleanup: "pass",
+      retry: "pass",
+    }),
+  );
+} finally {
+  fs.rmSync(directory, { recursive: true, force: true });
+}
