@@ -36,9 +36,25 @@ def check_archive(node, distribution, home):
     subprocess.run([*cli, "restore", archive, "--target", target],
                    cwd=home, env=env, check=True, timeout=60)
     assert (target / asset / filename).read_bytes() == payload
-    archive.write_bytes(b"not a gzip file")
-    rejected = subprocess.run([*cli, "verify", archive], cwd=home, env=env, timeout=60)
+    invalid = home / "invalid.tar.gz"
+    invalid.write_bytes(b"not a gzip file")
+    rejected = subprocess.run([*cli, "verify", invalid], cwd=home, env=env, timeout=60)
     assert rejected.returncode > 0, "Expected a validation error for an unreadable backup"
+    retry = home / "retry"
+    rejected = subprocess.run([*cli, "restore", invalid, "--target", retry],
+                              cwd=home, env=env, timeout=60)
+    assert rejected.returncode > 0 and not retry.exists()
+    retry.mkdir()
+    with tarfile.open(invalid, "w:gz") as output:
+        entry = tarfile.TarInfo(root + "/manifest.json")
+        entry.size = 2
+        output.addfile(entry, io.BytesIO(b"{}"))
+    rejected = subprocess.run([*cli, "restore", invalid, "--target", retry],
+                              cwd=home, env=env, timeout=60)
+    assert rejected.returncode > 0 and list(retry.iterdir()) == []
+    subprocess.run([*cli, "restore", archive, "--target", retry],
+                   cwd=home, env=env, check=True, timeout=60)
+    assert (retry / asset / filename).read_bytes() == payload
 
     state = Path(env["OPENCLAW_STATE_DIR"])
     state.mkdir(exist_ok=True)
