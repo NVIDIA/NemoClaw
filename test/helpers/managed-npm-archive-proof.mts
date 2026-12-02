@@ -205,7 +205,7 @@ try {
   remoteChecksum = createHash("sha256").update(invalid).digest("hex");
   await assert.rejects(installHeaders(gyp(opts), ["24.22.1"]), /archive rejected/i);
   const remoteHeader = path.join(devDir, "24.22.1/include/node/remote-only.h");
-  assert.equal(await fs.stat(remoteHeader).catch(() => null), null);
+  assert.equal((await fs.readdir(path.dirname(remoteHeader))).includes("remote-only.h"), false);
   remoteBody = gzipSync(
     Buffer.concat([
       rawEntry({

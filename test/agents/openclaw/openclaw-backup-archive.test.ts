@@ -7,7 +7,10 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { stageBackupArchive } from "../../../scripts/lib/managed-archive.mts";
+import {
+  stageBackupArchive,
+  validateArchiveBuffer,
+} from "../../../scripts/lib/managed-archive.mts";
 import {
   backupPrepareGuard,
   EMBEDDED_BACKUP_GUARDS,
@@ -74,22 +77,43 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
       const parameters = embedded ? "Ot,Kt" : "e,t";
       const result = embedded ? "Ln" : "u";
       const prepareName = embedded ? "prepareBackupArchive" : "T";
-      const restore = new Function(
-        prepareName,
-        `async function restore(${parameters}){${start}const ${result}={restored:true};${end} unused;return restore;`,
-      )(async () => ({
-        result: {},
-        dispose: async () => {
-          throw new Error("cleanup denied");
-        },
-      }));
+      const moduleUrl =
+        "data:text/javascript;base64," +
+        Buffer.from(
+          `const ${prepareName}=async()=>({result:{},dispose:async()=>{throw new Error("cleanup denied")}});export async function restore(${parameters}){${start}const ${result}={restored:true};${end} unused;`,
+        ).toString("base64");
+      const { restore } = await import(/* @vite-ignore */ moduleUrl);
       const log = vi.fn();
-      await expect(restore({ log }, { archive: "backup.tgz" })).rejects.toThrow(
-        "Backup restore completed, but staging cleanup failed",
-      );
-      expect(log).not.toHaveBeenCalled();
+      const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await expect(restore({ log }, { archive: "backup.tgz" })).rejects.toMatchObject({
+          message: "Backup restore completed, but staging cleanup failed; do not retry the restore",
+          code: "NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED",
+          restoreCompleted: true,
+        });
+        expect(log).not.toHaveBeenCalled();
+        expect(warning).toHaveBeenCalledExactlyOnceWith(
+          "Backup restore completed, but staging cleanup failed; do not retry the restore",
+        );
+      } finally {
+        warning.mockRestore();
+      }
     },
   );
+
+  it("consumes trailing-slash contiguous-file bodies in backup archives", () => {
+    const prefix = [
+      {
+        name: ASSET + "/dir/",
+        type: "7",
+        body: rawEntry({ name: ASSET + "/decoy", declaredSize: 512 }),
+      },
+    ];
+    const valid = archive([...prefix, { name: ASSET + "/payload" }]);
+    expect(validateArchiveBuffer(valid, "backup")).toEqual(valid);
+    const unsafe = archive([...prefix, { name: "../outside" }]);
+    expect(() => validateArchiveBuffer(unsafe, "backup")).toThrow();
+  });
 
   it("stages gzip bytes once and preserves long names and internal links", async () => {
     const longName = "x".repeat(160);

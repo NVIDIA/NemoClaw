@@ -47,7 +47,7 @@ const GUARDED_EXTRACT =
 const ORIGINAL_RETURN =
   "\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n}";
 const GUARDED_RETURN =
-  '\tcleanupAttempted = true;\n\ttry { await prepared.dispose(); } catch (error) { throw new Error("Backup restore completed, but staging cleanup failed", { cause: error }); }\n\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n\t} finally { if (!cleanupAttempted) await prepared.dispose(); }\n}';
+  '\tcleanupAttempted = true;\n\ttry { await prepared.dispose(); } catch (error) { console.error("Backup restore completed, but staging cleanup failed; do not retry the restore"); throw Object.assign(new Error("Backup restore completed, but staging cleanup failed; do not retry the restore", { cause: error }), { code: "NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED", restoreCompleted: true }); }\n\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n\t} finally { if (!cleanupAttempted) await prepared.dispose(); }\n}';
 
 function replaceOnce(contents: string, before: string, after: string): string {
   if (contents.split(before).length !== 2)

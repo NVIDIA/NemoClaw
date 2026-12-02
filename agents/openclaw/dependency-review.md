@@ -92,7 +92,13 @@ Configured-storage backup coverage applies to 2026.10.5; migration releases reta
 It inventories installed npm copies and checks the current and retained migration runtimes.
 Managed image CI invokes it on both architectures before accepting an image contract.
 
-These controls require final-image qualification and security review before any of the 17 advisory dispositions can close.
+These controls require final-image qualification and security review before any of the original 17 advisory dispositions can close.
+The [December 2 audit artifact](https://github.com/NVIDIA/NemoClaw/actions/runs/46978577218/artifacts/15657574880) reports 20 tar advisory IDs.
+The reviewed archive graph blocks 19 high-severity IDs, including the earlier sync-extraction advisory GHSA-25mm-r35j-6hgm for tar 7.5.21.
+The original moderate finding remains reported below the blocking threshold.
+Two additional high-severity findings require disposition: GHSA-xm6h-2993-3ch9 covers linkpath reservation amplification; GHSA-9hmx-4f52-v64x covers decompression buffering and queued entries.
+The guard bounds linkpath depth, reservation work, expanded bytes and entry count.
+Those limits alone do not establish safe memory use or backpressure in every downstream tar consumer; the additional dispositions remain open.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
 Review routes remain the NemoClaw maintainers and security CODEOWNERS.
 Remove the bridge only after compatible downstream releases retire each tar 7 consumer and pass the same caller and final-image regressions without it.

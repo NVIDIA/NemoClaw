@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs/promises";
+import { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
@@ -183,6 +184,28 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     expect(() => validateArchiveBuffer(unsafe)).toThrow();
   });
 
+  it.each(["package", "headers", "worker"] as const)(
+    "consumes trailing-slash contiguous-file bodies for %s archives",
+    (profile) => {
+      const prefix = [
+        rawEntry({ name: "package/dir/", type: "7", declaredSize: 512 }),
+        rawEntry({ name: "package/decoy", declaredSize: 512 }),
+      ];
+      const valid = Buffer.concat([
+        ...prefix,
+        rawEntry({ name: "package/payload" }),
+        Buffer.alloc(1024),
+      ]);
+      expect(validateArchiveBuffer(valid)).toEqual(valid);
+      const unsafe = Buffer.concat([
+        ...prefix,
+        rawEntry({ name: "../outside" }),
+        Buffer.alloc(1024),
+      ]);
+      expect(() => validateArchiveBuffer(unsafe, profile)).toThrow();
+    },
+  );
+
   it("counts metadata records toward the archive entry limit", () => {
     const metadata = rawEntry({ name: "PaxHeader", type: "g" });
     const input = Buffer.concat([
@@ -206,7 +229,12 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     await fs.symlink(filename, link);
     expect(() => verifyArchiveArtifact(link, expected)).toThrow();
     expect(() => publishArchiveArtifact(link, expected)).toThrow();
-    expect(await fs.readFile(filename)).toEqual(expected);
+    const handle = await fs.open(filename, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      expect(await handle.readFile()).toEqual(expected);
+    } finally {
+      await handle.close();
+    }
   });
 
   it("advances past ignored PAX attributes before validating the next record", () => {

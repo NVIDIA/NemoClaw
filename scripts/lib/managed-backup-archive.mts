@@ -39,7 +39,7 @@ export const EMBEDDED_BACKUP_GUARDS = [
   ],
   [
     "return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}var",
-    'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){throw new Error("Backup restore completed, but staging cleanup failed",{cause:nemoclawError})}return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
+    'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){console.error("Backup restore completed, but staging cleanup failed; do not retry the restore");throw Object.assign(new Error("Backup restore completed, but staging cleanup failed; do not retry the restore",{cause:nemoclawError}),{code:"NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED",restoreCompleted:true})}return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
   ],
 ] as const;
 
@@ -61,6 +61,6 @@ export const SPLIT_BACKUP_RESTORE_GUARDS = [
   ],
   [
     "return t.json?l(e,u):e.log(formatRestoreResult(u)),u}var",
-    'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){throw new Error("Backup restore completed, but staging cleanup failed",{cause:nemoclawError})}return t.json?l(e,u):e.log(formatRestoreResult(u)),u}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
+    'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){console.error("Backup restore completed, but staging cleanup failed; do not retry the restore");throw Object.assign(new Error("Backup restore completed, but staging cleanup failed; do not retry the restore",{cause:nemoclawError}),{code:"NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED",restoreCompleted:true})}return t.json?l(e,u):e.log(formatRestoreResult(u)),u}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
   ],
 ] as const;
