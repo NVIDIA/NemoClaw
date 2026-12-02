@@ -97,7 +97,10 @@ The guard tests cover USTAR, PAX and GNU link targets at 63, 64 and 65 raw compo
 The caller proofs exercise backup files and configured storage, pacote extraction, local and downloaded node-gyp headers, workers, project artifacts and npm bootstrap, including embedded workers and the migration recovery copy.
 The npm proof counts tar reservations during extraction and checks that package listing and diff make none.
 Keep each caller open until its proof passes on the final Linux amd64 and arm64 image digests.
-Record the tested commit, caller, archive supplier, tar location and version, audit graph and outcome with those digests.
+The archive-guard maintainer records each caller's disposition in the advisory tracking issue for review by the security CODEOWNERS.
+For each PR image, copy the tested commit, platform and published digest from `contract.json` in the matching `managed-pr-contract-*` artifact. Pi publishes its contract under `managed-candidate-contract-*-pi-*`.
+Use the same job's published-image verifier output and the named proof fixture to record the caller, archive supplier, resolved tar path and version, and outcome.
+Copy the graph ID and policy status from the matching `reviewed-npm-audit` artifact. Retain these values in the issue before the artifacts expire. Leave the disposition open when a field is unverified.
 
 These controls require final-image qualification and security review before any advisory listed here can close.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
