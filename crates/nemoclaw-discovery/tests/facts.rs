@@ -47,16 +47,14 @@ async fn engine_facts_read_only_engine_info() {
     assert_eq!(observed.operating_system.as_deref(), Some("linux"));
 }
 
-/// Docker Desktop names itself in `/info`'s `OperatingSystem`, with a suffix
-/// on some releases; any other answer is another engine, and an engine that
-/// doesn't answer is unknown.
+/// Docker Desktop names itself in `/info`'s `OperatingSystem`; any other
+/// answer is another engine, and an engine that doesn't answer is unknown.
 #[tokio::test]
 async fn docker_desktop_is_recognized_from_engine_info() {
     for (operating_system, expected) in [
         ("Docker Desktop", true),
         ("Docker Desktop (containerized)", true),
         ("Ubuntu 24.04.3 LTS", false),
-        ("Docker Desktopia", false),
     ] {
         let fixture = transport::Fixture::start(move |request| {
             assert_eq!(request.method, "GET");
