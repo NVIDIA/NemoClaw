@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFile, execFileSync } from "node:child_process";
-import { constants, mkdtempSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { constants, mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from "node:fs";
 import { chmod, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -10,13 +10,70 @@ import { promisify } from "node:util";
 import { createWriteStream } from "node:fs";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { openSync, closeSync, fstatSync, fchmodSync } from "node:fs";
+
+// Inspect and change modes through the opened file, never through a second
+// pathname lookup. O_NONBLOCK also makes a substituted FIFO fail closed.
+export function verifyArchiveArtifact(filename: string, expected: Buffer): boolean {
+  let descriptor: number;
+  try {
+    descriptor = openSync(
+      filename,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  try {
+    if (!fstatSync(descriptor).isFile() || !readFileSync(descriptor).equals(expected))
+      throw new Error("Installed archive validator has drifted");
+    return true;
+  } finally {
+    closeSync(descriptor);
+  }
+}
+
+export function publishArchiveArtifact(filename: string, expected: Buffer): void {
+  let descriptor: number;
+  try {
+    descriptor = openSync(
+      filename,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+      0o444,
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    descriptor = openSync(
+      filename,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      if (!fstatSync(descriptor).isFile() || !readFileSync(descriptor).equals(expected))
+        throw new Error("Installed archive validator has drifted");
+      fchmodSync(descriptor, 0o444);
+    } finally {
+      closeSync(descriptor);
+    }
+    return;
+  }
+  try {
+    writeFileSync(descriptor, expected);
+    fchmodSync(descriptor, 0o444);
+  } finally {
+    closeSync(descriptor);
+  }
+}
 
 const execute = promisify(execFile);
 const MAX_ARCHIVE_BYTES = 64n * 1024n * 1024n * 1024n;
 export type ArchiveProfile = "backup" | "package" | "headers" | "worker";
 const inputLimit = (profile: ArchiveProfile) =>
   profile === "worker" ? 512n * 1024n * 1024n : MAX_ARCHIVE_BYTES;
-const validator = path.join(import.meta.dirname, "validate-managed-archive.py");
+// npm retires its installation before extracting its replacement. Keep the
+// validator available for the lifetime of the already loaded archive helper.
+const validatorPath = path.join(import.meta.dirname, "validate-managed-archive.py");
+const validator = readFileSync(validatorPath, "utf8");
 const executionOptions = {
   env: {},
   timeout: 125_000,
@@ -36,7 +93,7 @@ function validationFailure(error: unknown): Error {
 
 async function validateStagedArchive(filename: string, profile: ArchiveProfile) {
   try {
-    await execute("/usr/bin/python3", ["-I", validator, filename, profile], executionOptions);
+    await execute("/usr/bin/python3", ["-I", "-c", validator, filename, profile], executionOptions);
   } catch (error) {
     throw validationFailure(error);
   }
@@ -69,7 +126,7 @@ export function validateArchiveBuffer(input: Buffer, profile: ArchiveProfile = "
     const filename = path.join(directory, "archive.tar");
     writeFileSync(filename, bytes, { flag: "wx", mode: 0o400 });
     try {
-      execFileSync("/usr/bin/python3", ["-I", validator, filename, profile], {
+      execFileSync("/usr/bin/python3", ["-I", "-c", validator, filename, profile], {
         ...executionOptions,
         stdio: "pipe",
       });
@@ -105,6 +162,7 @@ export async function stageArchiveStream(input: Readable, profile: ArchiveProfil
     if (inputError) throw inputError;
     await chmod(archivePath, 0o400);
     await validateStagedArchive(archivePath, profile);
+    if (inputError) throw inputError;
     const ownedDirectory = directory;
     input.removeListener("error", captureError);
     return { archivePath, dispose: () => rm(ownedDirectory, { recursive: true, force: true }) };

@@ -663,7 +663,6 @@ RUN --network=none set -eu; \
 FROM openclaw-managed-messaging-npm-cache-1 AS openclaw-managed-messaging-npm-cache
 
 FROM scratch AS openclaw-dependency-payload
-COPY scripts/lib/patch-openclaw-dependency-overrides.mts /scripts/lib/patch-openclaw-dependency-overrides.mts
 
 COPY agents/openclaw/openclaw-runtime/package.json agents/openclaw/openclaw-runtime/package-lock.json /usr/local/lib/nemoclaw/openclaw-runtime/
 COPY agents/openclaw/openclaw-migration-2026.9.5-runtime/package.json agents/openclaw/openclaw-migration-2026.9.5-runtime/package-lock.json /usr/local/lib/nemoclaw/openclaw-migrations/2026.9.5/
@@ -671,7 +670,7 @@ COPY agents/openclaw/openclaw-migration-2026.9.7-runtime/package.json agents/ope
 COPY agents/openclaw/mcporter-runtime/package.json agents/openclaw/mcporter-runtime/package-lock.json /usr/local/lib/nemoclaw/mcporter-runtime/
 COPY agents/openclaw/wechat-runtime/package.json agents/openclaw/wechat-runtime/package-lock.json /usr/local/lib/nemoclaw/wechat-runtime/
 COPY ci/npm-audit-exceptions.json ci/reviewed-npm-audit.json /scripts/
-COPY scripts/lib/verify-openclaw-official-plugin.mts scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
+COPY scripts/lib/patch-openclaw-dependency-overrides.mts scripts/lib/verify-openclaw-official-plugin.mts scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
 COPY scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
 COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py scripts/lib/managed-worker-archive.mts scripts/lib/patch-openclaw-archive-ingress.mts scripts/lib/managed-backup-archive.mts scripts/lib/patch-openclaw-backup-archive.mts /scripts/lib/
 COPY --chmod=0555 scripts/lib/install-openclaw-optional-plugins.sh /scripts/lib/
@@ -682,6 +681,7 @@ COPY ci/reviewed-npm-audit.json /ci/reviewed-npm-audit.json
 
 FROM npm12 AS openclaw-migration-runtime
 COPY --from=openclaw-dependency-payload /usr/local/lib/nemoclaw/openclaw-migrations/ /usr/local/lib/nemoclaw/openclaw-migrations/
+COPY --from=openclaw-dependency-payload /scripts/lib/ /scripts/lib/
 COPY scripts/lib/patch-openclaw-plugin-source-root.mts /scripts/lib/
 # Off-PATH JSON importers run only during gateway-down restores.
 # hadolint ignore=DL3059

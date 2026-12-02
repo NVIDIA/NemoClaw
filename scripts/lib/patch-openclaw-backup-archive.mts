@@ -6,6 +6,7 @@ import fs from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { publishArchiveArtifact, verifyArchiveArtifact } from "./managed-archive.mts";
 
 const IMPORT = 'import { stageBackupArchive } from "./nemoclaw-backup-archive.mjs";\n';
 const MARKER = "/* nemoclaw: validate staged backup bytes before node-tar */";
@@ -19,13 +20,15 @@ const ORIGINAL_PREPARE = `async function prepareBackupArchive(archive, requiredS
 const GUARDED_PREPARE = `async function prepareBackupArchive(archive, requiredSnapshots = []) {
 \t${MARKER}
 \tconst originalPath = resolveUserPath(archive);
-\tconst staged = await stageBackupArchive(originalPath);
+\tlet staged;
 \ttry {
+\t\tstaged = await stageBackupArchive(originalPath);
 \t\tconst prepared = await verifyResolvedBackupArchive(staged.archivePath, requiredSnapshots);
 \t\treturn { ...prepared, result: { ...prepared.result, archivePath: originalPath }, validatedArchivePath: staged.archivePath, dispose: staged.dispose };
 \t} catch (error) {
-\t\tawait staged.dispose();
-\t\tthrow error;
+\t\tlet detail = error instanceof Error ? error.message : formatErrorMessage(error);
+\t\tif (staged) { detail = detail.split(staged.archivePath).join(originalPath); await staged.dispose(); }
+\t\tthrow new Error(\`Backup archive verification failed: \${originalPath}. \${detail}\`);
 \t}
 }`;
 const ORIGINAL_VERIFY = "return (await prepareBackupArchive(archive, requiredSnapshots)).result;";
@@ -34,6 +37,7 @@ const GUARDED_VERIFY = `const prepared = await prepareBackupArchive(archive, req
 const ORIGINAL_RESTORE_PREPARE =
   "const { result: verified, hardlinkTargets, symbolicLinks, regularFileExtractionBytes } = await prepareBackupArchive(options.archive);";
 const GUARDED_RESTORE_PREPARE = `const prepared = await prepareBackupArchive(options.archive);
+\tlet cleanupAttempted = false;
 \ttry {
 \tconst { result: verified, hardlinkTargets, symbolicLinks, regularFileExtractionBytes } = prepared;`;
 const ORIGINAL_EXTRACT =
@@ -43,7 +47,7 @@ const GUARDED_EXTRACT =
 const ORIGINAL_RETURN =
   "\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n}";
 const GUARDED_RETURN =
-  "\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n\t} finally { await prepared.dispose(); }\n}";
+  '\tcleanupAttempted = true;\n\ttry { await prepared.dispose(); } catch (error) { throw new Error("Backup restore completed, but staging cleanup failed", { cause: error }); }\n\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n\t} finally { if (!cleanupAttempted) await prepared.dispose(); }\n}';
 
 function replaceOnce(contents: string, before: string, after: string): string {
   if (contents.split(before).length !== 2)
@@ -153,20 +157,14 @@ export function patchOpenClawBackupArchive(
     const expected = source!.endsWith(".mts")
       ? Buffer.from(stripTypeScriptTypes(fs.readFileSync(sourceFile, "utf8"), { mode: "strip" }))
       : fs.readFileSync(sourceFile);
-    if (fs.existsSync(targetFile)) {
-      if (!fs.lstatSync(targetFile).isFile() || !fs.readFileSync(targetFile).equals(expected)) {
-        throw new Error("Installed backup archive validator has drifted");
-      }
-    }
+    verifyArchiveArtifact(targetFile, expected);
     return { targetFile, target: target!, expected };
   });
   // Validate the full patch before changing the reviewed distribution.
   fs.writeFileSync(verifyFile, verify);
   fs.writeFileSync(restoreFile, restore);
   for (const { targetFile, expected, target } of artifacts) {
-    if (!fs.existsSync(targetFile))
-      fs.writeFileSync(targetFile, expected, { flag: "wx", mode: 0o444 });
-    fs.chmodSync(targetFile, 0o444);
+    publishArchiveArtifact(targetFile, expected);
     if (!inventory.includes("dist/" + target)) inventory.push("dist/" + target);
   }
   fs.writeFileSync(inventoryFile, JSON.stringify(inventory, null, 2) + "\n");

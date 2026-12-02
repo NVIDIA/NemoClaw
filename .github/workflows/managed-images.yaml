@@ -1218,6 +1218,8 @@ jobs:
             exit 1
           }
           reference="${IMAGE}@${DIGEST}"
+          archive_image_id="$(docker image inspect --format '{{.Id}}' "$reference")"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$archive_image_id" "$PLATFORM" "$AGENT"
           raw="$RUNNER_TEMP/${AGENT}-published-manifest.raw"
           if [ "$AGENT" = "hermes" ]; then
             published_layer_count="$(docker image inspect --format '{{len .RootFS.Layers}}' "$reference")"
@@ -1963,6 +1965,8 @@ jobs:
         run: |
           set -euo pipefail
           image_json="$(docker image inspect "$REFERENCE")"
+          archive_image_id="$(jq -er '.[0].Id' <<< "$image_json")"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$archive_image_id" "$PLATFORM" pi
           if ! jq -e \
             --arg platform "$PLATFORM" \
             '

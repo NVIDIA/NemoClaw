@@ -7,6 +7,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { pathToFileURL } from "node:url";
+import { publishArchiveArtifact, verifyArchiveArtifact } from "./managed-archive.mts";
 
 type Edit = readonly [string, string];
 const MARKER = "// nemoclaw: validate complete archive before node-tar\n";
@@ -22,7 +23,8 @@ const GUARDED_EXTRACT = `  async extract (dest) {
       })
       try {
         await this.#mkdir(dest)
-        return await this.#extract(dest, require('node:fs').createReadStream(staged.archivePath))
+        const reader = require('node:fs').createReadStream(staged.archivePath)
+        try { return await this.#extract(dest, reader) } finally { reader.destroy() }
       } finally { await staged.dispose() }
     })
   }`;
@@ -125,6 +127,10 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
       ],
       [LOCAL_HEADERS, GUARDED_LOCAL_HEADERS],
       [REMOTE_HEADERS, GUARDED_REMOTE_HEADERS],
+      [
+        "...(!tarPath || win ? [downloadShasums()] : [])",
+        "...((!tarPath || win) && !Object.keys(expectShasums).length ? [downloadShasums()] : [])",
+      ],
     ],
   },
 ];
@@ -169,16 +175,11 @@ export function patchNpmArchiveIngress(root: string): void {
     },
   ];
   for (const { filename, bytes } of artifacts) {
-    if (
-      fs.existsSync(filename) &&
-      (!fs.lstatSync(filename).isFile() || !fs.readFileSync(filename).equals(bytes))
-    )
-      throw new Error("Installed npm archive validator has drifted");
+    verifyArchiveArtifact(filename, bytes);
   }
   for (const { filename, updated } of changes) fs.writeFileSync(filename, updated);
   for (const { filename, bytes } of artifacts) {
-    if (!fs.existsSync(filename)) fs.writeFileSync(filename, bytes, { flag: "wx", mode: 0o444 });
-    fs.chmodSync(filename, 0o444);
+    publishArchiveArtifact(filename, bytes);
   }
 }
 

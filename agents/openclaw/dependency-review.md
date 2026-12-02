@@ -80,7 +80,7 @@ Unknown caller shapes, incomplete patches and changed helper bytes fail the buil
 | Advisory family | Advisory IDs | Guard |
 |---|---|---|
 | Link resolution | GHSA-3wwj-8j6r-q339, GHSA-4pf9-5fpx-xmr6, GHSA-6wwr-g865-f46r, GHSA-gvrf-jx37-rjv5, GHSA-mhqm-9wj8-w7r4, GHSA-hqgx-p3r3-2cfg, GHSA-jmj2-9c5q-vw73 | Effective backup link-graph validation; native npm link exclusion; link rejection for headers, workers and artifact extraction. |
-| Metadata and reservations | GHSA-ffhw-4r4q-5cwv, GHSA-98v3-7xjr-fg83, GHSA-7c32-79xj-j3jp | Reject global identity overrides and non-link link metadata; constrain links, depth, lengths and cumulative reservation work. |
+| Metadata and reservations | GHSA-ffhw-4r4q-5cwv, GHSA-98v3-7xjr-fg83, GHSA-7c32-79xj-j3jp, GHSA-xm6h-2993-3ch9 | Reject global identity overrides and non-link link metadata; constrain links, depth, lengths and cumulative reservation work. |
 | Record framing | GHSA-mpg7-vg3p-wc3m, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27, GHSA-p96f-8xj2-g85p | Check raw headers and length-delimited PAX records; reject pending-size metadata reapplication and ambiguous names. |
 | Names and sizes | GHSA-wpwg-r92p-fjjh, GHSA-ph3c-p786-j4rp | Reject NUL differentials, non-finite sizes and timestamps, and out-of-bounds values. |
 | Runtime compression capability | GHSA-72fp-85cc-g945 | Reject unsupported compression before node-tar's compression detection. |
@@ -99,7 +99,7 @@ The npm proof counts tar reservations during extraction and checks that package 
 Keep each caller open until its proof passes on the final Linux amd64 and arm64 image digests.
 Record the tested commit, caller, archive supplier, tar location and version, audit graph and outcome with those digests.
 
-These controls require final-image qualification and security review before any of the 17 advisory dispositions can close.
+These controls require final-image qualification and security review before any advisory listed here can close.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
 Review routes remain the NemoClaw maintainers and security CODEOWNERS.
 Remove the bridge only after compatible downstream releases retire each tar 7 consumer and pass the same caller and final-image regressions without it.
