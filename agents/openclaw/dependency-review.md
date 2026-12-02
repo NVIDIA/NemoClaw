@@ -92,6 +92,13 @@ Configured-storage backup coverage applies to 2026.10.5; migration releases reta
 It inventories installed npm copies and checks the current and retained migration runtimes.
 Managed image CI invokes it on both architectures before accepting an image contract.
 
+GHSA-xm6h-2993-3ch9 tracks reservation of link targets separately from GHSA-7c32-79xj-j3jp.
+The guard tests cover USTAR, PAX and GNU link targets at 63, 64 and 65 raw components.
+The caller proofs exercise backup files and configured storage, pacote extraction, local and downloaded node-gyp headers, workers, project artifacts and npm bootstrap, including embedded workers and the migration recovery copy.
+The npm proof counts tar reservations during extraction and checks that package listing and diff make none.
+Keep each caller open until its proof passes on the final Linux amd64 and arm64 image digests.
+Record the tested commit, caller, archive supplier, tar location and version, audit graph and outcome with those digests.
+
 These controls require final-image qualification and security review before any of the 17 advisory dispositions can close.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
 Review routes remain the NemoClaw maintainers and security CODEOWNERS.

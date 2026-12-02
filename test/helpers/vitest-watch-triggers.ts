@@ -57,7 +57,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)test\/helpers\/(?:openclaw-backup|managed-npm|managed-worker|managed-embedded)-archive-proof\.mts$/,
+      /(?:^|\/)test\/helpers\/(?:archive-proof-npm\.mts|(?:openclaw-backup|managed-npm|managed-worker|managed-bootstrap|managed-file|managed-embedded)-archive-proof\.mts)$/,
     testsToRun: runTests("test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts"),
   },
   {

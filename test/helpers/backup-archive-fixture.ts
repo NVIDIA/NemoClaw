@@ -82,3 +82,21 @@ export function archive(entries: Entry[], manifest: Record<string, unknown> = MA
     Buffer.alloc(1024),
   ]);
 }
+
+// USTAR has only 100 bytes for the target. Repeated separators exercise the
+// raw component limit there. PAX and GNU records can carry distinct components.
+export function linkDepthEntries(
+  depth: number,
+  encoding: "ustar" | "pax" | "gnu",
+  type = "2",
+  name = ASSET + "/ln",
+): Entry[] {
+  const target =
+    encoding === "ustar" ? "a" + "/".repeat(depth - 1) + "z" : Array(depth).fill("x").join("/");
+  if (encoding === "ustar") return [{ name, type, link: target }];
+  if (encoding === "pax") return [{ name, type, link: "fallback", pax: { linkpath: target } }];
+  return [
+    { name: "././@LongLink", type: "K", body: Buffer.from(target + "\0") },
+    { name, type, link: "fallback" },
+  ];
+}
