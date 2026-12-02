@@ -99,7 +99,9 @@ The npm proof counts tar reservations during extraction and checks that package 
 Keep each caller open until its proof passes on the final Linux amd64 and arm64 image digests.
 The archive-guard maintainer records each caller's disposition in the advisory tracking issue for review by the security CODEOWNERS.
 For each PR image, copy the tested commit, platform and published digest from `contract.json` in the matching `managed-pr-contract-*` artifact. Pi publishes its contract under `managed-candidate-contract-*-pi-*`.
-Use the same job's published-image verifier output and the named proof fixture to record the caller, archive supplier, resolved tar path and version, and outcome.
+Use the named proof fixture to identify the caller and archive supplier. Record its outcome from the same job's published-image verifier log.
+For callers that import tar, record the resolved manifest path and version from the npm proof's `tarCopies` or the file proof's `tarManifest` and `tarVersion`. If the log omits the caller's resolution, resolve tar from that caller's module in the tested image and read its manifest.
+For callers that embed tar, record the bundle path, archive member if applicable, and SHA-256 of the module containing tar from that image. Match those bytes to the integrity-locked OpenClaw package with the tested commit's patches applied. Read the tar pin from the upstream `pnpm-lock.yaml` at the release commit in that package's `dist/build-info.json`.
 Copy the graph ID and policy status from the matching `reviewed-npm-audit` artifact. Retain these values in the issue before the artifacts expire. Leave the disposition open when a field is unverified.
 
 These controls require final-image qualification and security review before any advisory listed here can close.
