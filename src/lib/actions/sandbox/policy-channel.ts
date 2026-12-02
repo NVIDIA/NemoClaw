@@ -824,7 +824,7 @@ async function checkChannelAddConflict(
 
   if (force) {
     console.log(`  --force: proceeding despite the messaging channel conflict above.`);
-    return conflicts.map(({ channel, sandbox }) => ({ channel, sandbox }));
+    return conflicts;
   }
   console.error(
     `  Aborting: resolve the messaging channel conflict above, run \`${CLI_NAME} <sandbox> channels remove ${channelName}\` on the other sandbox, or re-run with --force.`,

@@ -16,7 +16,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { ConflictMatch } from "./types";
 
-export type AcceptedMessagingConflict = Pick<ConflictMatch, "channel" | "sandbox">;
+export type AcceptedMessagingConflict = ConflictMatch;
 
 interface AcceptedMessagingConflictScope {
   readonly sandboxName: string;
@@ -32,7 +32,7 @@ export function withAcceptedMessagingConflicts<T>(
 ): Promise<T> {
   const scope = {
     sandboxName,
-    conflicts: conflicts.map(({ channel, sandbox }) => ({ channel, sandbox })),
+    conflicts: conflicts.map((conflict) => ({ ...conflict })),
   };
   return acceptedConflictScope.run(scope, operation);
 }
@@ -45,7 +45,10 @@ export function isAcceptedMessagingConflict(
   return (
     scope?.sandboxName === sandboxName &&
     scope.conflicts.some(
-      (accepted) => accepted.channel === conflict.channel && accepted.sandbox === conflict.sandbox,
+      (accepted) =>
+        accepted.channel === conflict.channel &&
+        accepted.sandbox === conflict.sandbox &&
+        accepted.reason === conflict.reason,
     )
   );
 }

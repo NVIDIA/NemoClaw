@@ -367,7 +367,11 @@ describe("enforceMessagingChannelConflicts — Microsoft Teams host port axis", 
 });
 
 describe("enforceMessagingChannelConflicts — conflicts accepted by channels add --force (#14072)", () => {
-  const ALICE_TELEGRAM = [{ channel: "telegram", sandbox: "alice" }];
+  const aliceTelegram = {
+    channel: "telegram",
+    sandbox: "alice",
+    reason: "matching-token",
+  } as const;
   const telegramPlan = (sandboxName: string) =>
     makePlan(sandboxName, { channels: [tgChannel()], credentialBindings: [tgBinding("shared")] });
   const sharedTelegramDeps = (others: readonly string[]) =>
@@ -384,7 +388,7 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
   it("passes the shared telegram credential that --force accepted for this sandbox", async () => {
     const { deps, error, exit } = sharedTelegramDeps(["alice"]);
 
-    await withAcceptedMessagingConflicts("bob", ALICE_TELEGRAM, () =>
+    await withAcceptedMessagingConflicts("bob", [aliceTelegram], () =>
       enforceMessagingChannelConflicts(deps as never),
     );
 
@@ -397,17 +401,17 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
     {
       scope: "for another sandbox",
       run: (check: () => Promise<void>) =>
-        withAcceptedMessagingConflicts("carol", ALICE_TELEGRAM, check),
+        withAcceptedMessagingConflicts("carol", [aliceTelegram], check),
     },
     {
       scope: "for another sandbox's conflict",
       run: (check: () => Promise<void>) =>
-        withAcceptedMessagingConflicts("bob", [{ channel: "telegram", sandbox: "carol" }], check),
+        withAcceptedMessagingConflicts("bob", [{ ...aliceTelegram, sandbox: "carol" }], check),
     },
     {
       scope: "for another channel",
       run: (check: () => Promise<void>) =>
-        withAcceptedMessagingConflicts("bob", [{ channel: "discord", sandbox: "alice" }], check),
+        withAcceptedMessagingConflicts("bob", [{ ...aliceTelegram, channel: "discord" }], check),
     },
   ])("still aborts the shared telegram credential accepted $scope", async ({ run }) => {
     const { deps, error, exit } = sharedTelegramDeps(["alice"]);
@@ -421,11 +425,34 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
     expect(exit).toHaveBeenCalledWith(1);
   });
 
+  it("aborts when the peer loses its credential hash after the matching token was accepted", async () => {
+    const peer = planEntry(
+      "alice",
+      makePlan("alice", {
+        channels: [tgChannel()],
+        credentialBindings: [tgBinding()],
+      }),
+    );
+    const { deps, error } = makeDeps({
+      currentPlan: telegramPlan("bob"),
+      registry: { listSandboxes: () => ({ sandboxes: [peer] }) },
+    });
+
+    await expect(
+      withAcceptedMessagingConflicts("bob", [aliceTelegram], () =>
+        enforceMessagingChannelConflicts(deps as never),
+      ),
+    ).rejects.toBeInstanceOf(AbortError);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("its credential hash is unavailable"),
+    );
+  });
+
   it("still aborts a conflict with a sandbox that --force did not accept", async () => {
     const { deps, error, exit } = sharedTelegramDeps(["alice", "carol"]);
 
     await expect(
-      withAcceptedMessagingConflicts("bob", ALICE_TELEGRAM, () =>
+      withAcceptedMessagingConflicts("bob", [aliceTelegram], () =>
         enforceMessagingChannelConflicts(deps as never),
       ),
     ).rejects.toBeInstanceOf(AbortError);
@@ -440,7 +467,7 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
     const { deps, error } = makeDeps();
 
     await expect(
-      withAcceptedMessagingConflicts("bob", [{ channel: "slack", sandbox: "alice" }], () =>
+      withAcceptedMessagingConflicts("bob", [{ ...aliceTelegram, channel: "slack" }], () =>
         enforceMessagingChannelConflicts(deps as never),
       ),
     ).rejects.toBeInstanceOf(AbortError);
