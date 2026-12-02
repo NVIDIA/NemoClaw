@@ -8,6 +8,7 @@ mod api_integration;
 #[path = "support/bundle.rs"]
 mod bundle;
 mod docker_desktop_publication;
+mod documentation_revision;
 #[path = "support/examples.rs"]
 mod examples;
 #[cfg(unix)]
