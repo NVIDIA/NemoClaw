@@ -93,6 +93,7 @@ The SDK provides these lifecycle calls:
 | `plan(&document, &cancel)` | `OperationResult` with changes, deferred prerequisites, unverified checks, and each agent's runtime ID from the last apply in `agents`. | Observes and previews the desired deployment. |
 | `apply(&document, &cancel)` | `OperationResult` after checked planning and readiness, with the URLs the gateway reports for sandbox service exposures in `service_urls` and each agent's runtime ID in `agents`. A failed read of the state leaves both empty and emits `Progress::Warning`. | Can create or change resources, download models, and check readiness without generation. |
 | `export(&cancel)` | Observed `Document`. Call `yaml()` to serialize it. | Checks retained intent and observations. Does not back up agent data. |
+| `hand_over(&output, &cancel)` | The `Project` written to `output`, a new or empty directory; without files when the call only finishes an earlier handover's state move. | Writes the deployment's OpenTofu project in HCL and moves its OpenTofu state there, as [`nemoclaw handover`](cli.md#handing-a-deployment-over-to-hcl) describes. Every operation then refuses the state directory. |
 | `plan_destroy(&cancel)` | `OperationResult` from retained state. | Previews owned workload removal and retained resources. |
 | `destroy(&cancel)` | `OperationResult` from retained state. | Deletes sandbox writable layers and in-memory conversations under the [retention rules](../build-deploy/state.md). |
 
