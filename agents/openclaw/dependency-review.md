@@ -35,6 +35,8 @@ The reviewed audit wrapper reports lower-severity production findings and blocks
 
 The tar 7.5.22 decisions cover the reviewed OpenClaw 2026.10.5, 2026.9.5 and 2026.9.7 runtimes and the copy bundled with npm in the reviewed archive graph. Reassess the extraction paths when the callers or archive recipe change, and remove the entries by December 29, 2026. [Tar advisory follow-up](https://github.com/NVIDIA/NemoClaw/issues/14974)
 
+The GHSA-72fp-85cc-g945 decisions cover the same four tar 7.5.22 graphs. The advisory needs a Node runtime without native Zstandard support. The managed image runs only Node 24.22.1, which has it, and every tar 7.5.22 copy in the image rejected the advisory input on linux/amd64 and linux/arm64. Recheck when the image Node runtime changes, and remove the entries by December 30, 2026. [Zstandard qualification](https://github.com/NVIDIA/NemoClaw/issues/15005)
+
 ## Managed messaging proxy address remediation
 
 - Advisory: [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) affects `proxy-addr@2.0.7`; `2.0.8` contains the reviewed fix.

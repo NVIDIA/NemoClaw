@@ -48,6 +48,54 @@
       "trackingIssue": "https://github.com/NVIDIA/NemoClaw/issues/14974",
       "expires": "2026-12-29",
       "rationale": "The reported tar is private to npm 12.2.1. npm and libnpmdiff list or pack, pacote extracts asynchronously and filters links, and node-gyp extracts from a named file or an asynchronous download stream."
+    },
+    {
+      "graph": "openclaw-runtime",
+      "package": "tar",
+      "installedVersion": "7.5.22",
+      "advisory": "GHSA-72fp-85cc-g945",
+      "severity": "high",
+      "decision": "not-affected",
+      "owner": "@NVIDIA/nemoclaw-maintainer",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/issues/15005",
+      "expires": "2026-12-30",
+      "rationale": "The managed image runs only Node 24.22.1, which has native Zstandard support. On linux/amd64 and linux/arm64, the top-level and npm 12.2.1 tar copies rejected the advisory input through async named-file extract and list, with no uncaught exception. Recheck when the image Node runtime changes."
+    },
+    {
+      "graph": "openclaw-migration-2026.9.5-runtime",
+      "package": "tar",
+      "installedVersion": "7.5.22",
+      "advisory": "GHSA-72fp-85cc-g945",
+      "severity": "high",
+      "decision": "not-affected",
+      "owner": "@NVIDIA/nemoclaw-maintainer",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/issues/15005",
+      "expires": "2026-12-30",
+      "rationale": "The managed image runs only Node 24.22.1, which has native Zstandard support. On linux/amd64 and linux/arm64, the tar copy rejected the advisory input through async named-file extract and list, with no uncaught exception. Recheck when the image Node runtime changes."
+    },
+    {
+      "graph": "openclaw-migration-2026.9.7-runtime",
+      "package": "tar",
+      "installedVersion": "7.5.22",
+      "advisory": "GHSA-72fp-85cc-g945",
+      "severity": "high",
+      "decision": "not-affected",
+      "owner": "@NVIDIA/nemoclaw-maintainer",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/issues/15005",
+      "expires": "2026-12-30",
+      "rationale": "The managed image runs only Node 24.22.1, which has native Zstandard support. On linux/amd64 and linux/arm64, the top-level and npm 12.2.1 tar copies rejected the advisory input through async named-file extract and list, with no uncaught exception. Recheck when the image Node runtime changes."
+    },
+    {
+      "graph": "reviewed-archive-graph",
+      "package": "tar",
+      "installedVersion": "7.5.22",
+      "advisory": "GHSA-72fp-85cc-g945",
+      "severity": "high",
+      "decision": "not-affected",
+      "owner": "@NVIDIA/nemoclaw-maintainer",
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/issues/15005",
+      "expires": "2026-12-30",
+      "rationale": "The reported tar is private to npm 12.2.1, the same copy the OpenClaw 2026.10.5 runtime ships. In the managed image on Node 24.22.1, which has native Zstandard support, that copy rejected the advisory input through async named-file extract and list on linux/amd64 and linux/arm64, with no uncaught exception. Recheck when the image Node runtime changes."
     }
   ]
 }
