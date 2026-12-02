@@ -20,6 +20,7 @@ import type { StdioOptions } from "node:child_process";
  */
 
 import { listMessagingCredentialMetadata } from "../messaging/channels";
+import { SUPPORTED_CREDENTIAL_ENV_NAMES } from "./credential-env";
 import { isCredentialField } from "./credential-filter";
 import { redactUrlTokenFull, redactUrlTokenPartial } from "./redact-url";
 import {
@@ -32,18 +33,7 @@ import {
 } from "./secret-patterns";
 
 const SENSITIVE_ENV_ASSIGNMENT_KEYS = [
-  "NVIDIA_INFERENCE_API_KEY",
-  "NVIDIA_API_KEY",
-  "NEMOCLAW_PROVIDER_KEY",
-  "NOUS_API_KEY",
-  "OPENAI_API_KEY",
-  "OPENROUTER_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "GEMINI_API_KEY",
-  "COMPATIBLE_API_KEY",
-  "COMPATIBLE_ANTHROPIC_API_KEY",
-  "BRAVE_API_KEY",
-  "TAVILY_API_KEY",
+  ...SUPPORTED_CREDENTIAL_ENV_NAMES,
   ...listMessagingCredentialMetadata().map((credential) => credential.providerEnvKey),
 ];
 
@@ -111,6 +101,7 @@ const CAMEL_SECRET_ASSIGNMENT_KEY_SOURCE =
   "(?:[A-Za-z0-9]{1,128}(?:Token|Secret|Credential)|[A-Za-z0-9]{0,128}(?:[Aa]ccess|[Rr]efresh|[Cc]lient|[Bb]earer|[Aa]uth|[Aa][Pp][Ii]|[Pp]rivate|[Ss]igning|[Ss]ession|[Bb]ot|[Aa]pp|[Rr]esolved)Key|[A-Za-z0-9]{1,128}(?:Password|Passwd|Passphrase|Pass))";
 
 const SECRET_ASSIGNMENT_KEY_SOURCES = [
+  [`(?:${SENSITIVE_ENV_ASSIGNMENT_KEYS.map(escapeRegExp).join("|")})`, "gi"],
   [UNDERSCORE_SECRET_ASSIGNMENT_KEY_SOURCE, "gi"],
   [CAMEL_SECRET_ASSIGNMENT_KEY_SOURCE, "g"],
   ["KEY", "g"],

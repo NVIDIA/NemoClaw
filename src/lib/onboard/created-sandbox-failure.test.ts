@@ -3,6 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
+import { SUPPORTED_CREDENTIAL_ENV_NAMES } from "../security/credential-env";
 import {
   createSandboxRecoveryContext,
   formatCreateOutputTail,
@@ -368,6 +369,18 @@ describe("reportSandboxReadinessFailure", () => {
 });
 
 describe("unconfirmed create reporting (#14323)", () => {
+  it.each([...SUPPORTED_CREDENTIAL_ENV_NAMES])(
+    "redacts the supported %s credential before displaying create output",
+    (key) => {
+      expect(formatCreateOutputTail(`${key}=synthetic opaque value\nnext diagnostic`)).toBe(
+        `${key}=<REDACTED>\nnext diagnostic`,
+      );
+      expect(formatCreateOutputTail(`${key} = "synthetic opaque value" safe diagnostic`)).toBe(
+        `${key} = "<REDACTED>" safe diagnostic`,
+      );
+    },
+  );
+
   it("does not claim the sandbox was created or reached Ready without an identity", () => {
     const message = formatRetainedSandboxRecoveryMessage({
       sandboxName: "alpha",

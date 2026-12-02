@@ -13,6 +13,21 @@ import {
 } from "./redact.js";
 
 describe("redactFullWithUrls", () => {
+  it.each(["AWS_ACCESS_KEY_ID", "AWS_BEARER_TOKEN_BEDROCK"])(
+    "redacts supported %s assignments at both diagnostic boundaries",
+    (key) => {
+      expect(redactSensitiveText(`${key}=syntheticOpaqueValue`)).toBe(`${key}=<REDACTED>`);
+      expect(redactFullWithUrls(`${key}=syntheticOpaqueValue`, { unquotedValues: "line" })).toBe(
+        `${key}=<REDACTED>`,
+      );
+      expect(
+        redactFullWithUrls(`${key} = "synthetic opaque value" safe diagnostic`, {
+          unquotedValues: "line",
+        }),
+      ).toBe(`${key} = "<REDACTED>" safe diagnostic`);
+    },
+  );
+
   it.each([
     [
       "username and password",
