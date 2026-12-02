@@ -38,10 +38,12 @@ on:
         description: The one package holding per-commit images, tagged <image>-<commit>-<arch>.
         type: string
         default: ghcr.io/nvidia/nemoclaw/v1-ci
-permissions:
-  contents: read
+# The caller grants package writes only for publication. The native image job
+# inherits that grant; all other jobs need only source access.
 jobs:
   selection:
+    permissions:
+      contents: read
     if: inputs.scan
     runs-on: ubuntu-24.04
     outputs:
@@ -95,9 +97,6 @@ jobs:
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
     env:
       AGENT_PLATFORM: ${{ matrix.docker_platform }}
     steps:
@@ -220,6 +219,8 @@ jobs:
           docker logout ghcr.io
   # Each selected runtime builds beside the agent images on a separate native runner.
   runtimes:
+    permissions:
+      contents: read
     needs: selection
     name: ${{ matrix.target }} runtime / ${{ matrix.platform }}
     if: >-
@@ -279,6 +280,8 @@ jobs:
           platform: ${{ matrix.platform == 'linux_arm64' && 'linux/arm64' || 'linux/amd64' }}
           artifact: pr-sboms-${{ matrix.target }}-${{ matrix.platform }}
   assess:
+    permissions:
+      contents: read
     needs: [selection, images, runtimes]
     if: >-
       !cancelled() && inputs.scan && needs.selection.result == 'success' &&
@@ -313,8 +316,11 @@ jobs:
           AGENTS: ${{ needs.selection.outputs.agents }}
           RUNTIMES: ${{ needs.selection.outputs.runtimes }}
         run: |
-          bash .github/scripts/assess-pr-images.sh "$RUNNER_TEMP/grype-tool/grype" "$RUNNER_TEMP/grype-db"
+          cargo build --locked -q -p nemoclaw-build --no-default-features --target-dir "$RUNNER_TEMP/controller-build"
+          bash .github/scripts/assess-pr-images.sh "$RUNNER_TEMP/grype-tool/grype" "$RUNNER_TEMP/grype-db" "$RUNNER_TEMP/controller-build/debug/nemoclaw-build"
   required:
+    permissions:
+      contents: read
     needs: [selection, images, runtimes, assess]
     if: ${{ !cancelled() }}
     name: ${{ matrix.platform }}

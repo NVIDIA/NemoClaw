@@ -33,7 +33,7 @@ while read -r name; do
       echo "::error::SBOM does not describe the built image for $name on linux/$arch" >&2
       exit 3
     fi
-    checksum=$(sha256sum "$sboms/$asset" | cut -d' ' -f1)
+    checksum=$(shasum -a 256 "$sboms/$asset" | cut -d' ' -f1)
     jq -cn --arg digest "$digest" --arg arch "$arch" '{digest:$digest,platform:{os:"linux",architecture:$arch}}' \
       >> "$dir/$name.manifests"
     jq -cn --arg reference "$repository@$digest" --arg platform "linux/$arch" --arg asset "$asset" --arg sha256 "$checksum" \
@@ -44,7 +44,7 @@ while read -r name; do
 done < "$dir/expected"
 jq -s . "$dir/images" > "$dir/inventory.json"
 jq -s . "$dir/mapping" > "$dir/sboms.json"
-cargo run --locked -q -p nemoclaw-build --no-default-features -- release-assess \
+"$3" release-assess \
   --inventory "$dir/inventory.json" --sboms "$dir/sboms.json" --sbom-directory "$sboms" \
   --grype "$1" --database "$2" --max-db-age-hours 72 \
   --exception-policy .github/security/v1-vulnerability-exceptions.json
