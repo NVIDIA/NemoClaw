@@ -40,6 +40,25 @@ def check_archive(node, distribution, home):
     rejected = subprocess.run([*cli, "verify", archive], cwd=home, env=env, timeout=60)
     assert rejected.returncode > 0, "Expected a validation error for an unreadable backup"
 
+    state = Path(env["OPENCLAW_STATE_DIR"])
+    state.mkdir(exist_ok=True)
+    data = state / "settings.txt"
+    data.write_text("backed up")
+    alias = state / "aliases" / "settings"
+    alias.parent.mkdir()
+    alias.symlink_to(data)
+    created = home / "created.tar.gz"
+    subprocess.run([*cli, "create", "--no-include-workspace", "--verify", "--output", created],
+                   cwd=home, env=env, check=True, timeout=90)
+    data.write_text("live")
+    restored = home / "created-restore"
+    subprocess.run([*cli, "restore", created, "--target", restored],
+                   cwd=home, env=env, check=True, timeout=60)
+    restored_alias, = restored.rglob("aliases/settings")
+    assert restored_alias.is_symlink()
+    assert restored_alias.resolve(strict=True) == restored_alias.parent.parent / data.name
+    assert restored_alias.read_text() == "backed up"
+
 
 if __name__ == "__main__":
     node, dist = sys.argv[1:]

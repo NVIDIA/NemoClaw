@@ -44,12 +44,19 @@ for module in ("admission", "consume"):
 
 admission = 'from "../nemoclaw-backup/admission.mjs";\n'
 patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e0eb224181ea480912641c", [
-    ('import path from', 'import { verifyOrRestore, reachesOutside, validateHardlinks } ' + admission + 'import path from'),
+    ('import path from', 'import { verifyOrRestore, restoreLink, reachesOutside, validateHardlinks } ' + admission + 'import path from'),
     ('const preparedSymbolicLinks = [];', '''validateHardlinks(hardlinkTargets, rawEntries);
-    const linkTargets = new Map(symbolicLinks.map(link => [resolvePortableArchivePathKey(link.entryPath), link]));
-    const permittedRoots = manifest.assets.map(asset => asset.archivePath);
+    const internalLinks = [];
     const preparedSymbolicLinks = [];'''),
-    ('if (external) externalSymbolicLinks.push(record);', '''if (external || reachesOutside(link, linkTargets, manifest.externalSymbolicLinks !== undefined && state ? [state.archivePath] : permittedRoots)) externalSymbolicLinks.push(record);'''),
+    ('preparedSymbolicLinks.push(record);', '''const prepared = external ? record : restoreLink(record, state, manifest.platform);
+        preparedSymbolicLinks.push(prepared);
+        if (!external) internalLinks.push({ record, prepared });'''),
+    ('const reportedLinks =', '''const linkTargets = new Map(preparedSymbolicLinks.map(link => [resolvePortableArchivePathKey(link.entryPath), link]));
+    const roots = manifest.externalSymbolicLinks !== undefined && state ? [state.archivePath] : manifest.assets.map(asset => asset.archivePath);
+    for (const { record, prepared } of internalLinks) {
+        if (reachesOutside(prepared, linkTargets, roots)) externalSymbolicLinks.push(record);
+    }
+    const reportedLinks ='''),
     ('if (manifest.externalSymbolicLinks !== void 0 &&', '''if (manifest.externalSymbolicLinks === undefined && externalSymbolicLinks.length) throw new Error("Backup contains an undeclared external symbolic link.");
     if (manifest.externalSymbolicLinks !== void 0 &&'''),
     ('return (await prepareBackupArchive(archive, requiredSnapshots)).result;', '''return await verifyOrRestore(resolveUserPath(archive), { requiredSnapshots });'''),

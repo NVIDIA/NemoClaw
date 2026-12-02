@@ -73,6 +73,41 @@ export async function downloadBackup(
   });
 }
 
+// OpenClaw records absolute links against the producer's state directory.
+// Anchor those internal targets to the archived state before checking the graph.
+export function restoreLink(
+  link: BackupLink,
+  state: { sourcePath: string; archivePath: string } | undefined,
+  platform: string,
+) {
+  const windows = platform === "win32";
+  const sourcePaths = windows ? path.win32 : path.posix;
+  if (!state || !sourcePaths.isAbsolute(link.linkpath)) return link;
+  const portable = (value: string) => (windows ? value.replaceAll("\\", "/") : value);
+  const components = (value: string) =>
+    portable(value)
+      .split("/")
+      .filter((part) => part && part !== ".");
+  const root = components(state.sourcePath);
+  const target = components(link.linkpath);
+  if (
+    !sourcePaths.isAbsolute(state.sourcePath) ||
+    root.includes("..") ||
+    root.some((part, i) =>
+      windows ? part.toLowerCase() !== target[i]?.toLowerCase() : part !== target[i],
+    )
+  ) {
+    throw new Error("Cannot locate absolute link target within the archived state directory.");
+  }
+  const toState = path.posix.relative(path.posix.dirname(link.entryPath), state.archivePath);
+  // Preserve '..' after a link and trailing directory requirements.
+  const linkpath = [toState, ...target.slice(root.length)].filter(Boolean).join("/") || ".";
+  return {
+    ...link,
+    linkpath: /\/(?:\.)?$/u.test(portable(link.linkpath)) ? linkpath + "/" : linkpath,
+  };
+}
+
 // Walk components in filesystem order. Normalizing '..' before expanding a
 // preceding symlink would classify a different destination from the kernel.
 export function reachesOutside(
