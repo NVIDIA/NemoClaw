@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { ARCHIVE_STAGING_PRELUDE } from "./managed-worker-archive.mts";
+import { ARCHIVE_STAGING_PRELUDE, snapshotTarCall } from "./managed-worker-archive.mts";
 
 export function backupPrepareGuard(resolver: string): readonly [string, string] {
   return [
@@ -24,6 +24,14 @@ export function backupVerifyGuard(original: string): readonly [string, string] {
   ];
 }
 
+export function compactBackupReads(list: string, extract: string, file: string, restore: boolean) {
+  const call = (operation: string, input: string) =>
+    snapshotTarCall(`await ${operation}({file:${input},gzip:!0,maxDecompressionRatio:`, operation);
+  return restore
+    ? [call(extract, file)]
+    : [call(list, file), call(list, file + ".archivePath"), call(extract, file + ".archivePath")];
+}
+
 export const EMBEDDED_BACKUP_GUARDS = [
   backupPrepareGuard("resolveUserPath"),
   backupVerifyGuard(
@@ -41,6 +49,8 @@ export const EMBEDDED_BACKUP_GUARDS = [
     "return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}var",
     'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){throw new Error("Backup restore completed, but staging cleanup failed",{cause:nemoclawError})}return Kt.json?writeRuntimeJson(Ot,Ln):Ot.log(formatRestoreResult(Ln)),Ln}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
   ],
+  ...compactBackupReads("Ct", "So", "Ot", false),
+  ...compactBackupReads("Ct", "So", "Ot", true),
 ] as const;
 
 export const SPLIT_BACKUP_VERIFY_GUARDS = [
@@ -48,6 +58,7 @@ export const SPLIT_BACKUP_VERIFY_GUARDS = [
   backupVerifyGuard(
     "async function verifyBackupArchive(e,t=[]){return(await prepareBackupArchive(e,t)).result}",
   ),
+  ...compactBackupReads("T", "C", "e", false),
 ] as const;
 
 export const SPLIT_BACKUP_RESTORE_GUARDS = [
@@ -63,4 +74,5 @@ export const SPLIT_BACKUP_RESTORE_GUARDS = [
     "return t.json?l(e,u):e.log(formatRestoreResult(u)),u}var",
     'nemoclawCleanupAttempted=true;try{await nemoclawPrepared.dispose()}catch(nemoclawError){throw new Error("Backup restore completed, but staging cleanup failed",{cause:nemoclawError})}return t.json?l(e,u):e.log(formatRestoreResult(u)),u}finally{if(!nemoclawCleanupAttempted)await nemoclawPrepared.dispose()}}var',
   ],
+  ...compactBackupReads("T", "h", "e", true),
 ] as const;

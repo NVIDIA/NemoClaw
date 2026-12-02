@@ -8,8 +8,14 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { patchOpenClawBackupArchive } from "./patch-openclaw-backup-archive.mts";
 import { patchNpmArchiveIngress } from "./patch-npm-archive-ingress.mts";
-import { backupPrepareGuard, backupVerifyGuard } from "./managed-backup-archive.mts";
 import {
+  compactBackupReads,
+  backupPrepareGuard,
+  backupVerifyGuard,
+} from "./managed-backup-archive.mts";
+import {
+  workerManifestRead,
+  snapshotTarCall,
   TAR_FILE_GUARD,
   WORKER_EXTRACT_GUARD,
   WORKER_MANIFEST_GUARD,
@@ -40,7 +46,20 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
   const changes = names.map((name) => {
     const filename = path.join(dist, name);
     let original = fs.readFileSync(filename, "utf8");
-    for (const [before, after] of [WORKER_EXTRACT_GUARD, WORKER_MANIFEST_GUARD])
+    const standalone = name.startsWith("worker-bundle-archive-");
+    const embedded = name.startsWith("worker/");
+    const file = embedded ? "Ot" : "tarballPath";
+    const parser = embedded ? (version === "2026.9.5" ? "Pn" : "kn") : "parser";
+    const pipe = standalone ? "pipeline" : "pipeline$1";
+    const source = embedded
+      ? "createReadStream(Ot,{highWaterMark:16777216})"
+      : "createReadStream(tarballPath, { highWaterMark: 16777216 })";
+    const read = workerManifestRead(
+      `${pipe}(${source},${embedded ? "" : " "}${parser})`,
+      file,
+      parser,
+    );
+    for (const [before, after] of [read, WORKER_EXTRACT_GUARD, WORKER_MANIFEST_GUARD])
       original = original.replace(after, before);
     const start = original.indexOf(WORKER_MANIFEST_GUARD[0]);
     const pretty = original.slice(start, start + 100).includes("\n");
@@ -58,9 +77,11 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
       )
     )
       throw new Error(`Unreviewed worker manifest reader: ${name}`);
-    let updated = apply(original, WORKER_MANIFEST_GUARD);
-    if (name.startsWith("worker-bundle-archive-")) updated = apply(updated, WORKER_EXTRACT_GUARD);
-    else if (name.startsWith("worker/")) {
+    let updated = apply(apply(original, read), WORKER_MANIFEST_GUARD);
+    if (standalone) {
+      updated = apply(updated, WORKER_EXTRACT_GUARD);
+      updated = apply(updated, snapshotTarCall("await tar.extract({", "tar.extract"));
+    } else if (name.startsWith("worker/")) {
       updated = apply(
         updated,
         backupPrepareGuard(version === "2026.9.5" ? "resolveUserPath$1" : "resolveUserPath"),
@@ -73,6 +94,8 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
             : "async function verifyBackupArchive(Ot,Kt=[]){return(await prepareBackupArchive(Ot,Kt)).result}",
         ),
       );
+      for (const edit of compactBackupReads("Ct", "So", "Ot", false))
+        updated = apply(updated, edit);
       const call =
         version === "2026.9.5"
           ? "await So({cwd:Ln,file:Pn,preservePaths:!1,strict:!0,strip:1})"
@@ -86,6 +109,14 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
           "async function verifyBackupArchive(archive, requiredSnapshots = []) {\n\treturn (await prepareBackupArchive(archive, requiredSnapshots)).result;\n}",
         ),
       );
+      for (const [op, input] of [
+        ["Ct", "archivePath"],
+        ["Ct", "params.archivePath"],
+        ["So", "params.archivePath"],
+      ]) {
+        const pattern = `await ${op}({\n${op === "So" ? "\t\t\t\t" : "\t\t"}file: ${input},`;
+        updated = apply(updated, snapshotTarCall(pattern, op!));
+      }
       const call = "await So({\n\t\t\tcwd: extractedRoot,\n\t\t\tfile: packedTarballPath,";
       updated = apply(updated, [call, call.replace("await So(", "await nemoclawTarFile(So,")]);
     }

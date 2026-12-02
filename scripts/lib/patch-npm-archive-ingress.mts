@@ -16,17 +16,16 @@ const PACOTE_EXTRACT = `  async extract (dest) {
     return this.tarballStream((tarball) => this.#extract(dest, tarball))
   }`;
 const GUARDED_EXTRACT = `  async extract (dest) {
-    return this.tarballStream(async (tarball) => {
+    return withArchiveBudget(() => this.tarballStream(async (tarball) => {
       const staged = await stageArchiveStream(tarball, 'package').catch(error => {
         error.message = 'Managed package ' + (this.spec.name || this.spec.type) + ': ' + error.message
         throw error
       })
       try {
-        await this.#mkdir(dest)
-        const reader = require('node:fs').createReadStream(staged.archivePath)
-        try { return await this.#extract(dest, reader) } finally { reader.destroy() }
+        reserveArchiveBytes(staged.inventory.entryCount * 4096 + staged.inventory.metadataBytes * 4)
+        return await extractManagedPackage(dest, () => getContents({ path: dest, depth: 1 }), directory => this.#extract(directory, staged.archivePath))
       } finally { await staged.dispose() }
-    })
+    }))
   }`;
 const LOCAL_HEADERS = `          await tar.extract({
             file: tarPath,
@@ -37,7 +36,7 @@ const LOCAL_HEADERS = `          await tar.extract({
           })`;
 const GUARDED_LOCAL_HEADERS = `          const staged = await stageBackupArchive(tarPath, 'headers')
           try {
-            await tar.extract({ file: staged.archivePath, strip: 1, filter: isValid, onwarn, cwd: tarExtractDir })
+            await readManagedTarFile(tar.extract, { file: staged.archivePath, strip: 1, filter: isValid, onwarn, cwd: tarExtractDir })
           } finally { await staged.dispose() }`;
 const REMOTE_HEADERS = `              tar.extract({
                 strip: 1,
@@ -58,7 +57,7 @@ const GUARDED_REMOTE_HEADERS = `              archiveByteLimit(),
             const staged = await stageBackupArchive(path.join(tarExtractDir, '.headers-download.tgz'), 'headers')
             try {
               await fs.unlink(path.join(tarExtractDir, '.headers-download.tgz'))
-              await tar.extract({ file: staged.archivePath, strip: 1, cwd: tarExtractDir, filter: isValid, onwarn })
+              await readManagedTarFile(tar.extract, { file: staged.archivePath, strip: 1, cwd: tarExtractDir, filter: isValid, onwarn })
             } finally { await staged.dispose() }`;
 
 const plans: { file: string; sha256: string; edits: Edit[] }[] = [
@@ -68,9 +67,14 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { stageArchiveStream } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { stageArchiveStream, readManagedTar, withArchiveBudget, reserveArchiveBytes, extractManagedPackage, collectManagedArchive } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [PACOTE_EXTRACT, GUARDED_EXTRACT],
+      ["stream => stream.concat().then(data", "stream => collectManagedArchive(stream).then(data"],
+      [
+        "      tarball.on('error', er => reject(er))\n    })\n\n    tarball.pipe(extractor)\n    return p",
+        "    })\n    return Promise.all([p, readManagedTar(tarball, extractor)]).then(([result]) => result)",
+      ],
     ],
   },
   {
@@ -79,11 +83,19 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { validateArchiveBuffer } = require('../nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { withArchiveBudget, withArchiveSnapshot, readManagedTar } = require('../nemoclaw-archive.mjs')",
       ],
       [
         "const getContents = async (manifest, tarball) => {",
-        "const getContents = async (manifest, tarball) => {\n  tarball = validateArchiveBuffer(tarball, 'package')",
+        "const getContents = async (manifest, tarball) => withArchiveBudget(() => {\n  const integrity = ssri.fromData(tarball, { algorithms: ['sha1', 'sha512'] })\n  return withArchiveSnapshot(tarball, async (file) => {",
+      ],
+      [
+        "  stream.end(tarball)\n\n  const integrity = ssri.fromData(tarball, {\n    algorithms: ['sha1', 'sha512'],\n  })",
+        "  await readManagedTar(file, stream)",
+      ],
+      [
+        "\n}\n\nmodule.exports = { logTar, getContents }",
+        "\n  })\n})\n\nmodule.exports = { logTar, getContents }",
       ],
     ],
   },
@@ -93,12 +105,70 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { validateArchiveBuffer } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { withArchiveSnapshot, withArchiveBudget, reserveArchiveBytes, readManagedTar } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [
         "const untar = ({ files, refs }, { filterFiles, item, prefix }) => {",
-        "const untar = ({ files, refs }, { filterFiles, item, prefix }) => {\n  item = validateArchiveBuffer(item, 'package')",
+        "const untar = async ({ files, refs }, { filterFiles, item, prefix }) => withArchiveSnapshot(item, async (file) => {",
       ],
+      ["  tar.list({", "  const stream = tar.list({"],
+      [
+        "    .on('error', /* istanbul ignore next */ e => {\n      throw e\n    })\n    .end(item)\n}",
+        "  await readManagedTar(file, stream)\n})",
+      ],
+      [
+        "        files.add(key)",
+        "        try { reserveArchiveBytes(entry.size * 6 + key.length * 4 + 2048) } catch (error) { stream.abort(error); return false }\n        files.add(key)",
+      ],
+      [
+        "module.exports = readTarballs",
+        "module.exports = (...args) => withArchiveBudget(() => readTarballs(...args))",
+      ],
+      ["    untar({", "    await untar({"],
+    ],
+  },
+  {
+    file: "node_modules/libnpmdiff/lib/index.js",
+    sha256: "8762e2f0ad5d12e9e0cd2f9d00a3e93451a1f27b38d1b8e72848126c7018fabd",
+    edits: [
+      [
+        "module.exports = diff",
+        "const { withArchiveBudget } = require('../../../lib/nemoclaw-archive.mjs')\nmodule.exports = (...args) => withArchiveBudget(() => diff(...args))",
+      ],
+    ],
+  },
+  {
+    file: "node_modules/libnpmdiff/lib/tarball.js",
+    sha256: "fb5db8efd2c8c708ab556ceeaa808083032b6ef6a4f86e843c9aef3e55e0a2a7",
+    edits: [
+      [
+        "const tar = require('tar')",
+        "const tar = require('tar')\nconst { collectManagedArchive } = require('../../../lib/nemoclaw-archive.mjs')",
+      ],
+      [
+        "tar.c(tarCreateOptions(manifest), files).concat()",
+        "collectManagedArchive(tar.c(tarCreateOptions(manifest), files))",
+      ],
+    ],
+  },
+  {
+    file: "lib/commands/stage/download.js",
+    sha256: "2db24308b3221cb1a0260c654961727c648c4490d8910c0c10c1f4c24e0546c5",
+    edits: [
+      [
+        "const tar = require('tar')",
+        "const tar = require('tar')\nconst { collectManagedArchive, withArchiveBudget, readManagedTar, reserveArchiveBytes } = require('../../nemoclaw-archive.mjs')",
+      ],
+      [
+        "  async exec (args) {",
+        "  exec (args) { return withArchiveBudget(() => this.download(args)) }\n  async download (args) {",
+      ],
+      ["Buffer.from(await res.arrayBuffer())", "await collectManagedArchive(res.body)"],
+      [
+        "          const chunks = []",
+        "          try { reserveArchiveBytes(entry.size * 6 + 2048) } catch (error) { stream.abort(error); return }\n          const chunks = []",
+      ],
+      ["    stream.end(tarballData)", "    await readManagedTar(tarballData, stream)"],
     ],
   },
   {
@@ -107,7 +177,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { stageBackupArchive, archiveByteLimit } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { stageBackupArchive, archiveByteLimit, readManagedTarFile } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [
         "const devDir = path.resolve(gyp.devDir, release.versionDir)",

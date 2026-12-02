@@ -95,6 +95,7 @@ try {
       pacote.extract(archivePath, destination, { cache }),
       /forced extraction failure/,
     );
+    assert.equal(await fs.readFile(sentinel, "utf8"), "preserved");
     assert(failedReaders.length > 0, "the failing extraction must open a staged reader");
     assert(
       failedReaders.every((reader) => reader.destroyed),
@@ -124,6 +125,58 @@ try {
   await pacote.extract(archivePath, destination, { cache });
   assert.equal(await fs.readFile(path.join(destination, "payload"), "utf8"), "second");
   assert.equal(await fs.lstat(path.join(destination, "filtered")).catch(() => null), null);
+  // Delay the first entry while the installed tar parser receives multiple input turns.
+  const tarPath = path.join(npmRoot, "node_modules/tar");
+  const tar = await load(
+    "node_modules/tar/" +
+      JSON.parse(await fs.readFile(path.join(tarPath, "package.json"), "utf8")).main,
+  );
+  const { readManagedTar } = await import(
+    pathToFileURL(path.join(npmRoot, "lib/nemoclaw-archive.mjs")).href
+  );
+  const slab = Buffer.alloc(4096);
+  for (let i = 0; i < slab.length; i++) slab[i] = (i * 17 + (i >> 3)) & 255;
+  const body = Buffer.concat(Array<Buffer>(512).fill(slab));
+  for (const [bytes, emptyFiles] of [
+    [body, 0],
+    [Buffer.from("x"), 2048],
+  ] as const) {
+    const records = [rawEntry({ name: "package/first", body: bytes })];
+    for (let i = 0; i < emptyFiles; i++) records.push(rawEntry({ name: "package/empty-" + i }));
+    records.push(Buffer.alloc(1024));
+    const payload = gzipSync(Buffer.concat(records));
+    let seen = 0,
+      delivered = 0,
+      held = -1,
+      pending = -1;
+    const hash = createHash("sha256");
+    const parser = tar.t({
+      noResume: true,
+      filter() {
+        seen++;
+        return true;
+      },
+      onReadEntry(entry: NodeJS.ReadableStream & { bufferLength: number }) {
+        delivered++;
+        const resume = () => {
+          entry.on("data", (chunk) => hash.update(chunk));
+          entry.resume();
+        };
+        if (delivered === 1)
+          setTimeout(() => {
+            held = entry.bufferLength;
+            pending = seen - delivered;
+            resume();
+          }, 75);
+        else resume();
+      },
+    });
+    await readManagedTar(payload, parser);
+    assert(held >= 0 && held <= 16 * 1024, "Paused archive payload exceeded one expanded block");
+    assert(pending >= 0 && pending <= 32, "Paused archive queued more than one block of headers");
+    assert.equal(delivered, emptyFiles + 1);
+    assert.equal(hash.digest("hex"), createHash("sha256").update(bytes).digest("hex"));
+  }
   const contents = await getContents({ name: "archive-proof", version: "1.0.0" }, valid);
   assert.equal(contents.entryCount, 2);
   assert.equal(

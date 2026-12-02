@@ -37,14 +37,25 @@ function qualifyInstalledArchives(agent: string) {
   function proof(name: string, input: string) {
     const timeout = Math.min(180_000, deadline - Date.now());
     assert(timeout > 0, "Archive image qualification exceeded its deadline");
-    process.stdout.write(
-      execFileSync(process.execPath, [path.join(root, "test/helpers", name), input], {
-        timeout,
-        encoding: "utf8",
-        maxBuffer: 2 * 1024 * 1024,
-        stdio: ["ignore", "pipe", "pipe"],
-      }),
-    );
+    const command = [process.execPath, path.join(root, "test/helpers", name), input];
+    // Embedded workers measure each layout inside its own process. For other
+    // callers Linux reports the largest peak among the child and its waited-for descendants.
+    if (name !== "managed-embedded-archive-proof.mts") {
+      command.unshift(
+        "/usr/bin/python3",
+        "-I",
+        "-c",
+        `
+import json, resource, subprocess, sys
+subprocess.run(sys.argv[1:], check=True)
+peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+print(json.dumps({"caller": sys.argv[2], "input": sys.argv[3], "peakKiB": peak}), flush=True)
+if not 0 < peak <= 384 * 1024:
+    sys.exit("Archive caller exceeded 384 MiB peak RSS")
+`,
+      );
+    }
+    execFileSync(command[0]!, command.slice(1), { timeout, stdio: "inherit" });
   }
   inspectModules("/usr/local/lib/node_modules");
   inspectModules("/opt/nemoclaw/node_modules");
@@ -75,9 +86,16 @@ function qualifyInstalledArchives(agent: string) {
     proof("openclaw-backup-archive-proof.mts", runtime);
     proof("managed-embedded-archive-proof.mts", runtime);
   }
+  const limitBytes = Number(fs.readFileSync("/sys/fs/cgroup/memory.max", "utf8"));
+  const peakBytes = Number(fs.readFileSync("/sys/fs/cgroup/memory.peak", "utf8"));
+  const events = fs.readFileSync("/sys/fs/cgroup/memory.events", "utf8");
+  assert.equal(limitBytes, 512 * 1024 * 1024);
+  assert.match(events, /^oom_kill 0$/m);
   console.log(
     JSON.stringify({
       agent,
+      limitBytes,
+      peakBytes,
       npmRoots: [...npmRoots],
       openclawRuntimes: runtimeRoots,
       result: "pass",
@@ -113,6 +131,12 @@ export function verifyManagedArchiveImage(image: string, platform: string, agent
       "--rm",
       "--pull",
       "never",
+      "--memory",
+      "512m",
+      "--memory-swap",
+      "512m",
+      "--env",
+      "NEMOCLAW_ARCHIVE_MEMORY_PROOF=1",
       "--network",
       "none",
       "--platform",
@@ -122,8 +146,8 @@ export function verifyManagedArchiveImage(image: string, platform: string, agent
       "--security-opt",
       "no-new-privileges",
       "--read-only",
-      "--tmpfs",
-      "/tmp:rw,nosuid,nodev,size=1073741824,mode=1777",
+      "--mount",
+      "type=volume,destination=/tmp",
       "--mount",
       `type=bind,source=${root},target=/nemoclaw-archive-proof,readonly`,
       "--entrypoint",

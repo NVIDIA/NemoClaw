@@ -2,13 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFile, execFileSync } from "node:child_process";
-import { constants, mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from "node:fs";
-import { chmod, mkdtemp, open, rm } from "node:fs/promises";
+import fs, {
+  constants,
+  mkdtempSync,
+  writeFileSync,
+  chmodSync,
+  rmSync,
+  readFileSync,
+} from "node:fs";
+import { chmod, mkdtemp, open, rm, rename, readdir, mkdir, rmdir, lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { createWriteStream } from "node:fs";
-import { Transform, type Readable } from "node:stream";
+import { createGunzip } from "node:zlib";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { openSync, closeSync, fstatSync, fchmodSync } from "node:fs";
 
@@ -81,6 +90,120 @@ const executionOptions = {
   maxBuffer: 64 * 1024,
 };
 
+const MiB = 1024 * 1024;
+const reservations = new AsyncLocalStorage<{ bytes: number }>();
+let reserved = 0;
+let startingRss = 0;
+
+export async function withArchiveBudget<T>(operation: () => Promise<T>): Promise<T> {
+  if (reservations.getStore()) return operation();
+  const scope = { bytes: 0 };
+  try {
+    return await reservations.run(scope, operation);
+  } finally {
+    reserved -= scope.bytes;
+  }
+}
+
+// Account for in-flight allocations across callers of the same npm installation.
+export function reserveArchiveBytes(bytes: number): void {
+  const scope = reservations.getStore();
+  if (!scope) throw new Error("Missing managed archive memory budget");
+  const limit = process.constrainedMemory() || 512 * MiB;
+  const rss = process.memoryUsage.rss();
+  if (reserved === 0) startingRss = rss;
+  if (
+    !Number.isSafeInteger(bytes) ||
+    bytes < 0 ||
+    bytes + Math.max(rss, startingRss + reserved) > Math.floor(limit * 0.75)
+  ) {
+    throw new Error("Managed archive exceeds the available memory budget");
+  }
+  reserved += bytes;
+  scope.bytes += bytes;
+}
+
+// Spool an unknown-length response before allocating the caller's result Buffer.
+export async function collectManagedArchive(input: Readable): Promise<Buffer> {
+  return withArchiveBudget(async () => {
+    const staged = await stageArchiveStream(input, "package", true);
+    try {
+      const file = await open(staged.archivePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        const size = (await file.stat()).size;
+        const data = Buffer.allocUnsafeSlow(size);
+        let offset = 0;
+        while (offset < size) {
+          const { bytesRead } = await file.read(data, offset, size - offset);
+          if (bytesRead === 0) throw new Error("Unexpected end of managed archive");
+          offset += bytesRead;
+        }
+        return data;
+      } finally {
+        await file.close();
+      }
+    } finally {
+      await staged.dispose();
+    }
+  });
+}
+
+// A paused tar 7 entry can retain the output of one whole parser write.
+// Bound expanded writes, including when a caller supplies the entire gzip as a Buffer.
+const readSize = 16 * 1024;
+
+export async function readManagedTar(input: string | Buffer, sink: NodeJS.WritableStream) {
+  let source: Readable;
+  let gzip: boolean;
+  if (Buffer.isBuffer(input)) {
+    gzip = input[0] === 0x1f && input[1] === 0x8b;
+    source = Readable.from(
+      (function* () {
+        for (let offset = 0; offset < input.length; offset += readSize)
+          yield input.subarray(offset, offset + readSize);
+      })(),
+      { objectMode: false, highWaterMark: readSize },
+    );
+  } else {
+    const handle = await open(input, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const magic = Buffer.alloc(2);
+      await handle.read(magic, 0, 2, 0);
+      gzip = magic[0] === 0x1f && magic[1] === 0x8b;
+      source = fs.createReadStream(input, { fd: handle, start: 0, highWaterMark: readSize });
+    } catch (error) {
+      await handle.close();
+      throw error;
+    }
+  }
+  const options = { signal: AbortSignal.timeout(125_000) };
+  if (gzip) {
+    const inflate = createGunzip({ chunkSize: readSize });
+    const maxRatio = (sink as NodeJS.WritableStream & { maxDecompressionRatio?: number })
+      .maxDecompressionRatio;
+    let expanded = 0;
+    const ratio = new Transform({
+      transform(chunk, _encoding, callback) {
+        expanded += chunk.length;
+        const exceeded = maxRatio !== undefined && expanded > inflate.bytesWritten * maxRatio;
+        callback(
+          exceeded ? new Error("Managed archive exceeds its decompression ratio") : null,
+          chunk,
+        );
+      },
+    });
+    await pipeline(source, inflate, ratio, sink, options);
+  } else await pipeline(source, sink, options);
+}
+
+export function readManagedTarFile<T extends { file: string }>(
+  operation: (options: Omit<T, "file">) => NodeJS.WritableStream,
+  options: T,
+) {
+  const { file, ...streamOptions } = options;
+  return readManagedTar(file, operation(streamOptions));
+}
+
 function validationFailure(error: unknown): Error {
   const stderr = (error as { stderr?: unknown })?.stderr;
   const detail = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr ?? "");
@@ -93,16 +216,38 @@ function validationFailure(error: unknown): Error {
 
 async function validateStagedArchive(filename: string, profile: ArchiveProfile) {
   try {
-    await execute("/usr/bin/python3", ["-I", "-c", validator, filename, profile], executionOptions);
+    const { stdout } = await execute(
+      "/usr/bin/python3",
+      ["-I", "-c", validator, filename, profile],
+      executionOptions,
+    );
+    const { entryCount, metadataBytes } = JSON.parse(stdout);
+    if (
+      !Number.isSafeInteger(entryCount) ||
+      entryCount < 1 ||
+      !Number.isSafeInteger(metadataBytes) ||
+      metadataBytes < 0
+    )
+      throw new Error("Invalid archive inventory");
+    return { entryCount: Number(entryCount), metadataBytes: Number(metadataBytes) };
   } catch (error) {
     throw validationFailure(error);
   }
 }
 
-export function archiveByteLimit(profile: ArchiveProfile = "package"): Transform {
+export function archiveByteLimit(profile: ArchiveProfile = "package", retained = false): Transform {
+  const charge = retained ? AsyncLocalStorage.bind(reserveArchiveBytes) : undefined;
   let total = 0n;
   return new Transform({
     transform(chunk, _encoding, callback) {
+      if (charge) {
+        try {
+          charge(chunk.length);
+        } catch (error) {
+          callback(error as Error);
+          return;
+        }
+      }
       total += BigInt(chunk.length);
       callback(
         total > inputLimit(profile)
@@ -112,6 +257,82 @@ export function archiveByteLimit(profile: ArchiveProfile = "package"): Transform
       );
     },
   });
+}
+
+// Complete extraction in a sibling directory before replacing any existing destination entries.
+export async function extractManagedPackage<T>(
+  destination: string,
+  ownedContents: () => Promise<string[]>,
+  extract: (directory: string) => Promise<T>,
+): Promise<T> {
+  const parent = path.dirname(path.resolve(destination));
+  await mkdir(parent, { recursive: true });
+  const stage = await mkdtemp(path.join(parent, ".nemoclaw-package-"));
+  const fresh = path.join(stage, "new"),
+    previous = path.join(stage, "old");
+  let retained = false;
+  try {
+    await mkdir(fresh);
+    const result = await extract(fresh);
+    await mkdir(previous);
+    const created = await mkdir(destination, { recursive: true });
+    const moves: [string, string][] = [];
+    const move = async (from: string, to: string) => {
+      await rename(from, to);
+      moves.push([from, to]);
+    };
+    const retire = (target: string) => move(target, path.join(previous, String(moves.length)));
+    const publish = async (from: string, to: string) => {
+      const existing = await lstat(to).catch((error) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (existing?.isDirectory() && (await lstat(from)).isDirectory()) {
+        // npm can install independent nested dependencies while their parent is unpacked.
+        for (const entry of await readdir(from))
+          await publish(path.join(from, entry), path.join(to, entry));
+        return;
+      }
+      if (existing) await retire(to);
+      await move(from, to);
+    };
+    try {
+      for (const target of await ownedContents()) await retire(target);
+      for (const name of await readdir(fresh))
+        await publish(path.join(fresh, name), path.join(destination, name));
+    } catch (error) {
+      try {
+        for (const [from, to] of moves.reverse()) await rename(to, from);
+        if (created) await rmdir(destination);
+      } catch (rollbackError) {
+        retained = true;
+        throw new AggregateError(
+          [error, rollbackError],
+          "Package rollback failed; previous files retained at " + previous,
+        );
+      }
+      throw error;
+    }
+    return result;
+  } finally {
+    if (!retained) await rm(stage, { recursive: true, force: true });
+  }
+}
+
+// Snapshot the original compressed bytes before an asynchronous listing or diff yields.
+export async function withArchiveSnapshot<T>(input: Buffer, consume: (file: string) => Promise<T>) {
+  if (!Buffer.isBuffer(input) || input.length === 0 || BigInt(input.length) > inputLimit("package"))
+    throw new Error("Invalid managed archive buffer");
+  const directory = mkdtempSync(path.join(tmpdir(), "nemoclaw-archive-input-"));
+  try {
+    const filename = path.join(directory, "archive.tar");
+    writeFileSync(filename, input, { flag: "wx", mode: 0o400 });
+    const { entryCount, metadataBytes } = await validateStagedArchive(filename, "package");
+    reserveArchiveBytes(entryCount * 2048 + metadataBytes * 4);
+    return await consume(filename);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 // npm's buffered listing consumers depend on synchronous Minipass entry delivery.
@@ -139,7 +360,11 @@ export function validateArchiveBuffer(input: Buffer, profile: ArchiveProfile = "
   }
 }
 
-export async function stageArchiveStream(input: Readable, profile: ArchiveProfile = "package") {
+export async function stageArchiveStream(
+  input: Readable,
+  profile: ArchiveProfile = "package",
+  retained = false,
+) {
   // Attach before the first await: an integrity stream may fail while scratch is created.
   let inputError: Error | undefined;
   const captureError = (error: Error) => {
@@ -155,17 +380,21 @@ export async function stageArchiveStream(input: Readable, profile: ArchiveProfil
     const archivePath = path.join(directory, "archive.tar");
     await pipeline(
       input,
-      archiveByteLimit(profile),
+      archiveByteLimit(profile, retained),
       createWriteStream(archivePath, { flags: "wx", mode: 0o600 }),
       { signal: AbortSignal.timeout(125_000) },
     );
     if (inputError) throw inputError;
     await chmod(archivePath, 0o400);
-    await validateStagedArchive(archivePath, profile);
+    const inventory = await validateStagedArchive(archivePath, profile);
     if (inputError) throw inputError;
     const ownedDirectory = directory;
     input.removeListener("error", captureError);
-    return { archivePath, dispose: () => rm(ownedDirectory, { recursive: true, force: true }) };
+    return {
+      archivePath,
+      inventory,
+      dispose: () => rm(ownedDirectory, { recursive: true, force: true }),
+    };
   } catch (error) {
     input.destroy();
     if (directory) await rm(directory, { recursive: true, force: true });

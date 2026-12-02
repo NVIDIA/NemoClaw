@@ -8,7 +8,8 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { publishArchiveArtifact, verifyArchiveArtifact } from "./managed-archive.mts";
 
-const IMPORT = 'import { stageBackupArchive } from "./nemoclaw-backup-archive.mjs";\n';
+const IMPORT =
+  'import { stageBackupArchive, readManagedTarFile } from "./nemoclaw-backup-archive.mjs";\n';
 const MARKER = "/* nemoclaw: validate staged backup bytes before node-tar */";
 const ORIGINAL_PREPARE = `async function prepareBackupArchive(archive, requiredSnapshots = []) {
 \tconst archivePath = resolveUserPath(archive);
@@ -138,6 +139,17 @@ export function patchOpenClawBackupArchive(
       GUARDED_RETURN,
     );
   }
+  const readerImport = 'import { readManagedTarFile } from "./nemoclaw-backup-archive.mjs";\n';
+  if (!restore.includes(readerImport)) restore = readerImport + restore;
+  function replaceRead(text: string, operation: string, file: string, indent: string) {
+    const original = `await tar.${operation}({\n${indent}file: ${file},`;
+    const guarded = original.replace(`tar.${operation}(`, `readManagedTarFile(tar.${operation},`);
+    return text.includes(guarded) ? text : replaceOnce(text, original, guarded);
+  }
+  verify = replaceRead(verify, "t", "archivePath", "\t\t");
+  verify = replaceRead(verify, "t", "params.archivePath", "\t\t");
+  verify = replaceRead(verify, "x", "params.archivePath", "\t\t\t\t");
+  restore = replaceRead(restore, "x", "archivePath", "\t\t");
   const inventoryFile = path.join(directory, "postinstall-inventory.json");
   const inventory: unknown = JSON.parse(fs.readFileSync(inventoryFile, "utf8"));
   if (

@@ -8,6 +8,7 @@ import os from "node:os";
 import { spawnSync } from "node:child_process";
 import { gzipSync } from "node:zlib";
 import { prepareRealOpenClawWorkerDirectory } from "./openclaw-real-worker-directory.ts";
+import { writeWorkerPressureFixtures } from "./managed-worker-memory-proof.mts";
 import { archive, record } from "./backup-archive-fixture.ts";
 
 const runtime = path.resolve(process.argv[2]!);
@@ -44,18 +45,22 @@ try {
       : version === "2026.9.7"
         ? ["embedded", "sqlite"]
         : ["embedded"];
+  const measure = process.env.NEMOCLAW_ARCHIVE_MEMORY_PROOF === "1";
+  const payloadHash = measure && version === "2026.9.7" ? writeWorkerPressureFixtures(scratch) : "";
   for (const layout of layouts) {
+    const historical =
+      measure && version === "2026.9.7" && (layout === "embedded" || layout === "sqlite");
     const modulePath = path.join(
       directory,
       version === "2026.10.5" || layout === "sqlite" ? "sqlite-store.worker.mjs" : "worker.mjs",
     );
     const proofModule = path.join(directory, ".nemoclaw-backup-proof.mjs");
     if (layout !== "split") {
-      const source = fs.readFileSync(modulePath, "utf8");
-      fs.writeFileSync(
+      fs.copyFileSync(modulePath, proofModule);
+      fs.appendFileSync(
         proofModule,
-        source +
-          "\ninit_backup_verify(); init_worker_bundle_archive(); export { verifyBackupArchive, readWorkerBundleArchiveManifest };\n" +
+        "\ninit_backup_verify(); init_worker_bundle_archive(); export { verifyBackupArchive, readWorkerBundleArchiveManifest };\n" +
+          (historical ? "export { Ct as listTar };\n" : "") +
           (version === "2026.10.5"
             ? "init_backup_restore(); export { backupRestoreCommand };\n"
             : ""),
@@ -78,8 +83,9 @@ const scratch=${JSON.stringify(scratch)};
 process.env.TMPDIR=scratch+'/input-scratch';fs.mkdirSync(process.env.TMPDIR);
 process.env.HOME=scratch+'/home';fs.mkdirSync(process.env.HOME,{recursive:true});
 process.env.OPENCLAW_STATE_DIR=process.env.HOME+'/state';
-let verify,restore,reader;
-${layout === "split" ? `const v=await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-CcNAmR8X.mjs"))}));v.n();verify=v.i;restore=(await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-kgC3KwOH.mjs"))}))).backupRestoreCommand;reader=(await import(pathToFileURL(${JSON.stringify(readerModule)}))).readWorkerBundleArchiveManifest;` : `const m=await import(pathToFileURL(${JSON.stringify(proofModule)}));verify=m.verifyBackupArchive;restore=m.backupRestoreCommand;reader=m.readWorkerBundleArchiveManifest;`}
+let verify,restore,reader,list;
+${layout === "split" ? `const v=await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-CcNAmR8X.mjs"))}));v.n();verify=v.i;restore=(await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-kgC3KwOH.mjs"))}))).backupRestoreCommand;reader=(await import(pathToFileURL(${JSON.stringify(readerModule)}))).readWorkerBundleArchiveManifest;` : `const m=await import(pathToFileURL(${JSON.stringify(proofModule)}));verify=m.verifyBackupArchive;restore=m.backupRestoreCommand;reader=m.readWorkerBundleArchiveManifest;list=m.listTar;`}
+const beforeArchiveKiB=process.resourceUsage().maxRSS;
 const input=${JSON.stringify(input)};
 fs.copyFileSync(scratch+'/invalid.tgz',input);
 await assert.rejects(verify(input),/Global PAX headers cannot change entry identity/);
@@ -89,22 +95,70 @@ fs.copyFileSync(scratch+'/valid.tgz',input);
 assert.equal((await verify(input)).archivePath,input);
 assert.equal((await reader(input,{maxEntries:20,maxExpandedBytes:20000})).length,2);
 if(restore){const target=scratch+'/restored-'+${JSON.stringify(layout)};await restore({log(){}},{archive:input,target,json:true});assert.equal(fs.readFileSync(target+'/b/payload/posix/config/payload','utf8'),'saved');}
+let observations=[];
+if(${historical}){
+  const {measureHistoricalWorker}=await import(${JSON.stringify(new URL("./managed-worker-memory-proof.mts", import.meta.url).href)});
+  observations=await measureHistoricalWorker(scratch,${JSON.stringify(payloadHash)},list,reader,process.env.NEMOCLAW_WORKER_PROBE==="paused");
+}
 assert.deepEqual(fs.readdirSync(process.env.TMPDIR),[]);
 fs.rmdirSync(process.env.TMPDIR);
+const peakKiB=process.resourceUsage().maxRSS;
+const limit=process.constrainedMemory();
+console.log(JSON.stringify({runtime:${JSON.stringify(version)},layout:${JSON.stringify(layout)},beforeArchiveKiB,peakKiB,limit,observations}));
+if(process.env.NEMOCLAW_ARCHIVE_MEMORY_PROOF==="1" && !${historical})assert(peakKiB*1024<=limit*0.75,"Archive consumer exceeded its process RSS budget");
 console.log('embedded backup '+${JSON.stringify(layout)}+': denial, cleanup and valid retry passed');process.exit(0);
 `;
     const workerHost = `import { Worker } from 'node:worker_threads';
 const worker=new Worker(new URL('data:text/javascript,'+encodeURIComponent(${JSON.stringify(child)})));
 worker.on('error',error=>{console.error(error.stack);process.exitCode=1});
 worker.on('exit',code=>{process.exitCode=code});`;
-    const result = spawnSync(process.execPath, ["--input-type=module", "-e", workerHost], {
-      encoding: "utf8",
-      timeout: 60_000,
-      maxBuffer: 1024 * 1024,
-    });
-    assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stderr.slice(-5000));
-    process.stdout.write(result.stdout);
+    const peaks: Record<string, number[]> = { ordinary: [], paused: [] };
+    for (const mode of historical
+      ? ["ordinary", "paused", "ordinary", "paused", "ordinary", "paused"]
+      : ["ordinary"]) {
+      const result = spawnSync(process.execPath, ["--input-type=module", "-e", workerHost], {
+        env: { ...process.env, NEMOCLAW_WORKER_PROBE: mode },
+        encoding: "utf8",
+        timeout: 60_000,
+        maxBuffer: 1024 * 1024,
+      });
+      assert.ifError(result.error);
+      process.stdout.write(result.stdout);
+      assert.equal(
+        result.signal,
+        null,
+        `${version} ${layout} ${mode} terminated by ${result.signal}`,
+      );
+      assert.equal(result.status, 0, result.stderr.slice(-5000));
+      if (historical) {
+        const line = result.stdout.split("\n").find((line) => line.startsWith('{"runtime":'));
+        assert(line, "Missing worker memory measurement");
+        const { peakKiB, limit } = JSON.parse(line);
+        assert(Number.isSafeInteger(peakKiB) && peakKiB > 0);
+        assert.equal(limit, 512 * 1024 * 1024);
+        peaks[mode]!.push(peakKiB);
+      }
+    }
+    if (historical) {
+      const ordinaryKiB = Math.max(...peaks.ordinary!);
+      const pausedKiB = Math.max(...peaks.paused!);
+      // Allow bounded run-to-run RSS variation above the matched ordinary controls.
+      const allowanceKiB = 8 * 1024;
+      console.log(
+        JSON.stringify({
+          version,
+          layout,
+          arch: process.arch,
+          ordinaryKiB: peaks.ordinary,
+          pausedKiB: peaks.paused,
+          allowanceKiB,
+        }),
+      );
+      assert(
+        pausedKiB <= ordinaryKiB + allowanceKiB,
+        "Paused historical worker exceeded its ordinary RSS allowance",
+      );
+    }
   }
 } finally {
   fs.rmSync(scratch, { recursive: true, force: true });

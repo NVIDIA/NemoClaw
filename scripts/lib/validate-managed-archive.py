@@ -329,7 +329,7 @@ def validate(stream, compressed_size, profile):
     if profile == "backup":
         require(manifest is not None, "Archive has no backup manifest")
         validate_link_graph(entries, manifest)
-    return {"entryCount": entry_count, "expandedBytes": reader.total}
+    return {"entryCount": entry_count, "expandedBytes": reader.total, "metadataBytes": metadata_bytes}
 
 
 def main():

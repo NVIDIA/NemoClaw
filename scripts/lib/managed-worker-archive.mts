@@ -20,14 +20,31 @@ helper = helper.replace(validatorLoader, `const validator = ${JSON.stringify(pyt
 const moduleUrl =
   "data:text/javascript;base64," +
   Buffer.from(stripTypeScriptTypes(helper, { mode: "strip" })).toString("base64");
-const prelude = `const { stageBackupArchive: nemoclawStageArchive } = await import(${JSON.stringify(moduleUrl)});`;
+const prelude = `const { stageBackupArchive: nemoclawStageArchive, readManagedTarFile: nemoclawReadFile, readManagedTar: nemoclawRead } = await import(${JSON.stringify(moduleUrl)});`;
 export const ARCHIVE_STAGING_PRELUDE = prelude;
 
 export const TAR_FILE_GUARD = `async function nemoclawTarFile(operation,options){
 ${prelude}
 const nemoclawInput=await nemoclawStageArchive(options.file,"headers");
-try{return await operation({...options,file:nemoclawInput.archivePath})}finally{await nemoclawInput.dispose()}
+try{return await nemoclawReadFile(operation,{...options,file:nemoclawInput.archivePath})}finally{await nemoclawInput.dispose()}
 }\n`;
+
+export function workerManifestRead(original: string, file: string, parser: string) {
+  return [
+    original,
+    `(await import(${JSON.stringify(moduleUrl)})).readManagedTar(${file},${parser})`,
+  ] as const;
+}
+
+export function snapshotTarCall(original: string, operation: string) {
+  return [
+    original,
+    original.replace(
+      operation + "(",
+      `(await import(${JSON.stringify(moduleUrl)})).readManagedTarFile(${operation},`,
+    ),
+  ] as const;
+}
 
 export const WORKER_MANIFEST_GUARD = [
   "async function readWorkerBundleArchiveManifest(",
