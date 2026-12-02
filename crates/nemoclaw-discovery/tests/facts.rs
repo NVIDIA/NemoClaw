@@ -47,8 +47,8 @@ async fn engine_facts_read_only_engine_info() {
     assert_eq!(observed.operating_system.as_deref(), Some("linux"));
 }
 
-/// Docker Desktop names itself in `/info`'s `OperatingSystem`; any other
-/// answer is another engine, and an engine that doesn't answer is unknown.
+/// Docker Desktop names itself in `/info`'s `OperatingSystem`. Another reported
+/// name identifies a different engine, and a failed read leaves it unknown.
 #[tokio::test]
 async fn docker_desktop_is_recognized_from_engine_info() {
     for (operating_system, expected) in [("Docker Desktop", true), ("Ubuntu 24.04.3 LTS", false)] {
@@ -72,6 +72,27 @@ async fn docker_desktop_is_recognized_from_engine_info() {
     }
     let fixture = transport::Fixture::start(|_| Some((500, b"{}".to_vec()))).await;
     assert_eq!(docker_desktop(&Direct, &fixture.endpoint).await, None);
+}
+
+#[tokio::test]
+async fn docker_desktop_is_unknown_until_the_engine_reports_its_operating_system() {
+    let mut replies = [
+        json!({"ID":"engine", "OSType":"linux"}),
+        json!({"ID":"engine", "OSType":"linux", "OperatingSystem":"Docker Desktop"}),
+    ]
+    .into_iter();
+    let fixture = transport::Fixture::start(move |request| {
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path, "/info");
+        let reply = replies
+            .next()
+            .expect("unexpected engine information request");
+        Some((200, serde_json::to_vec(&reply).unwrap()))
+    })
+    .await;
+
+    assert_eq!(docker_desktop(&Direct, &fixture.endpoint).await, None);
+    assert_eq!(docker_desktop(&Direct, &fixture.endpoint).await, Some(true));
 }
 
 /// A Podman gateway needs a Podman engine, and rootless Podman needs pasta
