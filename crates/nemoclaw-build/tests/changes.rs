@@ -385,6 +385,22 @@ fn documentation_and_runtime_changes_select_only_affected_image_scans() {
             fs::remove_file(file).unwrap();
         }
     }
+    for (source, target) in [
+        ("fabric", "release-agents"),
+        ("llama-cpp", "llama-cpp"),
+        ("ollama", "ollama"),
+        ("vllm", "vllm"),
+    ] {
+        let pins = serde_json::json!({"imageSources": {source: {"revision": "new"}}});
+        write(repo.0.path(), "versions.json", &pins.to_string());
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["scan_images"], serde_json::json!([target]), "{source}");
+    }
+    write(repo.0.path(), "versions.json", "{");
+    assert_eq!(
+        repo.plan("HEAD", true)["scan_images"],
+        serde_json::json!(["release-agents", "ollama-proxy", "runtimes"])
+    );
 }
 
 #[test]

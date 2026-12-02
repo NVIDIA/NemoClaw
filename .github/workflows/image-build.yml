@@ -269,6 +269,8 @@ jobs:
     if: >-
       !cancelled() && inputs.scan && needs.selection.result == 'success' &&
       (needs.selection.outputs.agents != '[]' || needs.selection.outputs.runtimes != '[]')
+    # Allow two minutes per release image and platform, plus scanner and database setup.
+    timeout-minutes: 90
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
