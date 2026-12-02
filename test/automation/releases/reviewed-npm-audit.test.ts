@@ -119,7 +119,7 @@ function withInstalledGraph(
   }
 }
 
-function highFindingReport(advisory = "GHSA-aaaa-bbbb-cccc") {
+function highFindingReport(advisory = "GHSA-aaaa-bbbb-cccc", packageName = "vulnerable-package") {
   return {
     auditReportVersion: 2,
     vulnerabilities: {
@@ -127,19 +127,19 @@ function highFindingReport(advisory = "GHSA-aaaa-bbbb-cccc") {
         name: "parent",
         severity: "high",
         isDirect: true,
-        via: ["vulnerable-package"],
+        via: [packageName],
         effects: [],
         nodes: ["node_modules/parent"],
       },
-      "vulnerable-package": {
-        name: "vulnerable-package",
+      [packageName]: {
+        name: packageName,
         severity: "high",
         isDirect: false,
         via: [
           {
             source: 123456,
-            name: "vulnerable-package",
-            dependency: "vulnerable-package",
+            name: packageName,
+            dependency: packageName,
             title: "test advisory",
             url: `https://github.com/advisories/${advisory}`,
             severity: "high",
@@ -147,7 +147,7 @@ function highFindingReport(advisory = "GHSA-aaaa-bbbb-cccc") {
           },
         ],
         effects: ["parent"],
-        nodes: ["node_modules/vulnerable-package"],
+        nodes: [`node_modules/${packageName}`],
       },
     },
     metadata: {
@@ -184,14 +184,28 @@ function exceptionPolicy(
 }
 
 describe("npm audit gate", () => {
-  it("removes the checked-in brace-expansion exception after remediation (#8116)", () => {
-    expect(CHECKED_IN_POLICY.exceptions).not.toContainEqual(
-      expect.objectContaining({ package: "brace-expansion", advisory: "GHSA-3jxr-9vmj-r5cp" }),
-    );
-    expect(CHECKED_IN_POLICY.exceptions).not.toContainEqual(
-      expect.objectContaining({ package: "brace-expansion", advisory: "GHSA-mh99-v99m-4gvg" }),
-    );
-  });
+  it.each(["GHSA-3jxr-9vmj-r5cp", "GHSA-mh99-v99m-4gvg"])(
+    "blocks the retired brace-expansion advisory %s in the CLI graph (#8116)",
+    (advisory) => {
+      withInstalledGraph({ parent: "2.0.0", "brace-expansion": "5.0.7" }, (directory) => {
+        const result = evaluateAuditPolicy({
+          directory,
+          exceptionPolicy: CHECKED_IN_POLICY,
+          exceptionPolicySha256: "a".repeat(64),
+          graph: "nemoclaw-cli",
+          report: highFindingReport(advisory, "brace-expansion"),
+          threshold: "high",
+        });
+        expect(result.status).toBe("blocked");
+        expect(result.unacceptedBlockingAdvisories).toContainEqual({
+          advisory,
+          package: "brace-expansion",
+          installedVersion: "5.0.7",
+          severity: "high",
+        });
+      });
+    },
+  );
 
   const npmCallers = {
     "node_modules/npm": "12.2.1",
@@ -204,14 +218,21 @@ describe("npm audit gate", () => {
     "openclaw-migration-2026.9.5-runtime": { "node_modules/openclaw": "2026.9.5" },
     "openclaw-migration-2026.9.7-runtime": { "node_modules/openclaw": "2026.9.7", ...npmCallers },
   };
-  const activeTarGraphs = CHECKED_IN_POLICY.exceptions
-    .filter(({ advisory }) => advisory === "GHSA-25mm-r35j-6hgm")
-    .map(({ graph }) => graph);
+  const tarPolicy = {
+    ...CHECKED_IN_POLICY,
+    exceptions: CHECKED_IN_POLICY.exceptions.filter(
+      ({ advisory }) => advisory === "GHSA-25mm-r35j-6hgm",
+    ),
+  };
+  const activeTarGraphs = tarPolicy.exceptions.map(({ graph }) => graph);
 
   it("limits the tar advisory to reviewed graphs", () => {
-    expect([...Object.keys(reviewedCallers), "reviewed-archive-graph"]).toEqual(
-      expect.arrayContaining(activeTarGraphs),
-    );
+    expect(() =>
+      assertExceptionGraphs(
+        tarPolicy,
+        new Set([...Object.keys(reviewedCallers), "reviewed-archive-graph"]),
+      ),
+    ).not.toThrow();
   });
 
   describe.each(Object.entries(reviewedCallers))(
