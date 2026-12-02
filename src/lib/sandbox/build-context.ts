@@ -415,6 +415,11 @@ function stageOptimizedSandboxBuildContext(
     path.join(rootDir, "scripts", "lib", "patch-openclaw-worker-proxy.mts"),
     path.join(stagedScriptsDir, "lib", "patch-openclaw-worker-proxy.mts"),
   );
+  fs.cpSync(
+    path.join(rootDir, "scripts", "lib", "openclaw-backup"),
+    path.join(stagedScriptsDir, "lib", "openclaw-backup"),
+    { recursive: true },
+  );
   for (const name of [
     "patch-openclaw-node-compile-cache.mts",
     "patch-openclaw-plugin-source-root.mts",

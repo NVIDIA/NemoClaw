@@ -178,6 +178,7 @@ describe("sandbox base-image source identity", () => {
       "agents/openclaw/mcporter-runtime/package-lock.json",
       "scripts/security/",
       "src/lib/sandbox-base-image/security-package-specs.ts",
+      "scripts/lib/openclaw-backup/",
       "scripts/lib/openclaw-npm-remediation.mts",
       "scripts/lib/patch-openclaw-dependency-overrides.mts",
       "scripts/lib/reviewed-npm-archive.mts",
