@@ -360,6 +360,12 @@ fn documentation_and_runtime_changes_select_only_affected_image_scans() {
         (".github/workflows/rust.yml", false, vec![]),
         ("image/supervisor/Dockerfile", false, vec!["runtimes"]),
         ("image/vllm/Dockerfile", false, vec!["vllm"]),
+        // The fixture proxy links the supervisor crate.
+        (
+            "crates/nemoclaw-runtime/src/lib.rs",
+            true,
+            vec!["ollama-proxy", "runtimes"],
+        ),
         ("image/fabric/Dockerfile", true, vec!["release-agents"]),
         (
             "image/SOURCES.md",
@@ -903,6 +909,8 @@ fn lockfile_content_changes_rebuild_the_retained_source_even_without_dependency_
     no_fallback(&plan);
     assert_eq!(plan["bundle"]["run"], true, "{plan}");
     assert_eq!(plan["lifecycle"]["run"], false, "{plan}");
+    // The packaged proxy and supervisor get Cargo-generated, per-package lockfiles.
+    assert_eq!(plan["scan_images"], serde_json::json!([]));
 }
 
 #[test]

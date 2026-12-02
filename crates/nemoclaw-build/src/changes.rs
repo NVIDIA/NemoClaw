@@ -146,7 +146,13 @@ const ALL_RELEASE_IMAGES: [&str; 3] = ["release-agents", "ollama-proxy", "runtim
 /// Use the same diff as the build planner, including both sides of a rename.
 /// The agent Dockerfile retains the whole fabric directory in every agent.
 /// Each runtime retains the packaged supervisor sources.
-fn scan_images(root: &Path, base: &str, paths: &Utf8Paths0) -> Result<Vec<String>> {
+fn scan_images(
+    root: &Path,
+    base: &str,
+    paths: &Utf8Paths0,
+    old: &PackageGraph,
+    new: &PackageGraph,
+) -> Result<Vec<String>> {
     let mut agents = false;
     let mut proxy = false;
     let mut runtimes = BTreeSet::new();
@@ -154,6 +160,9 @@ fn scan_images(root: &Path, base: &str, paths: &Utf8Paths0) -> Result<Vec<String
         match path.as_str() {
             "docker-bake.hcl"
             | ".dockerignore"
+            | ".cargo/config.toml"
+            | "crates/nemoclaw-build/Cargo.toml"
+            | "crates/nemoclaw-build/src/lib.rs"
             | "crates/nemoclaw-build/src/download.rs"
             | "crates/nemoclaw-build/src/images.rs"
             | "crates/nemoclaw-build/src/main.rs" => {
@@ -178,20 +187,14 @@ fn scan_images(root: &Path, base: &str, paths: &Utf8Paths0) -> Result<Vec<String
                 agents = true;
                 proxy = true;
             }
-            "LICENSE" | "Cargo.toml" | "Cargo.lock" | "rust-toolchain.toml" => {
+            "LICENSE" | "Cargo.toml" | "rust-toolchain.toml" => {
                 proxy = true;
                 runtimes.insert("runtimes");
             }
             "image/NOTICE.md" => agents = true,
             path if path.starts_with("image/fabric/") => agents = true,
-            path if path.starts_with("image/ollama-proxy/")
-                || path.starts_with("crates/nemoclaw-ollama-proxy/") =>
-            {
-                proxy = true
-            }
-            path if path.starts_with("image/supervisor/")
-                || path.starts_with("crates/nemoclaw-runtime/") =>
-            {
+            path if path.starts_with("image/ollama-proxy/") => proxy = true,
+            path if path.starts_with("image/supervisor/") => {
                 runtimes.insert("runtimes");
             }
             path => {
@@ -201,6 +204,12 @@ fn scan_images(root: &Path, base: &str, paths: &Utf8Paths0) -> Result<Vec<String
                     }
                 }
             }
+        }
+    }
+    if !std::ptr::eq(old, new) || paths.into_iter().any(|path| path.starts_with("crates")) {
+        proxy |= packaged_crate_changed("nemoclaw-ollama-proxy", paths, old, new)?;
+        if packaged_crate_changed("nemoclaw-runtime", paths, old, new)? {
+            runtimes.insert("runtimes");
         }
     }
     let mut targets = Vec::new();
@@ -216,6 +225,23 @@ fn scan_images(root: &Path, base: &str, paths: &Utf8Paths0) -> Result<Vec<String
         targets.extend(runtimes);
     }
     Ok(targets.into_iter().map(String::from).collect())
+}
+
+/// The proxy and supervisor each retain their package and vendored sources.
+fn packaged_crate_changed(
+    name: &'static str,
+    paths: &Utf8Paths0,
+    old: &PackageGraph,
+    new: &PackageGraph,
+) -> Result<bool> {
+    let build = selected_build(new, [name])?;
+    if !std::ptr::eq(old, new) && summary(&build) != summary(&selected_build(old, [name])?) {
+        return Ok(true);
+    }
+    Ok(packages(&build)
+        .packages(DependencyDirection::Forward)
+        .filter_map(|package| package.source().workspace_path())
+        .any(|directory| paths.into_iter().any(|path| path.starts_with(directory))))
 }
 
 /// Analyze all suites with the same paths and old/new metadata. Local callers
@@ -235,7 +261,7 @@ pub fn plan(root: &Path, base: &str, worktree: bool) -> Plan {
         Ok((
             decisions,
             installer(base, paths),
-            scan_images(root, base, paths)?,
+            scan_images(root, base, paths, old, new)?,
         ))
     });
     match analyzed {
@@ -243,7 +269,18 @@ pub fn plan(root: &Path, base: &str, worktree: bool) -> Plan {
             let mut decisions = decisions.into_iter();
             let mut bundle = decisions.next().unwrap();
             let lifecycle = decisions.next().unwrap();
-            let images = decisions.next().unwrap();
+            let mut images = decisions.next().unwrap();
+            if !images.run
+                && scan_images
+                    .iter()
+                    .any(|target| matches!(target.as_str(), "release-agents" | "ollama-proxy"))
+            {
+                images = Decision {
+                    run: true,
+                    reason: "selected vulnerability scans need the native agent or proxy build"
+                        .into(),
+                };
+            }
             let live = decisions.next().unwrap();
             if !bundle.run && (lifecycle.run || live.run) {
                 bundle = Decision {
