@@ -32,9 +32,6 @@ on:
       gpu:
         description: Outside the ci suite, whether Linux AMD64 runs HCL cases through Live / HCL.
         value: ${{ jobs.plan.outputs.gpu }}
-      arm64_target:
-        description: With a manual ARM64 run, the Live / HCL target; automatic targets travel in hcl_cases.
-        value: ${{ jobs.plan.outputs.arm64_target }}
       recommendations:
         description: >-
           With the hardware suite, the analyzed commit, the selected cases with their
@@ -73,7 +70,6 @@ jobs:
       amd64: ${{ steps.cases.outputs.amd64 }}
       arm64: ${{ steps.cases.outputs.arm64 }}
       gpu: ${{ steps.cases.outputs.gpu }}
-      arm64_target: ${{ steps.cases.outputs.arm64_target }}
       recommendations: ${{ steps.cases.outputs.recommendations }}
       bundle: ${{ steps.plan.outputs.bundle }}
       lifecycle: ${{ steps.plan.outputs.lifecycle }}
@@ -198,7 +194,7 @@ jobs:
             changes cases "${selection[@]}" > "$RUNNER_TEMP/hcl-cases.json"
           jq -r '.cases | to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
             "$RUNNER_TEMP/hcl-cases.json" >> "$GITHUB_STEP_SUMMARY"
-          amd64=false arm64=false gpu=false arm64_target=dgx-station arm64_targets='[]'
+          amd64=false arm64=false gpu=false arm64_targets='[]'
           case "$SUITE" in
             hardware)
               gpu=$(jq '.runners.gpu | length > 0' "$RUNNER_TEMP/hcl-cases.json")
@@ -211,13 +207,13 @@ jobs:
               case "$TARGET" in
                 rtx-pro-6000) amd64=true gpu=true ;;
                 dgx-station | dgx-spark)
-                  arm64=true arm64_target=$TARGET
+                  arm64=true
                   arm64_targets=$(jq -cn --arg target "$TARGET" '[$target]') ;;
                 *) echo "::error::Unknown HCL target: $TARGET"; exit 1 ;;
               esac ;;
           esac
           echo "hcl_cases=$(jq -c --argjson targets "$arm64_targets" '{runners, nvidia_key, arm64_targets: $targets}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT"
-          printf 'amd64=%s\narm64=%s\ngpu=%s\narm64_target=%s\n' "$amd64" "$arm64" "$gpu" "$arm64_target" >> "$GITHUB_OUTPUT"
+          printf 'amd64=%s\narm64=%s\ngpu=%s\n' "$amd64" "$arm64" "$gpu" >> "$GITHUB_OUTPUT"
       # The live suites pull a v1 commit's pushed images when no image input
       # changed since that commit, instead of building and shipping their own.
       # Any failure here only leaves them to build.

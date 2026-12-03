@@ -88,7 +88,6 @@ jobs:
       hcl-cases: ${{ needs.plan.outputs.hcl_cases }}
       # The DGX Station and Spark cases, through Live / HCL.
       hcl-gpu: ${{ needs.plan.outputs.suite != 'ci' }}
-      hcl-target: ${{ needs.plan.outputs.arm64_target }}
       hcl-hosted: false
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
     secrets: inherit
