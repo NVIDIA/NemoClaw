@@ -1263,7 +1263,7 @@ async function promptAndRebuild(
     if (location !== "current") {
       console.log(`  Change queued (${actionDesc}).`);
       console.log(
-        location === "other"
+        typeof location === "number"
           ? "  The sandbox belongs to another gateway registry."
           : "  Restore access to the sandbox's owning gateway registry.",
       );
@@ -1602,6 +1602,21 @@ async function addSandboxChannelUnlocked(
     return await exitConfigurationFailure(sandboxName);
   }
   const canonical = manifest.id;
+
+  if (force && !dryRun && !registry.getSandbox(sandboxName)) {
+    const owner = getSandboxRegistryLocation(sandboxName);
+    if (typeof owner === "number") {
+      console.error(`  Sandbox '${sandboxName}' belongs to the registry on gateway port ${owner}.`);
+      console.error(
+        `  Run 'NEMOCLAW_GATEWAY_PORT=${owner} ${CLI_NAME} ${sandboxName} channels add ${canonical} --force'.`,
+      );
+    } else {
+      console.error(
+        `  Cannot find sandbox '${sandboxName}' in the current gateway registry. Check its name and gateway port.`,
+      );
+    }
+    return await exitConfigurationFailure(sandboxName);
+  }
 
   const agent = resolveAgentForSandbox(sandboxName);
   if (!channelSupportedByAgent(manifest, agent)) {

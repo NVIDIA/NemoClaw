@@ -42,8 +42,6 @@ import type { SandboxEntry } from "../../state/registry";
 import * as crossPortRegistry from "../../state/registry/cross-port";
 import { addSandboxChannel } from "./policy-channel";
 import { policyChannelDependencies } from "./policy-channel-dependencies";
-import { rebuildSandbox } from "./rebuild";
-import { rebuildOwningRegistryDependencies } from "./rebuild/owning-registry";
 import { preflightRebuildMessagingConflicts } from "./rebuild-messaging-conflict-preflight";
 
 vi.mock("../../state/mcp-lifecycle-lock", () => ({
@@ -261,40 +259,6 @@ describe("channels add --force rebuild offer (#14072)", () => {
       );
     });
   });
-
-  it.each(["", "1"])(
-    "queues the forced add in another registry (non-interactive=%j)",
-    async (mode) => {
-      vi.stubEnv("NEMOCLAW_NON_INTERACTIVE", mode);
-      arrangeSandboxes(BOB_TELEGRAM);
-      vi.mocked(crossPortRegistry.findSandboxAcrossGatewayRoots).mockImplementation(() => ({
-        entry: alpha,
-        gatewayPort: 9000,
-        registryGatewayPort: 9000,
-        registryFile: "/test/gateways/9000/sandboxes.json",
-      }));
-      vi.spyOn(rebuildOwningRegistryDependencies, "findSandbox").mockImplementation(
-        crossPortRegistry.findSandboxAcrossGatewayRoots,
-      );
-      const worker = vi.spyOn(rebuildOwningRegistryDependencies, "runWorker").mockResolvedValue();
-      vi.mocked(policyChannelDependencies.rebuildSandbox).mockImplementation(rebuildSandbox);
-      vi.mocked(store.prompt).mockResolvedValue("y");
-
-      await addSandboxChannel("alpha", { channel: "telegram", force: true });
-
-      expect(alpha.messaging?.plan.channels.map(({ channelId }) => channelId)).toContain(
-        "telegram",
-      );
-      expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
-      expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
-      expect(worker).not.toHaveBeenCalled();
-      expect(output()).toContain("Change queued (add 'telegram').");
-      expect(output()).toContain("another gateway registry");
-      expect(output()).toContain("telegram conflict with 'bob'");
-      expect(output()).toContain("nemoclaw alpha rebuild");
-      expect(output()).not.toContain("rerun this command in an interactive terminal");
-    },
-  );
 
   it.each([
     { mode: "non-interactive", env: "1", answer: "" },

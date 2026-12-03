@@ -2848,7 +2848,8 @@ Correct the token or host access, then retry `$$nemoclaw <name> channels add dis
 
 After registering the channel, an interactive add offers to rebuild when the required checks complete without a shared-resource conflict.
 If `--force` accepted a confirmed credential match with another sandbox, the offered rebuild keeps that match when it runs in the current gateway registry.
-If another registry owns the sandbox, the add saves the channel and queues the change. Resolve the credential conflict with the named peer, then run `$$nemoclaw <name> rebuild`.
+If another gateway registry owns the sandbox, the forced add stops before collecting credentials or registering the bridge.
+Repeat the command with `NEMOCLAW_GATEWAY_PORT` set to the port shown.
 In the owning registry, if you decline the offer or ran headlessly, repeat the forced add interactively and accept the rebuild to keep the match.
 With `--force`, a missing credential hash, a failed conflict lookup, or a shared-resource conflict prevents the rebuild offer. The command queues the change once it registers the channel and saves the plan.
 If a registry error prevents planning or saving, restore registry access and repeat the add.

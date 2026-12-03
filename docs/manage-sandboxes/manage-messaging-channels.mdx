@@ -175,7 +175,8 @@ Use `channels add --force` only when you accept the risk of duplicate consumers 
 After all required checks complete, the interactive rebuild can proceed with the specific credential match you accepted.
 For Slack, NemoClaw compares both the bot token and the app token.
 If either hash is missing, the add queues the change even when the other token matches.
-If another registry owns the sandbox, the add saves the channel and queues the change. Resolve the credential conflict with the named peer, then run `$$nemoclaw <name> rebuild`.
+If another gateway registry owns the sandbox, the forced add stops before collecting credentials or registering the bridge.
+Repeat the command with `NEMOCLAW_GATEWAY_PORT` set to the port shown.
 If a rebuild is interrupted, resolve the peer conflict before retrying recovery.
 If a required conflict check is incomplete or you override a shared-resource check, the add can still register the channel and save its plan. When both succeed, it queues the change.
 If a registry error prevents planning or saving, restore registry access and repeat the add.
