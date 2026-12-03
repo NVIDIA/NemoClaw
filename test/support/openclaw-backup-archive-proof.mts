@@ -141,7 +141,7 @@ try {
       { ...manifest, externalSymbolicLinks: [] },
     );
     fs.writeFileSync(filename, gzipSync(snapshot));
-    run(["backup", "verify", filename], false, /invalid database header/);
+    run(["backup", "verify", filename], /invalid database header/);
     assert.deepEqual(fs.readdirSync(scratch), []);
   }
   const modern = path.join(directory, "created-by-cli.tgz");
