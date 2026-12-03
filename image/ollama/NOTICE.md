@@ -16,7 +16,9 @@ The process inventory reports GPU residency using the same total/VRAM comparison
 
 The retained supervisor archive contains the exact Rust sources, vendored dependency sources and notices, and the build instructions used by this artifact.
 `/opt/nemoclaw/source/rust-COPYRIGHT-library.html` retains the notices of the Rust standard library the supervisor links.
-The upstream image keeps the Go, llama.cpp, and cpp-httplib licenses in `/usr/lib/ollama`, and carries NVIDIA CUDA libraries under NVIDIA's license in `/usr/lib/ollama/cuda_*`.
+The upstream image keeps the Go, llama.cpp, and cpp-httplib licenses in `/usr/lib/ollama`.
+The NVIDIA CUDA libraries in `cuda_v12` and `cuda_v13` under that directory are covered by the CUDA Toolkit End User License Agreements for [12.8.1](https://docs.nvidia.com/cuda/archive/12.8.1/eula/index.html) and [13.0.2](https://docs.nvidia.com/cuda/archive/13.0.2/eula/index.html), respectively.
+On ARM64, the NVIDIA CUDA libraries in `cuda_jetpack6` are covered by the [CUDA Toolkit 12.6.1 agreement](https://docs.nvidia.com/cuda/archive/12.6.1/eula/index.html).
 The runtime verifies pinned model manifests and blobs in persistent storage before starting Ollama.
 Model licenses remain with the registry snapshot; they are not replaced by the supervisor license.
 
