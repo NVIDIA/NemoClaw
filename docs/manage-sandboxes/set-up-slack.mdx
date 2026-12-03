@@ -48,8 +48,8 @@ This uses the existing Slack credentials and does not require additional scopes 
 ## Avoid Duplicate Socket Mode Sessions
 
 <Warning title="Conflict Detection Scope">
-NemoClaw checks for another active Slack sandbox only in the selected OpenShell gateway's sandbox registry.
-It cannot detect or prevent Slack credential reuse across independent OpenShell gateways.
+NemoClaw checks whether another sandbox in the local registry has Slack enabled on the same gateway.
+It compares bot and app tokens across all sandboxes in the local registry, including those on other gateways. It cannot compare tokens with a sandbox absent from that registry.
 </Warning>
 
 Run only one active Slack sandbox on each OpenShell gateway.

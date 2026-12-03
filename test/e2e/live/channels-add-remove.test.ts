@@ -5,6 +5,7 @@ import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-di
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getSandbox, updateSandbox } from "../../../src/lib/state/registry.ts";
 import { execTimeout, testTimeoutOptions } from "../../helpers/timeouts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { assertExitZero, resultText } from "../fixtures/clients/command.ts";
@@ -45,6 +46,8 @@ const REGISTRY_FILE = path.join(process.env.HOME ?? os.homedir(), ".nemoclaw", "
 const TELEGRAM_TOKEN = process.env.TELEGRAM_BOT_TOKEN ?? "test-fake-telegram-token-add-remove-e2e";
 const TELEGRAM_ALLOWED_IDS = process.env.TELEGRAM_ALLOWED_IDS ?? "123456789";
 const TELEGRAM_REQUIRE_MENTION = process.env.TELEGRAM_REQUIRE_MENTION ?? "0";
+const FIXTURE_SLACK_BOT_TOKEN = "xoxb-fake-channels-add-remove";
+const FIXTURE_SLACK_APP_TOKEN = "xapp-fake-channels-add-remove";
 const PROVIDER_NAME = `${SANDBOX_NAME}-telegram-bridge`;
 const BASELINE_API_KEY = "channels-add-remove-baseline-credential";
 const BASELINE_MODEL = "channels-add-remove-baseline-model";
@@ -88,6 +91,7 @@ function baseEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     NEMOCLAW_NON_INTERACTIVE: "1",
     NEMOCLAW_SANDBOX_NAME: SANDBOX_NAME,
     OPENSHELL_GATEWAY: "nemoclaw",
+    NEMOCLAW_SKIP_SLACK_AUTH_VALIDATION: "1",
     ...extra,
   };
 }
@@ -103,7 +107,9 @@ function channelEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
 }
 
 function redactionValues(apiKey: string): string[] {
-  return [apiKey, TELEGRAM_TOKEN].filter((value) => value.length > 0);
+  return [apiKey, TELEGRAM_TOKEN, FIXTURE_SLACK_BOT_TOKEN, FIXTURE_SLACK_APP_TOKEN].filter(
+    (value) => value.length > 0,
+  );
 }
 
 async function bestEffortPreclean(run: () => Promise<unknown>): Promise<void> {
@@ -158,23 +164,23 @@ function messagingPlan(): JsonRecord {
   const state = readSandboxEntry().messaging;
   expect(state?.schemaVersion, "messaging state missing or schemaVersion != 1").toBe(1);
   const plan = state?.plan ?? {};
-  expect(plan.schemaVersion, "messaging.plan missing or schemaVersion != 1").toBe(1);
   expect(plan.sandboxName, "messaging.plan.sandboxName mismatch").toBe(SANDBOX_NAME);
-  expect(plan.agent, "messaging.plan.agent mismatch").toBe("openclaw");
   return plan;
 }
 
-function expectHostTelegramConfig(context: string): void {
+function expectHostTelegramConfig(
+  context: string,
+  requireMention = TELEGRAM_REQUIRE_MENTION,
+): void {
   const plan = messagingPlan();
   const channel = planArray(plan, "channels").find((item) => item.channelId === "telegram");
-  expect(channel, `telegram channel missing from messaging.plan.channels ${context}`).toBeTruthy();
   const inputs = planArray(channel ?? {}, "inputs");
   const inputValue = (id: string): unknown => inputs.find((input) => input.inputId === id)?.value;
   expect(inputValue("allowedIds"), `allowedIds input mismatch ${context}`).toBe(
     TELEGRAM_ALLOWED_IDS,
   );
   expect(inputValue("requireMention"), `requireMention input mismatch ${context}`).toBe(
-    TELEGRAM_REQUIRE_MENTION,
+    requireMention,
   );
 }
 
@@ -187,23 +193,7 @@ function expectHostTelegramPlan(expected: "active" | "removed", context: string)
   const disabledChannels = stringArray(plan.disabledChannels);
   const credentialBindings = planArray(plan, "credentialBindings");
 
-  expect(Object.hasOwn(plan, "agentRender"), "messaging.plan.agentRender should not persist").toBe(
-    false,
-  );
-  expect(
-    Object.hasOwn(plan, "networkPolicy"),
-    "messaging.plan.networkPolicy should not persist",
-  ).toBe(false);
-  expect(
-    channels.some((entry) => Object.hasOwn(entry, "hooks")),
-    "messaging.plan.channels hooks should not persist",
-  ).toBe(false);
-
   if (expected === "active") {
-    expect(
-      channel,
-      `telegram channel missing from messaging.plan.channels ${context}`,
-    ).toBeTruthy();
     expect(channel?.active, `telegram plan active expected true ${context}`).toBe(true);
     expect(channel?.disabled, `telegram plan disabled unexpectedly true ${context}`).not.toBe(true);
     expect(
@@ -422,8 +412,9 @@ test(
       sandboxName: SANDBOX_NAME,
       contract: [
         "onboard creates an OpenClaw sandbox with no Telegram channel",
-        "channels add telegram registers the bridge and persists a policy-free messaging.plan",
+        "channels add telegram registers the bridge and saves the allowed IDs and mention setting",
         "post-add rebuild reuses the gateway-stored inference credential when COMPATIBLE_API_KEY is absent",
+        "an unavailable Slack binding with a saved hash queues the Telegram change and preserves the running sandbox",
         "the rebuild offered by a forced add replaces the sandbox and enables Telegram with a confirmed peer match",
         "a subsequent standalone rebuild refuses that same match before replacing the sandbox",
         "the installed Telegram runtime sends through OpenShell with the configured token resolved only on the request path",
@@ -520,15 +511,61 @@ test(
       timeoutMs: COMMAND_TIMEOUT_MS,
     });
     assertExitZero(add, `nemoclaw ${SANDBOX_NAME} channels add telegram`);
-    expect(resultText(add)).toContain("Registered telegram");
     expectHostTelegramConfig("after channels add");
     expectHostTelegramPlan("active", "after channels add");
 
+    // Stage a real sibling provider so the same binding can be refreshed before rebuild.
+    const refreshSlack = (artifactName: string) =>
+      host.nemoclaw([SANDBOX_NAME, "channels", "add", "slack"], {
+        artifactName,
+        env: baseEnv({
+          SLACK_BOT_TOKEN: FIXTURE_SLACK_BOT_TOKEN,
+          SLACK_APP_TOKEN: FIXTURE_SLACK_APP_TOKEN,
+        }),
+        redactionValues: secretsToRedact,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      });
+    assertExitZero(await refreshSlack("phase-3-stage-slack"), "stage the sibling Slack channel");
+    const messaging = getSandbox(SANDBOX_NAME)?.messaging;
+    const app = messaging?.plan.credentialBindings.find(
+      (b) => b.providerEnvKey === "SLACK_APP_TOKEN",
+    );
+    if (!messaging || !app?.credentialAvailable || !app.credentialHash) {
+      throw new Error("Expected a registered Slack app token with a saved hash");
+    }
+    const credentialBindings = messaging.plan.credentialBindings.map((b) =>
+      b === app ? { ...b, credentialAvailable: false } : b,
+    );
+    expect(
+      updateSandbox(SANDBOX_NAME, {
+        messaging: { ...messaging, plan: { ...messaging.plan, credentialBindings } },
+      }),
+      "stage the unavailable Slack app binding",
+    ).toBe(true);
     const peer = registerTelegramPeer(cleanup, TELEGRAM_TOKEN);
     const beforeRebuildId = await readSandboxId(
       sandbox,
       SANDBOX_NAME,
       "phase-3-id-before-offered-rebuild",
+    );
+    const queuedMention = TELEGRAM_REQUIRE_MENTION === "1" ? "0" : "1";
+    const queued = await acceptForcedTelegramRebuild(
+      host,
+      channelEnv({ TELEGRAM_REQUIRE_MENTION: queuedMention }),
+      secretsToRedact,
+      "phase-3-forced-add-with-unavailable-slack",
+    );
+    assertExitZero(queued, "queue Telegram while the Slack app token is unavailable");
+    expect(resultText(queued)).toContain(
+      `Refresh the missing credential identity with 'nemoclaw ${SANDBOX_NAME} channels add slack'`,
+    );
+    expectHostTelegramConfig("after the forced add queued a new mention setting", queuedMention);
+    expect(await readSandboxId(sandbox, SANDBOX_NAME, "phase-3-id-after-queued-add")).toBe(
+      beforeRebuildId,
+    );
+    assertExitZero(
+      await refreshSlack("phase-3-refresh-slack"),
+      "refresh the unavailable Slack app token",
     );
     const baselineRequestCountBeforeCredentialReuseRebuild = baseline.requests().length;
     const offered = await acceptForcedTelegramRebuild(

@@ -156,8 +156,8 @@ and network policy until you rebuild it.
 ## Avoid Cross-Sandbox Conflicts
 
 <Warning title="Conflict Detection Scope">
-NemoClaw checks credential and cross-sandbox conflicts only against the selected OpenShell gateway's sandbox registry.
-It cannot detect or prevent Slack credential reuse across independent OpenShell gateways.
+NemoClaw compares credentials across sandboxes in the local registry, including sandboxes on different gateways. It cannot check credentials for a sandbox absent from that registry.
+The Slack Socket Mode check looks for another active Slack sandbox on the same gateway.
 For Microsoft Teams, NemoClaw also checks TCP listeners on the selected local webhook port.
 </Warning>
 
@@ -168,15 +168,16 @@ Use distinct credentials and resources for each active messaging sandbox. Follow
 - Use distinct bot and Socket Mode app tokens across OpenShell gateways.
 - Use a local webhook port that no unrelated process or active Microsoft Teams sandbox uses.
 
-Onboarding, standalone rebuilds, and ordinary channel adds stop on conflicts or incomplete required checks in the selected OpenShell gateway's sandbox registry.
-A credential check is incomplete if missing hashes prevent a comparison or the command cannot read the registry.
+Onboarding, standalone rebuilds, and ordinary channel adds stop on conflicts or incomplete required checks. A peer on another gateway in the same local registry can still have a matching credential.
+A credential check is incomplete if a required credential is unavailable, its hash is missing, or the conflict lookup fails.
 
 Use `channels add --force` only when you accept the risk of duplicate consumers or a shared resource.
 After all required checks complete, the interactive rebuild can proceed with the specific credential match you accepted.
 For Slack, NemoClaw compares both the bot token and the app token.
 If either hash is missing, the add queues the change even when the other token matches.
 A separate rebuild, including one you start after an interruption, checks for conflicts again.
-If a required check is incomplete or you override a channel's shared-resource check, the add queues the change.
+If a required conflict check is incomplete or you override a shared-resource check, the add can still register the channel and save its plan. When both succeed, it queues the change.
+If a registry error prevents planning or saving, restore registry access and repeat the add.
 The rebuild offer checks every active channel. A confirmed match on a channel other than the one being added also queues the change.
 For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
@@ -194,7 +195,7 @@ Before a rebuild, NemoClaw checks the messaging plan before backup and checks it
 An unaccepted credential conflict, an incomplete required check, or a Microsoft Teams host-port conflict stops rebuild before sandbox deletion.
 NemoClaw attempts to restore MCP changes made during preparation.
 Resolve the conflict and any reported MCP recovery failure, then rerun the operation.
-`$$nemoclaw status` reports cross-sandbox overlaps within the selected OpenShell gateway's sandbox registry.
+`$$nemoclaw status` reports messaging overlaps among sandboxes in the local registry.
 
 After recreation, NemoClaw verifies the replacement's required webhook forward.
 If verification fails, rebuild exits nonzero without deleting the replacement sandbox.

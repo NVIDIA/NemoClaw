@@ -2465,8 +2465,8 @@ With `NEMOCLAW_NON_INTERACTIVE=1` or no terminal on stdin, apply a queued change
 
 Only the rebuild offered by `channels add --force` can keep a confirmed shared credential.
 If you deferred that rebuild or ran the add non-interactively, repeat the forced add in a terminal and accept its rebuild to keep the match.
-If a required check is incomplete or a shared resource is in use, the forced add queues the change without offering a rebuild.
-Correct the condition reported by the command before retrying.
+If a required conflict check is incomplete or a shared resource is in use, a forced add can register the channel and save the plan without offering a rebuild. Follow the recovery instructions when the command reports a queued change.
+If a registry error prevents planning or saving, restore registry access and repeat the add.
 For recovery steps, refer to [Apply Policy and Rebuild](../manage-sandboxes/messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild).
 
 For absent WhatsApp removal and session-cleanup prerequisites, refer to [Manage Messaging Channels](../manage-sandboxes/messaging-channels/manage-messaging-channels#remove-a-channel).
@@ -2627,7 +2627,7 @@ If you declined the rebuild or ran the stop without a terminal, run `$$nemoclaw 
 To keep both Telegram bridges running, give each sandbox its own bot token and rebuild the sandbox whose token changed.
 Check that the gateway log on the sandbox you kept polling no longer repeats the 409 error.
 
-NemoClaw checks the sandboxes in the selected OpenShell gateway's registry.
+NemoClaw compares credentials across all sandboxes in the local registry, including peers on other gateways.
 Run only one active Slack sandbox per gateway, and use distinct bot and app tokens across gateways.
 
 Onboarding, a standalone rebuild, and an ordinary channel add stop on a conflict or an incomplete required check.
@@ -2635,7 +2635,7 @@ If all required checks complete and you intend to keep a confirmed credential ma
 If you deferred that rebuild, repeat the forced add interactively.
 Sharing a credential can still interrupt message delivery.
 For an incomplete check or a shared-resource conflict, follow [Apply Policy and Rebuild](../manage-sandboxes/messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild).
-Older sandboxes and sandboxes on independent gateways may share a credential without a warning.
+If the other consumer is absent from the local registry, NemoClaw cannot warn you about its credential.
 
 </AgentOnly>
 
