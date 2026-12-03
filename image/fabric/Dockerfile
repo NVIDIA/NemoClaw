@@ -344,16 +344,18 @@ COPY --from=switchyard-assets /opt/nemo-relay /opt/nemo-relay
 # packages it shares with Fabric, as Fabric installs into Hermes's environment.
 # Hermes needs the anthropic extra's SDK to call a model through an anthropic
 # provider, and can't install it later because lazy installs are disabled.
-# From the messaging extra, only aiohttp, which Hermes's API server needs, is
-# installed; the messaging platform clients are pruned.
+# The messaging and teams extras supply the Telegram, Discord, Slack, and
+# Teams clients that Hermes's native channels need, and aiohttp, which its API
+# server needs; qrcode and brotlicffi, which none of those channels need, are
+# pruned.
 # Hermes's lock overrides some dependencies' requirements, such as
 # browser-harness's Pillow pin, so the exported closure is installed without
 # re-resolving it, and Hermes's own pm.pip_check accepts exactly the dependency
 # check failures those overrides cause, as Hermes's installer does.
 # Hermes resolves bundled assets relative to its source checkout.
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv --mount=type=cache,target=/root/.cache/uv \
-    uv export --project /opt/hermes --frozen --no-dev --extra anthropic --extra mcp --extra messaging \
-        --prune discord-py --prune python-telegram-bot --prune slack-bolt --prune slack-sdk --prune qrcode --prune brotlicffi \
+    uv export --project /opt/hermes --frozen --no-dev --extra anthropic --extra mcp --extra messaging --extra teams \
+        --prune qrcode --prune brotlicffi \
         --no-emit-project --format requirements-txt --output-file /opt/nemoclaw/source/hermes-requirements.txt \
     && uv pip install --python /opt/fabric/bin/python --require-hashes --no-deps -r /opt/nemoclaw/source/hermes-requirements.txt \
     && grep -qx 'version = "0.0.0"' /opt/hermes/pyproject.toml \

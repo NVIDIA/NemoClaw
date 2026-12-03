@@ -87,6 +87,7 @@ fn each_assembly_problem_is_named() {
 fn hermes_facts() -> String {
     facts().replace(r#""harness":"agent""#, r#""harness":"hermes""#)
         + "=== hermes interfaces\naiohttp\ndashboard\ntui\n"
+        + "=== hermes channels\ntelegram\ndiscord\nslack\nteams\n"
 }
 
 #[test]
@@ -102,6 +103,20 @@ fn a_hermes_image_carries_what_hermes_interfaces_need() {
         assert!(
             problems.iter().any(|found| found.contains(problem)),
             "{missing} -> {problems:?}"
+        );
+    }
+}
+
+/// Hermes's native channels start in the image as shipped, with lazy
+/// dependency installation disabled.
+#[test]
+fn a_hermes_image_starts_each_native_channel_client() {
+    for channel in ["telegram", "discord", "slack", "teams"] {
+        let changed = hermes_facts().replace(&format!("{channel}\n"), "");
+        let problems = check_assembly(&changed);
+        assert!(
+            problems.iter().any(|found| found.contains(channel)),
+            "{channel} -> {problems:?}"
         );
     }
 }
