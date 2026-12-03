@@ -16,7 +16,7 @@ FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e05
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20250419+deb13u1 curl=8.14.1-2+deb13u7 python3=3.13.5-1 && rm -rf /var/lib/apt/lists/*
 COPY scripts/lib/install-openclaw-migration-runtimes.sh scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
 COPY scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
-COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/*tar8*.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-openclaw-dependency-overrides.mts /scripts/lib/
 COPY scripts/patch-bundled-npm-brace-expansion.mts scripts/patch-bundled-npm-tar.mts scripts/upgrade-bundled-npm.mts /scripts/
 COPY ci/reviewed-npm-audit.json /ci/reviewed-npm-audit.json
@@ -25,7 +25,7 @@ RUN node /scripts/upgrade-bundled-npm.mts --npm-root /usr/local/lib/node_modules
 # hadolint ignore=DL3059
 RUN rm /tmp/npm-12.0.2.tgz
 # hadolint ignore=DL3059
-RUN node /scripts/patch-bundled-npm-tar.mts --npm-root /usr/local/lib/node_modules/npm
+RUN node /scripts/patch-bundled-npm-tar.mts --npm-root /usr/local/lib/node_modules/npm --managed
 # hadolint ignore=DL3059
 RUN node /scripts/patch-bundled-npm-brace-expansion.mts --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
@@ -521,7 +521,7 @@ ADD --chmod=0444 --checksum=sha256:adbb4fb1b26e8069af99adff0079369c93f17cf887b91
 ADD --chmod=0444 --checksum=sha256:9bdb75d0bff49f156dd8c3bcb0e06b3fa96c3d88ddd4c342a4345866a40c08ca https://registry.npmjs.org/strip-ansi/-/strip-ansi-6.0.1.tgz /strip-ansi-6.0.1.tgz
 ADD --chmod=0444 --checksum=sha256:5d49f6c719f4558db329b8e3a6ba5109e8fb0d52c2d2f244edf6f1e06fc39a9e https://registry.npmjs.org/strip-final-newline/-/strip-final-newline-4.0.0.tgz /strip-final-newline-4.0.0.tgz
 ADD --chmod=0444 --checksum=sha256:e9e8e72d2c17baeea41f7526f4096f4e5b50c0414567db6a4f0e3e325ab2efbb https://registry.npmjs.org/strtok3/-/strtok3-10.6.2.tgz /strtok3-10.6.2.tgz
-ADD --chmod=0444 --checksum=sha256:b792c2d1c7fc770910522ca1ffc29eee02ee38de4fa3a01e7832eb705879c6c6 https://registry.npmjs.org/tar/-/tar-7.5.22.tgz /tar-7.5.22.tgz
+ADD --chmod=0444 --checksum=sha256:025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba https://registry.npmjs.org/tar/-/tar-8.1.0.tgz /tar-8.1.0.tgz
 ADD --chmod=0444 --checksum=sha256:3844297c05417cd619668a01c7af090c15a62b9d35f10ad6084b6859f688ce23 https://registry.npmjs.org/@openclaw/tavily-plugin/-/tavily-plugin-2026.10.5.tgz /tavily-plugin-2026.10.5.tgz
 ADD --chmod=0444 --checksum=sha256:129852dd6767fa19f980b1a70f0088973c0515a82ad7932f3773f8f35ae65ef4 https://registry.npmjs.org/@microsoft/teams.api/-/teams.api-2.1.0.tgz /teams.api-2.1.0.tgz
 ADD --chmod=0444 --checksum=sha256:594deabdb83ac69a06d8ba6d4d980219d9303fceb1a1e2a0025c488ad81f56cf https://registry.npmjs.org/@microsoft/teams.apps/-/teams.apps-2.1.0.tgz /teams.apps-2.1.0.tgz
@@ -672,7 +672,7 @@ COPY agents/openclaw/wechat-runtime/package.json agents/openclaw/wechat-runtime/
 COPY ci/npm-audit-exceptions.json ci/reviewed-npm-audit.json /scripts/
 COPY scripts/lib/patch-openclaw-dependency-overrides.mts scripts/lib/verify-openclaw-official-plugin.mts scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
 COPY scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
-COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py scripts/lib/managed-worker-archive.mts scripts/lib/patch-openclaw-archive-ingress.mts scripts/lib/managed-backup-archive.mts scripts/lib/patch-openclaw-backup-archive.mts /scripts/lib/
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/*tar8*.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py scripts/lib/managed-worker-archive.mts scripts/lib/patch-openclaw-archive-ingress.mts scripts/lib/managed-backup-archive.mts scripts/lib/patch-openclaw-backup-archive.mts /scripts/lib/
 COPY --chmod=0555 scripts/lib/install-openclaw-optional-plugins.sh /scripts/lib/
 COPY scripts/lib/openclaw-legacy-migrations.mts scripts/lib/openclaw-legacy-session-admission.mts scripts/lib/openclaw-gateway-owner.mts /usr/local/lib/nemoclaw/
 COPY scripts/lib/verify-mcporter-audit.sh /scripts/lib/verify-mcporter-audit.sh
@@ -703,7 +703,7 @@ COPY scripts/lib/patch-openclaw-container-restart.mts scripts/lib/patch-openclaw
 COPY scripts/lib/patch-openclaw-npm12-pack-json.mts /usr/local/lib/nemoclaw/npm12.mts
 COPY scripts/lib/patch-openclaw-worker-proxy.mts scripts/lib/patch-openclaw-node-compile-cache.mts scripts/lib/patch-openclaw-plugin-source-root.mts /usr/local/lib/nemoclaw/
 COPY scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /usr/local/lib/nemoclaw/
-COPY scripts/lib/managed-worker-archive.mts /usr/local/lib/nemoclaw/
+COPY scripts/lib/managed-worker-archive.mts scripts/lib/*tar8*.mts /usr/local/lib/nemoclaw/
 COPY scripts/lib/managed-backup-archive.mts /usr/local/lib/nemoclaw/
 COPY scripts/lib/patch-openclaw-worker-device-approval.mts /usr/local/lib/nemoclaw/patch-openclaw-worker-device-approval.mts
 COPY scripts/lib/openclaw-device-patch-payloads.mts /usr/local/lib/nemoclaw/openclaw-device-patch-payloads.mts
@@ -789,15 +789,12 @@ RUN if [ -n "${NEMOCLAW_CORPORATE_CA_B64}" ]; then \
       && echo "[nemoclaw] baked host corporate-proxy CA into image trust (#6210)"; \
     fi
 
-# The runtime entrypoint builds its own merged OpenShell and corporate CA bundle.
-
-# Repair npm-private dependencies even on older bases, using the corporate CA
-# for registry downloads when supplied.
+# Repair private npm dependencies using the supplied corporate CA.
 RUN if [ -f /usr/local/share/nemoclaw/corporate-ca.pem ]; then \
       export CURL_CA_BUNDLE=/usr/local/share/nemoclaw/corporate-ca.pem; \
       export NODE_EXTRA_CA_CERTS=/usr/local/share/nemoclaw/corporate-ca.pem; \
     fi; \
-    node /scripts/patch-bundled-npm-tar.mts --npm-root /usr/local/lib/node_modules/npm \
+    node /scripts/patch-bundled-npm-tar.mts --npm-root /usr/local/lib/node_modules/npm --managed \
     && node /scripts/patch-bundled-npm-brace-expansion.mts --npm-root /usr/local/lib/node_modules/npm \
     && node /scripts/lib/patch-bundled-npm-ip-address.mts --npm-root /usr/local/lib/node_modules/npm \
     && node /scripts/lib/patch-bundled-npm-undici.mts --npm-root /usr/local/lib/node_modules/npm \
@@ -948,7 +945,7 @@ RUN --mount=type=secret,id=nemoclaw-mcporter-audit-receipt,required=false \
     if [ -z "$EXPECTED_INTEGRITY" ]; then \
         echo "ERROR: OpenClaw ${OPENCLAW_VERSION} has no committed npm integrity pin" >&2; exit 1; \
     fi; \
-    OPENCLAW_LOCK_SHA256=4a70b6aa6b7be9aa37a16e891814a6a85d5e187885bb8b8a8fd4495a083b6ce6; \
+    OPENCLAW_LOCK_SHA256=acbd413ebf384e95819cff950d8bd6e50fafc2600df4c74f836e2e0fa215d7fa; \
     ACTUAL_OPENCLAW_LOCK_SHA256="$(sha256sum /usr/local/lib/nemoclaw/openclaw-runtime/package-lock.json | awk '{print $1}')"; \
     [ "$ACTUAL_OPENCLAW_LOCK_SHA256" = "$OPENCLAW_LOCK_SHA256" ] \
         || { echo "ERROR: OpenClaw lock SHA-256 mismatch (expected $OPENCLAW_LOCK_SHA256, found $ACTUAL_OPENCLAW_LOCK_SHA256)" >&2; exit 1; }; \

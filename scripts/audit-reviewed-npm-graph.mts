@@ -60,7 +60,7 @@ type LockedGraph = LockedGraphIdentity &
 type AuditConfig = Readonly<{
   archivePackages: readonly ReviewedPackage[];
   archiveGraphId: string;
-  archiveTarVersion: "7.5.21";
+  archiveTarVersion: "8.1.0";
   artifactDirectory: string;
   exceptionFile: string;
   lockedGraphs: readonly LockedGraph[];
@@ -222,7 +222,7 @@ export function parseAuditConfig(contents: string): AuditConfig {
     !SEVERITIES.includes(parsed.severityThreshold) ||
     typeof parsed.archiveGraphId !== "string" ||
     !parsed.archiveGraphId ||
-    parsed.archiveTarVersion !== "7.5.21" ||
+    parsed.archiveTarVersion !== "8.1.0" ||
     typeof parsed.exceptionFile !== "string" ||
     !parsed.exceptionFile ||
     !Array.isArray(parsed.archivePackages) ||
@@ -294,8 +294,8 @@ export function readTrustedAuditConfig(): AuditConfig {
 }
 
 export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
-  if (archiveTarVersion !== "7.5.21") {
-    throw new Error("reviewed archive graph tar version must be exactly 7.5.21");
+  if (archiveTarVersion !== "8.1.0") {
+    throw new Error("reviewed archive graph tar version must be exactly 8.1.0");
   }
   return {
     name: "nemoclaw-reviewed-production-graph",
@@ -340,7 +340,7 @@ export function stageReviewedArchiveForInstall(
 function materializeArchiveGraph(
   packages: readonly ReviewedPackage[],
   tempRoot: string,
-  archiveTarVersion: "7.5.21",
+  archiveTarVersion: "8.1.0",
 ): string {
   const graphDirectory = path.join(tempRoot, "reviewed-archive-graph");
   fs.mkdirSync(graphDirectory);

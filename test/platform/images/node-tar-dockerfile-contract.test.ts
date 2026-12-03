@@ -6,7 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { FIXED_TAR_VERSION } from "../../../scripts/patch-bundled-npm-tar.mts";
+import {
+  MANAGED_TAR_ARCHIVE_SHA256,
+  MANAGED_TAR_TARBALL,
+} from "../../../scripts/lib/managed-tar8.mts";
 import {
   REVIEWED_NPM_ARCHIVE_SHA256,
   REVIEWED_NPM_TARBALL,
@@ -110,6 +113,7 @@ const hermesReviewedNpmUpgradeArguments = [
 const hermesFinalArchivePath = "/scripts/nemoclaw-bundled-npm-tar.tgz";
 const hermesFinalPatchArguments = [
   ...npmRootArguments,
+  "--managed",
   "--archive",
   hermesFinalArchivePath,
 ] as const;
@@ -455,7 +459,7 @@ describe("node-tar image remediation contract", () => {
       const lastPatchRun = patchRuns.at(-1)!.commandStart;
       const patchInputReady = patchPayloadLayer >= 0 ? patchPayloadLayer : patchCopy;
 
-      const archiveCopy = `COPY tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-${FIXED_TAR_VERSION}.tgz ${hermesFinalArchivePath}`;
+      const archiveCopy = `ADD --checksum=sha256:${MANAGED_TAR_ARCHIVE_SHA256} ${MANAGED_TAR_TARBALL} ${hermesFinalArchivePath}`;
       const archiveInputIndex = patchInputStage.indexOf(archiveCopy);
       const archiveReady = patchPayloadLayer >= 0 ? patchPayloadLayer : archiveInputIndex;
       expect({
@@ -617,7 +621,7 @@ describe("reviewed npm image remediation contract", () => {
       `COPY --from=reviewed-npm-archive /npm-${REVIEWED_NPM_VERSION}.tgz ${hermesReviewedNpmArchivePath}`,
     );
     expect(payload).toContain(
-      `COPY tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-${FIXED_TAR_VERSION}.tgz ${hermesFinalArchivePath}`,
+      `ADD --checksum=sha256:${MANAGED_TAR_ARCHIVE_SHA256} ${MANAGED_TAR_TARBALL} ${hermesFinalArchivePath}`,
     );
     expect(payload).not.toContain("/tmp/");
     expect(npmUpgrade.instruction.body).not.toContain("/tmp/");
