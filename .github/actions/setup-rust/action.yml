@@ -15,7 +15,7 @@ inputs:
     description: Separate dependency caches for distinct build jobs.
     default: native-deps-v5
   save-cache:
-    description: Write Rust dependencies on v1; live jobs only restore the native cache.
+    description: Write Rust dependencies on v1; the second unit-test job and live jobs only restore the native cache.
     default: "true"
   tools:
     description: >-

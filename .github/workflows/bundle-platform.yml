@@ -142,6 +142,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before the Rust setup, so every Cargo call, and the cache this job
+      # saves, see the PKG_CONFIG_PATH that setup-python exports: aws-lc-sys
+      # watches it, and Cargo rebuilds aws-lc-sys and every crate that depends
+      # on it when its value changes. Runs without unit tests set Python up
+      # too, so their builds match that cache.
+      - name: Set up Python for image source-retention tests
+        if: runner.os != 'Windows'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.14"
       - uses: ./.github/actions/setup-rust
         with:
           platform: ${{ inputs.platform }}
@@ -173,11 +183,6 @@ jobs:
         run: docker buildx version || true
       # The unit tests' first partition, with the doctests; Unit tests 2 of 2
       # runs the other.
-      - name: Set up Python for image source-retention tests
-        if: inputs.unit && runner.os != 'Windows'
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: "3.14"
       - name: Run tests
         if: inputs.unit
         run: cargo ci test --partition slice:1/2
@@ -258,6 +263,8 @@ jobs:
   # time and stays within its budget on slower runners. This job compiles the
   # test executables from the same dependency cache as the build job, without
   # that job's format and lint checks, so it finishes before the build job.
+  # It only restores that cache: a key keeps its first save, and this job's
+  # would lack the artifacts that the lint check compiles.
   unit:
     name: Unit tests 2 of 2
     if: inputs.unit
@@ -267,18 +274,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-        with:
-          platform: ${{ inputs.platform }}
-      # As in the build job: keep reading Docker from disk out of the tests' time.
-      - name: Load Docker Buildx from disk
-        if: runner.os == 'Linux'
-        run: docker buildx version || true
+      # As in the build job: before the Rust setup, so every Cargo call sees
+      # the PKG_CONFIG_PATH that the cached build saw.
       - name: Set up Python for image source-retention tests
         if: runner.os != 'Windows'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
+      - uses: ./.github/actions/setup-rust
+        with:
+          platform: ${{ inputs.platform }}
+          save-cache: "false"
+      # As in the build job: keep reading Docker from disk out of the tests' time.
+      - name: Load Docker Buildx from disk
+        if: runner.os == 'Linux'
+        run: docker buildx version || true
       - name: Run tests
         run: cargo ci test --partition slice:2/2
       - name: Upload test timings

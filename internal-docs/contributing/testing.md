@@ -624,8 +624,10 @@ Only `v1` writes Rust dependency caches; PRs restore the base branch cache and s
 This avoids spending PR time saving caches scoped to individual pull requests.
 
 Dependency caches are keyed by platform and the Rust toolchain, manifests, lockfile, and build environment, rather than each source commit.
-The native build-and-test job and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
-Only the native build-and-test job writes that shared cache; `E2E build images` restores it without uploading a duplicate copy, and the bundle job writes its own.
+The native build-and-test job, `Unit tests 2 of 2`, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
+Only the native build-and-test job writes that shared cache; `Unit tests 2 of 2` and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
+A key keeps its first save, and `Unit tests 2 of 2` finishes first, without the artifacts that the lint check compiles.
+Both unit jobs set up Python before the shared Rust setup: `actions/setup-python` exports `PKG_CONFIG_PATH`, which `aws-lc-sys` watches, and a Cargo call that sees a different value than the cached build rebuilds `aws-lc-sys` and every crate that depends on it.
 The live suites' Docker, Kind, and HCL jobs compile nothing, so they restore no Rust cache.
 Documentation restores the bundle job's cache without saving one.
 The shared key causes a one-time cold build when first enabled; old job-specific entries can expire normally.
