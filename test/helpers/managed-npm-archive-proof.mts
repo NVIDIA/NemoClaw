@@ -2,11 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { createServer } from "node:http";
@@ -19,6 +21,7 @@ const load = async (filename: string) =>
 const pacote = await load("node_modules/pacote/lib/index.js");
 const cacache = await load("node_modules/cacache/lib/index.js");
 const { getContents } = await load("lib/utils/tar.js");
+const makeDiffTarball = await load("node_modules/libnpmdiff/lib/tarball.js");
 const readTarballs = await load("node_modules/libnpmdiff/lib/untar.js");
 const installHeaders = await load("node_modules/node-gyp/lib/install.js");
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "nemoclaw-npm-proof-"));
@@ -45,7 +48,7 @@ const invalid = gzipSync(
   ]),
 );
 const archivePath = path.join(scratch, "package.tgz");
-const destination = path.join(scratch, "installed");
+const destination = path.join(scratch, "node_modules", "archive-proof");
 const sentinel = path.join(destination, "sentinel");
 let remoteBody = valid;
 let remoteChecksum = "0".repeat(64);
@@ -61,7 +64,7 @@ const server = createServer((request, response) => {
   }
 });
 try {
-  await fs.mkdir(destination);
+  await fs.mkdir(destination, { recursive: true });
   await fs.writeFile(sentinel, "preserved");
   await fs.writeFile(archivePath, valid);
   const cache = path.join(scratch, "cache");
@@ -112,8 +115,17 @@ try {
   } finally {
     fsSync.createReadStream = createReadStream;
   }
+  const nestedDependency = path.join(destination, "node_modules", "independent", "payload");
+  await fs.mkdir(path.dirname(nestedDependency), { recursive: true });
+  await fs.writeFile(nestedDependency, "nested payload");
   await pacote.extract(archivePath, destination, { cache });
   assert.equal(await fs.readFile(path.join(destination, "payload"), "utf8"), "accepted payload");
+  // Stock pacote clears existing package contents on a successful replacement.
+  await assert.rejects(fs.stat(sentinel), { code: "ENOENT" });
+  assert.equal(await fs.readFile(nestedDependency, "utf8"), "nested payload");
+  const generated = await makeDiffTarball({ _resolved: destination }, { where: scratch });
+  const unpacked = await readTarballs([{ item: generated, prefix: "a/" }]);
+  assert.equal(unpacked.refs.get("a/payload").content, "accepted payload");
   const repeated = gzipSync(
     Buffer.concat([
       rawEntry({
@@ -257,6 +269,30 @@ try {
   const address = server.address();
   assert(address && typeof address !== "string");
   const opts = { disturl: `http://127.0.0.1:${address.port}`, noproxy: "127.0.0.1" };
+  const stageId = "12345678-1234-4321-8123-123456789abc";
+  const stageFile = path.join(scratch, `archive-proof-1.0.0-${stageId}.tgz`);
+  const download = () =>
+    promisify(execFile)(
+      process.execPath,
+      [path.join(npmRoot, "bin/npm-cli.js"), "stage", "download", stageId],
+      {
+        cwd: scratch,
+        env: {
+          HOME: scratch,
+          TMPDIR: scratch,
+          PATH: process.env.PATH,
+          npm_config_cache: cache,
+          npm_config_registry: opts.disturl,
+          npm_config_fetch_retries: "0",
+          npm_config_update_notifier: "false",
+        },
+      },
+    );
+  await download();
+  assert.deepEqual(await fs.readFile(stageFile), valid);
+  remoteBody = invalid;
+  await assert.rejects(download(), /archive rejected/i);
+  assert.deepEqual(await fs.readFile(stageFile), valid);
   const url = opts.disturl + "/package.tgz";
   const corrupt = Buffer.from(valid);
   corrupt[corrupt.length - 8]! ^= 1;
@@ -347,6 +383,7 @@ try {
       extraction: "pass",
       listing: "pass",
       diff: "pass",
+      stageDownload: "pass",
       headers: "pass",
       cleanup: "pass",
       retry: "pass",

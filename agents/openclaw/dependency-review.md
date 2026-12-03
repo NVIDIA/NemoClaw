@@ -102,7 +102,7 @@ These controls require final-image qualification and security review before advi
 The audit policy matches each advisory range to the installed version and reports findings below the blocking threshold.
 GHSA-xm6h-2993-3ch9 covers linkpath reservation amplification; GHSA-9hmx-4f52-v64x covers decompression buffering and queued entries.
 The guard bounds linkpath depth, reservation work, expanded bytes and entry count.
-Covered npm extraction, Node-header, backup, worker and artifact file consumers use 4 KiB compressed reads to limit synchronous inflation before backpressure.
+The shared reader feeds the covered npm, Node-header, backup, worker and artifact consumers up to 16 KiB of expanded data per write. It waits when the tar parser applies backpressure.
 Those limits alone do not establish safe memory use or backpressure in every downstream tar consumer.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
 Review routes remain the NemoClaw maintainers and security CODEOWNERS.
