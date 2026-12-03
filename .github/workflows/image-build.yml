@@ -45,6 +45,8 @@ jobs:
       packages: write
     env:
       AGENT_PLATFORM: ${{ matrix.docker_platform }}
+      # Like the Rust caches, only v1 saves image layers; pull requests import them.
+      SAVE_GHA_CACHE: ${{ github.ref == 'refs/heads/v1' }}
     steps:
       - name: Require a successful validation plan
         env:
@@ -55,6 +57,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/containerd-store
         if: inputs.run
+      # cargo images compiles the build tool without the SDK, which needs
+      # neither protoc nor nextest. This job saves its dependencies on v1.
+      - uses: ./.github/actions/setup-rust
+        if: inputs.run
+        with:
+          platform: ${{ matrix.platform }}
+          cache-prefix: images-v1
+          tools: "false"
       # Image builds copy the remote files versions.json pins, which both
       # platforms download once per pin change.
       - name: Restore and save the verified image sources
@@ -73,20 +83,49 @@ jobs:
         run: |
           cargo test --locked -p nemoclaw-build --no-default-features --target-dir target/ci-runner --test integration bake::
           docker buildx bake --check dummy agents ollama-proxy
-      # cargo images builds the tool without the SDK, so the image job needs no protoc.
+      # Buildx reads the Actions cache service from these variables, which
+      # GitHub passes to actions but not to run steps.
+      - name: Expose the Actions cache to Buildx
+        if: inputs.run
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            for (const name of ["ACTIONS_CACHE_SERVICE_V2", "ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL", "ACTIONS_RUNTIME_TOKEN"]) {
+              if (process.env[name]) core.exportVariable(name, process.env[name]);
+            }
+      # Each image keeps its BuildKit layers in the Actions cache under
+      # images-TARGET-ARCH, which cargo images names for the images it builds.
       - name: Build and qualify the reference contract image
         if: inputs.run
         run: |
-          cargo images build --platform "$AGENT_PLATFORM" dummy
+          cache=(--gha-cache images)
+          if [ "$SAVE_GHA_CACHE" = true ]; then cache+=(--save-gha-cache); fi
+          cargo images build --platform "$AGENT_PLATFORM" "${cache[@]}" dummy
           cargo images qualify nc-fabric:dummy
+      # The checks reuse the stages that the reference and proxy images share
+      # with them; their own test steps aren't saved, so they run every time.
       - name: Check packaging and generic Fabric lifecycle
         if: inputs.run
-        run: docker buildx bake check
+        run: |
+          arch=${AGENT_PLATFORM#linux/}
+          docker buildx bake check \
+            --set "lint.cache-from=type=gha,scope=images-dummy-$arch" \
+            --set "unit-tests.cache-from=type=gha,scope=images-dummy-$arch" \
+            --set "reference-tests.cache-from=type=gha,scope=images-dummy-$arch" \
+            --set "proxy-tests.cache-from=type=gha,scope=images-ollama-proxy-$arch"
       - name: Build local images with installed Fabric metadata
         if: inputs.run
         run: |
-          cargo images build --platform "$AGENT_PLATFORM" agents
-          docker buildx bake ollama-proxy --load
+          cache=(--gha-cache images)
+          proxy="type=gha,scope=images-ollama-proxy-${AGENT_PLATFORM#linux/}"
+          bake=(--set "ollama-proxy.cache-from=$proxy")
+          if [ "$SAVE_GHA_CACHE" = true ]; then
+            cache+=(--save-gha-cache)
+            # mode=max keeps the proxy's Rust build stage, which the proxy tests reuse.
+            bake+=(--set "ollama-proxy.cache-to=$proxy,mode=max,ignore-error=true")
+          fi
+          cargo images build --platform "$AGENT_PLATFORM" "${cache[@]}" agents
+          docker buildx bake ollama-proxy --load "${bake[@]}"
       - name: Qualify the agent images
         if: inputs.run
         run: |
@@ -172,6 +211,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The images job saves the build tool's dependencies, which include its
+      # tests' dependencies.
+      - uses: ./.github/actions/setup-rust
+        with:
+          platform: ${{ matrix.platform }}
+          cache-prefix: images-v1
+          tools: "false"
+          save-cache: "false"
       # The images job saves them.
       - name: Restore the verified image sources
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
