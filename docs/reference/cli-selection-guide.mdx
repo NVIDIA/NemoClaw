@@ -249,7 +249,7 @@ $$nemoclaw <name> status
 
 ### Update Network Policy
 
-Use `$$nemoclaw <name> policy add` or `policy remove` for NemoClaw presets and custom preset files. NemoClaw merges the requested change with the live OpenShell policy. Rebuild preserves the complete current policy.
+Use `$$nemoclaw <name> policy add` or `policy remove` for NemoClaw presets and custom preset files. NemoClaw merges the requested change with the live OpenShell policy. Rebuild preserves the current policy, except for the conflicting TLS entries described above.
 
 Use `openshell policy update` for precise live endpoint or REST rule changes. Use `$$nemoclaw <name> policy get` and `openshell policy set --policy <file> --wait <name>` only when you need to edit and replace the complete base policy. Replace every `[STRIPPED_BY_MIGRATION]` marker before you apply the file. Use `openshell policy get --full <name>` only to inspect the effective policy, including provider-composed rules.
 
