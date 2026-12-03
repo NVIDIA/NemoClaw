@@ -1292,8 +1292,10 @@ async function promptAndRebuild(
   const answer = (await askPrompt(`  Rebuild '${sandboxName}' now to apply? [Y/n]: `))
     .trim()
     .toLowerCase();
+  if (overridden && !["", "y", "yes"].includes(answer)) {
+    return deferForcedChannelRebuild(sandboxName, actionDesc, overridden.channel);
+  }
   if (answer === "n" || answer === "no") {
-    if (overridden) return deferForcedChannelRebuild(sandboxName, actionDesc, overridden.channel);
     console.log(
       `  Run '${CLI_NAME} ${sandboxName} rebuild' when you are ready to apply (${actionDesc}).`,
     );

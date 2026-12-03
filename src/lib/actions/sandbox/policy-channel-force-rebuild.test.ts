@@ -264,15 +264,21 @@ describe("channels add --force rebuild offer (#14072)", () => {
   it.each([
     { mode: "non-interactive", env: "1", answer: "" },
     { mode: "declined", env: "", answer: "n" },
+    { mode: "answered with nope", env: "", answer: "nope" },
   ])(
     "explains how to apply a forced telegram channel when the rebuild is $mode",
     async ({ env, answer }) => {
       vi.stubEnv("NEMOCLAW_NON_INTERACTIVE", env);
       vi.mocked(store.prompt).mockResolvedValue(answer);
       arrangeSandboxes(BOB_TELEGRAM);
+      const offeredRebuild = vi.spyOn(
+        policyChannelDependencies,
+        "rebuildSandboxAcceptingConflicts",
+      );
 
       await addSandboxChannel("alpha", { channel: "telegram", force: true });
 
+      expect(offeredRebuild).not.toHaveBeenCalled();
       expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
       expect(output()).toContain("Change queued (add 'telegram').");
       expect(output()).toContain(

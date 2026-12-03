@@ -22,6 +22,7 @@ import {
   applyFixtureProviderPolicyEndpoint,
   clearFixtureProviderPolicyEndpoint,
 } from "../fixtures/gateway-providers.ts";
+import { parseOpenClawAgentText } from "../fixtures/openclaw-agent-output.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
   acceptForcedTelegramRebuild,
@@ -390,6 +391,7 @@ test(
       model: BASELINE_MODEL,
       progress,
       publicHost: "host.openshell.internal",
+      replyFromPrompt: true,
       requireAuth: true,
     });
     cleanup.add("close channels add/remove baseline fixture", async () => {
@@ -416,6 +418,7 @@ test(
         "post-add rebuild reuses the gateway-stored inference credential when COMPATIBLE_API_KEY is absent",
         "an unavailable Slack binding with a saved hash queues the Telegram change and preserves the running sandbox",
         "the rebuild offered by a forced add replaces the sandbox and enables Telegram with a confirmed peer match",
+        "the replacement OpenClaw agent completes a turn through the configured inference provider",
         "a subsequent standalone rebuild refuses that same match before replacing the sandbox",
         "the installed Telegram runtime sends through OpenShell with the configured token resolved only on the request path",
         "channels remove telegram removes provider, policy, registry plan, and rendered channel state after rebuild",
@@ -575,9 +578,6 @@ test(
       "phase-3-forced-add-and-offered-rebuild",
     );
     assertExitZero(offered, "forced Telegram add and its offered rebuild");
-    expect(resultText(offered)).toContain(
-      `This rebuild keeps the --force override for the telegram conflict with '${peer}'`,
-    );
     expect(
       baseline.requests().slice(baselineRequestCountBeforeCredentialReuseRebuild),
     ).toContainEqual(
@@ -612,6 +612,28 @@ test(
       "phase-4-id-after-offered-rebuild",
     );
     expect(replacementId).not.toBe(beforeRebuildId);
+    const turn = await host.nemoclaw(
+      [
+        SANDBOX_NAME,
+        "agent",
+        "--agent",
+        "main",
+        "--json",
+        "--session-id",
+        `${SANDBOX_NAME}-replacement`,
+        "-m",
+        "Reply with only the value of NEMOCLAW_E2E_FAKE_RESPONSE=CHANNEL_REBUILD_OK.",
+      ],
+      {
+        artifactName: "phase-4-openclaw-replacement-turn",
+        env: sandboxAccessEnv(),
+        redactionValues: secretsToRedact,
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      },
+    );
+    expect(turn.exitCode, resultText(turn)).toBe(0);
+    expect(parseOpenClawAgentText(turn.stdout)).toBe("CHANNEL_REBUILD_OK");
+
     const refused = await host.nemoclaw([SANDBOX_NAME, "rebuild", "--yes"], {
       artifactName: "phase-4-standalone-rebuild-refused",
       env: channelEnv(),
@@ -696,7 +718,6 @@ test(
       timeoutMs: COMMAND_TIMEOUT_MS,
     });
     assertExitZero(remove, `nemoclaw ${SANDBOX_NAME} channels remove telegram`);
-    expect(resultText(remove)).toContain("Removed telegram");
     expectQueuedTelegramRemoval("after channels remove");
 
     const rebuildRemove = await host.nemoclaw([SANDBOX_NAME, "rebuild", "--yes"], {

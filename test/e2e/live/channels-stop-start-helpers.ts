@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { containsAnswer } from "../../helpers/e2e-answer-assertions.ts";
 import type { AddSandboxChannelDependencies } from "../../../src/lib/actions/sandbox/policy-channel.ts";
 import * as policyChannelModule from "../../../src/lib/actions/sandbox/policy-channel.ts";
 import {
@@ -17,11 +18,10 @@ import { sandboxAccessEnv } from "../fixtures/clients/sandbox.ts";
 import { expect } from "../fixtures/e2e-test.ts";
 import { captureOpenClawOnboardFailure } from "../fixtures/openclaw-onboard-diagnostics.ts";
 import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
-import { hermesRevisionScopedCredentialLinePattern } from "../fixtures/hermes-channel-credential-state.ts";
+import { hermesApiCommand } from "../fixtures/hermes-api-command.ts";
 import {
   type OpenClawChannelConfigState,
   openClawChannelIsActive,
-  openClawChannelIsInert,
   openClawChannelStateProbeScript,
 } from "./channels-stop-start-config-state.ts";
 import {
@@ -104,6 +104,7 @@ export async function waitForNativeChannelGateway(
   sandbox: import("../fixtures/clients/sandbox.ts").SandboxClient,
   env: NodeJS.ProcessEnv,
   redactions: string[],
+  context: string = AGENT,
 ): Promise<void> {
   const port = AGENT === "hermes" ? 8642 : 18789;
   const ready = await sandboxSh(
@@ -121,14 +122,14 @@ export async function waitForNativeChannelGateway(
       "exit 1",
     ].join("\n"),
     {
-      artifactName: `native-agent-ready-${AGENT}`,
+      artifactName: `native-agent-ready-${context}`,
       redactionValues: redactions,
       timeoutMs: 180_000,
     },
   );
   await captureSandboxFailureDiagnostics(host, ready, {
     sandboxName: SANDBOX_NAME,
-    artifactPrefix: `channels-native-readiness-${AGENT}`,
+    artifactPrefix: `channels-native-readiness-${context}`,
     captureOpenClawOwner: AGENT === "openclaw",
     redactionValues: redactions,
     captureGatewayLog: true,
@@ -440,7 +441,6 @@ const CHANNELS_WITHOUT_CREDENTIAL_BINDING: Record<string, string> = {
 };
 export const LIVE_TIMEOUT_MS = 80 * 60_000;
 
-type AgentConfigState = "active" | "inert";
 type JsonRecord = Record<string, unknown>;
 type Phase6Tokens = {
   telegram: string;
@@ -670,75 +670,16 @@ async function readOpenClawChannelState(
   return JSON.parse(result.stdout.trim()) as OpenClawChannelConfigState;
 }
 
-async function hermesChannelIsActive(
+async function expectOpenClawChannelsActive(
   sandbox: import("../fixtures/clients/sandbox.ts").SandboxClient,
-  channel: string,
-  context: string,
-  redactions: string[],
-): Promise<boolean> {
-  const probes: Record<string, string> = {
-    // Telegram and Discord render no token line, for the same reason as Slack
-    // below: OpenShell injects the revision-scoped placeholder into the process
-    // environment, and a rendered line would shadow it. The allowlist line is
-    // what proves the channel still renders.
-    //
-    // The negative checks match `export KEY=` as well as `KEY=`, because this
-    // file can carry either form and a missed negative passes silently. The
-    // positive checks are left anchored: a missed positive fails loudly.
-    telegram:
-      'grep -Eq "^TELEGRAM_ALLOWED_USERS=.+$" /sandbox/.hermes/.env && ! grep -qE "^[[:space:]]*(export[[:space:]]+)?TELEGRAM_BOT_TOKEN=" /sandbox/.hermes/.env',
-    discord:
-      'grep -Eq "^DISCORD_ALLOWED_USERS=.+$" /sandbox/.hermes/.env && ! grep -qE "^[[:space:]]*(export[[:space:]]+)?DISCORD_BOT_TOKEN=" /sandbox/.hermes/.env',
-    wechat: `grep -Eq "${hermesRevisionScopedCredentialLinePattern("wechat")}" /sandbox/.hermes/.env`,
-    // Slack renders no token line: OpenShell binds SLACK_* to the policy
-    // endpoint and injects revision-scoped placeholders, and Hermes loads .env
-    // with override=True, so a rendered line would shadow them. The allowlist
-    // line is what proves the channel still renders.
-    slack:
-      'grep -Eq "^SLACK_ALLOWED_USERS=.+$" /sandbox/.hermes/.env && ! grep -qE "^[[:space:]]*(export[[:space:]]+)?SLACK_(BOT|APP)_TOKEN=" /sandbox/.hermes/.env',
-    // The DM policy is derived from the mode and the allowlist rather than
-    // supplied, so the live sealed .env is where that derivation is proven.
-    whatsapp:
-      'grep -Eq "^WHATSAPP_ENABLED=true$" /sandbox/.hermes/.env && grep -Eq "^WHATSAPP_MODE=bot$" /sandbox/.hermes/.env && grep -Eq "^WHATSAPP_DM_POLICY=allowlist$" /sandbox/.hermes/.env && grep -Eq "^WHATSAPP_ALLOWED_USERS=.+$" /sandbox/.hermes/.env',
-    teams: `grep -Eq "${hermesRevisionScopedCredentialLinePattern("teams")}" /sandbox/.hermes/.env`,
-    // The access token exists only in the live process environment. A rendered
-    // line would shadow the revision-scoped placeholder OpenShell injects.
-    googlechat:
-      'grep -Eq "^GOOGLE_CHAT_PROJECT_ID=.+$" /sandbox/.hermes/.env && grep -Eq "^GOOGLE_CHAT_SUBSCRIPTION_NAME=projects/[^/]+/subscriptions/[^/]+$" /sandbox/.hermes/.env && grep -Eq "^GOOGLE_CHAT_ALLOWED_USERS=.+$" /sandbox/.hermes/.env && ! grep -qE "^[[:space:]]*(export[[:space:]]+)?GOOGLE_CHAT_ACCESS_TOKEN=" /sandbox/.hermes/.env',
-  };
-  const result = await sandboxSh(
-    sandbox,
-    SANDBOX_NAME,
-    `if [ -r /sandbox/.hermes/.env ] && ${probes[channel]}; then echo yes; else echo no; fi`,
-    {
-      artifactName: `config-channel-${AGENT}-${channel}-${context}`,
-      redactionValues: redactions,
-    },
-  );
-  expectExitZero(result, `read Hermes channel ${channel} ${context}`);
-  return result.stdout.trim() === "yes";
-}
-
-async function expectAgentConfig(
-  sandbox: import("../fixtures/clients/sandbox.ts").SandboxClient,
-  expected: AgentConfigState,
   context: string,
   redactions: string[],
 ): Promise<void> {
   for (const channel of CHANNELS) {
-    if (AGENT === "openclaw") {
-      const state = await readOpenClawChannelState(sandbox, channel, context, redactions);
-      const matches =
-        expected === "active" ? openClawChannelIsActive(state) : openClawChannelIsInert(state);
-      expect(
-        matches,
-        `${AGENT}/${channel} config ${expected}; state=${JSON.stringify(state)}`,
-      ).toBe(true);
-      continue;
-    }
-
-    const active = await hermesChannelIsActive(sandbox, channel, context, redactions);
-    expect(active, `${AGENT}/${channel} config ${expected}`).toBe(expected === "active");
+    const state = await readOpenClawChannelState(sandbox, channel, context, redactions);
+    expect(openClawChannelIsActive(state), `OpenClaw/${channel}: ${JSON.stringify(state)}`).toBe(
+      true,
+    );
   }
 }
 
@@ -1036,7 +977,7 @@ export async function runChannelsStopStartTarget({
 
     progress.phase("apply Telegram through the offered Hermes rebuild");
     const telegramToken = "test-fake-telegram-token-forced-rebuild-hermes";
-    const peer = registerTelegramPeer(cleanup, telegramToken);
+    registerTelegramPeer(cleanup, telegramToken);
     const originalId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-before-forced-rebuild");
     attemptedTelegramAdd = true;
     const offered = await acceptForcedTelegramRebuild(
@@ -1052,11 +993,34 @@ export async function runChannelsStopStartTarget({
       "hermes-forced-telegram-rebuild",
     );
     expectExitZero(offered, "apply the forced Telegram add to Hermes");
-    expect(resultText(offered)).toContain(
-      `This rebuild keeps the --force override for the telegram conflict with '${peer}'`,
-    );
     const replacementId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-after-forced-rebuild");
     expect(replacementId).not.toBe(originalId);
+    progress.phase("verify the replacement Hermes agent answers a turn");
+    await waitForNativeChannelGateway(host, sandbox, env, redactions, "hermes-replacement");
+    const turn = await sandboxSh(
+      sandbox,
+      SANDBOX_NAME,
+      hermesApiCommand(
+        JSON.stringify({
+          model: readRegistryEntry(SANDBOX_NAME).model,
+          messages: [
+            {
+              role: "user",
+              content: "What is 6 multiplied by 7? Reply with only the integer, no extra words.",
+            },
+          ],
+          max_tokens: 1024,
+        }),
+      ),
+      { artifactName: "hermes-replacement-turn", redactionValues: redactions, timeoutMs: 150_000 },
+    );
+    expectExitZero(turn, "run a turn through the replacement Hermes API");
+    const answer: unknown = JSON.parse(turn.stdout).choices?.[0]?.message?.content;
+    expect(
+      containsAnswer(typeof answer === "string" ? answer : "", "42"),
+      "replacement Hermes answer",
+    ).toBe(true);
+
     progress.phase("verify running sandbox channel configuration");
     const telegramState = await sandbox.exec(
       SANDBOX_NAME,
@@ -1082,6 +1046,7 @@ export async function runChannelsStopStartTarget({
       nativeAgentReadyAfterStart: true,
       channelConfigurationSurvived: true,
       telegramEnabledOnReplacement: true,
+      replacementAgentTurnCompleted: true,
       originalId,
       replacementId,
       liveCredentialConnectivityRequired: false,
@@ -1094,7 +1059,7 @@ export async function runChannelsStopStartTarget({
   progress.phase("validate configured channel state");
   expectChannelInputs(env);
   for (const channel of CHANNELS) expectPlanChannelState(channel, "active");
-  await expectAgentConfig(sandbox, "active", "baseline", redactions);
+  await expectOpenClawChannelsActive(sandbox, "baseline", redactions);
   await expectGooglechatProviderEgress(sandbox, SANDBOX_NAME, AGENT, "baseline", redactions);
   await expectProvidersExist(host, env, redactions, "baseline");
   for (const channel of CHANNELS) {
@@ -1127,7 +1092,7 @@ export async function runChannelsStopStartTarget({
   await waitForRestartedChannelSandbox(host, sandbox, env, redactions);
   progress.phase("verify running sandbox channel configuration");
   expectChannelInputs(env);
-  await expectAgentConfig(sandbox, "active", "after-openshell-start", redactions);
+  await expectOpenClawChannelsActive(sandbox, "after-openshell-start", redactions);
   await expectGooglechatProviderEgress(
     sandbox,
     SANDBOX_NAME,

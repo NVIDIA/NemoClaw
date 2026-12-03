@@ -21,6 +21,7 @@ test(
         "stop and start the sandbox through OpenShell",
         "validate channel state after native readiness",
         "apply Telegram through the offered Hermes rebuild",
+        "verify the replacement Hermes agent answers a turn",
         "verify running sandbox channel configuration",
       ],
     },

@@ -550,6 +550,7 @@
     {
       "live": "test/e2e/live/channels-add-remove.test.ts",
       "fast": [
+        "test/e2e/support/inference-adapter.test.ts",
         "src/lib/actions/sandbox/policy-channel-force-rebuild.test.ts",
         "test/channels/channels-add-bridge-lifecycle.test.ts",
         "test/channels/channels-add-preset.test.ts",
@@ -1198,6 +1199,7 @@
         "test/e2e/live/channels-stop-start-helpers.ts",
         "test/e2e/live/channels-stop-start-plan-state.ts",
         "test/e2e/live/phase6-messaging-helpers.ts",
+        "test/e2e/fixtures/hermes-api-command.ts",
         "test/e2e/fixtures/sandbox-failure-diagnostics.ts",
         "test/e2e/lib/openclaw-owner-diagnostic.py"
       ],

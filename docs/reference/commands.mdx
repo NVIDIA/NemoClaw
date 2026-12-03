@@ -2860,7 +2860,8 @@ If the peer offers a rebuild, decline it.
 If it queues the change, follow its recovery instructions for any missing hashes, registry read errors, or shared resources before retrying on the original sandbox.
 Resolve all reported conflicts before running a standalone rebuild.
 Running `add` for an already-configured channel overwrites the stored credentials where applicable.
-Repeating a successful add with identical inputs is idempotent.
+Repeating a successful add with identical inputs leaves the saved channel settings unchanged.
+If you accept another rebuild, NemoClaw replaces the sandbox again.
 A failed re-add can leave residual gateway-provider state when prior refresh material cannot be restored.
 Static channel credentials use a validated endpointless OpenShell provider profile so the gateway can replace their sandbox placeholders.
 NemoClaw validates the complete checked-in profile contract, provider type, and credential keys before it reuses a provider.
