@@ -80,6 +80,26 @@ function chunk(directory: string, prefix: string): string {
   return path.join(directory, matching[0]!);
 }
 
+function writeChunk(filename: string, contents: string): void {
+  const descriptor = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  let mode: number;
+  try {
+    const info = fs.fstatSync(descriptor);
+    if (!info.isFile()) throw new Error("Expected a regular backup patch file");
+    mode = info.mode & 0o777;
+  } finally {
+    fs.closeSync(descriptor);
+  }
+  const directory = fs.mkdtempSync(path.join(path.dirname(filename), ".nemoclaw-backup-patch-"));
+  try {
+    const temporary = path.join(directory, "chunk");
+    fs.writeFileSync(temporary, contents, { flag: "wx", mode });
+    fs.renameSync(temporary, filename);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 export function patchOpenClawBackupArchive(
   directory: string,
   version: string,
@@ -116,15 +136,13 @@ export function patchOpenClawBackupArchive(
       : GUARDED_RESTORE_PREPARE.replace(", regularFileExtractionBytes", "");
   let verify = fs.readFileSync(verifyFile, "utf8");
   let restore = fs.readFileSync(restoreFile, "utf8");
-  const patched = verify.includes(MARKER);
-  if (patched) {
+  const verifyPatched = verify.includes(MARKER);
+  const restorePatched = restore.includes(guardedRestore);
+  if (verifyPatched) {
     if (
       !verify.includes(IMPORT) ||
       !verify.includes(GUARDED_PREPARE) ||
-      !verify.includes(guardedVerify) ||
-      !restore.includes(guardedRestore) ||
-      !restore.includes(GUARDED_EXTRACT) ||
-      !restore.includes(GUARDED_RETURN)
+      !verify.includes(guardedVerify)
     ) {
       throw new Error("OpenClaw backup archive guard is incomplete");
     }
@@ -136,6 +154,11 @@ export function patchOpenClawBackupArchive(
         originalVerify,
         guardedVerify,
       );
+  }
+  if (restorePatched) {
+    if (!restore.includes(GUARDED_EXTRACT) || !restore.includes(GUARDED_RETURN))
+      throw new Error("OpenClaw backup archive guard is incomplete");
+  } else {
     restore = replaceOnce(
       replaceOnce(
         replaceOnce(restore, originalRestore, guardedRestore),
@@ -173,14 +196,14 @@ export function patchOpenClawBackupArchive(
     return { targetFile, target: target!, expected };
   });
   // Validate the full patch before changing the reviewed distribution.
-  fs.writeFileSync(verifyFile, verify);
-  fs.writeFileSync(restoreFile, restore);
   for (const { targetFile, expected, target } of artifacts) {
     publishArchiveArtifact(targetFile, expected);
     if (!inventory.includes("dist/" + target)) inventory.push("dist/" + target);
   }
-  fs.writeFileSync(inventoryFile, JSON.stringify(inventory, null, 2) + "\n");
-  return patched ? "already-patched" : "patched";
+  writeChunk(verifyFile, verify);
+  writeChunk(restoreFile, restore);
+  writeChunk(inventoryFile, JSON.stringify(inventory, null, 2) + "\n");
+  return verifyPatched && restorePatched ? "already-patched" : "patched";
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

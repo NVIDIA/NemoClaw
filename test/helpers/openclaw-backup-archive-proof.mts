@@ -202,16 +202,27 @@ syncBuiltinESMExports();
   }
   assert.equal(fs.readFileSync(path.join(cleanupTarget, asset, "alias"), "utf8"), "saved");
   const restoredFile = path.join(cleanupTarget, asset, "alias");
-  const beforeRetry = fs.statSync(restoredFile, { bigint: true });
+  const beforeDescriptor = fs.openSync(restoredFile, "r");
+  let beforeRetry;
+  try {
+    beforeRetry = fs.fstatSync(beforeDescriptor, { bigint: true });
+  } finally {
+    fs.closeSync(beforeDescriptor);
+  }
   run(
     ["backup", "restore", filename, "--target", cleanupTarget, "--json"],
     false,
     /Backup restore target directory must be empty/,
   );
-  const afterRetry = fs.statSync(restoredFile, { bigint: true });
-  assert.equal(afterRetry.ino, beforeRetry.ino);
-  assert.equal(afterRetry.mtimeNs, beforeRetry.mtimeNs);
-  assert.equal(fs.readFileSync(restoredFile, "utf8"), "saved");
+  const afterDescriptor = fs.openSync(restoredFile, "r");
+  try {
+    const afterRetry = fs.fstatSync(afterDescriptor, { bigint: true });
+    assert.equal(afterRetry.ino, beforeRetry.ino);
+    assert.equal(afterRetry.mtimeNs, beforeRetry.mtimeNs);
+    assert.equal(fs.readFileSync(afterDescriptor, "utf8"), "saved");
+  } finally {
+    fs.closeSync(afterDescriptor);
+  }
   assert.equal(
     storageSupported
       ? fs.readdirSync(cleanupTarget).filter((name) => name.startsWith(".openclaw-restore-")).length

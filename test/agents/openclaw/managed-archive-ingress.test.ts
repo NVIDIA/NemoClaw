@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs/promises";
-import { constants } from "node:fs";
+import fsSync, { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
@@ -378,6 +378,42 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     } finally {
       await handle.close();
     }
+  });
+
+  it("retries artifact publication after an incomplete write without exposing partial bytes", async () => {
+    const filename = path.join(scratch, "validator");
+    const expected = Buffer.from("reviewed bytes");
+    const write = fsSync.writeFileSync;
+    const spy = vi.spyOn(fsSync, "writeFileSync").mockImplementationOnce((file) => {
+      write(file, expected.subarray(0, 2));
+      throw new Error("storage full");
+    });
+    syncBuiltinESMExports();
+    try {
+      expect(() => publishArchiveArtifact(filename, expected)).toThrow("storage full");
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    }
+    expect(await fs.readdir(scratch)).toEqual([]);
+    publishArchiveArtifact(filename, expected);
+    expect(verifyArchiveArtifact(filename, expected)).toBe(true);
+  });
+
+  it("classifies gzip decoding failures separately from archive policy rejection", async () => {
+    const corrupt = Buffer.from(valid);
+    corrupt[corrupt.length - 8]! ^= 1;
+    expect(() => validateArchiveBuffer(corrupt)).toThrow(
+      expect.objectContaining({ archiveFailure: "gzip-decoding" }),
+    );
+    await expect(stageArchiveStream(Readable.from([corrupt]))).rejects.toMatchObject({
+      archiveFailure: "gzip-decoding",
+    });
+    const policy = gzipSync(Buffer.concat([rawEntry({ name: "../payload" }), Buffer.alloc(1024)]));
+    await expect(stageArchiveStream(Readable.from([policy]))).rejects.toMatchObject({
+      archiveFailure: "validation",
+    });
+    expect(await fs.readdir(scratch)).toEqual([]);
   });
 
   it("advances past ignored PAX attributes before validating the next record", () => {

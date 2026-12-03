@@ -18,6 +18,7 @@ const PACOTE_EXTRACT = `  async extract (dest) {
 const GUARDED_EXTRACT = `  async extract (dest) {
     return this.tarballStream(async (tarball) => {
       const staged = await stageArchiveStream(tarball, 'package').catch(error => {
+        if (error.archiveFailure === 'gzip-decoding') error.code = 'Z_DATA_ERROR'
         error.message = 'Managed package ' + (this.spec.name || this.spec.type) + ': ' + error.message
         throw error
       })
@@ -177,10 +178,10 @@ export function patchNpmArchiveIngress(root: string): void {
   for (const { filename, bytes } of artifacts) {
     verifyArchiveArtifact(filename, bytes);
   }
-  for (const { filename, updated } of changes) fs.writeFileSync(filename, updated);
   for (const { filename, bytes } of artifacts) {
     publishArchiveArtifact(filename, bytes);
   }
+  for (const { filename, updated } of changes) fs.writeFileSync(filename, updated);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

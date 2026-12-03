@@ -82,6 +82,7 @@ process.env.HOME=scratch+'/home';fs.mkdirSync(process.env.HOME,{recursive:true})
 process.env.OPENCLAW_STATE_DIR=process.env.HOME+'/state';
 let verify,restore,reader;
 ${layout === "split" ? `const v=await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-CcNAmR8X.mjs"))}));v.n();verify=v.i;restore=(await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-kgC3KwOH.mjs"))}))).backupRestoreCommand;reader=(await import(pathToFileURL(${JSON.stringify(readerModule)}))).readWorkerBundleArchiveManifest;` : `const m=await import(pathToFileURL(${JSON.stringify(proofModule)}));verify=m.verifyBackupArchive;restore=m.backupRestoreCommand;reader=m.readWorkerBundleArchiveManifest;`}
+${version === "2026.10.5" ? "assert.equal(typeof restore,'function','Missing required backup restore export');" : "assert.equal(restore,undefined,'Older layouts are verification-only');"}
 const input=${JSON.stringify(input)};
 fs.copyFileSync(scratch+'/invalid.tgz',input);
 await assert.rejects(verify(input),/Global PAX headers cannot change entry identity/);

@@ -1,6 +1,24 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { rm } from "node:fs/promises";
+import path from "node:path";
+
+export function restoreContainerRemoval(
+  target: string,
+  failure: Error,
+  remove: typeof rm,
+): typeof rm {
+  return async (filename, options) => {
+    if (
+      path.dirname(String(filename)) === target &&
+      path.basename(String(filename)).startsWith(".openclaw-restore-")
+    )
+      throw failure;
+    return remove(filename, options);
+  };
+}
+
 export type Entry = {
   name: string;
   body?: Buffer;

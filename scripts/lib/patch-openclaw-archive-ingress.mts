@@ -94,6 +94,14 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
       updated = apply(updated, [call, call.replace("await So(", "await nemoclawTarFile(So,")]);
     } else {
       updated = apply(updated, backupPrepareGuard("resolveUserPath"));
+      for (const [indent, expression] of [
+        ["\t\t", "archivePath"],
+        ["\t\t", "params.archivePath"],
+        ["\t\t\t\t", "params.archivePath"],
+      ]) {
+        const before = `\n${indent}file: ${expression},`;
+        updated = apply(updated, [before, `${before}\n${indent}maxReadSize: 4096,`]);
+      }
       updated = apply(
         updated,
         backupVerifyGuard(

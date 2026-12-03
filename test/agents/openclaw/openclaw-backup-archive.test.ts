@@ -26,6 +26,7 @@ import {
   MANIFEST,
   rawEntry,
   record,
+  restoreContainerRemoval,
   type Entry,
 } from "../../helpers/backup-archive-fixture";
 
@@ -74,7 +75,10 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
     const target = path.join(scratch, "destination");
     await fs.mkdir(target);
     const cleanupError = new Error("cleanup denied");
-    const spy = vi.spyOn(fs, "rm").mockRejectedValueOnce(cleanupError);
+    const originalRm = fs.rm;
+    const spy = vi
+      .spyOn(fs, "rm")
+      .mockImplementation(restoreContainerRemoval(target, cleanupError, originalRm));
     syncBuiltinESMExports();
     try {
       const error = await restoreToTarget(path.join(scratch, "missing.tgz"), target, {
@@ -85,7 +89,10 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
       expect(failure.cause).toBeInstanceOf(Error);
       expect((failure.cause as Error).message).toContain("Backup admission failed:");
       expect(failure.errors).toEqual([failure.cause, cleanupError]);
-      expect(await readdir(target)).toEqual([]);
+      const retained = await readdir(target);
+      expect(retained).toHaveLength(1);
+      expect(retained[0]).toMatch(/^\.openclaw-restore-/);
+      expect(await readdir(path.join(target, retained[0]!))).toEqual([]);
     } finally {
       spy.mockRestore();
       syncBuiltinESMExports();

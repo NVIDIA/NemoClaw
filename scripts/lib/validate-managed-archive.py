@@ -18,6 +18,7 @@ import stat
 import sys
 import tarfile
 import time
+import zlib
 
 BLOCK = 512
 MAX_ENTRIES = 100_000
@@ -363,6 +364,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except (gzip.BadGzipFile, EOFError, zlib.error):
+        print("Managed archive rejected: gzip decoding failed", file=sys.stderr)
+        sys.exit(2)
     except (ValueError, OSError, EOFError, UnicodeError, tarfile.TarError) as error:
         print(f"Managed archive rejected: {error}", file=sys.stderr)
         sys.exit(1)
