@@ -30,6 +30,22 @@ fn an_image_that_meets_the_contract_has_no_problems() {
 }
 
 #[test]
+fn the_system_temporary_directory_needs_sticky_protection() {
+    let facts = facts().replace("\"TMPDIR\":\"/sandbox/tmp\"", "\"TMPDIR\":\"/tmp\"");
+    for (entry, accepted) in [
+        ("0 1777 directory /tmp", true),
+        ("0 777 directory /tmp", false),
+        ("0 1755 directory /tmp", false),
+        ("10001 1777 directory /tmp", false),
+        ("0 1777 regular file /tmp", false),
+    ] {
+        let observed = facts.replace("=== installers", &format!("{entry}\n=== installers"));
+        let problems = check_assembly(&observed);
+        assert_eq!(problems.is_empty(), accepted, "{entry}: {problems:?}");
+    }
+}
+
+#[test]
 fn each_assembly_problem_is_named() {
     for (from, to, problem) in [
         (

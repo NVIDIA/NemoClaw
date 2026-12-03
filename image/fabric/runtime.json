@@ -6,7 +6,7 @@
   "environment": {
     "ADAPTER_PYTHON": "/opt/fabric/bin/python",
     "HOME": "/sandbox",
-    "TMPDIR": "/sandbox/tmp",
+    "TMPDIR": "/tmp",
     "XDG_CACHE_HOME": "/sandbox/.cache",
     "NEMOCLAW_ANONYMOUS_API_KEY": "unused",
     "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",

@@ -669,8 +669,8 @@ pub fn build(
 
 /// Facts about an image's assembly, gathered by its own shell: the files its
 /// provenance and runtime declare, the hashes of its retained sources, its user,
-/// the owners and modes under `/sandbox`, any installer or toolchain left, and
-/// what Hermes's own interfaces need in a Hermes image.
+/// ownership and modes for `/sandbox` and `/tmp`, any retained installer or
+/// toolchain, and what Hermes's own interfaces need in a Hermes image.
 const ASSEMBLY_FACTS: &str = r#"
 echo '=== provenance'; cat /opt/nemoclaw/provenance.json; echo
 echo '=== runtime'; cat /opt/nemoclaw/runtime.json; echo
@@ -682,6 +682,7 @@ for file in /opt/nemoclaw/*.py; do
 done
 echo '=== identity'; echo "$(id -u) $(id -g)"
 echo '=== sandbox'; find /sandbox -exec stat -c '%u %a %F %n' {} +
+stat -c '%u %a %F %n' /tmp
 echo '=== installers'; ls -d /opt/fabric/bin/pip* /opt/fabric/lib/python*/site-packages/pip 2>/dev/null || true
 echo '=== toolchains'; for tool in rustc cargo uv gcc; do command -v "$tool" || true; done
 echo '=== control'
@@ -814,9 +815,10 @@ pub fn check_assembly(facts: &str) -> Vec<String> {
         }
     }
     // OpenShell seeds a Kubernetes workspace by copying the image's /sandbox, as
-    // the namespace's own UID on OpenShift, and its supervisor makes probe
-    // directories under TMPDIR before Fabric starts. So /sandbox and TMPDIR
-    // belong to 10001, and everything in /sandbox is readable by others.
+    // the namespace's own UID on OpenShift. Everything in /sandbox must be
+    // readable by others. A shared /tmp must protect each user's files with
+    // the sticky bit; unlike /sandbox, it stays suitable for temporary files
+    // when Kubernetes mounts a world-writable workspace over /sandbox.
     let entries: Vec<(&str, u32, bool, &str)> = section("sandbox")
         .iter()
         .filter_map(|line| {
@@ -840,9 +842,14 @@ pub fn check_assembly(facts: &str) -> Vec<String> {
     let temporary = runtime["environment"]["TMPDIR"]
         .as_str()
         .unwrap_or_default();
-    if !temporary.starts_with("/sandbox/") || !owned_directory(temporary) {
+    let shared_temporary = temporary == "/tmp"
+        && entries.iter().any(|(owner, mode, directory, path)| {
+            *path == "tmp" && *directory && *owner == "0" && *mode == 0o1777
+        });
+    let workspace_temporary = temporary.starts_with("/sandbox/") && owned_directory(temporary);
+    if !shared_temporary && !workspace_temporary {
         problems.push(format!(
-            "TMPDIR {temporary} is not a directory in /sandbox owned by 10001"
+            "TMPDIR {temporary} must be root-owned /tmp with mode 1777 or a directory in /sandbox owned by 10001"
         ));
     }
     for (_, mode, directory, path) in &entries {
