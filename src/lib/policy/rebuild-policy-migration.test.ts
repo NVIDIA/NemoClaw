@@ -211,4 +211,19 @@ describe("migrateConflictingRebuildPolicy", () => {
     expect(endpoint.tls).toBeUndefined();
     expect(endpoint.credential_binding).toEqual({ provider: "upg-old-telegram-bridge" });
   });
+
+  it("keeps an operator-narrowed preset entry and stops before deletion", () => {
+    const brew = legacyBrewEntry() as { brew: { endpoints: Array<Record<string, unknown>> } };
+    brew.brew.endpoints = brew.brew.endpoints.map((endpoint) =>
+      endpoint.host === "raw.githubusercontent.com"
+        ? { ...endpoint, access: "read-only" }
+        : endpoint,
+    );
+    const document = YAML.parse(legacyLivePolicy()) as { network_policies: PolicyObject };
+    document.network_policies.brew = brew.brew as unknown as PolicyObject;
+
+    expect(() =>
+      migrateConflictingRebuildPolicy("upg-old", YAML.stringify(document), "openclaw"),
+    ).toThrow(/raw\.githubusercontent\.com:443 \(.*brew.*\).*did not replace them/u);
+  });
 });

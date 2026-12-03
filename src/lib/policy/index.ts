@@ -3272,17 +3272,20 @@ function migrateConflictingRebuildPolicy(
     );
   }
 
-  const liveKeys = new Set(Object.keys(liveNetworkPolicies));
   const conflictKeys = new Set(conflicts.flatMap((conflict) => conflict.policyKeys));
   const retiredKeys = new Set(RETIRED_BASELINE_POLICY_KEYS[agent] ?? []);
   const baselineKeys = new Set(Object.keys(baselineNetworkPolicies));
-  const presetKeys = new Set<string>();
   const refreshedPresets = new Map<string, string[]>();
   for (const preset of listPresets({ agent })) {
-    const keys = parsePresetPolicyKeys(loadPresetForAgent(preset.name, { agent, sandboxName }));
-    if (keys.length === 0 || !keys.every((key) => liveKeys.has(key))) continue;
-    for (const key of keys) presetKeys.add(key);
-    if (keys.some((key) => conflictKeys.has(key))) refreshedPresets.set(preset.name, keys);
+    const current = parseNetworkPolicies(loadPresetForAgent(preset.name, { agent, sandboxName }));
+    const keys = Object.keys(current ?? {});
+    if (!current || keys.length === 0 || !keys.some((key) => conflictKeys.has(key))) continue;
+    // Refresh a preset only when every captured entry still matches the
+    // reviewed preset apart from TLS handling and IP pins; an entry an operator
+    // changed in any other way stays as captured.
+    if (keys.every((key) => matchesReviewedEntry(liveNetworkPolicies[key], current[key]))) {
+      refreshedPresets.set(preset.name, keys);
+    }
   }
   const refreshedKeys = new Set([...refreshedPresets.values()].flat());
   const presetNames = [...refreshedPresets.keys()].sort(
@@ -3298,7 +3301,9 @@ function migrateConflictingRebuildPolicy(
   for (const [key, entry] of Object.entries(liveNetworkPolicies)) {
     if (retiredKeys.has(key) || refreshedKeys.has(key)) continue;
     startingNetworkPolicies[key] =
-      baselineKeys.has(key) && conflictKeys.has(key) ? baselineNetworkPolicies[key] : entry;
+      conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key])
+        ? baselineNetworkPolicies[key]
+        : entry;
   }
   const merged = mergePresetNamesIntoPolicy(
     YAML.stringify({ ...liveDocument, network_policies: startingNetworkPolicies }),
@@ -3325,7 +3330,7 @@ function migrateConflictingRebuildPolicy(
   const remaining = findEndpointTlsConflicts(mergedNetworkPolicies);
   if (remaining.length > 0) {
     throw new Error(
-      `Cannot rebuild sandbox '${sandboxName}': these network policy routes use different TLS settings for the same host and current OpenShell refuses them: ${describeConflicts(remaining)}. Change or remove the custom policy entries listed, then retry. No sandbox resources were removed.`,
+      `Cannot rebuild sandbox '${sandboxName}': these network policy routes use different TLS settings for the same host and current OpenShell refuses them: ${describeConflicts(remaining)}. These entries differ from the current NemoClaw presets and baseline, so NemoClaw did not replace them. Change or remove them, then retry. No sandbox resources were removed.`,
     );
   }
   mergedDocument.network_policies = mergedNetworkPolicies;
@@ -3334,9 +3339,28 @@ function migrateConflictingRebuildPolicy(
     migrated: true,
     refreshedPresets: merged.appliedPresets,
     keptCustomPolicies: Object.keys(liveNetworkPolicies).filter(
-      (key) => !baselineKeys.has(key) && !presetKeys.has(key) && !retiredKeys.has(key),
+      (key) => !baselineKeys.has(key) && !refreshedKeys.has(key) && !retiredKeys.has(key),
     ),
   };
+}
+
+/** Compare a captured entry with its reviewed source, ignoring TLS handling and IP pins. */
+function matchesReviewedEntry(captured: unknown, reviewed: unknown): boolean {
+  const comparable = (entry: unknown): unknown => {
+    if (!isPolicyObject(entry as PolicyValue)) return entry;
+    const object = entry as PolicyObject;
+    return {
+      ...object,
+      endpoints: Array.isArray(object.endpoints)
+        ? object.endpoints.map((endpoint) => {
+            if (!isPolicyObject(endpoint)) return endpoint;
+            const { tls: _tls, allowed_ips: _allowedIps, ...rest } = endpoint;
+            return rest;
+          })
+        : object.endpoints,
+    };
+  };
+  return reviewed !== undefined && isDeepStrictEqual(comparable(captured), comparable(reviewed));
 }
 
 /**
