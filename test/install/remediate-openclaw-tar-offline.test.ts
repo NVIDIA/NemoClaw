@@ -98,6 +98,23 @@ describe("offline OpenClaw npm tar remediation", () => {
     expect(spawnSync).not.toHaveBeenCalled();
   });
 
+  it("rejects an unverified existing tar 8 tree before migrating callers", () => {
+    fs.writeFileSync(
+      path.join(installed, "package.json"),
+      JSON.stringify({ name: "tar", version: "8.1.0" }),
+    );
+    vi.mocked(verifyManagedTar8Package)
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error("installed artifact drift");
+      });
+    expect(() => remediateOpenClawRuntimeDependencies(root)).toThrow("installed artifact drift");
+    expect(verifyManagedTar8Package).toHaveBeenCalledWith(installed);
+    expect(patchNpmArchiveIngress).not.toHaveBeenCalled();
+    expect(fs.readFileSync(path.join(root, "package-lock.json"), "utf8")).toBe(lock);
+    expect(spawnSync).not.toHaveBeenCalled();
+  });
+
   it.skipIf(process.platform === "win32")(
     "rejects a linked source package before replacing npm's package",
     () => {

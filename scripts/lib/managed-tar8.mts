@@ -24,7 +24,12 @@ function verifiedFile(filename: string, digest: string): Buffer {
 
 /** Workers execute away from the installed package; carry its verified code and license. */
 export function managedTar8ModuleUrl(packageRoot: string): string {
-  const manifest = JSON.parse(readFileSync(path.join(packageRoot, "package.json"), "utf8"));
+  const manifest = JSON.parse(
+    verifiedFile(
+      path.join(packageRoot, "package.json"),
+      "086bb1f1b06b1f0f35b2ff86151cd889b2abfa03a4a7ef8728e2240ec31dabad",
+    ).toString("utf8"),
+  );
   if (
     manifest.name !== "tar" ||
     manifest.version !== MANAGED_TAR_VERSION ||

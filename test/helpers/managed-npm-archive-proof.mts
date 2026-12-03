@@ -24,8 +24,11 @@ const readTarballs = await load("node_modules/libnpmdiff/lib/untar.js");
 const installHeaders = await load("node_modules/node-gyp/lib/install.js");
 const packageTarball = await load("node_modules/libnpmdiff/lib/tarball.js");
 const Arborist = await load("node_modules/@npmcli/arborist/lib/index.js");
-const nativeTar = await import(
-  pathToFileURL(path.join(npmRoot, "node_modules/tar/dist/esm/server/index.min.js")).href
+const nativeTarManifest = JSON.parse(
+  await fs.readFile(path.join(npmRoot, "node_modules/tar/package.json"), "utf8"),
+);
+const nativeTar = await load(
+  path.join("node_modules/tar", nativeTarManifest.exports["."].require.default),
 );
 // Count calls on the actual tar copy resolved by each npm consumer. A valid
 // extraction below is the positive control. tar 8 keeps reservations private;
@@ -232,14 +235,17 @@ try {
   assert.equal(installedContents.entryCount, 2);
   const installedDiff = await readTarballs([{ item: installedPackage, prefix: "installed/" }]);
   assert.equal(installedDiff.refs.get("installed/bin.js").content, "#!/usr/bin/env node\n");
-  await assert.rejects(async () => {
-    const missing = nativeTar.create(pacote.DirFetcher.tarCreateOptions({ _resolved: project }), [
-      "missing-file",
-    ]);
-    for await (const _chunk of missing) {
-      /* Consume the archive until packing completes or fails. */
-    }
-  }, /ENOENT/u);
+  // Strict creation options are introduced by the tar 8 caller migration.
+  if (nativeTarManifest.version === "8.1.0") {
+    await assert.rejects(async () => {
+      const missing = nativeTar.create(pacote.DirFetcher.tarCreateOptions({ _resolved: project }), [
+        "missing-file",
+      ]);
+      for await (const _chunk of missing) {
+        /* Consume the archive until packing completes or fails. */
+      }
+    }, /ENOENT/u);
+  }
 
   const headers = gzipSync(
     Buffer.concat([

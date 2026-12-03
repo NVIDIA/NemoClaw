@@ -33,6 +33,7 @@ import {
   MANAGED_TAR_INTEGRITY,
   MANAGED_TAR_TARBALL,
   MANAGED_TAR_VERSION,
+  verifyManagedTar8Package,
 } from "./lib/managed-tar8.mts";
 
 export const FIXED_TAR_VERSION = "7.5.21";
@@ -116,6 +117,11 @@ export function inspectBundledNpmTar(npmRoot: string, managed = false): BundledN
   if (installedTar.name !== "tar") throw new Error("npm bundled tar package identity has drifted");
   const tarVersion = typeof installedTar.version === "string" ? installedTar.version : "";
   parseVersion(tarVersion, "npm bundled tar version");
+  if (managed && tarVersion === MANAGED_TAR_VERSION) {
+    const installedRoot = realDirectory(join(root, "node_modules", "tar"), "npm bundled tar root");
+    rejectUnsafePackageTree(installedRoot, "npm bundled tar package");
+    verifyManagedTar8Package(installedRoot);
+  }
   return {
     npmVersion,
     state: (

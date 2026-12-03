@@ -76,6 +76,35 @@ afterEach(() => {
 });
 
 describe("npm bundled node-tar remediation", () => {
+  it.each(["copy", "archive", "registry", "verify"] as const)(
+    "rejects an unverified existing managed tar tree through %s",
+    (entrypoint) => {
+      const target = fixture("12.0.2", "8.1.0");
+      writeJson(path.join(target.replacementRoot, "package.json"), {
+        name: "tar",
+        version: "8.1.0",
+      });
+      const commandRunner = vi.fn();
+      const invoke = () => {
+        switch (entrypoint) {
+          case "copy":
+            return patchBundledNpmTar({ ...target, managed: true });
+          case "archive":
+            return patchBundledNpmTarFromArchive(target.npmRoot, "unused.tgz", commandRunner, true);
+          case "registry":
+            return patchBundledNpmTarFromRegistry(target.npmRoot, { managed: true, commandRunner });
+          case "verify":
+            return verifyBundledNpmTar(target.npmRoot, true);
+        }
+      };
+      expect(invoke).toThrow("artifact has drifted: package.json");
+      expect(commandRunner).not.toHaveBeenCalled();
+      expect(fs.readFileSync(path.join(target.npmRoot, "node_modules/tar/old.js"), "utf8")).toBe(
+        "old\n",
+      );
+    },
+  );
+
   it("binds the replacement and safety floor to the first patched tar release", () => {
     expect(FIXED_TAR_VERSION).toBe("7.5.21");
     expect(MINIMUM_SAFE_TAR_VERSION).toBe("7.5.21");

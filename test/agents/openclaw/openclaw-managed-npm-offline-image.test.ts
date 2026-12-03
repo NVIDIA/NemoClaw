@@ -38,6 +38,23 @@ try {
 }
 remediateOpenClawRuntimeDependencies(root);
 assert.equal(version(root), "8.1.0");
+for (const target of ["dist/commonjs/server/index.min.js", "package.json"]) {
+  fs.cpSync(root, tamper, { recursive: true });
+  try {
+    const tarRoot = tamper + "/node_modules/npm/node_modules/tar";
+    if (target === "package.json") {
+      const manifest = JSON.parse(fs.readFileSync(tarRoot + "/package.json", "utf8"));
+      manifest.exports["."].require.default = "./unreviewed.cjs";
+      fs.writeFileSync(tarRoot + "/package.json", JSON.stringify(manifest));
+    } else {
+      fs.appendFileSync(tarRoot + "/" + target, "// drift");
+    }
+    assert.throws(() => remediateOpenClawRuntimeDependencies(tamper), /artifact has drifted/);
+    assert.equal(fs.readFileSync(tamper + "/package-lock.json", "utf8"), lock);
+  } finally {
+    fs.rmSync(tamper, { recursive: true, force: true });
+  }
+}
 remediateOpenClawRuntimeDependencies(root);
 assert.equal(fs.readFileSync(root + "/package-lock.json", "utf8"), lock);
 assert.equal(JSON.parse(fs.readFileSync(npm + "/package.json", "utf8")).dependencies.tar, "8.1.0");
