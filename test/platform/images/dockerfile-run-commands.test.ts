@@ -21,7 +21,10 @@ const finalNpmRepairCommands = [
 const finalNpmRepairRun =
   `RUN if [ -f ${corporateCaPath} ]; then export CURL_CA_BUNDLE=${corporateCaPath}; ` +
   `export NODE_EXTRA_CA_CERTS=${corporateCaPath}; fi; ` +
-  finalNpmRepairCommands.map((repair) => `${repair} ${requiredArguments.join(" ")}`).join(" && ");
+  [
+    ...finalNpmRepairCommands.map((repair) => `${repair} ${requiredArguments.join(" ")}`),
+    "node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm",
+  ].join(" && ");
 
 describe("Dockerfile RUN command discovery", () => {
   it("finds only executable unquoted npm command words in RUN instructions (#9933)", () => {

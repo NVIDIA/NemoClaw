@@ -235,13 +235,14 @@ RUN --mount=type=bind,source=scripts/security/security-package-inventory.mts,tar
 RUN test "$(node --version)" = "v24.22.1" \
     && test "$(npm --version)" = "11.19.1"
 
-COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts
-COPY scripts/lib/bundled-npm-package.mts /scripts/lib/bundled-npm-package.mts
+# Copy npm helpers together to preserve final-image import headroom.
+COPY scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts \
+    scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts \
+    scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-archive.mts \
+    scripts/lib/validate-managed-archive.py scripts/lib/reviewed-npm-audit.mts \
+    scripts/lib/reviewed-npm-identity.mts /scripts/lib/
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts
-COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts /scripts/lib/
 COPY scripts/patch-bundled-npm-tar.mts /scripts/patch-bundled-npm-tar.mts
-COPY scripts/lib/reviewed-npm-audit.mts /scripts/lib/reviewed-npm-audit.mts
-COPY scripts/lib/reviewed-npm-identity.mts /scripts/lib/reviewed-npm-identity.mts
 COPY scripts/upgrade-bundled-npm.mts /scripts/upgrade-bundled-npm.mts
 COPY ci/reviewed-npm-audit.json /ci/reviewed-npm-audit.json
 
@@ -275,6 +276,8 @@ RUN node /scripts/lib/patch-bundled-npm-ip-address.mts \
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-undici.mts \
     --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 
 # setpriv runtime contract for gateway and sandbox privilege separation.
 RUN test -x /usr/bin/setpriv \

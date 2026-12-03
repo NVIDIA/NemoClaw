@@ -421,6 +421,13 @@ function stageOptimizedSandboxBuildContext(
     { recursive: true },
   );
   for (const name of [
+    "patch-openclaw-backup-archive.mts",
+    "managed-archive.mts",
+    "patch-npm-archive-ingress.mts",
+    "managed-worker-archive.mts",
+    "managed-backup-archive.mts",
+    "patch-openclaw-archive-ingress.mts",
+    "validate-managed-archive.py",
     "patch-openclaw-node-compile-cache.mts",
     "patch-openclaw-plugin-source-root.mts",
     "patch-openclaw-worker-archive.py",
