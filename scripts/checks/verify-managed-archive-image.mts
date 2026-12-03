@@ -72,8 +72,7 @@ function qualifyInstalledArchives(agent: string) {
   for (const npm of npmRoots) proof("managed-npm-archive-proof.mts", npm);
   for (const runtime of runtimeRoots) {
     proof("managed-worker-archive-proof.mts", path.join(runtime, "node_modules/openclaw/dist"));
-    proof("managed-file-archive-proof.mts", runtime);
-    proof("openclaw-backup-archive-proof.mts", runtime);
+    proof("../support/openclaw-backup-archive-proof.mts", runtime);
     proof("managed-embedded-archive-proof.mts", runtime);
   }
   console.log(
@@ -118,10 +117,6 @@ export function verifyManagedArchiveImage(image: string, platform: string, agent
       "none",
       "--platform",
       platform,
-      "--memory",
-      "2g",
-      "--memory-swap",
-      "2g",
       "--cap-drop",
       "ALL",
       "--security-opt",

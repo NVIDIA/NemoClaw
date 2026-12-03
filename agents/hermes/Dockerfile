@@ -109,6 +109,7 @@ FROM scratch AS hermes-runtime-payload
 # The base uses temporary mounts for these probes. The final image also runs
 # them after materializing its dependencies; Portable requires copied inputs.
 COPY agents/hermes/dependency-security-probes.py /usr/local/libexec/nemoclaw-hermes-dependency-security.py
+COPY agents/hermes/messaging-constraints.py /usr/local/libexec/nemoclaw-hermes-messaging-constraints.py
 COPY agents/hermes/sharp-security-probes.mts /usr/local/libexec/nemoclaw-hermes-sharp-security.mts
 
 COPY --from=mcp-tool-discovery-runtime /opt/mcp-tool-discovery-runtime/dist/ /usr/local/lib/nemoclaw/mcp-tool-discovery-runtime/
@@ -971,7 +972,9 @@ RUN unset SSL_CERT_FILE REQUESTS_CA_BUNDLE; \
       export SSL_CERT_FILE=/usr/local/share/nemoclaw/corporate-ca.pem; \
       export REQUESTS_CA_BUNDLE=/usr/local/share/nemoclaw/corporate-ca.pem; \
     fi; \
-    node /src/lib/messaging/applier/build/messaging-build-applier.mts --agent hermes --phase agent-install
+    /opt/hermes/.venv/bin/python -I /usr/local/libexec/nemoclaw-hermes-messaging-constraints.py \
+        > /usr/local/share/nemoclaw/hermes-messaging-constraints.txt \
+    && node /src/lib/messaging/applier/build/messaging-build-applier.mts --agent hermes --phase agent-install
 
 # Managed images have no serialized messaging plan. Install their complete
 # reviewed package union from the selected wheel stage. Portable Podman uses the

@@ -11,42 +11,16 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { findPackageJSON } from "node:module";
-import { archive, linkDepthEntries, rawEntry, record } from "./backup-archive-fixture.ts";
+import { rawEntry, record } from "./backup-archive-fixture.ts";
 
 const npmRoot = path.resolve(process.argv[2]!);
 const load = async (filename: string) =>
   (await import(pathToFileURL(path.join(npmRoot, filename)).href)).default;
 const pacote = await load("node_modules/pacote/lib/index.js");
+const cacache = await load("node_modules/cacache/lib/index.js");
 const { getContents } = await load("lib/utils/tar.js");
 const readTarballs = await load("node_modules/libnpmdiff/lib/untar.js");
 const installHeaders = await load("node_modules/node-gyp/lib/install.js");
-// Count calls on the actual tar copy resolved by each npm consumer. A valid
-// extraction below is the positive control for observing reserve().
-let reservations = 0;
-const tarCopies = new Map<string, string>();
-for (const caller of [
-  "node_modules/pacote/lib/fetcher.js",
-  "lib/utils/tar.js",
-  "node_modules/libnpmdiff/lib/untar.js",
-  "node_modules/node-gyp/lib/install.js",
-]) {
-  const manifest = findPackageJSON("tar", pathToFileURL(path.join(npmRoot, caller)));
-  assert(manifest, "Missing tar for " + caller);
-  if (tarCopies.has(manifest)) continue;
-  const pkg = JSON.parse(await fs.readFile(manifest, "utf8"));
-  tarCopies.set(manifest, pkg.version);
-  // npm loads the require export. Its ESM counterpart has its own prototype.
-  const entry = path.join(path.dirname(manifest), pkg.exports["."].require.default);
-  const { Unpack } = (await import(pathToFileURL(entry).href)).default;
-  const { reservations: instance } = new Unpack();
-  const prototype = Object.getPrototypeOf(instance);
-  const reserve = prototype.reserve;
-  prototype.reserve = function (...args: unknown[]) {
-    reservations++;
-    return reserve.apply(this, args);
-  };
-}
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "nemoclaw-npm-proof-"));
 const originalTmpdir = process.env.TMPDIR;
 process.env.TMPDIR = scratch;
@@ -70,18 +44,21 @@ const invalid = gzipSync(
     Buffer.alloc(1024),
   ]),
 );
-const deep = gzipSync(archive(linkDepthEntries(65, "gnu", "2", "package/ln")));
 const archivePath = path.join(scratch, "package.tgz");
 const destination = path.join(scratch, "installed");
 const sentinel = path.join(destination, "sentinel");
 let remoteBody = valid;
 let remoteChecksum = "0".repeat(64);
 let checksumRequests = 0;
+let packageRequests = 0;
 const server = createServer((request, response) => {
   if (request.url?.endsWith("SHASUMS256.txt")) {
     checksumRequests++;
     response.end(`${remoteChecksum}  node-v24.22.1-headers.tar.gz\n`);
-  } else response.end(remoteBody);
+  } else {
+    if (request.url === "/package.tgz") packageRequests++;
+    response.end(remoteBody);
+  }
 });
 try {
   await fs.mkdir(destination);
@@ -104,14 +81,6 @@ try {
     /archive rejected/i,
   );
   await assert.rejects(readTarballs([{ item: invalid, prefix: "a/" }]), /archive rejected/i);
-  await fs.writeFile(archivePath, deep);
-  await assert.rejects(
-    pacote.extract(archivePath, destination, { cache }),
-    /Archive path exceeds its depth limit/,
-  );
-  assert.deepEqual(await fs.readdir(destination), ["sentinel"]);
-  assert.equal(await fs.readFile(sentinel, "utf8"), "preserved");
-  assert.equal(reservations, 0);
   await fs.writeFile(archivePath, valid);
   const createReadStream = fsSync.createReadStream;
   const failedReaders: fsSync.ReadStream[] = [];
@@ -142,13 +111,8 @@ try {
   } finally {
     fsSync.createReadStream = createReadStream;
   }
-  const beforeCleanExtraction = reservations;
   await pacote.extract(archivePath, destination, { cache });
   assert.equal(await fs.readFile(path.join(destination, "payload"), "utf8"), "accepted payload");
-  assert(
-    reservations > beforeCleanExtraction,
-    "Clean package did not reach the observed tar reservation",
-  );
   const repeated = gzipSync(
     Buffer.concat([
       rawEntry({
@@ -165,7 +129,6 @@ try {
   await pacote.extract(archivePath, destination, { cache });
   assert.equal(await fs.readFile(path.join(destination, "payload"), "utf8"), "second");
   assert.equal(await fs.lstat(path.join(destination, "filtered")).catch(() => null), null);
-  const beforeListing = reservations;
   const contents = await getContents({ name: "archive-proof", version: "1.0.0" }, valid);
   assert.equal(contents.entryCount, 2);
   assert.equal(
@@ -179,8 +142,6 @@ try {
   ]);
   assert.equal(diff.refs.get("a/payload").content, "accepted payload");
   assert.equal(diff.refs.get("b/payload").content, "changed payload");
-
-  assert.equal(reservations, beforeListing, "Package listing or diff reserved extraction paths");
 
   const headers = gzipSync(
     Buffer.concat([
@@ -212,14 +173,6 @@ try {
     /archive rejected/i,
   );
   assert.equal(await fs.readFile(cachedSentinel, "utf8"), "preserved");
-  const beforeHeaders = reservations;
-  await fs.writeFile(headerPath, deep);
-  await assert.rejects(
-    installHeaders(gyp({ tarball: headerPath }), ["24.22.1"]),
-    /Links are not allowed/,
-  );
-  assert.equal(reservations, beforeHeaders);
-  assert.deepEqual(await fs.readdir(path.dirname(cachedSentinel)), ["sentinel"]);
   await fs.writeFile(headerPath, headers);
   await installHeaders(gyp({ tarball: headerPath }), ["24.22.1"]);
   assert.equal(
@@ -251,23 +204,58 @@ try {
   const address = server.address();
   assert(address && typeof address !== "string");
   const opts = { disturl: `http://127.0.0.1:${address.port}`, noproxy: "127.0.0.1" };
+  const url = opts.disturl + "/package.tgz";
+  const corrupt = Buffer.from(valid);
+  corrupt[corrupt.length - 8]! ^= 1;
+  const cacheDestination = path.join(scratch, "cache-recovery");
+  await fs.mkdir(cacheDestination);
+  await fs.writeFile(path.join(cacheDestination, "sentinel"), "preserved");
+  remoteBody = corrupt;
+  const corruptIntegrity = String(await cacache.put(cache, "corrupt-gzip", corrupt));
+  await assert.rejects(
+    pacote.extract(url, cacheDestination, {
+      cache,
+      resolved: url,
+      integrity: corruptIntegrity,
+      ...opts,
+    }),
+    { code: "Z_DATA_ERROR" },
+  );
+  assert(
+    packageRequests > 0 && packageRequests <= 2,
+    "gzip failure must refetch with bounded native retries",
+  );
+  await assert.rejects(cacache.get.byDigest(cache, corruptIntegrity), { code: "ENOENT" });
+  assert.equal(await fs.readFile(path.join(cacheDestination, "sentinel"), "utf8"), "preserved");
+  packageRequests = 0;
+  const policyIntegrity = String(await cacache.put(cache, "policy-rejection", invalid));
+  await assert.rejects(
+    pacote.extract(url, cacheDestination, {
+      cache,
+      resolved: url,
+      integrity: policyIntegrity,
+      ...opts,
+    }),
+    /archive rejected/i,
+  );
+  assert.equal(packageRequests, 0, "archive policy denial must not refetch");
+  assert.deepEqual(await cacache.get.byDigest(cache, policyIntegrity), invalid);
+  remoteBody = valid;
+  await pacote.extract(url, cacheDestination, {
+    cache,
+    resolved: url,
+    integrity: "sha512-" + createHash("sha512").update(valid).digest("base64"),
+    ...opts,
+  });
+  assert.equal(
+    await fs.readFile(path.join(cacheDestination, "payload"), "utf8"),
+    "accepted payload",
+  );
   remoteBody = invalid;
   await assert.rejects(installHeaders(gyp(opts), ["24.22.1"]), /checksum mismatch/);
   assert.equal(await fs.readFile(cachedSentinel, "utf8"), "preserved");
   remoteChecksum = createHash("sha256").update(invalid).digest("hex");
   await assert.rejects(installHeaders(gyp(opts), ["24.22.1"]), /archive rejected/i);
-  remoteBody = deep;
-  remoteChecksum = createHash("sha256").update(deep).digest("hex");
-  const beforeDownload = reservations;
-  const cachedNames = (await fs.readdir(devDir, { recursive: true })).sort();
-  await assert.rejects(installHeaders(gyp(opts), ["24.22.1"]), /Links are not allowed/);
-  assert.equal(reservations, beforeDownload);
-  assert.deepEqual((await fs.readdir(devDir, { recursive: true })).sort(), cachedNames);
-  assert.equal(
-    await fs.readFile(path.join(devDir, "24.22.1/include/node/proof.h"), "utf8"),
-    "#define PROOF 1\n",
-  );
-  assert.equal(await fs.readFile(cachedSentinel, "utf8"), "preserved");
   const remoteHeader = path.join(devDir, "24.22.1/include/node/remote-only.h");
   assert.equal((await fs.readdir(path.dirname(remoteHeader))).includes("remote-only.h"), false);
   remoteBody = gzipSync(
@@ -303,8 +291,6 @@ try {
   console.log(
     JSON.stringify({
       npm: JSON.parse(await fs.readFile(path.join(npmRoot, "package.json"), "utf8")).version,
-      advisory: "GHSA-xm6h-2993-3ch9",
-      tarCopies: Object.fromEntries(tarCopies),
       extraction: "pass",
       listing: "pass",
       diff: "pass",

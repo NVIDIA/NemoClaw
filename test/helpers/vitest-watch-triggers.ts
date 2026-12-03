@@ -61,7 +61,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)test\/helpers\/(?:archive-proof-npm\.mts|(?:openclaw-backup|managed-npm|managed-worker|managed-bootstrap|managed-file|managed-embedded)-archive-proof\.mts)$/,
+      /(?:^|\/)test\/helpers\/(?:openclaw-backup|managed-npm|managed-worker|managed-embedded)-archive-proof\.mts$/,
     testsToRun: runTests("test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts"),
   },
   {
@@ -288,6 +288,17 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)agents\/hermes\/image-build-probes\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-image-build-probes.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.py$/,
+    testsToRun: runTests(
+      "src/lib/onboard/experimental/hermes-portable-build-context.test.ts",
+      "test/runtime/messaging/hermes-messaging-package-constraints.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)src\/lib\/messaging\/applier\/build\/messaging-build-applier\.mts$/,
+    testsToRun: runTests("test/runtime/messaging/hermes-messaging-package-constraints.test.ts"),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/patch-agent-home\.py$/,

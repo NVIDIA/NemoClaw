@@ -37,7 +37,13 @@ const BACKUP_WORKER_SOURCE =
 // Exact 2026.10.5 embedded expressions, with observable network stand-ins.
 export const OPENCLAW_WORKER_ARCHIVE_PROXY_SOURCE =
   BACKUP_WORKER_SOURCE +
-  "async function nativeNpmExtraction(){await So({cwd:Pn,file:Dn,preservePaths:!1,strict:!0,strip:1})}\nasync function readWorkerBundleArchiveManifest(){}\n" +
+  // The proxy cases do not execute these archive consumers. Keep their native
+  // option expressions so the same strict archive patch plan is exercised.
+  "async function listArchiveEntries(Ot){return Ct({file:Ot,gzip:!0,maxDecompressionRatio:BACKUP_MAX_DECOMPRESSION_RATIO})}" +
+  "async function extractManifest(Ot){return Ct({file:Ot.archivePath,gzip:!0,maxDecompressionRatio:BACKUP_MAX_DECOMPRESSION_RATIO})}" +
+  "async function inspectSqliteArchive(Ot){return So({file:Ot.archivePath,gzip:!0,maxDecompressionRatio:BACKUP_MAX_DECOMPRESSION_RATIO})}" +
+  "async function extractBackupArchive(Ot){return So({file:Ot,gzip:!0,maxDecompressionRatio:BACKUP_MAX_DECOMPRESSION_RATIO})}" +
+  "async function nativeNpmExtraction(){await So({cwd:Pn,file:Dn,preservePaths:!1,strict:!0,strip:1})}\nasync function readWorkerBundleArchiveManifest(){return {highWaterMark:16777216}}\n" +
   WORKER_MCP_EMBEDDED_SOURCE +
   WORKER_TOOL_CATALOG_EMBEDDED_SOURCE +
   "function sessionDeletion(){let wi=xr.canonicalKey!==`global`&&isAgentMainSessionKey(Ln,xr.canonicalKey);if((xr.canonicalKey===`global`||wi)&&!Si)return invalidSessionRequest(`Cannot delete the main session (${xr.canonicalKey}).`);}" +
