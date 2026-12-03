@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs/promises";
@@ -12,6 +12,10 @@ import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { gzipSync } from "node:zlib";
 import { seedReviewedNpmCache } from "../../scripts/lib/seed-reviewed-npm-cache.mts";
+import {
+  packReviewedNpmArchive,
+  removeReviewedNpmArchive,
+} from "../../scripts/lib/reviewed-npm-archive.mts";
 import { rawEntry, record } from "./backup-archive-fixture.ts";
 
 const execute = promisify(execFile);
@@ -145,6 +149,78 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
       timeout: 30_000,
       maxBuffer: 2 * 1024 * 1024,
     });
+  const retrieval = {
+    packageSpec: "archive-proof@1.0.0",
+    expectedIntegrity: integrity(sourceBytes),
+    tarballUrl: lock.packages["node_modules/archive-proof"].resolved,
+    label: "reviewed retrieval proof",
+    npmExecutable: path.join(npmRoot, "bin/npm-cli.js"),
+    env,
+    tempDirectory: parent,
+  };
+  const retrieved = packReviewedNpmArchive(retrieval);
+  assert.deepEqual(await fs.readFile(retrieved.archivePath), sourceBytes);
+  removeReviewedNpmArchive(retrieved);
+  const poisonedBytes = packageBytes("must not be parsed", [
+    rawEntry({ name: "PaxHeader", type: "x", body: record("size", "Infinity") }),
+  ]);
+  const poisonedSource = path.join(root, "poisoned.tgz");
+  const poisonedLock = path.join(root, "poisoned-lock.json");
+  await fs.writeFile(poisonedSource, poisonedBytes);
+  await fs.writeFile(
+    poisonedLock,
+    JSON.stringify({
+      ...lock,
+      packages: {
+        ...lock.packages,
+        "node_modules/archive-proof": {
+          ...lock.packages["node_modules/archive-proof"],
+          integrity: integrity(poisonedBytes),
+        },
+      },
+    }),
+  );
+  // Replace both metadata and cached bytes after the independent metadata check.
+  // The supplier's new checksum agrees with the new bytes, but not the reviewed pin.
+  const poison = `
+    const { seedReviewedNpmCache } = await import(${JSON.stringify(new URL("../../scripts/lib/seed-reviewed-npm-cache.mts", import.meta.url).href)});
+    const { default: cache } = await import(${JSON.stringify(pathToFileURL(path.join(npmRoot, "node_modules/cacache/lib/index.js")).href)});
+    await seedReviewedNpmCache({ archives: new Map([["archive-proof@1.0.0", ${JSON.stringify(poisonedSource)}], [${JSON.stringify(`${dependency}@1.0.0`)}, ${JSON.stringify(transitive)}]]), cacheDirectory: ${JSON.stringify(installCache)}, lockfilePath: ${JSON.stringify(poisonedLock)}, registryOrigin: "https://registry.npmjs.org/" }, cache.put);
+  `;
+  assert.throws(
+    () =>
+      packReviewedNpmArchive(retrieval, (args, request) => {
+        if (args[0] === "pack") {
+          const changed = spawnSync(process.execPath, ["--input-type=module", "-e", poison], {
+            env,
+            encoding: "utf8",
+            timeout: 30_000,
+          });
+          assert.equal(changed.status, 0, changed.stderr);
+        }
+        const result = spawnSync(
+          process.execPath,
+          [path.join(npmRoot, "bin/npm-cli.js"), ...args],
+          { env: { ...env, ...request.env }, encoding: "utf8", timeout: 30_000 },
+        );
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error(result.stderr);
+        return result.stdout;
+      }),
+    /Reviewed npm archive integrity mismatch/,
+  );
+  await seedReviewedNpmCache(
+    {
+      archives: new Map([
+        ["archive-proof@1.0.0", source],
+        [`${dependency}@1.0.0`, transitive],
+      ]),
+      cacheDirectory: installCache,
+      lockfilePath: lockPath,
+      registryOrigin: "https://registry.npmjs.org/",
+    },
+    put,
+  );
   for (const command of ["install", "ci"]) {
     await npm([command, "--offline", "--ignore-scripts"]);
     assert.equal(
@@ -294,6 +370,7 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
       stageManifest: "pass",
       malformedCases: malformed.length,
       sourceSubstitutionDenied: "pass",
+      cacheSubstitutionBeforeParserDenied: "pass",
       commandRetry: "pass",
     }),
   );

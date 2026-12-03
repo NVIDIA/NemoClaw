@@ -80,6 +80,9 @@ The OpenClaw CLI wrapper emits one nonblocking warning before those operations w
 The warning preserves the command arguments, output and exit status. It does not audit plugin code or dependencies.
 The warning task does not claim remediation of operator-selected plugin archive exposure.
 The reviewed cache seeder authenticates archive bytes against lockfile SRI before storing them.
+Reviewed package retrieval passes its committed SHA-512 pin to the package guard through `NEMOCLAW_REVIEWED_NPM_INTEGRITY`.
+The guard hashes the staged bytes before structural validation or tar parsing, independently of npm's reported checksum.
+Replacing both writable cache metadata and archive bytes after the metadata check therefore fails against the original pin.
 The package guard validates the original bytes without repacking them, so it does not create a second archive identity.
 The final Hermes recipe installs npm 12.0.2 and reasserts its private tar 7.5.21 replacement.
 The current OpenClaw runtime, managed messaging graph and 2026.9.7 migration graph select npm 12.2.1 with private tar 7.5.22.

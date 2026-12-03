@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -17,7 +18,7 @@ import {
   verifyReviewedNpmMetadata,
 } from "../../scripts/lib/reviewed-npm-archive.mts";
 
-const INTEGRITY = `sha512-${"a".repeat(88)}`;
+const INTEGRITY = `sha512-${createHash("sha512").update("reviewed bytes").digest("base64")}`;
 const PACKAGE_SPEC = "@example/reviewed@1.2.3";
 const TARBALL_URL = "https://registry.npmjs.org/@example/reviewed/-/reviewed-1.2.3.tgz";
 const CACHE_PACKAGE_SPEC = "@example/cache-one@1.0.0";
@@ -118,7 +119,7 @@ function cachedArchivePackResponse(
       ? mutation.filename
       : `${reviewed.packageSpec.replaceAll(/[^0-9A-Za-z.-]/g, "-")}.tgz`;
   !filename.includes("/") && !filename.includes("\\")
-    ? fs.writeFileSync(path.join(destination, filename), "reviewed cache bytes")
+    ? fs.writeFileSync(path.join(destination, filename), "reviewed bytes")
     : undefined;
   return JSON.stringify([
     {
@@ -184,23 +185,16 @@ describe("reviewed npm archive", () => {
     expect(fs.existsSync(archive.rootDirectory)).toBe(false);
   });
 
-  it("accepts npm 12's package-keyed pack JSON without weakening the single-result boundary", () => {
-    const archive = packReviewedNpmArchive(request(), (args, reviewed) => {
-      return args[0] === "view"
-        ? args[2] === "dist.integrity"
-          ? INTEGRITY
-          : TARBALL_URL
-        : (() => {
-            const destination = args[3] as string;
-            const filename = "reviewed-1.2.3.tgz";
-            fs.writeFileSync(path.join(destination, filename), "reviewed bytes");
-            return JSON.stringify({
-              reviewed: { filename, integrity: reviewed.expectedIntegrity },
-            });
-          })();
-    });
-
-    expect(archive.archivePath).toBe(path.join(archive.rootDirectory, "reviewed-1.2.3.tgz"));
+  it("binds the committed integrity to the parser even when the caller supplies a different pin", () => {
+    const calls: Array<{ args: readonly string[]; request: ReviewedNpmArchiveRequest }> = [];
+    const reviewed = request();
+    const archive = packReviewedNpmArchive(
+      { ...reviewed, env: { NEMOCLAW_REVIEWED_NPM_INTEGRITY: "untrusted" } },
+      cachedArchiveRunner(calls),
+    );
+    expect(calls.at(-1)?.request.env?.NEMOCLAW_REVIEWED_NPM_INTEGRITY).toBe(
+      reviewed.expectedIntegrity,
+    );
     removeReviewedNpmArchive(archive);
   });
 

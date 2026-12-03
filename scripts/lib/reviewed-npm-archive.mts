@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  constants,
   existsSync,
   fstatSync,
   lstatSync,
@@ -135,9 +136,14 @@ export function readReviewedNpmArchiveFile(request: ReviewedNpmArchiveFileReques
   let descriptor: number | undefined;
   try {
     const archivePath = resolve(request.archivePath);
-    descriptor = openSync(archivePath, "r");
-    const opened = fstatSync(descriptor);
     const pathEntry = lstatSync(archivePath);
+    if (!pathEntry.isFile() || pathEntry.isSymbolicLink())
+      throw new Error("archive must be a non-symlink regular file");
+    descriptor = openSync(
+      archivePath,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    const opened = fstatSync(descriptor);
     if (
       !opened.isFile() ||
       !pathEntry.isFile() ||
@@ -230,7 +236,10 @@ export function packReviewedNpmArchive(
   try {
     const packJson = npmRunner(
       ["pack", request.packageSpec, "--pack-destination", rootDirectory, "--json"],
-      request,
+      {
+        ...request,
+        env: { ...request.env, NEMOCLAW_REVIEWED_NPM_INTEGRITY: request.expectedIntegrity },
+      },
     );
     let parsed: unknown;
     try {

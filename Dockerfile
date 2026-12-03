@@ -1810,9 +1810,7 @@ ENV NPM_CONFIG_OFFLINE=true \
     NPM_CONFIG_FUND=false
 
 # Install NemoClaw plugin into OpenClaw (local /opt/nemoclaw, no network).
-# This must fail the image build if registration fails; otherwise the sandbox
-# can boot with a discoverable plugin manifest but without the /nemoclaw runtime
-# command registered in the active Gateway.
+# Fail the build if Gateway registration fails; a manifest alone is insufficient.
 # Messaging post-agent-install hooks run after the OpenClaw agent and
 # NemoClaw plugin are installed; for example, WeChat seed files are written
 # from messaging hook build-file outputs before the sandbox starts.
@@ -2274,6 +2272,4 @@ RUN --mount=type=bind,source=scripts/security/standalone-security-package-invent
 USER ${NEMOCLAW_MANAGED_IMAGE_RUNTIME_USER}
 ENTRYPOINT ["/usr/local/bin/nemoclaw-start"]
 CMD ["/bin/bash"]
-
-# Operator package operations retain their native archive handling.
 ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=0

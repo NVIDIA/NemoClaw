@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFile, execFileSync } from "node:child_process";
+import { createHash, type Hash } from "node:crypto";
 import { constants, mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync } from "node:fs";
 import { chmod, mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -81,6 +82,18 @@ const executionOptions = {
   maxBuffer: 64 * 1024,
 };
 
+function reviewedNpmIntegrity(profile: ArchiveProfile): string | undefined {
+  const expected = profile === "package" ? process.env.NEMOCLAW_REVIEWED_NPM_INTEGRITY : undefined;
+  if (expected !== undefined && !/^sha512-[A-Za-z0-9+/]{86}==$/.test(expected))
+    throw new Error("Invalid reviewed npm archive integrity");
+  return expected;
+}
+
+function verifyNpmIntegrity(hash: Hash | undefined, expected: string | undefined): void {
+  if (hash && `sha512-${hash.digest("base64")}` !== expected)
+    throw new Error("Reviewed npm archive integrity mismatch");
+}
+
 function validationFailure(error: unknown): Error {
   const stderr = (error as { stderr?: unknown })?.stderr;
   const detail = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr ?? "");
@@ -120,6 +133,11 @@ export function validateArchiveBuffer(input: Buffer, profile: ArchiveProfile = "
   if (!Buffer.isBuffer(input) || input.length === 0 || BigInt(input.length) > inputLimit(profile))
     throw new Error("Invalid managed archive buffer");
   const bytes = Buffer.from(input);
+  const expected = reviewedNpmIntegrity(profile);
+  verifyNpmIntegrity(
+    expected === undefined ? undefined : createHash("sha512").update(bytes),
+    expected,
+  );
   const directory = mkdtempSync(path.join(tmpdir(), "nemoclaw-archive-input-"));
   try {
     chmodSync(directory, 0o700);
@@ -149,6 +167,8 @@ export async function stageArchiveStream(input: Readable, profile: ArchiveProfil
   input.pause();
   let directory: string | undefined;
   try {
+    const expected = reviewedNpmIntegrity(profile);
+    const hash = expected === undefined ? undefined : createHash("sha512");
     directory = await mkdtemp(path.join(tmpdir(), "nemoclaw-archive-input-"));
     await chmod(directory, 0o700);
     if (inputError) throw inputError;
@@ -156,10 +176,17 @@ export async function stageArchiveStream(input: Readable, profile: ArchiveProfil
     await pipeline(
       input,
       archiveByteLimit(profile),
+      new Transform({
+        transform(chunk, _encoding, callback) {
+          hash?.update(chunk);
+          callback(null, chunk);
+        },
+      }),
       createWriteStream(archivePath, { flags: "wx", mode: 0o600 }),
       { signal: AbortSignal.timeout(125_000) },
     );
     if (inputError) throw inputError;
+    verifyNpmIntegrity(hash, expected);
     await chmod(archivePath, 0o400);
     await validateStagedArchive(archivePath, profile);
     if (inputError) throw inputError;
@@ -184,6 +211,8 @@ export async function stageBackupArchive(
   const archivePath = path.join(directory, "archive.tar");
   const dispose = () => rm(directory, { recursive: true, force: true });
   try {
+    const expected = reviewedNpmIntegrity(profile);
+    const hash = expected === undefined ? undefined : createHash("sha512");
     await chmod(directory, 0o700);
     const source = await open(sourcePath, constants.O_RDONLY | constants.O_NONBLOCK);
     try {
@@ -202,6 +231,7 @@ export async function stageBackupArchive(
         for (;;) {
           const { bytesRead } = await source.read(buffer, 0, buffer.length);
           if (bytesRead === 0) break;
+          hash?.update(buffer.subarray(0, bytesRead));
           copied += BigInt(bytesRead);
           if (copied > inputLimit(profile)) throw new Error("Archive input exceeds its byte limit");
           let written = 0;
@@ -227,6 +257,7 @@ export async function stageBackupArchive(
     } finally {
       await source.close();
     }
+    verifyNpmIntegrity(hash, expected);
     await chmod(archivePath, 0o400);
     await validateStagedArchive(archivePath, profile);
     return { archivePath, dispose };
