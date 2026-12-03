@@ -18,6 +18,20 @@ const storageSupported = version === "2026.10.5";
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-backup-caller-"));
 const deadline = Date.now() + 120_000;
 
+function observeRestoredFile(filename: string) {
+  const descriptor = fs.openSync(filename, "r");
+  try {
+    const info = fs.fstatSync(descriptor, { bigint: true });
+    return {
+      inode: info.ino,
+      modified: info.mtimeNs,
+      contents: fs.readFileSync(descriptor, "utf8"),
+    };
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
+
 try {
   const state = path.join(directory, "state");
   const store = path.join(directory, "store");
@@ -200,29 +214,15 @@ syncBuiltinESMExports();
       },
     });
   }
-  assert.equal(fs.readFileSync(path.join(cleanupTarget, asset, "alias"), "utf8"), "saved");
   const restoredFile = path.join(cleanupTarget, asset, "alias");
-  const beforeDescriptor = fs.openSync(restoredFile, "r");
-  let beforeRetry;
-  try {
-    beforeRetry = fs.fstatSync(beforeDescriptor, { bigint: true });
-  } finally {
-    fs.closeSync(beforeDescriptor);
-  }
+  const beforeRetry = observeRestoredFile(restoredFile);
+  assert.equal(beforeRetry.contents, "saved");
   run(
     ["backup", "restore", filename, "--target", cleanupTarget, "--json"],
     false,
     /Backup restore target directory must be empty/,
   );
-  const afterDescriptor = fs.openSync(restoredFile, "r");
-  try {
-    const afterRetry = fs.fstatSync(afterDescriptor, { bigint: true });
-    assert.equal(afterRetry.ino, beforeRetry.ino);
-    assert.equal(afterRetry.mtimeNs, beforeRetry.mtimeNs);
-    assert.equal(fs.readFileSync(afterDescriptor, "utf8"), "saved");
-  } finally {
-    fs.closeSync(afterDescriptor);
-  }
+  assert.deepEqual(observeRestoredFile(restoredFile), beforeRetry);
   assert.equal(
     storageSupported
       ? fs.readdirSync(cleanupTarget).filter((name) => name.startsWith(".openclaw-restore-")).length

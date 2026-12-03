@@ -367,6 +367,6 @@ if __name__ == "__main__":
     except (gzip.BadGzipFile, EOFError, zlib.error):
         print("Managed archive rejected: gzip decoding failed", file=sys.stderr)
         sys.exit(2)
-    except (ValueError, OSError, EOFError, UnicodeError, tarfile.TarError) as error:
+    except (ValueError, OSError, UnicodeError, tarfile.TarError) as error:
         print(f"Managed archive rejected: {error}", file=sys.stderr)
         sys.exit(1)
