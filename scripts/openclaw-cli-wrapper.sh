@@ -31,7 +31,10 @@ if [ "${NEMOCLAW_MANAGED_NPM_ARCHIVES:-}" != 1 ]; then
       if (["--registry", "--channel"].includes(arg)) i++;
       else if (!arg.startsWith("-")) operands.push(arg);
     }
-    const plugin = operands.length ? operands.join(", ") : "selected plugins";
+    // Source URLs can contain credentials in userinfo or query parameters.
+    const plugin = operands.length
+      ? operands.map(value => value.includes("://") ? "selected plugin source" : value).join(", ")
+      : "selected plugins";
     let version;
     try { version = createRequire(process.argv[1])("tar/package.json").version; } catch {}
     if (typeof version !== "string" || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version)) version = undefined;

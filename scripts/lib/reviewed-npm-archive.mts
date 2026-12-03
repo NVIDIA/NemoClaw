@@ -136,14 +136,12 @@ export function readReviewedNpmArchiveFile(request: ReviewedNpmArchiveFileReques
   let descriptor: number | undefined;
   try {
     const archivePath = resolve(request.archivePath);
-    const pathEntry = lstatSync(archivePath);
-    if (!pathEntry.isFile() || pathEntry.isSymbolicLink())
-      throw new Error("archive must be a non-symlink regular file");
     descriptor = openSync(
       archivePath,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
     );
     const opened = fstatSync(descriptor);
+    const pathEntry = lstatSync(archivePath);
     if (
       !opened.isFile() ||
       !pathEntry.isFile() ||
@@ -165,7 +163,11 @@ export function readReviewedNpmArchiveFile(request: ReviewedNpmArchiveFileReques
     }
     return archive;
   } catch (error) {
-    throw new Error(`${request.label} archive is unreadable: ${String(error)}`);
+    const detail =
+      (error as NodeJS.ErrnoException)?.code === "ELOOP"
+        ? "archive must be a non-symlink regular file"
+        : String(error);
+    throw new Error(`${request.label} archive is unreadable: ${detail}`);
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }

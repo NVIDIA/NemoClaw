@@ -88,6 +88,19 @@ process.stderr.write("installer started\\n"); process.exit(23);`,
     expect(result.status).toBe(23);
   });
 
+  it.each([
+    "https://user:sentinel-password@example.test/plugin.tgz?token=sentinel-token",
+    "npm:https://user:sentinel-password@example.test/plugin.tgz?token=sentinel-token",
+  ])("omits URL credentials from the warning while forwarding the source: %s", (source) => {
+    const args = ["plugins", "install", source];
+    const result = invoke(args);
+    expect(result.stderr).not.toContain("sentinel-password");
+    expect(result.stderr).not.toContain("sentinel-token");
+    expect(result.stderr).toContain("Warning:");
+    expect(result.stdout).toBe(JSON.stringify(args) + "\n");
+    expect(result.status).toBe(23);
+  });
+
   it("omits the warning for a verified tar 8 installer", () => {
     setTarVersion("8.0.5");
     const result = invoke(["plugins", "install", "example-plugin"]);
