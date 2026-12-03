@@ -107,11 +107,11 @@ function describeConflicts(conflicts: readonly EndpointTlsConflict[]): string {
  * A policy without conflicting routes is returned unchanged. A policy with
  * conflicting routes was composed by an older release; its network rules are
  * rebuilt from the reviewed agent baseline plus the current content of every
- * preset it carried, which is how a fresh onboarding composes them. Baseline
- * entries NemoClaw has since retired are dropped. Policy entries that belong to
- * no preset and are not part of the baseline are kept.
- * If such an entry would still conflict, this throws before the old sandbox is
- * deleted so the user can correct it.
+ * preset that owns a conflicting route, which is how a fresh onboarding
+ * composes them. Only conflicting entries are replaced; other entries and IP
+ * pins stay as captured, and baseline entries NemoClaw has since retired are
+ * dropped. If a conflict remains, this throws before the old sandbox is deleted
+ * so the user can correct it.
  */
 export function migrateConflictingRebuildPolicy(
   sandboxName: string,
@@ -140,24 +140,38 @@ export function migrateConflictingRebuildPolicy(
   }
 
   const liveKeys = new Set(Object.keys(liveNetworkPolicies));
+  const conflictKeys = new Set(conflicts.flatMap((conflict) => conflict.policyKeys));
   const retiredKeys = new Set(RETIRED_BASELINE_POLICY_KEYS[agent] ?? []);
-  const ownedKeys = new Set([...Object.keys(baselineNetworkPolicies), ...retiredKeys]);
-  const presetNames: string[] = [];
+  const baselineKeys = new Set(Object.keys(baselineNetworkPolicies));
+  const presetKeys = new Set<string>();
+  const refreshedPresets = new Map<string, string[]>();
   for (const preset of deps.listPresets({ agent })) {
     const keys = deps.parsePresetPolicyKeys(deps.loadPresetForAgent(preset.name, { agent }));
     if (keys.length === 0 || !keys.every((key) => liveKeys.has(key))) continue;
-    presetNames.push(preset.name);
-    for (const key of keys) ownedKeys.add(key);
+    for (const key of keys) presetKeys.add(key);
+    if (keys.some((key) => conflictKeys.has(key))) refreshedPresets.set(preset.name, keys);
   }
-  presetNames.sort((a, b) => Number(a === LAST_PRESET) - Number(b === LAST_PRESET));
+  const refreshedKeys = new Set([...refreshedPresets.values()].flat());
+  const presetNames = [...refreshedPresets.keys()].sort(
+    (a, b) => Number(a === LAST_PRESET) - Number(b === LAST_PRESET),
+  );
 
   const liveDocument = YAML.parse(livePolicy);
   if (!isPolicyDocument(liveDocument)) return unchanged;
-  const baselineDocument = { ...liveDocument, network_policies: baselineNetworkPolicies };
-  const merged = deps.mergePresetNamesIntoPolicy(YAML.stringify(baselineDocument), presetNames, {
-    agent,
-    sandboxName,
-  });
+  // Replace only what takes part in a conflict: the presets that own a
+  // conflicting route and the conflicting baseline entries. Everything else,
+  // including preset-materialized pins and custom entries, stays as captured.
+  const startingNetworkPolicies: PolicyObject = {};
+  for (const [key, entry] of Object.entries(liveNetworkPolicies)) {
+    if (retiredKeys.has(key) || refreshedKeys.has(key)) continue;
+    startingNetworkPolicies[key] =
+      baselineKeys.has(key) && conflictKeys.has(key) ? baselineNetworkPolicies[key] : entry;
+  }
+  const merged = deps.mergePresetNamesIntoPolicy(
+    YAML.stringify({ ...liveDocument, network_policies: startingNetworkPolicies }),
+    presetNames,
+    { agent, sandboxName },
+  );
   if (merged.missingPresets.length > 0) {
     throw new Error(
       `Cannot rebuild sandbox '${sandboxName}': its network policy presets ${merged.missingPresets.join(", ")} could not be loaded. No sandbox resources were removed.`,
@@ -174,14 +188,8 @@ export function migrateConflictingRebuildPolicy(
       `Cannot rebuild sandbox '${sandboxName}': the rebuilt network policy is invalid. No sandbox resources were removed.`,
     );
   }
-  const keptCustomPolicies = Object.keys(liveNetworkPolicies).filter((key) => !ownedKeys.has(key));
-  for (const key of keptCustomPolicies) {
-    mergedNetworkPolicies[key] = liveNetworkPolicies[key];
-  }
-  const custom = new Set(keptCustomPolicies);
-  const remaining = findEndpointTlsConflicts(mergedNetworkPolicies).filter((conflict) =>
-    conflict.policyKeys.some((key) => custom.has(key)),
-  );
+  preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, refreshedKeys);
+  const remaining = findEndpointTlsConflicts(mergedNetworkPolicies);
   if (remaining.length > 0) {
     throw new Error(
       `Cannot rebuild sandbox '${sandboxName}': these network policy routes use different TLS settings for the same host and current OpenShell refuses them: ${describeConflicts(remaining)}. Change or remove the custom policy entries listed, then retry. No sandbox resources were removed.`,
@@ -192,6 +200,36 @@ export function migrateConflictingRebuildPolicy(
     policy: YAML.stringify(mergedDocument),
     migrated: true,
     refreshedPresets: merged.appliedPresets,
-    keptCustomPolicies,
+    keptCustomPolicies: Object.keys(liveNetworkPolicies).filter(
+      (key) => !baselineKeys.has(key) && !presetKeys.has(key) && !retiredKeys.has(key),
+    ),
   };
+}
+
+/**
+ * Keep the IP pins a refreshed preset entry carried, such as the OpenRouter
+ * pins materialized onto `openclaw-pricing`, so a refresh never widens egress.
+ */
+function preserveEndpointPins(
+  live: PolicyObject,
+  merged: PolicyObject,
+  refreshedKeys: ReadonlySet<string>,
+): void {
+  for (const key of refreshedKeys) {
+    const before = live[key];
+    const after = merged[key];
+    if (!isPolicyObject(before) || !isPolicyObject(after)) continue;
+    if (!Array.isArray(before.endpoints) || !Array.isArray(after.endpoints)) continue;
+    for (const endpoint of after.endpoints) {
+      if (!isPolicyObject(endpoint) || endpoint.allowed_ips !== undefined) continue;
+      const pinned = before.endpoints.find(
+        (candidate) =>
+          isPolicyObject(candidate) &&
+          candidate.host === endpoint.host &&
+          candidate.port === endpoint.port &&
+          Array.isArray(candidate.allowed_ips),
+      );
+      if (isPolicyObject(pinned)) endpoint.allowed_ips = pinned.allowed_ips;
+    }
+  }
 }

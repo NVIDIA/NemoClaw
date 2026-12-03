@@ -237,7 +237,7 @@ export async function captureRebuildPolicyDocument(
  * those rules from current presets before the old sandbox is deleted. Applies
  * to freshly captured policies and to handoffs retained by a pre-upgrade backup.
  */
-function prepareRebuildPolicyForCurrentOpenShell(
+export function prepareRebuildPolicyForCurrentOpenShell(
   sandboxName: string,
   policy: string,
   agentName?: string | null,
