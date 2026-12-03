@@ -16,16 +16,8 @@ import type { SandboxMessagingPlan } from "../../messaging";
 import { resolveDockerSnapshotRecreateGpuDevice } from "../../onboard/runtime-provider/snapshot";
 import { secureTempFile } from "../../onboard/temp-files";
 import { readRebuildPolicyHandoff, writeRebuildPolicyHandoff } from "../../state/sandbox";
-import {
-  captureRecordedSandboxBasePolicy,
-  listPresets,
-  loadPresetForAgent,
-  mergePresetNamesIntoPolicy,
-  parsePresetPolicyKeys,
-  resolveAgentBaselinePolicy,
-} from "../../policy";
+import { captureRecordedSandboxBasePolicy, migrateConflictingRebuildPolicy } from "../../policy";
 import { isSandboxPolicyCredentialFree } from "../../policy/sandbox-policy-validation";
-import { migrateConflictingRebuildPolicy } from "../../policy/rebuild-policy-migration";
 import type { RebuildBail, RebuildLog } from "./rebuild-credential-preflight";
 import { backupSandboxStateForRebuild, type RebuildSandboxEntry } from "./rebuild-flow-helpers";
 import type { RebuildRecreateOnboardOpts } from "./rebuild-gpu-opt-out";
@@ -242,13 +234,7 @@ export function prepareRebuildPolicyForCurrentOpenShell(
   policy: string,
   agentName?: string | null,
 ): { policy: string; migrated: boolean } {
-  const migration = migrateConflictingRebuildPolicy(sandboxName, policy, agentName, {
-    listPresets,
-    loadPresetForAgent,
-    mergePresetNamesIntoPolicy,
-    parsePresetPolicyKeys,
-    resolveAgentBaselinePolicy,
-  });
+  const migration = migrateConflictingRebuildPolicy(sandboxName, policy, agentName);
   if (migration.migrated) {
     console.log(
       `  Updated network policy for '${sandboxName}' to the current preset definitions: ${migration.refreshedPresets.join(", ") || "baseline only"}.`,

@@ -5,25 +5,14 @@ import YAML from "yaml";
 import { describe, expect, it } from "vitest";
 
 import {
-  listPresets,
+  findEndpointTlsConflicts,
   loadPresetForAgent,
   mergePresetNamesIntoPolicy,
+  migrateConflictingRebuildPolicy,
   parsePresetPolicyKeys,
   resolveAgentBaselinePolicy,
 } from ".";
 import { parseNetworkPolicies, type PolicyObject } from "./preset-parsing";
-import {
-  findEndpointTlsConflicts,
-  migrateConflictingRebuildPolicy,
-} from "./rebuild-policy-migration";
-
-const deps = {
-  listPresets,
-  loadPresetForAgent,
-  mergePresetNamesIntoPolicy,
-  parsePresetPolicyKeys,
-  resolveAgentBaselinePolicy,
-};
 
 const presetEntries = (name: string): PolicyObject =>
   parseNetworkPolicies(loadPresetForAgent(name, { agent: "openclaw" }))!;
@@ -92,7 +81,7 @@ describe("migrateConflictingRebuildPolicy", () => {
       },
     ).policy;
     expect(findEndpointTlsConflicts(networkPoliciesOf(current))).toEqual([]);
-    const result = migrateConflictingRebuildPolicy("alpha", current, "openclaw", deps);
+    const result = migrateConflictingRebuildPolicy("alpha", current, "openclaw");
     expect(result.migrated).toBe(false);
     expect(result.policy).toBe(current);
   });
@@ -101,7 +90,7 @@ describe("migrateConflictingRebuildPolicy", () => {
     const live = legacyLivePolicy();
     expect(findEndpointTlsConflicts(networkPoliciesOf(live)).length).toBeGreaterThan(0);
 
-    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw", deps);
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
 
     expect(result.migrated).toBe(true);
     expect(result.refreshedPresets).toEqual(["brew", "npm", "openclaw-pricing"]);
@@ -120,12 +109,7 @@ describe("migrateConflictingRebuildPolicy", () => {
   it("keeps the non-network parts of the captured policy", () => {
     const live = YAML.parse(legacyLivePolicy()) as Record<string, unknown>;
     live.filesystem_policy = { read_only: ["/marker-for-test"] };
-    const result = migrateConflictingRebuildPolicy(
-      "upg-old",
-      YAML.stringify(live),
-      "openclaw",
-      deps,
-    );
+    const result = migrateConflictingRebuildPolicy("upg-old", YAML.stringify(live), "openclaw");
     expect(result.migrated).toBe(true);
     expect((YAML.parse(result.policy) as Record<string, unknown>).filesystem_policy).toEqual({
       read_only: ["/marker-for-test"],
@@ -134,12 +118,7 @@ describe("migrateConflictingRebuildPolicy", () => {
 
   it("keeps a custom entry that does not conflict", () => {
     const corp = { corp: { name: "corp", endpoints: [{ host: "corp.example.com", port: 443 }] } };
-    const result = migrateConflictingRebuildPolicy(
-      "upg-old",
-      legacyLivePolicy(corp),
-      "openclaw",
-      deps,
-    );
+    const result = migrateConflictingRebuildPolicy("upg-old", legacyLivePolicy(corp), "openclaw");
     expect(result.migrated).toBe(true);
     expect(result.keptCustomPolicies).toEqual(["corp"]);
     expect(networkPoliciesOf(result.policy).corp).toEqual(corp.corp);
@@ -156,7 +135,6 @@ describe("migrateConflictingRebuildPolicy", () => {
       "upg-old",
       legacyLivePolicy(dialback),
       "openclaw",
-      deps,
     );
     expect(result.migrated).toBe(true);
     expect(result.keptCustomPolicies).toEqual([]);
@@ -171,7 +149,7 @@ describe("migrateConflictingRebuildPolicy", () => {
       },
     };
     expect(() =>
-      migrateConflictingRebuildPolicy("upg-old", legacyLivePolicy(mirror), "openclaw", deps),
+      migrateConflictingRebuildPolicy("upg-old", legacyLivePolicy(mirror), "openclaw"),
     ).toThrow(/registry\.npmjs\.org:443 \(.*mirror.*\).*No sandbox resources were removed/u);
   });
 
@@ -184,7 +162,7 @@ describe("migrateConflictingRebuildPolicy", () => {
     );
     const live = legacyLivePolicy(pricing as unknown as PolicyObject);
 
-    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw", deps);
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
 
     expect(result.refreshedPresets).toContain("openclaw-pricing");
     const endpoints = (
@@ -202,14 +180,35 @@ describe("migrateConflictingRebuildPolicy", () => {
     const firstKey = Object.keys(pypi)[0];
     (pypi[firstKey] as Record<string, unknown>).name = "pypi-as-captured";
 
-    const result = migrateConflictingRebuildPolicy(
-      "upg-old",
-      legacyLivePolicy(pypi),
-      "openclaw",
-      deps,
-    );
+    const result = migrateConflictingRebuildPolicy("upg-old", legacyLivePolicy(pypi), "openclaw");
 
     expect(result.refreshedPresets).not.toContain("pypi");
     expect(networkPoliciesOf(result.policy)[firstKey]).toEqual(pypi[firstKey]);
+  });
+
+  it("refreshes a conflicting messaging preset that needs the sandbox name", () => {
+    const telegram = structuredClone(
+      parseNetworkPolicies(
+        loadPresetForAgent("telegram", { agent: "openclaw", sandboxName: "upg-old" }),
+      )!,
+    ) as { telegram_bot: { endpoints: Array<Record<string, unknown>> } };
+    telegram.telegram_bot.endpoints = telegram.telegram_bot.endpoints.map((endpoint) => ({
+      ...endpoint,
+      tls: "skip",
+    }));
+    const live = legacyLivePolicy({
+      ...(telegram as unknown as PolicyObject),
+      tg_mirror: { endpoints: [{ host: "api.telegram.org", port: 443 }] },
+    });
+
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
+
+    expect(result.refreshedPresets).toContain("telegram");
+    expect(result.keptCustomPolicies).toEqual(["tg_mirror"]);
+    const endpoint = (
+      networkPoliciesOf(result.policy).telegram_bot as { endpoints: Array<Record<string, unknown>> }
+    ).endpoints[0];
+    expect(endpoint.tls).toBeUndefined();
+    expect(endpoint.credential_binding).toEqual({ provider: "upg-old-telegram-bridge" });
   });
 });
