@@ -68,6 +68,42 @@ export function publishArchiveArtifact(filename: string, expected: Buffer): void
 const execute = promisify(execFile);
 const MAX_ARCHIVE_BYTES = 64n * 1024n * 1024n * 1024n;
 export type ArchiveProfile = "backup" | "package" | "headers" | "worker";
+
+export async function withArchiveCleanup<T>(
+  staged: { dispose: () => Promise<void> },
+  operation: () => Promise<T>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await operation();
+  } catch (error) {
+    try {
+      await staged.dispose();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Archive operation and staging cleanup failed",
+        {
+          cause: error,
+        },
+      );
+    }
+    throw error;
+  }
+  try {
+    await staged.dispose();
+  } catch (error) {
+    const message =
+      "Archive operation completed, but staging cleanup failed; do not retry the operation";
+    console.error(message);
+    throw Object.assign(new Error(message, { cause: error }), {
+      code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
+      operationCompleted: true,
+    });
+  }
+  return result;
+}
+
 const inputLimit = (profile: ArchiveProfile) =>
   profile === "worker" ? 512n * 1024n * 1024n : MAX_ARCHIVE_BYTES;
 // npm retires its installation before extracting its replacement. Keep the
@@ -168,7 +204,15 @@ export async function stageArchiveStream(input: Readable, profile: ArchiveProfil
     return { archivePath, dispose: () => rm(ownedDirectory, { recursive: true, force: true }) };
   } catch (error) {
     input.destroy();
-    if (directory) await rm(directory, { recursive: true, force: true });
+    if (directory) {
+      try {
+        await rm(directory, { recursive: true, force: true });
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], "Archive staging and cleanup failed", {
+          cause: error,
+        });
+      }
+    }
     throw error;
   }
 }

@@ -49,7 +49,13 @@ Buffered npm consumers receive a validated snapshot without changing their synch
 The consumers use the staged bytes and remove scratch after success or failure.
 Managed archive input must use raw tar or gzip compression.
 
-Backup verification, manifest inspection, SQLite inspection and restore consume one staged copy.
+Current OpenClaw 2026.10.5 top-level backup commands use `openclaw-backup/patch.py`.
+That owner checks the original and patched module digests, independently canonicalizes the backup and runs verification or extraction in a child process.
+Restore publishes the extracted tree by rename after verification succeeds.
+Its helpers live outside `dist` so native postinstall preserves them.
+The archive-ingress patch leaves those top-level modules unchanged; its backup guards cover the retained migration releases and embedded worker copies.
+
+Those backup guards make verification, manifest inspection, SQLite inspection and restore consume one staged copy.
 CLI results retain the original archive path.
 The backup profile preserves long names, internal links, dangling internal links and explicitly reported external links.
 It rejects an unreported link that resolves outside the declared assets, including a link through a reported external link.
@@ -72,7 +78,7 @@ Linux also limits its address space to 512 MiB. Tighter inherited limits remain 
 `patch-npm-archive-ingress.mts` verifies the original source hashes before changing pacote extraction, package-content inspection, libnpmdiff and node-gyp.
 Pacote validates before emptying the destination.
 Node-gyp verifies downloaded checksums before parsing and preserves an existing header cache when validation fails.
-`patch-openclaw-backup-archive.mts` checks reviewed function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.
+`patch-openclaw-backup-archive.mts` checks reviewed migration function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.
 Archived workers carry the same validator in their patched modules because they execute outside the installed distribution directory.
 The existing worker patch transaction restores the complete original native manifest before publishing a new content-addressed archive.
 Unknown caller shapes, incomplete patches and changed helper bytes fail the build.
@@ -94,10 +100,12 @@ Managed image CI invokes it on both architectures before accepting an image cont
 
 These controls require final-image qualification and security review before any of the original 17 advisory dispositions can close.
 The [December 2 audit artifact](https://github.com/NVIDIA/NemoClaw/actions/runs/46978577218/artifacts/15657574880) reports 20 tar advisory IDs.
-The reviewed archive graph blocks 19 high-severity IDs, including the earlier sync-extraction advisory GHSA-25mm-r35j-6hgm for tar 7.5.21.
+That historical policy report attributed GHSA-25mm-r35j-6hgm to tar 7.5.21 even though its affected range starts at 7.5.22.
+The current policy matches each advisory range to the installed version; the next candidate needs a fresh audit report under that policy.
 The original moderate finding remains reported below the blocking threshold.
 Two additional high-severity findings require disposition: GHSA-xm6h-2993-3ch9 covers linkpath reservation amplification; GHSA-9hmx-4f52-v64x covers decompression buffering and queued entries.
 The guard bounds linkpath depth, reservation work, expanded bytes and entry count.
+Covered npm extraction, Node-header, backup, worker and artifact file consumers use 4 KiB compressed reads to limit synchronous inflation before backpressure.
 Those limits alone do not establish safe memory use or backpressure in every downstream tar consumer; the additional dispositions remain open.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
 Review routes remain the NemoClaw maintainers and security CODEOWNERS.

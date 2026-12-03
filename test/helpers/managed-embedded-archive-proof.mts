@@ -105,6 +105,12 @@ if(restore){
  }finally{fsp.rm=originalRm;syncBuiltinESMExports();}
  assert.equal(cleanupFailures,1);assert.deepEqual(log,[]);
  assert.equal(fs.readFileSync(target+'/b/payload/posix/config/payload','utf8'),'saved');
+ const payload=target+'/b/payload/posix/config/payload';
+ const beforeRetry=fs.statSync(payload,{bigint:true});
+ await assert.rejects(restore({log(value){log.push(value)}},{archive:input,target,json:false}),/Backup restore target directory must be empty/);
+ const afterRetry=fs.statSync(payload,{bigint:true});
+ assert.equal(afterRetry.ino,beforeRetry.ino);assert.equal(afterRetry.mtimeNs,beforeRetry.mtimeNs);
+ assert.equal(fs.readFileSync(payload,'utf8'),'saved');assert.deepEqual(log,[]);
  const retained=fs.readdirSync(process.env.TMPDIR);assert.equal(retained.length,1);
  assert.match(retained[0],/^nemoclaw-backup-input-/);
  fs.rmSync(process.env.TMPDIR+'/'+retained[0],{recursive:true});

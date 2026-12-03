@@ -15,9 +15,11 @@ import {
   validateArchiveBuffer,
   publishArchiveArtifact,
   verifyArchiveArtifact,
+  withArchiveCleanup,
 } from "../../../scripts/lib/managed-archive.mts";
 import { rawEntry, record } from "../../helpers/backup-archive-fixture";
 import { patchNpmArchiveIngress } from "../../../scripts/lib/patch-npm-archive-ingress.mts";
+import { TAR_FILE_GUARD } from "../../../scripts/lib/managed-worker-archive.mts";
 
 const valid = gzipSync(
   Buffer.concat([
@@ -45,6 +47,87 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     expect(await fs.readdir(scratch)).toEqual([]);
   });
 
+  it("bounds native file reads after validating the staged archive", async () => {
+    const filename = path.join(scratch, "input.tgz");
+    await fs.writeFile(filename, valid);
+    const moduleUrl =
+      "data:text/javascript;base64," +
+      Buffer.from(`${TAR_FILE_GUARD}export { nemoclawTarFile as invoke };`).toString("base64");
+    const { invoke } = await import(/* @vite-ignore */ moduleUrl);
+    const result = await invoke(
+      async (options: { file: string; maxReadSize: number; strip: number }) => {
+        expect(options.file).not.toBe(filename);
+        expect(await fs.readFile(options.file)).toEqual(valid);
+        expect(options.maxReadSize).toBe(4096);
+        expect(options.strip).toBe(1);
+        return "native result";
+      },
+      { file: filename, maxReadSize: 16 * 1024 * 1024, strip: 1 },
+    );
+    expect(result).toBe("native result");
+    expect(await fs.readdir(scratch)).toEqual(["input.tgz"]);
+  });
+
+  it("returns the native result after removing the staged archive", async () => {
+    const staged = await stageArchiveStream(Readable.from([valid]));
+    const result = { extracted: true };
+    await expect(withArchiveCleanup(staged, async () => result)).resolves.toBe(result);
+    expect(await fs.readdir(scratch)).toEqual([]);
+  });
+
+  it("preserves the native error after removing the staged archive", async () => {
+    const staged = await stageArchiveStream(Readable.from([valid]));
+    const failure = Object.assign(new Error("native extraction failed"), {
+      code: "TAR_BAD_ARCHIVE",
+    });
+    await expect(
+      withArchiveCleanup(staged, async () => {
+        throw failure;
+      }),
+    ).rejects.toBe(failure);
+    expect(await fs.readdir(scratch)).toEqual([]);
+  });
+
+  it("retains extraction and cleanup errors when both operations fail", async () => {
+    const failure = new Error("native extraction failed");
+    const cleanupFailure = new Error("cleanup denied");
+    const dispose = vi.fn().mockRejectedValue(cleanupFailure);
+    await expect(
+      withArchiveCleanup({ dispose }, async () => {
+        throw failure;
+      }),
+    ).rejects.toMatchObject({
+      cause: failure,
+      errors: [failure, cleanupFailure],
+    });
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
+  it("reports completed extraction when staging cleanup fails", async () => {
+    const destination = path.join(scratch, "destination");
+    const cleanupFailure = Object.assign(new Error("cleanup denied"), { code: "ENOENT" });
+    const dispose = vi.fn().mockRejectedValue(cleanupFailure);
+    const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await expect(
+        withArchiveCleanup({ dispose }, async () => {
+          await fs.writeFile(destination, "extracted");
+        }),
+      ).rejects.toMatchObject({
+        code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
+        operationCompleted: true,
+        cause: cleanupFailure,
+      });
+      expect(await fs.readFile(destination, "utf8")).toBe("extracted");
+      expect(dispose).toHaveBeenCalledOnce();
+      expect(warning).toHaveBeenCalledExactlyOnceWith(
+        "Archive operation completed, but staging cleanup failed; do not retry the operation",
+      );
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
   it("waits for the complete stream and exposes read-only staged bytes", async () => {
     const staged = await stageArchiveStream(
       Readable.from([valid.subarray(0, 10), valid.subarray(10)]),
@@ -67,6 +150,29 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     );
     await expect(stageArchiveStream(input)).rejects.toThrow("integrity verification failed");
     expect(await fs.readdir(scratch)).toEqual([]);
+  });
+
+  it("retains the integrity failure when partial snapshot cleanup also fails", async () => {
+    const failure = new Error("integrity verification failed");
+    const cleanupFailure = new Error("cleanup denied");
+    const input = Readable.from(
+      (async function* () {
+        yield valid;
+        throw failure;
+      })(),
+    );
+    const cleanup = vi.spyOn(fs, "rm").mockRejectedValueOnce(cleanupFailure);
+    syncBuiltinESMExports();
+    try {
+      await expect(stageArchiveStream(input)).rejects.toMatchObject({
+        cause: failure,
+        errors: [failure, cleanupFailure],
+      });
+      expect(await fs.readdir(scratch)).toHaveLength(1);
+    } finally {
+      cleanup.mockRestore();
+      syncBuiltinESMExports();
+    }
   });
 
   it("rejects a producer error arriving after the pipeline completes", async () => {
@@ -196,7 +302,7 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
         rawEntry({ name: "package/payload" }),
         Buffer.alloc(1024),
       ]);
-      expect(validateArchiveBuffer(valid)).toEqual(valid);
+      expect(validateArchiveBuffer(valid, profile)).toEqual(valid);
       const unsafe = Buffer.concat([
         ...prefix,
         rawEntry({ name: "../outside" }),
@@ -216,6 +322,43 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     expect(() => validateArchiveBuffer(input)).toThrow(/entry limit/);
   });
 
+  describe.each(["package", "backup"] as const)("%s archive link depth", (profile) => {
+    describe.each([65, 10_000])("%d path segments", (segments) => {
+      it.each([
+        ["1", "GNU", "raw"],
+        ["1", "GNU", "gzip"],
+        ["1", "PAX", "raw"],
+        ["1", "PAX", "gzip"],
+        ["2", "GNU", "raw"],
+        ["2", "GNU", "gzip"],
+        ["2", "PAX", "raw"],
+        ["2", "PAX", "gzip"],
+      ] as const)(
+        "rejects type %s with %s metadata in %s input",
+        async (type, format, compression) => {
+          const target = "a/".repeat(segments) + "x";
+          const metadata = {
+            GNU: rawEntry({ name: "././@LongLink", type: "K", body: Buffer.from(target + "\0") }),
+            PAX: rawEntry({ name: "PaxHeader", type: "x", body: record("linkpath", target) }),
+          }[format];
+          const input = Buffer.concat([
+            metadata,
+            rawEntry({ name: "ln", type, link: "placeholder" }),
+            Buffer.alloc(1024),
+          ]);
+          const archive = { raw: input, gzip: gzipSync(input) }[compression];
+          expect(() => validateArchiveBuffer(archive, profile)).toThrow(
+            /Archive path exceeds its (depth|byte) limit/,
+          );
+          await expect(stageArchiveStream(Readable.from([archive]), profile)).rejects.toThrow(
+            /Archive path exceeds its (depth|byte) limit/,
+          );
+          expect(await fs.readdir(scratch)).toEqual([]);
+        },
+      );
+    });
+  });
+
   it("publishes immutable validator bytes and rejects drift or symlinks", async () => {
     const filename = path.join(scratch, "validator");
     const expected = Buffer.from("reviewed bytes");
@@ -223,7 +366,6 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     publishArchiveArtifact(filename, expected);
     publishArchiveArtifact(filename, expected);
     expect(verifyArchiveArtifact(filename, expected)).toBe(true);
-    expect((await fs.stat(filename)).mode & 0o777).toBe(0o444);
     expect(() => publishArchiveArtifact(filename, Buffer.from("drift"))).toThrow(/drifted/);
     const link = path.join(scratch, "link");
     await fs.symlink(filename, link);
@@ -231,6 +373,7 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     expect(() => publishArchiveArtifact(link, expected)).toThrow();
     const handle = await fs.open(filename, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
+      expect((await handle.stat()).mode & 0o777).toBe(0o444);
       expect(await handle.readFile()).toEqual(expected);
     } finally {
       await handle.close();

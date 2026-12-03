@@ -719,6 +719,7 @@ COPY scripts/patch-openclaw-device-self-approval.mts /usr/local/lib/nemoclaw/pat
 COPY scripts/lib/patch-openclaw-secondary-main-session-delete.mts /usr/local/lib/nemoclaw/patch-openclaw-secondary-main-session-delete.mts
 COPY scripts/extract-semver.sh /usr/local/lib/nemoclaw/extract-semver
 COPY scripts/patch-openclaw-shared-state-permissions.mts /usr/local/lib/nemoclaw/patch-openclaw-shared-state-permissions.mts
+COPY scripts/lib/openclaw-backup/ /usr/local/lib/nemoclaw/openclaw-backup/
 COPY scripts/lib/patch-openclaw-webhook-completion.mts /usr/local/lib/nemoclaw/patch-openclaw-webhook-completion.mts
 COPY scripts/verify-wechat-runtime-lock.mts /usr/local/lib/nemoclaw/verify-wechat-runtime-lock.mts
 
@@ -1371,16 +1372,9 @@ RUN node /usr/local/lib/nemoclaw/patch-openclaw-issue-4434-diagnostics.mts \
 RUN node /usr/local/lib/nemoclaw/patch-openclaw-mcp-npx.mts \
     /usr/local/lib/node_modules/openclaw/dist
 
-# Recover from a transient remote Streamable HTTP MCP startup failure. OpenClaw
-# 2026.9.1 turns one reset or request timeout into an empty tool set plus
-# catalog diagnostics, and keeps that degraded catalog for the whole session, so
-# the agent reports the integration as unavailable until a new session starts.
-# The patch retries a classified transient startup once with a fresh transport
-# and drops a diagnostics-carrying catalog at the next agent run. Authentication,
-# authorization, TLS, policy, and configuration failures are never retried.
-#
-# Removal criterion: drop when upstream OpenClaw provides bounded startup retry,
-# negative-catalog invalidation, and temporary-transport failure attribution.
+# Retry a transient MCP stream reset once with a fresh connection and invalidate the
+# failed catalog on the next agent run. Never retry authentication, TLS, or policy failures.
+# Remove when upstream retries startup, invalidates stale catalogs, and attributes transport failures.
 # hadolint ignore=DL3059
 RUN node /usr/local/lib/nemoclaw/patch-openclaw-mcp-reliability.mts \
     /usr/local/lib/node_modules/openclaw/dist
@@ -1423,6 +1417,10 @@ RUN node /usr/local/lib/nemoclaw/patch-openclaw-shared-state-permissions.mts \
 # hadolint ignore=DL3059
 RUN node /usr/local/lib/nemoclaw/patch-openclaw-webhook-completion.mts \
     /usr/local/lib/node_modules/openclaw/dist
+
+# Remove once upstream validates backup links.
+# hadolint ignore=DL3059
+RUN python3 -I /usr/local/lib/nemoclaw/openclaw-backup/patch.py /usr/local/lib/node_modules/openclaw/dist
 
 # Keep future official plugin installs on the reviewed security versions.
 # hadolint ignore=DL3059

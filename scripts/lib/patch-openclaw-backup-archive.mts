@@ -27,8 +27,10 @@ const GUARDED_PREPARE = `async function prepareBackupArchive(archive, requiredSn
 \t\treturn { ...prepared, result: { ...prepared.result, archivePath: originalPath }, validatedArchivePath: staged.archivePath, dispose: staged.dispose };
 \t} catch (error) {
 \t\tlet detail = error instanceof Error ? error.message : formatErrorMessage(error);
-\t\tif (staged) { detail = detail.split(staged.archivePath).join(originalPath); await staged.dispose(); }
-\t\tthrow new Error(\`Backup archive verification failed: \${originalPath}. \${detail}\`);
+\t\tif (staged) detail = detail.split(staged.archivePath).join(originalPath);
+\t\tconst failure = new Error(\`Backup archive verification failed: \${originalPath}. \${detail}\`, { cause: error });
+\t\tif (staged) { try { await staged.dispose(); } catch (cleanupError) { throw new AggregateError([failure, cleanupError], failure.message + "; staging cleanup failed", { cause: failure }); } }
+\t\tthrow failure;
 \t}
 }`;
 const ORIGINAL_VERIFY = "return (await prepareBackupArchive(archive, requiredSnapshots)).result;";
@@ -47,12 +49,18 @@ const GUARDED_EXTRACT =
 const ORIGINAL_RETURN =
   "\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n}";
 const GUARDED_RETURN =
-  '\tcleanupAttempted = true;\n\ttry { await prepared.dispose(); } catch (error) { console.error("Backup restore completed, but staging cleanup failed; do not retry the restore"); throw Object.assign(new Error("Backup restore completed, but staging cleanup failed; do not retry the restore", { cause: error }), { code: "NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED", restoreCompleted: true }); }\n\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n\t} finally { if (!cleanupAttempted) await prepared.dispose(); }\n}';
+  '\tcleanupAttempted = true;\n\ttry { await prepared.dispose(); } catch (error) { console.error("Backup restore completed, but staging cleanup failed; do not retry the restore"); throw Object.assign(new Error("Backup restore completed, but staging cleanup failed; do not retry the restore", { cause: error }), { code: "NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED", restoreCompleted: true }); }\n\tif (options.json) writeRuntimeJson(runtime, result);\n\telse runtime.log(formatRestoreResult(result));\n\treturn result;\n\t} catch (error) { if (!cleanupAttempted) { cleanupAttempted = true; try { await prepared.dispose(); } catch (cleanupError) { throw new AggregateError([error, cleanupError], "Backup restore and staging cleanup failed", { cause: error }); } } throw error; } finally { if (!cleanupAttempted) await prepared.dispose(); }\n}';
 
 function replaceOnce(contents: string, before: string, after: string): string {
   if (contents.split(before).length !== 2)
     throw new Error("OpenClaw backup implementation has drifted");
   return contents.replace(before, after);
+}
+
+function boundRead(contents: string, indent: string, expression: string): string {
+  const before = `\n${indent}file: ${expression},`;
+  const after = `${before}\n${indent}maxReadSize: 4096,`;
+  return contents.includes(after) ? contents : replaceOnce(contents, before, after);
 }
 
 function chunk(directory: string, prefix: string): string {
@@ -76,7 +84,7 @@ export function patchOpenClawBackupArchive(
   directory: string,
   version: string,
 ): "patched" | "already-patched" {
-  if (!["2026.9.5", "2026.9.7", "2026.10.5"].includes(version))
+  if (!["2026.9.5", "2026.9.7"].includes(version))
     throw new Error(`No reviewed backup archive guard for OpenClaw ${version}`);
   const verifyFile = chunk(directory, "backup-verify");
   const restoreFile = chunk(
@@ -138,6 +146,10 @@ export function patchOpenClawBackupArchive(
       GUARDED_RETURN,
     );
   }
+  verify = boundRead(verify, "\t\t", "archivePath");
+  verify = boundRead(verify, "\t\t", "params.archivePath");
+  verify = boundRead(verify, "\t\t\t\t", "params.archivePath");
+  restore = boundRead(restore, "\t\t", "archivePath");
   const inventoryFile = path.join(directory, "postinstall-inventory.json");
   const inventory: unknown = JSON.parse(fs.readFileSync(inventoryFile, "utf8"));
   if (

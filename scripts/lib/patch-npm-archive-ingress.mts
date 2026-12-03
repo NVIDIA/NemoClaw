@@ -21,11 +21,11 @@ const GUARDED_EXTRACT = `  async extract (dest) {
         error.message = 'Managed package ' + (this.spec.name || this.spec.type) + ': ' + error.message
         throw error
       })
-      try {
+      return withArchiveCleanup(staged, async () => {
         await this.#mkdir(dest)
-        const reader = require('node:fs').createReadStream(staged.archivePath)
+        const reader = require('node:fs').createReadStream(staged.archivePath, { highWaterMark: 4096 })
         try { return await this.#extract(dest, reader) } finally { reader.destroy() }
-      } finally { await staged.dispose() }
+      })
     })
   }`;
 const LOCAL_HEADERS = `          await tar.extract({
@@ -36,9 +36,9 @@ const LOCAL_HEADERS = `          await tar.extract({
             cwd: tarExtractDir
           })`;
 const GUARDED_LOCAL_HEADERS = `          const staged = await stageBackupArchive(tarPath, 'headers')
-          try {
-            await tar.extract({ file: staged.archivePath, strip: 1, filter: isValid, onwarn, cwd: tarExtractDir })
-          } finally { await staged.dispose() }`;
+          await withArchiveCleanup(staged, async () => {
+            await tar.extract({ file: staged.archivePath, maxReadSize: 4096, strip: 1, filter: isValid, onwarn, cwd: tarExtractDir })
+          })`;
 const REMOTE_HEADERS = `              tar.extract({
                 strip: 1,
                 cwd: tarExtractDir,
@@ -56,10 +56,10 @@ const GUARDED_REMOTE_HEADERS = `              archiveByteLimit(),
               throw new Error('Node header archive checksum mismatch')
             }
             const staged = await stageBackupArchive(path.join(tarExtractDir, '.headers-download.tgz'), 'headers')
-            try {
+            await withArchiveCleanup(staged, async () => {
               await fs.unlink(path.join(tarExtractDir, '.headers-download.tgz'))
-              await tar.extract({ file: staged.archivePath, strip: 1, cwd: tarExtractDir, filter: isValid, onwarn })
-            } finally { await staged.dispose() }`;
+              await tar.extract({ file: staged.archivePath, maxReadSize: 4096, strip: 1, cwd: tarExtractDir, filter: isValid, onwarn })
+            })`;
 
 const plans: { file: string; sha256: string; edits: Edit[] }[] = [
   {
@@ -68,7 +68,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { stageArchiveStream } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { stageArchiveStream, withArchiveCleanup } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [PACOTE_EXTRACT, GUARDED_EXTRACT],
     ],
@@ -107,7 +107,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { stageBackupArchive, archiveByteLimit } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { stageBackupArchive, archiveByteLimit, withArchiveCleanup } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [
         "const devDir = path.resolve(gyp.devDir, release.versionDir)",

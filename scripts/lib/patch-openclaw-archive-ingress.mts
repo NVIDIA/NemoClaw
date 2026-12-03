@@ -8,7 +8,11 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { patchOpenClawBackupArchive } from "./patch-openclaw-backup-archive.mts";
 import { patchNpmArchiveIngress } from "./patch-npm-archive-ingress.mts";
-import { backupPrepareGuard, backupVerifyGuard } from "./managed-backup-archive.mts";
+import {
+  backupPrepareGuard,
+  backupVerifyGuard,
+  EMBEDDED_BACKUP_VERIFY_READ_GUARDS,
+} from "./managed-backup-archive.mts";
 import {
   TAR_FILE_GUARD,
   WORKER_EXTRACT_GUARD,
@@ -44,23 +48,32 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
       original = original.replace(after, before);
     const start = original.indexOf(WORKER_MANIFEST_GUARD[0]);
     const pretty = original.slice(start, start + 100).includes("\n");
+    const readBound: readonly [string, string] = pretty
+      ? ["highWaterMark: 16777216", "highWaterMark: 4096"]
+      : ["highWaterMark:16777216", "highWaterMark:4096"];
     const minified = original
       .slice(start)
       .match(/\}\)\.toSorted\(\([\w$]+,[\w$]+\)=>[\w$]+\([\w$]+\.path,[\w$]+\.path\)\)\}/);
     const end = pretty
       ? original.indexOf("\n}", start) + 2
       : start + (minified?.index ?? 0) + (minified?.[0].length ?? 0);
+    // Restore only this known edit within the selected function before hashing.
+    const nativeBody = original.slice(start, end).replace(readBound[1], readBound[0]);
     if (
       start < 0 ||
       end < 2 ||
-      !reviewedManifestBodies.has(
-        createHash("sha256").update(original.slice(start, end)).digest("hex"),
-      )
+      !reviewedManifestBodies.has(createHash("sha256").update(nativeBody).digest("hex"))
     )
       throw new Error(`Unreviewed worker manifest reader: ${name}`);
-    let updated = apply(original, WORKER_MANIFEST_GUARD);
-    if (name.startsWith("worker-bundle-archive-")) updated = apply(updated, WORKER_EXTRACT_GUARD);
-    else if (name.startsWith("worker/")) {
+    let updated = original.slice(0, start) + apply(nativeBody, readBound) + original.slice(end);
+    updated = apply(updated, WORKER_MANIFEST_GUARD);
+    if (name.startsWith("worker-bundle-archive-")) {
+      updated = apply(updated, WORKER_EXTRACT_GUARD);
+      updated = apply(updated, [
+        "\t\tfile: params.tarballPath,",
+        "\t\tfile: params.tarballPath,\n\t\tmaxReadSize: 4096,",
+      ]);
+    } else if (name.startsWith("worker/")) {
       updated = apply(
         updated,
         backupPrepareGuard(version === "2026.9.5" ? "resolveUserPath$1" : "resolveUserPath"),
@@ -73,6 +86,7 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
             : "async function verifyBackupArchive(Ot,Kt=[]){return(await prepareBackupArchive(Ot,Kt)).result}",
         ),
       );
+      for (const bound of EMBEDDED_BACKUP_VERIFY_READ_GUARDS) updated = apply(updated, bound);
       const call =
         version === "2026.9.5"
           ? "await So({cwd:Ln,file:Pn,preservePaths:!1,strict:!0,strip:1})"
@@ -121,7 +135,9 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const dist = path.resolve(process.argv[2] ?? ".");
   const version = process.argv[3] ?? "";
-  patchOpenClawBackupArchive(dist, version);
+  // Current top-level backup commands belong to openclaw-backup/patch.py.
+  // Its reviewed module digests must see the original distribution bytes.
+  if (version !== "2026.10.5") patchOpenClawBackupArchive(dist, version);
   if (version !== "2026.9.5")
     patchNpmArchiveIngress(path.resolve(fs.realpathSync(dist), "../../npm"));
   patchOpenClawArchiveIngress(dist, version);
