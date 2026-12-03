@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
-import { verifyManagedArchiveCallers } from "../../helpers/openclaw-archive-caller-qualification";
+import { qualifyArchiveCallers } from "../../helpers/openclaw-archive-caller-qualification";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -912,7 +912,7 @@ try {
 
           const dockerPatch = runDockerfilePatchBlock(dist, tmp, version);
           requireSpawnSuccess(dockerPatch, "apply Dockerfile OpenClaw patches");
-          verifyManagedArchiveCallers(nodeRuntime.executable, runtimeRoot);
+          qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot);
           requireRuntimeIncludes(
             dockerPatch.stdout,
             `Patch 2 applied to OpenClaw ${version}`,
@@ -1476,6 +1476,18 @@ try {
             JSON.stringify(syntaxFailures),
             "[]",
             "all modified worker modules parse",
+          );
+          requireSpawnSuccess(
+            spawnSync(
+              "python3",
+              [
+                path.join(REPO_ROOT, "test/helpers/openclaw-backup-roundtrip.py"),
+                nodeRuntime.executable,
+                dist,
+              ],
+              { encoding: "utf8", timeout: REAL_DIST_TIMEOUT_MS },
+            ),
+            "verify and restore a sample backup",
           );
           verifyRuntimeGraph();
         } finally {

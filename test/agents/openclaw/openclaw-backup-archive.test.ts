@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
@@ -16,6 +18,7 @@ import {
   EMBEDDED_BACKUP_GUARDS,
   SPLIT_BACKUP_RESTORE_GUARDS,
 } from "../../../scripts/lib/managed-backup-archive.mts";
+import { restoreToTarget } from "../../../scripts/lib/openclaw-backup/admission.mts";
 
 import {
   archive,
@@ -23,6 +26,7 @@ import {
   MANIFEST,
   rawEntry,
   record,
+  restoreContainerRemoval,
   type Entry,
 } from "../../helpers/backup-archive-fixture";
 
@@ -67,6 +71,84 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
     expect(await readdir(scratch)).toEqual(["input.tgz"]);
   });
 
+  it("retains native admission and cleanup errors without publishing a restore", async () => {
+    const target = path.join(scratch, "destination");
+    await fs.mkdir(target);
+    const cleanupError = new Error("cleanup denied");
+    const originalRm = fs.rm;
+    const spy = vi
+      .spyOn(fs, "rm")
+      .mockImplementation(restoreContainerRemoval(target, cleanupError, originalRm));
+    syncBuiltinESMExports();
+    try {
+      const error = await restoreToTarget(path.join(scratch, "missing.tgz"), target, {
+        created: false,
+      }).catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(AggregateError);
+      const failure = error as AggregateError;
+      expect(failure.cause).toBeInstanceOf(Error);
+      expect((failure.cause as Error).message).toContain("Backup admission failed:");
+      expect(failure.errors).toEqual([failure.cause, cleanupError]);
+      const retained = await readdir(target);
+      expect(retained).toHaveLength(1);
+      expect(retained[0]).toMatch(/^\.openclaw-restore-/);
+      expect(await readdir(path.join(target, retained[0]!))).toEqual([]);
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  it("retains native verification detail when staged cleanup also fails", async () => {
+    const [, guard] = backupPrepareGuard("resolveUserPath");
+    const moduleUrl =
+      "data:text/javascript;base64," +
+      Buffer.from(
+        `const resolveUserPath=value=>value;export ${guard}archive){throw new Error("Native verification failed: "+archive)}`,
+      ).toString("base64");
+    const { prepareBackupArchive: prepare } = await import(/* @vite-ignore */ moduleUrl);
+    const filename = await input(archive([{ name: ASSET + "/payload" }]));
+    const cleanupError = new Error("cleanup denied");
+    const spy = vi.spyOn(fs, "rm").mockRejectedValueOnce(cleanupError);
+    syncBuiltinESMExports();
+    try {
+      const error = await prepare(filename).catch((failure: unknown) => failure);
+      expect(error).toBeInstanceOf(AggregateError);
+      const failure = error as AggregateError;
+      expect((failure.cause as Error).message).toContain(`Native verification failed: ${filename}`);
+      expect(failure.errors).toEqual([failure.cause, cleanupError]);
+    } finally {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
+
+  it.each(["embedded", "split"] as const)(
+    "preserves the native %s restore failure when cleanup also fails",
+    async (variant) => {
+      const embedded = variant === "embedded";
+      const guards = embedded ? EMBEDDED_BACKUP_GUARDS : SPLIT_BACKUP_RESTORE_GUARDS;
+      const start = embedded ? guards[2]![1] : guards[0]![1];
+      const end = embedded ? guards[4]![1] : guards[2]![1];
+      const parameters = embedded ? "Ot,Kt" : "e,t";
+      const result = embedded ? "Ln" : "u";
+      const prepareName = embedded ? "prepareBackupArchive" : "T";
+      const moduleUrl =
+        "data:text/javascript;base64," +
+        Buffer.from(
+          `export const failure=new Error("native restore failed");export const cleanupFailure=new Error("cleanup denied");export let disposals=0;const ${prepareName}=async()=>({result:{},dispose:async()=>{disposals++;throw cleanupFailure}});export async function restore(${parameters}){${start}const ${result}={restored:true};throw failure;${end} unused;`,
+        ).toString("base64");
+      const loaded = await import(/* @vite-ignore */ moduleUrl);
+      const log = vi.fn();
+      await expect(loaded.restore({ log }, { archive: "backup.tgz" })).rejects.toMatchObject({
+        cause: loaded.failure,
+        errors: [loaded.failure, loaded.cleanupFailure],
+      });
+      expect(loaded.disposals).toBe(1);
+      expect(log).not.toHaveBeenCalled();
+    },
+  );
+
   it.each(["embedded", "split"] as const)(
     "reports completed %s restores without success output when cleanup fails",
     async (variant) => {
@@ -101,11 +183,16 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
     },
   );
 
-  it("consumes trailing-slash contiguous-file bodies in backup archives", () => {
+  it.each([
+    { type: "7", pax: undefined },
+    { type: "0", pax: { path: ASSET + "/file" } },
+    { type: "\0", pax: { path: ASSET + "/file" } },
+  ])("consumes file bodies after applying backup metadata for type $type", ({ type, pax }) => {
     const prefix = [
       {
         name: ASSET + "/dir/",
-        type: "7",
+        type,
+        pax,
         body: rawEntry({ name: ASSET + "/decoy", declaredSize: 512 }),
       },
     ];
@@ -157,6 +244,16 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
     );
     await staged.dispose();
     expect(await readdir(scratch)).toEqual(["input.tgz"]);
+  });
+
+  it("resolves hard links only through literal archive paths", async () => {
+    const entries = [
+      { name: ASSET + "/file", body: Buffer.from("saved") },
+      { name: ASSET + "/alias", type: "1", link: ASSET + "/file" },
+    ];
+    const bytes = archive(entries);
+    expect(validateArchiveBuffer(bytes, "backup")).toEqual(bytes);
+    await reject(archive([entries[0]!, { ...entries[1]!, link: (ASSET + "/file").slice(2) }]));
   });
 
   it("rejects chained traversal before a consumer receives the archive", async () => {

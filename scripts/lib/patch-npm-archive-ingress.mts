@@ -18,13 +18,14 @@ const PACOTE_EXTRACT = `  async extract (dest) {
 const GUARDED_EXTRACT = `  async extract (dest) {
     return withArchiveBudget(() => this.tarballStream(async (tarball) => {
       const staged = await stageArchiveStream(tarball, 'package').catch(error => {
+        if (error.archiveFailure === 'gzip-decoding') error.code = 'Z_DATA_ERROR'
         error.message = 'Managed package ' + (this.spec.name || this.spec.type) + ': ' + error.message
         throw error
       })
-      try {
+      return withArchiveCleanup(staged, async () => {
         reserveArchiveBytes(staged.inventory.entryCount * 4096 + staged.inventory.metadataBytes * 4)
         return await extractManagedPackage(dest, () => getContents({ path: dest, depth: 1 }), directory => this.#extract(directory, staged.archivePath))
-      } finally { await staged.dispose() }
+      })
     }))
   }`;
 const LOCAL_HEADERS = `          await tar.extract({
@@ -35,9 +36,9 @@ const LOCAL_HEADERS = `          await tar.extract({
             cwd: tarExtractDir
           })`;
 const GUARDED_LOCAL_HEADERS = `          const staged = await stageBackupArchive(tarPath, 'headers')
-          try {
+          await withArchiveCleanup(staged, async () => {
             await readManagedTarFile(tar.extract, { file: staged.archivePath, strip: 1, filter: isValid, onwarn, cwd: tarExtractDir })
-          } finally { await staged.dispose() }`;
+          })`;
 const REMOTE_HEADERS = `              tar.extract({
                 strip: 1,
                 cwd: tarExtractDir,
@@ -55,10 +56,10 @@ const GUARDED_REMOTE_HEADERS = `              archiveByteLimit(),
               throw new Error('Node header archive checksum mismatch')
             }
             const staged = await stageBackupArchive(path.join(tarExtractDir, '.headers-download.tgz'), 'headers')
-            try {
+            await withArchiveCleanup(staged, async () => {
               await fs.unlink(path.join(tarExtractDir, '.headers-download.tgz'))
               await readManagedTarFile(tar.extract, { file: staged.archivePath, strip: 1, cwd: tarExtractDir, filter: isValid, onwarn })
-            } finally { await staged.dispose() }`;
+            })`;
 
 const plans: { file: string; sha256: string; edits: Edit[] }[] = [
   {
@@ -67,7 +68,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { stageArchiveStream, readManagedTar, withArchiveBudget, reserveArchiveBytes, extractManagedPackage, collectManagedArchive } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { stageArchiveStream, withArchiveCleanup, readManagedTar, withArchiveBudget, reserveArchiveBytes, extractManagedPackage, collectManagedArchive } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [PACOTE_EXTRACT, GUARDED_EXTRACT],
       ["stream => stream.concat().then(data", "stream => collectManagedArchive(stream).then(data"],
@@ -177,7 +178,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { stageBackupArchive, archiveByteLimit, readManagedTarFile } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { stageBackupArchive, archiveByteLimit, withArchiveCleanup, readManagedTarFile } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [
         "const devDir = path.resolve(gyp.devDir, release.versionDir)",
@@ -247,10 +248,10 @@ export function patchNpmArchiveIngress(root: string): void {
   for (const { filename, bytes } of artifacts) {
     verifyArchiveArtifact(filename, bytes);
   }
-  for (const { filename, updated } of changes) fs.writeFileSync(filename, updated);
   for (const { filename, bytes } of artifacts) {
     publishArchiveArtifact(filename, bytes);
   }
+  for (const { filename, updated } of changes) fs.writeFileSync(filename, updated);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

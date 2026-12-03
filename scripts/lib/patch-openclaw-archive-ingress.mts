@@ -69,12 +69,11 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
     const end = pretty
       ? original.indexOf("\n}", start) + 2
       : start + (minified?.index ?? 0) + (minified?.[0].length ?? 0);
+    const nativeBody = original.slice(start, end);
     if (
       start < 0 ||
       end < 2 ||
-      !reviewedManifestBodies.has(
-        createHash("sha256").update(original.slice(start, end)).digest("hex"),
-      )
+      !reviewedManifestBodies.has(createHash("sha256").update(nativeBody).digest("hex"))
     )
       throw new Error(`Unreviewed worker manifest reader: ${name}`);
     let updated = apply(apply(original, read), WORKER_MANIFEST_GUARD);
@@ -152,7 +151,9 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const dist = path.resolve(process.argv[2] ?? ".");
   const version = process.argv[3] ?? "";
-  patchOpenClawBackupArchive(dist, version);
+  // Current top-level backup commands belong to openclaw-backup/patch.py.
+  // Its reviewed module digests must see the original distribution bytes.
+  if (version !== "2026.10.5") patchOpenClawBackupArchive(dist, version);
   if (version !== "2026.9.5")
     patchNpmArchiveIngress(path.resolve(fs.realpathSync(dist), "../../npm"));
   patchOpenClawArchiveIngress(dist, version);

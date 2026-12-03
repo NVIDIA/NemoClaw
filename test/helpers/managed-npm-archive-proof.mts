@@ -17,6 +17,7 @@ const npmRoot = path.resolve(process.argv[2]!);
 const load = async (filename: string) =>
   (await import(pathToFileURL(path.join(npmRoot, filename)).href)).default;
 const pacote = await load("node_modules/pacote/lib/index.js");
+const cacache = await load("node_modules/cacache/lib/index.js");
 const { getContents } = await load("lib/utils/tar.js");
 const readTarballs = await load("node_modules/libnpmdiff/lib/untar.js");
 const installHeaders = await load("node_modules/node-gyp/lib/install.js");
@@ -49,11 +50,15 @@ const sentinel = path.join(destination, "sentinel");
 let remoteBody = valid;
 let remoteChecksum = "0".repeat(64);
 let checksumRequests = 0;
+let packageRequests = 0;
 const server = createServer((request, response) => {
   if (request.url?.endsWith("SHASUMS256.txt")) {
     checksumRequests++;
     response.end(`${remoteChecksum}  node-v24.22.1-headers.tar.gz\n`);
-  } else response.end(remoteBody);
+  } else {
+    if (request.url === "/package.tgz") packageRequests++;
+    response.end(remoteBody);
+  }
 });
 try {
   await fs.mkdir(destination);
@@ -252,6 +257,53 @@ try {
   const address = server.address();
   assert(address && typeof address !== "string");
   const opts = { disturl: `http://127.0.0.1:${address.port}`, noproxy: "127.0.0.1" };
+  const url = opts.disturl + "/package.tgz";
+  const corrupt = Buffer.from(valid);
+  corrupt[corrupt.length - 8]! ^= 1;
+  const cacheDestination = path.join(scratch, "cache-recovery");
+  await fs.mkdir(cacheDestination);
+  await fs.writeFile(path.join(cacheDestination, "sentinel"), "preserved");
+  remoteBody = corrupt;
+  const corruptIntegrity = String(await cacache.put(cache, "corrupt-gzip", corrupt));
+  await assert.rejects(
+    pacote.extract(url, cacheDestination, {
+      cache,
+      resolved: url,
+      integrity: corruptIntegrity,
+      ...opts,
+    }),
+    { code: "Z_DATA_ERROR" },
+  );
+  assert(
+    packageRequests > 0 && packageRequests <= 2,
+    "gzip failure must refetch with bounded native retries",
+  );
+  await assert.rejects(cacache.get.byDigest(cache, corruptIntegrity), { code: "ENOENT" });
+  assert.equal(await fs.readFile(path.join(cacheDestination, "sentinel"), "utf8"), "preserved");
+  packageRequests = 0;
+  const policyIntegrity = String(await cacache.put(cache, "policy-rejection", invalid));
+  await assert.rejects(
+    pacote.extract(url, cacheDestination, {
+      cache,
+      resolved: url,
+      integrity: policyIntegrity,
+      ...opts,
+    }),
+    /archive rejected/i,
+  );
+  assert.equal(packageRequests, 0, "archive policy denial must not refetch");
+  assert.deepEqual(await cacache.get.byDigest(cache, policyIntegrity), invalid);
+  remoteBody = valid;
+  await pacote.extract(url, cacheDestination, {
+    cache,
+    resolved: url,
+    integrity: "sha512-" + createHash("sha512").update(valid).digest("base64"),
+    ...opts,
+  });
+  assert.equal(
+    await fs.readFile(path.join(cacheDestination, "payload"), "utf8"),
+    "accepted payload",
+  );
   remoteBody = invalid;
   await assert.rejects(installHeaders(gyp(opts), ["24.22.1"]), /checksum mismatch/);
   assert.equal(await fs.readFile(cachedSentinel, "utf8"), "preserved");

@@ -19,7 +19,7 @@ import { createGunzip } from "node:zlib";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { openSync, closeSync, fstatSync, fchmodSync } from "node:fs";
+import { openSync, closeSync, fstatSync, fchmodSync, linkSync } from "node:fs";
 
 // Inspect and change modes through the opened file, never through a second
 // pathname lookup. O_NONBLOCK also makes a substituted FIFO fail closed.
@@ -44,39 +44,77 @@ export function verifyArchiveArtifact(filename: string, expected: Buffer): boole
 }
 
 export function publishArchiveArtifact(filename: string, expected: Buffer): void {
-  let descriptor: number;
+  const directory = mkdtempSync(path.join(path.dirname(filename), ".nemoclaw-archive-publish-"));
   try {
-    descriptor = openSync(
-      filename,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-      0o444,
-    );
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    descriptor = openSync(
-      filename,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    const temporary = path.join(directory, "artifact");
+    const descriptor = openSync(temporary, "wx", 0o600);
     try {
-      if (!fstatSync(descriptor).isFile() || !readFileSync(descriptor).equals(expected))
-        throw new Error("Installed archive validator has drifted");
+      writeFileSync(descriptor, expected);
       fchmodSync(descriptor, 0o444);
     } finally {
       closeSync(descriptor);
     }
-    return;
-  }
-  try {
-    writeFileSync(descriptor, expected);
-    fchmodSync(descriptor, 0o444);
+    try {
+      // A hard link publishes complete bytes without replacing a competing target.
+      linkSync(temporary, filename);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const existing = openSync(
+        filename,
+        constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+      );
+      try {
+        if (!fstatSync(existing).isFile() || !readFileSync(existing).equals(expected))
+          throw new Error("Installed archive validator has drifted");
+        fchmodSync(existing, 0o444);
+      } finally {
+        closeSync(existing);
+      }
+    }
   } finally {
-    closeSync(descriptor);
+    rmSync(directory, { recursive: true, force: true });
   }
 }
 
 const execute = promisify(execFile);
 const MAX_ARCHIVE_BYTES = 64n * 1024n * 1024n * 1024n;
 export type ArchiveProfile = "backup" | "package" | "headers" | "worker";
+
+export async function withArchiveCleanup<T>(
+  staged: { dispose: () => Promise<void> },
+  operation: () => Promise<T>,
+): Promise<T> {
+  let result: T;
+  try {
+    result = await operation();
+  } catch (error) {
+    try {
+      await staged.dispose();
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Archive operation and staging cleanup failed",
+        {
+          cause: error,
+        },
+      );
+    }
+    throw error;
+  }
+  try {
+    await staged.dispose();
+  } catch (error) {
+    const message =
+      "Archive operation completed, but staging cleanup failed; do not retry the operation";
+    console.error(message);
+    throw Object.assign(new Error(message, { cause: error }), {
+      code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
+      operationCompleted: true,
+    });
+  }
+  return result;
+}
+
 const inputLimit = (profile: ArchiveProfile) =>
   profile === "worker" ? 512n * 1024n * 1024n : MAX_ARCHIVE_BYTES;
 // npm retires its installation before extracting its replacement. Keep the
@@ -208,9 +246,25 @@ function validationFailure(error: unknown): Error {
   const stderr = (error as { stderr?: unknown })?.stderr;
   const detail = Buffer.isBuffer(stderr) ? stderr.toString("utf8") : String(stderr ?? "");
   const reason = detail.split("\n").find((line) => line.startsWith("Managed archive rejected:"));
-  const processError = error as { code?: unknown; signal?: unknown; killed?: unknown };
-  return new Error(reason?.slice(0, 1024) ?? "Managed archive validation did not complete", {
-    cause: { code: processError?.code, signal: processError?.signal, killed: processError?.killed },
+  const processError = error as {
+    code?: unknown;
+    status?: unknown;
+    signal?: unknown;
+    killed?: unknown;
+  };
+  const failure = new Error(
+    reason?.slice(0, 1024) ?? "Managed archive validation did not complete",
+    {
+      cause: {
+        code: processError?.code,
+        signal: processError?.signal,
+        killed: processError?.killed,
+      },
+    },
+  );
+  return Object.assign(failure, {
+    archiveFailure:
+      processError?.code === 2 || processError?.status === 2 ? "gzip-decoding" : "validation",
   });
 }
 
@@ -397,7 +451,15 @@ export async function stageArchiveStream(
     };
   } catch (error) {
     input.destroy();
-    if (directory) await rm(directory, { recursive: true, force: true });
+    if (directory) {
+      try {
+        await rm(directory, { recursive: true, force: true });
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], "Archive staging and cleanup failed", {
+          cause: error,
+        });
+      }
+    }
     throw error;
   }
 }

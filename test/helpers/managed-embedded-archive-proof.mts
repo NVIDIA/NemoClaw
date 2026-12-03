@@ -102,6 +102,7 @@ let verify,restore,reader,list;
 ${layout === "split" ? `const v=await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-CcNAmR8X.mjs"))}));v.n();verify=v.i;restore=(await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-kgC3KwOH.mjs"))}))).backupRestoreCommand;reader=(await import(pathToFileURL(${JSON.stringify(readerModule)}))).readWorkerBundleArchiveManifest;` : `const m=await import(pathToFileURL(${JSON.stringify(proofModule)}));verify=m.verifyBackupArchive;restore=m.backupRestoreCommand;reader=m.readWorkerBundleArchiveManifest;list=m.listTar;`}
 const beforeArchiveKiB=process.resourceUsage().maxRSS;
 const restoreRoot=restore?fs.mkdtempSync(scratch+'/restore-trial-'):undefined;
+${version === "2026.10.5" ? "assert.equal(typeof restore,'function','Missing required backup restore export');" : "assert.equal(restore,undefined,'Older layouts are verification-only');"}
 const input=${JSON.stringify(input)};
 fs.copyFileSync(scratch+'/invalid.tgz',input);
 await assert.rejects(verify(input),/Global PAX headers cannot change entry identity/);
@@ -125,6 +126,12 @@ if(restore){
  }finally{fsp.rm=originalRm;syncBuiltinESMExports();}
  assert.equal(cleanupFailures,1);assert.deepEqual(log,[]);
  assert.equal(fs.readFileSync(target+'/b/payload/posix/config/payload','utf8'),'saved');
+ const payload=target+'/b/payload/posix/config/payload';
+ const beforeRetry=fs.statSync(payload,{bigint:true});
+ await assert.rejects(restore({log(value){log.push(value)}},{archive:input,target,json:false}),/Backup restore target directory must be empty/);
+ const afterRetry=fs.statSync(payload,{bigint:true});
+ assert.equal(afterRetry.ino,beforeRetry.ino);assert.equal(afterRetry.mtimeNs,beforeRetry.mtimeNs);
+ assert.equal(fs.readFileSync(payload,'utf8'),'saved');assert.deepEqual(log,[]);
  const retained=fs.readdirSync(process.env.TMPDIR);assert.equal(retained.length,1);
  assert.match(retained[0],/^nemoclaw-backup-input-/);
  fs.rmSync(process.env.TMPDIR+'/'+retained[0],{recursive:true});

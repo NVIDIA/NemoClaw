@@ -83,7 +83,7 @@ if not 0 < peak <= 384 * 1024:
   for (const npm of npmRoots) proof("managed-npm-archive-proof.mts", npm);
   for (const runtime of runtimeRoots) {
     proof("managed-worker-archive-proof.mts", path.join(runtime, "node_modules/openclaw/dist"));
-    proof("openclaw-backup-archive-proof.mts", runtime);
+    proof("../support/openclaw-backup-archive-proof.mts", runtime);
     proof("managed-embedded-archive-proof.mts", runtime);
   }
   const limitBytes = Number(fs.readFileSync("/sys/fs/cgroup/memory.max", "utf8"));

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { archive, record } from "./backup-archive-fixture.ts";
+import { archive, record } from "../helpers/backup-archive-fixture.ts";
 
 const runtime = path.resolve(process.argv[2]!);
 const cli = path.join(runtime, "node_modules/openclaw/openclaw.mjs");
@@ -17,6 +17,29 @@ const version = JSON.parse(
 const storageSupported = version === "2026.10.5";
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-backup-caller-"));
 const deadline = Date.now() + 120_000;
+
+function observeRestoredPayload(filename: string, links: string[]) {
+  const descriptor = fs.openSync(filename, "r");
+  try {
+    const info = fs.fstatSync(descriptor, { bigint: true });
+    return {
+      inode: info.ino,
+      modified: info.mtimeNs,
+      contents: fs.readFileSync(descriptor, "utf8"),
+      links: links.map((link) => {
+        const info = fs.lstatSync(link, { bigint: true });
+        return {
+          inode: info.ino,
+          mode: info.mode,
+          modified: info.mtimeNs,
+          target: info.isSymbolicLink() ? fs.readlinkSync(link) : null,
+        };
+      }),
+    };
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
 
 try {
   const state = path.join(directory, "state");
@@ -50,7 +73,13 @@ try {
     OPENCLAW_STATE_DIR: state,
     NODE_DISABLE_COMPILE_CACHE: "1",
   };
-  function run(args: string[], success = true) {
+  function run(
+    args: string[],
+    success = true,
+    expectedFailure = storageSupported
+      ? /global header changes member identity/
+      : /Global PAX headers cannot change entry identity/,
+  ) {
     const started = Date.now();
     const remaining = Math.min(30_000, deadline - started);
     assert.ok(remaining > 0, "Backup caller proof exceeded its total deadline");
@@ -68,7 +97,14 @@ try {
     assert.ifError(result.error);
     assert.equal(result.signal, null);
     assert.equal(result.status === 0, success, result.stderr);
-    if (!success) assert.match(result.stderr, /Global PAX headers cannot change entry identity/);
+    if (!success) {
+      if (args.includes("--json")) {
+        const failure = JSON.parse(result.stdout);
+        assert.equal(failure.ok, false);
+        assert.equal(failure.error.type, "cli_error");
+        assert.match(failure.error.message, expectedFailure);
+      } else assert.match(result.stderr, expectedFailure);
+    }
   }
   if (storageSupported) run(["storage", "init", "test"]);
   const asset = "b/payload/posix/config";
@@ -104,6 +140,16 @@ try {
     ]),
   );
   const filename = path.join(directory, "backup.tgz");
+  if (storageSupported) {
+    // Reach the separate tar extraction used to verify SQLite snapshots.
+    const snapshot = archive(
+      [{ name: asset + "/state/openclaw.sqlite", body: Buffer.alloc(512) }],
+      { ...manifest, externalSymbolicLinks: [] },
+    );
+    fs.writeFileSync(filename, gzipSync(snapshot));
+    run(["backup", "verify", filename], false, /invalid database header/);
+    assert.deepEqual(fs.readdirSync(scratch), []);
+  }
   const modern = path.join(directory, "created-by-cli.tgz");
   const modernTarget = path.join(directory, "created-by-cli");
   run(["backup", "create", "--only-config", "--verify", "--output", modern]);
@@ -144,7 +190,8 @@ import path from "node:path";
 import { syncBuiltinESMExports } from "node:module";
 const rm = fs.rm;
 fs.rm = async (target, ...args) => {
-  if (path.basename(String(target)).startsWith("nemoclaw-backup-input-"))
+  if (path.basename(String(target)).startsWith("nemoclaw-backup-input-") ||
+      path.basename(String(target)).startsWith(".openclaw-restore-"))
     throw new Error("forced staging cleanup failure");
   return rm(target, ...args);
 };
@@ -186,9 +233,22 @@ syncBuiltinESMExports();
       },
     });
   }
-  assert.equal(fs.readFileSync(path.join(cleanupTarget, asset, "alias"), "utf8"), "saved");
+  const restoredFile = path.join(cleanupTarget, asset, longName);
+  const restoredLinks = ["alias", "dangling", "external"].map((name) =>
+    path.join(cleanupTarget, asset, name),
+  );
+  const beforeRetry = observeRestoredPayload(restoredFile, restoredLinks);
+  assert.equal(beforeRetry.contents, "saved");
+  run(
+    ["backup", "restore", filename, "--target", cleanupTarget, "--json"],
+    false,
+    /Backup restore target directory must be empty/,
+  );
+  assert.deepEqual(observeRestoredPayload(restoredFile, restoredLinks), beforeRetry);
   assert.equal(
-    fs.readdirSync(scratch).filter((name) => name.startsWith("nemoclaw-backup-input-")).length,
+    storageSupported
+      ? fs.readdirSync(cleanupTarget).filter((name) => name.startsWith(".openclaw-restore-")).length
+      : fs.readdirSync(scratch).filter((name) => name.startsWith("nemoclaw-backup-input-")).length,
     1,
   );
   console.log(
@@ -199,6 +259,7 @@ syncBuiltinESMExports();
       createRoundTrip: "pass",
       cleanup: "pass",
       appliedRestoreCleanupFailure: "reported without success output",
+      retryAfterAppliedCleanupFailure: "rejected without changing the restored payload",
       retry: "pass",
     }),
   );
