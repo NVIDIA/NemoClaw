@@ -18,7 +18,7 @@ Refer to [the overview](../../docs/about/overview.md) for implemented boundaries
 
 ### Changes Since v0.1.0-rc.7
 
-No change since `fa6f2638c4`, the commit that `v0.1.0-rc.7` tagged, has reached `v1` yet.
+- Agent images, the SDK, and providers use [NeMo Fabric v0.7.1](https://github.com/NVIDIA/NeMo-Fabric/releases/tag/v0.7.1), with its updated adapter dependencies and catalog. The OpenClaw image remains at supported version 2026.9.34.
 
 ### Changes in v0.1.0-rc.7
 
