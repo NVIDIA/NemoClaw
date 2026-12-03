@@ -153,9 +153,17 @@ export function patchNpmArchiveIngress(root: string): void {
   if (manifest.name !== "npm" || !["12.0.2", "12.2.1"].includes(manifest.version))
     throw new Error("Unreviewed npm archive ingress version");
   const tarManifest = path.join(root, "node_modules/tar/package.json");
-  const tar8 =
-    fs.existsSync(tarManifest) &&
-    JSON.parse(fs.readFileSync(tarManifest, "utf8")).version === MANAGED_TAR_VERSION;
+  const hasTarManifest = fs.existsSync(tarManifest);
+  const tarVersion: unknown = hasTarManifest
+    ? JSON.parse(fs.readFileSync(tarManifest, "utf8")).version
+    : undefined;
+  if (
+    hasTarManifest &&
+    (typeof tarVersion !== "string" ||
+      (!/^7\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tarVersion) && tarVersion !== MANAGED_TAR_VERSION))
+  )
+    throw new Error("Unreviewed npm tar archive ingress version");
+  const tar8 = tarVersion === MANAGED_TAR_VERSION;
   if (tar8) {
     const originalRange = manifest.version === "12.0.2" ? "^7.5.19" : "^7.5.22";
     if (![originalRange, MANAGED_TAR_VERSION].includes(manifest.dependencies?.tar))

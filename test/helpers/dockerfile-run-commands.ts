@@ -284,7 +284,7 @@ export function requireReviewedDockerfileRunCommands(
     command === "node /scripts/patch-bundled-npm-tar.mts" &&
     (invocation === tarInvocation || invocation === tarInvocation + " --managed")
   ) {
-    reviewedBodies.add(tarInvocation);
+    if (!requiredArguments.includes("--managed")) reviewedBodies.add(tarInvocation);
     reviewedBodies.add(tarInvocation + " --managed");
   }
   const finalNpmRepairs = [

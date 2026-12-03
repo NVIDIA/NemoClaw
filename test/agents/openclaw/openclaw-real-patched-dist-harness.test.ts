@@ -4,6 +4,7 @@
 import { spawnSync } from "node:child_process";
 import {
   qualifyArchiveCallers,
+  prepareTarExtractionCallers,
   verifyTarExtractionCallers,
 } from "../../helpers/openclaw-archive-caller-qualification";
 import crypto from "node:crypto";
@@ -636,7 +637,9 @@ describe.skipIf(process.env.NEMOCLAW_REAL_OPENCLAW_DIST_HARNESS !== "1")(
             }),
             "install the reviewed migration lock without scripts",
           );
-          verifyTarExtractionCallers(resolveRealOpenClawNodeRuntime().executable, runtime);
+          const executable = resolveRealOpenClawNodeRuntime().executable;
+          prepareTarExtractionCallers(executable, runtime);
+          verifyTarExtractionCallers(executable, runtime);
         } finally {
           fs.rmSync(runtime, { recursive: true, force: true });
         }

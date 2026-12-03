@@ -40,7 +40,7 @@ export function qualifyArchiveCallers(executable: string, runtime: string): void
 }
 
 // Install the same caller migration as the image before exercising tar 8.
-export function verifyTarExtractionCallers(executable: string, runtime: string): void {
+export function prepareTarExtractionCallers(executable: string, runtime: string): void {
   const dist = path.join(runtime, "node_modules/openclaw/dist");
   const version = JSON.parse(fs.readFileSync(path.join(dist, "../package.json"), "utf8")).version;
   const prepare = spawnSync(
@@ -56,6 +56,10 @@ export function verifyTarExtractionCallers(executable: string, runtime: string):
     throw new Error(
       `Managed tar caller preparation failed: ${prepare.error?.message ?? prepare.stderr}`,
     );
+}
+
+// Verify the caller output without applying a missing migration.
+export function verifyTarExtractionCallers(executable: string, runtime: string): void {
   const proof = spawnSync(
     executable,
     [path.join(import.meta.dirname, "openclaw-tar-extraction-proof.mts"), runtime],

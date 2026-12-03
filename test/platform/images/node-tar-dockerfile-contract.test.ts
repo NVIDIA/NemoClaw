@@ -71,6 +71,7 @@ const dockerfiles = [
 ] as const;
 const patchCommand = "node /scripts/patch-bundled-npm-tar.mts";
 const npmRootArguments = ["--npm-root", "/usr/local/lib/node_modules/npm"] as const;
+const managedTarArguments = [...npmRootArguments, "--managed"] as const;
 const reviewedNpmArchivePath = "/tmp/npm-12.0.2.tgz";
 const reviewedNpmUpgradeArguments = [
   ...npmRootArguments,
@@ -452,8 +453,18 @@ describe("node-tar image remediation contract", () => {
       const patchRuns = requireReviewedDockerfileRunCommands(
         source,
         patchCommand,
-        file === "agents/hermes/Dockerfile" ? hermesFinalPatchArguments : npmRootArguments,
+        file === "agents/hermes/Dockerfile"
+          ? hermesFinalPatchArguments
+          : file.endsWith(".base")
+            ? npmRootArguments
+            : managedTarArguments,
         entry.patchCount,
+      );
+      // Bases first repair bootstrap npm 11, then require tar 8 on the reviewed npm 12 tree.
+      requireSingleReviewedDockerfileRunCommand(
+        patchRuns.at(-1)!.instruction.text,
+        patchCommand,
+        file === "agents/hermes/Dockerfile" ? hermesFinalPatchArguments : managedTarArguments,
       );
       const firstPatchRun = patchRuns[0]!.commandStart;
       const lastPatchRun = patchRuns.at(-1)!.commandStart;
@@ -593,7 +604,7 @@ describe("reviewed npm image remediation contract", () => {
     const tarRun = requireSingleReviewedDockerfileRunCommand(
       npm12.source,
       patchCommand,
-      npmRootArguments,
+      managedTarArguments,
     ).commandStart;
     const braceRun = npm12.source.indexOf("node /scripts/patch-bundled-npm-brace-expansion.mts");
     const ipAddressRun = npm12.source.indexOf("node /scripts/lib/patch-bundled-npm-ip-address.mts");
