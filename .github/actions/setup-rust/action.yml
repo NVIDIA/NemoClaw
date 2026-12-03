@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 name: Set up Rust
-description: Install rustup where it is missing, pinned protoc and cargo-nextest, and restore third-party Rust artifacts.
+description: Install rustup where it is missing, keep only the pinned toolchain on GitHub-hosted runners, install pinned protoc and cargo-nextest, and restore third-party Rust artifacts.
 inputs:
   platform:
     description: Bundle platform.
@@ -46,6 +46,8 @@ runs:
         bin="${CARGO_HOME:-$HOME/.cargo}/bin"
         echo "$bin" >> "$GITHUB_PATH"
         "$bin/rustup" toolchain install --no-self-update
+    - name: Keep only the pinned Rust toolchain
+      uses: ./.github/actions/pinned-rust-toolchain
     - name: Restore verified downloads
       if: inputs.tools == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
