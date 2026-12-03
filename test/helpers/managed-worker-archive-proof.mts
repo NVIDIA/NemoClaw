@@ -7,7 +7,7 @@ import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { rawEntry, record } from "./backup-archive-fixture.ts";
+import { archive, linkDepthEntries, rawEntry, record } from "./backup-archive-fixture.ts";
 
 const dist = path.resolve(process.argv[2]!);
 const scratch = await fs.mkdtemp(path.join(os.tmpdir(), "nemoclaw-worker-proof-"));
@@ -47,6 +47,13 @@ try {
     /archive rejected/i,
   );
   assert.equal(await fs.stat(destination).catch(() => null), null);
+  await fs.writeFile(filename, gzipSync(archive(linkDepthEntries(65, "pax"))));
+  await assert.rejects(worker.n(filename, limits), /Links are not allowed/);
+  await assert.rejects(
+    worker.t({ tarballPath: filename, destination, limits, expectedBundleHash: "0".repeat(64) }),
+    /Links are not allowed/,
+  );
+  assert.equal(await fs.stat(destination).catch(() => null), null);
   await fs.writeFile(filename, valid);
   const manifest = await worker.n(filename, limits);
   await assert.rejects(
@@ -75,6 +82,7 @@ try {
   console.log(
     JSON.stringify({
       version,
+      advisory: "GHSA-xm6h-2993-3ch9",
       malformedMetadata: "rejected",
       manifestMismatch: "rejected",
       stagedIdentity: "preserved",
