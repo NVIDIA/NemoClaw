@@ -667,7 +667,9 @@ jobs:
           retention-days: 7
 
   # The contract and integration partitions again, with Terraform running the
-  # native test files instead of the bundle's OpenTofu. The providers, CLI, and
+  # native test files instead of the bundle's OpenTofu. Of the integration
+  # scenarios only the hand-written examples run, and each summary lists the
+  # ones that don't. The providers, CLI, and
   # SDK are the bundle's: NemoClaw ships and drives only OpenTofu, and
   # Terraform is a test tool here, so nothing in a bundle includes it. Advisory
   # until it has run green on v1; a failure shows as a failed job but doesn't
@@ -734,6 +736,18 @@ jobs:
           .build/ci/nemoclaw-build ci "$LAYER" \
             --partition "slice:${SHARD}/${SHARDS}" \
             --archive-file ".build/ci/${LAYER}.tar.zst"
+      - name: Summarize integration scenarios under Terraform
+        if: always() && matrix.layer == 'integration'
+        env:
+          RESULTS: ${{ runner.temp }}/hcl-integration-terraform/results.tsv
+        run: |
+          if [ -f "$RESULTS" ]; then
+            {
+              echo '| Integration scenario (Terraform) | Result |'
+              echo '|---|---|'
+              awk -F '\t' '{ printf "| `%s` | %s |\n", $1, $2 }' "$RESULTS"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Upload failed integration scenarios' evidence
         if: failure() && matrix.layer == 'integration'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

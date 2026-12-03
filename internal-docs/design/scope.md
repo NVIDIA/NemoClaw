@@ -47,7 +47,7 @@ NemoClaw's own promises are mapping desired state to resources, deployment state
 
 Hand-written HCL may run under OpenTofu or Terraform ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
 NemoClaw ships and drives only the bundled OpenTofu.
-CI also runs the contract and integration layers, which include the `travel` and `travel-team` HCL scenarios and the providers' `.tftest.hcl` files, under the Terraform version that [compatibility](../../docs/reference/compatibility.md#hand-written-hcl) states.
+CI also runs the providers' contract tests and the `travel` and `travel-team` integration scenarios under the Terraform version that [compatibility](../../docs/reference/compatibility.md#hand-written-hcl) states, as an advisory check.
 NemoClaw doesn't ship or require Terraform, and leaves a case unsupported, with its limit recorded, instead of working around a difference in Terraform.
 Legal review of Terraform's license for this use: pending.
 
@@ -119,7 +119,7 @@ Verify certificate trust in both directions independently of plaintext protocol 
 
 Use behavioral tests for ownership, observation failures, drift, replacement, partial creation, recovery, unchanged apply, export/reapply, and destroy.
 Exercise SDK apply, CLI export, SDK unchanged apply, and CLI destroy against the same state.
-Qualify the provider against pinned OpenTofu and the minimum supported Terraform, and use an explicitly verified bundle for deployment tests.
+Qualify the provider against pinned OpenTofu; Terraform stays advisory until the compatibility page lists a supported version. Use an explicitly verified bundle for deployment tests.
 Keep tests that need live resources opt-in; record a live run's revision, platform, and environment in its CI results or the commit that relies on it.
 Compilation alone does not qualify migration or platforms.
 Tests cover NemoClaw's promises, not whether upstream components enforce their own behavior.
