@@ -29,15 +29,23 @@ pub fn documentation_revision(root: &Path) {
     // actions/checkout makes, needs no watch on it: packing references doesn't
     // move HEAD. A branch that exists only in packed-refs gets its own file
     // again at its next commit, so watch the directory where Git creates it.
+    // A reftable repository records each reference update in a new table that
+    // it lists in reftable/tables.list, and its HEAD and refs/heads files are
+    // placeholders that a commit doesn't change.
     let branch = git(&["symbolic-ref", "--quiet", "HEAD"]);
-    for name in ["HEAD", "packed-refs"].into_iter().chain(branch.as_deref()) {
+    let optional = ["packed-refs", "reftable/tables.list"];
+    for name in ["HEAD"]
+        .into_iter()
+        .chain(optional)
+        .chain(branch.as_deref())
+    {
         let Some(path) = git(&["rev-parse", "--git-path", name]) else {
             continue;
         };
         let path = root.join(path);
         let watched = if path.exists() {
             Some(path.as_path())
-        } else if name == "packed-refs" {
+        } else if optional.contains(&name) {
             None
         } else {
             path.ancestors()

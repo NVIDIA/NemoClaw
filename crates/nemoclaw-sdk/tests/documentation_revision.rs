@@ -20,7 +20,8 @@ struct Build {
 }
 
 impl Checkout {
-    fn new() -> Self {
+    /// `init` adds options to `git init`, such as a reference format.
+    fn new(init: &[&str]) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let sdk = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -54,7 +55,7 @@ impl Checkout {
             fs::write(path, contents).unwrap();
         }
         let checkout = Self(dir);
-        checkout.git(&["init", "--quiet", "--initial-branch", "main"]);
+        checkout.git(&[&["init", "--quiet", "--initial-branch", "main"][..], init].concat());
         checkout.git(&["add", "--all"]);
         checkout.git(&["commit", "--quiet", "--message", "probe"]);
         checkout
@@ -127,7 +128,7 @@ impl Checkout {
 // file, and checks out a pull request's merge commit without a branch.
 #[test]
 fn a_second_build_of_a_detached_checkout_without_packed_refs_reuses_the_library() {
-    let checkout = Checkout::new();
+    let checkout = Checkout::new(&[]);
     checkout.git(&["checkout", "--quiet", "--detach"]);
     assert!(
         !checkout.path().join(".git/packed-refs").exists(),
@@ -148,13 +149,44 @@ fn a_second_build_of_a_detached_checkout_without_packed_refs_reuses_the_library(
 // writes the branch's file again.
 #[test]
 fn a_commit_to_a_packed_branch_rebuilds_with_the_new_revision() {
-    let checkout = Checkout::new();
+    let checkout = Checkout::new(&[]);
     checkout.git(&["pack-refs", "--all"]);
     assert!(
         !checkout.path().join(".git/refs/heads/main").exists(),
         "the branch exists only in packed-refs"
     );
     checkout.build();
+    checkout.git(&["commit", "--quiet", "--allow-empty", "--message", "next"]);
+    let commit = checkout.git(&["rev-parse", "HEAD"]);
+    let build = checkout.build();
+    assert!(!build.reused, "the commit rebuilds the library");
+    assert_eq!(build.revision, commit, "the build records the new commit");
+}
+
+/// Whether this Git creates reftable repositories, which Git 2.45 added.
+fn git_creates_reftable_repositories() -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    Command::new("git")
+        .args(["init", "--quiet", "--ref-format=reftable"])
+        .arg(dir.path())
+        .output()
+        .unwrap()
+        .status
+        .success()
+}
+
+// A reftable repository records each reference update in a new table that it
+// lists in reftable/tables.list, and its HEAD and refs/heads files are
+// placeholders that a commit doesn't change.
+#[test]
+fn a_commit_in_a_reftable_repository_rebuilds_with_the_new_revision() {
+    if !git_creates_reftable_repositories() {
+        eprintln!("skipping: this Git can't create reftable repositories, which Git 2.45 added");
+        return;
+    }
+    let checkout = Checkout::new(&["--ref-format=reftable"]);
+    checkout.build();
+    assert!(checkout.build().reused, "a second build reuses the library");
     checkout.git(&["commit", "--quiet", "--allow-empty", "--message", "next"]);
     let commit = checkout.git(&["rev-parse", "HEAD"]);
     let build = checkout.build();
