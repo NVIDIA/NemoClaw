@@ -33,20 +33,27 @@ function writeLock(tarFields: object = {}, npmVersion = "12.2.1"): void {
     },
   });
 }
+function snapshotFile(file: string): string {
+  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  try {
+    return fs.readFileSync(descriptor).toString("base64");
+  } finally {
+    fs.closeSync(descriptor);
+  }
+}
 function snapshot(directory: string): unknown[] {
   return fs
-    .readdirSync(directory)
-    .sort()
-    .map((name) => {
-      const file = path.join(directory, name);
-      const stat = fs.lstatSync(file);
+    .readdirSync(directory, { withFileTypes: true })
+    .sort((left, right) => left.name.localeCompare(right.name))
+    .map((entry) => {
+      const file = path.join(directory, entry.name);
       return [
-        name,
-        stat.isSymbolicLink()
+        entry.name,
+        entry.isSymbolicLink()
           ? ["link", fs.readlinkSync(file)]
-          : stat.isDirectory()
+          : entry.isDirectory()
             ? snapshot(file)
-            : fs.readFileSync(file).toString("base64"),
+            : snapshotFile(file),
       ];
     });
 }
