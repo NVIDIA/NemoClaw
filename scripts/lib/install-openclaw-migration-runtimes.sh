@@ -27,6 +27,9 @@ case "${1:-}" in
       npm --prefix "$migration_root" ci --ignore-scripts --omit=dev --no-audit --no-fund --no-progress \
         --userconfig /dev/null --registry https://registry.npmjs.org/
       node /scripts/lib/remediate-openclaw-runtime-dependencies.mts --prefix "$migration_root"
+      if [ -d "$migration_root/node_modules/npm" ]; then
+        node /scripts/lib/patch-npm-archive-ingress.mts "$migration_root/node_modules/npm"
+      fi
     done
     ;;
   materialize)
@@ -44,6 +47,7 @@ case "${1:-}" in
         --lock-sha256 "$migration_lock" --lockfile "$migration_root/package-lock.json" \
         --install-root "$migration_root" --label "OpenClaw migration $migration_version"
       node /scripts/lib/patch-openclaw-plugin-source-root.mts "$migration_root/node_modules/openclaw/dist"
+      node /scripts/lib/patch-openclaw-archive-ingress.mts "$migration_root/node_modules/openclaw/dist" "$migration_version"
       chown -R root:root "$migration_root"
       chmod -R a+rX,go-w "$migration_root"
     done
