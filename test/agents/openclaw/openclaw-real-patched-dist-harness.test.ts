@@ -1468,6 +1468,18 @@ try {
             "[]",
             "all modified worker modules parse",
           );
+          requireSpawnSuccess(
+            spawnSync(
+              "python3",
+              [
+                path.join(REPO_ROOT, "test/helpers/openclaw-backup-roundtrip.py"),
+                nodeRuntime.executable,
+                dist,
+              ],
+              { encoding: "utf8", timeout: REAL_DIST_TIMEOUT_MS },
+            ),
+            "verify and restore a sample backup",
+          );
           verifyRuntimeGraph();
         } finally {
           fs.rmSync(tmp, { recursive: true, force: true });

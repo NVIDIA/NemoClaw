@@ -48,13 +48,16 @@ function remediatePluginDependencies(
   packages: Record<string, LockEntry>,
   updateLock: boolean,
 ): void {
-  for (const name of ["discord", "googlechat", "slack"]) {
+  for (const name of ["discord", "googlechat", "slack", "whatsapp"]) {
     const location = `node_modules/@openclaw/${name}`;
     if (packages[location]?.version !== "2026.10.5") continue;
-    const dependencies: Record<string, keyof typeof PLUGIN_SECURITY_REPLACEMENTS> = {
-      [`${location}/node_modules/zod`]: "zod",
-    };
-    if (name !== "googlechat") dependencies[`${location}/node_modules/undici`] = "undici";
+    const dependencies: Record<string, keyof typeof PLUGIN_SECURITY_REPLACEMENTS> =
+      name === "whatsapp"
+        ? { [`${location}/node_modules/baileys/node_modules/ws`]: "ws" }
+        : { [`${location}/node_modules/zod`]: "zod" };
+    if (name === "discord") dependencies[`${location}/node_modules/ws`] = "ws";
+    if (name !== "googlechat" && name !== "whatsapp")
+      dependencies[`${location}/node_modules/undici`] = "undici";
     if (name === "discord")
       dependencies[`${location}/node_modules/@discord/embedded-app-sdk/node_modules/zod`] = "zod";
     if (name === "slack") {
