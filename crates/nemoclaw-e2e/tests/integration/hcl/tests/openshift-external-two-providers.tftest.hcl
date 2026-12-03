@@ -45,13 +45,13 @@ run "verify" {
   assert {
     condition = alltrue([
       for binding in [
-        openshell_inference.inference_hosted-c4e0eaf0aec175f0ea4ab622,
-        openshell_inference.inference_nvidia-c9cdda012560b1cdf6d4dedd,
-        openshell_inference.inference_nvidia-49bf0fef1bee1c795073a288,
+        openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a,
+        openshell_inference.inference_nvidia-1242e9116edd45f5aafb2e57,
+        openshell_inference.inference_nvidia-f9b316f8116d8689273b8951,
       ] :
       module.observed.registrations[binding.registration].credentials == { (binding.sandbox_env) = "env:${binding.server.credential_env}" }
       && contains(values(module.observed.registrations[binding.registration].config), binding.server.endpoint)
-    ]) && openshell_inference.inference_hosted-c4e0eaf0aec175f0ea4ab622.api == "openai-completions"
+    ]) && openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a.api == "openai-completions"
     error_message = "A registration's API, base URL, or credential differs from its provider."
   }
 
@@ -59,7 +59,7 @@ run "verify" {
   # the Hermes sandbox names only its own NVIDIA binding.
   assert {
     condition = (
-      contains(module.observed.agents.assistant.providers, openshell_inference.inference_hosted-c4e0eaf0aec175f0ea4ab622.registration)
+      contains(module.observed.agents.assistant.providers, openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a.registration)
       && length(module.observed.agents.assistant.providers) == 2
       && length(module.observed.agents.researcher.providers) == 1
       && length(setintersection(module.observed.agents.assistant.providers, module.observed.agents.researcher.providers)) == 0
@@ -72,7 +72,7 @@ run "verify" {
     condition = (
       module.observed.agents.assistant.start.configuration == jsondecode(terraform_data.agent_assistant.input)
       && module.observed.agents.researcher.start.configuration == jsondecode(terraform_data.agent_researcher.input)
-      && module.observed.agents.assistant.start.configuration.models.smart.api_key_env == openshell_inference.inference_hosted-c4e0eaf0aec175f0ea4ab622.sandbox_env
+      && module.observed.agents.assistant.start.configuration.models.smart.api_key_env == openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a.sandbox_env
       && module.observed.agents.assistant.start.configuration.models.default == module.observed.agents.assistant.start.configuration.models.smart
       && module.observed.http.requests == []
     )

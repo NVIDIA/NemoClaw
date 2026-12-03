@@ -192,8 +192,10 @@ COPY --from=harness-wheels /provenance.json /opt/nemoclaw/provenance.json
 COPY image/fabric/catalog.py image/fabric/runtime_metadata.py image/fabric/runtime.json /opt/nemoclaw/
 # Commands run in the sandbox, such as through openshell sandbox exec, find
 # Fabric's sandbox host on the default PATH.
+# Local adapters start in this workspace even when no volume is mounted there.
 RUN ln -s /opt/fabric/bin/fabric-agent-ctl /usr/local/bin/fabric-agent-ctl \
-    && install -d -m 0755 /opt/nemoclaw/source/codex /opt/nemoclaw/source/deepagents /opt/nemoclaw/source/hf-xet
+    && install -d -m 0755 /opt/nemoclaw/source/codex /opt/nemoclaw/source/deepagents /opt/nemoclaw/source/hf-xet \
+    && install -d -m 0755 -o 10001 -g 10001 /sandbox/workspace
 # Fabric runs Python adapters with this interpreter.
 ENV ADAPTER_PYTHON=/opt/fabric/bin/python
 

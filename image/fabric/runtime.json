@@ -5,7 +5,7 @@
   ],
   "environment": {
     "ADAPTER_PYTHON": "/opt/fabric/bin/python",
-    "FABRIC_HOST_SOCKET": "/sandbox/artifacts/fabric.sock",
+    "FABRIC_HOST_SOCKET": "/tmp/fabric.sock",
     "HOME": "/sandbox",
     "TMPDIR": "/tmp",
     "XDG_CACHE_HOME": "/sandbox/.cache",
