@@ -34,7 +34,7 @@ cp "$kit"/tarballs/*.tar.gz "$BUN_BUILD_CACHE_DIR/tarballs/"
 
 Edit the desired library source in `vendor/WebKit`. To exercise a visible change, append a marker to the invalid-radix error in `Source/JavaScriptCore/runtime/NumberPrototype.cpp`.
 
-The local Linux build uses system ICU. When the builder's ICU differs from the target image, link the builder's static ICU archives by replacing the Linux ICU link flags in `scripts/build/bun.ts` as follows.
+The shipped runtime reports ICU 78.3. The kit includes its original `icu4c-78.3-sources.tgz` and WebKit's matching `icu/` patch, compression script and data selection. The Linux release steps are in WebKit's top-level `Dockerfile`. The local Linux build uses system ICU. The validation builder used Ubuntu 22.04 ICU 70. When the builder's ICU differs from the target image, link the builder's static ICU archives by replacing the Linux ICU link flags in `scripts/build/bun.ts` as follows.
 
 ```sh
 sed -i 's/libs.push("-licudata", "-licui18n", "-licuuc");/libs.push("-Wl,-Bstatic,--start-group", "-licui18n", "-licuuc", "-licudata", "-Wl,--end-group,-Bdynamic");/' scripts/build/bun.ts

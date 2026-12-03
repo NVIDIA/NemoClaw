@@ -444,7 +444,7 @@ RUN mkdir -p /opt/opencode/adapters/typescript \
 FROM ${PYTHON_IMAGE} AS bun-relink-sources
 ARG SOURCE_DATE_EPOCH=1789516800
 RUN apt-get update && apt-get install -y --no-install-recommends git xz-utils
-COPY --from=sources --chmod=0644 /bun.tar.gz /bun-rust-src.tar.xz /out/
+COPY --from=sources --chmod=0644 /bun.tar.gz /bun-rust-src.tar.xz /icu4c-78.3-sources.tgz /out/
 COPY --from=sources --chmod=0644 \
     /boringssl-4c9de21ff614bd65.tar.gz \
     /brotli-27f9ec806f9750c6.tar.gz \
@@ -490,8 +490,9 @@ RUN set -eu; \
     git init -q /webkit; cd /webkit; git remote add origin https://github.com/oven-sh/WebKit.git; \
     git fetch --filter=blob:none --depth=1 origin "$revision"; \
     git sparse-checkout set Source/JavaScriptCore Source/WTF Source/bmalloc Source/cmake Source/ThirdParty \
-        Tools/Scripts Tools/CMakeLibraries Tools/TestWebKitAPI; \
+        Tools/Scripts Tools/CMakeLibraries Tools/TestWebKitAPI icu .github/scripts; \
     git checkout --detach FETCH_HEAD; test "$(git rev-parse HEAD)" = "$revision"; \
+    python3 -c 'import json; print(json.load(open("icu/source.json"))["sha256"], "/out/icu4c-78.3-sources.tgz")' | sha256sum --check; \
     tar --exclude=.git --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 \
         -I 'gzip -n' -cf /out/webkit.tar.gz .; \
     printf '%s\n' "$revision" > /out/WEBKIT_REVISION
