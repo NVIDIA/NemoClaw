@@ -3,11 +3,6 @@
 
 import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
 import fs from "node:fs";
-import { randomUUID } from "node:crypto";
-import { parseOpenShellSandboxId } from "../../../src/lib/adapters/openshell/sandbox-identity.ts";
-import { hashCredential } from "../../../src/lib/security/credential-hash.ts";
-import { registerSandbox, removeSandbox } from "../../../src/lib/state/registry.ts";
-import { makePlan, tgBinding, tgChannel } from "../../helpers/messaging-conflict-fixtures.ts";
 import os from "node:os";
 import path from "node:path";
 import { execTimeout, testTimeoutOptions } from "../../helpers/timeouts";
@@ -28,6 +23,9 @@ import {
 } from "../fixtures/gateway-providers.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
+  acceptForcedTelegramRebuild,
+  readSandboxId,
+  registerTelegramPeer,
   openClawHasConfiguredTelegram,
   telegramArtifactContainsCredential,
   type OpenClawTelegramState,
@@ -265,18 +263,6 @@ async function expectSandboxReady(
     `${SANDBOX_NAME} was not Ready:\n${resultText(result)}`,
   ).toBe(true);
   return result;
-}
-
-async function sandboxId(sandbox: SandboxClient, artifactName: string): Promise<string> {
-  const get = await sandbox.openshell(["sandbox", "get", SANDBOX_NAME], {
-    artifactName,
-    env: sandboxAccessEnv(),
-    timeoutMs: COMMAND_TIMEOUT_MS,
-  });
-  assertExitZero(get, "read OpenShell sandbox identity");
-  const id = parseOpenShellSandboxId(resultText(get));
-  if (!id) throw new Error("OpenShell did not return a sandbox ID");
-  return id;
 }
 
 async function expectProvider(
@@ -538,44 +524,18 @@ test(
     expectHostTelegramConfig("after channels add");
     expectHostTelegramPlan("active", "after channels add");
 
-    // The peer needs an active registry plan for the comparison, but no polling
-    // process. Only the target sandbox is created and rebuilt on this gateway.
-    const peer = `e2e-telegram-peer-${randomUUID().slice(0, 8)}`;
-    const plan = makePlan(peer, {
-      channels: [tgChannel()],
-      credentialBindings: [
-        {
-          ...tgBinding(hashCredential(TELEGRAM_TOKEN) ?? undefined),
-          providerName: `${peer}-telegram-bridge`,
-        },
-      ],
-    });
-    registerSandbox({ name: peer, agent: "openclaw", messaging: { schemaVersion: 1, plan } });
-    cleanup.add("remove Telegram peer registry fixture", async () => {
-      removeSandbox(peer);
-    });
-    const beforeRebuildId = await sandboxId(sandbox, "phase-3-id-before-offered-rebuild");
+    const peer = registerTelegramPeer(cleanup, TELEGRAM_TOKEN);
+    const beforeRebuildId = await readSandboxId(
+      sandbox,
+      SANDBOX_NAME,
+      "phase-3-id-before-offered-rebuild",
+    );
     const baselineRequestCountBeforeCredentialReuseRebuild = baseline.requests().length;
-    // The Ubuntu lane's script(1) gives the CLI a terminal. All channel inputs
-    // are supplied above, so the only answer is to the offered rebuild.
-    const offered = await host.command(
-      "script",
-      [
-        "-qec",
-        'exec "$NEMOCLAW_CLI_BIN" "$NEMOCLAW_SANDBOX_NAME" channels add telegram --force',
-        "/dev/null",
-      ],
-      {
-        artifactName: "phase-3-forced-add-and-offered-rebuild",
-        env: channelEnv({
-          NEMOCLAW_CLI_BIN: host.commandPath,
-          NEMOCLAW_NON_INTERACTIVE: "0",
-          TELEGRAM_GROUP_POLICY: "open",
-        }),
-        redactionValues: secretsToRedact,
-        stdin: { text: "y\n" },
-        timeoutMs: REBUILD_TIMEOUT_MS,
-      },
+    const offered = await acceptForcedTelegramRebuild(
+      host,
+      channelEnv(),
+      secretsToRedact,
+      "phase-3-forced-add-and-offered-rebuild",
     );
     assertExitZero(offered, "forced Telegram add and its offered rebuild");
     expect(resultText(offered)).toContain(
@@ -609,7 +569,11 @@ test(
         activeTelegram.runtimeCredentialState === "revision-scoped" &&
         activeTelegram.gatewayCredentialReady === true,
     ).toBe(true);
-    const replacementId = await sandboxId(sandbox, "phase-4-id-after-offered-rebuild");
+    const replacementId = await readSandboxId(
+      sandbox,
+      SANDBOX_NAME,
+      "phase-4-id-after-offered-rebuild",
+    );
     expect(replacementId).not.toBe(beforeRebuildId);
     const refused = await host.nemoclaw([SANDBOX_NAME, "rebuild", "--yes"], {
       artifactName: "phase-4-standalone-rebuild-refused",
@@ -619,7 +583,9 @@ test(
     });
     expect(refused.exitCode).toBe(1);
     expect(resultText(refused)).toContain(`Sandbox '${peer}' uses the same telegram credential`);
-    expect(await sandboxId(sandbox, "phase-4-id-after-refusal")).toBe(replacementId);
+    expect(await readSandboxId(sandbox, SANDBOX_NAME, "phase-4-id-after-refusal")).toBe(
+      replacementId,
+    );
     await expectProvider(host, "present", "phase-4-provider-get-after-add");
     expectHostTelegramConfig("after add+rebuild");
     expectHostTelegramPlan("active", "after add+rebuild");

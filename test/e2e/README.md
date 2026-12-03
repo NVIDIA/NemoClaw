@@ -3111,6 +3111,10 @@ Job cleanup and artifact redaction do not revoke the key or erase a copy made by
 Rotate or revoke the key in its issuing provider to remove later access.
 Hermes interactive OAuth evidence is also deferred for Slice 2 (#12589).
 
+The Hermes shard of `channels-stop-start` also exercises the rebuild offered by an interactive `channels add telegram --force`.
+A registry peer holds the hash of the fixture token. The target accepts the offer, compares the OpenShell sandbox IDs, and reads `platforms.telegram.enabled` from the replacement's Hermes configuration.
+CLI tests cover which active channels block the offer and the recovery command for an incomplete comparison.
+
 The native NVIDIA `hermes-inference-switch` target enrolls Discord, rebuilds
 the sandbox without host credential overrides, verifies the retained Discord
 settings, requires healthy `status --json` output from `nvidia-prod`, and runs a Hermes turn.

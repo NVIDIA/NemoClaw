@@ -8,6 +8,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  discordBinding,
+  discordChannel,
   makePlan,
   planEntry,
   slackBindings,
@@ -321,6 +323,68 @@ describe("channels add --force rebuild offer (#14072)", () => {
     await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
       "Rebuild aborted: messaging channel conflict.",
     );
+  });
+
+  it.each([
+    { local: "discord-hash", peer: undefined, recovery: "nemoclaw bob channels add discord" },
+    { local: undefined, peer: "discord-hash", recovery: "nemoclaw alpha channels add discord" },
+    {
+      local: "discord-hash",
+      peer: "discord-hash",
+      recovery: "Sandbox 'bob' uses the same discord credential",
+    },
+  ])(
+    "queues the Telegram match when Discord requires $recovery",
+    async ({ local, peer, recovery }) => {
+      const other = planEntry(
+        "bob",
+        makePlan("bob", {
+          channels: [tgChannel(), discordChannel()],
+          credentialBindings: [tgBinding(BOB_TELEGRAM_HASH), discordBinding(peer)],
+        }),
+      ) as SandboxEntry;
+      const plan = makePlan("alpha", {
+        channels: [discordChannel()],
+        credentialBindings: [discordBinding(local)],
+      });
+      arrangeSandboxes(other, { schemaVersion: 1, plan });
+
+      await addSandboxChannel("alpha", { channel: "telegram", force: true });
+
+      expect(alpha.messaging?.plan.channels.map(({ channelId }) => channelId)).toContain(
+        "telegram",
+      );
+      expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
+      expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+      expect(output()).toContain("Change queued (add 'telegram').");
+      expect(output()).toContain(recovery);
+      expect(output()).toContain("Sandbox 'bob' uses the same telegram credential");
+    },
+  );
+
+  it("offers the Telegram rebuild when a stopped Discord channel lacks a hash", async () => {
+    const other = planEntry(
+      "bob",
+      makePlan("bob", {
+        channels: [tgChannel(), discordChannel()],
+        credentialBindings: [tgBinding(BOB_TELEGRAM_HASH), discordBinding()],
+      }),
+    ) as SandboxEntry;
+    const plan = makePlan("alpha", {
+      channels: [{ ...discordChannel(), active: false, disabled: true }],
+      credentialBindings: [discordBinding()],
+      disabledChannels: ["discord"],
+    });
+    arrangeSandboxes(other, { schemaVersion: 1, plan });
+    rebuildRunsMessagingPreflight();
+
+    await addSandboxChannel("alpha", { channel: "telegram", force: true });
+
+    expect(alpha.messaging?.plan.disabledChannels).toContain("discord");
+    expect(alpha.messaging?.plan.channels).toContainEqual(
+      expect.objectContaining({ channelId: "discord", active: false, disabled: true }),
+    );
+    expect(policyChannelDependencies.rebuildSandbox).toHaveBeenCalledOnce();
   });
 
   it("queues a confirmed Slack bot match when the peer app hash is missing", async () => {

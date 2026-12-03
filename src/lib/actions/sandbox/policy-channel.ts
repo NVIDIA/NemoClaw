@@ -37,6 +37,7 @@ import {
   createBuiltInMessagingHookRegistry,
   createBuiltInRenderTemplateResolver,
   createMessagingPreEnableHookInputs,
+  planCredentialConflictChecks,
   describeCredentialConflict,
   findChannelConflicts,
   getMessagingManifestAvailabilityContext,
@@ -760,70 +761,82 @@ function bridgeProviderName(sandboxName: string, channelName: string, envKey: st
   return `${sandboxName}-${channelName}-bridge`;
 }
 
-// Detect whether another sandbox already uses one of this channel's
-// credentials. Mirrors the onboard.ts conflict check. Exits unless the add may
-// proceed, and returns the conflicts --force accepted so the offered rebuild
-// can carry exactly those. Never logs credential values. Conflict-detection
-// errors fail closed unless --force is set.
-async function checkChannelAddConflict(
+// An ordinary add checks just the acquired credentials, including cached
+// host-QR credentials. A forced add decides whether to offer a rebuild of
+// the entire plan. Only verified matches for this add can travel with it.
+function checkChannelAddConflict(
   sandboxName: string,
   channelName: string,
   acquired: Record<string, string>,
+  plan: SandboxMessagingPlan,
   force: boolean,
-): Promise<ConflictMatch[] | null> {
-  // Build credential hashes from the manifest's declared providerEnvKey values.
-  // This scopes the lookup to the channel's known credential keys, mirroring
-  // what planToConflictChannelRequests() produces from bindings. QR-only
-  // channels (e.g. WhatsApp) have no manifest credentials → early exit with no
-  // conflict possible. Unknown channelName → also exits early.
-  const channelManifest = createBuiltInChannelManifestRegistry()
-    .list()
-    .find((m) => m.id === channelName);
-  if (!channelManifest || channelManifest.credentials.length === 0) return [];
-
-  const credentialHashes: Record<string, string> = {};
-  for (const cred of channelManifest.credentials) {
-    const token = acquired[cred.providerEnvKey];
-    const hash = token ? hashCredential(token) : null;
-    if (hash) credentialHashes[cred.providerEnvKey] = hash;
-  }
-  if (Object.keys(credentialHashes).length === 0) return [];
-
-  let conflicts: ReturnType<typeof findChannelConflicts>;
+): Pick<OverriddenChannelConflicts, "accepted" | "credentialRecovery"> {
+  const accepted: AcceptedMessagingConflict[] = [];
+  const credentialRecovery: string[] = [];
+  let conflicts: ConflictMatch[];
   try {
-    conflicts = findChannelConflicts(
-      sandboxName,
-      [{ channel: channelName, credentialHashes }],
-      registry,
-    );
+    if (force) {
+      const { incompleteChannels, requests } = planCredentialConflictChecks(plan);
+      for (const channel of incompleteChannels) {
+        credentialRecovery.push(
+          `Refresh the missing credential identity with '${CLI_NAME} ${sandboxName} channels add ${channel}' using its intended credential.`,
+        );
+      }
+      conflicts = findChannelConflicts(sandboxName, requests, registry);
+    } else {
+      const credentialHashes = Object.fromEntries(
+        Object.entries(acquired).map(([key, token]) => [key, hashCredential(token)]),
+      );
+      conflicts = Object.keys(credentialHashes).length
+        ? findChannelConflicts(sandboxName, [{ channel: channelName, credentialHashes }], registry)
+        : [];
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`  Could not verify messaging channel conflicts for ${channelName}: ${message}`);
     if (force) {
       console.log("  --force: proceeding without a completed messaging channel conflict check.");
-      return null;
+      credentialRecovery.push("Correct the registry read error, then retry the credential check.");
+      return { accepted, credentialRecovery };
     }
     console.error(
       `  Aborting: resolve the messaging channel conflict check for ${channelName} or re-run with --force.`,
     );
     process.exit(1);
   }
-  if (conflicts.length === 0) return [];
-
+  let peerNeedsRefresh = false;
   for (const conflict of conflicts) {
     const message = describeCredentialConflict(conflict);
     if (!force) {
       console.error(`  Conflict: ${message}`);
+      continue;
+    }
+    console.log(
+      `  ${YW}⚠${R} ${message} Continuing may break both bridges (e.g. Telegram getUpdates 409).`,
+    );
+    if (hasVerifiedCredentialMatch(conflict)) {
+      if (conflict.channel === channelName) accepted.push(conflict);
+      else
+        credentialRecovery.push(
+          `Resolve the ${conflict.channel} credential conflict with '${conflict.sandbox}' before rebuilding. The override applies only to ${channelName}.`,
+        );
     } else {
-      console.log(
-        `  ${YW}⚠${R} ${message} Continuing may break both bridges (e.g. Telegram getUpdates 409).`,
+      peerNeedsRefresh = true;
+      credentialRecovery.push(
+        `Refresh the missing credential identity with '${CLI_NAME} ${conflict.sandbox} channels add ${conflict.channel}' using the peer's intended credential.`,
       );
     }
   }
-
-  if (force) {
-    console.log(`  --force: proceeding despite the messaging channel conflict above.`);
-    return conflicts;
+  if (peerNeedsRefresh) {
+    credentialRecovery.push(
+      "If the peer confirms a match you intend to share, repeat the peer add with --force to save its credential hash.",
+      "If the peer offers a rebuild, decline it. If it queues the change, follow its recovery instructions before retrying here.",
+    );
+  }
+  if (force || conflicts.length === 0) {
+    if (conflicts.length)
+      console.log("  --force: proceeding despite the messaging channel conflict above.");
+    return { accepted, credentialRecovery };
   }
   console.error(
     `  Aborting: resolve the messaging channel conflict above, run \`${CLI_NAME} <sandbox> channels remove ${channelName}\` on the other sandbox, or re-run with --force.`,
@@ -1198,7 +1211,7 @@ async function applyChannelRemoveToGatewayAndRegistry(
 interface OverriddenChannelConflicts {
   readonly channel: string;
   readonly accepted: readonly AcceptedMessagingConflict[];
-  readonly credentialCheckIssue: "missing-hash" | "unreadable-registry" | null;
+  readonly credentialRecovery: readonly string[];
   readonly preEnableWarning: string | null;
 }
 
@@ -1219,27 +1232,15 @@ async function promptAndRebuild(
   overridden: OverriddenChannelConflicts | null = null,
 ): Promise<boolean> {
   recordConfigurationResult(sandboxName, "completed", "pending");
-  if (overridden && (overridden.preEnableWarning || overridden.credentialCheckIssue)) {
+  if (overridden && (overridden.preEnableWarning || overridden.credentialRecovery.length)) {
     console.log("");
     console.log(`  Change queued (${actionDesc}).`);
     if (overridden.preEnableWarning) console.log(`  ${overridden.preEnableWarning}`);
-    if (overridden.credentialCheckIssue === "missing-hash") {
-      console.log(
-        `  Refresh the missing credential identity by rerunning '${CLI_NAME} <sandbox> channels add ${overridden.channel}' on the peer with its intended credential.`,
-      );
-      console.log(
-        "  If the peer confirms a match you intend to share, repeat the peer add with --force to save its credential hash.",
-      );
-      console.log(
-        "  If the peer offers a rebuild, decline it. If it queues the change, follow its recovery instructions before retrying here.",
-      );
-    } else if (overridden.credentialCheckIssue === "unreadable-registry") {
-      console.log("  Correct the registry read error, then retry the credential check.");
-    }
+    for (const instruction of overridden.credentialRecovery) console.log(`  ${instruction}`);
     console.log(
       `  Resolve all reported conflicts before running '${CLI_NAME} ${sandboxName} rebuild'.`,
     );
-    if (overridden.accepted.length > 0 || overridden.credentialCheckIssue) {
+    if (overridden.accepted.length > 0 || overridden.credentialRecovery.length) {
       console.log(
         "  To keep a confirmed shared credential, resolve any other conflicts, then rerun this command in an interactive terminal and accept its rebuild.",
       );
@@ -1603,10 +1604,11 @@ async function addSandboxChannelUnlocked(
       ? await loadValidateAndDiscloseChannelPreset(sandboxName, canonical, "add", messagingConfig)
       : initialDisclosedPresetState;
   const acquired = collectManifestCredentials(manifest);
-  const credentialConflicts = await checkChannelAddConflict(
+  const { accepted, credentialRecovery } = checkChannelAddConflict(
     sandboxName,
     canonical,
     acquired,
+    plan,
     force,
   );
   // Run pre-enable checks even after a forced credential match. A shared
@@ -1623,16 +1625,9 @@ async function addSandboxChannelUnlocked(
     return; // user aborted; nothing registered or widened
   }
   const preEnableWarning = preEnable === "proceed" ? null : preEnable.rebuildWarning;
-  const accepted = credentialConflicts?.filter(hasVerifiedCredentialMatch) ?? [];
-  const credentialCheckIssue =
-    credentialConflicts === null
-      ? "unreadable-registry"
-      : credentialConflicts.length !== accepted.length
-        ? "missing-hash"
-        : null;
   const overridden: OverriddenChannelConflicts | null =
-    accepted.length > 0 || credentialCheckIssue || preEnableWarning
-      ? { channel: canonical, accepted, credentialCheckIssue, preEnableWarning }
+    accepted.length > 0 || credentialRecovery.length || preEnableWarning
+      ? { channel: canonical, accepted, credentialRecovery, preEnableWarning }
       : null;
   assertAddChannelPlanActive(sandboxName, manifest, plan);
 

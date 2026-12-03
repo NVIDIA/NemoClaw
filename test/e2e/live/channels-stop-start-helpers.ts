@@ -13,6 +13,7 @@ import {
 } from "../fixtures/cleanup-resources.ts";
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
+import { sandboxAccessEnv } from "../fixtures/clients/sandbox.ts";
 import { expect } from "../fixtures/e2e-test.ts";
 import { captureOpenClawOnboardFailure } from "../fixtures/openclaw-onboard-diagnostics.ts";
 import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
@@ -44,6 +45,11 @@ import {
   shellQuote,
   trackSandboxCleanup,
 } from "./phase6-messaging-helpers.ts";
+import {
+  acceptForcedTelegramRebuild,
+  readSandboxId,
+  registerTelegramPeer,
+} from "./channels-add-remove-helpers.ts";
 import { parsePolicyPresetState } from "./policy-list-state.ts";
 
 type PolicyChannelModule = typeof import("../../../src/lib/actions/sandbox/policy-channel.ts");
@@ -129,6 +135,22 @@ export async function waitForNativeChannelGateway(
     env,
   });
   expectExitZero(ready, `${AGENT} native gateway readiness`);
+}
+
+async function waitForRestartedChannelSandbox(
+  host: HostCliClient,
+  sandbox: import("../fixtures/clients/sandbox.ts").SandboxClient,
+  env: NodeJS.ProcessEnv,
+  redactions: string[],
+): Promise<void> {
+  await expectSandboxReady(
+    host,
+    SANDBOX_NAME,
+    env,
+    redactions,
+    `sandbox-list-after-openshell-start-${AGENT}`,
+  );
+  await waitForNativeChannelGateway(host, sandbox, env, redactions);
 }
 
 const PROVIDER_TYPE_BY_AGENT: Readonly<
@@ -533,19 +555,16 @@ function arrayRecords(value: unknown): JsonRecord[] {
 }
 
 function readRegistryEntry(sandboxName: string): JsonRecord {
-  expect(fs.existsSync(REGISTRY_FILE), `${REGISTRY_FILE} missing`).toBe(true);
   const registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, "utf8")) as {
     sandboxes?: Record<string, JsonRecord>;
   };
   const entry = registry.sandboxes?.[sandboxName];
-  expect(entry, `registry entry ${sandboxName} missing`).toBeTruthy();
   if (!entry) throw new Error(`registry entry ${sandboxName} missing`);
   return entry;
 }
 
 function messagingState(sandboxName: string): JsonRecord {
   const messaging = readRegistryEntry(sandboxName).messaging;
-  expect(messaging && typeof messaging === "object", "registry messaging state missing").toBe(true);
   if (!messaging || typeof messaging !== "object")
     throw new Error("registry messaging state missing");
   const state = messaging as JsonRecord;
@@ -555,7 +574,6 @@ function messagingState(sandboxName: string): JsonRecord {
 
 function messagingPlan(sandboxName: string): JsonRecord {
   const plan = messagingState(sandboxName).plan;
-  expect(plan && typeof plan === "object", "registry messaging.plan missing").toBe(true);
   if (!plan || typeof plan !== "object") throw new Error("registry messaging.plan missing");
   const record = plan as JsonRecord;
   expect(record.schemaVersion, "messaging.plan.schemaVersion").toBe(1);
@@ -871,6 +889,7 @@ export async function runChannelsStopStartTarget({
     channels: CHANNELS,
   });
 
+  let attemptedTelegramAdd = false;
   const heartbeat = startChannelsStopStartProgress(AGENT);
   cleanup.trackDisposable("stop channels stop/start heartbeat", heartbeat.stop);
 
@@ -881,6 +900,11 @@ export async function runChannelsStopStartTarget({
       redactionValues: redactions,
       timeoutMs: 60_000,
     });
+    const telegramProvider = `${SANDBOX_NAME}-telegram-bridge`;
+    cleanup.trackDisposable(`delete OpenShell provider ${telegramProvider}`, async () => {
+      if (attemptedTelegramAdd)
+        await cleanupChannelsStopStartProvider(host, env, redactions, telegramProvider);
+    });
     cleanup.trackDisposable(`delete OpenShell sandbox ${SANDBOX_NAME}`, () =>
       sandbox.cleanupSandbox(SANDBOX_NAME, {
         artifactName: "cleanup-channels-stop-start-hermes-openshell-delete",
@@ -889,39 +913,57 @@ export async function runChannelsStopStartTarget({
         timeoutMs: 120_000,
       }),
     );
-    await precleanSandbox(
-      host,
-      SANDBOX_NAME,
+  } else {
+    registerChannelsStopStartCleanup(cleanup, host, sandbox, {
+      agent: AGENT,
       env,
       redactions,
-      "preclean-channels-stop-start-hermes",
-    );
-    await precleanNemoclawGateway(
-      host,
-      env,
-      redactions,
-      "preclean-openshell-gateway-destroy-hermes",
-    );
-    await requirePhase6RuntimeProvider(runtimeProvider, "hermes channels stop/start");
+      sandboxName: SANDBOX_NAME,
+    });
+  }
+  await precleanSandbox(
+    host,
+    SANDBOX_NAME,
+    env,
+    redactions,
+    `preclean-channels-stop-start-${AGENT}`,
+  );
+  await precleanNemoclawGateway(
+    host,
+    env,
+    redactions,
+    `preclean-openshell-gateway-destroy-${AGENT}`,
+  );
+  if (AGENT === "openclaw")
+    await precleanProviders(host, env, redactions, `preclean-channels-stop-start-${AGENT}`);
 
-    progress.phase("onboard channel lifecycle sandbox");
-    const install = await installSandboxOrSkipOnRateLimit(
-      host,
-      env,
-      redactions,
-      "install-channels-stop-start-hermes",
-      skip,
-      "NVIDIA endpoint validation was rate-limited before channel lifecycle assertions ran",
-    );
-    expectExitZero(install, "hermes install.sh");
-    await expectSandboxReady(
-      host,
-      SANDBOX_NAME,
-      env,
-      redactions,
-      "sandbox-list-channels-stop-start-hermes",
-    );
-
+  await requirePhase6RuntimeProvider(runtimeProvider, `${AGENT} channels stop/start`);
+  progress.phase("onboard channel lifecycle sandbox");
+  const onboardingEnv = AGENT === "hermes" ? env : withoutGooglechatOnboardInputs(env);
+  const install = await installSandboxOrSkipOnRateLimit(
+    host,
+    onboardingEnv,
+    redactions,
+    `install-channels-stop-start-${AGENT}`,
+    skip,
+    "NVIDIA endpoint validation was rate-limited before channel lifecycle assertions ran",
+  );
+  if (AGENT === "openclaw")
+    await captureOpenClawOnboardFailure(install, sandbox, {
+      sandboxName: SANDBOX_NAME,
+      artifactPrefix: "channels-onboard",
+      env: onboardingEnv,
+      redactionValues: redactions,
+    });
+  expectExitZero(install, `${AGENT} install.sh`);
+  await expectSandboxReady(
+    host,
+    SANDBOX_NAME,
+    env,
+    redactions,
+    `sandbox-list-channels-stop-start-${AGENT}`,
+  );
+  if (AGENT === "hermes") {
     progress.phase("validate configured channel state");
     const inertConfig = [
       "# NEMOCLAW_E2E_CHANNEL_CONFIG_BEGIN",
@@ -986,18 +1028,50 @@ export async function runChannelsStopStartTarget({
     ).toBe(true);
 
     progress.phase("validate channel state after native readiness");
-    await expectSandboxReady(
-      host,
-      SANDBOX_NAME,
-      env,
-      redactions,
-      "sandbox-list-after-openshell-start-hermes",
-    );
-    await waitForNativeChannelGateway(host, sandbox, env, redactions);
+    await waitForRestartedChannelSandbox(host, sandbox, env, redactions);
     const after = await readConfig("after-start");
     expect(after.exitCode === 0 && after.stdout.trim() === inertConfig, resultText(after)).toBe(
       true,
     );
+
+    progress.event("Apply Telegram through the offered Hermes rebuild");
+    const telegramToken = "test-fake-telegram-token-forced-rebuild-hermes";
+    const peer = registerTelegramPeer(cleanup, telegramToken);
+    const originalId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-before-forced-rebuild");
+    attemptedTelegramAdd = true;
+    const offered = await acceptForcedTelegramRebuild(
+      host,
+      {
+        ...env,
+        TELEGRAM_BOT_TOKEN: telegramToken,
+        TELEGRAM_ALLOWED_IDS: "123456789",
+        TELEGRAM_REQUIRE_MENTION: "0",
+        NEMOCLAW_SKIP_TELEGRAM_REACHABILITY: "1",
+      },
+      [...redactions, telegramToken],
+      "hermes-forced-telegram-rebuild",
+    );
+    expectExitZero(offered, "apply the forced Telegram add to Hermes");
+    expect(resultText(offered)).toContain(
+      `This rebuild keeps the --force override for the telegram conflict with '${peer}'`,
+    );
+    const replacementId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-after-forced-rebuild");
+    expect(replacementId).not.toBe(originalId);
+    const telegramState = await sandbox.exec(
+      SANDBOX_NAME,
+      [
+        "/opt/hermes/.venv/bin/python3",
+        "-c",
+        'import json, yaml; from pathlib import Path; print(json.dumps(yaml.safe_load(Path("/sandbox/.hermes/config.yaml").read_text())["platforms"]["telegram"]["enabled"]))',
+      ],
+      {
+        artifactName: "hermes-replacement-telegram-config",
+        env: sandboxAccessEnv(),
+        redactionValues: redactions,
+      },
+    );
+    expectExitZero(telegramState, "read Telegram configuration on the replacement Hermes sandbox");
+    expect(JSON.parse(telegramState.stdout)).toBe(true);
 
     await artifacts.target.complete({
       id: "channels-stop-start",
@@ -1006,57 +1080,14 @@ export async function runChannelsStopStartTarget({
       openshellStopStartCompleted: true,
       nativeAgentReadyAfterStart: true,
       channelConfigurationSurvived: true,
+      telegramEnabledOnReplacement: true,
+      originalId,
+      replacementId,
       liveCredentialConnectivityRequired: false,
     });
     return;
   }
 
-  registerChannelsStopStartCleanup(cleanup, host, sandbox, {
-    agent: AGENT,
-    env,
-    redactions,
-    sandboxName: SANDBOX_NAME,
-  });
-  await precleanSandbox(
-    host,
-    SANDBOX_NAME,
-    env,
-    redactions,
-    `preclean-channels-stop-start-${AGENT}`,
-  );
-  await precleanNemoclawGateway(
-    host,
-    env,
-    redactions,
-    `preclean-openshell-gateway-destroy-${AGENT}`,
-  );
-  await precleanProviders(host, env, redactions, `preclean-channels-stop-start-${AGENT}`);
-
-  await requirePhase6RuntimeProvider(runtimeProvider, `${AGENT} channels stop/start`);
-  progress.phase("onboard channel lifecycle sandbox");
-  const onboardingEnv = withoutGooglechatOnboardInputs(env);
-  const install = await installSandboxOrSkipOnRateLimit(
-    host,
-    onboardingEnv,
-    redactions,
-    `install-channels-stop-start-${AGENT}`,
-    skip,
-    "NVIDIA endpoint validation was rate-limited before channel lifecycle assertions ran",
-  );
-  await captureOpenClawOnboardFailure(install, sandbox, {
-    sandboxName: SANDBOX_NAME,
-    artifactPrefix: "channels-onboard",
-    env: onboardingEnv,
-    redactionValues: redactions,
-  });
-  expectExitZero(install, `${AGENT} install.sh`);
-  await expectSandboxReady(
-    host,
-    SANDBOX_NAME,
-    env,
-    redactions,
-    `sandbox-list-channels-stop-start-${AGENT}`,
-  );
   await addGooglechatForLiveE2e(host, env, redactions);
 
   progress.phase("validate configured channel state");
@@ -1092,14 +1123,7 @@ export async function runChannelsStopStartTarget({
   expectExitZero(start, `${AGENT} OpenShell sandbox start`);
 
   progress.phase("validate channel state after native readiness");
-  await expectSandboxReady(
-    host,
-    SANDBOX_NAME,
-    env,
-    redactions,
-    `sandbox-list-after-openshell-start-${AGENT}`,
-  );
-  await waitForNativeChannelGateway(host, sandbox, env, redactions);
+  await waitForRestartedChannelSandbox(host, sandbox, env, redactions);
   expectChannelInputs(env);
   await expectAgentConfig(sandbox, "active", "after-openshell-start", redactions);
   await expectGooglechatProviderEgress(

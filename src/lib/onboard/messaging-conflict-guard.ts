@@ -17,18 +17,17 @@ import type { ConflictRegistry, ConflictRegistryEntry } from "../messaging/appli
 import {
   createMessagingPreEnableHookInputs,
   describeCredentialConflict,
-  findChannelConflictsFromPlan,
-  getActiveChannelIdsFromPlan,
+  findChannelConflicts,
+  planCredentialConflictChecks,
   MessagingSetupApplier,
 } from "../messaging/applier";
 import { isAcceptedMessagingConflict } from "../messaging/applier/conflict-detection/accepted-conflicts";
-import { createBuiltInChannelManifestRegistry } from "../messaging/channels/built-ins";
 import {
   isMessagingHookConflictError,
   runMessagingHook,
   type MessagingHookRegistry,
 } from "../messaging/hooks";
-import type { MessagingChannelId, SandboxMessagingPlan } from "../messaging/manifest";
+import type { SandboxMessagingPlan } from "../messaging/manifest";
 import { createMessagingHostForwardPreEnableHookRegistry } from "./messaging-host-forward";
 
 export interface MessagingConflictGuardDeps {
@@ -76,22 +75,6 @@ function abortIncompleteConflictCheck(
   return abort(deps);
 }
 
-function findChannelsWithIncompleteCredentialHashes(plan: SandboxMessagingPlan): string[] {
-  const activeChannelIds = new Set(getActiveChannelIdsFromPlan(plan));
-  const manifestRegistry = createBuiltInChannelManifestRegistry();
-
-  return [...activeChannelIds].filter((channelId) => {
-    const manifest = manifestRegistry.get(channelId as MessagingChannelId);
-    return manifest?.credentials.some((credential) => {
-      const binding = plan.credentialBindings.find(
-        (entry) =>
-          entry.channelId === channelId && entry.providerEnvKey === credential.providerEnvKey,
-      );
-      return !binding?.credentialHash;
-    });
-  });
-}
-
 /**
  * Recheck active channels against the registry. The rebuild offered by
  * `channels add --force` can proceed with a credential match it verifies
@@ -123,7 +106,7 @@ export async function enforceMessagingChannelConflicts(
   // Axis 1: credential-scoped conflict (#1953). Every active credential-bearing
   // channel must carry complete hashes so onboarding and rebuild fail closed.
   if (currentPlan) {
-    const incompleteChannels = findChannelsWithIncompleteCredentialHashes(currentPlan);
+    const { incompleteChannels, requests } = planCredentialConflictChecks(currentPlan);
     if (incompleteChannels.length > 0) {
       deps.error(
         `  Could not verify messaging channel conflicts: credential hashes are unavailable for ${incompleteChannels.join(", ")}`,
@@ -134,9 +117,9 @@ export async function enforceMessagingChannelConflicts(
       abort(deps);
     }
 
-    let conflicts: ReturnType<typeof findChannelConflictsFromPlan>;
+    let conflicts: ReturnType<typeof findChannelConflicts>;
     try {
-      conflicts = findChannelConflictsFromPlan(sandboxName, currentPlan, registry);
+      conflicts = findChannelConflicts(sandboxName, requests, registry);
     } catch (error) {
       abortIncompleteConflictCheck(deps, "messaging channel conflicts", error);
     }

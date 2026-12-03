@@ -143,12 +143,7 @@ export function normalizePersistedSandboxMessagingPlanShape(
       environment,
     ),
   );
-  const credentialBindings = normalizePersistedCredentialBindings(
-    plan,
-    channels,
-    manifestRegistry,
-    environment,
-  );
+  const credentialBindings = normalizePersistedCredentialBindings(plan, channels, manifestRegistry);
   const normalizedPlan: SandboxMessagingPlan = {
     ...plan,
     channels,
@@ -324,7 +319,6 @@ function normalizePersistedCredentialBindings(
   plan: MaybeCompactMessagingPlan,
   channels: readonly SandboxMessagingChannelPlan[],
   manifestRegistry: ReturnType<typeof createBuiltInChannelManifestRegistry>,
-  environment: Readonly<Record<string, string | undefined>>,
 ): SandboxMessagingCredentialBindingPlan[] {
   const persisted = plan.credentialBindings ?? [];
   if (
@@ -350,30 +344,15 @@ function normalizePersistedCredentialBindings(
     stateUpdates: [],
     healthChecks: [],
   };
-  const generated = credentialBindingsFromManifests(
-    planForBindings,
-    manifests,
-    new Map(channels.map((channel) => [channel.channelId, channel.inputs] as const)),
-    environment,
-  );
-  return generated.map((binding) => overlayPersistedCredentialBinding(binding, persisted));
-}
-
-function credentialBindingsFromManifests(
-  plan: SandboxMessagingPlan,
-  manifests: readonly ChannelManifest[],
-  inputRegistry: ReadonlyMap<string, readonly SandboxMessagingInputReference[]>,
-  environment: Readonly<Record<string, string | undefined>>,
-): SandboxMessagingCredentialBindingPlan[] {
-  const context = compilerContext(plan);
-  return manifests.flatMap((manifest) =>
-    planCredentialBindings(
-      manifest,
-      context,
-      inputRegistry.get(manifest.id) ?? [],
-      environment,
-    ).map((binding) => overlayPersistedCredentialBinding(binding, plan.credentialBindings)),
-  );
+  const context = compilerContext(planForBindings);
+  return manifests.flatMap((manifest) => {
+    const inputs = channels.find((channel) => channel.channelId === manifest.id)?.inputs ?? [];
+    // Loading a registry entry can describe another sandbox. Only enrollment
+    // may derive a credential identity from the caller's environment.
+    return planCredentialBindings(manifest, context, inputs, {}).map((binding) =>
+      overlayPersistedCredentialBinding(binding, persisted),
+    );
+  });
 }
 
 function overlayPersistedCredentialBinding(
@@ -390,9 +369,7 @@ function overlayPersistedCredentialBinding(
         : binding.credentialAvailable,
     ...(typeof match.credentialHash === "string" && match.credentialHash.length > 0
       ? { credentialHash: match.credentialHash }
-      : binding.credentialHash
-        ? { credentialHash: binding.credentialHash }
-        : {}),
+      : {}),
   };
 }
 

@@ -2851,7 +2851,8 @@ After registering the channel, an interactive add offers to rebuild when the req
 If `--force` accepted a confirmed credential match with another sandbox, accepting this rebuild carries that match into recreation.
 If you decline or ran headlessly, repeat the forced add interactively and accept the rebuild to keep the match.
 With `--force`, the add queues the change if any required credential hash is missing, the registry is unreadable, or a channel check reports a shared-resource conflict.
-To refresh a missing hash, run `channels add <channel>` on the affected peer with its intended token.
+The offer checks every active channel and can carry verified matches only for the channel being added.
+For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
 If the peer offers a rebuild, decline it.
 If it queues the change, follow its recovery instructions for any missing hashes, registry read errors, or shared resources before retrying on the original sandbox.

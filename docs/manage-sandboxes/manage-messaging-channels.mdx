@@ -177,7 +177,8 @@ For Slack, NemoClaw compares both the bot token and the app token.
 If either hash is missing, the add queues the change even when the other token matches.
 A separate rebuild, including one you start after an interruption, checks for conflicts again.
 If a required check is incomplete or you override a channel's shared-resource check, the add queues the change.
-When missing hashes prevent a comparison, run `channels add <channel>` on the affected peer with its intended token.
+The rebuild offer checks every active channel. A confirmed match on a channel other than the one being added also queues the change.
+For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
 If the peer offers a rebuild, decline it.
 If it queues the change, follow its recovery instructions for any missing hashes, registry read errors, or shared resources before retrying on the original sandbox.

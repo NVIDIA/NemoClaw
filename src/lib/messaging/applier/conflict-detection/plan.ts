@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SandboxMessagingPlan } from "../../manifest";
+import { CHANNEL_CREDENTIAL_ENV_KEYS } from "./manifest-metadata";
 import type { ConflictRequest } from "./types";
 
 /**
@@ -67,4 +68,19 @@ export function planToConflictChannelRequests(plan: SandboxMessagingPlan): Confl
     channel,
     credentialHashes,
   }));
+}
+
+/** Derive the same local completeness and peer comparisons for a forced add and its rebuild. */
+export function planCredentialConflictChecks(plan: SandboxMessagingPlan): {
+  incompleteChannels: string[];
+  requests: ConflictRequest[];
+} {
+  const incompleteChannels = getActiveChannelIdsFromPlan(plan).filter((channel) => {
+    const hashes = getCredentialHashesFromPlan(plan, channel);
+    return CHANNEL_CREDENTIAL_ENV_KEYS[channel]?.some((key) => !hashes[key]);
+  });
+  const requests = planToConflictChannelRequests(plan).filter(
+    ({ channel }) => !incompleteChannels.includes(channel),
+  );
+  return { incompleteChannels, requests };
 }

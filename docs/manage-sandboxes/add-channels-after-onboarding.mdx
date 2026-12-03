@@ -97,7 +97,8 @@ When `channels add --force` completes the credential checks and finds a match, o
 If you decline or ran the add without a terminal, repeat the forced add interactively and accept its rebuild, or remove the credential conflict before rebuilding separately.
 
 A forced add queues the change without offering a rebuild when a required conflict check is incomplete or a channel check reports a shared resource, such as Slack Socket Mode on the same gateway.
-If missing hashes prevent a credential comparison, run `channels add <channel>` with the intended token on the peer named in the warning.
+The offer checks every active channel. A credential match on another channel must be resolved before rebuilding.
+For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
 If the peer offers a rebuild, decline it.
 If it queues the change, follow its recovery instructions for any missing hashes, registry read errors, or shared resources before retrying on the original sandbox.
