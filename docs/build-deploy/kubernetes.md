@@ -77,6 +77,11 @@ The cluster operator installs the following before the first apply, and NemoClaw
 
 [Current limits](../resources/limits.md#platforms-models-and-placement) lists the clusters and configurations that no test covers.
 
+OpenClaw 2026.11.13 refuses retained state beneath a group- or world-writable ancestor without sticky protection.
+If the workspace StorageClass gives `/sandbox` those permissions, prepare private PVC subdirectories and mount them beneath `/sandbox` through `driverConfig`, following [Keeping Agent Files on Mounted Volumes](state.md#keeping-agent-files-on-mounted-volumes).
+The [hosted inference example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.yaml) shows the workspace and artifact mounts; an arbitrary OpenShift UID also needs writable cache storage.
+This explicit layout replaces the default workspace mount, not the data in an existing volume. Plan data retention and any transfer before changing a deployment's mounts.
+
 NemoClaw reaches the cluster with the kubeconfig file and exact context that the target's `kubeconfig` and `context` name, or, when the target omits both, as the service account of [the pod that runs NemoClaw](#running-nemoclaw-in-a-pod).
 NemoClaw never selects a context for you: neither it nor its OpenTofu providers read `KUBECONFIG`, `~/.kube/config`, or their current context.
 If the kubeconfig runs an exec plugin, such as `aws` for EKS, list the variables it needs in the target's `environment`, such as `[AWS_PROFILE, AWS_REGION]`, because OpenTofu and its providers receive only those, the variables that the document's references name, and platform variables such as `PATH` and `HOME`.

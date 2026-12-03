@@ -144,6 +144,15 @@ OpenShell protects its workspace root and control paths.
 For driver-specific settings and admission labels, follow the pinned OpenShell [Docker](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-driver-docker/README.md), [Podman](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-driver-podman/README.md), or [Kubernetes](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-driver-kubernetes/README.md) instructions.
 Kubernetes uses PVCs rather than Docker named volumes.
 
+OpenClaw 2026.11.13 refuses retained state beneath an ancestor that is group- or world-writable without sticky protection.
+A default Kubernetes workspace volume can give `/sandbox` those permissions; changing `TMPDIR` does not move Fabric's kept state out of `/sandbox/artifacts`.
+For that storage layout, use the pinned driver's supported PVC `sub_path` mounts beneath `/sandbox`, as in the [Kubernetes example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.yaml), instead of its default workspace volume.
+The platform must prepare private `workspace` and `artifacts` subdirectories owned by the sandbox's effective UID, and give the PVC OpenShell's approval labels.
+For an arbitrary OpenShift UID, also provide writable cache storage at `/sandbox/.cache`, whose path the image runtime declares.
+Explicit mounts beneath `/sandbox` disable the driver's default workspace PVC, so only the explicitly mounted paths persist; other paths retain the image's ownership and permissions.
+This is an explicit storage configuration, not an automatic repair of existing volumes: preserve their data and plan any transfer before changing mounts.
+Do not disable `runtime.keep_state` or weaken OpenClaw's security checks to bypass the failure.
+
 ### Choosing What to Retain for Each Harness
 
 All image-build targets use `/sandbox/workspace` for working files.
