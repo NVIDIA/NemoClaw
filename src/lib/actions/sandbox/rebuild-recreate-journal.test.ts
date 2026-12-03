@@ -852,6 +852,39 @@ describe("rebuild replacement recovery backup", () => {
     expect(fs.existsSync(recordPath)).toBe(false);
   });
 
+  it("reports a journal-bound backup as resumable through rebuild's lookup (#14323)", () => {
+    recordRebuildRecoveryBackup({ ...recordedIdentity(), backupManifest: manifest }, deps());
+    const session = onboardSession.createSession({ sandboxName: "alpha" });
+    session.checkpoint = {
+      ...(session.checkpoint as NonNullable<Session["checkpoint"]>),
+      sandboxRecreate: {
+        id: transactionId,
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw-18080",
+        gatewayPort: 18_080,
+      } as NonNullable<NonNullable<Session["checkpoint"]>["sandboxRecreate"]>,
+    };
+    vi.spyOn(onboardSession, "loadRebuildSession").mockReturnValue(session);
+    vi.spyOn(registry, "getSandbox").mockReturnValue({
+      name: "alpha",
+      agent: "openclaw",
+    } as registry.SandboxEntry);
+    const listBackups = vi.spyOn(sandboxState, "listBackups").mockReturnValue([manifest]);
+    vi.spyOn(sandboxState, "validateRebuildRecoveryManifest").mockImplementation(
+      (_name, _agent, value) => ({ ok: true, manifest: value }) as never,
+    );
+
+    expect(hasRetainedRebuildRecovery("alpha")).toBe(true);
+    // Same root as rebuild's lookup: the invoking CLI's, not the journaled port's.
+    expect(listBackups).toHaveBeenCalledWith("alpha");
+    session.checkpoint = {
+      ...session.checkpoint,
+      sandboxRecreate: { ...session.checkpoint.sandboxRecreate!, id: otherTransactionId },
+    };
+    expect(hasRetainedRebuildRecovery("alpha")).toBe(false);
+    vi.restoreAllMocks();
+  });
+
   it("reports marker removal when the directory sync fails afterward", () => {
     recordRebuildRecoveryBackup({ ...recordedIdentity(), backupManifest: manifest }, deps());
     const recordPath = path.join(backupPath, ".nemoclaw-rebuild-recovery.json");
@@ -1022,30 +1055,4 @@ describe("rebuild replacement recovery backup", () => {
       expect(clearPolicyHandoff).not.toHaveBeenCalled();
     },
   );
-});
-
-describe("retained rebuild recovery lookup (#14323)", () => {
-  afterEach(() => vi.restoreAllMocks());
-
-  it("searches the journaled gateway's backups, not the default gateway's", () => {
-    const session = onboardSession.createSession({ sandboxName: "alpha" });
-    session.checkpoint = {
-      ...(session.checkpoint as NonNullable<Session["checkpoint"]>),
-      sandboxRecreate: {
-        id: "11111111-1111-4111-8111-111111111111",
-        sandboxName: "alpha",
-        gatewayName: "nemoclaw-9090",
-        gatewayPort: 9090,
-      } as NonNullable<NonNullable<Session["checkpoint"]>["sandboxRecreate"]>,
-    };
-    vi.spyOn(onboardSession, "loadRebuildSession").mockReturnValue(session);
-    vi.spyOn(registry, "getSandbox").mockReturnValue({
-      name: "alpha",
-      agent: "openclaw",
-    } as registry.SandboxEntry);
-    const listBackups = vi.spyOn(sandboxState, "listBackups").mockReturnValue([]);
-
-    expect(hasRetainedRebuildRecovery("alpha")).toBe(false);
-    expect(listBackups).toHaveBeenCalledWith("alpha", 9090);
-  });
 });

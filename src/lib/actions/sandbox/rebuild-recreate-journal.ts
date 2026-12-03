@@ -406,12 +406,15 @@ export function hasRetainedRebuildRecovery(sandboxName: string): boolean {
     const transaction = onboardSession.loadRebuildSession(sandboxName)?.checkpoint?.sandboxRecreate;
     const registryEntry = registry.getSandbox(sandboxName);
     if (transaction?.sandboxName !== sandboxName || !registryEntry) return false;
-    // Backups live under the journaled gateway's state root, not the default one.
+    // Use rebuild's own lookup. Backups and this journal are written under the
+    // invoking CLI's state root (NEMOCLAW_GATEWAY_PORT), not the journaled
+    // gateway's port, so a port-specific search would miss them.
     return (
-      findRebuildRecoveryBackup(
-        { sandboxName, agentName: registryEntry.agent, transactionId: transaction.id },
-        { listBackups: (name) => listBackups(name, transaction.gatewayPort) },
-      ) !== null
+      findRebuildRecoveryBackup({
+        sandboxName,
+        agentName: registryEntry.agent,
+        transactionId: transaction.id,
+      }) !== null
     );
   } catch {
     return false;
