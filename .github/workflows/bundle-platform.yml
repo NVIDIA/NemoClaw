@@ -124,8 +124,8 @@ env:
 # E2E. Unit build and test, Unit tests 2 of 2, Build bundle, and on Linux E2E
 # build images run in parallel on separate runners; the contract, integration, and live jobs start
 # when the ones they read have uploaded their artifacts. With split-bundle, the
-# other Build bundle jobs compile the bundle's executables in parallel, and
-# Build bundle assembles them. Artifact names carry the run attempt, and consumers
+# other Build bundle jobs compile the bundle's executables and the build tool in
+# parallel, and Build bundle assembles them. Artifact names carry the run attempt, and consumers
 # read them from the producers' outputs, so rerunning a failed shard reuses an
 # earlier attempt's artifacts. With installer, the platform's installer jobs
 # start when Build bundle finishes, beside the contract and integration tests.
@@ -142,6 +142,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Before the Rust setup, so every Cargo call, and the cache this job
+      # saves, see the PKG_CONFIG_PATH that setup-python exports: aws-lc-sys
+      # watches it, and Cargo rebuilds aws-lc-sys and every crate that depends
+      # on it when its value changes. Runs without unit tests set Python up
+      # too, so their builds match that cache.
+      - name: Set up Python for image source-retention tests
+        if: runner.os != 'Windows'
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.14"
       - uses: ./.github/actions/setup-rust
         with:
           platform: ${{ inputs.platform }}
@@ -173,11 +183,6 @@ jobs:
         run: docker buildx version || true
       # The unit tests' first partition, with the doctests; Unit tests 2 of 2
       # runs the other.
-      - name: Set up Python for image source-retention tests
-        if: inputs.unit && runner.os != 'Windows'
-        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        with:
-          python-version: "3.14"
       - name: Run tests
         if: inputs.unit
         run: cargo ci test --partition slice:1/2
@@ -258,6 +263,8 @@ jobs:
   # time and stays within its budget on slower runners. This job compiles the
   # test executables from the same dependency cache as the build job, without
   # that job's format and lint checks, so it finishes before the build job.
+  # It only restores that cache: a key keeps its first save, and this job's
+  # would lack the artifacts that the lint check compiles.
   unit:
     name: Unit tests 2 of 2
     if: inputs.unit
@@ -267,18 +274,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-        with:
-          platform: ${{ inputs.platform }}
-      # As in the build job: keep reading Docker from disk out of the tests' time.
-      - name: Load Docker Buildx from disk
-        if: runner.os == 'Linux'
-        run: docker buildx version || true
+      # As in the build job: before the Rust setup, so every Cargo call sees
+      # the PKG_CONFIG_PATH that the cached build saw.
       - name: Set up Python for image source-retention tests
         if: runner.os != 'Windows'
         uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.14"
+      - uses: ./.github/actions/setup-rust
+        with:
+          platform: ${{ inputs.platform }}
+          save-cache: "false"
+      # As in the build job: keep reading Docker from disk out of the tests' time.
+      - name: Load Docker Buildx from disk
+        if: runner.os == 'Linux'
+        run: docker buildx version || true
       - name: Run tests
         run: cargo ci test --partition slice:2/2
       - name: Upload test timings
@@ -291,13 +301,12 @@ jobs:
           retention-days: 14
 
   # Each part compiles some of the bundle's release executables, with the
-  # features of the whole bundle, so every part reuses the bundle cache. Every
-  # part compiles the SDK, but the parts' dependency chains then take about as
-  # long as each other, shorter than one runner compiling them all. The CLI part
-  # also builds the debug build tool that assembles the bundle. All parts
-  # restore and may save the bundle cache: on a new cache key, the first part to
-  # save writes it, and the others rebuild the dependencies that only they
-  # changed until the key changes again.
+  # features of the whole bundle, or the debug build tool that assembles the
+  # bundle. Every part compiles the SDK, but the parts' dependency chains then
+  # take about as long as each other, shorter than one runner compiling them
+  # all. Each part restores and saves its own cache: with one key for all
+  # parts, the first part to finish saved it, and the others recompiled the
+  # dependencies that only they use in every run.
   bundle-part:
     name: Build bundle ${{ matrix.name }}
     if: inputs.split-bundle && (inputs.bundle || inputs.lifecycle || inputs.e2e)
@@ -315,6 +324,10 @@ jobs:
           - part: openshell-provider
             name: OpenShell and Fabric providers
             executables: terraform-provider-openshell,terraform-provider-fabric
+          # Compiled beside the release executables instead of after the CLI.
+          - part: build-tool
+            name: tool
+            executables: ""
     outputs:
       artifact: ${{ steps.identity.outputs.artifact }}
     steps:
@@ -328,17 +341,18 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           platform: ${{ inputs.platform }}
-          cache-prefix: native-bundle-v4
+          cache-prefix: native-bundle-v4-${{ matrix.part }}
       - name: Clear cached build timings
         id: timings
         run: rm -rf target/cargo-timings
       - name: Build release executables
+        if: matrix.executables != ''
         env:
           EXECUTABLES: ${{ matrix.executables }}
         run: cargo ci bundle --executables "$EXECUTABLES"
       # As cargo ci bundle builds it, without debug data.
       - name: Build the build tool
-        if: matrix.part == 'cli'
+        if: matrix.part == 'build-tool'
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: cargo build --locked --package nemoclaw-build
@@ -362,8 +376,9 @@ jobs:
           for name in ${EXECUTABLES//,/ }; do
             files+=(target/*/release/"$name$extension")
           done
-          # The CLI's part also brings the build tool and the version compiled into the CLI.
-          if [ "$PART" = cli ]; then files+=("target/debug/nemoclaw-build$extension" target/bundle-version); fi
+          # The CLI's part also brings the version compiled into the CLI.
+          if [ "$PART" = cli ]; then files+=(target/bundle-version); fi
+          if [ "$PART" = build-tool ]; then files+=("target/debug/nemoclaw-build$extension"); fi
           mkdir -p .build/ci
           tar -cf ".build/ci/bundle-$PART.tar" "${files[@]}"
       # Every part writes the same name prefix, which the bundle job reads.

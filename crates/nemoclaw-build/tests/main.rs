@@ -34,6 +34,8 @@ mod hcl_cases;
 mod image_metadata;
 #[path = "images.rs"]
 mod images;
+#[cfg(unix)]
+mod pinned_rust_toolchain;
 #[path = "qualify.rs"]
 mod qualify;
 #[path = "registry_metadata.rs"]
