@@ -545,16 +545,30 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
     expect(exit).toHaveBeenCalledWith(1);
   });
 
-  it("still aborts a pre-enable conflict on the channel --force accepted", async () => {
-    const { deps, error } = makeDeps();
+  it("rejects a shared Slack gateway after accepting the shared bot credential", async () => {
+    const sharedBotPlan = (name: string) => ({
+      ...slackPlan(name),
+      credentialBindings: slackBindings("shared-bot", `${name}-app`, name),
+    });
+    const peer = { ...planEntry("alice", sharedBotPlan("alice")), gatewayName: "nemoclaw" };
+    const { deps, error } = makeDeps({
+      currentPlan: sharedBotPlan("bob"),
+      registry: { listSandboxes: () => ({ sandboxes: [peer] }) },
+    });
+    const check = () => enforceMessagingChannelConflicts(deps);
+    const accepted = findChannelConflictsFromPlan("bob", deps.currentPlan, deps.registry).filter(
+      hasVerifiedCredentialMatch,
+    );
+    expect(accepted).toHaveLength(1);
+    await expect(check()).rejects.toBeInstanceOf(AbortError);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Sandbox 'alice' uses the same slack credential"),
+    );
 
-    await expect(
-      withAcceptedMessagingConflicts(
-        "bob",
-        [verifiedCredentialConflict("slack", "alice", new Map([["SLACK_BOT_TOKEN", "alice-bot"]]))],
-        () => enforceMessagingChannelConflicts(deps as never),
-      ),
-    ).rejects.toBeInstanceOf(AbortError);
+    error.mockClear();
+    await expect(withAcceptedMessagingConflicts("bob", accepted, check)).rejects.toBeInstanceOf(
+      AbortError,
+    );
     expect(error).toHaveBeenCalledWith(
       expect.stringContaining("Slack Socket Mode is already enabled for sandbox 'alice'"),
     );
