@@ -133,6 +133,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ steps.suite.outputs.suite == 'hardware' && '0' || '2' }}
+      - name: Keep only the pinned Rust toolchain
+        uses: ./.github/actions/pinned-rust-toolchain
       # The planner has no SDK dependency and needs no protoc or nextest.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
