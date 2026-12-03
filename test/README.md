@@ -60,6 +60,24 @@ When a defect escapes normal controls, record the product cause, detection gap, 
 prevention evidence in the issue or pull request. Search a bounded set of sibling paths for the same
 failure class. Fix sibling instances only when they share the cause and fit the current scope.
 
+### Managed npm offline image build
+
+The focused tar remediation tests reject subprocess use in the tar replacement path. The opt-in
+image regression also runs the real remediator in a Docker build step with `--network=none`, using a cached Node 24.22.1 image,
+the reviewed npm 12.2.1 archive, and an installed managed messaging graph. It verifies tar 8.1.0,
+npm/npx startup, repeatability, an unchanged lock, and rejection of tampered tar code before replacement.
+The npm archive is authenticated against the repository lock before extraction.
+
+```bash
+NEMOCLAW_OFFLINE_NPM_TEST_IMAGE='<cached image for the selected architecture>' \
+NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME='<absolute path to the installed messaging graph>' \
+NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE='<absolute path to npm-12.2.1.tgz>' \
+npx vitest run --project integration test/agents/openclaw/openclaw-managed-npm-offline-image.test.ts
+```
+
+Run once per architecture. Ordinary integration runs skip this Docker test when its inputs are absent.
+It qualifies the remediation build step; the complete managed-image builds remain separate CI gates.
+
 ### Native llama.cpp cancellation on Docker
 
 Run the opt-in cancellation regression against an approved local Docker daemon, a cached

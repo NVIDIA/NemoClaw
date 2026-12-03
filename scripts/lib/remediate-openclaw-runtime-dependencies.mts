@@ -6,12 +6,13 @@ import { createRequire } from "node:module";
 import { existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { patchBundledNpmTarFromRegistry } from "../patch-bundled-npm-tar.mts";
+import { patchBundledNpmTar } from "../patch-bundled-npm-tar.mts";
 import { patchNpmArchiveIngress } from "./patch-npm-archive-ingress.mts";
 import {
   MANAGED_TAR_INTEGRITY,
   MANAGED_TAR_TARBALL,
   MANAGED_TAR_VERSION,
+  verifyManagedTar8Package,
 } from "./managed-tar8.mts";
 import {
   readJsonObject,
@@ -197,7 +198,13 @@ export function remediateOpenClawRuntimeDependencies(
       )
         throw new Error("OpenClaw private npm tar lock identity has drifted");
       const npmRoot = join(root, "node_modules/npm");
-      patchBundledNpmTarFromRegistry(npmRoot, { managed: true });
+      // The image calls this after its offline npm ci; reuse that verified input.
+      const replacementRoot = requireRealDirectory(
+        join(root, "node_modules/tar"),
+        "OpenClaw managed tar root",
+      );
+      verifyManagedTar8Package(replacementRoot);
+      patchBundledNpmTar({ npmRoot, replacementRoot, managed: true });
       patchNpmArchiveIngress(npmRoot);
       if (options.updateLock) {
         packages[location] = {
