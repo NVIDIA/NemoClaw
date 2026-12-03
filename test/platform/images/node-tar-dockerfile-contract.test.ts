@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { parseAuditExceptionRegistry } from "../../../scripts/lib/reviewed-npm-audit.mts";
 import { FIXED_TAR_VERSION } from "../../../scripts/patch-bundled-npm-tar.mts";
 import {
   REVIEWED_NPM_ARCHIVE_SHA256,
@@ -382,6 +383,22 @@ describe("node-tar image remediation contract", () => {
       for (const base of nodeBaseReferences(source)) observedBases.add(base);
     });
     expect([...observedBases]).toEqual([REVIEWED_NODE_BASE]);
+  });
+
+  // GHSA-72fp-85cc-g945 only crashes tar on a Node runtime without zlib.ZstdDecompress, which
+  // Node 22.15, 23.8 and 24 added. Its not-affected audit entries rely on the reviewed Node base.
+  it.runIf(
+    parseAuditExceptionRegistry(
+      fs.readFileSync(path.join(repoRoot, "ci/npm-audit-exceptions.json"), "utf8"),
+    ).exceptions.some(
+      ({ advisory, decision }) => advisory === "GHSA-72fp-85cc-g945" && decision === "not-affected",
+    ),
+  )("keeps native Zstandard support while the tar zstd advisory is not affected", () => {
+    const [major, minor] = /^node:(\d+)\.(\d+)\./u.exec(REVIEWED_NODE_BASE)!.slice(1).map(Number);
+    expect(
+      major >= 24 || (major === 23 && minor >= 8) || (major === 22 && minor >= 15),
+      REVIEWED_NODE_BASE,
+    ).toBe(true);
   });
 
   // source-shape-contract: security -- Each managed Dockerfile must remain bound to a reviewed Node base digest.
