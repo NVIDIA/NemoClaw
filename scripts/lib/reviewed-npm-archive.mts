@@ -98,8 +98,7 @@ function runNpm(args: readonly string[], request: ReviewedNpmArchiveRequest): st
   const result = spawnSync(request.npmExecutable ?? "npm", args, {
     encoding: "utf-8",
     env: {
-      ...process.env,
-      ...request.env,
+      ...(request.env ?? process.env),
       NEMOCLAW_MANAGED_NPM_ARCHIVES: "1",
       NPM_CONFIG_IGNORE_SCRIPTS: "true",
       npm_config_ignore_scripts: "true",
@@ -240,7 +239,10 @@ export function packReviewedNpmArchive(
       ["pack", request.packageSpec, "--pack-destination", rootDirectory, "--json"],
       {
         ...request,
-        env: { ...request.env, NEMOCLAW_REVIEWED_NPM_INTEGRITY: request.expectedIntegrity },
+        env: {
+          ...(request.env ?? process.env),
+          NEMOCLAW_REVIEWED_NPM_INTEGRITY: request.expectedIntegrity,
+        },
       },
     );
     let parsed: unknown;
