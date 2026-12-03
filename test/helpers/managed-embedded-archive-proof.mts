@@ -56,8 +56,9 @@ try {
   let payloadHash = "";
   for (const layout of layouts) {
     const matchedBaseline = measure && matchedWorkers.has(`${version}/${layout}`);
+    const probeBackpressure = matchedBaseline || (measure && layout === "split");
     // Release the fixture generator's buffers before measuring the worker in the same cgroup.
-    if (matchedBaseline && !payloadHash) {
+    if (probeBackpressure && !payloadHash) {
       payloadHash = execFileSync(process.execPath, [fileURLToPath(pressureProof), scratch], {
         encoding: "utf8",
         timeout: 30_000,
@@ -84,7 +85,7 @@ try {
       fs.writeFileSync(
         readerModule,
         fs.readFileSync(path.join(directory, "worker-chunk-CWah5oUB.mjs"), "utf8") +
-          "\nGe(); export { readWorkerBundleArchiveManifest };\n",
+          "\nGe(); export { readWorkerBundleArchiveManifest, Te as listTar };\n",
       );
     const child = `
 import assert from 'node:assert/strict';
@@ -99,7 +100,7 @@ process.env.TMPDIR=scratch+'/input-scratch';fs.mkdirSync(process.env.TMPDIR);
 process.env.HOME=scratch+'/home';fs.mkdirSync(process.env.HOME,{recursive:true});
 process.env.OPENCLAW_STATE_DIR=process.env.HOME+'/state';
 let verify,restore,reader,list;
-${layout === "split" ? `const v=await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-CcNAmR8X.mjs"))}));v.n();verify=v.i;restore=(await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-kgC3KwOH.mjs"))}))).backupRestoreCommand;reader=(await import(pathToFileURL(${JSON.stringify(readerModule)}))).readWorkerBundleArchiveManifest;` : `const m=await import(pathToFileURL(${JSON.stringify(proofModule)}));verify=m.verifyBackupArchive;restore=m.backupRestoreCommand;reader=m.readWorkerBundleArchiveManifest;list=m.listTar;`}
+${layout === "split" ? `const v=await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-CcNAmR8X.mjs"))}));v.n();verify=v.i;restore=(await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-kgC3KwOH.mjs"))}))).backupRestoreCommand;const m=await import(pathToFileURL(${JSON.stringify(readerModule)}));reader=m.readWorkerBundleArchiveManifest;list=m.listTar;` : `const m=await import(pathToFileURL(${JSON.stringify(proofModule)}));verify=m.verifyBackupArchive;restore=m.backupRestoreCommand;reader=m.readWorkerBundleArchiveManifest;list=m.listTar;`}
 const beforeArchiveKiB=process.resourceUsage().maxRSS;
 const restoreRoot=restore?fs.mkdtempSync(scratch+'/restore-trial-'):undefined;
 ${version === "2026.10.5" ? "assert.equal(typeof restore,'function','Missing required backup restore export');" : "assert.equal(restore,undefined,'Older layouts are verification-only');"}
@@ -137,7 +138,7 @@ if(restore){
  fs.rmSync(process.env.TMPDIR+'/'+retained[0],{recursive:true});
 }
 let observations=[];
-if(${matchedBaseline}){
+if(${probeBackpressure}){
   const {measureWorkerArchiveReads}=await import(${JSON.stringify(pressureProof.href)});
   observations=await measureWorkerArchiveReads(scratch,${JSON.stringify(payloadHash)},list,reader,process.env.NEMOCLAW_WORKER_PROBE==="paused");
 }
@@ -156,7 +157,9 @@ worker.on('exit',code=>{process.exitCode=code});`;
     const peaks: Record<string, number[]> = { ordinary: [], paused: [] };
     for (const mode of matchedBaseline
       ? ["ordinary", "paused", "ordinary", "paused", "ordinary", "paused"]
-      : ["ordinary"]) {
+      : probeBackpressure
+        ? ["ordinary", "paused"]
+        : ["ordinary"]) {
       const result = spawnSync(process.execPath, ["--input-type=module", "-e", workerHost], {
         env: { ...process.env, NEMOCLAW_WORKER_PROBE: mode },
         encoding: "utf8",
