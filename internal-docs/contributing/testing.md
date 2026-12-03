@@ -626,6 +626,8 @@ Only `v1` writes Rust dependency caches; PRs restore the base branch cache and s
 This avoids spending PR time saving caches scoped to individual pull requests.
 
 Dependency caches are keyed by platform and the Rust toolchain, manifests, lockfile, and build environment, rather than each source commit.
+rust-cache adds the version of every installed toolchain to that key, and GitHub-hosted runner images preinstall a stable toolchain that changes between image releases.
+On GitHub-hosted runners, the shared Rust setup and the shared planner therefore first remove every toolchain except the one `rust-toolchain.toml` pins and make that one the default, so a newer runner image restores the caches that the same compiler built; leased and other self-hosted runners keep their toolchains.
 The native build-and-test job, `Unit tests 2 of 2`, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
 Only the native build-and-test job writes that shared cache; `Unit tests 2 of 2` and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
 A key keeps its first save, and `Unit tests 2 of 2` finishes first, without the artifacts that the lint check compiles.
