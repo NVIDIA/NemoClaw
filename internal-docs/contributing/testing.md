@@ -394,7 +394,7 @@ The other jobs run on Ubuntu 24.04: executables built against an older glibc run
 Each platform in [CI / Bundle](../../.github/workflows/rust.yml) runs [one workflow](../../.github/workflows/bundle-platform.yml) on its own runners, whose job names start with their test layer:
 
 1. `Unit build and test` runs `cargo ci fmt`, `clippy`, `build`, `test --partition slice:1/2`, and `schema`; it runs `archive` only when contract, integration, or live jobs need the executables. On Linux, it runs `docker buildx version` before the tests, so the Bake tests' first Docker call doesn't spend their time limit reading the Docker CLI and Buildx from disk. At the same time, `Unit tests 2 of 2` builds the test executables on its own runner and runs `cargo ci test --partition slice:2/2`.
-2. When the plan selects a bundle, `Build bundle` runs `cargo ci bundle` on a separate runner at the same time. On Windows, where one runner compiles the bundle slower than the unit job runs, three `Build bundle` jobs for the CLI, the NemoClaw providers, and the OpenShell and Fabric providers instead compile their release executables in parallel with `cargo ci bundle --executables`, and the CLI job also builds the build tool. `Build bundle` then assembles them with `nemoclaw-build bundle --prebuilt`, which compiles nothing.
+2. When the plan selects a bundle, `Build bundle` runs `cargo ci bundle` on a separate runner at the same time. On Windows, where one runner compiles the bundle slower than the unit job runs, three `Build bundle` jobs for the CLI, the NemoClaw providers, and the OpenShell and Fabric providers instead compile their release executables in parallel with `cargo ci bundle --executables`, and `Build bundle tool` builds the build tool beside them. `Build bundle` then assembles them with `nemoclaw-build bundle --prebuilt`, which compiles nothing.
 3. When selected and the build and bundle jobs finish, `Contract tests N of M` and `Integration tests N of M` run their layers in partitions. On Linux, `Contract timing report` and `Integration timing report` then report each whole suite and check the binary budgets; `CI / Bundle` reports the macOS and Windows suites in `PLATFORM / Contract timing report` and `PLATFORM / Integration timing report`, on Ubuntu, after the platform's jobs finish.
 4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and `E2E Kubernetes (kind) tests` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
 
@@ -618,7 +618,7 @@ Profiles live in `.cargo/config.toml`, whose hash and the current month are part
 Changing a profile, or starting a new month, therefore starts a fresh cache with a one-time dependency rebuild.
 Before saving, the cache action keeps target artifacts by crate name only, so a cache that extended an older one would keep every earlier version and profile of each crate.
 Within a month, manifest and lockfile changes restore the platform's previous cache and rebuild only the changed dependencies.
-The test job's cache keeps third-party debug build artifacts; the bundle job's `native-bundle-v4` cache keeps those of its debug build tool and the target-specific release profile. On Windows, every `Build bundle` part restores that cache and may save it; when a manifest change creates a new key, the first part to finish saves it, and the others rebuild the dependencies that only they changed until the next key.
+The test job's cache keeps third-party debug build artifacts; the bundle job's `native-bundle-v4` cache keeps those of its debug build tool and the target-specific release profile. On Windows, each `Build bundle` part restores and saves its own cache, `native-bundle-v4-PART`, because a key that every part saved kept only the dependencies of the part that finished first.
 On Linux, those jobs run on Ubuntu 22.04 and write the platform's caches, which the Ubuntu 24.04 `E2E build images` job restores.
 A cache written on a newer Ubuntu would carry its glibc headers' requirements into the bundle, because Cargo does not rebuild C objects when the system headers change; `native-deps-v5` and `native-bundle-v4` started fresh for that reason.
 Workspace libraries, test executables, workspace binaries, and installed Cargo binaries are excluded.
@@ -626,8 +626,10 @@ Only `v1` writes Rust dependency caches; PRs restore the base branch cache and s
 This avoids spending PR time saving caches scoped to individual pull requests.
 
 Dependency caches are keyed by platform and the Rust toolchain, manifests, lockfile, and build environment, rather than each source commit.
-The native build-and-test job and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
-Only the native build-and-test job writes that shared cache; `E2E build images` restores it without uploading a duplicate copy, and the bundle job writes its own.
+The native build-and-test job, `Unit tests 2 of 2`, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
+Only the native build-and-test job writes that shared cache; `Unit tests 2 of 2` and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
+A key keeps its first save, and `Unit tests 2 of 2` finishes first, without the artifacts that the lint check compiles.
+Both unit jobs set up Python before the shared Rust setup: `actions/setup-python` exports `PKG_CONFIG_PATH`, which `aws-lc-sys` watches, and a Cargo call that sees a different value than the cached build rebuilds `aws-lc-sys` and every crate that depends on it.
 The live suites' Docker, Kind, and HCL jobs compile nothing, so they restore no Rust cache.
 Documentation restores the bundle job's cache without saving one.
 The shared key causes a one-time cold build when first enabled; old job-specific entries can expire normally.
@@ -636,11 +638,17 @@ The shared key causes a one-time cold build when first enabled; old job-specific
 Only `v1` saves them, and pull requests into `v1` import them; a layer hits while its inputs, such as the pinned upstream images, the Fabric revision, or `image/fabric`, stay unchanged.
 RUN cache mounts, such as the uv and Cargo download caches, are not saved, and a hit reuses the layer's packages, such as those `apt-get` installed, until its inputs change or the cache expires.
 
+`CI / Images` keeps its own caches on the same terms: only `v1` saves them, and pull requests restore them.
+Its image jobs restore the `images-v1` Rust dependency cache for the build tool that `cargo images` compiles without the SDK; the `Build` job saves it, because only that job also compiles the build tool's tests.
+Each image it builds keeps its BuildKit layers per Bake target and architecture under `images-TARGET-ARCH`: `cargo images build --gha-cache images` for the reference and agent images, and Bake's own cache settings for `ollama-proxy`.
+`docker buildx bake check` imports the reference and proxy images' layers for the stages it shares with them, and saves none, so its test steps run in every run that selects image work.
+The `llama.cpp runtime` jobs build with Docker's classic image store, with which Buildx's default driver can't use the Actions cache, so they cache only Rust dependencies.
+
 The checksum-addressed OpenTofu archives in `.build/downloads` use a separate cache keyed by platform and `versions.json`.
 Source-only changes reuse that archive cache without uploading it again.
 Bundle assembly still verifies every archive checksum and builds a fresh bundle; `dist` is not cached.
 
-The [shared Rust setup](../../.github/actions/setup-rust/action.yml) runs `cargo ci tools` for native and documentation builds and for `E2E build images`, and exports the installed `PROTOC` to later steps.
+The [shared Rust setup](../../.github/actions/setup-rust/action.yml) runs `cargo ci tools` for native and documentation builds and for `E2E build images`, and exports the installed `PROTOC` to later steps; the `CI / Images` jobs skip it with `tools: "false"`, because `cargo images` needs neither protoc nor nextest.
 On a runner without rustup, such as a leased Colossus machine, it first installs the `rustup-init` that `versions.json` pins, checked against its SHA-256, for the runner user without changing shell profiles, and then the toolchain that `rust-toolchain.toml` names.
 That runner compiles without the SDK in `target/ci-runner`, so it can install the compiler before anything needs it.
 GitHub restricts cache access by branch: temporary Brev branches may start cold because `v1` is not the default branch.
