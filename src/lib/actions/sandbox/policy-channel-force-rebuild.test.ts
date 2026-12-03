@@ -326,41 +326,73 @@ describe("channels add --force rebuild offer (#14072)", () => {
   });
 
   it.each([
-    { local: "discord-hash", peer: undefined, recovery: "nemoclaw bob channels add discord" },
-    { local: undefined, peer: "discord-hash", recovery: "nemoclaw alpha channels add discord" },
     {
-      local: "discord-hash",
-      peer: "discord-hash",
+      reason: "the peer hash is missing",
+      local: discordBinding("local"),
+      peer: discordBinding(),
+      recovery: "nemoclaw bob channels add discord",
+    },
+    {
+      reason: "the local hash is missing",
+      local: discordBinding(),
+      peer: discordBinding("peer"),
+      recovery: "nemoclaw alpha channels add discord",
+    },
+    {
+      reason: "the local token is unavailable despite its saved hash",
+      local: { ...discordBinding("local"), credentialAvailable: false },
+      peer: discordBinding("peer"),
+      recovery: "nemoclaw alpha channels add discord",
+    },
+    {
+      reason: "the peer token is unavailable despite its saved hash",
+      local: discordBinding("local"),
+      peer: { ...discordBinding("peer"), credentialAvailable: false },
+      recovery: "nemoclaw bob channels add discord",
+    },
+    {
+      reason: "both Discord tokens match",
+      local: discordBinding("shared"),
+      peer: discordBinding("shared"),
       recovery: "Sandbox 'bob' uses the same discord credential",
     },
-  ])(
-    "queues the Telegram match when Discord requires $recovery",
-    async ({ local, peer, recovery }) => {
-      const other = planEntry(
-        "bob",
-        makePlan("bob", {
-          channels: [tgChannel(), discordChannel()],
-          credentialBindings: [tgBinding(BOB_TELEGRAM_HASH), discordBinding(peer)],
-        }),
-      ) as SandboxEntry;
-      const plan = makePlan("alpha", {
-        channels: [discordChannel()],
-        credentialBindings: [discordBinding(local)],
-      });
-      arrangeSandboxes(other, { schemaVersion: 1, plan });
+  ])("queues the Telegram match when $reason", async ({ local, peer, recovery }) => {
+    const other = planEntry(
+      "bob",
+      makePlan("bob", {
+        channels: [tgChannel(), discordChannel()],
+        credentialBindings: [tgBinding(BOB_TELEGRAM_HASH), peer],
+      }),
+    ) as SandboxEntry;
+    const plan = makePlan("alpha", {
+      channels: [discordChannel()],
+      credentialBindings: [local],
+    });
+    arrangeSandboxes(other, { schemaVersion: 1, plan });
 
-      await addSandboxChannel("alpha", { channel: "telegram", force: true });
+    await addSandboxChannel("alpha", { channel: "telegram", force: true });
 
-      expect(alpha.messaging?.plan.channels.map(({ channelId }) => channelId)).toContain(
-        "telegram",
-      );
-      expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
-      expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
-      expect(output()).toContain("Change queued (add 'telegram').");
-      expect(output()).toContain(recovery);
-      expect(output()).toContain("Sandbox 'bob' uses the same telegram credential");
-    },
-  );
+    expect(alpha.messaging?.plan.channels.map(({ channelId }) => channelId)).toContain("telegram");
+    expect(store.prompt).not.toHaveBeenCalledWith(expect.stringContaining("Rebuild 'alpha' now"));
+    expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+    expect(output()).toContain("Change queued (add 'telegram').");
+    expect(output()).toContain(recovery);
+    expect(output()).toContain("Sandbox 'bob' uses the same telegram credential");
+  });
+
+  it("refuses a standalone rebuild when an unavailable Discord token retains its hash", async () => {
+    const plan = makePlan("alpha", {
+      channels: [discordChannel()],
+      credentialBindings: [{ ...discordBinding("local"), credentialAvailable: false }],
+    });
+    arrangeSandboxes(BOB_TELEGRAM, { schemaVersion: 1, plan });
+    rebuildRunsMessagingPreflight();
+
+    await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
+      "Rebuild aborted: messaging channel conflict.",
+    );
+    expect(output()).toContain("credential hashes are unavailable for discord");
+  });
 
   it("offers the Telegram rebuild when a stopped Discord channel lacks a hash", async () => {
     const other = planEntry(
