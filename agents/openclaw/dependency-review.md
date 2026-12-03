@@ -106,7 +106,7 @@ Unknown caller shapes, incomplete patches and changed helper bytes fail the buil
 | Advisory family | Advisory IDs | Guard |
 |---|---|---|
 | Link resolution | GHSA-3wwj-8j6r-q339, GHSA-4pf9-5fpx-xmr6, GHSA-6wwr-g865-f46r, GHSA-gvrf-jx37-rjv5, GHSA-mhqm-9wj8-w7r4, GHSA-hqgx-p3r3-2cfg, GHSA-jmj2-9c5q-vw73 | Effective backup link-graph validation; native npm link exclusion; link rejection for headers, workers and artifact extraction. |
-| Metadata and reservations | GHSA-ffhw-4r4q-5cwv, GHSA-98v3-7xjr-fg83, GHSA-7c32-79xj-j3jp | Reject global identity overrides and non-link link metadata; constrain links, depth, lengths and cumulative reservation work. |
+| Metadata and reservations | GHSA-ffhw-4r4q-5cwv, GHSA-98v3-7xjr-fg83, GHSA-7c32-79xj-j3jp, GHSA-xm6h-2993-3ch9 | Reject global identity overrides and non-link link metadata; constrain links, depth, lengths and cumulative reservation work. |
 | Record framing | GHSA-mpg7-vg3p-wc3m, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27, GHSA-p96f-8xj2-g85p | Check raw headers and length-delimited PAX records; reject pending-size metadata reapplication and ambiguous names. |
 | Names and sizes | GHSA-wpwg-r92p-fjjh, GHSA-ph3c-p786-j4rp | Reject NUL differentials, non-finite sizes and timestamps, and out-of-bounds values. |
 | Runtime compression capability | GHSA-72fp-85cc-g945 | Reject unsupported compression before node-tar's compression detection. |
@@ -117,6 +117,19 @@ Configured-storage backup coverage applies to 2026.10.5; migration releases reta
 `scripts/checks/verify-managed-archive-image.mts` runs those proofs in an immutable managed image without external network access.
 It inventories installed npm copies and checks the current and retained migration runtimes.
 Managed image CI invokes it on both architectures before accepting an image contract.
+
+GHSA-xm6h-2993-3ch9 tracks reservation of link targets separately from GHSA-7c32-79xj-j3jp.
+The shared archive guard tests cover USTAR, PAX and GNU link targets at 63, 64 and 65 raw components.
+The current native backup reader rejects targets above 256 components. The migration backup readers reject targets above 64.
+The caller proofs exercise backup files and configured storage, pacote extraction, local and downloaded node-gyp headers, workers, project artifacts and npm bootstrap, including embedded workers and the migration recovery copy.
+The npm proof counts tar reservations during extraction and checks that package listing and diff make none.
+Keep each caller open until its proof passes on the final Linux amd64 and arm64 image digests.
+The archive-guard maintainer records each caller's disposition in the advisory tracking issue for review by the security CODEOWNERS.
+For each PR image, copy the tested commit, platform and published digest from `contract.json` in the matching `managed-pr-contract-*` artifact. Pi publishes its contract under `managed-candidate-contract-*-pi-*`.
+Use the named proof fixture to identify the caller and archive supplier. Record its outcome from the same job's published-image verifier log.
+For callers that import tar, record the resolved manifest path and version from the npm proof's `tarCopies` or the file proof's `tarManifest` and `tarVersion`. If the log omits the caller's resolution, resolve tar from that caller's module in the tested image and read its manifest.
+For callers that embed tar, record the bundle path, archive member if applicable, and SHA-256 of the module containing tar from that image. Match those bytes to the integrity-locked OpenClaw package with the tested commit's patches applied. Read the tar pin from the upstream `pnpm-lock.yaml` at the release commit in that package's `dist/build-info.json`.
+Copy the graph ID and policy status from the matching `reviewed-npm-audit` artifact. Retain these values in the issue before the artifacts expire. Leave the disposition open when a field is unverified.
 
 These controls require final-image qualification and security review before advisory dispositions can close.
 The audit policy matches each advisory range to the installed version and reports findings below the blocking threshold.
