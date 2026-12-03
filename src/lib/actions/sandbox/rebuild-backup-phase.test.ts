@@ -37,9 +37,12 @@ vi.mock("./runtime/openclaw-lifecycle", () => ({
   retireOpenClawPostRestoreDoctorForDelete: mocks.retireOpenClawPostRestoreDoctorForDelete,
 }));
 
-import { loadPresetForAgent, resolveAgentBaselinePolicy } from "../../policy";
+import {
+  findEndpointTlsConflicts,
+  loadPresetForAgent,
+  resolveAgentBaselinePolicy,
+} from "../../policy";
 import { parseNetworkPolicies } from "../../policy/preset-parsing";
-import { findEndpointTlsConflicts } from "../../policy/rebuild-policy-migration";
 import {
   type RebuildBackupPhaseInput,
   releaseRebuildSourceOpenClawWindow,

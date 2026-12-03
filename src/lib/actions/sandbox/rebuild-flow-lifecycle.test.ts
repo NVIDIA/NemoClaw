@@ -20,7 +20,6 @@ import {
 import { makePreparedRecoveryManifest } from "./rebuild-flow-test-fixtures";
 import * as policies from "../../policy";
 import { parseNetworkPolicies } from "../../policy/preset-parsing";
-import { findEndpointTlsConflicts } from "../../policy/rebuild-policy-migration";
 import { HERMES_API_PORT_ENV, resolveOnboardHermesApiPort } from "../../onboard/hermes-api-port";
 import { enforceRemovedImmutabilityMigrationBoundary } from "../../state/migrations/removed-immutability";
 import type { SandboxRuntimeSnapshot } from "../../state/registry/runtime-snapshot";
@@ -1054,7 +1053,7 @@ describe("rebuildSandbox flow: lifecycle", () => {
     ).resolves.toBeUndefined();
 
     expect(harness.onboardSpy).toHaveBeenCalledOnce();
-    expect(findEndpointTlsConflicts(parseNetworkPolicies(recreatedPolicy)!)).toEqual([]);
+    expect(policies.findEndpointTlsConflicts(parseNetworkPolicies(recreatedPolicy)!)).toEqual([]);
   });
 
   it("keeps the source sandbox when a custom policy entry still conflicts (#14323)", async () => {
