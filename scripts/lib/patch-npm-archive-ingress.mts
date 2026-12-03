@@ -164,7 +164,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { collectManagedArchive, withArchiveBudget, readManagedTar, reserveArchiveBytes, finishArchiveAllocation } = require('../../nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { collectManagedArchive, withArchiveBudget, withArchiveSnapshot, readManagedTar, reserveArchiveBytes, finishArchiveAllocation } = require('../../nemoclaw-archive.mjs')",
       ],
       [
         "  async exec (args) {",
@@ -179,7 +179,10 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
         "manifestJson = JSON.parse(Buffer.concat(chunks).toString())",
         "manifestJson = JSON.parse(Buffer.concat(chunks).toString())\n            finishArchiveAllocation(entry.size * 6 + 2048)",
       ],
-      ["    stream.end(tarballData)", "    await readManagedTar(tarballData, stream)"],
+      [
+        "    stream.end(tarballData)",
+        "    await withArchiveSnapshot(tarballData, file => readManagedTar(file, stream))",
+      ],
     ],
   },
   {

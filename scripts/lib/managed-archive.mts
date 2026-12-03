@@ -217,9 +217,8 @@ export async function withArchiveAllocation<T>(bytes: number, operation: () => P
 // Spool an unknown-length response before allocating the caller's result Buffer.
 export async function collectManagedArchive(input: Readable): Promise<Buffer> {
   return withArchiveBudget(async () => {
-    const staged = await stageArchiveStream(input, "package", true);
-    try {
-      const file = await open(staged.archivePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const staged = await spoolStream(input, "package", true, async (archivePath) => {
+      const file = await open(archivePath, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const size = (await file.stat()).size;
         // Staging reserved the result one input chunk at a time. Recheck RSS before allocation.
@@ -236,9 +235,9 @@ export async function collectManagedArchive(input: Readable): Promise<Buffer> {
       } finally {
         await file.close();
       }
-    } finally {
-      await staged.dispose();
-    }
+    });
+    await staged.dispose();
+    return staged.result;
   });
 }
 
@@ -486,6 +485,21 @@ export async function stageArchiveStream(
   profile: ArchiveProfile = "package",
   retained = false,
 ) {
+  const { result: inventory, ...staged } = await spoolStream(
+    input,
+    profile,
+    retained,
+    validateStagedArchive,
+  );
+  return { ...staged, inventory };
+}
+
+async function spoolStream<T>(
+  input: Readable,
+  profile: ArchiveProfile,
+  retained: boolean,
+  consume: (file: string, profile: ArchiveProfile) => Promise<T>,
+) {
   // Attach before the first await: an integrity stream may fail while scratch is created.
   let inputError: Error | undefined;
   const captureError = (error: Error) => {
@@ -507,13 +521,13 @@ export async function stageArchiveStream(
     );
     if (inputError) throw inputError;
     await chmod(archivePath, 0o400);
-    const inventory = await validateStagedArchive(archivePath, profile);
+    const result = await consume(archivePath, profile);
     if (inputError) throw inputError;
     const ownedDirectory = directory;
     input.removeListener("error", captureError);
     return {
       archivePath,
-      inventory,
+      result,
       dispose: () => rm(ownedDirectory, { recursive: true, force: true }),
     };
   } catch (error) {

@@ -68,8 +68,11 @@ const server = createServer((request, response) => {
 try {
   await fs.mkdir(destination, { recursive: true });
   await fs.writeFile(sentinel, "preserved");
-  await fs.writeFile(archivePath, valid);
   const cache = path.join(scratch, "cache");
+  const opaque = Buffer.from("short opaque transport fixture");
+  await fs.writeFile(archivePath, opaque);
+  assert((await pacote.tarball(archivePath, { cache })).equals(opaque));
+  await fs.writeFile(archivePath, valid);
   await assert.rejects(
     pacote.extract(archivePath, destination, {
       cache,
@@ -79,13 +82,22 @@ try {
   );
   assert.equal(await fs.readFile(sentinel, "utf8"), "preserved");
   await fs.writeFile(archivePath, invalid);
+  const copied = await pacote.tarball(archivePath, { cache });
+  assert(copied.equals(invalid), "pacote must return identical bytes before a caller opens them");
+  await assert.rejects(
+    pacote.tarball(archivePath, {
+      cache,
+      integrity: "sha512-" + Buffer.alloc(64).toString("base64"),
+    }),
+    /integrity/i,
+  );
   await assert.rejects(pacote.extract(archivePath, destination, { cache }), /archive rejected/i);
   assert.equal(await fs.readFile(sentinel, "utf8"), "preserved");
   await assert.rejects(
     getContents({ name: "archive-proof", version: "1.0.0" }, invalid),
     /archive rejected/i,
   );
-  await assert.rejects(readTarballs([{ item: invalid, prefix: "a/" }]), /archive rejected/i);
+  await assert.rejects(readTarballs([{ item: copied, prefix: "a/" }]), /archive rejected/i);
   await fs.writeFile(archivePath, valid);
   const createReadStream = fsSync.createReadStream;
   const failedReaders: fsSync.ReadStream[] = [];

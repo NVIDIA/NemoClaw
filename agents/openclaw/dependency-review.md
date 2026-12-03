@@ -44,10 +44,11 @@ It changes no dependency version, advisory exception or expiry.
 
 `managed-archive.mts` stages file and stream input in private scratch storage.
 Stream staging completes before parsing, including pacote's integrity verification.
-Buffered npm consumers receive a validated snapshot without changing their synchronous entry-delivery semantics.
+Byte-only npm operations spool their input and reserve memory before returning the original bytes.
+Package listing, diff, extraction and staged-download manifest inspection validate a private snapshot before feeding it to the tar parser.
 `validate-managed-archive.py` checks raw framing, PAX records, names, sizes and entry types independently of node-tar.
 The consumers use the staged bytes and remove scratch after success or failure.
-Managed archive input must use raw tar or gzip compression.
+The managed parsers accept raw tar and gzip-compressed tar.
 
 Current OpenClaw 2026.10.5 top-level backup commands use `openclaw-backup/patch.py`.
 That owner checks the original and patched module digests, independently canonicalizes the backup and runs verification or extraction in a child process.
@@ -78,7 +79,8 @@ Linux also limits its address space to 512 MiB. Tighter inherited limits remain 
 `patch-npm-archive-ingress.mts` verifies the original source hashes before changing pacote extraction, package-content inspection, libnpmdiff and node-gyp.
 Pacote validates before emptying the destination.
 If the installer is killed during replacement, look beside the package directory for `.nemoclaw-package-*/old/original-paths.jsonl`.
-Each line pairs a numbered backup with its original absolute path. Inspect any current file at that path before manually restoring a surviving backup.
+Each line pairs a numbered backup with its original absolute path. A stage can survive a completed installation. Verify the installed package and inspect the destination before restoring a surviving backup.
+An interruption can also leave new files in the package. After recovering any files you need, reinstall the intended verified package to replace a mixed installation.
 If installation succeeds but staging cleanup fails, the installer reports that the replacement completed so callers can clean up without reinstalling.
 Node-gyp verifies downloaded checksums before parsing and preserves an existing header cache when validation fails.
 `patch-openclaw-backup-archive.mts` checks reviewed migration function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.
