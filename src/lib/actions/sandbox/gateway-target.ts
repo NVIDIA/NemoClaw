@@ -15,6 +15,10 @@ export function getKnownSandboxTarget(sandboxName: string): registry.SandboxEntr
   return findSandboxAcrossGatewayRoots(sandboxName)?.entry ?? null;
 }
 
+export function gatewayRegistryCommand(command: string, port = GATEWAY_PORT): string {
+  return `NEMOCLAW_GATEWAY_PORT=${port} ${command}`;
+}
+
 export function getSandboxRegistryLocation(sandboxName: string): "current" | number | null {
   const hit = findSandboxAcrossGatewayRoots(sandboxName);
   if (!hit) return null;

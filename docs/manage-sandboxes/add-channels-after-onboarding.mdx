@@ -92,7 +92,11 @@ NemoClaw flags `gateway-providers` as residual.
 Inspect the channel's gateway providers, restore the preset YAML, and correct the gateway failure.
 When the gateway is reachable, run the `$$nemoclaw <name> channels remove <channel>` command printed by the CLI, then rerun `$$nemoclaw <name> channels add <channel>`.
 
-Accept the interactive rebuild offer to apply the channel to the running sandbox.
+The rebuild replaces the sandbox to apply the channel.
+If a forced rebuild stops after deleting the original sandbox, keep the backup.
+Resolve the peer credential conflict before you [resume the rebuild](../operate-sandboxes/recover-and-rebuild-sandboxes#continue-an-interrupted-replacement) from that backup.
+
+Accept the interactive rebuild offer when you are ready to replace the sandbox.
 When `channels add --force` completes the credential checks and finds a match, only the rebuild you accept in that command can proceed with it.
 If you decline or ran the add without a terminal, repeat the forced add interactively and accept its rebuild, or remove the credential conflict before rebuilding separately.
 

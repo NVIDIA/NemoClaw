@@ -27,6 +27,7 @@ import { listChannels } from "../../sandbox/channels";
 import * as runtime from "../../adapters/openshell/runtime";
 import * as commandTransport from "../../adapters/sandbox/command-transport";
 import * as defs from "../../agent/defs";
+import * as ports from "../../core/ports";
 import * as store from "../../credentials/store";
 import * as gatewayRuntime from "../../gateway-runtime-action";
 import {
@@ -330,25 +331,25 @@ describe("channels add --force rebuild offer (#14072)", () => {
       reason: "the peer hash is missing",
       local: discordBinding("local"),
       peer: discordBinding(),
-      recovery: "nemoclaw bob channels add discord",
+      recovery: "NEMOCLAW_GATEWAY_PORT=9000 nemoclaw bob channels add discord",
     },
     {
       reason: "the local hash is missing",
       local: discordBinding(),
       peer: discordBinding("peer"),
-      recovery: "nemoclaw alpha channels add discord",
+      recovery: "NEMOCLAW_GATEWAY_PORT=9000 nemoclaw alpha channels add discord",
     },
     {
       reason: "the local token is unavailable despite its saved hash",
       local: { ...discordBinding("local"), credentialAvailable: false },
       peer: discordBinding("peer"),
-      recovery: "nemoclaw alpha channels add discord",
+      recovery: "NEMOCLAW_GATEWAY_PORT=9000 nemoclaw alpha channels add discord",
     },
     {
       reason: "the peer token is unavailable despite its saved hash",
       local: discordBinding("local"),
       peer: { ...discordBinding("peer"), credentialAvailable: false },
-      recovery: "nemoclaw bob channels add discord",
+      recovery: "NEMOCLAW_GATEWAY_PORT=9000 nemoclaw bob channels add discord",
     },
     {
       reason: "both Discord tokens match",
@@ -357,6 +358,7 @@ describe("channels add --force rebuild offer (#14072)", () => {
       recovery: "Sandbox 'bob' uses the same discord credential",
     },
   ])("queues the Telegram match when $reason", async ({ local, peer, recovery }) => {
+    vi.spyOn(ports, "GATEWAY_PORT", "get").mockReturnValue(9000);
     const other = planEntry(
       "bob",
       makePlan("bob", {
@@ -485,6 +487,16 @@ describe("channels add --force rebuild offer (#14072)", () => {
     rebuildRunsMessagingPreflight();
     await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
       "Rebuild aborted: messaging channel conflict.",
+    );
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("same telegram credential"));
+
+    vi.mocked(console.error).mockClear();
+    Object.assign(peer, BOB_SLACK);
+    await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
+      "Rebuild aborted: messaging channel conflict.",
+    );
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("Slack Socket Mode is already enabled for sandbox 'bob'"),
     );
   });
 

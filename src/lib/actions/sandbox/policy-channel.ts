@@ -103,6 +103,7 @@ import * as onboardSession from "../../state/onboard-session";
 import * as registry from "../../state/registry";
 import { isDockerRuntimeDown, printDockerRuntimeDownGuidance } from "./gateway-failure-classifier";
 import {
+  gatewayRegistryCommand,
   getKnownSandboxTargetGatewayName,
   getSandboxRegistryLocation,
   getSandboxTargetGatewayName,
@@ -777,13 +778,14 @@ function checkChannelAddConflict(
 ): Pick<OverriddenChannelConflicts, "accepted" | "credentialRecovery"> {
   const accepted: AcceptedMessagingConflict[] = [];
   const credentialRecovery: string[] = [];
+  const registryCli = gatewayRegistryCommand(CLI_NAME);
   let conflicts: ConflictMatch[];
   try {
     if (force) {
       const { incompleteChannels, requests } = planCredentialConflictChecks(plan);
       for (const channel of incompleteChannels) {
         credentialRecovery.push(
-          `Refresh the missing credential identity with '${CLI_NAME} ${sandboxName} channels add ${channel}' using its intended credential.`,
+          `Refresh the missing credential identity with '${registryCli} ${sandboxName} channels add ${channel}' using its intended credential.`,
         );
       }
       conflicts = findChannelConflicts(sandboxName, requests, registry);
@@ -827,7 +829,7 @@ function checkChannelAddConflict(
     } else {
       peerNeedsRefresh = true;
       credentialRecovery.push(
-        `Refresh the missing credential identity with '${CLI_NAME} ${conflict.sandbox} channels add ${conflict.channel}' using the peer's intended credential.`,
+        `Refresh the missing credential identity with '${registryCli} ${conflict.sandbox} channels add ${conflict.channel}' using the peer's intended credential.`,
       );
     }
   }
@@ -1608,7 +1610,7 @@ async function addSandboxChannelUnlocked(
     if (typeof owner === "number") {
       console.error(`  Sandbox '${sandboxName}' belongs to the registry on gateway port ${owner}.`);
       console.error(
-        `  Run 'NEMOCLAW_GATEWAY_PORT=${owner} ${CLI_NAME} ${sandboxName} channels add ${canonical} --force'.`,
+        `  Run '${gatewayRegistryCommand(CLI_NAME, owner)} ${sandboxName} channels add ${canonical} --force'.`,
       );
     } else {
       console.error(

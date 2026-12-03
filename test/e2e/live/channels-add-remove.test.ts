@@ -557,7 +557,7 @@ test(
     );
     assertExitZero(queued, "queue Telegram while the Slack app token is unavailable");
     expect(resultText(queued)).toContain(
-      `Refresh the missing credential identity with 'nemoclaw ${SANDBOX_NAME} channels add slack'`,
+      `Refresh the missing credential identity with 'NEMOCLAW_GATEWAY_PORT=8080 nemoclaw ${SANDBOX_NAME} channels add slack'`,
     );
     expectHostTelegramConfig("after the forced add queued a new mention setting", queuedMention);
     expect(await readSandboxId(sandbox, SANDBOX_NAME, "phase-3-id-after-queued-add")).toBe(

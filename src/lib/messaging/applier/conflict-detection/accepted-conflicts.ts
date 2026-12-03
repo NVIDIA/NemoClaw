@@ -75,6 +75,7 @@ export function isAcceptedMessagingConflict(sandboxName: string, conflict: Confl
     (accepted) =>
       accepted.channel === conflict.channel &&
       accepted.sandbox === conflict.sandbox &&
+      accepted.credentials?.size === observed.size &&
       [...observed].every(([key, hash]) => accepted.credentials?.get(key) === hash),
   );
 }

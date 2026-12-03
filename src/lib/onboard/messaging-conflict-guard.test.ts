@@ -475,6 +475,18 @@ describe("enforceMessagingChannelConflicts — conflicts accepted by channels ad
       initial: ["bot", "app"],
       later: ["rotated", "app"],
       currentBot: "bot",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "app"],
+      later: ["bot", "rotated-app"],
+      currentBot: "bot",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "app"],
+      later: ["bot", "app"],
+      currentBot: "bot",
       expected: { status: "fulfilled" },
     },
   ])(
