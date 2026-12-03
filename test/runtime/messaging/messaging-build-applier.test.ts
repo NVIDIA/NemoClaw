@@ -1149,7 +1149,7 @@ describe("messaging-build-applier.mts: agent-install", () => {
 
       expect(result.status, result.stderr).toBe(0);
       expect(fs.readFileSync(tracePath, "utf-8").trim()).toBe(
-        "pip install --python /opt/hermes/.venv/bin/python --no-cache -- microsoft-teams-apps==2.0.13.4",
+        "pip install --python /opt/hermes/.venv/bin/python --no-cache --constraint /usr/local/share/nemoclaw/hermes-messaging-constraints.txt -- microsoft-teams-apps==2.0.13.4",
       );
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
