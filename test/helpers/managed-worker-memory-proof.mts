@@ -11,7 +11,7 @@ import { rawEntry } from "./backup-archive-fixture.ts";
 const payloadBytes = 8 * 1024 * 1024;
 const emptyEntries = 2048;
 
-export function writeWorkerPressureFixtures(scratch: string) {
+function writeWorkerPressureFixtures(scratch: string) {
   const payload = Buffer.alloc(payloadBytes);
   // Keep the input compressible and inside the worker's 64:1 admission limit.
   for (let offset = 0; offset < payload.length; offset += 512)
@@ -41,7 +41,7 @@ type Reader = (
 
 // The probe exposes the same embedded parser constructor used by the native reader.
 // Deferring its first entry event lets tar receive input while its consumer is paused.
-export async function measureHistoricalWorker(
+export async function measureWorkerArchiveReads(
   scratch: string,
   expectedHash: string,
   list: (options: object) => Parser,
@@ -103,4 +103,8 @@ export async function measureHistoricalWorker(
     else Reflect.deleteProperty(prototype, "emit");
   }
   return observations;
+}
+
+if (process.argv[1] === import.meta.filename) {
+  process.stdout.write(writeWorkerPressureFixtures(process.argv[2]!));
 }
