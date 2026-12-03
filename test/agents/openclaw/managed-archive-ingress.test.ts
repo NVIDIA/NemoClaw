@@ -17,7 +17,7 @@ import {
   verifyArchiveArtifact,
   withArchiveCleanup,
 } from "../../../scripts/lib/managed-archive.mts";
-import { rawEntry, record } from "../../helpers/backup-archive-fixture";
+import { archive, linkDepthEntries, rawEntry, record } from "../../helpers/backup-archive-fixture";
 import { patchNpmArchiveIngress } from "../../../scripts/lib/patch-npm-archive-ingress.mts";
 import { TAR_FILE_GUARD } from "../../../scripts/lib/managed-worker-archive.mts";
 
@@ -37,6 +37,54 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
   afterEach(async () => {
     vi.unstubAllEnvs();
     await fs.rm(scratch, { recursive: true, force: true });
+  });
+
+  describe.each(["ustar", "pax", "gnu"] as const)("%s link targets", (encoding) => {
+    const depthError = "depth limit";
+    const forbidden = "Links are not allowed";
+    const metadata = "Non-link entry has link metadata";
+    // Each row gives the outcome below/at the limit, then above the limit.
+    const rules = [
+      ["package", "1", "", depthError],
+      ["package", "2", "", depthError],
+      ["package", "0", metadata, depthError],
+      ["backup", "1", encoding === "ustar" ? "not canonical" : "", depthError],
+      ["backup", "2", "", depthError],
+      ["backup", "0", metadata, depthError],
+      ["headers", "1", forbidden, forbidden],
+      ["headers", "2", forbidden, forbidden],
+      ["headers", "0", metadata, depthError],
+      ["worker", "1", forbidden, forbidden],
+      ["worker", "2", forbidden, forbidden],
+      ["worker", "0", metadata, depthError],
+    ] as const;
+    const cases = rules.flatMap(([profile, type, allowedDepth, excessDepth]) =>
+      [63, 64, 65].map((depth) => ({
+        profile,
+        type,
+        depth,
+        reason: depth > 64 ? excessDepth : allowedDepth,
+        bytes: archive([
+          ...linkDepthEntries(depth, encoding, type),
+          // A supported backup hard link must have an existing canonical target.
+          ...(type === "1" && encoding !== "ustar" && depth <= 64
+            ? [{ name: Array(depth).fill("x").join("/") }]
+            : []),
+        ]),
+      })),
+    );
+    it.each(cases.filter((test) => !test.reason))(
+      "admits $profile type $type at depth $depth",
+      ({ bytes, profile }) => {
+        expect(validateArchiveBuffer(bytes, profile)).toEqual(bytes);
+      },
+    );
+    it.each(cases.filter((test) => test.reason))(
+      "rejects $profile type $type at depth $depth",
+      ({ bytes, profile, reason }) => {
+        expect(() => validateArchiveBuffer(bytes, profile)).toThrow(reason);
+      },
+    );
   });
 
   it("returns a validated snapshot independent of a caller's buffer", async () => {
