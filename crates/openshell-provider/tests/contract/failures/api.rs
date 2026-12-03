@@ -63,6 +63,22 @@ async fn api_credentials_reject_invalid_bindings_before_mutation() {
         &["-var=auth_style=oauth"],
         &["-var=auth_style=header"],
         &["-var=auth_style=header", "-var=header_name=Bad Header"],
+        &["-var=auth_style=path_subtree"],
+        &["-var=auth_style=path", "-var=path_template=bot{credential}"],
+        &[
+            "-var=auth_style=path",
+            "-var=path_template=/{credential}/{credential}",
+        ],
+        &[
+            "-var=auth_style=path_subtree",
+            "-var=path_template=/bot{credential}?x",
+        ],
+        &[
+            "-var=auth_style=path_subtree",
+            "-var=path_template=/bot{credential}",
+            "-var=header_name=X-Token",
+        ],
+        &["-var=path_template=/bot{credential}"],
     ] {
         let output = run(&root, &[["plan"].as_slice(), variables].concat());
         assert!(!output.status.success(), "{variables:?} was accepted");

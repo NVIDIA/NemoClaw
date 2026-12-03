@@ -29,12 +29,33 @@ pub struct Api {
     pub sandbox_env: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "ApiAuthStyle")]
-    /// How the key is sent: bearer, the default, as a bearer token, or header, as the raw value of headerName.
+    /// How the key is sent: bearer, the default, as a bearer token; header, as the raw value of headerName; path, in place of {credential} in pathTemplate, which must match the request path exactly; or pathSubtree, the same with any path beneath the template.
     pub auth_style: Option<ApiAuthStyle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "String")]
     /// The header that carries the key. Defaults to Authorization for bearer; required for header.
     pub header_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
+    /// The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree.
+    pub path_template: Option<String>,
+}
+
+impl Api {
+    /// Check that the key goes to exactly one valid request location.
+    pub(crate) fn validate_placement(&self) -> Result<(), ConfigError> {
+        nemoclaw_openshell::api::placement(
+            self.auth_style.map_or("", ApiAuthStyle::name),
+            self.header_name.as_deref().unwrap_or_default(),
+            self.path_template.as_deref().unwrap_or_default(),
+        )
+        .map(drop)
+        .map_err(|_| {
+            ConfigError::new(
+                "an api integration's key needs one request location: headerName only with bearer or header, and pathTemplate, an absolute path holding {credential} once without a query or fragment, only with path or pathSubtree",
+            )
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -43,6 +64,8 @@ pub struct Api {
 pub enum ApiAuthStyle {
     Bearer,
     Header,
+    Path,
+    PathSubtree,
 }
 
 impl ApiAuthStyle {
@@ -50,6 +73,8 @@ impl ApiAuthStyle {
         match self {
             Self::Bearer => "bearer",
             Self::Header => "header",
+            Self::Path => "path",
+            Self::PathSubtree => "path_subtree",
         }
     }
 }
@@ -328,6 +353,7 @@ impl RuntimeWebSearch {
             ),
             auth_style: Some(auth_style),
             header_name: header_name.map(Into::into),
+            path_template: None,
         };
         (api, self.provider.rest_policy().to_string())
     }

@@ -77,6 +77,7 @@ pub fn definition(
     endpoints: &[String],
     auth_style: &str,
     header_name: &str,
+    path_template: &str,
     rules: Rules<'_>,
     sandbox_env: &str,
 ) -> Result<proto::ProviderProfile, ObservationError> {
@@ -87,20 +88,7 @@ pub fn definition(
     if rules != Rules::Subtree && endpoints.len() != 1 {
         return Err(ObservationError::Query);
     }
-    let (auth_style, header_name) = match (auth_style, header_name) {
-        ("" | "bearer", "") => ("bearer", "Authorization"),
-        ("" | "bearer", header) => ("bearer", header),
-        ("header", header) if !header.is_empty() => ("header", header),
-        _ => return Err(ObservationError::Query),
-    };
-    // An HTTP field name is a token, never a value containing whitespace or
-    // line breaks. Keep invalid names out of the profile creation request.
-    if !header_name
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
-    {
-        return Err(ObservationError::Query);
-    }
+    let (auth_style, header_name) = placement(auth_style, header_name, path_template)?;
     let id = format!("nemoclaw-api-{name}");
     let policy_endpoints = endpoints
         .iter()
@@ -132,11 +120,54 @@ pub fn definition(
             required: true,
             auth_style: auth_style.into(),
             header_name: header_name.into(),
+            path_template: path_template.into(),
             ..Default::default()
         }],
         endpoints: policy.network_policies[&id].endpoints.clone(),
         ..Default::default()
     })
+}
+
+/// The marker a path template holds where the key goes.
+const CREDENTIAL_SLOT: &str = "{credential}";
+
+/// Where a request carries the key: the auth style and header OpenShell
+/// records. A header style takes a header name and no path template; a path
+/// style takes a template and no header, since the key belongs in exactly one
+/// request location. `path` places it in exactly the template's path, and
+/// `path_subtree` also beneath it.
+pub fn placement<'a>(
+    auth_style: &'a str,
+    header_name: &'a str,
+    path_template: &str,
+) -> Result<(&'a str, &'a str), ObservationError> {
+    let (auth_style, header_name) = match (auth_style, header_name, path_template) {
+        ("" | "bearer", "", "") => ("bearer", "Authorization"),
+        ("" | "bearer", header, "") => ("bearer", header),
+        ("header", header, "") if !header.is_empty() => ("header", header),
+        (style @ ("path" | "path_subtree"), "", template) => {
+            // The rule OpenShell applies to the placement it compiles: one
+            // slot in an absolute path, with no query, fragment or control
+            // characters. Check it here so a plan fails before any change.
+            if !template.starts_with('/')
+                || template.matches(CREDENTIAL_SLOT).count() != 1
+                || template.chars().any(|c| c.is_control() || "?#".contains(c))
+            {
+                return Err(ObservationError::Query);
+            }
+            return Ok((style, ""));
+        }
+        _ => return Err(ObservationError::Query),
+    };
+    // An HTTP field name is a token, never a value containing whitespace or
+    // line breaks. Keep invalid names out of the profile creation request.
+    if !header_name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+    {
+        return Err(ObservationError::Query);
+    }
+    Ok((auth_style, header_name))
 }
 
 /// One endpoint's policy rule: the URL's path subtree, with an MCP policy its
@@ -238,6 +269,7 @@ mod tests {
                 &[url.to_string()],
                 "",
                 "",
+                "",
                 Rules::Mcp(policy),
                 ""
             )
@@ -251,6 +283,7 @@ mod tests {
             &[url.to_string()],
             "",
             "",
+            "",
             Rules::Mcp(policy),
             "",
         )
@@ -258,6 +291,7 @@ mod tests {
         let tool = definition(
             "booking",
             &[url.to_string()],
+            "",
             "",
             "",
             Rules::Mcp(MCP_RULE),
@@ -284,6 +318,7 @@ mod tests {
                     std::slice::from_ref(&url),
                     "",
                     "",
+                    "",
                     Rules::Mcp(MCP_RULE),
                     ""
                 )
@@ -294,6 +329,7 @@ mod tests {
                 definition(
                     "booking",
                     std::slice::from_ref(&url),
+                    "",
                     "",
                     "",
                     Rules::Subtree,
@@ -309,6 +345,7 @@ mod tests {
             let profile = definition(
                 "booking",
                 std::slice::from_ref(&url),
+                "",
                 "",
                 "",
                 Rules::Mcp(MCP_RULE),
@@ -341,8 +378,16 @@ mod tests {
                 vec![],
             ),
         ] {
-            let profile =
-                definition("booking", &[url.to_string()], "", "", Rules::Subtree, "").unwrap();
+            let profile = definition(
+                "booking",
+                &[url.to_string()],
+                "",
+                "",
+                "",
+                Rules::Subtree,
+                "",
+            )
+            .unwrap();
             assert_eq!(profile.endpoints.len(), 1);
             let endpoint = &profile.endpoints[0];
             assert_eq!(endpoint.host, host);
@@ -360,6 +405,7 @@ mod tests {
         let profile = definition(
             "nvidia",
             &endpoints,
+            "",
             "",
             "",
             Rules::Subtree,
@@ -388,14 +434,14 @@ mod tests {
         assert_eq!(profile.credentials.len(), 1, "one key for every endpoint");
         assert_eq!(profile.credentials[0].env_vars, ["NVIDIA_API_KEY"]);
 
-        let derived = definition("nvidia", &endpoints, "", "", Rules::Subtree, "").unwrap();
+        let derived = definition("nvidia", &endpoints, "", "", "", Rules::Subtree, "").unwrap();
         assert_eq!(
             derived.credentials[0].env_vars,
             ["NEMOCLAW_API_NVIDIA_KEY"],
             "without a chosen name the sandbox sees the derived one"
         );
         assert!(
-            definition("nvidia", &[], "", "", Rules::Subtree, "").is_err(),
+            definition("nvidia", &[], "", "", "", Rules::Subtree, "").is_err(),
             "an API needs an endpoint"
         );
     }
@@ -407,6 +453,7 @@ mod tests {
         let profile = definition(
             "search",
             &["https://api.tavily.com".to_string()],
+            "",
             "",
             "",
             Rules::Rest(REST_RULES),
@@ -442,7 +489,7 @@ mod tests {
     #[test]
     fn rest_rules_take_one_host_endpoint_and_openshell_validates_them() {
         let host = ["https://api.tavily.com".to_string()];
-        let rest = |rules: &str| definition("search", &host, "", "", Rules::Rest(rules), "");
+        let rest = |rules: &str| definition("search", &host, "", "", "", Rules::Rest(rules), "");
         assert!(rest(REST_RULES).is_ok());
         // OpenShell decides which rules admit traffic: it accepts a method or a
         // path alone, and refuses rules that admit nothing.
@@ -457,16 +504,76 @@ mod tests {
         }
         // The rules name request paths, so the endpoint names only a host.
         let pathed = ["https://api.tavily.com/v1".to_string()];
-        assert!(definition("search", &pathed, "", "", Rules::Rest(REST_RULES), "").is_err());
+        assert!(definition("search", &pathed, "", "", "", Rules::Rest(REST_RULES), "").is_err());
         let two = [host[0].clone(), "https://api.example.com".to_string()];
-        assert!(definition("search", &two, "", "", Rules::Rest(REST_RULES), "").is_err());
+        assert!(definition("search", &two, "", "", "", Rules::Rest(REST_RULES), "").is_err());
+    }
+
+    #[test]
+    fn a_path_placement_sends_the_key_only_in_its_template_slot() {
+        let telegram = ["https://api.telegram.org".to_string()];
+        for (style, expected) in [("path", "path"), ("path_subtree", "path_subtree")] {
+            let profile = definition(
+                "telegram",
+                &telegram,
+                style,
+                "",
+                "/bot{credential}",
+                Rules::Subtree,
+                "TELEGRAM_BOT_TOKEN",
+            )
+            .unwrap();
+            let [credential] = profile.credentials.as_slice() else {
+                panic!("expected one credential");
+            };
+            assert_eq!(credential.auth_style, expected);
+            assert_eq!(credential.path_template, "/bot{credential}");
+            assert_eq!(credential.header_name, "", "no header carries the key");
+            assert_eq!(credential.env_vars, ["TELEGRAM_BOT_TOKEN"]);
+        }
+        let bearer = definition("telegram", &telegram, "", "", "", Rules::Subtree, "").unwrap();
+        assert_eq!(bearer.credentials[0].path_template, "");
+    }
+
+    #[test]
+    fn a_path_placement_needs_exactly_one_slot_in_an_absolute_path() {
+        let telegram = ["https://api.telegram.org".to_string()];
+        let place = |style: &str, header: &str, template: &str| {
+            definition(
+                "telegram",
+                &telegram,
+                style,
+                header,
+                template,
+                Rules::Subtree,
+                "",
+            )
+        };
+        for (style, header, template) in [
+            ("path_subtree", "", ""),
+            ("path_subtree", "", "bot{credential}"),
+            ("path_subtree", "", "/bot"),
+            ("path_subtree", "", "/bot{credential}/{credential}"),
+            ("path", "", "/bot{credential}?x=1"),
+            ("path", "", "/bot{credential}#x"),
+            ("path", "", "/bot{credential}\n"),
+            // A placement names one request location.
+            ("path_subtree", "X-Token", "/bot{credential}"),
+            ("", "", "/bot{credential}"),
+            ("header", "X-Token", "/bot{credential}"),
+        ] {
+            assert!(
+                place(style, header, template).is_err(),
+                "{style:?} {header:?} {template:?} must be rejected"
+            );
+        }
     }
 
     #[test]
     fn an_mcp_policy_takes_exactly_one_endpoint() {
         let one = ["https://booking.example.com/mcp".to_string()];
-        assert!(definition("booking", &one, "", "", Rules::Mcp(MCP_RULE), "").is_ok());
+        assert!(definition("booking", &one, "", "", "", Rules::Mcp(MCP_RULE), "").is_ok());
         let two = [one[0].clone(), "https://quotes.example.com/mcp".to_string()];
-        assert!(definition("booking", &two, "", "", Rules::Mcp(MCP_RULE), "").is_err());
+        assert!(definition("booking", &two, "", "", "", Rules::Mcp(MCP_RULE), "").is_err());
     }
 }

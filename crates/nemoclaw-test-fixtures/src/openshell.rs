@@ -427,9 +427,13 @@ impl State {
                     .credentials
                     .iter()
                     .map(|credential| {
-                        json!({
+                        let mut rendered = json!({
                 "env_vars": credential.env_vars, "auth_style": credential.auth_style,
-                "header_name": credential.header_name})
+                "header_name": credential.header_name});
+                        if !credential.path_template.is_empty() {
+                            rendered["path_template"] = json!(credential.path_template);
+                        }
+                        rendered
                     })
                     .collect();
                 let endpoints: Vec<_> = profile

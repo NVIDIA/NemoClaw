@@ -88,6 +88,66 @@ fn an_api_can_send_its_key_in_a_named_header() {
     assert_eq!(api.values["header_name"], "X-Api-Key");
 }
 
+fn telegram(style: &str, template: &str) -> Value {
+    json!({
+        "kind": "api",
+        "endpoints": ["https://api.telegram.org"],
+        "credential": {"env": "TELEGRAM_BOT_TOKEN"},
+        "sandboxEnv": "TELEGRAM_BOT_TOKEN",
+        "authStyle": style,
+        "pathTemplate": template
+    })
+}
+
+#[test]
+fn an_api_can_send_its_key_in_the_request_path() {
+    for (style, compiled) in [("path", "path"), ("pathSubtree", "path_subtree")] {
+        let doc = Document::parse(
+            input(telegram(style, "/bot{credential}"), true)
+                .to_string()
+                .as_bytes(),
+        )
+        .unwrap_or_else(|error| panic!("{style}: {error}"));
+        assert_eq!(
+            Document::parse(doc.yaml().unwrap().as_bytes()).unwrap(),
+            doc,
+            "{style} must survive export"
+        );
+        let rows = targets(&doc, &generations()).unwrap();
+        let api = rows.iter().find(|r| r.kind == "api").unwrap();
+        assert_eq!(api.values["auth_style"], compiled);
+        assert_eq!(api.values["path_template"], "/bot{credential}");
+        assert_eq!(
+            api.values["credential_env"], "TELEGRAM_BOT_TOKEN",
+            "the target holds only the reference"
+        );
+    }
+}
+
+#[test]
+fn a_path_placement_names_one_slot_in_one_request_location() {
+    let mut with_header = telegram("pathSubtree", "/bot{credential}");
+    with_header["headerName"] = json!("X-Token");
+    let mut no_template = telegram("pathSubtree", "");
+    no_template.as_object_mut().unwrap().remove("pathTemplate");
+    let mut stray_template = bookings();
+    stray_template["pathTemplate"] = json!("/bot{credential}");
+    for (case, api) in [
+        ("header and path", with_header),
+        ("no template", no_template),
+        ("template without a path style", stray_template),
+        ("relative", telegram("path", "bot{credential}")),
+        ("no slot", telegram("path", "/bot")),
+        ("two slots", telegram("path", "/{credential}/{credential}")),
+        ("query", telegram("pathSubtree", "/bot{credential}?a=b")),
+    ] {
+        assert!(
+            Document::parse(input(api, true).to_string().as_bytes()).is_err(),
+            "{case} must be rejected"
+        );
+    }
+}
+
 #[test]
 fn one_api_sends_its_key_to_every_endpoint_under_the_chosen_variable() {
     let mut api = bookings();
