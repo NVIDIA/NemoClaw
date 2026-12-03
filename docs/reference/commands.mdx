@@ -2847,7 +2847,7 @@ Rejected, rate-limited, unreachable, or timed-out verification skips Discord wit
 Correct the token or host access, then retry `$$nemoclaw <name> channels add discord`.
 
 After registering the channel, an interactive add offers to rebuild when the required checks complete without a shared-resource conflict.
-If `--force` accepted a confirmed credential match with another sandbox, accepting this rebuild carries that match into recreation.
+If `--force` accepted a confirmed credential match with another sandbox, the offered rebuild keeps that match when it runs in the current gateway registry.
 If you decline or ran headlessly, repeat the forced add interactively and accept the rebuild to keep the match.
 With `--force`, a missing credential hash, a failed conflict lookup, or a shared-resource conflict prevents the rebuild offer. The command queues the change once it registers the channel and saves the plan.
 If a registry error prevents planning or saving, restore registry access and repeat the add.
@@ -3637,6 +3637,7 @@ To replace a Portable Hermes sandbox, run `nemohermes onboard --experimental-pro
 If the sandbox or its retained recovery record belongs to another local OpenShell gateway registry, NemoClaw runs the rebuild or recovery retirement from that registry.
 It asks for confirmation before it starts the delegated rebuild worker unless you pass `--yes` or `--force`.
 The worker uses the sandbox's recorded gateway state and credentials; you do not need to select the gateway first.
+The worker rechecks credential conflicts before backup, even if you accepted a match during `channels add --force`. If it reports the match again, resolve the conflict before retrying the rebuild.
 
 <AgentOnly variant="openclaw,hermes">
 

@@ -1255,6 +1255,17 @@ async function promptAndRebuild(
     );
     return false;
   }
+  if (overridden) {
+    const sandboxes = [...new Set(overridden.accepted.map(({ sandbox }) => `'${sandbox}'`))].join(
+      ", ",
+    );
+    console.log(
+      `  This rebuild keeps the --force override for the ${overridden.channel} conflict with ${sandboxes} in this gateway registry.`,
+    );
+    console.log(
+      "  If another gateway registry owns the sandbox, its worker checks the match again before backup. If it reports a match, resolve the conflict before retrying.",
+    );
+  }
   const answer = (await askPrompt(`  Rebuild '${sandboxName}' now to apply? [Y/n]: `))
     .trim()
     .toLowerCase();
@@ -1267,12 +1278,6 @@ async function promptAndRebuild(
   }
   const gatewayName = telemetryGatewayName(sandboxName);
   if (overridden) {
-    const sandboxes = [...new Set(overridden.accepted.map(({ sandbox }) => `'${sandbox}'`))].join(
-      ", ",
-    );
-    console.log(
-      `  This rebuild keeps the --force override for the ${overridden.channel} conflict with ${sandboxes}.`,
-    );
     await policyChannelDependencies.rebuildSandboxAcceptingConflicts(
       sandboxName,
       overridden.accepted,

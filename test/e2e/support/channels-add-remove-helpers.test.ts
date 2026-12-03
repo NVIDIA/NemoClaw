@@ -1,9 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+
+import { findChannelConflicts } from "../../../src/lib/messaging/applier/conflict-detection/index.ts";
+import { hashCredential } from "../../../src/lib/security/credential-hash.ts";
 
 import { ArtifactSink } from "../fixtures/artifacts.ts";
+import { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
   openClawHasConfiguredTelegram,
   telegramArtifactContainsCredential,
@@ -46,11 +53,44 @@ describe("channels-add-remove Telegram configuration predicate", () => {
   });
 });
 
+it("registers an active Telegram peer with the matching credential and removes it during cleanup", async ({
+  onTestFinished,
+}) => {
+  const home = mkdtempSync(path.join(tmpdir(), "telegram-peer-"));
+  onTestFinished(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    rmSync(home, { recursive: true, force: true });
+  });
+  vi.stubEnv("HOME", home);
+  vi.resetModules();
+  const registry = await import("../../../src/lib/state/registry.ts");
+  const { registerTelegramPeer } = await import("../live/channels-add-remove-helpers.ts");
+  expect(registry.REGISTRY_FILE.startsWith(home + path.sep)).toBe(true);
+
+  const token = "test-fake-telegram-peer-token";
+  const cleanup = new CleanupRegistry();
+  const peer = registerTelegramPeer(cleanup, token);
+  expect(
+    findChannelConflicts(
+      "target",
+      [{ channel: "telegram", credentialHashes: { TELEGRAM_BOT_TOKEN: hashCredential(token) } }],
+      registry,
+    ),
+  ).toEqual([{ channel: "telegram", sandbox: peer, reason: "matching-token" }]);
+  expect((await cleanup.runAll()).failures).toEqual([]);
+  expect(registry.getSandbox(peer)).toBeNull();
+});
+
 describe("Telegram artifact credential detection", () => {
   const token = "test-fake-telegram-token-add-remove-e2e";
 
-  it("accepts retained probe code that contains a placeholder regex without a credential", () => {
-    const artifacts = new ArtifactSink("/tmp/unused-telegram-artifact-test", [token]);
+  it("accepts retained probe code that contains a placeholder regex without a credential", ({
+    onTestFinished,
+  }) => {
+    const root = mkdtempSync(path.join(tmpdir(), "telegram-artifacts-"));
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }));
+    const artifacts = new ArtifactSink(root, [token]);
     const evidence = artifacts.redact(
       JSON.stringify({
         command: [

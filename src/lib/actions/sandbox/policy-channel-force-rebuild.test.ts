@@ -42,6 +42,9 @@ import type { SandboxEntry } from "../../state/registry";
 import * as crossPortRegistry from "../../state/registry/cross-port";
 import { addSandboxChannel } from "./policy-channel";
 import { policyChannelDependencies } from "./policy-channel-dependencies";
+import { normalizeRebuildSandboxOptions } from "../../domain/lifecycle/options";
+import { rebuildSandbox } from "./rebuild";
+import { rebuildOwningRegistryDependencies } from "./rebuild/owning-registry";
 import { preflightRebuildMessagingConflicts } from "./rebuild-messaging-conflict-preflight";
 
 vi.mock("../../state/mcp-lifecycle-lock", () => ({
@@ -258,6 +261,41 @@ describe("channels add --force rebuild offer (#14072)", () => {
         "Rebuild aborted: messaging channel conflict.",
       );
     });
+  });
+
+  it("explains the credential recheck before accepting a rebuild in another gateway registry", async () => {
+    arrangeSandboxes(BOB_TELEGRAM);
+    vi.spyOn(rebuildOwningRegistryDependencies, "findSandbox").mockImplementation(() => ({
+      entry: alpha,
+      gatewayPort: 9000,
+      registryGatewayPort: 9000,
+      registryFile: "/test/gateways/9000/sandboxes.json",
+    }));
+    vi.spyOn(rebuildOwningRegistryDependencies, "isHostFenceHeld").mockReturnValue(false);
+    const worker = vi.spyOn(rebuildOwningRegistryDependencies, "runWorker").mockResolvedValue();
+    vi.mocked(policyChannelDependencies.rebuildSandbox).mockImplementation(rebuildSandbox);
+    const prompts: { question: string; output: string }[] = [];
+    vi.mocked(store.prompt).mockImplementation(async (question) => {
+      prompts.push({ question, output: output() });
+      return "y";
+    });
+
+    await addSandboxChannel("alpha", { channel: "telegram", force: true });
+
+    expect(worker).toHaveBeenCalledWith(
+      {
+        operation: "rebuild",
+        sandboxName: "alpha",
+        options: normalizeRebuildSandboxOptions(["--yes"]),
+        executionOptions: {},
+      },
+      9000,
+      { credentialEnvNames: ["TELEGRAM_BOT_TOKEN"] },
+    );
+    const notice = prompts.find(({ question }) => question.includes("Rebuild 'alpha' now"))?.output;
+    expect(notice).toContain("another gateway registry");
+    expect(notice).toContain("before backup");
+    expect(notice).toContain("resolve the conflict before retrying");
   });
 
   it.each([

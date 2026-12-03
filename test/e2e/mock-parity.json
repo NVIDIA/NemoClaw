@@ -548,6 +548,7 @@
     {
       "live": "test/e2e/live/channels-add-remove.test.ts",
       "fast": [
+        "src/lib/actions/sandbox/policy-channel-force-rebuild.test.ts",
         "test/channels/channels-add-bridge-lifecycle.test.ts",
         "test/channels/channels-add-preset.test.ts",
         "test/channels/channels-remove-full-teardown.test.ts",
@@ -1189,6 +1190,7 @@
     {
       "live": "test/e2e/live/channels-stop-start.test.ts",
       "liveSources": [
+        "test/e2e/live/channels-add-remove-helpers.ts",
         "test/e2e/live/channels-stop-start-config-state.ts",
         "test/e2e/live/channels-stop-start-googlechat-proof.ts",
         "test/e2e/live/channels-stop-start-helpers.ts",
@@ -1198,6 +1200,9 @@
         "test/e2e/lib/openclaw-owner-diagnostic.py"
       ],
       "fast": [
+        "src/lib/actions/sandbox/policy-channel-force-rebuild.test.ts",
+        "src/lib/messaging/applier/setup-applier.test.ts",
+        "test/e2e/support/channels-add-remove-helpers.test.ts",
         "test/e2e/support/discord-enrollment-child.test.ts",
         "test/channels/channels-add-bridge-lifecycle.test.ts",
         "test/e2e/support/channels-stop-start-cleanup.test.ts",
