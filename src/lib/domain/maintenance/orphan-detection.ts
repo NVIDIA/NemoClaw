@@ -57,6 +57,11 @@ export function orphanedRegistrySummary(names: readonly string[]): string {
   return `${names.length} ${ORPHANED_SANDBOX_MARKER}: ${names.join(", ")}.`;
 }
 
+/** Guidance for a sandbox whose interrupted rebuild kept a bound backup (#14323). */
+export function interruptedRebuildRemediation(cliName: string, sandboxName: string): string {
+  return `An earlier rebuild or upgrade deleted '${sandboxName}' but could not recreate it; its backup was kept. Run \`${cliName} ${sandboxName} rebuild --yes\` to recreate it from that backup.`;
+}
+
 export function orphanedRegistryRemediation(cliName: string): string {
   return `Their gateway registration or Docker image may have been removed (for example by \`${cliName} uninstall\`), so they cannot be recovered automatically — run \`${cliName} <name> destroy\` to clear a stranded record, then \`${cliName} onboard\` to rebuild it.`;
 }

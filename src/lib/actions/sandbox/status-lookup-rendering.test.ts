@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as rebuildRecreateJournal from "./rebuild-recreate-journal";
 import { printSandboxGatewayLookupStatus } from "./status-lookup-rendering";
 
 function captureConsoleLog(): { lines: () => string; restore: () => void } {
@@ -345,5 +346,50 @@ describe("printNonReadySandboxPhaseGuidance (#7222)", () => {
     expect(text).not.toContain("is stuck");
     expect(text).not.toContain("nemoclaw beta start");
     expect(text).not.toContain("nemoclaw beta rebuild");
+  });
+});
+
+describe("missing sandbox guidance (#14323)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function printMissing(): Promise<string> {
+    const cap = captureConsoleLog();
+    try {
+      const printing = printSandboxGatewayLookupStatus({
+        sandboxName: "upg-old",
+        registered: true,
+        lookup: { state: "missing" },
+        phase: null,
+        openshellDriver: "docker",
+        dockerRuntime: null,
+        dockerRuntimeDown: false,
+        effectivePreflight: {
+          failure: null,
+          failureLayer: null,
+          suppressInferenceProbe: false,
+          exitCode: 0,
+        },
+      } as Parameters<typeof printSandboxGatewayLookupStatus>[0]);
+      await expect(printing).rejects.toThrow("requested exit 1");
+      return cap.lines();
+    } finally {
+      cap.restore();
+    }
+  }
+
+  it("names rebuild --yes when an interrupted rebuild kept its backup", async () => {
+    vi.spyOn(rebuildRecreateJournal, "hasRetainedRebuildRecovery").mockReturnValue(true);
+
+    expect(await printMissing()).toContain(
+      "Run `nemoclaw upg-old rebuild --yes` to recreate it from that backup.",
+    );
+  });
+
+  it("keeps the generic guidance when no interrupted rebuild backup exists", async () => {
+    vi.spyOn(rebuildRecreateJournal, "hasRetainedRebuildRecovery").mockReturnValue(false);
+
+    const output = await printMissing();
+    expect(output).not.toContain("rebuild --yes");
+    expect(output).toContain("nemoclaw upg-old destroy --yes");
   });
 });

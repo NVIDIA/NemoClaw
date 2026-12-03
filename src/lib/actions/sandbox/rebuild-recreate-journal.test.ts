@@ -503,6 +503,30 @@ describe("rebuild replacement journal", () => {
     expect(session.checkpoint?.sandboxRecreate?.phase).toBe("deleted");
   });
 
+  it("resumes a stranded replacement whose earlier create failed after deletion (#14323)", () => {
+    mocks.captureOpenshell.mockReturnValue(absentProbe());
+    const first = open();
+    onboardSession.updateSession((current) => {
+      current.checkpoint = {
+        ...(current.checkpoint as NonNullable<Session["checkpoint"]>),
+        sandboxRecreate: {
+          ...(current.checkpoint?.sandboxRecreate as NonNullable<
+            NonNullable<Session["checkpoint"]>["sandboxRecreate"]
+          >),
+          phase: "creating",
+        },
+      };
+      return current;
+    });
+
+    const resumed = open();
+    expect(resumed.id).toBe(first.id);
+    expect(resumed.sourceConfirmedAbsent).toBe(true);
+    expect(resumed.beginDelete()).toBe("missing");
+    expect(() => resumed.confirmDeleted()).not.toThrow();
+    expect(session.checkpoint?.sandboxRecreate?.phase).toBe("creating");
+  });
+
   it("stops before the next mutation when the source outlives its delete", () => {
     const journal = open();
     journal.beginDelete();

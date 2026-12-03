@@ -4,6 +4,8 @@
 import { CLI_DISPLAY_NAME, CLI_NAME } from "../../cli/branding";
 import { D, R } from "../../cli/terminal-style";
 import { deferSandboxLifecycleExit } from "../../core/process-exit";
+import { interruptedRebuildRemediation } from "../../domain/maintenance/orphan-detection";
+import { hasRetainedRebuildRecovery } from "./rebuild-recreate-journal";
 import { gatewayStartGuidance } from "../../gateway-start-guidance";
 import { isTerminalSandboxPhase } from "../../state/gateway";
 import { getSandboxDockerRuntime } from "./docker-health";
@@ -136,6 +138,9 @@ function printMissingLiveSandboxStatusGuidance({
     );
   }
   console.log("  No local registry entry was removed by this status check.");
+  if (hasRetainedRebuildRecovery(sandboxName)) {
+    console.log(`  ${interruptedRebuildRemediation(CLI_NAME, sandboxName)}`);
+  }
   console.log(
     `  Retry \`${CLI_NAME} ${sandboxName} status\` after the gateway finishes reconnecting.`,
   );

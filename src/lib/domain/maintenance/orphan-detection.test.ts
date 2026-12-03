@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyOrphanedRegistrySandboxes,
+  interruptedRebuildRemediation,
   ORPHANED_SANDBOX_MARKER,
   orphanedRegistryRemediation,
   orphanedRegistrySummary,
@@ -63,5 +64,11 @@ describe("orphaned-registry messaging (#6520)", () => {
     expect(remediation).toContain("cannot be recovered automatically");
     expect(remediation).toContain("`nemoclaw <name> destroy` to clear");
     expect(remediation).toContain("`nemoclaw onboard` to rebuild");
+  });
+
+  it("routes an interrupted rebuild to rebuild --yes (#14323)", () => {
+    expect(interruptedRebuildRemediation("nemoclaw", "upg-old")).toBe(
+      "An earlier rebuild or upgrade deleted 'upg-old' but could not recreate it; its backup was kept. Run `nemoclaw upg-old rebuild --yes` to recreate it from that backup.",
+    );
   });
 });

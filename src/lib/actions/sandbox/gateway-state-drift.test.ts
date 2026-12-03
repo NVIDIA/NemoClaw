@@ -190,6 +190,9 @@ describe("sandbox gateway state drift guard", () => {
     const output = errorSpy.mock.calls.flat().join("\n");
     expect(output).toContain("Your local registry entry has been preserved — nothing was removed.");
     expect(output).toContain("nemoclaw alpha rebuild --yes");
+    expect(output).toContain(
+      "If an upgrade or rebuild deleted it and kept a backup, run `nemoclaw alpha rebuild --yes` now",
+    );
     expect(output).toContain("nemoclaw alpha destroy");
     expect(removeSandboxSpy).not.toHaveBeenCalled();
   });

@@ -396,6 +396,28 @@ export function findRebuildRecoveryBackup(
   return null;
 }
 
+/**
+ * Whether an interrupted rebuild of this sandbox kept a backup bound to its
+ * replacement journal, so `rebuild --yes` can finish recreating it (#14323).
+ * Advisory only: rebuild revalidates the journal, backup, and live state.
+ */
+export function hasRetainedRebuildRecovery(sandboxName: string): boolean {
+  try {
+    const transaction = onboardSession.loadRebuildSession(sandboxName)?.checkpoint?.sandboxRecreate;
+    const registryEntry = registry.getSandbox(sandboxName);
+    if (transaction?.sandboxName !== sandboxName || !registryEntry) return false;
+    return (
+      findRebuildRecoveryBackup({
+        sandboxName,
+        agentName: registryEntry.agent,
+        transactionId: transaction.id,
+      }) !== null
+    );
+  } catch {
+    return false;
+  }
+}
+
 /** Retire the bounded recovery record after restore and post-restore succeed. */
 export class RebuildRecoveryMarkerSyncError extends Error {
   constructor(cause: unknown) {
@@ -859,7 +881,9 @@ export function openRebuildRecreateJournal(
           `Cannot continue sandbox '${target.sandboxName}' replacement: OpenShell still reports the journaled source after delete.`,
         );
       }
-      advance("deleted");
+      // A replacement whose earlier create failed is already past deletion
+      // (#14323); confirming absence must not move its journal backward.
+      if (!sandboxRecreatePhaseReached(phase, "deleted")) advance("deleted");
     },
     completeAcceptedTarget: () => {
       if (!acceptedTarget) {
