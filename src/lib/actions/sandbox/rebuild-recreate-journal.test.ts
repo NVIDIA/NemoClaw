@@ -30,11 +30,13 @@ import type { Session } from "../../state/onboard-session";
 import * as onboardSession from "../../state/onboard-session";
 import * as registry from "../../state/registry";
 import type { RebuildManifest } from "../../state/sandbox";
+import * as sandboxState from "../../state/sandbox";
 import type { RebuildRecreateOnboardOpts } from "./rebuild-gpu-opt-out";
 import {
   clearRebuildRecoveryBackup,
   findRebuildRecoveryBackup,
   fingerprintRebuildRecreateTargetIntent,
+  hasRetainedRebuildRecovery,
   isRebuildRecoveryCleanupOnly,
   markRebuildRecoveryCleanupOnly,
   observeRebuildSandbox,
@@ -1020,4 +1022,30 @@ describe("rebuild replacement recovery backup", () => {
       expect(clearPolicyHandoff).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("retained rebuild recovery lookup (#14323)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("searches the journaled gateway's backups, not the default gateway's", () => {
+    const session = onboardSession.createSession({ sandboxName: "alpha" });
+    session.checkpoint = {
+      ...(session.checkpoint as NonNullable<Session["checkpoint"]>),
+      sandboxRecreate: {
+        id: "11111111-1111-4111-8111-111111111111",
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw-9090",
+        gatewayPort: 9090,
+      } as NonNullable<NonNullable<Session["checkpoint"]>["sandboxRecreate"]>,
+    };
+    vi.spyOn(onboardSession, "loadRebuildSession").mockReturnValue(session);
+    vi.spyOn(registry, "getSandbox").mockReturnValue({
+      name: "alpha",
+      agent: "openclaw",
+    } as registry.SandboxEntry);
+    const listBackups = vi.spyOn(sandboxState, "listBackups").mockReturnValue([]);
+
+    expect(hasRetainedRebuildRecovery("alpha")).toBe(false);
+    expect(listBackups).toHaveBeenCalledWith("alpha", 9090);
+  });
 });

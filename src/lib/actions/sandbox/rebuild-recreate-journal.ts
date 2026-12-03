@@ -406,12 +406,12 @@ export function hasRetainedRebuildRecovery(sandboxName: string): boolean {
     const transaction = onboardSession.loadRebuildSession(sandboxName)?.checkpoint?.sandboxRecreate;
     const registryEntry = registry.getSandbox(sandboxName);
     if (transaction?.sandboxName !== sandboxName || !registryEntry) return false;
+    // Backups live under the journaled gateway's state root, not the default one.
     return (
-      findRebuildRecoveryBackup({
-        sandboxName,
-        agentName: registryEntry.agent,
-        transactionId: transaction.id,
-      }) !== null
+      findRebuildRecoveryBackup(
+        { sandboxName, agentName: registryEntry.agent, transactionId: transaction.id },
+        { listBackups: (name) => listBackups(name, transaction.gatewayPort) },
+      ) !== null
     );
   } catch {
     return false;
