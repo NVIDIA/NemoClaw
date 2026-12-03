@@ -291,6 +291,73 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
   });
 
   it.each(["package", "headers", "worker"] as const)(
+    "rejects ambiguous raw sizes before framing %s entries",
+    (profile) => {
+      const input = Buffer.concat([
+        rawEntry({ name: "package/file", sizeField: Buffer.from("0000_001000\0") }),
+        rawEntry({ name: "../outside" }),
+        rawEntry({ name: "package/final" }),
+        Buffer.alloc(1024),
+      ]);
+      expect(() => validateArchiveBuffer(input, profile)).toThrow("Invalid raw archive size");
+    },
+  );
+
+  it.each([
+    Buffer.from("00000000001\0"),
+    Buffer.from("          1 "),
+    Buffer.from([0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]),
+  ])("preserves supported raw size encoding %j", (sizeField) => {
+    const input = Buffer.concat([
+      rawEntry({ name: "package/file", body: Buffer.from("x"), sizeField }),
+      Buffer.alloc(1024),
+    ]);
+    expect(validateArchiveBuffer(input)).toEqual(input);
+  });
+
+  it.each(
+    (["package", "headers", "worker"] as const).flatMap((profile) =>
+      ["0", "\0"].map((type) => ({ profile, type })),
+    ),
+  )("applies PAX paths before classifying regular type $type for $profile", ({ profile, type }) => {
+    const prefix = [
+      rawEntry({ name: "PaxHeader", type: "x", body: record("path", "package/file") }),
+      rawEntry({ name: "package/dir/", type, declaredSize: 512 }),
+      rawEntry({ name: "package/decoy", declaredSize: 512 }),
+    ];
+    const valid = Buffer.concat([
+      ...prefix,
+      rawEntry({ name: "package/final" }),
+      Buffer.alloc(1024),
+    ]);
+    expect(validateArchiveBuffer(valid, profile)).toEqual(valid);
+    const unsafe = Buffer.concat([...prefix, rawEntry({ name: "../outside" }), Buffer.alloc(1024)]);
+    expect(() => validateArchiveBuffer(unsafe, profile)).toThrow();
+  });
+
+  it.each(["package", "headers", "worker"] as const)(
+    "classifies empty raw names before adding USTAR prefixes for %s archives",
+    (profile) => {
+      const prefix = [
+        rawEntry({ name: "", prefix: "package/file", declaredSize: 512 }),
+        rawEntry({ name: "package/decoy", declaredSize: 512 }),
+      ];
+      const valid = Buffer.concat([
+        ...prefix,
+        rawEntry({ name: "package/final" }),
+        Buffer.alloc(1024),
+      ]);
+      expect(validateArchiveBuffer(valid, profile)).toEqual(valid);
+      const unsafe = Buffer.concat([
+        ...prefix,
+        rawEntry({ name: "../outside" }),
+        Buffer.alloc(1024),
+      ]);
+      expect(() => validateArchiveBuffer(unsafe, profile)).toThrow();
+    },
+  );
+
+  it.each(["package", "headers", "worker"] as const)(
     "consumes trailing-slash contiguous-file bodies for %s archives",
     (profile) => {
       const prefix = [

@@ -24,6 +24,8 @@ export type Entry = {
   body?: Buffer;
   type?: string;
   declaredSize?: number;
+  sizeField?: Buffer;
+  prefix?: string;
   link?: string;
   pax?: Record<string, string>;
 };
@@ -46,12 +48,14 @@ function header(entry: Entry): Buffer {
     (entry.declaredSize ?? entry.body?.length ?? 0).toString(8).padStart(11, "0") + "\0",
     124,
   );
+  entry.sizeField?.copy(result, 124, 0, 12);
   result.write("00000000000\0", 136);
   result.fill(32, 148, 156);
   result.write(entry.type ?? "0", 156);
   result.write(entry.link ?? "", 157, 100, "utf8");
   result.write("ustar\0", 257);
   result.write("00", 263);
+  result.write(entry.prefix ?? "", 345, 155, "utf8");
   result.write(
     result
       .reduce((sum, value) => sum + value, 0)

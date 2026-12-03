@@ -183,11 +183,16 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
     },
   );
 
-  it("consumes trailing-slash contiguous-file bodies in backup archives", () => {
+  it.each([
+    { type: "7", pax: undefined },
+    { type: "0", pax: { path: ASSET + "/file" } },
+    { type: "\0", pax: { path: ASSET + "/file" } },
+  ])("consumes file bodies after applying backup metadata for type $type", ({ type, pax }) => {
     const prefix = [
       {
         name: ASSET + "/dir/",
-        type: "7",
+        type,
+        pax,
         body: rawEntry({ name: ASSET + "/decoy", declaredSize: 512 }),
       },
     ];
@@ -239,6 +244,16 @@ describe.skipIf(process.platform === "win32")("managed backup archive validation
     );
     await staged.dispose();
     expect(await readdir(scratch)).toEqual(["input.tgz"]);
+  });
+
+  it("resolves hard links only through literal archive paths", async () => {
+    const entries = [
+      { name: ASSET + "/file", body: Buffer.from("saved") },
+      { name: ASSET + "/alias", type: "1", link: ASSET + "/file" },
+    ];
+    const bytes = archive(entries);
+    expect(validateArchiveBuffer(bytes, "backup")).toEqual(bytes);
+    await reject(archive([entries[0]!, { ...entries[1]!, link: (ASSET + "/file").slice(2) }]));
   });
 
   it("rejects chained traversal before a consumer receives the archive", async () => {

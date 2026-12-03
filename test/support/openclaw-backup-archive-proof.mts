@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { archive, record } from "./backup-archive-fixture.ts";
+import { archive, record } from "../helpers/backup-archive-fixture.ts";
 
 const runtime = path.resolve(process.argv[2]!);
 const cli = path.join(runtime, "node_modules/openclaw/openclaw.mjs");
@@ -18,7 +18,7 @@ const storageSupported = version === "2026.10.5";
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-backup-caller-"));
 const deadline = Date.now() + 120_000;
 
-function observeRestoredFile(filename: string) {
+function observeRestoredPayload(filename: string, links: string[]) {
   const descriptor = fs.openSync(filename, "r");
   try {
     const info = fs.fstatSync(descriptor, { bigint: true });
@@ -26,6 +26,15 @@ function observeRestoredFile(filename: string) {
       inode: info.ino,
       modified: info.mtimeNs,
       contents: fs.readFileSync(descriptor, "utf8"),
+      links: links.map((link) => {
+        const info = fs.lstatSync(link, { bigint: true });
+        return {
+          inode: info.ino,
+          mode: info.mode,
+          modified: info.mtimeNs,
+          target: info.isSymbolicLink() ? fs.readlinkSync(link) : null,
+        };
+      }),
     };
   } finally {
     fs.closeSync(descriptor);
@@ -214,15 +223,18 @@ syncBuiltinESMExports();
       },
     });
   }
-  const restoredFile = path.join(cleanupTarget, asset, "alias");
-  const beforeRetry = observeRestoredFile(restoredFile);
+  const restoredFile = path.join(cleanupTarget, asset, longName);
+  const restoredLinks = ["alias", "dangling", "external"].map((name) =>
+    path.join(cleanupTarget, asset, name),
+  );
+  const beforeRetry = observeRestoredPayload(restoredFile, restoredLinks);
   assert.equal(beforeRetry.contents, "saved");
   run(
     ["backup", "restore", filename, "--target", cleanupTarget, "--json"],
     false,
     /Backup restore target directory must be empty/,
   );
-  assert.deepEqual(observeRestoredFile(restoredFile), beforeRetry);
+  assert.deepEqual(observeRestoredPayload(restoredFile, restoredLinks), beforeRetry);
   assert.equal(
     storageSupported
       ? fs.readdirSync(cleanupTarget).filter((name) => name.startsWith(".openclaw-restore-")).length

@@ -33,7 +33,7 @@ export function qualifyArchiveCallers(executable: string, runtime: string): void
       throw new Error(`${name} failed: ${result.error?.message ?? result.stderr.slice(-5000)}`);
   }
   run("managed-worker-archive-proof.mts", dist, 120_000);
-  run("openclaw-backup-archive-proof.mts", runtime, 150_000);
+  run("../support/openclaw-backup-archive-proof.mts", runtime, 150_000);
   run("managed-embedded-archive-proof.mts", runtime, 180_000);
   if (version !== "2026.9.5")
     run("managed-npm-archive-proof.mts", path.join(runtime, "node_modules/npm"), 120_000);
