@@ -39,6 +39,8 @@ pub enum ProjectError {
     ManagedCluster,
     /// The document names a state backend, which a project doesn't write.
     StateBackend,
+    /// The document keeps a recovery snapshot, which only the SDK writes.
+    Recovery,
     /// The graph has a construct the renderer can't write in HCL.
     Render(String),
     /// The output directory exists and has files.
@@ -56,6 +58,10 @@ impl std::fmt::Display for ProjectError {
             Self::StateBackend => write!(
                 formatter,
                 "nemoclaw compile doesn't write the backend that spec.state names; remove spec.state, compile, and add the backend block to the project yourself"
+            ),
+            Self::Recovery => write!(
+                formatter,
+                "only the nemoclaw CLI keeps the recovery snapshot that spec.recovery names, and a project's OpenTofu runs keep none; remove spec.recovery to compile, and keep the project's state in an OpenTofu backend instead"
             ),
             Self::ManagedCluster => write!(
                 formatter,
@@ -101,6 +107,9 @@ pub fn check(document: &Document) -> Result<(), ProjectError> {
     }
     if document.spec.state.is_some() {
         return Err(ProjectError::StateBackend);
+    }
+    if document.spec.recovery.is_some() {
+        return Err(ProjectError::Recovery);
     }
     Ok(())
 }

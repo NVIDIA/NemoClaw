@@ -3440,6 +3440,20 @@
       ],
       "description": "A literal glob or a nonempty list of alternative globs."
     },
+    "Recovery": {
+      "additionalProperties": false,
+      "description": "The key that encrypts and authenticates the recovery snapshot.",
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/SecretRef",
+          "description": "Caller environment variable that holds the recovery key, at least 32 characters. Keep the key outside the state directory: a restore needs it, and a snapshot that doesn't open with it is refused."
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
     "Registry": {
       "additionalProperties": false,
       "description": "A registry NemoClaw authenticates to when pulling images through Docker.",
@@ -5351,6 +5365,17 @@
             "x-nemoclaw-error": "names must start with a lowercase letter and use only lowercase letters, digits, and hyphens, up to 40 characters"
           },
           "type": "object"
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Recovery"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Keep an encrypted snapshot of the state directory with the deployment's gateway, so that a plan with the same YAML restores a lost state directory. Managed Docker, Kubernetes, and OpenShift gateways only, and not with state, which keeps the state off this machine already."
         },
         "registries": {
           "description": "Registries whose images NemoClaw pulls through Docker with the logins of the machine running OpenTofu, from its Docker configuration file. Lists addresses only; credentials stay in that file or its credential store.",

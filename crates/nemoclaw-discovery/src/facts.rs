@@ -48,6 +48,36 @@ impl nemoclaw_sdk::EngineProbe for DirectEngineProbe {
     ) -> futures_util::future::BoxFuture<'a, Option<bool>> {
         Box::pin(docker_desktop(&crate::Direct, engine))
     }
+    fn read_gateway_file<'a>(
+        &'a self,
+        engine: &'a str,
+        gateway: &'a str,
+        name: &'a str,
+        limit: usize,
+    ) -> futures_util::future::BoxFuture<'a, Result<Option<Vec<u8>>, nemoclaw_sdk::Error>> {
+        Box::pin(crate::gateway_files::read_gateway_file(
+            &crate::Direct,
+            engine,
+            gateway,
+            name,
+            limit,
+        ))
+    }
+    fn write_gateway_file<'a>(
+        &'a self,
+        engine: &'a str,
+        gateway: &'a str,
+        name: &'a str,
+        bytes: &'a [u8],
+    ) -> futures_util::future::BoxFuture<'a, Result<bool, nemoclaw_sdk::Error>> {
+        Box::pin(crate::gateway_files::write_gateway_file(
+            &crate::Direct,
+            engine,
+            gateway,
+            name,
+            bytes,
+        ))
+    }
 }
 
 /// The selected engine's facts and its advertised hardware from one `/info`

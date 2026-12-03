@@ -8,6 +8,7 @@ mod export;
 mod openshell_cli;
 mod opentofu;
 mod plan;
+mod recovery;
 mod reporting;
 pub use reporting::{
     DiscoveryObservation, DiscoveryReport, DiscoveryScope, DiscoveryTarget, PlanObservation,
@@ -195,8 +196,10 @@ pub struct Deployment {
     /// Asks a managed gateway's Docker engine whether it is Docker Desktop.
     engine_probe: Arc<dyn EngineProbe>,
 }
-/// Facts about a managed gateway's engine that change what a deployment
-/// compiles. The SDK has no engine client; the caller supplies one.
+/// What a deployment reads and keeps on a managed gateway's engine: facts
+/// that change what it compiles, and the recovery snapshot that a managed
+/// Docker gateway keeps in its data volume. The SDK has no engine client; the
+/// caller supplies one.
 pub trait EngineProbe: Send + Sync {
     /// Whether the Docker engine at `engine` is Docker Desktop; `None` when it
     /// can't be read.
@@ -204,7 +207,32 @@ pub trait EngineProbe: Send + Sync {
         &'a self,
         engine: &'a str,
     ) -> futures_util::future::BoxFuture<'a, Option<bool>>;
+    /// The file `name`, of at most `limit` bytes, in the data volume of the
+    /// managed gateway named `gateway` on `engine`; `None` when the gateway
+    /// has no storage or its volume no such file.
+    fn read_gateway_file<'a>(
+        &'a self,
+        _engine: &'a str,
+        _gateway: &'a str,
+        _name: &'a str,
+        _limit: usize,
+    ) -> futures_util::future::BoxFuture<'a, Result<Option<Vec<u8>>, Error>> {
+        Box::pin(async { Err(Error::Conflict(NO_ENGINE_CLIENT)) })
+    }
+    /// Write `bytes` as the file `name`, readable only by its owner, in the
+    /// data volume of the managed gateway named `gateway` on `engine`;
+    /// `false` when the gateway has no storage to hold it.
+    fn write_gateway_file<'a>(
+        &'a self,
+        _engine: &'a str,
+        _gateway: &'a str,
+        _name: &'a str,
+        _bytes: &'a [u8],
+    ) -> futures_util::future::BoxFuture<'a, Result<bool, Error>> {
+        Box::pin(async { Err(Error::Conflict(NO_ENGINE_CLIENT)) })
+    }
 }
+const NO_ENGINE_CLIENT: &str = "this caller supplies no Docker engine client, which a managed Docker gateway's recovery snapshot needs";
 /// The probe of a caller that supplies none: every engine is unknown.
 struct UnknownEngines;
 impl EngineProbe for UnknownEngines {
@@ -306,6 +334,7 @@ impl Deployment {
         }
         let (bundle, store) = self.open()?;
         store.use_backend(self.state_backend(&document)?);
+        self.recover_state(&store, &document).await?;
         let prior = store.load()?;
         let fresh = prior.is_none();
         let mut record = match prior {
@@ -561,7 +590,10 @@ impl Deployment {
                 store.save(&record)?;
             }
         }
-        applied?;
+        if let Err(error) = applied {
+            self.keep_snapshot(&store, &document, cancel).await;
+            return Err(error);
+        }
         record.finish_apply();
         record.mark_succeeded();
         store.save(&record)?;
@@ -576,6 +608,7 @@ impl Deployment {
             )
             .await;
         }
+        self.keep_snapshot(&store, &document, cancel).await;
         // The apply is saved; a failed or cancelled read of its state leaves
         // the URLs and runtime IDs out of its result rather than reporting the
         // apply as failed.

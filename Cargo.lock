@@ -3020,9 +3020,11 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.1",
+ "tar",
  "tempfile",
  "tokio",
  "tonic",
+ "url",
 ]
 
 [[package]]
@@ -3259,6 +3261,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "bollard-stubs",
+ "flate2",
  "futures-util",
  "getrandom 0.4.3",
  "interprocess",

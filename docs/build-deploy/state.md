@@ -29,6 +29,7 @@ Keep the whole directory after failure.
 Deleting state doesn't establish that its runtime resources are absent.
 The local lock doesn't exclude other clients of the same gateway.
 If `intent.json` is lost but `terraform.tfstate` remains, plan and apply take the identity from the OpenTofu state, so the same YAML names the same resources; `destroy`, `export`, and `osh` still need `intent.json`.
+If the whole directory is lost, plan and apply restore it from the deployment's [recovery snapshot](#recovering-a-lost-state-directory), if it keeps one.
 State records carry a format version.
 The SDK rejects a different version without rewriting the directory or adopting its resources.
 
@@ -78,6 +79,43 @@ These stay local to the machine that runs an operation:
 - An interrupted apply keeps its unfinished creations in that machine's `intent.json`, so finish it there.
 - Destroy keeps no [Helm recovery checkpoint](usage.md#recovering-an-interrupted-helm-removal) for a deployment whose state is in a backend.
 - `nemoclaw compile` refuses a document with `spec.state`.
+
+## Recovering a Lost State Directory
+
+Without `spec.state`, a deployment's state exists only in its state directory.
+Name a recovery key in `spec.recovery` to keep an encrypted snapshot of the directory with the deployment's gateway, so that the same YAML restores a lost directory:
+
+```yaml
+spec:
+  recovery:
+    key:
+      env: NEMOCLAW_RECOVERY_KEY
+```
+
+After each apply and destroy, NemoClaw seals `intent.json`, `terraform.tfstate`, and `helm-recovery.json` with a key derived from the recovery key and the deployment UUID, and keeps the snapshot with the gateway:
+
+| Gateway | Snapshot |
+|---|---|
+| Managed Kubernetes or OpenShift | The Secret `RELEASE-recovery` in the gateway's namespace, where `RELEASE` is the gateway's Helm release |
+| Managed Docker | The file `nemoclaw-recovery.snapshot` in the gateway's data volume, `GATEWAY-data`, where `GATEWAY` is the gateway container |
+
+A plan or apply in a state directory that holds neither `intent.json` nor `terraform.tfstate` looks for the snapshot before it does anything else.
+With a snapshot, it restores the files and says so, and the operation continues as it would have in the lost directory.
+Without one, the deployment is new.
+
+The recovery key must be at least 32 characters, such as the output of `openssl rand -base64 32`.
+Keep it like a credential and outside the state directory: without it, no snapshot restores.
+The snapshot holds the OpenTofu state, which for a managed Kubernetes gateway includes the development issuer's signing key, so anyone with the key and read access to the Secret or the volume can read it.
+To change the key, set the new value; the next apply or destroy seals the snapshot with it.
+A snapshot that doesn't open with the key for this deployment UUID, such as one placed by someone who can create Secrets in the namespace, is refused, and nothing is restored.
+Remove such a snapshot to deploy anew, or restore with the right key.
+
+The snapshot is as recent as the last apply or destroy that saved it.
+A failed save is a warning, and the next apply or destroy saves again; a cancelled operation keeps the earlier snapshot.
+Removing `spec.recovery` stops the saves and leaves the last snapshot, which then falls behind the deployment: remove it too.
+A Kubernetes Secret holds at most 1 MiB, which bounds the compressed snapshot.
+After a destroy, the snapshot describes the retained storage: on Kubernetes, remove the Secret when you remove the retained resources; on Docker, it goes with the data volume.
+Recovery requires a managed Docker, Kubernetes, or OpenShift gateway, and a document with `spec.state` can't set it, because the backend keeps the state off the machine already.
 
 ## Agent Files
 

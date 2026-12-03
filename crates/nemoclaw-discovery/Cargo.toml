@@ -35,6 +35,9 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 
 [dev-dependencies]
+# The fake Docker engine in test-support.
+tar.workspace = true
+url.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 

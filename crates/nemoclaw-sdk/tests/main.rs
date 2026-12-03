@@ -175,6 +175,8 @@ mod ollama_proxy;
 mod plan_credentials;
 #[path = "provider_references.rs"]
 mod provider_references;
+#[path = "recovery_snapshot.rs"]
+mod recovery_snapshot;
 #[path = "reference_combinations.rs"]
 mod reference_combinations;
 #[path = "reference_diagnostics.rs"]

@@ -104,20 +104,27 @@ impl Deployment {
             // Cancellation keeps the durable checkpoint for the next destroy.
             // Otherwise repair lost state before returning the original error,
             // without retrying any remote mutation.
-            if runtime {
-                if cancel.is_cancelled() {
-                    return Err(Error::Cancelled);
+            let settled = async {
+                if runtime {
+                    if cancel.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    let restored = self
+                        .recover_helm_binding(&bundle, &store, &record, false, cancel)
+                        .await?;
+                    if restored && applied.is_ok() {
+                        return Err(Error::Conflict(
+                            "Helm release deletion was not confirmed; its binding was restored, rerun destroy",
+                        ));
+                    }
                 }
-                let restored = self
-                    .recover_helm_binding(&bundle, &store, &record, false, cancel)
-                    .await?;
-                if restored && applied.is_ok() {
-                    return Err(Error::Conflict(
-                        "Helm release deletion was not confirmed; its binding was restored, rerun destroy",
-                    ));
-                }
+                applied
             }
-            applied?;
+            .await;
+            if let Err(error) = settled {
+                self.keep_snapshot(&store, &record.document, cancel).await;
+                return Err(error);
+            }
         }
         record.finish_destroy();
         store.save(&record)?;
@@ -133,6 +140,7 @@ impl Deployment {
             )
             .await;
         }
+        self.keep_snapshot(&store, &record.document, cancel).await;
         result.outcome = Outcome::Destroyed;
         Ok(result)
     }

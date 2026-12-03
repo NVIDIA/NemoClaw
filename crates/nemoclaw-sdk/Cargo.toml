@@ -68,6 +68,8 @@ kube.workspace = true
 rustls.workspace = true
 k8s-openapi.workspace = true
 base64 = "0.22.1"
+# Compresses the recovery snapshot.
+flate2.workspace = true
 # Development issuer certificates and token signing.
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
 ring = "0.17.14"

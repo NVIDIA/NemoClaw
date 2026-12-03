@@ -86,6 +86,17 @@ pub struct Spec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     /// The OpenTofu backend that keeps the deployment's state, fixed at the first plan. Omitted, the state stays in the local state directory. Another backend lets other machines run the deployment from the same YAML, and, unless it is local, requires state encryption settings in the caller's TF_ENCRYPTION variable.
     pub state: Option<StateBackend>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Keep an encrypted snapshot of the state directory with the deployment's gateway, so that a plan with the same YAML restores a lost state directory. Managed Docker, Kubernetes, and OpenShift gateways only, and not with state, which keeps the state off this machine already.
+    pub recovery: Option<Recovery>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+/// The key that encrypts and authenticates the recovery snapshot.
+pub struct Recovery {
+    /// Caller environment variable that holds the recovery key, at least 32 characters. Keep the key outside the state directory: a restore needs it, and a snapshot that doesn't open with it is refused.
+    pub key: SecretRef,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

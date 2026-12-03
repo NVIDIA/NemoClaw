@@ -270,6 +270,9 @@ fn guide(name: &str) -> &'static str {
         "StateBackend" => {
             "[Keeping state in an OpenTofu backend](../build-deploy/state.md#keeping-state-in-an-opentofu-backend)"
         }
+        "Recovery" => {
+            "[Recovering a lost state directory](../build-deploy/state.md#recovering-a-lost-state-directory)"
+        }
         _ => {
             "[Configuration and credentials](../build-deploy/usage.md#configuration-and-credentials)"
         }

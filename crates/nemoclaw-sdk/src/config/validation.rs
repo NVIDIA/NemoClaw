@@ -78,6 +78,7 @@ impl Document {
         let mut errors = Errors::default();
         errors.check("/spec/gateway", self.validate_gateway());
         errors.check("/spec/state", self.validate_state());
+        errors.check("/spec/recovery", self.validate_recovery());
         errors.check("/spec", self.validate_harness_references());
         errors.check("/spec", self.validate_network_references());
         let selected_providers = errors.check("/spec", self.selected_providers());
@@ -127,6 +128,25 @@ impl Document {
                 .keys()
                 .all(|name| !state.settings_from_env.contains_key(name)),
             "a state backend setting must come from settings or settingsFromEnv, not both",
+        )
+    }
+
+    /// The snapshot lives with a managed gateway that NemoClaw reaches, and
+    /// a backend already keeps the state off this machine.
+    fn validate_recovery(&self) -> Result<(), ConfigError> {
+        if self.spec.recovery.is_none() {
+            return Ok(());
+        }
+        require(
+            matches!(
+                &self.spec.gateway,
+                Gateway::Managed(gateway) if !matches!(gateway.target, super::ManagedTarget::Podman(_))
+            ),
+            "recovery requires a managed Docker, Kubernetes, or OpenShift gateway, which keeps the snapshot",
+        )?;
+        require(
+            self.spec.state.is_none(),
+            "recovery and state can't both be set: a state backend already keeps the state off this machine",
         )
     }
 

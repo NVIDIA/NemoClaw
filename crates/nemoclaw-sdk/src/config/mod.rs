@@ -207,10 +207,10 @@ impl Document {
         names.dedup();
         names
     }
-    /// The references OpenTofu itself reads for the state backend: its
-    /// settings from the environment and, for a backend other than local,
-    /// the state encryption settings. Every operation reads them, and
-    /// providers never receive them.
+    /// The references that keep the deployment's state: the state backend's
+    /// settings from the environment, the state encryption settings for a
+    /// backend other than local, and the recovery key. Every operation reads
+    /// them, and providers never receive them.
     pub fn state_credential_names(&self) -> Vec<&str> {
         let mut names = Vec::new();
         if let Some(state) = &self.spec.state {
@@ -223,6 +223,9 @@ impl Document {
             if state.remote() {
                 names.push(STATE_ENCRYPTION_ENV);
             }
+        }
+        if let Some(recovery) = &self.spec.recovery {
+            names.push(recovery.key.env.as_str());
         }
         names.sort_unstable();
         names.dedup();

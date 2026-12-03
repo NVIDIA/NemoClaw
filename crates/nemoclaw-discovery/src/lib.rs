@@ -9,6 +9,7 @@
 mod engine;
 mod facts;
 pub mod gateway;
+mod gateway_files;
 mod local;
 
 pub use engine::{
@@ -19,6 +20,7 @@ pub use facts::{
     DirectEngineProbe, docker_desktop, observe_engine, observe_engine_facts,
     observe_gateway_prerequisites, observe_hardware, observe_host,
 };
+pub use gateway_files::{read_gateway_file, write_gateway_file};
 pub use local::local_engine_candidates;
 pub use nemoclaw_docker::ssh_command;
 pub use nemoclaw_fabric::{judge_image, observe_agent_images, observe_fabric};

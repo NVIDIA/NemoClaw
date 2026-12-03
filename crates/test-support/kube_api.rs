@@ -4,9 +4,9 @@
 //! by SDK and provider tests. Includers also include `http.rs` as
 //! `transport`; this module needs no Kubernetes client crate.
 //!
-//! It stores objects by path and answers get, list, create (assigning a UID)
-//! and delete with a UID precondition. That is enough for the SDK's cluster
-//! code; anything else answers 500.
+//! It stores objects by path and answers get, list, create (assigning a UID),
+//! replace (keeping it), and delete with a UID precondition. That is enough
+//! for the SDK's cluster code; anything else answers 500.
 
 #![allow(
     dead_code,
@@ -157,6 +157,15 @@ impl Objects {
                 object["metadata"]["uid"] = json!(format!("uid-{}", objects.len() + 1));
                 objects.insert(key, object.clone());
                 Some((201, object.to_string().into_bytes()))
+            }
+            "PUT" => {
+                let mut object: Value = serde_json::from_slice(body).ok()?;
+                let Some(existing) = objects.get(path) else {
+                    return status(404, "NotFound");
+                };
+                object["metadata"]["uid"] = existing["metadata"]["uid"].clone();
+                objects.insert(path.to_owned(), object.clone());
+                Some((200, object.to_string().into_bytes()))
             }
             "DELETE" => {
                 let options: Value = serde_json::from_slice(body).unwrap_or(Value::Null);

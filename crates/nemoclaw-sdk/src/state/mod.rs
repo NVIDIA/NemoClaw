@@ -4,6 +4,7 @@
 pub(crate) mod identity;
 pub(crate) mod kubernetes_files;
 mod observations;
+pub(crate) mod recovery;
 #[cfg(test)]
 mod tests;
 pub(crate) use observations::parse_resources;
@@ -23,8 +24,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    36,
-    "c1f7e0f397d6b8ea4acb79ef90cc847b1a43e4e2c5e84df8b9567b99288d6158",
+    37,
+    "2089bb17e47b3286494f79d327bff66b75f3e5f5cd4053f744495d42268903ff",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 

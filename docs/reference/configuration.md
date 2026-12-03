@@ -1539,6 +1539,20 @@ Paths:
 
 Accepted input: string or [PolicyAnyMatcher](#policyanymatcher).
 
+## Recovery
+
+The key that encrypts and authenticates the recovery snapshot.
+
+Guide: [Recovering a lost state directory](../build-deploy/state.md#recovering-a-lost-state-directory).
+
+Paths:
+
+- `spec.recovery`
+
+| Field | Input type | Required | Default | Description and constraints |
+|---|---|---|---|---|
+| `key` | [SecretRef](#secretref) | Yes | — | Caller environment variable that holds the recovery key, at least 32 characters. Keep the key outside the state directory: a restore needs it, and a snapshot that doesn't open with it is refused. |
+
 ## Registry
 
 A registry NemoClaw authenticates to when pulling images through Docker.
@@ -1662,6 +1676,7 @@ Paths:
 - `spec.inferenceProviders.{key}.credential`
 - `spec.inferences.{key}.routes[].provider.credential`
 - `spec.integrations.{key}.credential`
+- `spec.recovery.key`
 - `spec.sandboxes.{key}.agent.inference.routes[].provider.credential`
 - `spec.sandboxes.{key}.agent.integrations.{key}.credential`
 - `spec.sandboxes.{key}.inferenceProviders.{key}.credential`
@@ -2037,6 +2052,7 @@ Paths:
 | `inferences` | map of [Inference](#inference) | No | — | Named inference configurations available through inferenceRef. Definitions resolve providers in their own scope and create no resources until selected. Constraints: keys: pattern `^[a-z][a-z0-9-]{0,39}$`. |
 | `integrations` | map of [Integration](#integration) | No | — | Named integration definitions shared by agents through integrationRefs. Definitions alone grant no access. Constraints: keys: pattern `^[a-z][a-z0-9-]{0,39}$`. |
 | `policies` | map of [ExplicitPolicy](#explicitpolicy) | No | — | Named complete OpenShell sandbox policies available to sandbox networks through policyRef. Unselected policies are validated but apply to no sandbox. Constraints: keys: pattern `^[a-z][a-z0-9-]{0,39}$`. |
+| `recovery` | [Recovery](#recovery) or null | No | — | Keep an encrypted snapshot of the state directory with the deployment's gateway, so that a plan with the same YAML restores a lost state directory. Managed Docker, Kubernetes, and OpenShift gateways only, and not with state, which keeps the state off this machine already. |
 | `registries` | array of [Registry](#registry) | No | — | Registries whose images NemoClaw pulls through Docker with the logins of the machine running OpenTofu, from its Docker configuration file. Lists addresses only; credentials stay in that file or its credential store. Constraints: maximum items 32. |
 | `sandboxes` | map of [Sandbox](#sandbox) | Yes | — | Named sandboxes: one to 256 with a kubernetes or openshift gateway target, whose cluster schedules them, and one to 32 with docker or podman, which run every sandbox on one host. Each runs one agent through its selected Fabric adapter and attaches at most 32 providers, OpenShell's limit per sandbox: its selected inference providers, web search, and api integrations. Declaration order does not select a default sandbox or agent. Constraints: minimum entries 1; keys: pattern `^[a-z][a-z0-9-]{0,39}$`. |
 | `services` | map of [ServiceDefinition](#servicedefinition) | No | — | Named managed container services to install, verify once, and remove during destroy. Inference providers may consume their connection through serviceRef. Constraints: keys: pattern `^[a-z][a-z0-9-]{0,39}$`. |

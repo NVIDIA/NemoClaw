@@ -82,9 +82,20 @@ The gateway's client credentials stay where the chart keeps them, in the `GATEWA
 ### Recovery
 
 With a backend, losing the local directory loses only the journal.
-With the local backend, the operator restores a backup of the state directory (#14995).
-NemoClaw adds no adoption command and keeps refusing `tofu import` (#14699, question 2): labels alone can be planted, and a proof of ownership that survives losing the state would need a secret kept somewhere else.
-#15001 stays deferred until a deployment needs it.
+With the local backend, the operator restores a backup of the state directory (#14995), or the SDK restores the deployment's recovery snapshot (#15001).
+NemoClaw adds no adoption command and keeps refusing `tofu import` (#14699, question 2): labels alone can be planted, so a proof of ownership that survives losing the state needs a secret kept somewhere else.
+
+An optional `spec.recovery` names that secret: a recovery key of at least 32 characters, in an environment variable that only OpenTofu's caller reads.
+After each apply and destroy that ran OpenTofu, whether or not it succeeded, the SDK seals `intent.json`, `terraform.tfstate`, and `helm-recovery.json` with AES-256-GCM, under a key derived with HKDF from the recovery key and the deployment UID, and keeps the snapshot with the gateway:
+
+- Managed Kubernetes or OpenShift: the Secret `GATEWAY-recovery` in the gateway's namespace.
+- Managed Docker: a file in the gateway's data volume, written through its storage initializer, which stays stopped with only that volume mounted. The SDK has no engine client, so the caller's `EngineProbe` reads and writes it; the CLI's does.
+
+A plan or apply in a directory with neither `intent.json` nor `terraform.tfstate` looks for the snapshot before it reads the directory, and restores it.
+A snapshot that does not authenticate is refused, so a planted one cannot hand the deployment objects to adopt.
+The intent record is written last, so an interrupted restore is restored again.
+Podman, whose initializer works the same way, can follow; an external gateway has no storage of NemoClaw's.
+`spec.recovery` and `spec.state` are exclusive, because a backend already keeps the state off the machine.
 
 ## Order
 
@@ -93,12 +104,18 @@ NemoClaw adds no adoption command and keeps refusing `tofu import` (#14699, ques
 3. #15000 adds `spec.state`, encryption, and the read paths, after #14998 and #14999.
 4. #15001 recovers a lost state directory on the local backend.
 
-## Checked on k3s
+## Checked Live
 
-On 2026-12-02, with the bundle's OpenTofu 1.13.10 and NemoClaw's provider settings, which install providers only from the bundle:
+On 2026-12-02, on k3s, with the bundle's OpenTofu 1.13.10 and NemoClaw's provider settings, which install providers only from the bundle:
 
 - `terraform_data` needs no provider installation.
 - The `kubernetes` backend keeps the state in a Secret, `tfstate-default-SUFFIX`, and locks it with a Lease, `lock-tfstate-default-SUFFIX`.
 - With `TF_ENCRYPTION` set, the stored state is encrypted, and `tofu state pull` and `tofu show -json` read it decrypted.
 - While one working directory's apply held the lock, another's plan failed with `Error acquiring the state lock`.
 - After one working directory applied a change, another's saved plan failed with `Saved plan is stale`.
+
+On 2026-12-03, with recovery snapshots on k3s v1.37.1 and Docker Engine 29.9.2:
+
+- Docker's archive API read and wrote the snapshot file in the gateway's data volume through the stopped storage initializer.
+- A state directory restored from the snapshot planned no changes, and an altered, planted, or wrongly keyed snapshot was refused with nothing restored.
+- After destroy, a directory restored from the snapshot applied again on the retained storage. Without the snapshot, a new directory's plan was refused on Docker, because the volume belonged to another state directory, and on k3s planned a second storage.
