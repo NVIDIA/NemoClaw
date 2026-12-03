@@ -494,7 +494,7 @@ fi
         fn selection(&self) -> Value {
             serde_json::json!({
                 "commit":self.sha,
-                "runners":{"gpu":["gpu-one"], "dgx-station":["station-two"], "hosted":["ignored-case"]},
+                "runners":{"gpu":["gpu-one"], "dgx-station":["station-two"], "dgx-spark":[], "hosted":["ignored-case"]},
                 "cases":{
                     "gpu-one":{"run":true,"reason":"image/vllm/Dockerfile changed, an input of a runtime image this case runs"},
                     "station-two":{"run":true,"reason":"could not analyze changes since base (https://PRIVATE-SENTINEL.invalid); running every case"},
@@ -613,6 +613,25 @@ fi
         );
         assert!(body.contains("gpu-one") && body.contains("station-two"));
         assert!(!body.contains("PRIVATE-SENTINEL"));
+    }
+
+    #[test]
+    fn selected_spark_cases_appear_in_the_existing_recommendation() {
+        let fixture = Fixture::new();
+        let mut selection = fixture.selection();
+        selection["runners"]["dgx-spark"] = serde_json::json!(["spark-openclaw"]);
+        selection["cases"]["spark-openclaw"] = serde_json::json!({
+            "run": true, "reason": "examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml changed"
+        });
+        let writes = fixture
+            .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
+            .unwrap();
+        assert!(
+            writes[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("`spark-openclaw`")
+        );
     }
 
     /// The catalog metadata `changes cases` reports for a page row's case.
@@ -765,7 +784,9 @@ fi
         unsafe_id["runners"]["gpu"] = serde_json::json!(["bad](https://PRIVATE-SENTINEL.invalid)"]);
         let mut unselected = fixture.selection();
         unselected["cases"]["gpu-one"]["run"] = serde_json::json!(false);
-        for selection in [wrong_commit, unsafe_id, unselected] {
+        let mut invalid_spark = fixture.selection();
+        invalid_spark["runners"]["dgx-spark"] = serde_json::json!(false);
+        for selection in [wrong_commit, unsafe_id, unselected, invalid_spark] {
             let (output, writes) = fixture
                 .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
                 .unwrap_err();
@@ -1042,6 +1063,156 @@ fn the_plan_runs_hardware_brev_and_hcl_suites_only_for_admitted_events() {
                 outputs.lines().any(|line| line == format!("base={base}")),
                 "{case} compares with the pull request's base: {outputs}"
             );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_hardware_plan_keeps_every_selected_arm64_target() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+
+    let workflow: Value = serde_saphyr::from_str(
+        &fs::read_to_string(repository().join(".github/workflows/validation-plan.yml")).unwrap(),
+    )
+    .unwrap();
+    let script = workflow["jobs"]["plan"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"] == "Select live HCL cases")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let cargo = fixture.path().join("cargo");
+    fs::write(&cargo, "#!/bin/sh\nprintf '%s\\n' \"$SELECTION\"\n").unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::join_paths(
+        [fixture.path().to_path_buf()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    for (suite, target, station, spark, expected) in [
+        ("hardware", "dgx-station", false, true, vec!["dgx-spark"]),
+        ("hardware", "dgx-station", true, false, vec!["dgx-station"]),
+        (
+            "hardware",
+            "dgx-station",
+            true,
+            true,
+            vec!["dgx-station", "dgx-spark"],
+        ),
+        ("hardware", "dgx-station", false, false, vec![]),
+        ("hcl", "dgx-spark", true, true, vec!["dgx-spark"]),
+        ("hcl", "dgx-station", true, true, vec!["dgx-station"]),
+        ("hcl", "rtx-pro-6000", true, true, vec![]),
+    ] {
+        let selection = serde_json::json!({
+            "cases": {}, "nvidia_key": [], "runners": {
+                "gpu": [],
+                "dgx-station": if station { vec!["station-openclaw"] } else { vec![] },
+                "dgx-spark": if spark { vec!["spark-openclaw"] } else { vec![] }
+            }
+        });
+        let output_file = fixture.path().join("output");
+        fs::write(&output_file, "").unwrap();
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", script])
+            .env("PATH", &path)
+            .env("SELECTION", selection.to_string())
+            .env("SUITE", suite)
+            .env("TARGET", target)
+            .env("FULL", "false")
+            .env("BASE", "base")
+            .env("HARDWARE_BASE", "base")
+            .env("RUNNER_TEMP", fixture.path())
+            .env("GITHUB_OUTPUT", &output_file)
+            .env("GITHUB_STEP_SUMMARY", fixture.path().join("summary"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let outputs: std::collections::BTreeMap<_, _> = fs::read_to_string(output_file)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (key, value) = line.split_once('=').unwrap();
+                (key.to_owned(), value.to_owned())
+            })
+            .collect();
+        assert_eq!(
+            outputs["arm64"],
+            (!expected.is_empty()).to_string(),
+            "{selection}"
+        );
+        let cases: Value = serde_json::from_str(&outputs["hcl_cases"]).unwrap();
+        assert_eq!(
+            cases["arm64_targets"],
+            serde_json::json!(expected),
+            "{suite} {target}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn station_and_spark_accept_the_same_admitted_events() {
+    use std::process::Command;
+    let workflow: Value = serde_saphyr::from_str(
+        &fs::read_to_string(repository().join(".github/workflows/hcl-e2e.yml")).unwrap(),
+    )
+    .unwrap();
+    let script = workflow["jobs"]["cases"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["name"] == "Select target")
+        .unwrap()["run"]
+        .as_str()
+        .unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    for target in ["dgx-station", "dgx-spark"] {
+        for (event, actor, reference, admitted) in [
+            ("push", "copy-pr-bot[bot]", "pull-request/42", true),
+            ("workflow_dispatch", "operator", "v1", true),
+            ("push", "another-writer", "pull-request/42", false),
+            ("push", "copy-pr-bot[bot]", "v1", false),
+            ("pull_request", "author", "42/merge", false),
+        ] {
+            let output_file = fixture.path().join("output");
+            fs::write(&output_file, "").unwrap();
+            let output = Command::new("bash")
+                .args(["-e", "-o", "pipefail", "-c", script])
+                .env("TARGET", target)
+                .env("GITHUB_EVENT_NAME", event)
+                .env("GITHUB_ACTOR", actor)
+                .env("GITHUB_REF_NAME", reference)
+                .env("GITHUB_OUTPUT", &output_file)
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.success(),
+                admitted,
+                "{target} {event} {actor} {reference}"
+            );
+            if admitted {
+                let label = if target == "dgx-spark" {
+                    "colossus-gb10"
+                } else {
+                    "colossus-gb300"
+                };
+                assert!(
+                    fs::read_to_string(&output_file)
+                        .unwrap()
+                        .lines()
+                        .any(|line| line == format!("runner={label}"))
+                );
+            }
         }
     }
 }

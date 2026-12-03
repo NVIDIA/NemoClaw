@@ -206,9 +206,13 @@ jobs:
   gpu:
     name: E2E GPU
     if: inputs.hcl-gpu && (inputs.hcl-target != 'rtx-pro-6000' || fromJSON(inputs.hcl-cases).runners.gpu[0] != null)
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ inputs.platform == 'linux_arm64' && fromJSON(inputs.hcl-cases).arm64_targets || fromJSON('["rtx-pro-6000"]') }}
     uses: ./.github/workflows/hcl-e2e.yml
     with:
-      target: ${{ inputs.hcl-target }}
+      target: ${{ matrix.target }}
       hosted: ${{ inputs.hcl-hosted }}
       jobs: ${{ inputs.hcl-jobs }}
       cases: ${{ inputs.hcl-cases }}

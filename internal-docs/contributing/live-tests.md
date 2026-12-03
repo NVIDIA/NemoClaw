@@ -161,7 +161,7 @@ Afterward, run `nemoclaw destroy --state-dir /absolute/path/to/new-run/deploymen
 
 ### DGX Station and Spark on Colossus
 
-CI / Bundle also runs on `copy-pr-bot`'s pushes to `pull-request/<number>`, as its `hardware` suite. Like main, it uses the bot's trusted-author admission rather than a maintainer/admin-only actor gate. Its plan verifies that the PR is open, non-draft, targets `v1`, and still has the copied head SHA, then uses `changes cases --base` to select affected GPU and Station cases. It builds only the Linux platforms those cases need, Linux AMD64 for the GPU cases and Linux ARM64 for Station, without their unit, contract, integration, and live suites, and calls Live / HCL with their artifacts. The Station and Spark cases are the rows of [`examples/scenarios.md`](../../examples/scenarios.md) that are on and whose platform is `STATION` or `SPARK`: the registry names each by its deployment ID in lowercase, such as `station-hermes`, deploys the row's example, and runs it on its platform's runner. A row's example selects only its case; the page and the scenario that the rows share select all of them, and shared changes select them through the existing dependency rules. Spark remains manual-only and is excluded from this automatic selection. A PR based on v1 before this suite was introduced must pick up the workflow change before its copied branch can trigger it.
+CI / Bundle also runs on `copy-pr-bot`'s pushes to `pull-request/<number>`, as its `hardware` suite. Like main, it uses the bot's trusted-author admission rather than a maintainer/admin-only actor gate. Its plan verifies that the PR is open, non-draft, targets `v1`, and still has the copied head SHA, then uses `changes cases --base` to select affected GPU, Station, and qualified Spark cases. It builds only the Linux platforms those cases need, Linux AMD64 for the GPU cases and Linux ARM64 for Station and Spark, without their unit, contract, integration, and live suites, and calls Live / HCL with their artifacts. The Station and Spark cases are the rows of [`examples/scenarios.md`](../../examples/scenarios.md) that are on and whose platform is `STATION` or `SPARK`: the registry names each by its deployment ID in lowercase, such as `station-hermes`, deploys the row's example, and runs it on its platform's runner. A row's example selects only its case; the page and the scenario that the rows share select all of them, and shared changes select them through the existing dependency rules. Paused rows stay excluded, and selected Station and Spark jobs share one ARM64 build. A PR based on v1 before this suite was introduced must pick up the workflow change before its copied branch can trigger it.
 
 These runs report no `Test /` checks and are not merge requirements. Running jobs are not automatically cancelled. Hardware jobs recheck PR eligibility after queueing and before deployment. GitLab/Colorunner continues to own leases and replacement; CI does not provision hosts.
 
@@ -183,7 +183,7 @@ selecting Hermes does not run the OpenClaw case. Both run the pinned Nemotron
 qualification boundary; tools, vision, quality evaluation, and other models are
 separate work.
 
-Spark uses the same workflow and persistent-runner path, with the fixed `colossus-gb10` label. Like Station, dispatch on `v1` or the current PR's bot-admitted `pull-request/<number>` branch; dispatch from any other branch is rejected. For a PR candidate:
+Spark uses the same workflow and persistent-runner path, with the fixed `colossus-gb10` label. For a manual run, dispatch on `v1` or the current PR's bot-admitted `pull-request/<number>` branch; dispatch from any other branch is rejected. For a PR candidate:
 
 ```bash
 gh workflow run rust.yml --repo NVIDIA/NemoClaw --ref "pull-request/<number>" \
@@ -277,7 +277,7 @@ NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$doc
 ## Spark and Fabric
 
 The `docker-openclaw-vllm-shared` [HCL E2E scenario](#hcl-e2e-scenarios) covers several sandboxes served by one local model on the `Live / HCL` NVIDIA GPU runner.
-Spark's manual Colossus case is described [above](#dgx-station-and-spark-on-colossus); host and runner qualification remain tracked in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934).
+Spark's Colossus case is described [above](#dgx-station-and-spark-on-colossus); host and runner qualification remain tracked in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934).
 
 The SDK's `runtime_compile::an_image_pin_or_gateway_port_change_reaches_only_replaceable_processes` test owns what changing only a model's image pin reaches: its container and image, not its storage.
 Storage retention and watchdog recovery have separate tests under [runtime boundaries](integration-tests.md#runtime-boundaries) and [generic models](#generic-models).
