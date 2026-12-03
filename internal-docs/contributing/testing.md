@@ -561,7 +561,8 @@ In each image, offline and as the image's own user, it checks:
 
 - the runtime command is `fabric-agent-ctl`, and it is executable;
 - the retained sources match the image's provenance;
-- the image runs as 10001:10001, and `/sandbox` and `TMPDIR` are laid out as OpenShell needs on Kubernetes and OpenShift;
+- the image runs as 10001:10001, and `/sandbox` is owned by 10001 with its contents readable by other users for OpenShift workspace seeding;
+- the runtime's declared `TMPDIR` is a root-owned directory with mode 1777 outside `/sandbox`, so temporary files do not depend on the mounted workspace's permissions;
 - the image carries no package installer and no build toolchain;
 - a Hermes image carries `aiohttp`, Hermes's built dashboard, and its built TUI bundle, which Hermes's API server, dashboard, and browser chat need.
 
