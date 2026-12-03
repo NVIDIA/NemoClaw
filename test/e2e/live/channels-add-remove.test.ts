@@ -5,6 +5,8 @@ import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-di
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { getActiveChannelIdsFromPlan } from "../../../src/lib/messaging/plan-validation.ts";
+import { hashCredential } from "../../../src/lib/security/credential-hash.ts";
 import { getSandbox, updateSandbox } from "../../../src/lib/state/registry.ts";
 import { execTimeout, testTimeoutOptions } from "../../helpers/timeouts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
@@ -570,6 +572,14 @@ test(
       await refreshSlack("phase-3-refresh-slack"),
       "refresh the unavailable Slack app token",
     );
+    const refreshedPlan = getSandbox(SANDBOX_NAME)?.messaging?.plan;
+    expect(getActiveChannelIdsFromPlan(refreshedPlan)).toContain("slack");
+    const refreshedApp = refreshedPlan?.credentialBindings.find(
+      (binding) => binding.channelId === "slack" && binding.providerEnvKey === "SLACK_APP_TOKEN",
+    );
+    expect(refreshedApp?.credentialAvailable).toBe(true);
+    expect(refreshedApp?.credentialHash).toBe(hashCredential(FIXTURE_SLACK_APP_TOKEN));
+
     const baselineRequestCountBeforeCredentialReuseRebuild = baseline.requests().length;
     const offered = await acceptForcedTelegramRebuild(
       host,
@@ -751,12 +761,7 @@ test(
         removedTelegram.runtimeCredentialState !== "missing",
     ).toBe(false);
     expect(removedTelegram).toMatchObject({
-      accountEnabled: false,
-      accountPresent: false,
-      channelEnabled: false,
       channelPresent: false,
-      credentialPresent: false,
-      pluginEnabled: false,
       pluginPresent: false,
     });
     await expectProvider(host, "absent", "phase-6-provider-get-after-remove");

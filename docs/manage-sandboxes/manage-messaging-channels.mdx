@@ -156,7 +156,8 @@ and network policy until you rebuild it.
 ## Avoid Cross-Sandbox Conflicts
 
 <Warning title="Conflict Detection Scope">
-NemoClaw compares credentials across sandboxes in the local registry, including sandboxes on different gateways. It cannot check credentials for a sandbox absent from that registry.
+NemoClaw compares credentials across sandboxes in the local registry, including sandboxes on different gateways.
+It cannot check credentials for a sandbox absent from that registry.
 The Slack Socket Mode check looks for another active Slack sandbox on the same gateway.
 For Microsoft Teams, NemoClaw also checks TCP listeners on the selected local webhook port.
 </Warning>
@@ -168,7 +169,8 @@ Use distinct credentials and resources for each active messaging sandbox. Follow
 - Use distinct bot and Socket Mode app tokens across OpenShell gateways.
 - Use a local webhook port that no unrelated process or active Microsoft Teams sandbox uses.
 
-Onboarding, standalone rebuilds, and ordinary channel adds stop on conflicts or incomplete required checks. A peer on another gateway in the same local registry can still have a matching credential.
+Onboarding, standalone rebuilds, and ordinary channel adds stop on conflicts or incomplete required checks.
+A peer on another gateway in the same local registry can still have a matching credential.
 A credential check is incomplete if a required credential is unavailable, its hash is missing, or the conflict lookup fails.
 
 Use `channels add --force` only when you accept the risk of duplicate consumers or a shared resource.
@@ -178,9 +180,11 @@ If either hash is missing, the add queues the change even when the other token m
 If another gateway registry owns the sandbox, the forced add stops before collecting credentials or registering the bridge.
 Repeat the command with `NEMOCLAW_GATEWAY_PORT` set to the port shown.
 If a rebuild is interrupted, resolve the peer conflict before retrying recovery.
-If a required conflict check is incomplete or you override a shared-resource check, the add can still register the channel and save its plan. When both succeed, it queues the change.
+If a required conflict check is incomplete or you override a shared-resource check, the add can still register the channel and save its plan.
+When both succeed, it queues the change.
 If a registry error prevents planning or saving, restore registry access and repeat the add.
-The rebuild offer checks every active channel. A confirmed match on a channel other than the one being added also queues the change.
+The rebuild offer checks every active channel.
+A confirmed match on a channel other than the one being added also queues the change.
 For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
 If the peer offers a rebuild, decline it.

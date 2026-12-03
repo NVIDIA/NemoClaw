@@ -562,11 +562,20 @@ Do not delete the source or start another replacement until its maintenance stat
 <Warning title="Preserve Rebuild Recovery Files">
 Do not manually delete `onboard-session.json` or retained `.onboard-rebuild-<sandbox>.json` files to resolve an interrupted replacement.
 Keep the recovery files.
-After any source maintenance cleanup failure is reconciled, rerun the affected sandbox's rebuild with the same settings.
 </Warning>
 
 If `rebuild` stops after recording the journal, resolve any source maintenance cleanup failure first.
-Then rerun the command with the same replacement settings. The rerun takes one of these actions:
+
+<AgentOnly variant="openclaw,hermes">
+
+If `channels add --force` started the replacement with a shared credential, keep the backup.
+Your confirmation applies only to that command.
+Before you run a standalone rebuild, [resolve the credential conflict with the peer sandbox](../messaging-channels/manage-messaging-channels#avoid-cross-sandbox-conflicts).
+
+</AgentOnly>
+
+Rerun the command with the same replacement settings.
+The rerun takes one of these actions:
 
 - It refuses to reuse a retained backup when the original sandbox still exists, including with `--yes` or `--force`.
 - It continues creation when the recorded OpenShell gateway explicitly reports the source sandbox as absent.

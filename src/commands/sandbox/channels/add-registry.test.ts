@@ -3,6 +3,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { Config } from "@oclif/core";
 import { afterAll, afterEach, expect, test, vi } from "vitest";
 
 import * as runtime from "../../../lib/adapters/openshell/runtime";
@@ -33,6 +34,8 @@ afterAll(async () => {
   vi.unstubAllEnvs();
   await resources.cleanup();
 });
+
+const cliConfig = await Config.load(process.cwd());
 
 test.each(["", "1"])(
   "directs a forced add to the owning registry before setup (non-interactive=%j)",
@@ -78,7 +81,7 @@ test.each(["", "1"])(
       throw new Error(`process.exit(${code})`);
     });
 
-    await expect(AddCommand.run(["alpha", "telegram", "--force"], process.cwd())).rejects.toThrow(
+    await expect(AddCommand.run(["alpha", "telegram", "--force"], cliConfig)).rejects.toThrow(
       "process.exit(1)",
     );
     expect(error).toHaveBeenCalledWith(
