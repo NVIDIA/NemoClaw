@@ -174,4 +174,42 @@ describe("migrateConflictingRebuildPolicy", () => {
       migrateConflictingRebuildPolicy("upg-old", legacyLivePolicy(mirror), "openclaw", deps),
     ).toThrow(/registry\.npmjs\.org:443 \(.*mirror.*\).*No sandbox resources were removed/u);
   });
+
+  it("keeps the OpenRouter pins on a refreshed openclaw-pricing entry", () => {
+    const pricing = structuredClone(presetEntries("openclaw-pricing")) as {
+      "openclaw-pricing": { endpoints: Array<Record<string, unknown>> };
+    };
+    pricing["openclaw-pricing"].endpoints = pricing["openclaw-pricing"].endpoints.map((endpoint) =>
+      endpoint.host === "openrouter.ai" ? { ...endpoint, allowed_ips: ["203.0.113.7"] } : endpoint,
+    );
+    const live = legacyLivePolicy(pricing as unknown as PolicyObject);
+
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw", deps);
+
+    expect(result.refreshedPresets).toContain("openclaw-pricing");
+    const endpoints = (
+      networkPoliciesOf(result.policy)["openclaw-pricing"] as {
+        endpoints: Array<Record<string, unknown>>;
+      }
+    ).endpoints;
+    expect(endpoints.find((endpoint) => endpoint.host === "openrouter.ai")?.allowed_ips).toEqual([
+      "203.0.113.7",
+    ]);
+  });
+
+  it("leaves presets without a conflicting route exactly as captured", () => {
+    const pypi = structuredClone(presetEntries("pypi"));
+    const firstKey = Object.keys(pypi)[0];
+    (pypi[firstKey] as Record<string, unknown>).name = "pypi-as-captured";
+
+    const result = migrateConflictingRebuildPolicy(
+      "upg-old",
+      legacyLivePolicy(pypi),
+      "openclaw",
+      deps,
+    );
+
+    expect(result.refreshedPresets).not.toContain("pypi");
+    expect(networkPoliciesOf(result.policy)[firstKey]).toEqual(pypi[firstKey]);
+  });
 });
