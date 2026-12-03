@@ -10,8 +10,8 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b5
 # The remote sources this image copies, such as the Fabric source every harness
 # installs, are pinned under imageSources.fabric in versions.json; Bake passes
 # them as the sources context, which `cargo images fetch` fills.
-# OpenClaw release 2026.9.34, the only version the pinned Fabric's OpenClaw
-# adapter supports; move it with the Fabric revision, not on its own, and move
+# OpenClaw release 2026.9.34, supported by the pinned Fabric's OpenClaw
+# adapter; move it with the Fabric revision, not on its own, and move
 # openclaw-LICENSE in versions.json to the release's commit with it.
 ARG OPENCLAW_IMAGE=ghcr.io/openclaw/openclaw@sha256:70e88573161a9248cfe992c069f638085ac066278e03f11a46bcbd115f38e3fc
 # Hermes Agent's release image for the pinned Hermes source; only its built
