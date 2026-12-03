@@ -92,7 +92,7 @@ Use the **OpenShell gateway** and **OpenShell workspace** selectors from the pla
    The workspace derives from `metadata.uid`.
 
 JSON results expose the same values as `connection.gatewayEndpoint` and `connection.workspace`.
-A managed Kubernetes or OpenShift gateway without `expose` has no address: the text reports it as `not published`, and JSON omits `gatewayEndpoint`.
+A managed Kubernetes or OpenShift gateway without `expose` has no address: the text reports it as `not published` and prints no `nemoclaw osh` commands, and JSON omits `gatewayEndpoint`.
 These selectors describe the configured target, including when a plan is incomplete.
 They don't establish access or create an authenticated OpenShell CLI profile.
 The gateway selectors follow the [pinned OpenShell CLI parser and resolver](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-cli/src/main.rs).

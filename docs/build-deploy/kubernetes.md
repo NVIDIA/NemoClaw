@@ -169,8 +169,7 @@ From the directory holding `deployment.yaml`, follow these steps:
    If apply fails, such as with `Managed Kubernetes reconciliation is incomplete`, correct the cause and apply again with the same YAML, NemoClaw bundle, metadata bundles, and state directory.
 4. Check that apply lists each agent with a runtime under `Agents`.
    With `development`, skip the `openshell` commands printed there, because only NemoClaw can get a token for the gateway.
-   Without `expose`, plan and apply report the gateway as `not published`, and each NemoClaw command forwards its own local port to the gateway pod.
-   With `oidc` and no `expose`, the OpenShell CLI needs a port forward of your own, as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows.
+   Without `expose`, plan and apply report the gateway as `not published` and print no `nemoclaw osh` commands, because `nemoclaw osh` needs the gateway [published](#publishing-the-gateway-outside-the-cluster).
 
 ### Reaching the Gateway From the OpenShell CLI
 
@@ -181,7 +180,7 @@ Before you start, check the following:
 - Your identity provider has a client for the OpenShell CLI that accepts the sign-in redirect to `http://127.0.0.1` on any port, path `/callback`.
 - The host and the browser trust the CA that signed the issuer's certificate. Otherwise, set `SSL_CERT_FILE` to a PEM file holding it.
 
-`nemoclaw osh` needs the gateway [published with `expose`](#publishing-the-gateway-outside-the-cluster). Then:
+`nemoclaw osh` needs the gateway published: add `expose` to the YAML before the first plan, as [Publishing the Gateway Outside the Cluster](#publishing-the-gateway-outside-the-cluster) describes. Then:
 
 1. Run the `Register once:` command that plan and apply print, which signs in, as [Logging In to an OIDC Gateway](../reference/cli.md#logging-in-to-an-oidc-gateway) describes.
    It uses the issuer and audience from `openshell.gateway.oidc`, and OpenShell's default client ID, `openshell-cli`; add `--oidc-client-id` for another client.
