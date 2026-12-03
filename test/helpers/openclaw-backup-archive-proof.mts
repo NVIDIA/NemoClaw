@@ -149,6 +149,62 @@ try {
       assert.deepEqual(fs.readdirSync(scratch, { recursive: true }).sort(), scratchBaseline);
     }
   }
+  const cleanupHook = path.join(directory, "fail-staging-cleanup.mjs");
+  fs.writeFileSync(
+    cleanupHook,
+    `
+import fs from "node:fs/promises";
+import path from "node:path";
+import { syncBuiltinESMExports } from "node:module";
+const rm = fs.rm;
+fs.rm = async (target, ...args) => {
+  if (path.basename(String(target)).startsWith("nemoclaw-backup-input-"))
+    throw new Error("forced staging cleanup failure");
+  return rm(target, ...args);
+};
+syncBuiltinESMExports();
+`,
+  );
+  fs.writeFileSync(filename, valid);
+  const cleanupTarget = path.join(directory, "cleanup-failure-restored");
+  const cleanupTimeout = Math.min(30_000, deadline - Date.now());
+  assert.ok(cleanupTimeout > 0, "Backup caller proof exceeded its total deadline");
+  const cleanupResult = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      cleanupHook,
+      cli,
+      "backup",
+      "restore",
+      filename,
+      "--target",
+      cleanupTarget,
+      "--json",
+    ],
+    { cwd: directory, env, encoding: "utf8", timeout: cleanupTimeout, maxBuffer: 1024 * 1024 },
+  );
+  assert.ifError(cleanupResult.error);
+  assert.equal(cleanupResult.signal, null);
+  assert.notEqual(cleanupResult.status, 0);
+  assert.match(
+    cleanupResult.stderr,
+    /Backup restore completed, but staging cleanup failed; do not retry the restore/,
+  );
+  if (cleanupResult.stdout.trim()) {
+    assert.deepEqual(JSON.parse(cleanupResult.stdout), {
+      ok: false,
+      error: {
+        type: "cli_error",
+        message: "Backup restore completed, but staging cleanup failed; do not retry the restore",
+      },
+    });
+  }
+  assert.equal(fs.readFileSync(path.join(cleanupTarget, asset, "alias"), "utf8"), "saved");
+  assert.equal(
+    fs.readdirSync(scratch).filter((name) => name.startsWith("nemoclaw-backup-input-")).length,
+    1,
+  );
   console.log(
     JSON.stringify({
       version,
@@ -157,6 +213,7 @@ try {
       configuredStorage: storageSupported ? "pass" : "not supported by this release",
       createRoundTrip: "pass",
       cleanup: "pass",
+      appliedRestoreCleanupFailure: "reported without success output",
       retry: "pass",
     }),
   );

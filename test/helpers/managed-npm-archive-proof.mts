@@ -269,7 +269,7 @@ try {
   );
   assert.equal(await fs.readFile(cachedSentinel, "utf8"), "preserved");
   const remoteHeader = path.join(devDir, "24.22.1/include/node/remote-only.h");
-  assert.equal(await fs.stat(remoteHeader).catch(() => null), null);
+  assert.equal((await fs.readdir(path.dirname(remoteHeader))).includes("remote-only.h"), false);
   remoteBody = gzipSync(
     Buffer.concat([
       rawEntry({
