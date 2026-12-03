@@ -51,7 +51,11 @@ async fn engine_facts_read_only_engine_info() {
 /// name identifies a different engine, and a failed read leaves it unknown.
 #[tokio::test]
 async fn docker_desktop_is_recognized_from_engine_info() {
-    for (operating_system, expected) in [("Docker Desktop", true), ("Ubuntu 24.04.3 LTS", false)] {
+    for (operating_system, expected) in [
+        ("Docker Desktop", true),
+        ("Docker Desktop (containerized)", true),
+        ("Ubuntu 24.04.3 LTS", false),
+    ] {
         let fixture = transport::Fixture::start(move |request| {
             assert_eq!(request.method, "GET");
             assert_eq!(request.path, "/info");
@@ -78,7 +82,7 @@ async fn docker_desktop_is_recognized_from_engine_info() {
 async fn docker_desktop_is_unknown_until_the_engine_reports_its_operating_system() {
     let mut replies = [
         json!({"ID":"engine", "OSType":"linux"}),
-        json!({"ID":"engine", "OSType":"linux", "OperatingSystem":"Docker Desktop"}),
+        json!({"ID":"engine", "OSType":"linux", "OperatingSystem":"Docker Desktop (containerized)"}),
     ]
     .into_iter();
     let fixture = transport::Fixture::start(move |request| {
