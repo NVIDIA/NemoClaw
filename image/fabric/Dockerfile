@@ -344,10 +344,6 @@ COPY --from=switchyard-assets /opt/nemo-relay /opt/nemo-relay
 # packages it shares with Fabric, as Fabric installs into Hermes's environment.
 # Hermes needs the anthropic extra's SDK to call a model through an anthropic
 # provider, and can't install it later because lazy installs are disabled.
-# The messaging and teams extras supply the Telegram, Discord, Slack, and
-# Teams clients that Hermes's native channels need, and aiohttp, which its API
-# server needs; qrcode and brotlicffi, which none of those channels need, are
-# pruned.
 # Hermes's lock overrides some dependencies' requirements, such as
 # browser-harness's Pillow pin, so the exported closure is installed without
 # re-resolving it, and Hermes's own pm.pip_check accepts exactly the dependency
