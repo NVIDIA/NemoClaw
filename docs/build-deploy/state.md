@@ -149,6 +149,7 @@ A default Kubernetes workspace volume can give `/sandbox` those permissions; cha
 For that storage layout, use the pinned driver's supported PVC `sub_path` mounts beneath `/sandbox`, as in the [Kubernetes example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.yaml), instead of its default workspace volume.
 The platform must prepare private `workspace` and `artifacts` subdirectories owned by the sandbox's effective UID, and give the PVC OpenShell's approval labels.
 For an arbitrary OpenShift UID, also provide writable cache storage at `/sandbox/.cache`, whose path the image runtime declares.
+The image runtime places Fabric's control socket in `/sandbox/artifacts`, so the sandbox's effective UID must be able to write there before the agent starts.
 Explicit mounts beneath `/sandbox` disable the driver's default workspace PVC, so only the explicitly mounted paths persist; other paths retain the image's ownership and permissions.
 This is an explicit storage configuration, not an automatic repair of existing volumes: preserve their data and plan any transfer before changing mounts.
 Do not disable `runtime.keep_state` or weaken OpenClaw's security checks to bypass the failure.
