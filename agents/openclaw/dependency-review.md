@@ -77,6 +77,9 @@ Linux also limits its address space to 512 MiB. Tighter inherited limits remain 
 
 `patch-npm-archive-ingress.mts` verifies the original source hashes before changing pacote extraction, package-content inspection, libnpmdiff and node-gyp.
 Pacote validates before emptying the destination.
+If the installer is killed during replacement, look beside the package directory for `.nemoclaw-package-*/old/original-paths.jsonl`.
+Each line pairs a numbered backup with its original absolute path. Inspect any current file at that path before manually restoring a surviving backup.
+If installation succeeds but staging cleanup fails, the installer reports that the replacement completed so callers can clean up without reinstalling.
 Node-gyp verifies downloaded checksums before parsing and preserves an existing header cache when validation fails.
 `patch-openclaw-backup-archive.mts` checks reviewed migration function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.
 Archived workers carry the same validator in their patched modules because they execute outside the installed distribution directory.

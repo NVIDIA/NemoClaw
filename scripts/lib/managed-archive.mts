@@ -10,7 +10,18 @@ import fs, {
   rmSync,
   readFileSync,
 } from "node:fs";
-import { chmod, mkdtemp, open, rm, rename, readdir, mkdir, rmdir, lstat } from "node:fs/promises";
+import {
+  appendFile,
+  chmod,
+  mkdtemp,
+  open,
+  rm,
+  rename,
+  readdir,
+  mkdir,
+  rmdir,
+  lstat,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -79,9 +90,10 @@ export function publishArchiveArtifact(filename: string, expected: Buffer): void
 const execute = promisify(execFile);
 const MAX_ARCHIVE_BYTES = 64n * 1024n * 1024n * 1024n;
 export type ArchiveProfile = "backup" | "package" | "headers" | "worker";
+const appliedCleanupCode = "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED";
 
 export async function withArchiveCleanup<T>(
-  staged: { dispose: () => Promise<void> },
+  staged: { directory?: string; dispose: () => Promise<void> },
   operation: () => Promise<T>,
 ): Promise<T> {
   let result: T;
@@ -91,6 +103,15 @@ export async function withArchiveCleanup<T>(
     try {
       await staged.dispose();
     } catch (cleanupError) {
+      if (error instanceof Error && "code" in error && error.code === appliedCleanupCode) {
+        throw Object.assign(
+          new AggregateError([error, cleanupError], error.message, { cause: error }),
+          {
+            code: appliedCleanupCode,
+            operationCompleted: true,
+          },
+        );
+      }
       throw new AggregateError(
         [error, cleanupError],
         "Archive operation and staging cleanup failed",
@@ -104,11 +125,12 @@ export async function withArchiveCleanup<T>(
   try {
     await staged.dispose();
   } catch (error) {
-    const message =
+    let message =
       "Archive operation completed, but staging cleanup failed; do not retry the operation";
+    if (staged.directory) message += ". Inspect the retained directory at " + staged.directory;
     console.error(message);
     throw Object.assign(new Error(message, { cause: error }), {
-      code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
+      code: appliedCleanupCode,
       operationCompleted: true,
     });
   }
@@ -129,36 +151,67 @@ const executionOptions = {
 };
 
 const MiB = 1024 * 1024;
-const reservations = new AsyncLocalStorage<{ bytes: number }>();
+const reservations = new AsyncLocalStorage<{ bytes: number; pending: number; closed: boolean }>();
 let reserved = 0;
+let pending = 0;
 let startingRss = 0;
 
 export async function withArchiveBudget<T>(operation: () => Promise<T>): Promise<T> {
   if (reservations.getStore()) return operation();
-  const scope = { bytes: 0 };
+  const scope = { bytes: 0, pending: 0, closed: false };
   try {
     return await reservations.run(scope, operation);
   } finally {
+    scope.closed = true;
     reserved -= scope.bytes;
+    pending -= scope.pending;
   }
+}
+
+// A rejected diff still owns its other fetch until that fetch has settled.
+export function settleArchiveInputs<T>(inputs: Promise<T>[]): Promise<T[]> {
+  return Promise.all(inputs).catch(async (error) => {
+    await Promise.allSettled(inputs);
+    throw error;
+  });
 }
 
 // Account for in-flight allocations across callers of the same npm installation.
 export function reserveArchiveBytes(bytes: number): void {
   const scope = reservations.getStore();
-  if (!scope) throw new Error("Missing managed archive memory budget");
+  if (!scope || scope.closed) throw new Error("Missing active managed archive memory budget");
   const limit = process.constrainedMemory() || 512 * MiB;
   const rss = process.memoryUsage.rss();
   if (reserved === 0) startingRss = rss;
   if (
     !Number.isSafeInteger(bytes) ||
     bytes < 0 ||
-    bytes + Math.max(rss, startingRss + reserved) > Math.floor(limit * 0.75)
+    bytes + Math.max(rss + pending, startingRss + reserved) > Math.floor(limit * 0.75)
   ) {
     throw new Error("Managed archive exceeds the available memory budget");
   }
   reserved += bytes;
   scope.bytes += bytes;
+  pending += bytes;
+  scope.pending += bytes;
+}
+
+// RSS covers completed allocations. Keep their original reservation in the scope's total.
+export function finishArchiveAllocation(bytes: number): void {
+  const scope = reservations.getStore();
+  if (!scope || scope.closed || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > scope.pending)
+    throw new Error("Invalid completed archive allocation");
+  pending -= bytes;
+  scope.pending -= bytes;
+}
+
+export async function withArchiveAllocation<T>(bytes: number, operation: () => Promise<T>) {
+  reserveArchiveBytes(bytes);
+  try {
+    return await operation();
+  } finally {
+    finishArchiveAllocation(bytes);
+  }
 }
 
 // Spool an unknown-length response before allocating the caller's result Buffer.
@@ -169,11 +222,14 @@ export async function collectManagedArchive(input: Readable): Promise<Buffer> {
       const file = await open(staged.archivePath, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
         const size = (await file.stat()).size;
+        // Staging reserved the result one input chunk at a time. Recheck RSS before allocation.
+        reserveArchiveBytes(0);
         const data = Buffer.allocUnsafeSlow(size);
         let offset = 0;
         while (offset < size) {
           const { bytesRead } = await file.read(data, offset, size - offset);
           if (bytesRead === 0) throw new Error("Unexpected end of managed archive");
+          finishArchiveAllocation(bytesRead);
           offset += bytesRead;
         }
         return data;
@@ -325,7 +381,10 @@ export async function extractManagedPackage<T>(
   const fresh = path.join(stage, "new"),
     previous = path.join(stage, "old");
   let retained = false;
-  try {
+  const dispose = async () => {
+    if (!retained) await rm(stage, { recursive: true, force: true });
+  };
+  return withArchiveCleanup({ directory: stage, dispose }, async () => {
     await mkdir(fresh);
     const result = await extract(fresh);
     await mkdir(previous);
@@ -335,7 +394,16 @@ export async function extractManagedPackage<T>(
       await rename(from, to);
       moves.push([from, to]);
     };
-    const retire = (target: string) => move(target, path.join(previous, String(moves.length)));
+    const retire = async (target: string) => {
+      const name = String(moves.length);
+      // Record the original path before the rename so a killed process leaves a recovery map.
+      await appendFile(
+        path.join(previous, "original-paths.jsonl"),
+        JSON.stringify([name, path.resolve(target)]) + "\n",
+        { mode: 0o600 },
+      );
+      await move(target, path.join(previous, name));
+    };
     const publish = async (from: string, to: string) => {
       const existing = await lstat(to).catch((error) => {
         if (error.code === "ENOENT") return undefined;
@@ -368,9 +436,7 @@ export async function extractManagedPackage<T>(
       throw error;
     }
     return result;
-  } finally {
-    if (!retained) await rm(stage, { recursive: true, force: true });
-  }
+  });
 }
 
 // Snapshot the original compressed bytes before an asynchronous listing or diff yields.
@@ -382,8 +448,9 @@ export async function withArchiveSnapshot<T>(input: Buffer, consume: (file: stri
     const filename = path.join(directory, "archive.tar");
     writeFileSync(filename, input, { flag: "wx", mode: 0o400 });
     const { entryCount, metadataBytes } = await validateStagedArchive(filename, "package");
-    reserveArchiveBytes(entryCount * 2048 + metadataBytes * 4);
-    return await consume(filename);
+    return await withArchiveAllocation(entryCount * 2048 + metadataBytes * 4, () =>
+      consume(filename),
+    );
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { Readable } from "node:stream";
 import { rawEntry, record } from "./backup-archive-fixture.ts";
 
 const npmRoot = path.resolve(process.argv[2]!);
@@ -21,6 +22,7 @@ const load = async (filename: string) =>
 const pacote = await load("node_modules/pacote/lib/index.js");
 const cacache = await load("node_modules/cacache/lib/index.js");
 const { getContents } = await load("lib/utils/tar.js");
+const diffPackages = await load("node_modules/libnpmdiff/lib/index.js");
 const makeDiffTarball = await load("node_modules/libnpmdiff/lib/tarball.js");
 const readTarballs = await load("node_modules/libnpmdiff/lib/untar.js");
 const installHeaders = await load("node_modules/node-gyp/lib/install.js");
@@ -126,6 +128,34 @@ try {
   const generated = await makeDiffTarball({ _resolved: destination }, { where: scratch });
   const unpacked = await readTarballs([{ item: generated, prefix: "a/" }]);
   assert.equal(unpacked.refs.get("a/payload").content, "accepted payload");
+  // Both parallel fetches must finish before libnpmdiff releases the shared budget.
+  for (const fetch of ["manifest", "tarball"] as const) {
+    const { manifest, tarball } = pacote;
+    const delayed = Promise.withResolvers<void>();
+    const error = new Error("first fetch failed");
+    let returned = false;
+    try {
+      pacote.manifest = async (spec: string) => ({ version: "1.0.0", _resolved: spec });
+      pacote[fetch] = (spec: string) =>
+        spec.endsWith("/first") ? Promise.reject(error) : delayed.promise;
+      const result = assert.rejects(
+        diffPackages(["https://example.invalid/first", "https://example.invalid/second"]).finally(
+          () => {
+            returned = true;
+          },
+        ),
+        (cause) => cause === error,
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const returnedEarly = returned;
+      delayed.resolve();
+      await result;
+      assert.equal(returnedEarly, false, `diff returned before the other ${fetch} settled`);
+    } finally {
+      delayed.resolve();
+      Object.assign(pacote, { manifest, tarball });
+    }
+  }
   const repeated = gzipSync(
     Buffer.concat([
       rawEntry({
@@ -148,9 +178,34 @@ try {
     "node_modules/tar/" +
       JSON.parse(await fs.readFile(path.join(tarPath, "package.json"), "utf8")).main,
   );
-  const { readManagedTar } = await import(
+  const { collectManagedArchive, readManagedTar } = await import(
     pathToFileURL(path.join(npmRoot, "lib/nemoclaw-archive.mjs")).href
   );
+  const { constrainedMemory } = process;
+  const { rss } = process.memoryUsage;
+  const allocate = Buffer.allocUnsafeSlow;
+  let resultAllocated = false;
+  try {
+    process.constrainedMemory = () => 512 * 1024 ** 2;
+    process.memoryUsage.rss = () => 100 * 1024 ** 2;
+    Buffer.allocUnsafeSlow = (size) => {
+      if (size === valid.length) resultAllocated = true;
+      return allocate(size);
+    };
+    const input = Readable.from(
+      (async function* () {
+        yield valid;
+        // The caller used the remaining headroom while the archive was spooled to disk.
+        process.memoryUsage.rss = () => 384 * 1024 ** 2 - valid.length + 1;
+      })(),
+    );
+    await assert.rejects(collectManagedArchive(input), /memory budget/);
+    assert.equal(resultAllocated, false);
+  } finally {
+    Buffer.allocUnsafeSlow = allocate;
+    process.memoryUsage.rss = rss;
+    process.constrainedMemory = constrainedMemory;
+  }
   const slab = Buffer.alloc(4096);
   for (let i = 0; i < slab.length; i++) slab[i] = (i * 17 + (i >> 3)) & 255;
   const body = Buffer.concat(Array<Buffer>(512).fill(slab));

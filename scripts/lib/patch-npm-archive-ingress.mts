@@ -23,8 +23,8 @@ const GUARDED_EXTRACT = `  async extract (dest) {
         throw error
       })
       return withArchiveCleanup(staged, async () => {
-        reserveArchiveBytes(staged.inventory.entryCount * 4096 + staged.inventory.metadataBytes * 4)
-        return await extractManagedPackage(dest, () => getContents({ path: dest, depth: 1 }), directory => this.#extract(directory, staged.archivePath))
+        return withArchiveAllocation(staged.inventory.entryCount * 4096 + staged.inventory.metadataBytes * 4, () =>
+          extractManagedPackage(dest, () => getContents({ path: dest, depth: 1 }), directory => this.#extract(directory, staged.archivePath)))
       })
     }))
   }`;
@@ -68,7 +68,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { stageArchiveStream, withArchiveCleanup, readManagedTar, withArchiveBudget, reserveArchiveBytes, extractManagedPackage, collectManagedArchive } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { stageArchiveStream, withArchiveCleanup, readManagedTar, withArchiveBudget, withArchiveAllocation, extractManagedPackage, collectManagedArchive } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [PACOTE_EXTRACT, GUARDED_EXTRACT],
       ["stream => stream.concat().then(data", "stream => collectManagedArchive(stream).then(data"],
@@ -106,7 +106,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { withArchiveSnapshot, withArchiveBudget, reserveArchiveBytes, readManagedTar } = require('../../../lib/nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { withArchiveSnapshot, withArchiveBudget, reserveArchiveBytes, finishArchiveAllocation, readManagedTar } = require('../../../lib/nemoclaw-archive.mjs')",
       ],
       [
         "const untar = ({ files, refs }, { filterFiles, item, prefix }) => {",
@@ -122,6 +122,10 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
         "        try { reserveArchiveBytes(entry.size * 6 + key.length * 4 + 2048) } catch (error) { stream.abort(error); return false }\n        files.add(key)",
       ],
       [
+        "content = entry.concat()",
+        "content = entry.concat().then(data => { finishArchiveAllocation(data.length); return data })",
+      ],
+      [
         "module.exports = readTarballs",
         "module.exports = (...args) => withArchiveBudget(() => readTarballs(...args))",
       ],
@@ -132,9 +136,11 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     file: "node_modules/libnpmdiff/lib/index.js",
     sha256: "8762e2f0ad5d12e9e0cd2f9d00a3e93451a1f27b38d1b8e72848126c7018fabd",
     edits: [
+      ["await Promise.all(specs.map", "await settleArchiveInputs(specs.map"],
+      ["const [a, b] = await Promise.all([", "const [a, b] = await settleArchiveInputs(["],
       [
         "module.exports = diff",
-        "const { withArchiveBudget } = require('../../../lib/nemoclaw-archive.mjs')\nmodule.exports = (...args) => withArchiveBudget(() => diff(...args))",
+        "const { withArchiveBudget, settleArchiveInputs } = require('../../../lib/nemoclaw-archive.mjs')\nmodule.exports = (...args) => withArchiveBudget(() => diff(...args))",
       ],
     ],
   },
@@ -158,7 +164,7 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
     edits: [
       [
         "const tar = require('tar')",
-        "const tar = require('tar')\nconst { collectManagedArchive, withArchiveBudget, readManagedTar, reserveArchiveBytes } = require('../../nemoclaw-archive.mjs')",
+        "const tar = require('tar')\nconst { collectManagedArchive, withArchiveBudget, readManagedTar, reserveArchiveBytes, finishArchiveAllocation } = require('../../nemoclaw-archive.mjs')",
       ],
       [
         "  async exec (args) {",
@@ -168,6 +174,10 @@ const plans: { file: string; sha256: string; edits: Edit[] }[] = [
       [
         "          const chunks = []",
         "          try { reserveArchiveBytes(entry.size * 6 + 2048) } catch (error) { stream.abort(error); return }\n          const chunks = []",
+      ],
+      [
+        "manifestJson = JSON.parse(Buffer.concat(chunks).toString())",
+        "manifestJson = JSON.parse(Buffer.concat(chunks).toString())\n            finishArchiveAllocation(entry.size * 6 + 2048)",
       ],
       ["    stream.end(tarballData)", "    await readManagedTar(tarballData, stream)"],
     ],
