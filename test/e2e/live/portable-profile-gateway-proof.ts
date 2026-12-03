@@ -3,7 +3,9 @@
 
 import assert from "node:assert/strict";
 
+import { stopExternalGatewayHealthGateway } from "../fixtures/external-gateway-health-process.ts";
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
+import { runPortableE2eWithCleanup } from "../fixtures/portable-sandbox-build-diagnostics.ts";
 import type { TestProgress } from "../fixtures/progress.ts";
 import { stripAnsi } from "./json-envelope.ts";
 
@@ -29,7 +31,7 @@ export async function verifyPinnedPodmanGatewayStarts(
   child.stderr?.on("data", (chunk) => {
     output += String(chunk);
   });
-  try {
+  await runPortableE2eWithCleanup(async () => {
     const deadline = Date.now() + 15_000;
     let driverSeenAt = 0;
     while (Date.now() < deadline) {
@@ -37,9 +39,9 @@ export async function verifyPinnedPodmanGatewayStarts(
       if (/configuration error|invalid \[openshell\.drivers\.podman\] table/i.test(plainOutput)) {
         assert.fail(`Pinned OpenShell rejected the generated Podman configuration:\n${output}`);
       }
-      if (child.exitCode !== null) {
+      if (child.exitCode !== null || child.signalCode !== null) {
         assert.fail(
-          `Pinned OpenShell Podman gateway exited with ${String(child.exitCode)}:\n${output}`,
+          `Pinned OpenShell Podman gateway exited with ${String(child.signalCode ?? child.exitCode)}:\n${output}`,
         );
       }
       if (/Using compute driver\s+driver=podman/.test(plainOutput)) {
@@ -54,7 +56,5 @@ export async function verifyPinnedPodmanGatewayStarts(
     assert.fail(
       `Pinned OpenShell did not report driver=podman and remain running for two seconds:\n${output}`,
     );
-  } finally {
-    child.kill("SIGTERM");
-  }
+  }, [() => stopExternalGatewayHealthGateway(child)]);
 }

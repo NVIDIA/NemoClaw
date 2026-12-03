@@ -18,6 +18,7 @@ import stat
 import sys
 import tarfile
 import time
+import zlib
 
 BLOCK = 512
 MAX_ENTRIES = 100_000
@@ -42,6 +43,19 @@ META_TYPES = {tarfile.XHDTYPE, tarfile.XGLTYPE, tarfile.GNUTYPE_LONGNAME, tarfil
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def entry_size(field):
+    if field[0] == 0x80:
+        value = int.from_bytes(field[1:], "big")
+    else:
+        digits, separator, rest = field.partition(b"\0")
+        require(not separator or not rest.strip(b"\0 "), "Invalid raw archive size")
+        digits = digits.strip(b" ")
+        require(digits and all(48 <= digit <= 55 for digit in digits), "Invalid raw archive size")
+        value = int(digits, 8)
+    require(0 <= value <= MAX_ARCHIVE_BYTES, "Invalid archive entry size")
+    return value
 
 
 def path_limit(value):
@@ -135,19 +149,17 @@ def validate_link_graph(entries, manifest):
                     "Archive entry is beneath a non-directory")
             parent = posixpath.dirname(parent)
 
-    archive_root = entry_path(manifest.get("archiveRoot", ""))
+    entry_path(manifest.get("archiveRoot", ""))
     for name, item in entries.items():
         if item.type != tarfile.LNKTYPE:
             continue
         visited = {name}
         target = entry_path(item.linkname)
         for _ in range(40):
-            if target not in entries:
-                target = archive_root + "/" + target
             require(target in entries and target not in visited, "Hard-link target is missing or cyclic")
             visited.add(target)
             destination = entries[target]
-            if destination.type in REGULAR_TYPES:
+            if destination.type in {tarfile.REGTYPE, tarfile.AREGTYPE}:
                 break
             require(destination.type == tarfile.LNKTYPE, "Hard-link target is not a regular file")
             target = entry_path(destination.linkname)
@@ -156,11 +168,15 @@ def validate_link_graph(entries, manifest):
 
     assets = manifest.get("assets")
     require(isinstance(assets, list) and assets, "Backup manifest has no assets")
-    boundaries = [entry_path(asset["archivePath"]) for asset in assets if isinstance(asset, dict) and isinstance(asset.get("archivePath"), str)]
+    boundaries = {entry_path(asset["archivePath"]) for asset in assets if isinstance(asset, dict) and isinstance(asset.get("archivePath"), str)}
     require(boundaries, "Backup manifest has no archive boundaries")
 
     def within_assets(value):
-        return any(value == root or value.startswith(root + "/") for root in boundaries)
+        while value:
+            if value in boundaries:
+                return True
+            value = value.rpartition("/")[0]
+        return False
 
     for name, target in links.items():
         path_limit(target)
@@ -231,12 +247,18 @@ def validate(stream, compressed_size, profile):
             field = header[start:end]
             first, separator, rest = field.partition(b"\0")
             require(not separator or not rest.strip(b"\0"), "Archive name has bytes after NUL")
+        size = entry_size(header[124:136])
         item = tarfile.TarInfo.frombuf(header, "utf-8", "strict")
+        require(item.size == size, "Archive size decoding differs")
+        # Python classifies legacy trailing-slash names before PAX overrides.
+        # Match node-tar by classifying the effective name below instead.
+        item.type = header[156:157]
         require(item.chksum == sum(header[:148]) + 8 * 32 + sum(header[156:]), "Invalid archive checksum")
         require(abs(item.mtime) <= 8_640_000_000_000, "Archive timestamp is outside the supported range")
         # Python treats all 155 prefix bytes as a name. node-tar uses a
         # 130-byte prefix when the remaining bytes hold atime and ctime.
         item.name = header[:100].split(b"\0", 1)[0].decode("utf-8")
+        raw_name = item.name
         if magic == b"ustar\x0000":
             prefix = header[345:prefix_end].split(b"\0", 1)[0].decode("utf-8")
             if prefix:
@@ -268,7 +290,7 @@ def validate(stream, compressed_size, profile):
             fields = {**global_headers, **local}
             item.name = fields.get("path", item.name)
             item.linkname = fields.get("linkpath", item.linkname)
-            if item.type in REGULAR_TYPES and item.name.endswith("/"):
+            if item.type in {tarfile.REGTYPE, tarfile.AREGTYPE} and fields.get("path", raw_name).endswith("/"):
                 item.type = tarfile.DIRTYPE
             if profile == "worker":
                 require(item.type in REGULAR_TYPES, "Worker archives must contain regular files")
@@ -363,6 +385,9 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (ValueError, OSError, EOFError, UnicodeError, tarfile.TarError) as error:
+    except (gzip.BadGzipFile, EOFError, zlib.error):
+        print("Managed archive rejected: gzip decoding failed", file=sys.stderr)
+        sys.exit(2)
+    except (ValueError, OSError, UnicodeError, tarfile.TarError) as error:
         print(f"Managed archive rejected: {error}", file=sys.stderr)
         sys.exit(1)

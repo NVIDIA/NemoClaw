@@ -71,6 +71,8 @@ try {
     const child = `
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { pathToFileURL } from 'node:url';
 process.setUncaughtExceptionCaptureCallback(error=>{fs.writeSync(2,String(error.stack));process.exit(1)});
 process.argv=[process.argv[0],process.argv[1],'--internal-worker-prewarm'];
@@ -80,6 +82,7 @@ process.env.HOME=scratch+'/home';fs.mkdirSync(process.env.HOME,{recursive:true})
 process.env.OPENCLAW_STATE_DIR=process.env.HOME+'/state';
 let verify,restore,reader;
 ${layout === "split" ? `const v=await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-CcNAmR8X.mjs"))}));v.n();verify=v.i;restore=(await import(pathToFileURL(${JSON.stringify(path.join(directory, "worker-chunk-kgC3KwOH.mjs"))}))).backupRestoreCommand;reader=(await import(pathToFileURL(${JSON.stringify(readerModule)}))).readWorkerBundleArchiveManifest;` : `const m=await import(pathToFileURL(${JSON.stringify(proofModule)}));verify=m.verifyBackupArchive;restore=m.backupRestoreCommand;reader=m.readWorkerBundleArchiveManifest;`}
+${version === "2026.10.5" ? "assert.equal(typeof restore,'function','Missing required backup restore export');" : "assert.equal(restore,undefined,'Older layouts are verification-only');"}
 const input=${JSON.stringify(input)};
 fs.copyFileSync(scratch+'/invalid.tgz',input);
 await assert.rejects(verify(input),/Global PAX headers cannot change entry identity/);
@@ -89,6 +92,30 @@ fs.copyFileSync(scratch+'/valid.tgz',input);
 assert.equal((await verify(input)).archivePath,input);
 assert.equal((await reader(input,{maxEntries:20,maxExpandedBytes:20000})).length,2);
 if(restore){const target=scratch+'/restored-'+${JSON.stringify(layout)};await restore({log(){}},{archive:input,target,json:true});assert.equal(fs.readFileSync(target+'/b/payload/posix/config/payload','utf8'),'saved');}
+if(restore){
+ const originalRm=fsp.rm;let cleanupFailures=0;const log=[];
+ const target=scratch+'/cleanup-failure-'+${JSON.stringify(layout)};
+ fsp.rm=async(target,...args)=>{if(String(target).includes('/nemoclaw-backup-input-')){cleanupFailures++;throw new Error('forced cleanup failure')}return originalRm(target,...args)};
+ syncBuiltinESMExports();
+ try{
+  await assert.rejects(restore({log(value){log.push(value)}},{archive:input,target,json:false}),error=>{
+   assert.equal(error.code,'NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED');
+   assert.equal(error.restoreCompleted,true);
+   assert.match(error.message,/do not retry the restore/);return true;
+  });
+ }finally{fsp.rm=originalRm;syncBuiltinESMExports();}
+ assert.equal(cleanupFailures,1);assert.deepEqual(log,[]);
+ assert.equal(fs.readFileSync(target+'/b/payload/posix/config/payload','utf8'),'saved');
+ const payload=target+'/b/payload/posix/config/payload';
+ const beforeRetry=fs.statSync(payload,{bigint:true});
+ await assert.rejects(restore({log(value){log.push(value)}},{archive:input,target,json:false}),/Backup restore target directory must be empty/);
+ const afterRetry=fs.statSync(payload,{bigint:true});
+ assert.equal(afterRetry.ino,beforeRetry.ino);assert.equal(afterRetry.mtimeNs,beforeRetry.mtimeNs);
+ assert.equal(fs.readFileSync(payload,'utf8'),'saved');assert.deepEqual(log,[]);
+ const retained=fs.readdirSync(process.env.TMPDIR);assert.equal(retained.length,1);
+ assert.match(retained[0],/^nemoclaw-backup-input-/);
+ fs.rmSync(process.env.TMPDIR+'/'+retained[0],{recursive:true});
+}
 assert.deepEqual(fs.readdirSync(process.env.TMPDIR),[]);
 fs.rmdirSync(process.env.TMPDIR);
 console.log('embedded backup '+${JSON.stringify(layout)}+': denial, cleanup and valid retry passed');process.exit(0);

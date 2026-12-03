@@ -11,7 +11,11 @@ import { WORKER_ARCHIVE_DELETE_PATCHES } from "./patch-openclaw-secondary-main-s
 import { OPENCLAW_EXPLICIT_PROXY_GUARD } from "./patch-openclaw-explicit-proxy.mts";
 import { WORKER_ARCHIVE_MCP_PATCHES } from "./patch-openclaw-worker-mcp-reliability.mts";
 import { WORKER_ARCHIVE_DEVICE_PATCHES } from "./patch-openclaw-worker-device-approval.mts";
-import { WORKER_MANIFEST_GUARD, WORKER_NPM_EXTRACTION_GUARDS } from "./managed-worker-archive.mts";
+import {
+  WORKER_MANIFEST_GUARD,
+  WORKER_MANIFEST_READ_BOUND,
+  WORKER_NPM_EXTRACTION_GUARDS,
+} from "./managed-worker-archive.mts";
 import {
   EMBEDDED_BACKUP_GUARDS,
   SPLIT_BACKUP_VERIFY_GUARDS,
@@ -83,11 +87,13 @@ const ARCHIVE_PATCHES: Record<string, readonly (readonly [string, string])[]> = 
   "worker-chunk-kgC3KwOH.mjs": SPLIT_BACKUP_RESTORE_GUARDS,
   "worker-chunk-CWah5oUB.mjs": [
     WORKER_MANIFEST_GUARD,
+    WORKER_MANIFEST_READ_BOUND,
     WORKER_NPM_EXTRACTION_GUARDS["worker-chunk-CWah5oUB.mjs"],
   ],
   "sqlite-store.worker.mjs": [
     ...EMBEDDED_BACKUP_GUARDS,
     WORKER_MANIFEST_GUARD,
+    WORKER_MANIFEST_READ_BOUND,
     WORKER_NPM_EXTRACTION_GUARDS["sqlite-store.worker.mjs"],
     PATCHES[0],
     [

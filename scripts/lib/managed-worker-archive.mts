@@ -16,17 +16,24 @@ const validatorLoader =
   'const validatorPath = path.join(import.meta.dirname, "validate-managed-archive.py");\nconst validator = readFileSync(validatorPath, "utf8");';
 if (helper.split(validatorLoader).length !== 2)
   throw new Error("Managed worker validator loader has drifted");
-helper = helper.replace(validatorLoader, `const validator = ${JSON.stringify(python)};`);
+helper = helper.replace(
+  validatorLoader,
+  `const validator = Buffer.from("${Buffer.from(python).toString("base64")}", "base64").toString("utf8");`,
+);
 const moduleUrl =
   "data:text/javascript;base64," +
   Buffer.from(stripTypeScriptTypes(helper, { mode: "strip" })).toString("base64");
-const prelude = `const { stageBackupArchive: nemoclawStageArchive } = await import(${JSON.stringify(moduleUrl)});`;
+const prelude = `const { stageBackupArchive: nemoclawStageArchive, withArchiveCleanup: nemoclawWithArchiveCleanup } = await import("${moduleUrl}");`;
 export const ARCHIVE_STAGING_PRELUDE = prelude;
 
+export const WORKER_MANIFEST_READ_BOUND = ["highWaterMark:16777216", "highWaterMark:4096"] as const;
+
+// A compressed read can inflate synchronously before node-tar observes backpressure.
+// Keep each read small even after the archive has passed its total-size checks.
 export const TAR_FILE_GUARD = `async function nemoclawTarFile(operation,options){
 ${prelude}
 const nemoclawInput=await nemoclawStageArchive(options.file,"headers");
-try{return await operation({...options,file:nemoclawInput.archivePath})}finally{await nemoclawInput.dispose()}
+return nemoclawWithArchiveCleanup(nemoclawInput,()=>operation({...options,file:nemoclawInput.archivePath,maxReadSize:4096}))
 }\n`;
 
 export const WORKER_MANIFEST_GUARD = [
@@ -34,7 +41,7 @@ export const WORKER_MANIFEST_GUARD = [
   `${TAR_FILE_GUARD}async function readWorkerBundleArchiveManifest(nemoclawPath,nemoclawLimits){
 ${prelude}
 const nemoclawInput=await nemoclawStageArchive(nemoclawPath,"worker");
-try{return await nemoclawReadWorkerManifest(nemoclawInput.archivePath,nemoclawLimits)}finally{await nemoclawInput.dispose()}
+return nemoclawWithArchiveCleanup(nemoclawInput,()=>nemoclawReadWorkerManifest(nemoclawInput.archivePath,nemoclawLimits))
 }
 async function nemoclawReadWorkerManifest(`,
 ] as const;
@@ -44,7 +51,7 @@ export const WORKER_EXTRACT_GUARD = [
   `async function extractWorkerBundleArchive(params) {
 ${prelude.replaceAll("nemoclawStageArchive", "nemoclawStageExtraction")}
 const nemoclawInput=await nemoclawStageExtraction(params.tarballPath,"worker");
-try{return await nemoclawExtractWorkerArchive({...params,tarballPath:nemoclawInput.archivePath})}finally{await nemoclawInput.dispose()}
+return nemoclawWithArchiveCleanup(nemoclawInput,()=>nemoclawExtractWorkerArchive({...params,tarballPath:nemoclawInput.archivePath}))
 }
 async function nemoclawExtractWorkerArchive(params) {`,
 ] as const;

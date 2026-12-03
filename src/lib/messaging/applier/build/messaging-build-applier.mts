@@ -2014,6 +2014,8 @@ function installHermesUvPackages(selectedPackages: readonly string[], env: Env):
       "--python",
       "/opt/hermes/.venv/bin/python",
       "--no-cache",
+      "--constraint",
+      "/usr/local/share/nemoclaw/hermes-messaging-constraints.txt",
       "--",
       ...selectedPackages,
     ],

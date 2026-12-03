@@ -18,11 +18,10 @@ const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-npm-upgrade-proo
 const npm = path.join(scratch, "lib/node_modules/npm");
 try {
   fs.cpSync(source, npm, { recursive: true, verbatimSymlinks: true });
-  // The source is the guarded, remediated npm from the actual base image.
-  assert(
-    fs
-      .readFileSync(path.join(npm, "node_modules/pacote/lib/fetcher.js"), "utf8")
-      .includes("stageArchiveStream"),
+  execFileSync(
+    process.execPath,
+    [path.join(import.meta.dirname, "managed-npm-archive-proof.mts"), npm],
+    { timeout: 120_000, stdio: "inherit" },
   );
   const replacement = path.join(scratch, "fixed-tar");
   fs.cpSync(path.join(npm, "node_modules/tar"), replacement, { recursive: true });

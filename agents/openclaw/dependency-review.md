@@ -49,7 +49,13 @@ Buffered npm consumers receive a validated snapshot without changing their synch
 The consumers use the staged bytes and remove scratch after success or failure.
 Managed archive input must use raw tar or gzip compression.
 
-Backup verification, manifest inspection, SQLite inspection and restore consume one staged copy.
+Current OpenClaw 2026.10.5 top-level backup commands use `openclaw-backup/patch.py`.
+That owner checks the original and patched module digests, independently canonicalizes the backup and runs verification or extraction in a child process.
+Restore publishes the extracted tree by rename after verification succeeds.
+Its helpers live outside `dist` so native postinstall preserves them.
+The archive-ingress patch leaves those top-level modules unchanged; its backup guards cover the retained migration releases and embedded worker copies.
+
+Those backup guards make verification, manifest inspection, SQLite inspection and restore consume one staged copy.
 CLI results retain the original archive path.
 The backup profile preserves long names, internal links, dangling internal links and explicitly reported external links.
 It rejects an unreported link that resolves outside the declared assets, including a link through a reported external link.
@@ -92,7 +98,7 @@ It rejects malformed input, denies source substitution, checks the trailing file
 These caller proofs do not replace final-image qualification on Linux amd64 and arm64.
 Pacote validates before emptying the destination.
 Node-gyp verifies downloaded checksums before parsing and preserves an existing header cache when validation fails.
-`patch-openclaw-backup-archive.mts` checks reviewed function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.
+`patch-openclaw-backup-archive.mts` checks reviewed migration function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.
 Archived workers carry the same validator in their patched modules because they execute outside the installed distribution directory.
 The existing worker patch transaction restores the complete original native manifest before publishing a new content-addressed archive.
 Unknown caller shapes, incomplete patches and changed helper bytes fail the build.
@@ -112,7 +118,12 @@ Configured-storage backup coverage applies to 2026.10.5; migration releases reta
 It inventories installed npm copies and checks the current and retained migration runtimes.
 Managed image CI invokes it on both architectures before accepting an image contract.
 
-These controls require final-image qualification and security review before any of the 17 advisory dispositions can close.
+These controls require final-image qualification and security review before advisory dispositions can close.
+The audit policy matches each advisory range to the installed version and reports findings below the blocking threshold.
+GHSA-xm6h-2993-3ch9 covers linkpath reservation amplification; GHSA-9hmx-4f52-v64x covers decompression buffering and queued entries.
+The guard bounds linkpath depth, reservation work, expanded bytes and entry count.
+Covered npm extraction, Node-header, backup, worker and artifact file consumers use 4 KiB compressed reads to limit synchronous inflation before backpressure.
+Those limits alone do not establish safe memory use or backpressure in every downstream tar consumer.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
 Review routes remain the NemoClaw maintainers and security CODEOWNERS.
 Remove the bridge only after compatible downstream releases retire each tar 7 consumer and pass the same caller and final-image regressions without it.
