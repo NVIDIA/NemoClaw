@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
-import { qualifyArchiveCallers } from "../../helpers/openclaw-archive-caller-qualification";
+import {
+  qualifyArchiveCallers,
+  verifyTarExtractionCallers,
+} from "../../helpers/openclaw-archive-caller-qualification";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -376,14 +379,6 @@ function packReviewedTarball(tarballUrl: string, destination: string): PackComma
     );
   const first = runPack();
   return first.status === 0 ? first : runPack();
-}
-
-function verifyTarExtractionCallers(executable: string, runtime: string): void {
-  const proof = path.join(REPO_ROOT, "test/helpers/openclaw-tar-extraction-proof.mts");
-  requireSpawnSuccess(
-    spawnSync(executable, [proof, runtime], { encoding: "utf8", timeout: 40_000 }),
-    "exercise published tar callers with a valid archive and a broken hard link",
-  );
 }
 
 function materializeReviewedTarball(
@@ -906,12 +901,12 @@ try {
             });
           verifyRuntimeGraph();
 
-          verifyTarExtractionCallers(nodeRuntime.executable, runtimeRoot);
           const dist = path.join(runtimeRoot, "node_modules", "openclaw", "dist");
           fs.statSync(dist).isDirectory() || runtimeMismatch("not a directory", "directory", dist);
 
           const dockerPatch = runDockerfilePatchBlock(dist, tmp, version);
           requireSpawnSuccess(dockerPatch, "apply Dockerfile OpenClaw patches");
+          verifyTarExtractionCallers(nodeRuntime.executable, runtimeRoot);
           qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot);
           requireRuntimeIncludes(
             dockerPatch.stdout,

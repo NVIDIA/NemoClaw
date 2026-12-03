@@ -36,6 +36,7 @@ const patchInstruction = "node /scripts/patch-bundled-npm-brace-expansion.mts";
 const npmRootArguments = ["--npm-root", "/usr/local/lib/node_modules/npm"] as const;
 const hermesTarCacheSeedArguments = [
   ...npmRootArguments,
+  "--managed",
   "--archive",
   "/scripts/nemoclaw-bundled-npm-tar.tgz",
 ] as const;

@@ -22,7 +22,10 @@ const finalNpmRepairRun =
   `RUN if [ -f ${corporateCaPath} ]; then export CURL_CA_BUNDLE=${corporateCaPath}; ` +
   `export NODE_EXTRA_CA_CERTS=${corporateCaPath}; fi; ` +
   [
-    ...finalNpmRepairCommands.map((repair) => `${repair} ${requiredArguments.join(" ")}`),
+    ...finalNpmRepairCommands.map(
+      (repair) =>
+        `${repair} ${requiredArguments.join(" ")}${repair === command ? " --managed" : ""}`,
+    ),
     "node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm",
   ].join(" && ");
 

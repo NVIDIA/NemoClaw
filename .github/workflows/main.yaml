@@ -55,6 +55,7 @@ jobs:
             scripts/lib/managed-backup-archive.mts
             scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/package-openshell-sdk-for-pr.mts

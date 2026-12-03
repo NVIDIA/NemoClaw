@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// Exercise the published callers in a child process so the harness bounds a hung extractor.
+// Exercise the managed callers in a child process so the harness bounds a hung extractor.
 const runtime = path.resolve(process.argv[2]);
 const dist = path.join(runtime, "node_modules/openclaw/dist");
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-tar-callers-"));
@@ -70,7 +70,7 @@ for case in ("valid", "broken-link"):
       tarballPath: path.join(scratch, "broken-link.tgz"),
       expectedBundleHash: "0".repeat(64),
     }),
-    /invalid worker bundle tar entry: package\/link/i,
+    /Managed archive rejected: Links are not allowed in this archive/,
   );
   assert.equal(fs.existsSync(denied), false);
 
@@ -85,7 +85,7 @@ for case in ("valid", "broken-link"):
     assert.equal(
       JSON.parse(fs.readFileSync(path.join(npmRoot, "node_modules/tar/package.json"), "utf8"))
         .version,
-      "7.5.22",
+      "8.1.0",
     );
     for (const scenario of ["valid", "broken-link"]) {
       const project = path.join(scratch, scenario);

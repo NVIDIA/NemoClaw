@@ -38,3 +38,31 @@ export function qualifyArchiveCallers(executable: string, runtime: string): void
   if (version !== "2026.9.5")
     run("managed-npm-archive-proof.mts", path.join(runtime, "node_modules/npm"), 120_000);
 }
+
+// Install the same caller migration as the image before exercising tar 8.
+export function verifyTarExtractionCallers(executable: string, runtime: string): void {
+  const dist = path.join(runtime, "node_modules/openclaw/dist");
+  const version = JSON.parse(fs.readFileSync(path.join(dist, "../package.json"), "utf8")).version;
+  const prepare = spawnSync(
+    executable,
+    [
+      path.join(import.meta.dirname, "../../scripts/lib/patch-openclaw-archive-ingress.mts"),
+      dist,
+      version,
+    ],
+    { encoding: "utf8", timeout: 120_000 },
+  );
+  if (prepare.error || prepare.status !== 0)
+    throw new Error(
+      `Managed tar caller preparation failed: ${prepare.error?.message ?? prepare.stderr}`,
+    );
+  const proof = spawnSync(
+    executable,
+    [path.join(import.meta.dirname, "openclaw-tar-extraction-proof.mts"), runtime],
+    { encoding: "utf8", timeout: 40_000 },
+  );
+  if (proof.error || proof.status !== 0)
+    throw new Error(
+      `Managed tar extraction proof failed: ${proof.error?.message ?? proof.stderr.replace(/data:text\/javascript[^\s]*/g, "<data-url>")}`,
+    );
+}
