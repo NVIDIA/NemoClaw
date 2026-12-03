@@ -74,6 +74,8 @@ function qualifyInstalledArchives(agent: string) {
     proof("managed-worker-archive-proof.mts", path.join(runtime, "node_modules/openclaw/dist"));
     proof("../support/openclaw-backup-archive-proof.mts", runtime);
     proof("managed-embedded-archive-proof.mts", runtime);
+    // The GHSA-72fp-85cc-g945 not-affected audit entries rely on this image's native Zstandard support.
+    proof("tar-zstd-native-proof.mts", runtime);
   }
   console.log(
     JSON.stringify({
