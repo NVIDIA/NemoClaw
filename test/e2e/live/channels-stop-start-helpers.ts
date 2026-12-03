@@ -1034,7 +1034,7 @@ export async function runChannelsStopStartTarget({
       true,
     );
 
-    progress.event("Apply Telegram through the offered Hermes rebuild");
+    progress.phase("apply Telegram through the offered Hermes rebuild");
     const telegramToken = "test-fake-telegram-token-forced-rebuild-hermes";
     const peer = registerTelegramPeer(cleanup, telegramToken);
     const originalId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-before-forced-rebuild");
@@ -1057,6 +1057,7 @@ export async function runChannelsStopStartTarget({
     );
     const replacementId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-after-forced-rebuild");
     expect(replacementId).not.toBe(originalId);
+    progress.phase("verify running sandbox channel configuration");
     const telegramState = await sandbox.exec(
       SANDBOX_NAME,
       [
@@ -1124,6 +1125,7 @@ export async function runChannelsStopStartTarget({
 
   progress.phase("validate channel state after native readiness");
   await waitForRestartedChannelSandbox(host, sandbox, env, redactions);
+  progress.phase("verify running sandbox channel configuration");
   expectChannelInputs(env);
   await expectAgentConfig(sandbox, "active", "after-openshell-start", redactions);
   await expectGooglechatProviderEgress(

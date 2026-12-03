@@ -102,7 +102,11 @@ import { withSandboxMutationLock } from "../../state/mcp-lifecycle-lock";
 import * as onboardSession from "../../state/onboard-session";
 import * as registry from "../../state/registry";
 import { isDockerRuntimeDown, printDockerRuntimeDownGuidance } from "./gateway-failure-classifier";
-import { getKnownSandboxTargetGatewayName, getSandboxTargetGatewayName } from "./gateway-target";
+import {
+  getKnownSandboxTargetGatewayName,
+  getSandboxRegistryLocation,
+  getSandboxTargetGatewayName,
+} from "./gateway-target";
 import { ensureMessagingHostForwardAfterRebuild } from "./messaging-host-forward-lifecycle";
 import { policyChannelDependencies } from "./policy-channel-dependencies";
 import { refreshSandboxPolicyContextFile } from "./policy-context-refresh";
@@ -1242,10 +1246,38 @@ async function promptAndRebuild(
     );
     if (overridden.accepted.length > 0 || overridden.credentialRecovery.length) {
       console.log(
-        "  To keep a confirmed shared credential, resolve any other conflicts, then rerun this command in an interactive terminal and accept its rebuild.",
+        "  To keep a confirmed shared credential, resolve any other conflicts, then repeat the forced add interactively in the sandbox's owning registry.",
       );
     }
     return false;
+  }
+  if (overridden) {
+    const peers = [...new Set(overridden.accepted.map(({ sandbox }) => `'${sandbox}'`))].join(", ");
+    const conflict = `${overridden.channel} conflict with ${peers}`;
+    let location: ReturnType<typeof getSandboxRegistryLocation> = null;
+    try {
+      location = getSandboxRegistryLocation(sandboxName);
+    } catch (error) {
+      console.error(`  Could not read the owning gateway registry: ${formatErrorMessage(error)}`);
+    }
+    if (location !== "current") {
+      console.log(`  Change queued (${actionDesc}).`);
+      console.log(
+        location === "other"
+          ? "  The sandbox belongs to another gateway registry."
+          : "  Restore access to the sandbox's owning gateway registry.",
+      );
+      console.log(`  Resolve the ${conflict}, then run '${CLI_NAME} ${sandboxName} rebuild'.`);
+      return false;
+    }
+    if (!isNonInteractive()) {
+      console.log(
+        `  This rebuild keeps the --force override for the ${conflict} in this gateway registry.`,
+      );
+      console.log(
+        "  If the rebuild is interrupted, resolve that conflict before retrying recovery.",
+      );
+    }
   }
   if (isNonInteractive()) {
     console.log("");
@@ -1254,17 +1286,6 @@ async function promptAndRebuild(
       `  Change queued. Run '${CLI_NAME} ${sandboxName} rebuild' to apply (${actionDesc}).`,
     );
     return false;
-  }
-  if (overridden) {
-    const sandboxes = [...new Set(overridden.accepted.map(({ sandbox }) => `'${sandbox}'`))].join(
-      ", ",
-    );
-    console.log(
-      `  This rebuild keeps the --force override for the ${overridden.channel} conflict with ${sandboxes} in this gateway registry.`,
-    );
-    console.log(
-      "  If another gateway registry owns the sandbox, its worker checks the match again before backup. If it reports a match, resolve the conflict before retrying.",
-    );
   }
   const answer = (await askPrompt(`  Rebuild '${sandboxName}' now to apply? [Y/n]: `))
     .trim()

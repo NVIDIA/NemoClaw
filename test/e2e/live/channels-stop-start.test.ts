@@ -20,6 +20,8 @@ test(
         "validate configured channel state",
         "stop and start the sandbox through OpenShell",
         "validate channel state after native readiness",
+        "apply Telegram through the offered Hermes rebuild",
+        "verify running sandbox channel configuration",
       ],
     },
   },

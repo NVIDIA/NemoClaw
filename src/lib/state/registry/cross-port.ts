@@ -26,6 +26,10 @@ export interface CrossPortSandboxHit {
   registryFile: string;
 }
 
+export function isSameRegistryFile(left: string, right: string): boolean {
+  return path.resolve(left) === path.resolve(right);
+}
+
 function crossPortStateError(message: string): Error {
   return new Error(`Cannot safely inspect NemoClaw gateway state: ${message}`);
 }

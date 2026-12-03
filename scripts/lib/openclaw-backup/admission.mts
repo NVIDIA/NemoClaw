@@ -30,6 +30,8 @@ const canonicalizer = fileURLToPath(new URL("./canonicalize.py", import.meta.url
 
 export async function verifyOrRestore(source: string, options: BackupOptions) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "nemoclaw-openclaw-backup-"));
+  let failed = false;
+  let primaryError: unknown;
   try {
     const archive = path.join(directory, "validated.tar.gz");
     await run("/usr/bin/python3", ["-I", canonicalizer, source, archive], {
@@ -50,8 +52,22 @@ export async function verifyOrRestore(source: string, options: BackupOptions) {
     });
     const result = JSON.parse(await fs.readFile(output, "utf8"));
     return { ...result, archivePath: source };
+  } catch (error) {
+    failed = true;
+    primaryError = error;
+    throw error;
   } finally {
-    await fs.rm(directory, { recursive: true, force: true });
+    try {
+      await fs.rm(directory, { recursive: true, force: true });
+    } catch (cleanupError) {
+      if (failed)
+        throw new AggregateError(
+          [primaryError, cleanupError],
+          "Backup processing and staging cleanup failed",
+          { cause: primaryError },
+        );
+      throw cleanupError;
+    }
   }
 }
 
@@ -150,6 +166,8 @@ export async function restoreToTarget(
 ) {
   let container;
   let published = false;
+  let failed = false;
+  let primaryError: unknown;
   try {
     container = await fs.mkdtemp(path.join(targetPath, ".openclaw-restore-"));
     const staging = path.join(container, "tree");
@@ -165,9 +183,44 @@ export async function restoreToTarget(
     );
     published = true;
     return { ...result, targetPath };
+  } catch (error) {
+    failed = true;
+    primaryError = error;
+    throw error;
   } finally {
-    if (container) await fs.rm(container, { recursive: true, force: true });
-    if (target.created && !published) await fs.rmdir(targetPath);
+    const cleanupErrors: unknown[] = [];
+    if (container) {
+      try {
+        await fs.rm(container, { recursive: true, force: true });
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+    }
+    if (target.created && !published) {
+      try {
+        await fs.rmdir(targetPath);
+      } catch (error) {
+        cleanupErrors.push(error);
+      }
+    }
+    if (cleanupErrors.length) {
+      if (failed)
+        throw new AggregateError(
+          [primaryError, ...cleanupErrors],
+          "Backup restore and staging cleanup failed",
+          { cause: primaryError },
+        );
+      if (published) {
+        const message =
+          "Backup restore completed, but staging cleanup failed; do not retry the restore";
+        console.error(message);
+        throw Object.assign(new Error(message, { cause: new AggregateError(cleanupErrors) }), {
+          code: "NEMOCLAW_RESTORE_APPLIED_CLEANUP_FAILED",
+          restoreCompleted: true,
+        });
+      }
+      throw new AggregateError(cleanupErrors, "Backup staging cleanup failed");
+    }
   }
 }
 

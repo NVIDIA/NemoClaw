@@ -25,7 +25,10 @@ import {
 import { ProcessBoundLockContentionError } from "../../../state/registry/lock";
 import { printRebuildPreflightFailure } from "../rebuild-preflight-error";
 import { buildSubprocessEnv } from "../../../subprocess-env";
-import { findSandboxAcrossGatewayRoots } from "../../../state/registry/cross-port";
+import {
+  findSandboxAcrossGatewayRoots,
+  isSameRegistryFile,
+} from "../../../state/registry/cross-port";
 import { getMessagingPlanFromEntry } from "../../../state/registry-messaging";
 import type { SandboxEntry } from "../../../state/registry/types";
 import {
@@ -522,7 +525,7 @@ export async function delegateRebuildToOwningRegistry(
   currentRegistryFile: string,
 ): Promise<boolean> {
   const hit = rebuildOwningRegistryDependencies.findSandbox(input.sandboxName, homeDir);
-  if (!hit || path.resolve(hit.registryFile) === path.resolve(currentRegistryFile)) return false;
+  if (!hit || isSameRegistryFile(hit.registryFile, currentRegistryFile)) return false;
   if (hit.registryGatewayPort === undefined) {
     throw new Error("Cannot resolve the gateway registry root that owns the sandbox.");
   }
@@ -557,7 +560,7 @@ export async function delegateRecoveryRetirementToOwningRegistry(
   currentRegistryFile: string,
 ): Promise<boolean> {
   const hit = rebuildOwningRegistryDependencies.findRecoveryRoot(input, homeDir);
-  if (!hit || path.resolve(hit.registryFile) === path.resolve(currentRegistryFile)) return false;
+  if (!hit || isSameRegistryFile(hit.registryFile, currentRegistryFile)) return false;
   if (rebuildOwningRegistryDependencies.isHostFenceHeld(homeDir)) {
     throw new Error(
       `Cannot transfer recovery retirement for '${input.sandboxName}' while another lifecycle command owns the host fence. Run the retirement command directly.`,

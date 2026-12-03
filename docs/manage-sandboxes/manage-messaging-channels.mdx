@@ -175,7 +175,8 @@ Use `channels add --force` only when you accept the risk of duplicate consumers 
 After all required checks complete, the interactive rebuild can proceed with the specific credential match you accepted.
 For Slack, NemoClaw compares both the bot token and the app token.
 If either hash is missing, the add queues the change even when the other token matches.
-A separate rebuild, including one you start after an interruption, checks for conflicts again.
+If another registry owns the sandbox, the add saves the channel and queues the change. Resolve the credential conflict with the named peer, then run `$$nemoclaw <name> rebuild`.
+If a rebuild is interrupted, resolve the peer conflict before retrying recovery.
 If a required conflict check is incomplete or you override a shared-resource check, the add can still register the channel and save its plan. When both succeed, it queues the change.
 If a registry error prevents planning or saving, restore registry access and repeat the add.
 The rebuild offer checks every active channel. A confirmed match on a channel other than the one being added also queues the change.
@@ -183,7 +184,7 @@ For a missing hash, run the printed `channels add` command on the named sandbox 
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
 If the peer offers a rebuild, decline it.
 If it queues the change, follow its recovery instructions for any missing hashes, registry read errors, or shared resources before retrying on the original sandbox.
-Repeat the forced add interactively to accept a confirmed match, or resolve all conflicts before a standalone rebuild.
+Repeat the forced add interactively in the sandbox's owning registry to accept a confirmed match, or resolve all conflicts before a standalone rebuild.
 
 For Microsoft Teams, an unrelated host listener causes `channels add` to abort before it changes the channel unless you use `--force`.
 A direct OpenShell forward can keep the selected port only when NemoClaw verifies its listener belongs to the current sandbox and gateway.

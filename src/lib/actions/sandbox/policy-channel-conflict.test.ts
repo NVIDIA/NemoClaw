@@ -350,7 +350,7 @@ beforeEach(() => {
     (name: string) => {
       const entry = registry.getSandbox(name);
       return entry
-        ? { entry, gatewayPort: entry.gatewayPort ?? null, registryFile: "/test/sandboxes.json" }
+        ? { entry, gatewayPort: entry.gatewayPort ?? null, registryFile: registry.REGISTRY_FILE }
         : null;
     },
   );

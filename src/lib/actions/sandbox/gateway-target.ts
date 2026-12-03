@@ -9,10 +9,16 @@ import {
   type SandboxGatewayBinding,
 } from "../../onboard/gateway-binding";
 import * as registry from "../../state/registry";
-import { findSandboxAcrossGatewayRoots } from "../../state/registry/cross-port";
+import { findSandboxAcrossGatewayRoots, isSameRegistryFile } from "../../state/registry/cross-port";
 
 export function getKnownSandboxTarget(sandboxName: string): registry.SandboxEntry | null {
   return findSandboxAcrossGatewayRoots(sandboxName)?.entry ?? null;
+}
+
+export function getSandboxRegistryLocation(sandboxName: string): "current" | "other" | null {
+  const hit = findSandboxAcrossGatewayRoots(sandboxName);
+  if (!hit) return null;
+  return isSameRegistryFile(hit.registryFile, registry.REGISTRY_FILE) ? "current" : "other";
 }
 
 export function listPersistedSandboxTargets(): registry.SandboxEntry[] {
