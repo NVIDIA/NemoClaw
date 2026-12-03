@@ -43,11 +43,11 @@ Confirm the native `write_file` tool remains available when Config change remove
 
 For the pinned Fabric local host, stderr is `TMPDIR/nemo-fabric/hosts/RUNTIME_ID/host.stderr.log`.
 Resolve `TMPDIR` from the image runtime metadata and control-process launch binding, not from an arbitrary exec shell or a full environment dump.
-The NemoClaw image runtime metadata sets it to `/sandbox/tmp`.
+The NemoClaw image runtime metadata sets it to `/tmp`.
 With that binding confirmed, collect before any transition removes the host directory:
 
 ```sh
-openshell sandbox exec -n assistant --no-tty -- cat "/sandbox/tmp/nemo-fabric/hosts/$RUNTIME_ID/host.stderr.log" > "$CHECK_DIR/registration.txt"
+openshell sandbox exec -n assistant --no-tty -- cat "/tmp/nemo-fabric/hosts/$RUNTIME_ID/host.stderr.log" > "$CHECK_DIR/registration.txt"
 ```
 
 Preserve the complete ordered discovery block, redact credentials, and record the runtime ID and startup boundary.

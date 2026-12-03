@@ -45,7 +45,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 liba
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 node && useradd --uid 10001 --gid node --create-home node \
     && python3 -m venv --without-pip /opt/fabric \
-    && install -d -m 0755 -o 10001 -g 10001 /sandbox /sandbox/tmp
+    && install -d -m 0755 -o 10001 -g 10001 /sandbox
 ENV PYTHONDONTWRITEBYTECODE=1
 HEALTHCHECK NONE
 
