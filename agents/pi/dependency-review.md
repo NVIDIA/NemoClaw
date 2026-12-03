@@ -10,7 +10,7 @@ Update it whenever `agents/pi/pi-runtime/package-lock.json` changes.
 - npm integrity: `sha512-ncAqFrG+iybuPGOhMiZoEHkEzTpJgz3guYD32pD+M7ucc0WeHmauP6wa7qwP8V/KWvsZDVNa5XGsdZ7fkC7w7A==`
 - npm SHA-1: `e098cada629fdeeb9df6e77c6d480d43e1b2c553`
 - Lockfile: `agents/pi/pi-runtime/package-lock.json`
-- Lockfile SHA-256: `335b13a815f861eb81f8a69c4a75f2cee56d39ec14ca90cc6ad66983880ce345`
+- Lockfile SHA-256: `b9864f962f0df7b0a47b00580e19368a74f01cf39f47e5be11dcbc1add23586e`
 - Locked packages: 144
 - Historical audit command: `npm --prefix agents/pi/pi-runtime audit --registry=https://registry.yarnpkg.com --omit=dev`
 - Historical audit date: November 2, 2026, before the cross-spawn override below.
@@ -18,7 +18,7 @@ Update it whenever `agents/pi/pi-runtime/package-lock.json` changes.
   The remaining brace-expansion, Zod, glob, and minimatch findings (including their Pi dependency effect) also occur on main at `97c8fb760565053bb8399eb8994bfb1dd464bd12` and are outside the supplied vulnerability list.
 - Historical audit: August 14, 2026 reported `found 0 vulnerabilities` for the earlier lockfile.
 - Registry metadata independently queried from npm: August 14, 2026
-- Audit evidence for the changed lock: [cross-spawn repair #14956](https://github.com/NVIDIA/NemoClaw/pull/14956). Historical results do not qualify this lock.
+- Audit evidence for the changed lock: [ws repair #14973](https://github.com/NVIDIA/NemoClaw/pull/14973). Historical results do not qualify this lock.
 
 The package and integrity values match the accepted decision record for the Pi 0.84.1 candidate.
 The image build asserts the version against `package.json` and the integrity value against the lockfile before installing, so an edited pin fails the build instead of shipping.
