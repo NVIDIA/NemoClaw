@@ -1,0 +1,177 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import YAML from "yaml";
+import { describe, expect, it } from "vitest";
+
+import {
+  listPresets,
+  loadPresetForAgent,
+  mergePresetNamesIntoPolicy,
+  parsePresetPolicyKeys,
+  resolveAgentBaselinePolicy,
+} from ".";
+import { parseNetworkPolicies, type PolicyObject } from "./preset-parsing";
+import {
+  findEndpointTlsConflicts,
+  migrateConflictingRebuildPolicy,
+} from "./rebuild-policy-migration";
+
+const deps = {
+  listPresets,
+  loadPresetForAgent,
+  mergePresetNamesIntoPolicy,
+  parsePresetPolicyKeys,
+  resolveAgentBaselinePolicy,
+};
+
+const presetEntries = (name: string): PolicyObject =>
+  parseNetworkPolicies(loadPresetForAgent(name, { agent: "openclaw" }))!;
+
+const networkPoliciesOf = (policy: string): PolicyObject => parseNetworkPolicies(policy)!;
+
+const baselineDocument = (): Record<string, unknown> =>
+  YAML.parse(resolveAgentBaselinePolicy("openclaw")!.content) as Record<string, unknown>;
+
+/** A brew entry as older releases shipped it: GitHub routes with TLS skipped. */
+function legacyBrewEntry(): PolicyObject {
+  const brew = structuredClone(presetEntries("brew")) as {
+    brew: { endpoints: Array<Record<string, unknown>> };
+  };
+  brew.brew.endpoints = brew.brew.endpoints.map((endpoint) =>
+    ["raw.githubusercontent.com", "github.com"].includes(String(endpoint.host))
+      ? { ...endpoint, tls: "skip" }
+      : endpoint,
+  );
+  return brew as unknown as PolicyObject;
+}
+
+/**
+ * The live policy an older release left: the baseline with preset entries
+ * appended directly, without the current compatibility reconciliation.
+ */
+function legacyLivePolicy(extra: PolicyObject = {}): string {
+  const document = baselineDocument();
+  document.network_policies = {
+    ...(document.network_policies as PolicyObject),
+    ...presetEntries("npm"),
+    ...legacyBrewEntry(),
+    ...presetEntries("openclaw-pricing"),
+    ...extra,
+  };
+  return YAML.stringify(document);
+}
+
+describe("findEndpointTlsConflicts", () => {
+  it("reports a host routed by two entries with different TLS handling", () => {
+    const conflicts = findEndpointTlsConflicts({
+      a: { endpoints: [{ host: "Example.com", port: 443, tls: "skip" }] },
+      b: { endpoints: [{ host: "example.com", port: 443 }] },
+      c: { endpoints: [{ host: "example.com", port: 80, tls: "skip" }] },
+    });
+    expect(conflicts).toEqual([{ host: "example.com", port: "443", policyKeys: ["a", "b"] }]);
+  });
+
+  it("treats a missing TLS setting as automatic", () => {
+    expect(
+      findEndpointTlsConflicts({
+        a: { endpoints: [{ host: "example.com", port: 443, tls: "auto" }] },
+        b: { endpoints: [{ host: "example.com", port: 443 }] },
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("migrateConflictingRebuildPolicy", () => {
+  it("returns a policy composed by the current presets unchanged", () => {
+    const current = mergePresetNamesIntoPolicy(
+      YAML.stringify(baselineDocument()),
+      ["npm", "brew"],
+      {
+        agent: "openclaw",
+      },
+    ).policy;
+    expect(findEndpointTlsConflicts(networkPoliciesOf(current))).toEqual([]);
+    const result = migrateConflictingRebuildPolicy("alpha", current, "openclaw", deps);
+    expect(result.migrated).toBe(false);
+    expect(result.policy).toBe(current);
+  });
+
+  it("rebuilds an older release's conflicting policy from the current presets (#14323)", () => {
+    const live = legacyLivePolicy();
+    expect(findEndpointTlsConflicts(networkPoliciesOf(live)).length).toBeGreaterThan(0);
+
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw", deps);
+
+    expect(result.migrated).toBe(true);
+    expect(result.refreshedPresets).toEqual(["brew", "npm", "openclaw-pricing"]);
+    expect(result.keptCustomPolicies).toEqual([]);
+    const rebuilt = networkPoliciesOf(result.policy);
+    expect(findEndpointTlsConflicts(rebuilt)).toEqual([]);
+    expect(Object.keys(rebuilt)).toEqual(
+      expect.arrayContaining([
+        ...parsePresetPolicyKeys(loadPresetForAgent("npm", { agent: "openclaw" })),
+        ...parsePresetPolicyKeys(loadPresetForAgent("brew", { agent: "openclaw" })),
+        ...parsePresetPolicyKeys(loadPresetForAgent("openclaw-pricing", { agent: "openclaw" })),
+      ]),
+    );
+  });
+
+  it("keeps the non-network parts of the captured policy", () => {
+    const live = YAML.parse(legacyLivePolicy()) as Record<string, unknown>;
+    live.filesystem_policy = { read_only: ["/marker-for-test"] };
+    const result = migrateConflictingRebuildPolicy(
+      "upg-old",
+      YAML.stringify(live),
+      "openclaw",
+      deps,
+    );
+    expect(result.migrated).toBe(true);
+    expect((YAML.parse(result.policy) as Record<string, unknown>).filesystem_policy).toEqual({
+      read_only: ["/marker-for-test"],
+    });
+  });
+
+  it("keeps a custom entry that does not conflict", () => {
+    const corp = { corp: { name: "corp", endpoints: [{ host: "corp.example.com", port: 443 }] } };
+    const result = migrateConflictingRebuildPolicy(
+      "upg-old",
+      legacyLivePolicy(corp),
+      "openclaw",
+      deps,
+    );
+    expect(result.migrated).toBe(true);
+    expect(result.keptCustomPolicies).toEqual(["corp"]);
+    expect(networkPoliciesOf(result.policy).corp).toEqual(corp.corp);
+  });
+
+  it("drops a baseline entry that NemoClaw retired, as a fresh onboarding would (#11695)", () => {
+    const dialback = {
+      openclaw_gateway_dialback: {
+        name: "openclaw_gateway_dialback",
+        endpoints: [{ host: "10.200.0.2", port: 18789, access: "full", tls: "skip" }],
+      },
+    };
+    const result = migrateConflictingRebuildPolicy(
+      "upg-old",
+      legacyLivePolicy(dialback),
+      "openclaw",
+      deps,
+    );
+    expect(result.migrated).toBe(true);
+    expect(result.keptCustomPolicies).toEqual([]);
+    expect(networkPoliciesOf(result.policy)).not.toHaveProperty("openclaw_gateway_dialback");
+  });
+
+  it("refuses before deletion when a custom entry still conflicts", () => {
+    const mirror = {
+      mirror: {
+        name: "mirror",
+        endpoints: [{ host: "registry.npmjs.org", port: 443, tls: "terminate" }],
+      },
+    };
+    expect(() =>
+      migrateConflictingRebuildPolicy("upg-old", legacyLivePolicy(mirror), "openclaw", deps),
+    ).toThrow(/registry\.npmjs\.org:443 \(.*mirror.*\).*No sandbox resources were removed/u);
+  });
+});

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import YAML from "yaml";
 
 const mocks = vi.hoisted(() => ({
   abortOpenClawPostRestoreDoctor: vi.fn(),
@@ -36,6 +37,9 @@ vi.mock("./runtime/openclaw-lifecycle", () => ({
   retireOpenClawPostRestoreDoctorForDelete: mocks.retireOpenClawPostRestoreDoctorForDelete,
 }));
 
+import { loadPresetForAgent, resolveAgentBaselinePolicy } from "../../policy";
+import { parseNetworkPolicies } from "../../policy/preset-parsing";
+import { findEndpointTlsConflicts } from "../../policy/rebuild-policy-migration";
 import {
   type RebuildBackupPhaseInput,
   releaseRebuildSourceOpenClawWindow,
@@ -44,6 +48,22 @@ import {
 } from "./rebuild-backup-phase";
 
 const temporaryDirectories: string[] = [];
+
+/** A live policy left by an older release: npm entries appended without reconciliation. */
+function legacyConflictingPolicy(): string {
+  const document = YAML.parse(resolveAgentBaselinePolicy("openclaw")!.content) as Record<
+    string,
+    unknown
+  >;
+  document.network_policies = {
+    ...(document.network_policies as Record<string, unknown>),
+    ...parseNetworkPolicies(loadPresetForAgent("npm", { agent: "openclaw" }))!,
+  };
+  return YAML.stringify(document);
+}
+
+const tlsConflictsIn = (policyPath: string) =>
+  findEndpointTlsConflicts(parseNetworkPolicies(fs.readFileSync(policyPath, "utf-8"))!);
 
 beforeEach(() => {
   mocks.abortOpenClawPostRestoreDoctor.mockReset().mockResolvedValue({ ok: true });
@@ -346,5 +366,53 @@ describe("rebuild policy handoff", () => {
       gatewayPort: 8080,
       backupManifest: preparedRecoveryManifest,
     });
+  });
+
+  it("updates a conflicting captured policy before the old sandbox is deleted (#14323)", async () => {
+    const live = legacyConflictingPolicy();
+    expect(findEndpointTlsConflicts(parseNetworkPolicies(live)!).length).toBeGreaterThan(0);
+    mocks.captureRecordedSandboxBasePolicy.mockReturnValue(live);
+
+    const result = await runRebuildBackupPhase(
+      input(),
+      vi.fn(async () => null),
+    );
+
+    expect(result).not.toBeNull();
+    expect(tlsConflictsIn(result!.policySourcePath)).toEqual([]);
+  });
+
+  it("updates a conflicting policy retained by a pre-upgrade backup (#14323)", async () => {
+    const backupPath = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-legacy-handoff-"));
+    temporaryDirectories.push(backupPath);
+    const legacy = legacyConflictingPolicy();
+    const sha256 = createHash("sha256").update(legacy).digest("hex");
+    const file = `rebuild-policy-handoff.${sha256}.yaml`;
+    fs.writeFileSync(path.join(backupPath, file), legacy, { mode: 0o600 });
+    const preparedRecoveryManifest = {
+      version: 1,
+      sandboxName: "alpha",
+      timestamp: "2026-12-02T00-00-00-000Z",
+      agentType: "openclaw",
+      agentVersion: null,
+      expectedVersion: null,
+      dir: "/sandbox/.openclaw",
+      backupPath,
+      blueprintDigest: "digest",
+      rebuildPolicyHandoff: { file, sha256 },
+    };
+
+    const result = await runRebuildBackupPhase(
+      input({ preparedRecoveryManifest }),
+      vi.fn(async () => null),
+    );
+
+    expect(result).not.toBeNull();
+    expect(mocks.captureRecordedSandboxBasePolicy).not.toHaveBeenCalled();
+    expect(path.basename(result!.policySourcePath)).not.toBe(file);
+    expect(tlsConflictsIn(result!.policySourcePath)).toEqual([]);
+    expect(result!.backupManifest?.rebuildPolicyHandoff?.file).toBe(
+      path.basename(result!.policySourcePath),
+    );
   });
 });

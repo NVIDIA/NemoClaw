@@ -3180,6 +3180,7 @@ export {
   listPresets,
   listSetupPolicyPresets,
   loadPreset,
+  loadPresetForAgent,
   loadPresetForSandbox,
   loadPresetFromFile,
   logOpenClawNpmCompatibilityDisclosure,

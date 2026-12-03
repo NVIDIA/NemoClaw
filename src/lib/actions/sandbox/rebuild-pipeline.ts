@@ -627,6 +627,7 @@ async function rebuildSandboxUnlocked(
             sandboxName,
             recreateOptions.targetGatewayName,
             runtimeSelection,
+            rebuildAgent,
           ),
         );
       };
