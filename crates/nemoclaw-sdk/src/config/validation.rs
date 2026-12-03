@@ -308,10 +308,7 @@ impl super::ManagedGateway {
                 .at("/spec/gateway/config")?;
         }
         // The key of a cluster target, where its checks report.
-        let target = match self.target {
-            super::ManagedTarget::OpenShift(_) => "openshift",
-            _ => "kubernetes",
-        };
+        let target = self.compute_driver().as_str();
         // Kubernetes refuses a request above its limit only when Helm
         // creates the gateway's StatefulSet, after apply has created the
         // namespace and issuer; plan refuses it before anything changes.
