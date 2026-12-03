@@ -13,13 +13,15 @@ DIST = Path(sys.argv[1])
 SOURCE = Path(__file__).resolve().parent
 
 
-def patch(name, digest, patched_digest, replacements):
+def patch(name, digest, patched_digest, replacements, *, previous_digest=None, upgrades=()):
     target = DIST / name
     data = target.read_bytes()
     current = hashlib.sha256(data).hexdigest()
     if current == patched_digest:
         return
-    if current != digest:
+    if current == previous_digest:
+        replacements = upgrades
+    elif current != digest:
         raise ValueError(f"Unreviewed OpenClaw module: {name}")
     text = data.decode()
     for old, new in replacements:
@@ -48,9 +50,19 @@ for module in ("admission", "consume"):
     ])
     (helpers / (module + ".mjs")).write_bytes(compiled)
 
+def bound_read(indent, expression):
+    original = "\n" + indent + "file: " + expression + ","
+    return original, original + "\n" + indent + "maxReadSize: 4096,"
+
+
+# Bound synchronous inflation before node-tar can observe backpressure.
+verify_read_bounds = [bound_read("\t\t", "archivePath"),
+                      bound_read("\t\t", "params.archivePath"),
+                      bound_read("\t\t\t\t", "params.archivePath")]
+restore_read_bounds = [bound_read("\t\t", "archivePath")]
 admission = 'from "../nemoclaw-backup/admission.mjs";\n'
 patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e0eb224181ea480912641c",
-      "5ae6df42878eadeebabf9684b833aca560998c7c368a40a605d3e71e058be955", [
+      "41f7b5394819226a137b0c4be70244ce46c44ff8208bcbf0101bebc35c95b162", [
     ('import path from', 'import { verifyOrRestore, restoreLink, reachesOutside, validateHardlinks } ' + admission + 'import path from'),
     ('const preparedSymbolicLinks = [];', '''validateHardlinks(hardlinkTargets, rawEntries);
     const internalLinks = [];
@@ -68,9 +80,11 @@ patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e
     ('if (manifest.externalSymbolicLinks !== void 0 &&', '''if (manifest.externalSymbolicLinks === undefined && externalSymbolicLinks.length) throw new Error("Backup contains an undeclared external symbolic link.");
     if (manifest.externalSymbolicLinks !== void 0 &&'''),
     ('return (await prepareBackupArchive(archive, requiredSnapshots)).result;', '''return await verifyOrRestore(resolveUserPath(archive), { requiredSnapshots });'''),
-])
+] + verify_read_bounds,
+      previous_digest="5ae6df42878eadeebabf9684b833aca560998c7c368a40a605d3e71e058be955",
+      upgrades=verify_read_bounds)
 patch("backup-restore-BdAeSNgA.mjs", "0bae9bc3b9cbe6701829f8d4dc618cce687505fbe1c509de8e1fd6d01994ad95",
-      "b1578048800e546a1effb2d76831e66e92e7fdbdb9b257510e471dfa43c0dd0c", [
+      "bf28b1aec53f6d9da7540a60538230e1efff6a16f9665da5e5722fbdf2fffc87", [
     ('import path from', 'import { restoreToTarget } ' + admission + 'import { o as resolveUserPath } from "./home-dir-Dc6nN6HB.mjs";\nimport path from'),
     ('async function backupRestoreCommand(runtime, options)', 'async function restorePreparedBackup(runtime, options)'),
     ('export { backupRestoreCommand };', '''async function backupRestoreCommand(runtime, options) {
@@ -84,7 +98,9 @@ patch("backup-restore-BdAeSNgA.mjs", "0bae9bc3b9cbe6701829f8d4dc618cce687505fbe1
         return result;
     }
     export { backupRestoreCommand, restorePreparedBackup };'''),
-])
+] + restore_read_bounds,
+      previous_digest="b1578048800e546a1effb2d76831e66e92e7fdbdb9b257510e471dfa43c0dd0c",
+      upgrades=restore_read_bounds)
 patch("backup-remote-BAfNoQWq.mjs", "674707b2c4788f0d1be85b7f4dba7c97b93cef5c0da7c6d2aadc307efdc08b2c",
       "4648a70aed9f6daffec41d420a912874c5342d78705f564106b319504841c05a", [
     ('import path from', 'import { downloadBackup } ' + admission + 'import path from'),

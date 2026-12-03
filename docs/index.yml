@@ -904,6 +904,9 @@ navigation:
                   - page: "Use Hermes Provider"
                     path: inference/use-hermes-provider.mdx
                     slug: use-hermes-provider
+                  - page: "Set Up Switchyard"
+                    path: inference/set-up-switchyard.mdx
+                    slug: set-up-switchyard
                   - page: "Retired Model Router"
                     path: _build/agent-variants/inference/set-up-model-router.hermes.generated.mdx
                     slug: set-up-model-router

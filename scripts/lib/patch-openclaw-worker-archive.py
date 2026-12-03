@@ -19,6 +19,8 @@ import tempfile
 
 UPSTREAM_MANIFEST = "75cda1cfb2545eab51e89edcafebeb33b86c003cc0c52fbd9763abeeddc1b42b"
 MODULES = {
+    "worker-chunk-CcNAmR8X.mjs", "worker-chunk-kgC3KwOH.mjs",
+    "worker-chunk-CWah5oUB.mjs",
     "sqlite-store.worker.mjs",
     "worker-chunk-CMCl78Z0.mjs",
     "worker-chunk-BS-ufNRt.mjs",
