@@ -3298,12 +3298,13 @@ function migrateConflictingRebuildPolicy(
   // conflicting route and the conflicting baseline entries. Everything else,
   // including preset-materialized pins and custom entries, stays as captured.
   const startingNetworkPolicies: PolicyObject = {};
+  const replacedKeys = new Set(refreshedKeys);
   for (const [key, entry] of Object.entries(liveNetworkPolicies)) {
     if (retiredKeys.has(key) || refreshedKeys.has(key)) continue;
-    startingNetworkPolicies[key] =
-      conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key])
-        ? baselineNetworkPolicies[key]
-        : entry;
+    const reset =
+      conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key]);
+    if (reset) replacedKeys.add(key);
+    startingNetworkPolicies[key] = reset ? baselineNetworkPolicies[key] : entry;
   }
   const merged = mergePresetNamesIntoPolicy(
     YAML.stringify({ ...liveDocument, network_policies: startingNetworkPolicies }),
@@ -3326,7 +3327,7 @@ function migrateConflictingRebuildPolicy(
       `Cannot rebuild sandbox '${sandboxName}': the rebuilt network policy is invalid. No sandbox resources were removed.`,
     );
   }
-  preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, refreshedKeys);
+  preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, replacedKeys);
   const remaining = findEndpointTlsConflicts(mergedNetworkPolicies);
   if (remaining.length > 0) {
     throw new Error(
@@ -3364,8 +3365,9 @@ function matchesReviewedEntry(captured: unknown, reviewed: unknown): boolean {
 }
 
 /**
- * Keep the IP pins a refreshed preset entry carried, such as the OpenRouter
- * pins materialized onto `openclaw-pricing`, so a refresh never widens egress.
+ * Keep the IP pins a replaced preset or baseline entry carried, such as the
+ * OpenRouter pins materialized onto `openclaw-pricing`, so a refresh never
+ * widens egress.
  */
 function preserveEndpointPins(
   live: PolicyObject,

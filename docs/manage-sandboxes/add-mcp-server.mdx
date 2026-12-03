@@ -90,7 +90,7 @@ unset DOORDASH_MCP_TOKEN
 ```
 
 NemoClaw writes the denied-tool list into the live OpenShell policy; it does not retain a duplicate registry copy.
-Restart leaves that policy unchanged, and rebuild captures and restores the live policy, apart from the conflicting TLS entries described in [Rebuild While Preserving State](../operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state).
+Restart leaves that policy unchanged, and rebuild captures and restores the live policy, apart from the entries that route the same host and port with conflicting TLS settings described in [Rebuild While Preserving State](../operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state).
 The option matches tool names only and does not inspect tool arguments.
 Use `mcp update` to replace or clear the list after registration.
 

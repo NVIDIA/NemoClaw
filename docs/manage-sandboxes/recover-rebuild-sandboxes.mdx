@@ -430,7 +430,7 @@ A policy written by an older release can list the same host and port in two entr
 </AgentOnly>
 
 <AgentOnly variant="hermes">
-The rebuild command transfers the complete Hermes native home, the current OpenShell policy, and managed MCP configuration while recreating the container. Conflicting TLS entries in that policy are updated as described above.
+The rebuild command transfers the complete Hermes native home, the current OpenShell policy, and managed MCP configuration while recreating the container. Entries in that policy that route the same host and port with conflicting TLS settings are updated as described above.
 The opaque native-home transfer includes configuration values written through `nemohermes <name> config set`; NemoClaw does not select or merge individual configuration dotpaths.
 A capture failure stops before deletion; a restore or verification failure exits nonzero and preserves recovery state.
 For that one replacement create, NemoClaw adds baseline fields required by the current replacement image when they are absent from the live policy. Existing values, network keys, and same-name live network entries win, so host changes are not overwritten. NemoClaw does not save a desired-policy copy or enforce that handoff after OpenShell creates the sandbox.
@@ -511,7 +511,7 @@ When NemoClaw is ready to reopen dispatch and no operator drain remains, its roo
   The rebuild command transfers the complete native home, including
   `config.toml`, `.mcp.json`, hooks, skills, memories, histories, packages, and
   unknown files. It also passes the current OpenShell policy to replacement
-  creation, after updating conflicting TLS entries as described above.
+  creation, after updating entries that route the same host and port with conflicting TLS settings as described above.
 </AgentOnly>
 
 ### Continue an Interrupted Replacement

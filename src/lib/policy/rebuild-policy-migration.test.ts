@@ -226,4 +226,26 @@ describe("migrateConflictingRebuildPolicy", () => {
       migrateConflictingRebuildPolicy("upg-old", YAML.stringify(document), "openclaw"),
     ).toThrow(/raw\.githubusercontent\.com:443 \(.*brew.*\).*did not replace them/u);
   });
+
+  it("keeps the IP pins on a conflicting baseline entry it resets", () => {
+    const document = YAML.parse(legacyLivePolicy()) as {
+      network_policies: Record<string, { endpoints: Array<Record<string, unknown>> }>;
+    };
+    document.network_policies.npm_registry.endpoints =
+      document.network_policies.npm_registry.endpoints.map((endpoint) =>
+        endpoint.host === "registry.npmjs.org"
+          ? { ...endpoint, allowed_ips: ["198.51.100.4"] }
+          : endpoint,
+      );
+
+    const result = migrateConflictingRebuildPolicy("upg-old", YAML.stringify(document), "openclaw");
+
+    const rebuilt = networkPoliciesOf(result.policy);
+    expect(findEndpointTlsConflicts(rebuilt)).toEqual([]);
+    const endpoints = (rebuilt.npm_registry as { endpoints: Array<Record<string, unknown>> })
+      .endpoints;
+    expect(
+      endpoints.find((endpoint) => endpoint.host === "registry.npmjs.org")?.allowed_ips,
+    ).toEqual(["198.51.100.4"]);
+  });
 });
