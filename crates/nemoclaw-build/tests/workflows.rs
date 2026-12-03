@@ -559,13 +559,13 @@ fi
     #[test]
     fn current_pr_receives_only_public_case_recommendations() {
         let fixture = Fixture::new();
+        let mut selection = fixture.selection();
+        selection["runners"]["dgx-spark"] = serde_json::json!(["spark-openclaw"]);
+        selection["cases"]["spark-openclaw"] = serde_json::json!({
+            "run": true, "reason": "examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml changed"
+        });
         let writes = fixture
-            .publish(
-                fixture.selection(),
-                fixture.pr(),
-                serde_json::json!([[]]),
-                None,
-            )
+            .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
             .unwrap();
         assert_eq!(
             writes.len(),
@@ -575,7 +575,9 @@ fi
         let body = writes[0]["body"].as_str().unwrap();
         assert!(body.contains(&fixture.sha), "Identify the analyzed commit");
         assert!(
-            body.contains("gpu-one") && body.contains("station-two"),
+            body.contains("gpu-one")
+                && body.contains("station-two")
+                && body.contains("`spark-openclaw`"),
             "Name the selected hardware cases"
         );
         assert!(
@@ -613,25 +615,6 @@ fi
         );
         assert!(body.contains("gpu-one") && body.contains("station-two"));
         assert!(!body.contains("PRIVATE-SENTINEL"));
-    }
-
-    #[test]
-    fn selected_spark_cases_appear_in_the_existing_recommendation() {
-        let fixture = Fixture::new();
-        let mut selection = fixture.selection();
-        selection["runners"]["dgx-spark"] = serde_json::json!(["spark-openclaw"]);
-        selection["cases"]["spark-openclaw"] = serde_json::json!({
-            "run": true, "reason": "examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml changed"
-        });
-        let writes = fixture
-            .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
-            .unwrap();
-        assert!(
-            writes[0]["body"]
-                .as_str()
-                .unwrap()
-                .contains("`spark-openclaw`")
-        );
     }
 
     /// The catalog metadata `changes cases` reports for a page row's case.
@@ -1068,22 +1051,28 @@ fn the_plan_runs_hardware_brev_and_hcl_suites_only_for_admitted_events() {
 }
 
 #[cfg(unix)]
+fn workflow_script(file: &str, job: &str, step: &str) -> String {
+    let workflow: Value = serde_saphyr::from_str(
+        &fs::read_to_string(repository().join(".github/workflows").join(file)).unwrap(),
+    )
+    .unwrap();
+    workflow["jobs"][job]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["name"] == step)
+        .unwrap()["run"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[cfg(unix)]
 #[test]
 fn the_hardware_plan_keeps_every_selected_arm64_target() {
     use std::{os::unix::fs::PermissionsExt, process::Command};
 
-    let workflow: Value = serde_saphyr::from_str(
-        &fs::read_to_string(repository().join(".github/workflows/validation-plan.yml")).unwrap(),
-    )
-    .unwrap();
-    let script = workflow["jobs"]["plan"]["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|step| step["name"] == "Select live HCL cases")
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
+    let script = workflow_script("validation-plan.yml", "plan", "Select live HCL cases");
     let fixture = tempfile::tempdir().unwrap();
     let cargo = fixture.path().join("cargo");
     fs::write(&cargo, "#!/bin/sh\nprintf '%s\\n' \"$SELECTION\"\n").unwrap();
@@ -1119,7 +1108,7 @@ fn the_hardware_plan_keeps_every_selected_arm64_target() {
         let output_file = fixture.path().join("output");
         fs::write(&output_file, "").unwrap();
         let output = Command::new("bash")
-            .args(["-e", "-o", "pipefail", "-c", script])
+            .args(["-e", "-o", "pipefail", "-c", &script])
             .env("PATH", &path)
             .env("SELECTION", selection.to_string())
             .env("SUITE", suite)
@@ -1163,18 +1152,7 @@ fn the_hardware_plan_keeps_every_selected_arm64_target() {
 #[test]
 fn station_and_spark_accept_the_same_admitted_events() {
     use std::process::Command;
-    let workflow: Value = serde_saphyr::from_str(
-        &fs::read_to_string(repository().join(".github/workflows/hcl-e2e.yml")).unwrap(),
-    )
-    .unwrap();
-    let script = workflow["jobs"]["cases"]["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|step| step["name"] == "Select target")
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
+    let script = workflow_script("hcl-e2e.yml", "cases", "Select target");
     let fixture = tempfile::tempdir().unwrap();
     for target in ["dgx-station", "dgx-spark"] {
         for (event, actor, reference, admitted) in [
@@ -1187,7 +1165,7 @@ fn station_and_spark_accept_the_same_admitted_events() {
             let output_file = fixture.path().join("output");
             fs::write(&output_file, "").unwrap();
             let output = Command::new("bash")
-                .args(["-e", "-o", "pipefail", "-c", script])
+                .args(["-e", "-o", "pipefail", "-c", &script])
                 .env("TARGET", target)
                 .env("GITHUB_EVENT_NAME", event)
                 .env("GITHUB_ACTOR", actor)
