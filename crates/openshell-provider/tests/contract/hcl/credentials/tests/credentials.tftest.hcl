@@ -91,6 +91,44 @@ run "custom_header" {
   }
 }
 
+# A bot token sent in the request path, as Telegram's Bot API takes it: the
+# profile places the key in the template's slot, beneath which every method
+# path reuses the one placeholder.
+run "path_subtree" {
+  variables {
+    sandbox         = false
+    api_endpoints   = ["https://api.telegram.org"]
+    api_sandbox_env = "TELEGRAM_BOT_TOKEN"
+    auth_style      = "path_subtree"
+    path_template   = "/bot{credential}"
+  }
+  assert {
+    condition = local.openshell.profiles["nemoclaw-api-booking"].credentials == [{
+      env_vars = ["TELEGRAM_BOT_TOKEN"], auth_style = "path_subtree", header_name = "", path_template = "/bot{credential}"
+    }]
+    error_message = "The profile must place the key in the template's path slot, in no header."
+  }
+  assert {
+    condition     = local.openshell.registration_credentials["booking"] == { TELEGRAM_BOT_TOKEN = "env:NEMOCLAW_TEST_BOOKING_KEY" }
+    error_message = "The registration must hold only the reference to the key."
+  }
+}
+
+run "path_subtree_unchanged" {
+  variables {
+    sandbox         = false
+    api_endpoints   = ["https://api.telegram.org"]
+    api_sandbox_env = "TELEGRAM_BOT_TOKEN"
+    auth_style      = "path_subtree"
+    path_template   = "/bot{credential}"
+  }
+  plan_options { mode = refresh-only }
+  assert {
+    condition     = openshell_api.booking[0].path_template == "/bot{credential}" && openshell_api.booking[0].auth_style == "path_subtree"
+    error_message = "Refresh must read the path placement back from the profile."
+  }
+}
+
 # One key for two hosts, in the variable the sandbox's tools read: one
 # profile binds each URL's host, port and path subtree to the same credential.
 run "one_key_for_two_endpoints" {
