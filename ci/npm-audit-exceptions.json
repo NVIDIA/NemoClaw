@@ -310,14 +310,11 @@
       "installedVersion": "7.5.22",
       "advisory": "GHSA-xm6h-2993-3ch9",
       "severity": "high",
-      "decision": "temporary-risk-acceptance",
+      "decision": "not-affected",
       "owner": "@NVIDIA/nemoclaw-maintainer",
-      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/14981",
-      "expires": "2026-12-04",
-      "rationale": "Temporarily accept the remaining runtime risk to build images and run E2E while NemoClaw repairs the affected callers.",
-      "compensatingControls": [
-        "The runtime audit verifies the committed lock and installs production dependencies with lifecycle scripts disabled."
-      ]
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15017",
+      "expires": "2026-12-30",
+      "rationale": "The migration backup reader rejects link targets above 64 components. The project artifact, worker and npm bootstrap extractors validate archives before tar reserves paths. Recheck if a caller or archive guard changes."
     },
     {
       "graph": "openclaw-migration-2026.9.7-runtime",
@@ -580,14 +577,11 @@
       "installedVersion": "7.5.22",
       "advisory": "GHSA-xm6h-2993-3ch9",
       "severity": "high",
-      "decision": "temporary-risk-acceptance",
+      "decision": "not-affected",
       "owner": "@NVIDIA/nemoclaw-maintainer",
-      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/14981",
-      "expires": "2026-12-04",
-      "rationale": "Temporarily accept the remaining runtime risk to build images and run E2E while NemoClaw repairs the affected callers.",
-      "compensatingControls": [
-        "The runtime audit verifies the committed lock and installs production dependencies with lifecycle scripts disabled."
-      ]
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15017",
+      "expires": "2026-12-30",
+      "rationale": "The migration backup reader rejects link targets above 64 components. The guards cover worker, artifact and recovery extraction. Private npm validates package and node-gyp header archives before extraction. Recheck if a caller or guard changes."
     },
     {
       "graph": "openclaw-runtime",
@@ -850,14 +844,11 @@
       "installedVersion": "7.5.22",
       "advisory": "GHSA-xm6h-2993-3ch9",
       "severity": "high",
-      "decision": "temporary-risk-acceptance",
+      "decision": "not-affected",
       "owner": "@NVIDIA/nemoclaw-maintainer",
-      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/14981",
-      "expires": "2026-12-04",
-      "rationale": "Temporarily accept the remaining runtime risk to build images and run E2E while NemoClaw repairs the affected callers.",
-      "compensatingControls": [
-        "The runtime audit verifies the committed lock and installs production dependencies with lifecycle scripts disabled."
-      ]
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15017",
+      "expires": "2026-12-30",
+      "rationale": "Local and configured-storage backups reject link targets above 256 components. The guards cover worker and project artifact extraction. Private npm validates package and node-gyp header archives before extraction. Recheck if a caller or guard changes."
     },
     {
       "graph": "reviewed-archive-graph",
@@ -1075,14 +1066,11 @@
       "installedVersion": "7.5.21",
       "advisory": "GHSA-xm6h-2993-3ch9",
       "severity": "high",
-      "decision": "temporary-risk-acceptance",
+      "decision": "not-affected",
       "owner": "@NVIDIA/nemoclaw-maintainer",
-      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/14981",
-      "expires": "2026-12-04",
-      "rationale": "Temporarily accept the remaining runtime risk to build images and run E2E while NemoClaw repairs the affected callers.",
-      "compensatingControls": [
-        "The archive audit verifies the reviewed package tarballs and installs the staged archives with lifecycle scripts disabled."
-      ]
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15017",
+      "expires": "2026-12-30",
+      "rationale": "The audit creates this top-level copy in a temporary graph from integrity-checked archives with install scripts disabled. It reads the graph for dependency auditing and never runs its tar extractor. Recheck if the graph runs package code or ships in an image."
     },
     {
       "graph": "reviewed-archive-graph",
@@ -1345,14 +1333,11 @@
       "installedVersion": "7.5.22",
       "advisory": "GHSA-xm6h-2993-3ch9",
       "severity": "high",
-      "decision": "temporary-risk-acceptance",
+      "decision": "not-affected",
       "owner": "@NVIDIA/nemoclaw-maintainer",
-      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/14981",
-      "expires": "2026-12-04",
-      "rationale": "Temporarily accept the remaining runtime risk to build images and run E2E while NemoClaw repairs the affected callers.",
-      "compensatingControls": [
-        "The archive audit verifies the reviewed package tarballs and installs the staged archives with lifecycle scripts disabled."
-      ]
+      "trackingIssue": "https://github.com/NVIDIA/NemoClaw/pull/15017",
+      "expires": "2026-12-30",
+      "rationale": "This copy is private to npm 12.2.1. Managed pacote and node-gyp reject over-depth targets before tar reserves paths. Package listing and diff make no extraction reservations. Recheck if npm callers or guards change."
     }
   ]
 }

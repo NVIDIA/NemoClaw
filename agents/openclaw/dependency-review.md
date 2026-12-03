@@ -113,6 +113,12 @@ Copy the graph ID and policy status from the matching `reviewed-npm-audit` artif
 
 These controls require final-image qualification and security review before advisory dispositions can close.
 The audit policy matches each advisory range to the installed version and reports findings below the blocking threshold.
+
+For GHSA-xm6h-2993-3ch9, the audit records five `not-affected` entries through December 30, 2026.
+The final-image tests covered tar 7.5.22 in all three OpenClaw runtimes, including the private npm copy in the reviewed archive graph. [Caller results](https://github.com/NVIDIA/NemoClaw/pull/15017#issuecomment-7390985755)
+That graph also pins a top-level tar 7.5.21 for auditing. CI installs the reviewed archives with lifecycle scripts disabled and never runs that extractor.
+Recheck the entries when an extraction caller, guard or archive audit recipe changes.
+
 GHSA-xm6h-2993-3ch9 covers linkpath reservation amplification; GHSA-9hmx-4f52-v64x covers decompression buffering and queued entries.
 The guard bounds linkpath depth, reservation work, expanded bytes and entry count.
 Covered npm extraction, Node-header, backup, worker and artifact file consumers use 4 KiB compressed reads to limit synchronous inflation before backpressure.
