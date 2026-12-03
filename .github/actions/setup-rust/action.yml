@@ -15,7 +15,12 @@ inputs:
     description: Separate dependency caches for distinct build jobs.
     default: native-deps-v5
   save-cache:
-    description: Write Rust dependencies on v1; live jobs only restore the native cache.
+    description: Write Rust dependencies on v1; the second unit-test job and live jobs only restore the native cache.
+    default: "true"
+  tools:
+    description: >-
+      Restore the verified downloads and install protoc and cargo-nextest; image
+      jobs, which run only `cargo images`, need neither.
     default: "true"
 runs:
   using: composite
@@ -42,6 +47,7 @@ runs:
         echo "$bin" >> "$GITHUB_PATH"
         "$bin/rustup" toolchain install --no-self-update
     - name: Restore verified downloads
+      if: inputs.tools == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: .build/downloads
@@ -72,6 +78,7 @@ runs:
     # After the cache restore, so the runner compiles from cached dependencies.
     # It exports PROTOC and the nextest directory for later workflow steps.
     - name: Install pinned build tools
+      if: inputs.tools == 'true'
       shell: bash
       env:
         TEST_PLATFORM: ${{ inputs.platform }}
