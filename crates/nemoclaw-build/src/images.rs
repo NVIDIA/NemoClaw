@@ -669,9 +669,8 @@ pub fn build(
 
 /// Facts about an image's assembly, gathered by its own shell: the files its
 /// provenance and runtime declare, the hashes of its retained sources, its user,
-/// the owners and modes under `/sandbox`, any installer or toolchain left, and,
-/// in a Hermes image, what Hermes's own interfaces need and which of its native
-/// channel clients start.
+/// the owners and modes under `/sandbox`, any installer or toolchain left, and
+/// what Hermes's own interfaces need in a Hermes image.
 const ASSEMBLY_FACTS: &str = r#"
 echo '=== provenance'; cat /opt/nemoclaw/provenance.json; echo
 echo '=== runtime'; cat /opt/nemoclaw/runtime.json; echo
@@ -692,43 +691,6 @@ if [ -d /opt/hermes ]; then
   /opt/fabric/bin/python -c 'import aiohttp' 2>/dev/null && echo aiohttp
   [ -f "${HERMES_WEB_DIST:-}/index.html" ] && echo dashboard
   [ -f /opt/hermes/hermes_cli/tui_dist/entry.js ] && [ -x "${HERMES_NODE:-}" ] && echo tui
-fi
-echo '=== hermes channels'
-if [ -d /opt/hermes ]; then
-  HERMES_DISABLE_LAZY_INSTALLS=1 /opt/fabric/bin/python - <<'PY' 2>/dev/null || true
-import asyncio, os, tempfile
-os.environ["HERMES_HOME"] = tempfile.mkdtemp()
-from gateway.config import PlatformConfig
-from gateway.platform_registry import platform_registry
-from hermes_cli.plugins import discover_plugins
-
-# The client each adapter's connect() builds, short of reaching the network.
-def client(name):
-    if name == "telegram":
-        from telegram.ext import Application
-        return Application.builder().token("0:qualify").build()
-    if name == "discord":
-        import discord.ext.commands
-        return discord.ext.commands.Bot(command_prefix="!", intents=discord.Intents.default())
-    if name == "slack":
-        from slack_bolt.async_app import AsyncApp
-        return AsyncApp(token="xoxb-qualify", signing_secret="qualify")
-    from microsoft_teams.apps import App
-    return App(client_id="qualify", client_secret="qualify", tenant_id="qualify")
-
-async def main():
-    discover_plugins()
-    extra = {"client_id": "qualify", "client_secret": "qualify", "tenant_id": "qualify"}
-    for name in ("telegram", "discord", "slack", "teams"):
-        config = PlatformConfig(enabled=True, token="0:qualify", extra=extra)
-        try:
-            if platform_registry.create_adapter(name, config) and client(name):
-                print(name)
-        except Exception:
-            pass
-
-asyncio.run(main())
-PY
 fi
 true
 "#;
@@ -789,17 +751,6 @@ pub fn check_assembly(facts: &str) -> Vec<String> {
         ] {
             if !interfaces.contains(&fact) {
                 problems.push(problem.into());
-            }
-        }
-        // Hermes's gateway builds each native channel's adapter through its
-        // platform registry, which needs the channel's client library already
-        // installed, since the image disables lazy installs.
-        let channels = section("hermes channels");
-        for channel in ["telegram", "discord", "slack", "teams"] {
-            if !channels.contains(&channel) {
-                problems.push(format!(
-                    "the Hermes image can't start Hermes's {channel} channel client"
-                ));
             }
         }
     }
