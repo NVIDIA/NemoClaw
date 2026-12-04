@@ -18,7 +18,7 @@ const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
 const GITHUB_ROOT = path.join(REPO_ROOT, ".github");
 const SETUP_NODE = "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020";
 const IMMUTABLE_REVIEWED_NPM_ACTION =
-  "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2";
+  "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@a3a2a271a008c6e6250848d5b16eb07c774dc5bc";
 const IMMUTABLE_PREPARE_E2E_ACTIONS = new Set([
   "NVIDIA/NemoClaw/.github/actions/prepare-e2e@7fcbf13ecd7bc0ea835a949417cf9eb68067adf9",
   "NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351",
@@ -169,7 +169,7 @@ describe("controlled setup-node environments", () => {
   ])("detects prefixed npm execution: %s", (run) => expect(runsNpm({ run })).toBe(true));
 
   it.each([
-    "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm-fake@98669f24d35f18e49b6b2769cd68709509ea24f2",
+    "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm-fake@a3a2a271a008c6e6250848d5b16eb07c774dc5bc",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e-fake@e7e587da7c6c2c48aa112533c7eaeb549e40a351",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e@main",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e@0000000000000000000000000000000000000000",

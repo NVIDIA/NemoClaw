@@ -89,7 +89,7 @@ describe("ShellCheck SARIF workflow boundary", () => {
   // source-shape-contract: security -- ShellCheck conversion must install npm from an immutable reviewed action before executing the trusted converter
   it("installs npm from the immutable reviewed action bootstrap", () => {
     expect(requiredStep("Install reviewed npm").uses).toBe(
-      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2",
+      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@a3a2a271a008c6e6250848d5b16eb07c774dc5bc",
     );
   });
 

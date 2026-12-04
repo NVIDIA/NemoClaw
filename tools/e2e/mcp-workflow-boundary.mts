@@ -644,7 +644,7 @@ function validateJobExecution(
     requireEqual(
       errors,
       reviewedNpm.uses,
-      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2",
+      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@a3a2a271a008c6e6250848d5b16eb07c774dc5bc",
       "mcp-bridge-dev must install reviewed npm from the immutable trusted action",
     );
     if (
