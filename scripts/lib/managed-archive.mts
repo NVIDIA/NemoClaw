@@ -236,8 +236,7 @@ export async function collectManagedArchive(input: Readable): Promise<Buffer> {
         await file.close();
       }
     });
-    await staged.dispose();
-    return staged.result;
+    return withArchiveCleanup(staged, async () => staged.result);
   });
 }
 
@@ -526,6 +525,7 @@ async function spoolStream<T>(
     const ownedDirectory = directory;
     input.removeListener("error", captureError);
     return {
+      directory: ownedDirectory,
       archivePath,
       result,
       dispose: () => rm(ownedDirectory, { recursive: true, force: true }),

@@ -40,6 +40,7 @@ on:
       - "Dockerfile"
       - "agents/**"
       - "ci/npm-audit-exceptions.json"
+      - "ci/npm-audit-exceptions-tar8.json"
       - "ci/pi-agent-qualification-v1-*.json"
       - "ci/reviewed-npm-audit.json"
       - "nemoclaw/**"

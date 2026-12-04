@@ -40,7 +40,8 @@ type ReviewedPackage = Readonly<{
   packageSpec: string;
   tarballUrl: string;
 }>;
-type LockedGraphIdentity = ReviewedPackage & Readonly<{ lockSha256: string }>;
+type LockedGraphIdentity = ReviewedPackage &
+  Readonly<{ lockSha256: string; exceptionFile?: string }>;
 type SourceRegistryPackage = ReviewedPackage & Readonly<{ artifactName: string }>;
 type PackageWithoutIntegrity = Readonly<{
   label: string;
@@ -133,7 +134,9 @@ function isLockedGraphIdentity(value: unknown): value is LockedGraphIdentity {
     typeof candidate.tarballUrl === "string" &&
     candidate.tarballUrl.length > 0 &&
     typeof candidate.lockSha256 === "string" &&
-    /^[0-9a-f]{64}$/.test(candidate.lockSha256)
+    /^[0-9a-f]{64}$/.test(candidate.lockSha256) &&
+    (candidate.exceptionFile === undefined ||
+      (typeof candidate.exceptionFile === "string" && candidate.exceptionFile.length > 0))
   );
 }
 
@@ -501,6 +504,15 @@ export function selectReviewedLockedGraphIdentity(
   );
 }
 
+export function reviewedLockedGraphExceptionFile(
+  identity: LockedGraphIdentity,
+  fallback: string,
+): string {
+  return identity.exceptionFile === undefined
+    ? fallback
+    : trustedRepositoryPath(identity.exceptionFile, "reviewed replacement audit exception policy");
+}
+
 /** Model the shipped tar package in a disposable audit graph; never run its npm callers. */
 export function materializeReviewedAuditTar(directory: string): void {
   const lock = readJsonObject(path.join(directory, "package-lock.json"), "Audit graph lock");
@@ -862,7 +874,7 @@ function auditLockedGraph(
   const result = runReviewedNpmAudit({
     cacheFile: graphCacheFile(graph.id),
     directory,
-    exceptionFile,
+    exceptionFile: reviewedLockedGraphExceptionFile(identity, exceptionFile),
     graph: graph.id,
     provenance: lockedGraphAuditProvenance(
       identity,

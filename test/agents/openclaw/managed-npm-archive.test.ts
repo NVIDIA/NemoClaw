@@ -6,8 +6,10 @@ import fs from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  collectManagedArchive,
   extractManagedPackage,
   finishArchiveAllocation,
   reserveArchiveBytes,
@@ -25,6 +27,29 @@ afterEach(() => {
 });
 
 describe("managed npm archive memory", () => {
+  it("identifies completed byte copies and retained scratch when cleanup fails", async () => {
+    vi.spyOn(process, "constrainedMemory").mockReturnValue(512 * MiB);
+    vi.spyOn(process.memoryUsage, "rss").mockReturnValue(100 * MiB);
+    const bytes = Buffer.from("opaque package bytes");
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "npm-copy-cleanup-"));
+    vi.spyOn(os, "tmpdir").mockReturnValue(root);
+    const cleanup = vi.spyOn(fs, "rm").mockRejectedValueOnce(new Error("cleanup denied"));
+    syncBuiltinESMExports();
+    try {
+      await expect(collectManagedArchive(Readable.from([bytes]))).rejects.toMatchObject({
+        code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
+        operationCompleted: true,
+        message: expect.stringContaining(path.join(root, "nemoclaw-archive-input-")),
+      });
+      const directory = cleanup.mock.calls[0]![0] as string;
+      expect(await fs.readFile(path.join(directory, "archive.tar"))).toEqual(bytes);
+    } finally {
+      vi.restoreAllMocks();
+      syncBuiltinESMExports();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("counts other RSS growth and stops charging completed allocations twice", async () => {
     vi.spyOn(process, "constrainedMemory").mockReturnValue(512 * MiB);
     const rss = vi.spyOn(process.memoryUsage, "rss").mockReturnValue(100 * MiB);
