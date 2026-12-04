@@ -19,6 +19,7 @@ import tempfile
 
 UPSTREAM_MANIFEST = "75cda1cfb2545eab51e89edcafebeb33b86c003cc0c52fbd9763abeeddc1b42b"
 MODULES = {
+    "worker-chunk-CJ6HCfkS.mjs", "worker-chunk-sspXwXQV.mjs",
     "worker-chunk-CcNAmR8X.mjs", "worker-chunk-kgC3KwOH.mjs",
     "worker-chunk-CWah5oUB.mjs",
     "sqlite-store.worker.mjs",
@@ -127,7 +128,7 @@ def patch_archive(dist, node, patcher):
             module_path = stage / name
             module_path.write_bytes(files[name])
             result = subprocess.run(
-                [node, patcher, "--archive-module", name, str(module_path)],
+                [node, patcher, "--archive-module", name, str(module_path), str(dist.parent)],
                 check=True, capture_output=True, text=True, timeout=30,
             )
             proof = json.loads(result.stdout)

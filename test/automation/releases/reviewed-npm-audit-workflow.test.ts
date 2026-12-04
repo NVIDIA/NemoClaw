@@ -111,7 +111,7 @@ function runConsolidatedAuditFixture(
       JSON.stringify({
         archiveGraphId: "reviewed-archive-graph",
         archivePackages: [],
-        archiveTarVersion: "7.5.21",
+        archiveTarVersion: "8.1.0",
         artifactDirectory: "artifacts/reviewed-npm-audit",
         exceptionFile: "ci/npm-audit-exceptions.json",
         lockedGraphs: [graphFixture.graph],
@@ -737,7 +737,7 @@ describe("trusted npm audit workflow (#5896)", () => {
 
   it("rejects an affected tar release for the reviewed archive graph", () => {
     expect(() => reviewedArchiveGraphManifest("7.5.20")).toThrow(
-      "reviewed archive graph tar version must be exactly 7.5.21",
+      "reviewed archive graph tar version must be exactly 8.1.0",
     );
   });
 

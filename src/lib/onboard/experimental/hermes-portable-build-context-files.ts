@@ -47,6 +47,7 @@ export const HERMES_PORTABLE_BUILD_CONTEXT_FILES = [
   { path: "agents/hermes/patch-session-list-preview.py", mode: "100755" },
   { path: "agents/hermes/plugin/__init__.py", mode: "100644" },
   { path: "agents/hermes/plugin/plugin.yaml", mode: "100644" },
+  { path: "agents/hermes/plugin/switchyard_events.py", mode: "100644" },
   { path: "agents/hermes/qualify-switchyard-judge.py", mode: "100644" },
   { path: "agents/hermes/runtime-config-guard.py", mode: "100755" },
   { path: "agents/hermes/sharp-security-probes.mts", mode: "100644" },
@@ -135,6 +136,8 @@ export const HERMES_PORTABLE_BUILD_CONTEXT_FILES = [
   { path: "scripts/lib/corporate-ca-runtime.sh", mode: "100755" },
   { path: "scripts/lib/entrypoint-env-wrapper.sh", mode: "100755" },
   { path: "scripts/lib/managed-archive.mts", mode: "100644" },
+  { path: "scripts/lib/managed-tar8.mts", mode: "100644" },
+  { path: "scripts/lib/npm-tar8-migration.mts", mode: "100644" },
   { path: "scripts/lib/openclaw-npm-remediation.mts", mode: "100755" },
   { path: "scripts/lib/patch-bundled-npm-ip-address.mts", mode: "100755" },
   { path: "scripts/lib/patch-bundled-npm-undici.mts", mode: "100755" },
@@ -454,10 +457,6 @@ export const HERMES_PORTABLE_BUILD_CONTEXT_FILES = [
   { path: "src/lib/messaging/utils.ts", mode: "100644" },
   { path: "src/lib/tool-disclosure.ts", mode: "100644" },
   { path: "src/lib/providerless-inference.ts", mode: "100644" },
-  {
-    path: "tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-7.5.21.tgz",
-    mode: "100644",
-  },
   {
     path: "agents/hermes/managed-startup-image-runtime.bundle",
     mode: "100644",

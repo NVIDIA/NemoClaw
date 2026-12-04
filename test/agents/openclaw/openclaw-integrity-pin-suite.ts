@@ -63,10 +63,10 @@ const NEMOCLAW_NPM_CACHE_SEED_MANIFEST = path.join(
 const PINNED_OPENCLAW_LOCK_SHA256 = createHash("sha256")
   .update(fs.readFileSync(OPENCLAW_RUNTIME_LOCKFILE))
   .digest("hex");
-const PINNED_NEMOCLAW_TAR_VERSION = "7.5.21";
+const PINNED_NEMOCLAW_TAR_VERSION = "8.1.0";
 const PINNED_NEMOCLAW_TAR_INTEGRITY =
-  "sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA==";
-const PINNED_NEMOCLAW_TAR_TARBALL = "https://registry.npmjs.org/tar/-/tar-7.5.21.tgz";
+  "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==";
+const PINNED_NEMOCLAW_TAR_TARBALL = "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz";
 
 const PINNED_CODEX_ACP_VERSION = "0.11.1";
 const PINNED_CODEX_ACP_TARBALL =

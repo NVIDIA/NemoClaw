@@ -151,7 +151,11 @@ worker.on('exit',code=>{process.exitCode=code});`;
       maxBuffer: 1024 * 1024,
     });
     assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stderr.slice(-5000));
+    assert.equal(
+      result.status,
+      0,
+      result.stderr.replace(/data:text\/javascript[^\s]*/g, "<data-url>"),
+    );
     process.stdout.write(result.stdout);
   }
 } finally {
