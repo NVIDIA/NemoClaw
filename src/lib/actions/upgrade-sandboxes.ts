@@ -17,8 +17,7 @@ import {
 } from "../domain/lifecycle/options";
 import {
   classifyOrphanedRegistrySandboxes,
-  interruptedRebuildRemediation,
-  orphanedRegistryRemediation,
+  orphanedRegistryRemediationLines,
   orphanedRegistrySummary,
 } from "../domain/maintenance/orphan-detection";
 import {
@@ -98,17 +97,14 @@ function resolveCurrentNemoclawVersion(): string | null {
 // Rendering over domain/maintenance/orphan-detection.ts (#6520).
 function printOrphanedRegistrySandboxes(orphans: registry.SandboxEntry[]): void {
   if (orphans.length === 0) return;
-  console.log(`  ${YW}${orphanedRegistrySummary(orphans.map((sandbox) => sandbox.name))}${R}`);
-  const resumable = orphans.filter((sandbox) => hasRetainedRebuildRecovery(sandbox.name));
-  for (const sandbox of resumable) {
-    console.log(`  ${D}${interruptedRebuildRemediation(CLI_NAME, sandbox.name)}${R}`);
-  }
-  const others = orphans.filter((sandbox) => !resumable.includes(sandbox)).map((s) => s.name);
-  if (others.length > 0) {
-    // Name the destroy targets when some orphans are resumable, so that advice
-    // never reads as applying to a sandbox rebuild can still recreate.
-    const scope = resumable.length > 0 ? others : undefined;
-    console.log(`  ${D}${orphanedRegistryRemediation(CLI_NAME, scope)}${R}`);
+  const names = orphans.map((sandbox) => sandbox.name);
+  console.log(`  ${YW}${orphanedRegistrySummary(names)}${R}`);
+  for (const line of orphanedRegistryRemediationLines(
+    CLI_NAME,
+    names,
+    hasRetainedRebuildRecovery,
+  )) {
+    console.log(`  ${D}${line}${R}`);
   }
 }
 

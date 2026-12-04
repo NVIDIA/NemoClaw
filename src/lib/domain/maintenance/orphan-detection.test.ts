@@ -8,6 +8,7 @@ import {
   interruptedRebuildRemediation,
   ORPHANED_SANDBOX_MARKER,
   orphanedRegistryRemediation,
+  orphanedRegistryRemediationLines,
   orphanedRegistrySummary,
 } from "./orphan-detection";
 
@@ -74,4 +75,24 @@ describe("orphaned-registry messaging (#6520)", () => {
       "An earlier rebuild or upgrade deleted 'upg-old' but could not recreate it; its backup was kept. Run `nemoclaw upg-old rebuild --yes` to recreate it from that backup.",
     );
   });
+
+  it.each([
+    [["a", "b"], [], [orphanedRegistryRemediation("nemoclaw")]],
+    [["a"], ["a"], [interruptedRebuildRemediation("nemoclaw", "a")]],
+    [
+      ["a", "b", "c"],
+      ["b"],
+      [
+        interruptedRebuildRemediation("nemoclaw", "b"),
+        orphanedRegistryRemediation("nemoclaw", ["a", "c"]),
+      ],
+    ],
+  ])(
+    "routes orphans %j with resumable %j to rebuild or scoped destroy advice (#14323)",
+    (names, resumable, expected) => {
+      expect(
+        orphanedRegistryRemediationLines("nemoclaw", names, (name) => resumable.includes(name)),
+      ).toEqual(expected);
+    },
+  );
 });

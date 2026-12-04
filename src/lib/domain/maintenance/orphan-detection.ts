@@ -62,6 +62,25 @@ export function interruptedRebuildRemediation(cliName: string, sandboxName: stri
   return `An earlier rebuild or upgrade deleted '${sandboxName}' but could not recreate it; its backup was kept. Run \`${cliName} ${sandboxName} rebuild --yes\` to recreate it from that backup.`;
 }
 
+/**
+ * Remediation lines for missing registered sandboxes (#14323): rebuild advice
+ * for each one an interrupted rebuild can still recreate, and destroy/onboard
+ * advice scoped to the rest whenever some are resumable.
+ */
+export function orphanedRegistryRemediationLines(
+  cliName: string,
+  names: readonly string[],
+  isResumable: (name: string) => boolean,
+): string[] {
+  const resumable = names.filter((name) => isResumable(name));
+  const others = names.filter((name) => !resumable.includes(name));
+  const lines = resumable.map((name) => interruptedRebuildRemediation(cliName, name));
+  if (others.length > 0) {
+    lines.push(orphanedRegistryRemediation(cliName, resumable.length > 0 ? others : undefined));
+  }
+  return lines;
+}
+
 /** Destroy/onboard guidance; pass `names` when only some listed orphans need it. */
 export function orphanedRegistryRemediation(cliName: string, names?: readonly string[]): string {
   const subject = names ? `For ${names.join(", ")}: their` : "Their";
