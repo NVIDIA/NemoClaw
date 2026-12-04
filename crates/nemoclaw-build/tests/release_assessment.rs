@@ -5,6 +5,91 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
+fn assess_pr_images(root: &Path, scanner: &Path, database: &Path) -> std::process::Output {
+    Command::new("bash")
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .arg(".github/scripts/assess-pr-images.sh")
+        .arg(scanner)
+        .arg(database)
+        .arg(env!("CARGO_BIN_EXE_nemoclaw-build"))
+        .env("AGENTS", r#"["safe"]"#)
+        .env("RUNTIMES", "[]")
+        .env("RUNNER_TEMP", root)
+        .output()
+        .unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn pr_assesses_both_native_catalogs_and_requires_the_recorded_subjects() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let scanner = root.join("grype");
+    fs::write(&scanner, r#"#!/bin/sh
+case "$3" in
+version) echo '{"application":"grype","version":"0.121.3"}' ;;
+db) printf '{"valid":true,"schemaVersion":"v6.1","path":"%s/db/6/vulnerability.db","built":"%s"}' "${2%/*}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+sbom:*) echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[]}' ;;
+*) exit 1 ;;
+esac
+"#).unwrap();
+    fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
+    let db = root.join("db");
+    fs::create_dir_all(db.join("6")).unwrap();
+    for file in ["vulnerability.db", "import.json"] {
+        fs::write(db.join("6").join(file), b"fixture").unwrap();
+    }
+    let artifact = |arch: &str| root.join(format!("pr-sboms/pr-sboms-agents-linux_{arch}"));
+    for (arch, digit) in [("amd64", "1"), ("arm64", "2")] {
+        let id = digit.repeat(64);
+        let dir = artifact(arch);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(format!("safe-{arch}.image-id")),
+            format!("sha256:{id}"),
+        )
+        .unwrap();
+        let sbom = json!({
+            "spdxVersion":"SPDX-2.3","SPDXID":"SPDXRef-DOCUMENT","dataLicense":"CC0-1.0",
+            "documentNamespace":"https://example.test/sbom",
+            "creationInfo":{"creators":["Tool: fixture"],"created":"2026-01-01T00:00:00Z"},
+            "relationships":[{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":"SPDXRef-image"}],
+            "packages":[{"SPDXID":"SPDXRef-image","primaryPackagePurpose":"CONTAINER","name":"sha256","versionInfo":id,
+                "checksums":[{"algorithm":"SHA256","checksumValue":id}]},
+                {"SPDXID":"SPDXRef-package","name":"safe","versionInfo":"1",
+                 "externalRefs":[{"referenceType":"purl","referenceLocator":"pkg:npm/safe@1"}]}]
+        });
+        fs::write(
+            dir.join(format!("safe-{arch}.spdx.json")),
+            serde_json::to_vec(&sbom).unwrap(),
+        )
+        .unwrap();
+    }
+    let clean = assess_pr_images(&root, &scanner, &db);
+    assert!(
+        clean.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&clean.stdout),
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    let image_id = artifact("arm64").join("safe-arm64.image-id");
+    fs::write(image_id, format!("sha256:{}", "3".repeat(64))).unwrap();
+    let substituted = assess_pr_images(&root, &scanner, &db);
+    assert_eq!(substituted.status.code(), Some(3));
+    assert!(
+        String::from_utf8_lossy(&substituted.stderr)
+            .contains("SBOM does not describe the built image")
+    );
+    fs::remove_file(artifact("arm64").join("safe-arm64.spdx.json")).unwrap();
+    let missing = assess_pr_images(&root, &scanner, &db);
+    assert_eq!(missing.status.code(), Some(3));
+    assert!(
+        String::from_utf8_lossy(&missing.stderr)
+            .contains("Missing expected SBOM for safe on linux/arm64")
+    );
+}
+
 #[test]
 fn unavailable_inventory_returns_an_incomplete_json_assessment() {
     let root = tempfile::tempdir().unwrap();
@@ -214,11 +299,41 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
             let platform = format!("linux/{architecture}");
             let asset = format!("{variant}-{architecture}.spdx.json");
             let spdx = root.path().join(&asset);
+            // Match the Docker image-ID source name and version used by native PR builds.
+            let digest = manifest["digest"].as_str().unwrap();
+            let descriptor: Value = serde_json::from_slice(
+                &fs::read(
+                    image
+                        .join("blobs/sha256")
+                        .join(digest.trim_start_matches("sha256:")),
+                )
+                .unwrap(),
+            )
+            .unwrap();
+            let image_id = descriptor["config"]["digest"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("sha256:");
+            if variant == "safe" {
+                let artifact = root
+                    .path()
+                    .join(format!("pr-sboms/pr-sboms-agents-linux_{architecture}"));
+                fs::create_dir_all(&artifact).unwrap();
+                fs::write(
+                    artifact.join(format!("safe-{architecture}.image-id")),
+                    format!("sha256:{image_id}"),
+                )
+                .unwrap();
+            }
             let output = Command::new(&syft)
                 .env_clear()
                 .env("SYFT_CHECK_FOR_APP_UPDATE", "false")
                 .arg(format!("oci-dir:{}", image.display()))
                 .args([
+                    "--source-name",
+                    "sha256",
+                    "--source-version",
+                    image_id,
                     "--platform",
                     &platform,
                     "--select-catalogers",
@@ -232,7 +347,6 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
                 output.status.success(),
                 "Syft failed for {variant}/{architecture}"
             );
-            let digest = manifest["digest"].as_str().unwrap();
             mapping.push(json!({"reference":format!("{repository}@{digest}"),"platform":platform,"asset":asset,"sha256":nemoclaw_build::hex(&Sha256::digest(fs::read(&spdx).unwrap()))}));
         }
         let inventory = root.path().join("inventory.json");
@@ -258,7 +372,14 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
             .arg(&grype)
             .arg("--database")
             .arg(&database)
-            .args(["--max-db-age-hours", "24", "--format", "json"])
+            .args([
+                "--max-db-age-hours",
+                "72",
+                "--format",
+                "json",
+                "--exception-policy",
+            ])
+            .arg(&exceptions)
             .output()
             .unwrap();
         let report: Value = serde_json::from_slice(&output.stdout).unwrap();
@@ -335,11 +456,39 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|s| s["findings"].as_array().unwrap().len())
-                .sum::<usize>()
+                .flat_map(|s| s["findings"].as_array().unwrap())
+                .filter(|finding| matches!(finding["severity"].as_str(), Some("High" | "Critical")))
+                .count()
         );
         reports.push(report);
     }
+    let catalogs = root.path().join("pr-sboms");
+    for arch in ["amd64", "arm64"] {
+        let artifact = catalogs.join(format!("pr-sboms-agents-linux_{arch}"));
+        let file = format!("safe-{arch}.spdx.json");
+        fs::copy(root.path().join(&file), artifact.join(file)).unwrap();
+    }
+    let assess_pr = || assess_pr_images(root.path(), Path::new(&grype), Path::new(&database));
+    let clean = assess_pr();
+    assert!(
+        clean.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&clean.stdout),
+        String::from_utf8_lossy(&clean.stderr)
+    );
+    fs::write(
+        catalogs.join("pr-sboms-agents-linux_amd64/safe-amd64.image-id"),
+        format!("sha256:{}", "0".repeat(64)),
+    )
+    .unwrap();
+    let mismatch = assess_pr();
+    assert_eq!(mismatch.status.code(), Some(3));
+    assert!(
+        String::from_utf8_lossy(&mismatch.stderr)
+            .contains("SBOM does not describe the built image for safe on linux/amd64"),
+        "{}",
+        String::from_utf8_lossy(&mismatch.stderr)
+    );
     let targets = [
         ("lodash", "CVE-2021-23337"),
         ("urllib3", "CVE-2021-33503"),
