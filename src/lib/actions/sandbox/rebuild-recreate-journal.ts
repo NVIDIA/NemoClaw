@@ -10,6 +10,7 @@ import {
   checkpointGatewayAuthority,
   gatewayOwnerFromCheckpoint,
 } from "../../onboard/gateway-authority-checkpoint";
+import type { RetainedRebuildRecovery } from "../../domain/maintenance/orphan-detection";
 import { describeGatewayOwnerForError, sameGatewayOwner } from "../../onboard/gateway-ownership";
 import {
   GatewayAuthorityError,
@@ -397,30 +398,33 @@ export function findRebuildRecoveryBackup(
 }
 
 /**
- * Whether an interrupted rebuild of this sandbox kept a backup bound to its
- * replacement journal, so `rebuild --yes` can finish recreating it (#14323).
- * Advisory only: rebuild revalidates the journal, backup, and live state.
+ * Classify what an interrupted rebuild of this sandbox kept (#14323):
+ * `resumable` when `rebuild --yes` can recreate it from a journal-bound backup,
+ * `none` when no such recovery exists, and `unverified` when recovery state
+ * exists but cannot be read or validated. Advisory only: rebuild revalidates
+ * the journal, backup, and live state.
  */
-export function hasRetainedRebuildRecovery(sandboxName: string): boolean {
+export function classifyRetainedRebuildRecovery(sandboxName: string): RetainedRebuildRecovery {
   try {
     const transaction = onboardSession.loadRebuildSession(sandboxName)?.checkpoint?.sandboxRecreate;
     const registryEntry = registry.getSandbox(sandboxName);
-    if (transaction?.sandboxName !== sandboxName || !registryEntry) return false;
+    if (transaction?.sandboxName !== sandboxName || !registryEntry) return { kind: "none" };
     // Use rebuild's own lookup. Backups and this journal are written under the
     // invoking CLI's state root (NEMOCLAW_GATEWAY_PORT), not the journaled
     // gateway's port, so a port-specific search would miss them.
     const identity = { sandboxName, agentName: registryEntry.agent, transactionId: transaction.id };
     const backup = findRebuildRecoveryBackup(identity);
-    if (!backup) return false;
+    if (!backup) return { kind: "none" };
     // A replacement that was already accepted leaves only cleanup for rebuild;
     // it does not recreate the sandbox from this backup.
-    return !(
+    const cleanupOnly =
       isRebuildRecoveryCleanupOnly({ ...identity, backupManifest: backup }) ||
       backup.rebuildPolicyHandoff?.retired === true ||
-      backup.rebuildMcpHandoff?.retired === true
-    );
-  } catch {
-    return false;
+      backup.rebuildMcpHandoff?.retired === true;
+    return { kind: cleanupOnly ? "none" : "resumable" };
+  } catch (error) {
+    // An unreadable or invalid marker is not proof that nothing was kept.
+    return { kind: "unverified", detail: error instanceof Error ? error.message : String(error) };
   }
 }
 

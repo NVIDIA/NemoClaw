@@ -907,8 +907,10 @@ exit ${probeStatus}
       liveOutput: "other-box Ready",
     });
     vi.stubEnv("NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE", "0");
-    vi.spyOn(rebuildRecreateJournal, "hasRetainedRebuildRecovery").mockImplementation(
-      (name) => name === "upg-old",
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockImplementation(
+      (name) => ({
+        kind: name === "upg-old" ? "resumable" : "none",
+      }),
     );
 
     await expect(harness.upgradeSandboxes({ auto: true })).resolves.toBeUndefined();
@@ -928,8 +930,10 @@ exit ${probeStatus}
       liveOutput: "other-box Ready",
     });
     vi.stubEnv("NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE", "0");
-    vi.spyOn(rebuildRecreateJournal, "hasRetainedRebuildRecovery").mockImplementation(
-      (name) => name === "upg-old",
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockImplementation(
+      (name) => ({
+        kind: name === "upg-old" ? "resumable" : "none",
+      }),
     );
 
     await expect(harness.upgradeSandboxes({ auto: true })).resolves.toBeUndefined();

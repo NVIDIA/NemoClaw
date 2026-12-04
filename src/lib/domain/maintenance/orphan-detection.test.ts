@@ -9,6 +9,7 @@ import {
   ORPHANED_SANDBOX_MARKER,
   orphanedRegistryRemediation,
   orphanedRegistryRemediationLines,
+  unverifiedRebuildRecoveryRemediation,
   orphanedRegistrySummary,
 } from "./orphan-detection";
 
@@ -77,22 +78,31 @@ describe("orphaned-registry messaging (#6520)", () => {
   });
 
   it.each([
-    [["a", "b"], [], [orphanedRegistryRemediation("nemoclaw")]],
-    [["a"], ["a"], [interruptedRebuildRemediation("nemoclaw", "a")]],
+    [["a", "b"], {}, [orphanedRegistryRemediation("nemoclaw")]],
+    [["a"], { a: "resumable" }, [interruptedRebuildRemediation("nemoclaw", "a")]],
     [
       ["a", "b", "c"],
-      ["b"],
+      { b: "resumable", c: "unverified" },
       [
         interruptedRebuildRemediation("nemoclaw", "b"),
-        orphanedRegistryRemediation("nemoclaw", ["a", "c"]),
+        unverifiedRebuildRecoveryRemediation("nemoclaw", "c", "marker is damaged."),
+        orphanedRegistryRemediation("nemoclaw", ["a"]),
       ],
     ],
-  ])(
-    "routes orphans %j with resumable %j to rebuild or scoped destroy advice (#14323)",
-    (names, resumable, expected) => {
-      expect(
-        orphanedRegistryRemediationLines("nemoclaw", names, (name) => resumable.includes(name)),
-      ).toEqual(expected);
+  ] as const)(
+    "routes orphans %j with retained recovery %j to recovery or scoped destroy advice (#14323)",
+    (names, kinds: Readonly<Record<string, "resumable" | "unverified">>, expected) => {
+      const classify = (name: string) =>
+        kinds[name] === "unverified"
+          ? { kind: "unverified" as const, detail: "marker is damaged." }
+          : { kind: kinds[name] ?? ("none" as const) };
+      expect(orphanedRegistryRemediationLines("nemoclaw", names, classify)).toEqual(expected);
     },
   );
+
+  it("tells the operator not to destroy a sandbox with unverified recovery (#14323)", () => {
+    expect(unverifiedRebuildRecoveryRemediation("nemoclaw", "upg-old", "marker is damaged.")).toBe(
+      "An earlier rebuild or upgrade of 'upg-old' kept recovery state that could not be verified: marker is damaged. Do not run `nemoclaw upg-old destroy` until it is resolved.",
+    );
+  });
 });

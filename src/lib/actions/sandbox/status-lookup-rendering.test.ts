@@ -378,7 +378,9 @@ describe("missing sandbox guidance (#14323)", () => {
   }
 
   it("names rebuild --yes when an interrupted rebuild kept its backup", async () => {
-    vi.spyOn(rebuildRecreateJournal, "hasRetainedRebuildRecovery").mockReturnValue(true);
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockReturnValue({
+      kind: "resumable",
+    });
 
     expect(await printMissing()).toContain(
       "Run `nemoclaw upg-old rebuild --yes` to recreate it from that backup.",
@@ -386,10 +388,26 @@ describe("missing sandbox guidance (#14323)", () => {
   });
 
   it("keeps the generic guidance when no interrupted rebuild backup exists", async () => {
-    vi.spyOn(rebuildRecreateJournal, "hasRetainedRebuildRecovery").mockReturnValue(false);
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockReturnValue({
+      kind: "none",
+    });
 
     const output = await printMissing();
     expect(output).not.toContain("rebuild --yes");
     expect(output).toContain("nemoclaw upg-old destroy --yes");
+  });
+
+  it("shows marker repair guidance instead of destroy for unverified recovery", async () => {
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockReturnValue({
+      kind: "unverified",
+      detail:
+        "Rebuild recovery marker at '/b/m' is invalid or unreadable. Recovery remains at '/b'.",
+    });
+
+    const output = await printMissing();
+    expect(output).toContain("Recovery remains at '/b'.");
+    expect(output).toContain("Do not run `nemoclaw upg-old destroy` until it is resolved.");
+    expect(output).not.toContain("destroy --yes");
+    expect(output).not.toContain("rebuild --yes");
   });
 });

@@ -136,7 +136,10 @@ vi.mock("./sandbox/snapshot/strict-pre-upgrade-recovery", () => ({
 vi.mock("../domain/lifecycle/options", () => ({
   normalizeGarbageCollectImagesOptions: (o: unknown) => o || {},
 }));
-vi.mock("./sandbox/rebuild-recreate-journal", () => ({ hasRetainedRebuildRecovery: vi.fn() }));
+vi.mock("./sandbox/rebuild-recreate-journal", () => ({
+  classifyRetainedRebuildRecovery: (n: string) =>
+    n === "sb-resume" ? { kind: "resumable" } : { kind: "none" },
+}));
 
 import {
   backupAll,
@@ -145,7 +148,6 @@ import {
   rebuildBackupsDirectory,
   shouldSkipUnreachableSandboxBackup,
 } from "./maintenance";
-import { hasRetainedRebuildRecovery } from "./sandbox/rebuild-recreate-journal";
 
 describe("backupAll", () => {
   beforeEach(() => {
@@ -1257,7 +1259,6 @@ describe("backupAll", () => {
     readySandboxNames = new Set(["sb-good"]);
     liveSandboxNames = new Set(["sb-good"]);
     mocks.isSandboxContainerDefinitivelyAbsent.mockImplementation((name) => name !== "sb-good");
-    vi.mocked(hasRetainedRebuildRecovery).mockImplementation((name) => name === "sb-resume");
     mocks.withSandboxMutationLock.mockImplementation((name: string, action: () => unknown) =>
       name !== "sb-good"
         ? Promise.reject(new Error("Sandbox mutation lock is unavailable"))
@@ -1301,7 +1302,6 @@ describe("backupAll", () => {
     );
     expect(logOutput).toContain("`nemoclaw sb-resume rebuild --yes` to recreate it");
     expect(logOutput).toContain("For sb-stranded: their gateway registration");
-    expect(logOutput).toContain("onboard` to rebuild it");
     expect(logOutput).toContain("1 backed up, 0 failed, 0 skipped");
     expect(logOutput).not.toContain("Skipping 'sb-stranded'");
   });

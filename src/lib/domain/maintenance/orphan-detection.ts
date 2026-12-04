@@ -63,20 +63,57 @@ export function interruptedRebuildRemediation(cliName: string, sandboxName: stri
 }
 
 /**
- * Remediation lines for missing registered sandboxes (#14323): rebuild advice
- * for each one an interrupted rebuild can still recreate, and destroy/onboard
- * advice scoped to the rest whenever some are resumable.
+ * What an interrupted rebuild left for a missing sandbox (#14323). `unverified`
+ * means recovery state exists but could not be checked, which is not proof
+ * that nothing was kept.
+ */
+export type RetainedRebuildRecovery =
+  | { readonly kind: "resumable" }
+  | { readonly kind: "none" }
+  | { readonly kind: "unverified"; readonly detail: string };
+
+/** Guidance for retained recovery state that could not be verified (#14323). */
+export function unverifiedRebuildRecoveryRemediation(
+  cliName: string,
+  sandboxName: string,
+  detail: string,
+): string {
+  return `An earlier rebuild or upgrade of '${sandboxName}' kept recovery state that could not be verified: ${detail} Do not run \`${cliName} ${sandboxName} destroy\` until it is resolved.`;
+}
+
+/** Remediation line for one sandbox's retained recovery, or null when none was kept. */
+export function retainedRebuildRecoveryRemediation(
+  cliName: string,
+  sandboxName: string,
+  recovery: RetainedRebuildRecovery,
+): string | null {
+  if (recovery.kind === "resumable") return interruptedRebuildRemediation(cliName, sandboxName);
+  if (recovery.kind === "unverified") {
+    return unverifiedRebuildRecoveryRemediation(cliName, sandboxName, recovery.detail);
+  }
+  return null;
+}
+
+/**
+ * Remediation lines for missing registered sandboxes (#14323): recovery advice
+ * for each one with retained rebuild state, and destroy/onboard advice scoped
+ * to the rest whenever some have such state.
  */
 export function orphanedRegistryRemediationLines(
   cliName: string,
   names: readonly string[],
-  isResumable: (name: string) => boolean,
+  classify: (name: string) => RetainedRebuildRecovery,
 ): string[] {
-  const resumable = names.filter((name) => isResumable(name));
-  const others = names.filter((name) => !resumable.includes(name));
-  const lines = resumable.map((name) => interruptedRebuildRemediation(cliName, name));
+  const lines: string[] = [];
+  const others: string[] = [];
+  for (const name of names) {
+    const line = retainedRebuildRecoveryRemediation(cliName, name, classify(name));
+    if (line) lines.push(line);
+    else others.push(name);
+  }
   if (others.length > 0) {
-    lines.push(orphanedRegistryRemediation(cliName, resumable.length > 0 ? others : undefined));
+    const scope = others.length < names.length ? others : undefined;
+    lines.push(orphanedRegistryRemediation(cliName, scope));
   }
   return lines;
 }

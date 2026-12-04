@@ -36,7 +36,7 @@ import {
   clearRebuildRecoveryBackup,
   findRebuildRecoveryBackup,
   fingerprintRebuildRecreateTargetIntent,
-  hasRetainedRebuildRecovery,
+  classifyRetainedRebuildRecovery,
   isRebuildRecoveryCleanupOnly,
   markRebuildRecoveryCleanupOnly,
   observeRebuildSandbox,
@@ -874,21 +874,27 @@ describe("rebuild replacement recovery backup", () => {
       (_name, _agent, value) => ({ ok: true, manifest: value }) as never,
     );
 
-    expect(hasRetainedRebuildRecovery("alpha")).toBe(true);
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({ kind: "resumable" });
     // Same root as rebuild's lookup: the invoking CLI's, not the journaled port's.
     expect(listBackups).toHaveBeenCalledWith("alpha");
     session.checkpoint = {
       ...session.checkpoint,
       sandboxRecreate: { ...session.checkpoint.sandboxRecreate!, id: otherTransactionId },
     };
-    expect(hasRetainedRebuildRecovery("alpha")).toBe(false);
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({ kind: "none" });
     session.checkpoint = {
       ...session.checkpoint,
       sandboxRecreate: { ...session.checkpoint.sandboxRecreate!, id: transactionId },
     };
     // An accepted replacement leaves only cleanup, so rebuild would not recreate it.
     markRebuildRecoveryCleanupOnly({ ...identity(), backupManifest: manifest }, deps());
-    expect(hasRetainedRebuildRecovery("alpha")).toBe(false);
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({ kind: "none" });
+    // A damaged marker is not proof that nothing was kept: surface its repair guidance.
+    fs.chmodSync(path.join(backupPath, ".nemoclaw-rebuild-recovery.json"), 0o644);
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({
+      kind: "unverified",
+      detail: expect.stringContaining("is invalid or unreadable (file authority is invalid)"),
+    });
     vi.restoreAllMocks();
   });
 

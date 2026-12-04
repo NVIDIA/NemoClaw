@@ -36,7 +36,7 @@ import {
   type StartedForBackup,
   startStoppedSandboxContainerForBackup,
 } from "./sandbox/stopped-sandbox-backup";
-import { hasRetainedRebuildRecovery } from "./sandbox/rebuild-recreate-journal";
+import { classifyRetainedRebuildRecovery } from "./sandbox/rebuild-recreate-journal";
 import { retainStrictPreUpgradeRecoveryState } from "./sandbox/snapshot/strict-pre-upgrade-recovery";
 
 const useColor = !process.env.NO_COLOR && !!process.stdout.isTTY;
@@ -513,7 +513,7 @@ export async function backupAllUnderPortableHostFence(
     for (const line of orphanedRegistryRemediationLines(
       CLI_NAME,
       confirmedStranded,
-      hasRetainedRebuildRecovery,
+      classifyRetainedRebuildRecovery,
     )) {
       console.log(`  ${D}${line}${R}`);
     }

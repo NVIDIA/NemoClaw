@@ -36,7 +36,7 @@ import { diagnosticPreview, isValidName, NAME_ALLOWED_FORMAT } from "../sandbox-
 import * as registry from "../state/registry";
 import { enforceRemovedImmutabilityMigrationBoundary } from "../state/migrations/removed-immutability";
 import * as sandboxState from "../state/sandbox";
-import { hasRetainedRebuildRecovery } from "./sandbox/rebuild-recreate-journal";
+import { classifyRetainedRebuildRecovery } from "./sandbox/rebuild-recreate-journal";
 
 type RebuildModule = typeof import("./sandbox/rebuild");
 type StopModule = typeof import("./sandbox/stop");
@@ -102,7 +102,7 @@ function printOrphanedRegistrySandboxes(orphans: registry.SandboxEntry[]): void 
   for (const line of orphanedRegistryRemediationLines(
     CLI_NAME,
     names,
-    hasRetainedRebuildRecovery,
+    classifyRetainedRebuildRecovery,
   )) {
     console.log(`  ${D}${line}${R}`);
   }
