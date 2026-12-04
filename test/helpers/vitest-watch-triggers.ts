@@ -47,10 +47,6 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
-    pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
-    testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
-  },
-  {
     pattern:
       /(?:^|\/)scripts\/lib\/(?:validate-managed-archive\.py|patch-openclaw-backup-archive\.mts)$/,
     testsToRun: runTests(
