@@ -7,6 +7,10 @@ Start with [OpenClaw on Docker using NVIDIA hosted inference](platforms/docker/R
 It creates a managed gateway and one agent sandbox without a local model server or GPU.
 You need Docker, a source-built native bundle and agent image, and an NVIDIA API key.
 
+Use the examples in this repository to explore agent configurations, individual deployment features, and platform setups.
+For broader use cases that combine agent configurations with skills, services, and other tools, browse [community recipes](https://github.com/NVIDIA/nemoclaw-community).
+Each community recipe lists its required NemoClaw version, credentials, and setup steps.
+
 ## Choose a Use Case
 
 | Goal | Examples |
