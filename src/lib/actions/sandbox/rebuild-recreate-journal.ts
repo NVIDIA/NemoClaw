@@ -409,12 +409,15 @@ export function hasRetainedRebuildRecovery(sandboxName: string): boolean {
     // Use rebuild's own lookup. Backups and this journal are written under the
     // invoking CLI's state root (NEMOCLAW_GATEWAY_PORT), not the journaled
     // gateway's port, so a port-specific search would miss them.
-    return (
-      findRebuildRecoveryBackup({
-        sandboxName,
-        agentName: registryEntry.agent,
-        transactionId: transaction.id,
-      }) !== null
+    const identity = { sandboxName, agentName: registryEntry.agent, transactionId: transaction.id };
+    const backup = findRebuildRecoveryBackup(identity);
+    if (!backup) return false;
+    // A replacement that was already accepted leaves only cleanup for rebuild;
+    // it does not recreate the sandbox from this backup.
+    return !(
+      isRebuildRecoveryCleanupOnly({ ...identity, backupManifest: backup }) ||
+      backup.rebuildPolicyHandoff?.retired === true ||
+      backup.rebuildMcpHandoff?.retired === true
     );
   } catch {
     return false;

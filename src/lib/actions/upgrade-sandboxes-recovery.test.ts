@@ -923,6 +923,28 @@ exit ${probeStatus}
     expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("destroy` to clear"));
   });
 
+  it("scopes destroy advice to orphans without an interrupted rebuild backup (#14323)", async () => {
+    const harness = createRecoveryHarness(["upg-old", "gone-box"], {
+      liveOutput: "other-box Ready",
+    });
+    vi.stubEnv("NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE", "0");
+    vi.spyOn(rebuildRecreateJournal, "hasRetainedRebuildRecovery").mockImplementation(
+      (name) => name === "upg-old",
+    );
+
+    await expect(harness.upgradeSandboxes({ auto: true })).resolves.toBeUndefined();
+
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("`nemoclaw upg-old rebuild --yes` to recreate it from that backup"),
+    );
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("For gone-box: their gateway registration"),
+    );
+    expect(console.log).not.toHaveBeenCalledWith(
+      expect.stringMatching(/For [^:]*upg-old[^:]*: their gateway/),
+    );
+  });
+
   it("does not double-report an unknown-version orphan under the Unknown version list (#6520)", async () => {
     // An orphan with no cached or probeable version would otherwise land in
     // the "Unknown version" bucket ("start them and rerun") AND the orphan

@@ -62,6 +62,8 @@ export function interruptedRebuildRemediation(cliName: string, sandboxName: stri
   return `An earlier rebuild or upgrade deleted '${sandboxName}' but could not recreate it; its backup was kept. Run \`${cliName} ${sandboxName} rebuild --yes\` to recreate it from that backup.`;
 }
 
-export function orphanedRegistryRemediation(cliName: string): string {
-  return `Their gateway registration or Docker image may have been removed (for example by \`${cliName} uninstall\`), so they cannot be recovered automatically — run \`${cliName} <name> destroy\` to clear a stranded record, then \`${cliName} onboard\` to rebuild it.`;
+/** Destroy/onboard guidance; pass `names` when only some listed orphans need it. */
+export function orphanedRegistryRemediation(cliName: string, names?: readonly string[]): string {
+  const subject = names ? `For ${names.join(", ")}: their` : "Their";
+  return `${subject} gateway registration or Docker image may have been removed (for example by \`${cliName} uninstall\`), so they cannot be recovered automatically — run \`${cliName} <name> destroy\` to clear a stranded record, then \`${cliName} onboard\` to rebuild it.`;
 }

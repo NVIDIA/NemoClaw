@@ -103,8 +103,12 @@ function printOrphanedRegistrySandboxes(orphans: registry.SandboxEntry[]): void 
   for (const sandbox of resumable) {
     console.log(`  ${D}${interruptedRebuildRemediation(CLI_NAME, sandbox.name)}${R}`);
   }
-  if (resumable.length < orphans.length) {
-    console.log(`  ${D}${orphanedRegistryRemediation(CLI_NAME)}${R}`);
+  const others = orphans.filter((sandbox) => !resumable.includes(sandbox)).map((s) => s.name);
+  if (others.length > 0) {
+    // Name the destroy targets when some orphans are resumable, so that advice
+    // never reads as applying to a sandbox rebuild can still recreate.
+    const scope = resumable.length > 0 ? others : undefined;
+    console.log(`  ${D}${orphanedRegistryRemediation(CLI_NAME, scope)}${R}`);
   }
 }
 

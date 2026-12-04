@@ -882,6 +882,13 @@ describe("rebuild replacement recovery backup", () => {
       sandboxRecreate: { ...session.checkpoint.sandboxRecreate!, id: otherTransactionId },
     };
     expect(hasRetainedRebuildRecovery("alpha")).toBe(false);
+    session.checkpoint = {
+      ...session.checkpoint,
+      sandboxRecreate: { ...session.checkpoint.sandboxRecreate!, id: transactionId },
+    };
+    // An accepted replacement leaves only cleanup, so rebuild would not recreate it.
+    markRebuildRecoveryCleanupOnly({ ...identity(), backupManifest: manifest }, deps());
+    expect(hasRetainedRebuildRecovery("alpha")).toBe(false);
     vi.restoreAllMocks();
   });
 
