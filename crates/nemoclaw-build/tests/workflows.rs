@@ -1109,114 +1109,66 @@ fn station_cases_bind_their_own_harness_example_and_images() {
     }
 }
 
-/// Live / HCL's Destroy step, run against a fake CLI and a fake test
-/// executable that record what the step ran.
+/// Live / HCL's Destroy step against a fake CLI and a fake test executable.
 #[cfg(unix)]
 #[test]
 fn destroy_stops_a_persistent_runners_scenario_and_removes_only_an_interrupted_apply() {
     use std::{os::unix::fs::PermissionsExt, process::Command};
-
-    let workflow: Value = serde_saphyr::from_str(
-        &fs::read_to_string(repository().join(".github/workflows/hcl-e2e.yml")).unwrap(),
-    )
-    .unwrap();
-    let script = workflow["jobs"]["e2e"]["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|step| step["name"] == "Destroy")
-        .unwrap()["run"]
-        .as_str()
-        .unwrap();
-    let tools = [
-        (
-            "bundle/bin/nemoclaw",
-            "echo destroy >> \"$RAN\"; echo \"{\\\"outcome\\\":\\\"$OUTCOME\\\"}\"",
-        ),
-        (
-            "run/e2e",
-            r#"case "$1" in
-  *scenario_stop)
-    echo stop >> "$RAN"
-    [[ $STOP != interrupted ]] || touch "$NEMOCLAW_HCL_RUN/reports/interrupted.json"
-    [[ $STOP != undeployed ]] || rmdir "$NEMOCLAW_HCL_RUN/deployment"
-    [[ $STOP != failed ]] ;;
-  *interrupted_cleanup) echo remove >> "$RAN"; [[ -n $REMOVES ]] ;;
-  *docker_cleanup) echo verify >> "$RAN" ;;
-esac"#,
-        ),
-    ];
+    let workflow = fs::read_to_string(repository().join(".github/workflows/hcl-e2e.yml")).unwrap();
+    let workflow: Value = serde_saphyr::from_str(&workflow).unwrap();
+    let steps = workflow["jobs"]["e2e"]["steps"].as_array().unwrap();
+    let destroy = steps.iter().find(|step| step["name"] == "Destroy").unwrap();
+    // Both tools: each records its test or command, then does what the case says.
+    let script = r#"#!/bin/bash
+case "$*" in
+*scenario_stop*)
+  printf 'stop ' >> "$RAN"
+  [[ $STOP != interrupted ]] || touch "$NEMOCLAW_HCL_RUN/reports/interrupted.json"
+  [[ $STOP != failed ]] ;;
+*interrupted_cleanup*) printf 'remove ' >> "$RAN"; [[ $REMOVAL == works ]] ;;
+*docker_cleanup*) printf 'verify ' >> "$RAN" ;;
+destroy*) printf 'destroy ' >> "$RAN"; echo "{\"outcome\":\"$OUTCOME\"}" ;;
+esac
+"#;
+    let tools = tempfile::tempdir().unwrap();
+    let tool = tools.path().join("tool");
+    fs::write(&tool, script).unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
     // Persistent runner, what stopping the scenario did, what destroy reported,
-    // and whether the forced removal works: whether the step succeeds, and what it ran.
-    for (persistent, stop, outcome, removes, succeeds, ran) in [
-        ("true", "idle", "destroyed", "", true, "stop destroy verify"),
-        ("", "idle", "destroyed", "", true, "destroy verify"),
-        // Destroy is still worth trying when the processes cannot be stopped.
-        (
-            "true",
-            "failed",
-            "destroyed",
-            "",
-            true,
-            "stop destroy verify",
-        ),
-        // A scenario that was cancelled before it deployed still has processes.
-        ("true", "undeployed", "destroyed", "", true, "stop"),
-        // An interrupted apply that saved its state is destroyed as usual.
-        (
-            "true",
-            "interrupted",
-            "destroyed",
-            "1",
-            true,
-            "stop destroy verify",
-        ),
-        // Destroy refuses an apply that did not finish.
-        (
-            "true",
-            "interrupted",
-            "failed",
-            "1",
-            true,
-            "stop destroy remove verify",
-        ),
-        (
-            "true",
-            "interrupted",
-            "failed",
-            "",
-            false,
-            "stop destroy remove verify",
-        ),
-        // Any other failed teardown keeps its resources for recovery.
-        ("true", "idle", "failed", "1", false, "stop destroy verify"),
-    ] {
+    // and the forced removal: the step's exit status, and what it ran.
+    let cases = "\
+        true  idle        destroyed -     : 0 stop destroy verify
+        false idle        destroyed -     : 0 destroy verify
+        true  failed      destroyed -     : 0 stop destroy verify
+        true  undeployed  destroyed -     : 0 stop
+        true  interrupted destroyed works : 0 stop destroy verify
+        true  interrupted failed    works : 0 stop destroy remove verify
+        true  interrupted failed    fails : 1 stop destroy remove verify
+        true  idle        failed    works : 1 stop destroy verify";
+    for case in cases.lines() {
+        let (given, expected) = case.split_once(':').unwrap();
         let fixture = tempfile::tempdir().unwrap();
-        for directory in ["run/reports", "run/deployment", "bundle/bin"] {
-            fs::create_dir_all(fixture.path().join(directory)).unwrap();
+        let path = |name: &str| fixture.path().join(name);
+        let state = ["run/deployment", "run"][usize::from(given.contains("undeployed"))];
+        for directory in ["run/reports", state, "bundle/bin"] {
+            fs::create_dir_all(path(directory)).unwrap();
         }
-        for (path, tool) in tools {
-            let path = fixture.path().join(path);
-            fs::write(&path, format!("#!/bin/bash\n{tool}\n")).unwrap();
-            fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+        for file in ["run/e2e", "bundle/bin/nemoclaw"] {
+            fs::hard_link(&tool, path(file)).unwrap();
         }
-        let status = Command::new("bash")
-            .args(["--noprofile", "--norc", "-e", "-c", script])
-            .env("NEMOCLAW_HCL_RUN", fixture.path().join("run"))
-            .env("NEMOCLAW_TEST_BUNDLE", fixture.path().join("bundle"))
-            .env("NEMOCLAW_HCL_PERSISTENT", persistent)
-            .env("RAN", fixture.path().join("ran"))
-            .envs([("STOP", stop), ("OUTCOME", outcome), ("REMOVES", removes)])
-            .status()
+        let names = ["NEMOCLAW_HCL_PERSISTENT", "STOP", "OUTCOME", "REMOVAL"];
+        let step = Command::new("bash")
+            .args(["--noprofile", "--norc", "-e", "-c"])
+            .arg(destroy["run"].as_str().unwrap())
+            .envs(names.into_iter().zip(given.split_whitespace()))
+            .env("NEMOCLAW_HCL_RUN", path("run"))
+            .env("NEMOCLAW_TEST_BUNDLE", path("bundle"))
+            .env("RAN", path("ran"))
+            .output()
             .unwrap();
-        let log = fs::read_to_string(fixture.path().join("ran")).unwrap();
-        assert_eq!(
-            (
-                status.success(),
-                log.split_whitespace().collect::<Vec<_>>().join(" ")
-            ),
-            (succeeds, ran.to_owned()),
-            "persistent={persistent} stop={stop} destroy={outcome} removes={removes}"
-        );
+        let ran = fs::read_to_string(path("ran")).unwrap_or_default();
+        let result = format!("{} {}", step.status.code().unwrap(), ran.trim_end());
+        let errors = String::from_utf8_lossy(&step.stderr);
+        assert_eq!(result, expected.trim(), "{case}: {errors}");
     }
 }
