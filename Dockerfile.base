@@ -67,8 +67,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates=20250419+deb13u1 \
         curl=8.14.1-2+deb13u7 \
         git=1:2.47.3-0+deb13u1 \
-        libssl-dev=3.5.7-1~deb13u3 \
-        libssl3t64=3.5.7-1~deb13u3 \
+        libssl-dev=3.5.10-1~deb13u1 \
+        libssl3t64=3.5.10-1~deb13u1 \
         openssh-server=1:10.0p1-7+deb13u4 \
         xz-utils=5.8.1-1+deb13u2 \
         zlib1g-dev=1:1.3.dfsg+really1.3.1-1+deb13u1 \
@@ -133,7 +133,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         iptables=1.8.11-2 \
         nftables=1.1.3-1 \
         libcap2-bin=1:2.75-10+deb13u1+b3 \
-        libssl3t64=3.5.7-1~deb13u3 \
+        libssl3t64=3.5.10-1~deb13u1 \
         libc6=2.41-12+deb13u5 \
         libc-bin=2.41-12+deb13u5 \
         bsdutils=1:2.41.5-0+deb13u1 \
