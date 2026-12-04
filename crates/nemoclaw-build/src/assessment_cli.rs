@@ -227,6 +227,7 @@ pub fn monitor_verify(
     release_id: u64,
     tag: &str,
     metadata: &Path,
+    receipt: &Path,
     inventory: &Path,
     mapping: &Path,
 ) -> Result<(), AssessmentError> {
@@ -236,6 +237,7 @@ pub fn monitor_verify(
             id: release_id,
         },
         &read(metadata, 16_000_000)?,
+        &read(receipt, 16_000_000)?,
         &read(inventory, 16_000_000)?,
         &read(mapping, 16_000_000)?,
     )

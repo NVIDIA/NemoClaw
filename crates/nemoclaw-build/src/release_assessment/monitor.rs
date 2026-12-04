@@ -93,6 +93,7 @@ pub fn plan(bytes: &[u8]) -> Result<Vec<SelectedRelease>, MonitorError> {
 pub fn verify_public_release(
     release: &SelectedRelease,
     metadata_bytes: &[u8],
+    verified_receipt: &[u8],
     inventory_bytes: &[u8],
     mapping_bytes: &[u8],
 ) -> Result<(), MonitorError> {
@@ -118,15 +119,41 @@ pub fn verify_public_release(
             "expected the selected published stable NVIDIA/NemoClaw release",
         ));
     }
+    // The caller verifies the receipt's workflow, tag ref, and commit before use.
+    let receipt = document(verified_receipt, 16_000_000)?;
+    if receipt["schema_version"] != 1
+        || receipt["status"] != "passed"
+        || receipt["release_tag"] != release.tag
+        || !receipt["policy"]["policy_sha256"]
+            .as_str()
+            .is_some_and(sha256)
+        || !receipt["controller_revision"]
+            .as_str()
+            .is_some_and(|revision| {
+                revision.len() == 40
+                    && revision
+                        .bytes()
+                        .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+            })
+    {
+        return Err(invalid(
+            "expected a passing assessment receipt for the selected tag",
+        ));
+    }
     let assets = metadata["assets"]
         .as_array()
         .ok_or_else(|| invalid("missing release assets"))?;
-    for (name, bytes) in [
-        ("inventory.json", inventory_bytes),
-        ("sboms.json", mapping_bytes),
+    for (name, field, bytes) in [
+        ("inventory.json", "inventory_sha256", inventory_bytes),
+        ("sboms.json", "sboms_sha256", mapping_bytes),
     ] {
         let mut named = assets.iter().filter(|asset| asset["name"] == name);
         let hash = crate::hex(&Sha256::digest(bytes));
+        if receipt[field] != hash {
+            return Err(invalid(
+                "published asset differs from the signed assessment receipt",
+            ));
+        }
         let digest = format!("sha256:{hash}");
         if !named
             .next()
@@ -261,6 +288,16 @@ mod tests {
         (release, metadata, inventory, mapping)
     }
 
+    fn receipt(inventory: &[u8], mapping: &[u8]) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "schema_version": 1, "release_tag": "v0.1.0", "status": "passed",
+            "inventory_sha256": crate::hex(&Sha256::digest(inventory)),
+            "sboms_sha256": crate::hex(&Sha256::digest(mapping)),
+            "controller_revision": "a".repeat(40), "policy": {"policy_sha256": "b".repeat(64)}
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn a_draft_cannot_be_scanned_as_an_authorized_public_release() {
         let (release, mut metadata, inventory, mapping) = saved_release();
@@ -269,6 +306,7 @@ mod tests {
             verify_public_release(
                 &release,
                 &serde_json::to_vec(&metadata).unwrap(),
+                &receipt(&inventory, &mapping),
                 &inventory,
                 &mapping
             )
@@ -277,26 +315,50 @@ mod tests {
     }
 
     #[test]
-    fn public_monitoring_does_not_require_a_security_receipt() {
+    fn only_exact_published_release_bytes_reach_public_scanning() {
         let (release, metadata, inventory, mapping) = saved_release();
+        let bytes = serde_json::to_vec(&metadata).unwrap();
         assert!(
             verify_public_release(
                 &release,
-                &serde_json::to_vec(&metadata).unwrap(),
+                &bytes,
+                &receipt(&inventory, &mapping),
                 &inventory,
                 &mapping
             )
             .is_ok()
         );
-    }
-
-    #[test]
-    fn only_exact_published_release_bytes_reach_public_scanning() {
-        let (release, metadata, inventory, mapping) = saved_release();
-        let bytes = serde_json::to_vec(&metadata).unwrap();
-        assert!(verify_public_release(&release, &bytes, &inventory, &mapping).is_ok());
-        assert!(verify_public_release(&release, &bytes, b"[]", &mapping).is_err());
-        assert!(verify_public_release(&release, &bytes, &inventory, b"[]").is_err());
+        assert!(
+            verify_public_release(
+                &release,
+                &bytes,
+                &receipt(&inventory, &mapping),
+                b"[]",
+                &mapping
+            )
+            .is_err()
+        );
+        assert!(
+            verify_public_release(
+                &release,
+                &bytes,
+                &receipt(&inventory, &mapping),
+                &inventory,
+                b"[]"
+            )
+            .is_err()
+        );
+        // Even a replacement with a matching GitHub asset digest must match the receipt.
+        assert!(
+            verify_public_release(
+                &release,
+                &bytes,
+                &receipt(b"other", &mapping),
+                &inventory,
+                &mapping
+            )
+            .is_err()
+        );
         for (field, replacement) in [
             ("id", json!(124)),
             ("prerelease", json!(true)),
@@ -318,6 +380,7 @@ mod tests {
                 verify_public_release(
                     &release,
                     &serde_json::to_vec(&metadata).unwrap(),
+                    &receipt(&inventory, &mapping),
                     &inventory,
                     &mapping
                 )
@@ -339,6 +402,7 @@ mod tests {
             verify_public_release(
                 &release,
                 &serde_json::to_vec(&metadata).unwrap(),
+                &receipt(&inventory, &mapping),
                 &inventory,
                 &mapping
             )

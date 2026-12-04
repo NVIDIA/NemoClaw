@@ -74,6 +74,9 @@ enum Action {
     ReleaseMonitorVerify {
         #[arg(long)]
         release_id: u64,
+        /// Local gate.json after verification of the tag workflow attestation.
+        #[arg(long)]
+        receipt: PathBuf,
         #[arg(long)]
         tag: String,
         #[arg(long)]
@@ -708,14 +711,21 @@ async fn main() -> Result<()> {
     }
     if let Action::ReleaseMonitorVerify {
         release_id,
+        receipt,
         tag,
         release_metadata,
         inventory,
         sboms,
     } = &cli.command
     {
-        let verification =
-            assessment_cli::monitor_verify(*release_id, tag, release_metadata, inventory, sboms);
+        let verification = assessment_cli::monitor_verify(
+            *release_id,
+            tag,
+            release_metadata,
+            receipt,
+            inventory,
+            sboms,
+        );
         if let Err(error) = &verification {
             eprintln!("{error}");
         }
