@@ -1240,7 +1240,6 @@ def _hash_text_and_mcp_digest(
     config_entry = f"{config_digest}  {config_path}\n"
     env_entry, env_snapshot = _sha256_entry(env_path, MAX_ENV_BYTES)
     current_mcp = _canonical_mcp_servers_digest(config_text)
-    state = mcp_state or McpHashState(current_mcp, current_mcp)
     return (
         config_entry + env_entry,
         config_snapshot,
