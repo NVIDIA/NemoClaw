@@ -13,9 +13,10 @@ ARG CODEX_ACP_LINUX_ARM64_0_11_1_INTEGRITY=sha512-I1f6WoSLbLlsWq4zH+vtwdoc4Y41mq
 FROM scratch AS reviewed-npm-archive
 ADD --chmod=0444 --checksum=sha256:5dbb86c71d07a1957f2e90734092dd6a58bdcd9ebc2d8d41ca1c6e6a21d364e1 https://registry.npmjs.org/npm/-/npm-12.0.2.tgz /npm-12.0.2.tgz
 FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e0586c7cf7726daaeabc1bea AS npm12
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20250419+deb13u1 curl=8.14.1-2+deb13u7 && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates=20250419+deb13u1 curl=8.14.1-2+deb13u7 python3=3.13.5-1 && rm -rf /var/lib/apt/lists/*
 COPY scripts/lib/install-openclaw-migration-runtimes.sh scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
 COPY scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-openclaw-dependency-overrides.mts /scripts/lib/
 COPY scripts/patch-bundled-npm-brace-expansion.mts scripts/patch-bundled-npm-tar.mts scripts/upgrade-bundled-npm.mts /scripts/
 COPY ci/reviewed-npm-audit.json /ci/reviewed-npm-audit.json
@@ -31,6 +32,8 @@ RUN node /scripts/patch-bundled-npm-brace-expansion.mts --npm-root /usr/local/li
 RUN node /scripts/lib/patch-bundled-npm-ip-address.mts --npm-root /usr/local/lib/node_modules/npm
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-undici.mts --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 FROM npm12 AS builder
 ENV NPM_CONFIG_AUDIT=false \
     NPM_CONFIG_FUND=false \
@@ -660,19 +663,16 @@ RUN --network=none set -eu; \
 FROM openclaw-managed-messaging-npm-cache-1 AS openclaw-managed-messaging-npm-cache
 
 FROM scratch AS openclaw-dependency-payload
-COPY scripts/lib/patch-openclaw-dependency-overrides.mts /scripts/lib/patch-openclaw-dependency-overrides.mts
 
-COPY agents/openclaw/openclaw-runtime/package.json /usr/local/lib/nemoclaw/openclaw-runtime/package.json
-COPY agents/openclaw/openclaw-runtime/package-lock.json /usr/local/lib/nemoclaw/openclaw-runtime/package-lock.json
+COPY agents/openclaw/openclaw-runtime/package.json agents/openclaw/openclaw-runtime/package-lock.json /usr/local/lib/nemoclaw/openclaw-runtime/
 COPY agents/openclaw/openclaw-migration-2026.9.5-runtime/package.json agents/openclaw/openclaw-migration-2026.9.5-runtime/package-lock.json /usr/local/lib/nemoclaw/openclaw-migrations/2026.9.5/
 COPY agents/openclaw/openclaw-migration-2026.9.7-runtime/package.json agents/openclaw/openclaw-migration-2026.9.7-runtime/package-lock.json /usr/local/lib/nemoclaw/openclaw-migrations/2026.9.7/
-COPY agents/openclaw/mcporter-runtime/package.json /usr/local/lib/nemoclaw/mcporter-runtime/package.json
-COPY agents/openclaw/mcporter-runtime/package-lock.json /usr/local/lib/nemoclaw/mcporter-runtime/package-lock.json
-COPY agents/openclaw/wechat-runtime/package.json /usr/local/lib/nemoclaw/wechat-runtime/package.json
-COPY agents/openclaw/wechat-runtime/package-lock.json /usr/local/lib/nemoclaw/wechat-runtime/package-lock.json
+COPY agents/openclaw/mcporter-runtime/package.json agents/openclaw/mcporter-runtime/package-lock.json /usr/local/lib/nemoclaw/mcporter-runtime/
+COPY agents/openclaw/wechat-runtime/package.json agents/openclaw/wechat-runtime/package-lock.json /usr/local/lib/nemoclaw/wechat-runtime/
 COPY ci/npm-audit-exceptions.json ci/reviewed-npm-audit.json /scripts/
-COPY scripts/lib/verify-openclaw-official-plugin.mts scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
+COPY scripts/lib/patch-openclaw-dependency-overrides.mts scripts/lib/verify-openclaw-official-plugin.mts scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts scripts/lib/reviewed-npm-audit.mts scripts/lib/openclaw-npm-remediation.mts scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/reviewed-npm-identity.mts /scripts/lib/
 COPY scripts/lib/patch-bundled-npm-undici.mts scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py scripts/lib/managed-worker-archive.mts scripts/lib/patch-openclaw-archive-ingress.mts scripts/lib/managed-backup-archive.mts scripts/lib/patch-openclaw-backup-archive.mts /scripts/lib/
 COPY --chmod=0555 scripts/lib/install-openclaw-optional-plugins.sh /scripts/lib/
 COPY scripts/lib/openclaw-legacy-migrations.mts scripts/lib/openclaw-legacy-session-admission.mts scripts/lib/openclaw-gateway-owner.mts /usr/local/lib/nemoclaw/
 COPY scripts/lib/verify-mcporter-audit.sh /scripts/lib/verify-mcporter-audit.sh
@@ -681,6 +681,7 @@ COPY ci/reviewed-npm-audit.json /ci/reviewed-npm-audit.json
 
 FROM npm12 AS openclaw-migration-runtime
 COPY --from=openclaw-dependency-payload /usr/local/lib/nemoclaw/openclaw-migrations/ /usr/local/lib/nemoclaw/openclaw-migrations/
+COPY --from=openclaw-dependency-payload /scripts/lib/ /scripts/lib/
 COPY scripts/lib/patch-openclaw-plugin-source-root.mts /scripts/lib/
 # Off-PATH JSON importers run only during gateway-down restores.
 # hadolint ignore=DL3059
@@ -701,6 +702,9 @@ COPY scripts/patch-openclaw-tool-catalog.mts /usr/local/lib/nemoclaw/patch-openc
 COPY scripts/lib/patch-openclaw-container-restart.mts scripts/lib/patch-openclaw-agent-message-input.mts /usr/local/lib/nemoclaw/
 COPY scripts/lib/patch-openclaw-npm12-pack-json.mts /usr/local/lib/nemoclaw/npm12.mts
 COPY scripts/lib/patch-openclaw-worker-proxy.mts scripts/lib/patch-openclaw-node-compile-cache.mts scripts/lib/patch-openclaw-plugin-source-root.mts /usr/local/lib/nemoclaw/
+COPY scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /usr/local/lib/nemoclaw/
+COPY scripts/lib/managed-worker-archive.mts /usr/local/lib/nemoclaw/
+COPY scripts/lib/managed-backup-archive.mts /usr/local/lib/nemoclaw/
 COPY scripts/lib/patch-openclaw-worker-device-approval.mts /usr/local/lib/nemoclaw/patch-openclaw-worker-device-approval.mts
 COPY scripts/lib/openclaw-device-patch-payloads.mts /usr/local/lib/nemoclaw/openclaw-device-patch-payloads.mts
 COPY scripts/lib/openclaw-mcp-retry-payloads.mts scripts/lib/patch-openclaw-worker-mcp-reliability.mts /usr/local/lib/nemoclaw/
@@ -796,7 +800,8 @@ RUN if [ -f /usr/local/share/nemoclaw/corporate-ca.pem ]; then \
     node /scripts/patch-bundled-npm-tar.mts --npm-root /usr/local/lib/node_modules/npm \
     && node /scripts/patch-bundled-npm-brace-expansion.mts --npm-root /usr/local/lib/node_modules/npm \
     && node /scripts/lib/patch-bundled-npm-ip-address.mts --npm-root /usr/local/lib/node_modules/npm \
-    && node /scripts/lib/patch-bundled-npm-undici.mts --npm-root /usr/local/lib/node_modules/npm
+    && node /scripts/lib/patch-bundled-npm-undici.mts --npm-root /usr/local/lib/node_modules/npm \
+    && node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 
 # Harden: remove unnecessary build tools and network probes from base image (#830)
 # Protect runtime tools before autoremove — the GHCR base may predate the
@@ -919,9 +924,8 @@ COPY --from=codex-acp-runtime /usr/local/lib/node_modules/@zed-industries/ /usr/
 COPY --from=codex-acp-runtime /usr/local/bin/codex-acp /usr/local/bin/codex-acp
 RUN command -v codex-acp >/dev/null
 
-# Matching official digest-pinned bases reuse graphs; others reinstall.
-# OPENCLAW_VERSION is the NemoClaw runtime build target; enforce the blueprint minimum.
-# Keep archive SRI, basename, local-only install, and cleanup checks.
+# Reuse protected bases; otherwise install reviewed locks above the blueprint minimum.
+# OPENCLAW_VERSION is the NemoClaw runtime build target; retain identity and cleanup.
 # hadolint ignore=DL3059,DL4006,DL3016,SC2015
 RUN --mount=type=secret,id=nemoclaw-mcporter-audit-receipt,required=false \
     --mount=type=secret,id=nemoclaw-mcporter-audit-raw-report,required=false \
@@ -1027,9 +1031,7 @@ RUN --mount=type=secret,id=nemoclaw-mcporter-audit-receipt,required=false \
         echo "ERROR: Base image has OpenClaw $CUR_VER, which is newer than reviewed target $OPENCLAW_VERSION" >&2; exit 1; \
     else \
         echo "INFO: Base image OpenClaw $CUR_VER lacks matching reviewed provenance; installing $OPENCLAW_VERSION"; \
-        # npm's atomic-move install can hit EROFS on overlayfs when the prior
-        # install spans image layers. Removing it first also prevents unreviewed
-        # files from surviving a same-version reinstall.
+        # Remove the old graph to avoid overlayfs EROFS and retained unreviewed files.
         rm -rf /usr/local/lib/node_modules/openclaw /usr/local/bin/openclaw; \
         node /scripts/lib/reviewed-npm-archive.mts --verify-lock \
             --lock-sha256 "$OPENCLAW_LOCK_SHA256" \
@@ -1047,6 +1049,7 @@ RUN --mount=type=secret,id=nemoclaw-mcporter-audit-receipt,required=false \
             --lockfile /usr/local/lib/nemoclaw/openclaw-runtime/package-lock.json \
             --install-root /usr/local/lib/nemoclaw/openclaw-runtime \
             --label "OpenClaw ${OPENCLAW_VERSION}"; \
+        node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/npm; \
         node /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/openclaw/scripts/postinstall-bundled-plugins.mjs; \
         mkdir -p /usr/local/lib/node_modules; \
         ln -s /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/openclaw /usr/local/lib/node_modules/openclaw; \
@@ -1077,23 +1080,11 @@ RUN --mount=type=secret,id=nemoclaw-mcporter-audit-receipt,required=false \
     rm -f /tmp/mcporter-npm-audit.json /tmp/mcporter-npm-audit-policy.json
 
 # Patch OpenClaw media fetch for proxy-only sandbox (#1755, #4687).
-# 1. Map strict media fetch exports to trusted-env-proxy mode. Direct
-#    DNS-pinned connections cannot cross the proxy-only sandbox network;
-#    local strict implementations retain their original behavior.
-# 2. Authorize only the proxy endpoint in the root-owned openclaw-proxy-url
-#    file. Image build and managed startup populate it from validated inputs.
-#    Process environment overrides cannot select another proxy; outside
-#    OpenShell, native SSRF validation remains.
-# 2b. Allow host.openshell.internal only in web_fetch's trusted proxy policy
-#     inside OpenShell after policy allows that host and port. Generic SSRF
-#     and direct fetch paths still reject private targets.
-# 4. Enable OpenClaw's managed proxy route for unconfigured strict fetches
-#    inside OpenShell. Target DNS and SSRF checks remain; explicit-proxy and
-#    direct mTLS policies keep their behavior.
-# Remove each patch when OpenClaw supplies the corresponding media proxy
-# selection, authoritative explicit-proxy validation, narrow host-gateway
-# web_fetch policy, or managed strict-fetch route. Build-time dist
-# classification fails on unknown or mixed shapes.
+# Strict exports use the managed proxy; local strict implementations stay native.
+# Authorize the root-owned proxy endpoint, ignoring env overrides; retain native SSRF outside OpenShell.
+# web_fetch admits the policy-authorized host gateway only in OpenShell's trusted-proxy mode.
+# Preserve DNS/SSRF, explicit-proxy and mTLS checks. Reject unknown or mixed dist layouts.
+# Remove each bridge after upstream supplies its corresponding control.
 # hadolint ignore=SC2016,DL3059,DL4006
 RUN set -eu; \
     OC_DIST=/usr/local/lib/node_modules/openclaw/dist; \
@@ -1108,6 +1099,7 @@ RUN set -eu; \
     }; \
     # The worker has separately verified minified copies of these modules. \
     node /usr/local/lib/nemoclaw/patch-openclaw-worker-proxy.mts "$OC_DIST"; \
+    node /scripts/lib/patch-openclaw-archive-ingress.mts "$OC_DIST" "$OC_VERSION"; \
     if [ "$OC_VERSION" = "2026.10.5" ]; then node /usr/local/lib/nemoclaw/patch-openclaw-node-compile-cache.mts "$OC_DIST"; node /usr/local/lib/nemoclaw/patch-openclaw-plugin-source-root.mts "$OC_DIST"; fi; \
     # --- Patch 1: rewrite fetch-guard export --- \
     fg_export="$(grep -RIlE --include='*.js' --include='*.mjs' --exclude='worker.mjs' 'export \{[^}]*withStrictGuardedFetchMode as [a-z]' "$OC_DIST" || true)"; \

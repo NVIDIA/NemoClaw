@@ -35,6 +35,92 @@ The reviewed audit wrapper reports lower-severity production findings and blocks
 
 The tar 7.5.22 decisions cover the reviewed OpenClaw 2026.10.5, 2026.9.5 and 2026.9.7 runtimes and the copy bundled with npm in the reviewed archive graph. Reassess the extraction paths when the callers or archive recipe change, and remove the entries by December 29, 2026. [Tar advisory follow-up](https://github.com/NVIDIA/NemoClaw/issues/14974)
 
+## Managed tar archive validation
+
+The managed archive guard is a temporary bridge for the pinned tar 7 callers.
+It covers OpenClaw 2026.10.5 and the retained 2026.9.5 and 2026.9.7 migration runtimes, including compiled worker and recovery copies.
+It also covers the npm 12.0.2 base installation used by all managed agent images and OpenClaw's private npm 12.2.1 installation.
+It changes no dependency version, advisory exception or expiry.
+
+`managed-archive.mts` stages file and stream input in private scratch storage.
+Stream staging completes before parsing, including pacote's integrity verification.
+Buffered npm consumers receive a validated snapshot without changing their synchronous entry-delivery semantics.
+`validate-managed-archive.py` checks raw framing, PAX records, names, sizes and entry types independently of node-tar.
+The consumers use the staged bytes and remove scratch after success or failure.
+Managed archive input must use raw tar or gzip compression.
+
+Current OpenClaw 2026.10.5 top-level backup commands use `openclaw-backup/patch.py`.
+That owner checks the original and patched module digests, independently canonicalizes the backup and runs verification or extraction in a child process.
+Restore publishes the extracted tree by rename after verification succeeds.
+Its helpers live outside `dist` so native postinstall preserves them.
+The archive-ingress patch leaves those top-level modules unchanged; its backup guards cover the retained migration releases and embedded worker copies.
+
+Those backup guards make verification, manifest inspection, SQLite inspection and restore consume one staged copy.
+CLI results retain the original archive path.
+The backup profile preserves long names, internal links, dangling internal links and explicitly reported external links.
+It rejects an unreported link that resolves outside the declared assets, including a link through a reported external link.
+Restore creates declared external links after file extraction and does not copy their targets.
+The package profile preserves npm's native exclusion of link entries and repeated file headers.
+Package and header profiles accept POSIX dot/separator aliases and same-type file or directory repetition.
+Every record still counts against the entry and path-work limits. Type changes remain rejected.
+The header and worker profiles reject links before node-tar sees them.
+Worker extraction retains the native manifest checks and reads the same staged bytes after verification.
+Project artifact and public-package bootstrap extraction also validate file input before parsing.
+Creation-only callers retain their native implementation; their inputs are filesystem entries or generated headers, rather than parsed external archive records.
+
+Validation limits are 64 GiB of input and expanded archive bytes, 100,000 entries, 4 KiB paths, 64 path components and 40 link hops.
+Workers retain the native 512 MiB input, 2 GiB file-payload and 64:1 expansion limits before parsing.
+Metadata records have a 1 MiB limit. Metadata and names together have a 64 MiB limit.
+The sum of path-prefix lengths has a 32 MiB limit to bound tar 7 reservation work.
+The validator child has a 120-second CPU limit and a 125-second wall deadline.
+Linux also limits its address space to 512 MiB. Tighter inherited limits remain effective.
+
+`patch-npm-archive-ingress.mts` verifies the original source hashes before changing pacote extraction, package-content inspection, libnpmdiff and node-gyp.
+Pacote validates before emptying the destination.
+Node-gyp verifies downloaded checksums before parsing and preserves an existing header cache when validation fails.
+`patch-openclaw-backup-archive.mts` checks reviewed migration function bodies and registers its emitted JavaScript helper and Python validator in OpenClaw's lifecycle inventory.
+Archived workers carry the same validator in their patched modules because they execute outside the installed distribution directory.
+The existing worker patch transaction restores the complete original native manifest before publishing a new content-addressed archive.
+Unknown caller shapes, incomplete patches and changed helper bytes fail the build.
+
+| Advisory family | Advisory IDs | Guard |
+|---|---|---|
+| Link resolution | GHSA-3wwj-8j6r-q339, GHSA-4pf9-5fpx-xmr6, GHSA-6wwr-g865-f46r, GHSA-gvrf-jx37-rjv5, GHSA-mhqm-9wj8-w7r4, GHSA-hqgx-p3r3-2cfg, GHSA-jmj2-9c5q-vw73 | Effective backup link-graph validation; native npm link exclusion; link rejection for headers, workers and artifact extraction. |
+| Metadata and reservations | GHSA-ffhw-4r4q-5cwv, GHSA-98v3-7xjr-fg83, GHSA-7c32-79xj-j3jp, GHSA-xm6h-2993-3ch9 | Reject global identity overrides and non-link link metadata; constrain links, depth, lengths and cumulative reservation work. |
+| Record framing | GHSA-mpg7-vg3p-wc3m, GHSA-rgjp-p5j7-w36x, GHSA-qv2w-fc3h-pm27, GHSA-p96f-8xj2-g85p | Check raw headers and length-delimited PAX records; reject pending-size metadata reapplication and ambiguous names. |
+| Names and sizes | GHSA-wpwg-r92p-fjjh, GHSA-ph3c-p786-j4rp | Reject NUL differentials, non-finite sizes and timestamps, and out-of-bounds values. |
+| Runtime compression capability | GHSA-72fp-85cc-g945 | Reject unsupported compression before node-tar's compression detection. |
+
+`openclaw-backup-archive.test.ts` and `managed-archive-ingress.test.ts` own deterministic guard cases.
+The real distribution harness exercises native npm, worker and backup consumers, including compiled worker copies, cleanup, byte substitution and valid retries.
+Configured-storage backup coverage applies to 2026.10.5; migration releases retain local backup coverage.
+`scripts/checks/verify-managed-archive-image.mts` runs those proofs in an immutable managed image without external network access.
+It inventories installed npm copies and checks the current and retained migration runtimes.
+Managed image CI invokes it on both architectures before accepting an image contract.
+
+GHSA-xm6h-2993-3ch9 tracks reservation of link targets separately from GHSA-7c32-79xj-j3jp.
+The shared archive guard tests cover USTAR, PAX and GNU link targets at 63, 64 and 65 raw components.
+The current native backup reader rejects targets above 256 components. The migration backup readers reject targets above 64.
+The caller proofs exercise backup files and configured storage, pacote extraction, local and downloaded node-gyp headers, workers, project artifacts and npm bootstrap, including embedded workers and the migration recovery copy.
+The npm proof counts tar reservations during extraction and checks that package listing and diff make none.
+Keep each caller open until its proof passes on the final Linux amd64 and arm64 image digests.
+The archive-guard maintainer records each caller's disposition in the advisory tracking issue for review by the security CODEOWNERS.
+For each PR image, copy the tested commit, platform and published digest from `contract.json` in the matching `managed-pr-contract-*` artifact. Pi publishes its contract under `managed-candidate-contract-*-pi-*`.
+Use the named proof fixture to identify the caller and archive supplier. Record its outcome from the same job's published-image verifier log.
+For callers that import tar, record the resolved manifest path and version from the npm proof's `tarCopies` or the file proof's `tarManifest` and `tarVersion`. If the log omits the caller's resolution, resolve tar from that caller's module in the tested image and read its manifest.
+For callers that embed tar, record the bundle path, archive member if applicable, and SHA-256 of the module containing tar from that image. Match those bytes to the integrity-locked OpenClaw package with the tested commit's patches applied. Read the tar pin from the upstream `pnpm-lock.yaml` at the release commit in that package's `dist/build-info.json`.
+Copy the graph ID and policy status from the matching `reviewed-npm-audit` artifact. Retain these values in the issue before the artifacts expire. Leave the disposition open when a field is unverified.
+
+These controls require final-image qualification and security review before advisory dispositions can close.
+The audit policy matches each advisory range to the installed version and reports findings below the blocking threshold.
+GHSA-xm6h-2993-3ch9 covers linkpath reservation amplification; GHSA-9hmx-4f52-v64x covers decompression buffering and queued entries.
+The guard bounds linkpath depth, reservation work, expanded bytes and entry count.
+Covered npm extraction, Node-header, backup, worker and artifact file consumers use 4 KiB compressed reads to limit synchronous inflation before backpressure.
+Those limits alone do not establish safe memory use or backpressure in every downstream tar consumer.
+The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
+Review routes remain the NemoClaw maintainers and security CODEOWNERS.
+Remove the bridge only after compatible downstream releases retire each tar 7 consumer and pass the same caller and final-image regressions without it.
+
 ## Managed messaging proxy address remediation
 
 - Advisory: [GHSA-jqcg-44mw-7w3h](https://github.com/advisories/GHSA-jqcg-44mw-7w3h) affects `proxy-addr@2.0.7`; `2.0.8` contains the reviewed fix.

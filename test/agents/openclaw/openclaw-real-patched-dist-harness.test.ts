@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
+import { qualifyArchiveCallers } from "../../helpers/openclaw-archive-caller-qualification";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -254,6 +255,12 @@ function dockerfilePatchCommand(dist: string): string {
     "# Native OpenClaw restart must reload",
   )
     .replaceAll("/usr/local/lib/node_modules/openclaw/dist", dist)
+
+    .replaceAll(
+      "/scripts/lib/patch-openclaw-archive-ingress.mts",
+      shellQuote(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-archive-ingress.mts")),
+    )
+
     .replaceAll(
       "/usr/local/lib/nemoclaw/patch-openclaw-plugin-source-root.mts",
       shellQuote(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-plugin-source-root.mts")),
@@ -266,6 +273,7 @@ function dockerfilePatchCommand(dist: string): string {
       "/usr/local/lib/nemoclaw/patch-openclaw-worker-proxy.mts",
       JSON.stringify(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-worker-proxy.mts")),
     )
+
     .replaceAll(
       "/usr/local/lib/nemoclaw/patch-openclaw-explicit-proxy.mts",
       shellQuote(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-explicit-proxy.mts")),
@@ -904,6 +912,7 @@ try {
 
           const dockerPatch = runDockerfilePatchBlock(dist, tmp, version);
           requireSpawnSuccess(dockerPatch, "apply Dockerfile OpenClaw patches");
+          qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot);
           requireRuntimeIncludes(
             dockerPatch.stdout,
             `Patch 2 applied to OpenClaw ${version}`,
