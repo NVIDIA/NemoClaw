@@ -21,6 +21,8 @@ mod agent_compatibility;
 mod container_service;
 #[path = "rust/deployment.rs"]
 mod deployment;
+#[path = "rust/discovery.rs"]
+mod discovery;
 #[path = "../../../test-support/docker_engine.rs"]
 mod docker_engine;
 #[path = "docker_fixture.rs"]

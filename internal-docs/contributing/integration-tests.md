@@ -46,6 +46,7 @@ On failure, read the OpenTofu diagnostic in the test output and check that the b
 
 Each production provider's `contract` binary, under `tests/contract`, applies its types through OpenTofu against fakes.
 Its coverage test is not ignored and runs with the unit tests; the remaining tests are ignored and run in the `contract` step.
+A type counts as tested when a file under `tests/contract` other than `main.rs`, which holds the coverage test, declares it as a configuration does: `data "kind" "name"` in HCL, or a `"kind":` key in JSON.
 
 Each `tests/contract` directory separates the two kinds of test:
 
@@ -75,15 +76,16 @@ Its modules run the `nemoclaw` types against fake Docker engines, SSH hosts, and
 | `hcl/runtime` | The vLLM, Ollama, and Ollama proxy runtime contracts, and the vLLM launch and requirements, computed from typed settings without any service |
 | `hcl/host` | Host checks against a fake engine, health endpoint, and model server: engine facts, image compatibility, container health by engine state, HTTP, or status file, and endpoint readiness; failed checks stop the plan |
 | `hcl/storage` | Retained credential storage keeps its authored or generated identity on its volume |
+| `hcl/ollama` | Ollama readiness and capacity through an isolated SSH simulator: a ready server exports its `inference_server` reference without a key, and capacity observes the memory the engine reports and finds room for the service |
 | `provider_protocol` | The fixture provider from `nemoclaw-fixture-provider`, and on Unix the provider against a fake Docker API: network and image planning, including prerequisite changes before saved-plan application |
 | `failures/service_capacity` | `vllm_capacity` through an isolated SSH simulator (shared-host overcommit, deferred reads, state kept after failed observations, and cleanup without capacity checks), and Ollama readiness and capacity rejecting a vLLM contract |
 | `failures/service_readiness` | Standalone service readiness; see [below](#standalone-service-readiness) |
 | `failures/service_storage` | Checks an invalid owner, an unchanged plan of intact storage, missing, foreign, or substituted storage, and a lost creation reply |
-| `failures/discovery` | Fabric requirements and compiled discovery that read image metadata |
+| `failures/discovery` | Fabric requirements read from image metadata: the configuration and the policy reads as separate inputs, and a `filesystem_read` that is not a list |
 | `replacement_cleanup` | On Unix, the plans and state the SDK reads after a container replacement whose cleanup is unfinished |
 | `gpu_requests` | On Unix, the device requests the bundled Docker provider sends a fake engine: one named GPU or a list of GPUs in `gpus` reaches Docker as one request for those IDs, in order, and reads back unchanged; and changing the GPUs replaces the container |
 | `readiness_refs` | Container-mode readiness exports the `inference_server` reference that registrations take, with the generated key's location as observed from the container |
-| `references` | A typed reference carries one resource's identity to another, replacement follows it, and a reference of another type fails validation |
+| `references` | A typed reference carries one resource's identity to another, and replacement follows it |
 
 `every_type_has_a_contract_test` requires a contract test for every type the provider serves, or an `ELSEWHERE` entry naming where it is tested instead.
 
@@ -135,6 +137,7 @@ NEMOCLAW_TEST_BUNDLE=/absolute/path/to/bundle \
 `pi_agent_lifecycle` runs the `hcl/agent` module, a `fabric_agent` that starts a Pi agent in a sandbox: planning does not start it, an unchanged apply does not restart it, a changed configuration replaces the sandbox, removing the agent stops it and keeps its sandbox, and a sandbox that is already gone takes its agent with it. A model changed inside the sandbox is not drift, and a stopped runtime starts again in the same sandbox.
 The tests in `failures/agent.rs` check failures: an invalid configuration fails validation at its field without repeating the value, a lost start reply is not retried and recovers in a replaced sandbox, an incomplete runtime check changes nothing, a changed agent without a new sandbox is refused, and a failed start keeps Fabric's message in a private file.
 On Unix, the `capabilities` test runs the `capabilities` module, which reads `fabric_harnesses` from a fake Docker engine's image metadata: a compatible image reports its runtime binaries; another platform, or a read policy without the runtime's paths, is unsupported; a missing image is unknown.
+The same module reads `fabric_harness`: the image's runtime launches the adapter with the binaries it declares, and the harness reference names the adapter, the image, and the adapter's catalog records.
 `every_fabric_type_has_a_contract_test` requires a contract test for every Fabric type.
 
 ## Integration Tests
@@ -163,6 +166,7 @@ The fixtures return protocol responses; they do not establish agent inference, n
 | Module | Checks |
 |---|---|
 | `deployment` | SDK and CLI lifecycles: the CLI's text and JSON results on a real bundle, a gateway change between plan and apply, interrupted creation, a sandbox startup failure reported through the CLI and recovered, admission and observation failures, credential redaction, and destroy after a failed first apply. The CLI's formatter tests and the SDK's reporting tests own the wording of each result and authored provider labels. One test applies a document with integrations, an authored inference API, native harness settings, grants, service exposures, and a tool limit; the CLI exports it, an unchanged reapply changes nothing, and each kind of observed drift stops plan and export without changes. Another changes a sandbox's service exposures, which keeps the sandbox and its agent |
+| `discovery` | Discovery reads in the SDK-compiled graph, through the bundle's host and Fabric providers against a fake engine: an image with the sandbox's adapter passes; one without the adapter fails the graph's postcondition; one without runtime metadata fails the plan; and an absent image passes as unavailable, because the plan pulls it before the reads that need its label |
 | `export_observations` | Export through provider refresh without the gateway's readiness checks or runtime probes, and export, preview, and teardown of a credentialed deployment without its secret. The SDK's unit tests own how observations become an exported document, including search scopes and observed drift. |
 | `fabric_deployment` | A runtime declaration missing from saved state, and a rejected first start whose message stays in the deployment's diagnostics, followed by a corrected document that replaces the sandbox |
 | `multi_agent` | Three OpenClaw agents: one agent's rejected start is reported alone and its retry replaces only it, and another owner's label on one sandbox stops every operation before it changes anything |
