@@ -217,6 +217,20 @@ Both targets release any model-cache mount first; shared host model files remain
 Failed teardown leaves resources for recovery. Later attempts use fresh UIDs and
 volumes; do not reapply an old attempt's state after cleanup.
 
+A cancelled job leaves the scenario's processes running, because GitHub signals
+only the step's shell. On Station and Spark, `Destroy` therefore:
+
+- Kills the test process and what it drives, and interrupts the `nemoclaw`
+  operation in progress once, so that OpenTofu saves what an apply created.
+  It kills an operation that still runs after 90 seconds.
+- When destroy fails after such an interruption, removes the attempt's
+  UID-labeled objects and its gateway's sandbox objects, running containers
+  included, and keeps the UID-labeled containers' last log lines in the
+  attempt's private `work/`.
+
+This cleanup has not run on a hardware runner yet; see
+[#15066](https://github.com/NVIDIA/NemoClaw/issues/15066).
+
 For persistent Nemotron vLLM cases, host provisioning can install the root-owned
 `/usr/local/libexec/colorunner-model-cache` helper. A successful cold run publishes
 its verified model files. Subsequent runs mount those files read-only into a
@@ -265,6 +279,15 @@ its selected case ID. Use the original executables:
 "$run/bundle/bin/nemoclaw" destroy --output json --progress off --state-dir "$run/deployment"
 NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
   "$run/e2e" hcl_live::docker_cleanup --exact --ignored --nocapture
+```
+
+An attempt whose `terraform.tfstate` is empty was killed during its first apply:
+destroy refuses it, and the state names none of its objects. Remove them by
+their labels, running containers included:
+
+```bash
+NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
+  "$run/e2e" hcl_live::interrupted_cleanup --exact --ignored --nocapture
 ```
 
 For a retained run with the host cache installed, release its mount after SDK

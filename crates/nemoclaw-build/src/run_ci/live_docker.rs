@@ -4,9 +4,7 @@
 //! remove only what this run created.
 
 use super::*;
-use nemoclaw_build::ci::live::{self, GatewayInputs};
-
-const UID_LABEL: &str = "nemoclaw.nvidia.com/uid";
+use nemoclaw_build::ci::live::{self, GatewayInputs, SANDBOX_NAMESPACE_LABEL, UID_LABEL};
 
 fn docker() -> Command {
     let mut command = Command::new("docker");
@@ -96,10 +94,6 @@ impl Drop for Owned {
     }
 }
 
-/// OpenShell's Docker driver labels each sandbox's containers and volumes
-/// with its `sandbox_label`, which NemoClaw sets to the gateway's name.
-const SANDBOX_NAMESPACE_LABEL: &str = "openshell.ai/sandbox-namespace";
-
 /// Selects the OpenShell sandbox objects of a deployment's managed gateway,
 /// named after its workspace.
 fn sandbox_filter(uid: &str) -> String {
@@ -107,26 +101,6 @@ fn sandbox_filter(uid: &str) -> String {
     let workspace = format!("nc-{}", &digest[..16]);
     format!("label={SANDBOX_NAMESPACE_LABEL}={workspace}-gateway")
 }
-
-/// Object kinds in removal order: Docker refuses to remove a volume or
-/// network that a container still uses.
-const RETAINED: [(&str, &[&str], &[&str]); 3] = [
-    (
-        "container",
-        &["container", "ls", "--all", "--quiet", "--filter"],
-        &["container", "rm", "--force"],
-    ),
-    (
-        "volume",
-        &["volume", "ls", "--quiet", "--filter"],
-        &["volume", "rm"],
-    ),
-    (
-        "network",
-        &["network", "ls", "--quiet", "--filter"],
-        &["network", "rm"],
-    ),
-];
 
 /// Remove each UID's labelled objects and its gateway's sandbox objects, then
 /// fail naming any sandbox object OpenShell left and anything that remains.
@@ -136,7 +110,7 @@ fn remove_retained(docker: impl Fn() -> Command, uids: &[String]) -> Result<()> 
     for uid in uids {
         let sandbox = sandbox_filter(uid);
         let owner = format!("label={UID_LABEL}={uid}");
-        for (kind, ls, _) in RETAINED {
+        for (kind, ls, _) in live::KINDS {
             problems.extend(
                 list(ls, &sandbox)
                     .unwrap_or_default()
@@ -144,24 +118,7 @@ fn remove_retained(docker: impl Fn() -> Command, uids: &[String]) -> Result<()> 
                     .map(|id| format!("{kind} {id} left in the sandbox namespace")),
             );
         }
-        for (_, ls, rm) in RETAINED {
-            for filter in [&sandbox, &owner] {
-                for id in list(ls, filter).unwrap_or_default() {
-                    let _ = docker().args(rm).arg(&id).stdout(Stdio::null()).status();
-                }
-            }
-        }
-        for (kind, ls, _) in RETAINED {
-            for filter in [&sandbox, &owner] {
-                match list(ls, filter) {
-                    Some(ids) => problems.extend(
-                        ids.into_iter()
-                            .map(|id| format!("{kind} {id} remains after removal")),
-                    ),
-                    None => problems.push(format!("cannot list {kind}s with {filter}")),
-                }
-            }
-        }
+        problems.extend(live::remove_forced(&docker, &[&sandbox, &owner]));
     }
     if problems.is_empty() {
         Ok(())
@@ -703,7 +660,7 @@ esac
     fn each_uid_loses_its_labelled_objects() {
         let directory = tempfile::tempdir().unwrap();
         let resources = format!(
-            "network n1 {UID_LABEL}=a\nvolume v1 {UID_LABEL}=a\ncontainer c1 {UID_LABEL}=a\n\
+            "network n1 {UID_LABEL}=a\nvolume v1 {UID_LABEL}=a\ncontainer c1 {UID_LABEL}=a running\n\
              volume v2 {UID_LABEL}=b\nvolume kept {UID_LABEL}=other\n"
         );
         let docker = fake_docker(directory.path(), &resources, "", "");

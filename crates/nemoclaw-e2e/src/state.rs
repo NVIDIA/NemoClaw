@@ -16,8 +16,13 @@ fn resources(directory: &Path) -> Vec<Value> {
 }
 
 /// Docker volumes retained in state, without reproducing each runtime's naming rules.
+/// None without a state file, or with the empty one that an interrupted first
+/// apply leaves.
 pub fn docker_volumes(directory: &Path) -> Vec<String> {
     let mut names = Vec::new();
+    if fs::read(directory.join("terraform.tfstate")).map_or(true, |state| state.is_empty()) {
+        return names;
+    }
     for resource in resources(directory)
         .iter()
         .filter(|r| r["mode"] == "managed")
@@ -259,6 +264,14 @@ fn successful_fabric_results_allow_adapter_owned_output_shapes() {
         let result = serde_json::json!({"status":"succeeded","output":output,"error":null});
         assert!(successful_invocation(&serde_json::to_vec(&result).unwrap()));
     }
+}
+
+#[test]
+fn an_empty_or_missing_state_retains_no_docker_volumes() {
+    let directory = tempfile::tempdir().unwrap();
+    assert!(docker_volumes(directory.path()).is_empty(), "missing state");
+    fs::write(directory.path().join("terraform.tfstate"), "").unwrap();
+    assert!(docker_volumes(directory.path()).is_empty(), "empty state");
 }
 
 #[test]

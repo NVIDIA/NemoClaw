@@ -18,12 +18,69 @@ pub fn docker_lines(command: &mut std::process::Command) -> Option<Vec<String>> 
     })
 }
 
+/// Labels a deployment's Docker objects with its UID.
+pub const UID_LABEL: &str = "nemoclaw.nvidia.com/uid";
+
+/// OpenShell's Docker driver labels each sandbox's containers and volumes
+/// with its `sandbox_label`, which NemoClaw sets to the gateway's name.
+pub const SANDBOX_NAMESPACE_LABEL: &str = "openshell.ai/sandbox-namespace";
+
+/// Object kinds in removal order, with their listing and forced removal:
+/// Docker refuses to remove a volume or network that a container still uses.
+pub const KINDS: [(&str, &[&str], &[&str]); 3] = [
+    (
+        "container",
+        &["container", "ls", "--all", "--quiet", "--filter"],
+        &["container", "rm", "--force"],
+    ),
+    (
+        "volume",
+        &["volume", "ls", "--quiet", "--filter"],
+        &["volume", "rm"],
+    ),
+    (
+        "network",
+        &["network", "ls", "--quiet", "--filter"],
+        &["network", "rm"],
+    ),
+];
+
+/// Remove what each filter selects, running containers included, and name
+/// what remains or cannot be listed.
+pub fn remove_forced(docker: impl Fn() -> std::process::Command, filters: &[&str]) -> Vec<String> {
+    let list = |args: &[&str], filter: &str| docker_lines(docker().args(args).arg(filter));
+    for (_, ls, rm) in KINDS {
+        for filter in filters {
+            for id in list(ls, filter).unwrap_or_default() {
+                let _ = docker()
+                    .args(rm)
+                    .arg(&id)
+                    .stdout(std::process::Stdio::null())
+                    .status();
+            }
+        }
+    }
+    let mut problems = Vec::new();
+    for (kind, ls, _) in KINDS {
+        for filter in filters {
+            match list(ls, filter) {
+                Some(ids) => problems.extend(
+                    ids.into_iter()
+                        .map(|id| format!("{kind} {id} remains after removal")),
+                ),
+                None => problems.push(format!("cannot list {kind}s with {filter}")),
+            }
+        }
+    }
+    problems
+}
+
 /// Remove one completed test deployment's retained objects without forcing containers.
 pub fn remove_retained(
     docker: impl Fn() -> std::process::Command,
     uid: &str,
 ) -> Result<(), String> {
-    let filter = format!("label=nemoclaw.nvidia.com/uid={uid}");
+    let filter = format!("label={UID_LABEL}={uid}");
     for kind in ["container", "volume", "network"] {
         let mut list = docker();
         list.args([kind, "ls", "--quiet"]);

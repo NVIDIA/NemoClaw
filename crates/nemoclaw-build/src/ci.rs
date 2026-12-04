@@ -193,6 +193,7 @@ impl Step {
     }
 }
 
+pub mod interrupt;
 pub mod live;
 pub mod timing;
 

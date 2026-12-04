@@ -14,6 +14,8 @@
 //! `middleware-effects.json` in the run's reports. The caller
 //! destroys the deployment, so cleanup also runs after a failed, cancelled, or
 //! timed-out job: `nemoclaw destroy --state-dir "$NEMOCLAW_HCL_RUN/deployment"`.
+//! A cancelled job leaves `case` running, so on a persistent runner the caller
+//! runs `scenario_stop` first, and `interrupted_cleanup` if destroy then fails.
 //! After `tofu test`, `case` reports how long each run block took, on stderr
 //! and in the GitHub job summary, because nextest shows nothing of a passing
 //! test.
@@ -47,6 +49,8 @@ async fn case() {
     for directory in [&reports, &work] {
         fs::create_dir_all(directory).unwrap();
     }
+    // For `scenario_stop`, after a cancelled job.
+    fs::write(work.join("case.pid"), std::process::id().to_string()).unwrap();
     // A registered case's document and scenario come from the case registry;
     // NEMOCLAW_HCL_TEST_DIRECTORY names a scenario outside it, such as a
     // manual case's, with NEMOCLAW_HCL_SCENARIO when its name differs.
@@ -296,6 +300,55 @@ fn write_results(case: &str, report: &str, reports: &Path) {
         serde_json::to_vec_pretty(&results).unwrap(),
     )
     .unwrap();
+}
+
+/// Before destroy, stop what a cancelled job left running; see
+/// `nemoclaw_build::ci::interrupt::stop`.
+#[test]
+#[ignore = "live: stop a cancelled scenario's processes before SDK destroy"]
+fn scenario_stop() {
+    use nemoclaw_build::ci::interrupt::{Outcome, stop};
+    let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
+    let case = fs::read_to_string(run.join("work/case.pid"))
+        .ok()
+        .and_then(|pid| pid.parse().ok());
+    // GitHub ends a cancelled job after five minutes, and destroy still follows.
+    let outcome = stop(case, &run.join("deployment"), Duration::from_secs(90)).unwrap();
+    eprintln!("The scenario's nemoclaw operations: {outcome:?}.");
+    if outcome != Outcome::Idle {
+        fs::write(run.join("reports/interrupted.json"), "{}").unwrap();
+    }
+}
+
+/// Remove what an interrupted apply left on this hardware runner, running
+/// containers included: destroy refuses it, and its state can miss them.
+#[test]
+#[ignore = "live: remove an interrupted apply's Docker objects from this hardware runner"]
+fn interrupted_cleanup() {
+    use nemoclaw_build::ci::live::{SANDBOX_NAMESPACE_LABEL, UID_LABEL, remove_forced};
+    assert_eq!(var("NEMOCLAW_HCL_PERSISTENT").as_deref(), Ok("true"));
+    let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
+    let document =
+        Document::parse(fs::File::open(var("NEMOCLAW_HCL_DOCUMENT").unwrap()).unwrap()).unwrap();
+    let owner = format!("label={UID_LABEL}={}", document.metadata.uid);
+    let sandbox = format!(
+        "label={SANDBOX_NAMESPACE_LABEL}={}-gateway",
+        document.workspace()
+    );
+    // Logs can hold secrets, so they stay in the run's private directory.
+    for id in docker_list(&["container", "ls", "--all", "--quiet", "--filter"], &owner) {
+        if let Ok(logs) = Command::new("docker")
+            .args(["logs", "--tail", "200", &id])
+            .output()
+        {
+            let _ = fs::write(
+                run.join(format!("work/interrupted-{id}.log")),
+                [logs.stdout, logs.stderr].concat(),
+            );
+        }
+    }
+    let problems = remove_forced(|| Command::new("docker"), &[&sandbox, &owner]);
+    assert!(problems.is_empty(), "{}", problems.join(", "));
 }
 
 #[test]
