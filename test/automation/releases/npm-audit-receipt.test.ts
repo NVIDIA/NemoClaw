@@ -455,7 +455,7 @@ function transitionConfigFixture(graph = transitionGraphFixture()) {
     severityThreshold: "high",
     exceptionFile: "policy.json",
     archiveGraphId: "archive-fixture",
-    archiveTarVersion: "7.5.21",
+    archiveTarVersion: "8.1.0",
     artifactDirectory: "artifacts",
     archivePackages: [],
     sourceNestedShrinkwrapPackages: [],

@@ -3176,13 +3176,32 @@ const LAST_PRESET = "openclaw-pricing";
 
 /**
  * Baseline entries that older releases shipped and NemoClaw later removed
- * because a built-in mechanism replaced them. They are not user additions, so a
- * rebuilt policy drops them, as a fresh onboarding would not create them.
+ * because a built-in mechanism replaced them, with the exact content every
+ * release shipped. A captured entry with that key is dropped only when it
+ * matches exactly; anything else may be operator-managed and is kept.
  */
-const RETIRED_BASELINE_POLICY_KEYS: Readonly<Record<string, readonly string[]>> = {
-  // Replaced by the native sandbox gateway loopback (#11695).
-  openclaw: ["openclaw_gateway_dialback"],
-};
+const RETIRED_BASELINE_POLICY_ENTRIES: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
+  {
+    openclaw: {
+      // Shipped unchanged in v0.0.65 through v0.0.124; replaced by the native
+      // sandbox gateway loopback (#11695).
+      openclaw_gateway_dialback: {
+        name: "openclaw_gateway_dialback",
+        endpoints: [18789, 18790].map((port) => ({
+          host: "10.200.0.2",
+          port,
+          access: "full",
+          tls: "skip",
+          allowed_ips: ["10.200.0.2"],
+        })),
+        binaries: [
+          { path: "/usr/local/bin/openclaw" },
+          { path: "/usr/local/bin/node" },
+          { path: "/usr/bin/node" },
+        ],
+      },
+    },
+  };
 
 function endpointPorts(endpoint: PolicyObject): string[] {
   const ports = Array.isArray(endpoint.ports) ? endpoint.ports : [endpoint.port];
@@ -3205,7 +3224,7 @@ function findEndpointTlsConflicts(networkPolicies: PolicyObject): EndpointTlsCon
       if (!isPolicyObject(endpoint) || typeof endpoint.host !== "string") continue;
       const tls = typeof endpoint.tls === "string" && endpoint.tls ? endpoint.tls : "auto";
       for (const port of endpointPorts(endpoint)) {
-        const route = `${endpoint.host.toLowerCase()}:${port}`;
+        const route = `${endpoint.host.replace(/\.$/u, "").toLowerCase()}:${port}`;
         const byTls = routes.get(route) ?? new Map<string, Set<string>>();
         const keys = byTls.get(tls) ?? new Set<string>();
         keys.add(policyKey);
@@ -3273,7 +3292,14 @@ function migrateConflictingRebuildPolicy(
   }
 
   const conflictKeys = new Set(conflicts.flatMap((conflict) => conflict.policyKeys));
-  const retiredKeys = new Set(RETIRED_BASELINE_POLICY_KEYS[agent] ?? []);
+  const retiredEntries = RETIRED_BASELINE_POLICY_ENTRIES[agent] ?? {};
+  const retiredKeys = new Set(
+    Object.keys(liveNetworkPolicies).filter(
+      (key) =>
+        retiredEntries[key] !== undefined &&
+        isDeepStrictEqual(liveNetworkPolicies[key], retiredEntries[key]),
+    ),
+  );
   const baselineKeys = new Set(Object.keys(baselineNetworkPolicies));
   const refreshedPresets = new Map<string, string[]>();
   for (const preset of listPresets({ agent })) {
@@ -3298,12 +3324,13 @@ function migrateConflictingRebuildPolicy(
   // conflicting route and the conflicting baseline entries. Everything else,
   // including preset-materialized pins and custom entries, stays as captured.
   const startingNetworkPolicies: PolicyObject = {};
+  const replacedKeys = new Set(refreshedKeys);
   for (const [key, entry] of Object.entries(liveNetworkPolicies)) {
     if (retiredKeys.has(key) || refreshedKeys.has(key)) continue;
-    startingNetworkPolicies[key] =
-      conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key])
-        ? baselineNetworkPolicies[key]
-        : entry;
+    const reset =
+      conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key]);
+    if (reset) replacedKeys.add(key);
+    startingNetworkPolicies[key] = reset ? baselineNetworkPolicies[key] : entry;
   }
   const merged = mergePresetNamesIntoPolicy(
     YAML.stringify({ ...liveDocument, network_policies: startingNetworkPolicies }),
@@ -3326,7 +3353,7 @@ function migrateConflictingRebuildPolicy(
       `Cannot rebuild sandbox '${sandboxName}': the rebuilt network policy is invalid. No sandbox resources were removed.`,
     );
   }
-  preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, refreshedKeys);
+  preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, replacedKeys);
   const remaining = findEndpointTlsConflicts(mergedNetworkPolicies);
   if (remaining.length > 0) {
     throw new Error(
@@ -3364,8 +3391,9 @@ function matchesReviewedEntry(captured: unknown, reviewed: unknown): boolean {
 }
 
 /**
- * Keep the IP pins a refreshed preset entry carried, such as the OpenRouter
- * pins materialized onto `openclaw-pricing`, so a refresh never widens egress.
+ * Keep the IP pins a replaced preset or baseline entry carried, such as the
+ * OpenRouter pins materialized onto `openclaw-pricing`, so a refresh never
+ * widens egress.
  */
 function preserveEndpointPins(
   live: PolicyObject,

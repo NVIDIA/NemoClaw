@@ -408,18 +408,7 @@ Use the recovery guidance that matches the reported check:
 
 A gateway that reports no live inference route does not stop the rebuild. Replacement onboarding configures and verifies the recorded route before it recreates the sandbox.
 
-<AgentOnly variant="openclaw,hermes">
-  A policy written by an older release can list the same host and port in two
-  entries with different TLS settings. Current OpenShell refuses that policy
-  when it creates a sandbox. Before it deletes the old sandbox, rebuild replaces
-  only the entries involved, and only when they still match the current
-  NemoClaw version apart from TLS settings and IP pins: it rebuilds each such
-  preset from the current preset file, resets each such baseline entry to the
-  current baseline, and removes retired baseline entries. Every other entry,
-  including custom or edited entries and IP pins, stays as captured. If a
-  conflict remains, rebuild stops before deletion and names the entries to
-  change.
-</AgentOnly>
+A policy written by an older release can list the same host and port in two entries with different TLS settings. Current OpenShell refuses that policy when it creates a sandbox. Before it deletes the old sandbox, rebuild replaces only the entries involved, and only when they still match the current NemoClaw version apart from TLS settings and IP pins: it rebuilds each such preset from the current preset file, resets each such baseline entry to the current baseline, and removes retired baseline entries. Every other entry, including custom or edited entries and IP pins, stays as captured. If a conflict remains, rebuild stops before deletion and names the entries to change.
 
 <AgentOnly variant="openclaw">
   The rebuild command preserves the mounted workspace and carries the complete
@@ -441,7 +430,7 @@ A gateway that reports no live inference route does not stop the rebuild. Replac
 </AgentOnly>
 
 <AgentOnly variant="hermes">
-The rebuild command transfers the complete Hermes native home, the complete current OpenShell policy, and managed MCP configuration while recreating the container.
+The rebuild command transfers the complete Hermes native home, the current OpenShell policy, and managed MCP configuration while recreating the container. Entries in that policy that route the same host and port with conflicting TLS settings are updated as described above.
 The opaque native-home transfer includes configuration values written through `nemohermes <name> config set`; NemoClaw does not select or merge individual configuration dotpaths.
 A capture failure stops before deletion; a restore or verification failure exits nonzero and preserves recovery state.
 For that one replacement create, NemoClaw adds baseline fields required by the current replacement image when they are absent from the live policy. Existing values, network keys, and same-name live network entries win, so host changes are not overwritten. NemoClaw does not save a desired-policy copy or enforce that handoff after OpenShell creates the sandbox.
@@ -521,8 +510,8 @@ When NemoClaw is ready to reopen dispatch and no operator drain remains, its roo
 <AgentOnly variant="deepagents">
   The rebuild command transfers the complete native home, including
   `config.toml`, `.mcp.json`, hooks, skills, memories, histories, packages, and
-  unknown files. It also passes the complete current OpenShell policy to
-  replacement creation.
+  unknown files. It also passes the current OpenShell policy to replacement
+  creation, after updating entries that route the same host and port with conflicting TLS settings as described above.
 </AgentOnly>
 
 ### Continue an Interrupted Replacement

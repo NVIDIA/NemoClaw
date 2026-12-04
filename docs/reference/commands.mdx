@@ -3679,7 +3679,7 @@ If that source cannot be read safely, rebuild stops before deletion even with `-
 NemoClaw carries the source entries only in the bounded rebuild transaction and does not persist a second MCP registry.
 NemoClaw rechecks the source, recorded gateway, resolved targets, policy, and provider identities immediately before deletion.
 Legacy, conflicting, or ambiguous bridge state stops before deletion and points to `mcp migrate` when conversion is available.
-Except for prepared legacy backup recovery, rebuild independently captures the complete current OpenShell policy and hands it to replacement creation.
+Except for prepared legacy backup recovery, rebuild independently captures the complete current OpenShell policy and hands it to replacement creation. If that policy routes the same host and port with conflicting TLS settings, rebuild first updates or refuses the entries involved, as described in [Rebuild While Preserving State](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state).
 NemoClaw sends the delete request and every deletion-confirmation lookup to the sandbox's exact recorded gateway.
 Across every rebuild path, NemoClaw does not attempt to stop local NIM until sandbox deletion is positively confirmed.
 It then attempts NIM cleanup on a best-effort basis.

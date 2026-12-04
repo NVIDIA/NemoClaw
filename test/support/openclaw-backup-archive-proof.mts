@@ -7,7 +7,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import { archive, record } from "../helpers/backup-archive-fixture.ts";
+import { archive, linkDepthEntries, record } from "../helpers/backup-archive-fixture.ts";
 
 const runtime = path.resolve(process.argv[2]!);
 const cli = path.join(runtime, "node_modules/openclaw/openclaw.mjs");
@@ -73,13 +73,7 @@ try {
     OPENCLAW_STATE_DIR: state,
     NODE_DISABLE_COMPILE_CACHE: "1",
   };
-  function run(
-    args: string[],
-    success = true,
-    expectedFailure = storageSupported
-      ? /global header changes member identity/
-      : /Global PAX headers cannot change entry identity/,
-  ) {
+  function run(args: string[], expectedFailure?: RegExp) {
     const started = Date.now();
     const remaining = Math.min(30_000, deadline - started);
     assert.ok(remaining > 0, "Backup caller proof exceeded its total deadline");
@@ -96,8 +90,9 @@ try {
     if (result.error) process.stderr.write(result.stderr.slice(-600));
     assert.ifError(result.error);
     assert.equal(result.signal, null);
-    assert.equal(result.status === 0, success, result.stderr);
-    if (!success) {
+    assert.equal(result.status === 0, !expectedFailure, result.stderr);
+    if (expectedFailure) {
+      assert.doesNotMatch(result.stdout + result.stderr, /unsettled top-level await/i);
       if (args.includes("--json")) {
         const failure = JSON.parse(result.stdout);
         assert.equal(failure.ok, false);
@@ -127,6 +122,8 @@ try {
           body: Buffer.from("saved"),
         },
         { name: asset + "/alias", type: "2", link: longName },
+        { name: asset + "/file", body: Buffer.from("saved") },
+        { name: asset + "/file-copy", type: "1", link: asset + "/file" },
         { name: asset + "/dangling", type: "2", link: "missing" },
         { name: external.entryPath, type: "2", link: external.linkpath },
       ],
@@ -148,6 +145,15 @@ try {
   const restoredConfigs = fs.globSync(path.join(modernTarget, "**/openclaw.json"));
   assert.equal(restoredConfigs.length, 1);
   assert.deepEqual(fs.readFileSync(restoredConfigs[0]!), fs.readFileSync(config));
+  // The CLI can retain its per-user temp root and log after the control restore.
+  // Snapshot those names so a leaked staging file on either route fails the proof.
+  const scratchBaseline = fs.readdirSync(scratch, { recursive: true }).sort();
+  const configBaseline = fs.readFileSync(config);
+  assert(
+    scratchBaseline.every((entry) =>
+      /^openclaw-\d+(?:[/\\]openclaw-\d{4}-\d{2}-\d{2}\.log)?$/.test(String(entry)),
+    ),
+  );
   const backupName = "20261202T120000Z-a1b2c3d4.tar.gz";
   const objectPath = path.join(store, "backups/test", backupName);
   fs.mkdirSync(path.dirname(objectPath), { recursive: true });
@@ -156,19 +162,89 @@ try {
     if (route === "download") fs.mkdirSync(target);
     const args =
       route === "local" ? [filename] : ["--from", "test", "--namespace", "test", backupName];
-    for (const bytes of [invalid, valid]) {
-      const success = bytes === valid;
+    for (const [bytes, denial] of [
+      [
+        invalid,
+        storageSupported
+          ? /global header changes member identity/
+          : /Global PAX headers cannot change entry identity/,
+      ],
+      [
+        gzipSync(
+          archive(
+            linkDepthEntries(storageSupported ? 257 : 65, "gnu", "2", asset + "/ln"),
+            manifest,
+          ),
+        ),
+        storageSupported ? /archive path exceeds limit/ : /Archive path exceeds its depth limit/,
+      ],
+      [valid, undefined],
+    ] as const) {
       fs.writeFileSync(filename, bytes);
       fs.writeFileSync(objectPath, bytes);
-      run(["backup", "verify", ...args], success);
-      run(["backup", "restore", ...args, "--target", target], success);
-      if (success) {
+      run(["backup", "verify", ...args], denial);
+      run(["backup", "restore", ...args, "--target", target], denial);
+      if (!denial) {
         assert.equal(fs.readFileSync(path.join(target, asset, "alias"), "utf8"), "saved");
         assert.equal(fs.readlinkSync(path.join(target, asset, "dangling")), "missing");
         assert.equal(fs.readlinkSync(path.join(target, external.entryPath)), external.linkpath);
         assert.equal(fs.existsSync(external.linkpath), false);
       } else if (fs.existsSync(target)) assert.deepEqual(fs.readdirSync(target), []);
-      assert.deepEqual(fs.readdirSync(scratch), []);
+      assert.deepEqual(fs.readdirSync(scratch, { recursive: true }).sort(), scratchBaseline);
+    }
+    if (storageSupported) {
+      for (const [layout, name, link] of [
+        ["target-is-ancestor", "root", "root/link"],
+        ["target-is-descendant", "link/leaf", "link"],
+      ] as const) {
+        const retryTarget = path.join(directory, `${route}-${layout}`);
+        if (route === "download") fs.mkdirSync(retryTarget);
+        const malformed = gzipSync(
+          archive(
+            [
+              { name: asset + "/" + name, body: Buffer.from("rejected") },
+              { name: asset + "/" + link, type: "1", link: asset + "/" + name },
+            ],
+            { ...manifest, externalSymbolicLinks: [] },
+          ),
+        );
+        fs.writeFileSync(filename, malformed);
+        fs.writeFileSync(objectPath, malformed);
+        const denial =
+          /Backup hardlink path cannot be an ancestor or descendant of its regular-file target/;
+        for (const command of [
+          ["backup", "verify", ...args, "--json"],
+          ["backup", "restore", ...args, "--target", retryTarget, "--json"],
+        ]) {
+          run(command, denial);
+          if (fs.existsSync(retryTarget)) assert.deepEqual(fs.readdirSync(retryTarget), []);
+          assert.deepEqual(fs.readFileSync(config), configBaseline);
+          assert.deepEqual(fs.readdirSync(scratch, { recursive: true }).sort(), scratchBaseline);
+        }
+        fs.writeFileSync(filename, valid);
+        fs.writeFileSync(objectPath, valid);
+        run(["backup", "verify", ...args, "--json"]);
+        run(["backup", "restore", ...args, "--target", retryTarget, "--json"]);
+        const file = path.join(retryTarget, asset, "file");
+        const alias = path.join(retryTarget, asset, "file-copy");
+        assert.equal(fs.readFileSync(alias, "utf8"), "saved");
+        assert.equal(fs.statSync(alias).ino, fs.statSync(file).ino);
+        assert.equal(fs.statSync(alias).dev, fs.statSync(file).dev);
+        assert.deepEqual(fs.readFileSync(config), configBaseline);
+        assert.deepEqual(fs.readdirSync(scratch, { recursive: true }).sort(), scratchBaseline);
+        console.log(
+          JSON.stringify({
+            advisory: "GHSA-98v3-7xjr-fg83",
+            layout,
+            route,
+            verify: "rejected",
+            restore: "rejected",
+            cleanup: "pass",
+            liveState: "preserved",
+            retryWithSiblingHardlink: "pass",
+          }),
+        );
+      }
     }
   }
   const cleanupHook = path.join(directory, "fail-staging-cleanup.mjs");
@@ -231,7 +307,6 @@ syncBuiltinESMExports();
   assert.equal(beforeRetry.contents, "saved");
   run(
     ["backup", "restore", filename, "--target", cleanupTarget, "--json"],
-    false,
     /Backup restore target directory must be empty/,
   );
   assert.deepEqual(observeRestoredPayload(restoredFile, restoredLinks), beforeRetry);
@@ -244,6 +319,7 @@ syncBuiltinESMExports();
   console.log(
     JSON.stringify({
       version,
+      advisory: "GHSA-xm6h-2993-3ch9",
       localVerifyRestore: "pass",
       configuredStorage: storageSupported ? "pass" : "not supported by this release",
       createRoundTrip: "pass",
