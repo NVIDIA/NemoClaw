@@ -403,7 +403,7 @@ When a pull request changes no image input since a `v1` commit that pushed the l
 
 Each platform starts its jobs after its own build; it does not wait for the other platforms.
 Superseded pull request runs are cancelled, and their checks report as cancelled rather than failed.
-CI / Bundle also cancels a copied pull request branch's run when `copy-pr-bot` pushes a newer head to that branch, including a hardware job that is waiting for a runner or running on one; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).
+CI / Bundle also cancels a copied pull request branch's run when `copy-pr-bot` pushes a newer head to that branch, including a hardware job that waits for a runner or runs on one; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).
 In CI / Bundle and the image workflow, each `v1` push runs in its own concurrency group: it starts without waiting for an earlier push and is never cancelled, so every `v1` commit gets its checks and pushed images.
 GPU case jobs from `v1` pushes, manual runs, and different pull requests wait in the GPU runner queue; none cancels another.
 Manual runs are not cancelled; documentation and dependency pushes finish.
