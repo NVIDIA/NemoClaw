@@ -3359,6 +3359,23 @@ function migrateConflictingRebuildPolicy(
       `Cannot rebuild sandbox '${sandboxName}': the rebuilt network policy is invalid. No sandbox resources were removed.`,
     );
   }
+  // Refreshing npm must not turn an inspected OpenClaw registry route into the
+  // npm compatibility pass-through when the captured policy did not have it.
+  const capturedNpmBaseline = liveNetworkPolicies[OPENCLAW_NPM_BASELINE_KEY];
+  if (
+    npmRefreshed &&
+    capturedNpmBaseline !== undefined &&
+    !isNpmCompatibilityOverlay(
+      capturedNpmBaseline,
+      baselineNetworkPolicies[OPENCLAW_NPM_BASELINE_KEY],
+      [liveNetworkPolicies[OPENCLAW_NPM_PRESET_KEY]],
+    ) &&
+    !matchesReviewedEntry(mergedNetworkPolicies[OPENCLAW_NPM_BASELINE_KEY], capturedNpmBaseline)
+  ) {
+    throw new Error(
+      `Cannot rebuild sandbox '${sandboxName}': refreshing its npm preset would switch OpenClaw's npm registry route from inspected requests to full pass-through, which its current policy does not allow. To keep inspection, run \`nemoclaw ${sandboxName} policy remove npm\`, then \`nemoclaw ${sandboxName} rebuild --yes\`, then add npm back with \`nemoclaw ${sandboxName} policy add npm\`, which shows the pass-through it enables. No sandbox resources were removed.`,
+    );
+  }
   // Composition may rewrite entries it does not own, for example the Personal
   // web normalization. Restore every captured entry outside the managed set,
   // where npm's baseline overlay belongs to the refreshed npm preset.
@@ -3427,8 +3444,8 @@ function matchesReviewedEntry(captured: unknown, reviewed: unknown): boolean {
 
 /**
  * Keep the IP pins a replaced preset or baseline entry carried, such as the
- * OpenRouter pins materialized onto `openclaw-pricing`, so a refresh never
- * widens egress.
+ * OpenRouter pins materialized onto `openclaw-pricing` or a narrowed
+ * `local_inference` route, so a refresh never widens egress.
  */
 function preserveEndpointPins(
   live: PolicyObject,
@@ -3440,8 +3457,10 @@ function preserveEndpointPins(
     const after = merged[key];
     if (!isPolicyObject(before) || !isPolicyObject(after)) continue;
     if (!Array.isArray(before.endpoints) || !Array.isArray(after.endpoints)) continue;
+    // The captured pins always win, so a replacement keeps a narrower
+    // captured restriction instead of taking the preset's broader ranges.
     for (const endpoint of after.endpoints) {
-      if (!isPolicyObject(endpoint) || endpoint.allowed_ips !== undefined) continue;
+      if (!isPolicyObject(endpoint)) continue;
       const pinned = before.endpoints.find(
         (candidate) =>
           isPolicyObject(candidate) &&

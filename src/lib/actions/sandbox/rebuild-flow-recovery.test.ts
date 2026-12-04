@@ -366,7 +366,25 @@ describe("rebuildSandbox flow: recovery", () => {
     >;
     legacy.network_policies = {
       ...(legacy.network_policies as Record<string, unknown>),
-      ...parseNetworkPolicies(policies.loadPresetForAgent("npm", { agent: "openclaw" }))!,
+      ...Object.fromEntries(
+        Object.entries(
+          parseNetworkPolicies(policies.loadPresetForAgent("brew", { agent: "openclaw" }))!,
+        ).map(([key, entry]) => [
+          key,
+          {
+            ...(entry as Record<string, unknown>),
+            endpoints: (entry as { endpoints: Array<Record<string, unknown>> }).endpoints.map(
+              (endpoint) =>
+                ["raw.githubusercontent.com", "github.com"].includes(String(endpoint.host))
+                  ? { ...endpoint, tls: "skip" }
+                  : endpoint,
+            ),
+          },
+        ]),
+      ),
+      ...parseNetworkPolicies(
+        policies.loadPresetForAgent("openclaw-pricing", { agent: "openclaw" }),
+      )!,
     };
     const legacyPolicy = YAML.stringify(legacy);
     expect(policies.findEndpointTlsConflicts(parseNetworkPolicies(legacyPolicy)!).length).toBe(1);

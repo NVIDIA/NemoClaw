@@ -52,7 +52,7 @@ import {
 
 const temporaryDirectories: string[] = [];
 
-/** A live policy left by an older release: npm entries appended without reconciliation. */
+/** A live policy left by an older release: brew (TLS skipped on GitHub) and pricing appended. */
 function legacyConflictingPolicy(): string {
   const document = YAML.parse(resolveAgentBaselinePolicy("openclaw")!.content) as Record<
     string,
@@ -60,7 +60,23 @@ function legacyConflictingPolicy(): string {
   >;
   document.network_policies = {
     ...(document.network_policies as Record<string, unknown>),
-    ...parseNetworkPolicies(loadPresetForAgent("npm", { agent: "openclaw" }))!,
+    ...Object.fromEntries(
+      Object.entries(parseNetworkPolicies(loadPresetForAgent("brew", { agent: "openclaw" }))!).map(
+        ([key, entry]) => [
+          key,
+          {
+            ...(entry as Record<string, unknown>),
+            endpoints: (entry as { endpoints: Array<Record<string, unknown>> }).endpoints.map(
+              (endpoint) =>
+                ["raw.githubusercontent.com", "github.com"].includes(String(endpoint.host))
+                  ? { ...endpoint, tls: "skip" }
+                  : endpoint,
+            ),
+          },
+        ],
+      ),
+    ),
+    ...parseNetworkPolicies(loadPresetForAgent("openclaw-pricing", { agent: "openclaw" }))!,
   };
   return YAML.stringify(document);
 }

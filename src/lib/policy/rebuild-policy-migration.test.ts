@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { isDeepStrictEqual } from "node:util";
+
 import YAML from "yaml";
 import { describe, expect, it } from "vitest";
 
@@ -36,14 +38,13 @@ function legacyBrewEntry(): PolicyObject {
 }
 
 /**
- * The live policy an older release left: the baseline with preset entries
- * appended directly, without the current compatibility reconciliation.
+ * The live policy an older release left: the baseline with the brew and
+ * pricing presets appended directly, where brew still skips TLS on GitHub.
  */
 function legacyLivePolicy(extra: PolicyObject = {}): string {
   const document = baselineDocument();
   document.network_policies = {
     ...(document.network_policies as PolicyObject),
-    ...presetEntries("npm"),
     ...legacyBrewEntry(),
     ...presetEntries("openclaw-pricing"),
     ...extra,
@@ -93,13 +94,12 @@ describe("migrateConflictingRebuildPolicy", () => {
     const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
 
     expect(result.migrated).toBe(true);
-    expect(result.refreshedPresets).toEqual(["brew", "npm", "openclaw-pricing"]);
+    expect(result.refreshedPresets).toEqual(["brew", "openclaw-pricing"]);
     expect(result.keptCustomPolicies).toEqual([]);
     const rebuilt = networkPoliciesOf(result.policy);
     expect(findEndpointTlsConflicts(rebuilt)).toEqual([]);
     expect(Object.keys(rebuilt)).toEqual(
       expect.arrayContaining([
-        ...parsePresetPolicyKeys(loadPresetForAgent("npm", { agent: "openclaw" })),
         ...parsePresetPolicyKeys(loadPresetForAgent("brew", { agent: "openclaw" })),
         ...parsePresetPolicyKeys(loadPresetForAgent("openclaw-pricing", { agent: "openclaw" })),
       ]),
@@ -156,12 +156,12 @@ describe("migrateConflictingRebuildPolicy", () => {
     const mirror = {
       mirror: {
         name: "mirror",
-        endpoints: [{ host: "registry.npmjs.org", port: 443, tls: "terminate" }],
+        endpoints: [{ host: "raw.githubusercontent.com", port: 443, tls: "terminate" }],
       },
     };
     expect(() =>
       migrateConflictingRebuildPolicy("upg-old", legacyLivePolicy(mirror), "openclaw"),
-    ).toThrow(/registry\.npmjs\.org:443 \(.*mirror.*\).*No sandbox resources were removed/u);
+    ).toThrow(/raw\.githubusercontent\.com:443 \(.*mirror.*\).*No sandbox resources were removed/u);
   });
 
   it("keeps the OpenRouter pins on a refreshed openclaw-pricing entry", () => {
@@ -238,26 +238,29 @@ describe("migrateConflictingRebuildPolicy", () => {
     ).toThrow(/raw\.githubusercontent\.com:443 \(.*brew.*\).*did not replace them/u);
   });
 
-  it("keeps the IP pins on a conflicting baseline entry it resets", () => {
-    const document = YAML.parse(legacyLivePolicy()) as {
-      network_policies: Record<string, { endpoints: Array<Record<string, unknown>> }>;
-    };
-    document.network_policies.npm_registry.endpoints =
-      document.network_policies.npm_registry.endpoints.map((endpoint) =>
-        endpoint.host === "registry.npmjs.org"
-          ? { ...endpoint, allowed_ips: ["198.51.100.4"] }
-          : endpoint,
-      );
+  it("keeps the IP pins on a captured npm overlay it resets", () => {
+    const composed = YAML.parse(
+      mergePresetNamesIntoPolicy(YAML.stringify(baselineDocument()), ["npm"], { agent: "openclaw" })
+        .policy,
+    ) as { network_policies: Record<string, { endpoints: Array<Record<string, unknown>> }> };
+    composed.network_policies.npm_registry.endpoints =
+      composed.network_policies.npm_registry.endpoints.map((endpoint) => ({
+        ...endpoint,
+        allowed_ips: ["198.51.100.4"],
+      }));
+    composed.network_policies.npm_yarn.endpoints = composed.network_policies.npm_yarn.endpoints.map(
+      ({ tls: _tls, ...endpoint }) => endpoint,
+    );
 
-    const result = migrateConflictingRebuildPolicy("upg-old", YAML.stringify(document), "openclaw");
+    const result = migrateConflictingRebuildPolicy("upg-old", YAML.stringify(composed), "openclaw");
 
     const rebuilt = networkPoliciesOf(result.policy);
     expect(findEndpointTlsConflicts(rebuilt)).toEqual([]);
     const endpoints = (rebuilt.npm_registry as { endpoints: Array<Record<string, unknown>> })
       .endpoints;
     expect(
-      endpoints.find((endpoint) => endpoint.host === "registry.npmjs.org")?.allowed_ips,
-    ).toEqual(["198.51.100.4"]);
+      endpoints.every((endpoint) => isDeepStrictEqual(endpoint.allowed_ips, ["198.51.100.4"])),
+    ).toBe(true);
   });
 
   it("keeps an entry with a retired key unless it matches the shipped content", () => {
@@ -322,5 +325,49 @@ describe("migrateConflictingRebuildPolicy", () => {
 
     expect(result.migrated).toBe(true);
     expect(networkPoliciesOf(result.policy).corp).toEqual(corp.corp);
+  });
+
+  it("keeps a captured pin that is narrower than the current preset's", () => {
+    const local = structuredClone(presetEntries("local-inference")) as {
+      local_inference: { endpoints: Array<Record<string, unknown>> };
+    };
+    local.local_inference.endpoints = local.local_inference.endpoints.map((endpoint) => ({
+      ...endpoint,
+      tls: "skip",
+      allowed_ips: ["10.200.0.2/32"],
+    }));
+    const probe = {
+      probe: { name: "probe", endpoints: [{ host: "host.openshell.internal", port: 8081 }] },
+    };
+
+    const result = migrateConflictingRebuildPolicy(
+      "upg-old",
+      legacyLivePolicy({ ...(local as unknown as PolicyObject), ...probe }),
+      "openclaw",
+    );
+
+    expect(result.refreshedPresets).toContain("local-inference");
+    const endpoints = (
+      networkPoliciesOf(result.policy).local_inference as {
+        endpoints: Array<Record<string, unknown>>;
+      }
+    ).endpoints;
+    expect(endpoints.map((endpoint) => endpoint.allowed_ips)).toEqual(
+      endpoints.map(() => ["10.200.0.2/32"]),
+    );
+  });
+
+  it("stops before deletion when refreshing npm would turn inspected registry access into pass-through", () => {
+    const document = YAML.parse(legacyLivePolicy()) as { network_policies: PolicyObject };
+    document.network_policies = { ...document.network_policies, ...presetEntries("npm") };
+    const live = YAML.stringify(document);
+    const before = (
+      networkPoliciesOf(live).npm_registry as { endpoints: Array<Record<string, unknown>> }
+    ).endpoints;
+    expect(before.some((endpoint) => endpoint.protocol === "rest")).toBe(true);
+
+    expect(() => migrateConflictingRebuildPolicy("upg-old", live, "openclaw")).toThrow(
+      /inspected requests to full pass-through.*policy remove npm.*No sandbox resources were removed/u,
+    );
   });
 });
