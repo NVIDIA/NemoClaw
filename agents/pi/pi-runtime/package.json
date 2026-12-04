@@ -8,7 +8,7 @@
     "@earendil-works/pi-coding-agent": "0.84.1"
   },
   "overrides": {
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "undici@>=8.0.0 <8.12.2": "8.12.2",
     "ws": "8.23.0"
   },
