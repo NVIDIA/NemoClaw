@@ -424,6 +424,9 @@ describe("Hermes accepted replacement recovery", () => {
       "Recovered replacement cleanup is incomplete; the replacement journal was retained.",
     );
     expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("resolve the shared credential conflict before retrying"),
+    );
+    expect(console.error).toHaveBeenCalledWith(
       "  Retry `nemoclaw alpha rebuild --yes`; the accepted replacement will not be restored again.",
     );
 
@@ -477,6 +480,9 @@ describe("Hermes accepted replacement recovery", () => {
       "Recovered replacement cleanup is incomplete; the recovery marker was retained.",
     );
     expect(console.error).toHaveBeenCalledWith(`  Backup is preserved at: ${recoveryBackupPath}`);
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("resolve the shared credential conflict before retrying"),
+    );
     expect(console.error).toHaveBeenCalledWith(
       "  Retry `nemoclaw alpha rebuild --yes`; the accepted replacement will not be restored again.",
     );

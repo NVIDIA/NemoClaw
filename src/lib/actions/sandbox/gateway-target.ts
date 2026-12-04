@@ -9,10 +9,21 @@ import {
   type SandboxGatewayBinding,
 } from "../../onboard/gateway-binding";
 import * as registry from "../../state/registry";
-import { findSandboxAcrossGatewayRoots } from "../../state/registry/cross-port";
+import { findSandboxAcrossGatewayRoots, isSameRegistryFile } from "../../state/registry/cross-port";
 
 export function getKnownSandboxTarget(sandboxName: string): registry.SandboxEntry | null {
   return findSandboxAcrossGatewayRoots(sandboxName)?.entry ?? null;
+}
+
+export function gatewayRegistryCommand(command: string, port = GATEWAY_PORT): string {
+  return `NEMOCLAW_GATEWAY_PORT=${port} ${command}`;
+}
+
+export function getSandboxRegistryLocation(sandboxName: string): "current" | number | null {
+  const hit = findSandboxAcrossGatewayRoots(sandboxName);
+  if (!hit) return null;
+  if (isSameRegistryFile(hit.registryFile, registry.REGISTRY_FILE)) return "current";
+  return hit.registryGatewayPort ?? null;
 }
 
 export function listPersistedSandboxTargets(): registry.SandboxEntry[] {

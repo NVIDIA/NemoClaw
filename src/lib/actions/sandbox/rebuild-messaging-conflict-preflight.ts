@@ -4,23 +4,12 @@
 /**
  * Rebuild-time messaging credential conflict preflight (#5954).
  *
- * A `channels start`/rebuild that shares a messaging credential (e.g. the same
- * Microsoft Teams app) with another sandbox used to surface the conflict only
- * during the recreate (`onboard --resume`) phase — i.e. AFTER the original
- * sandbox had already been backed up and destroyed. The recreate then aborted
- * on the conflict, leaving the sandbox permanently lost with only a manual
- * snapshot-restore recovery path. That is a regression of the rebuild
- * non-atomicity boundary (#2273): a failed preflight must occur before any
- * destructive backup/delete.
- *
- * Running the shared conflict guard here, against the already-staged rebuild
- * plan and before backup/delete, aborts with the sandbox still intact.
- *
- * The guard is run with non-interactive (abort-on-conflict) semantics on
- * purpose: the downstream recreate already runs it non-interactively, so an
- * interactive "continue anyway" could never have survived the recreate guard
- * anyway. Aborting before destroy is therefore both safe and faithful to the
- * effective behavior, and it avoids leaving a half-destroyed sandbox.
+ * Check the staged plan before backup and deletion so a conflict leaves the
+ * original sandbox intact (#2273). Recreation checks the credentials again.
+ * Both checks run non-interactively. Only the rebuild offered by
+ * `channels add --force` can carry a verified match for the accepted peer,
+ * channel and credential hashes through both checks. An unaccepted match,
+ * an incomplete required check or a pre-enable hook conflict stops the rebuild.
  */
 
 import type { SandboxMessagingPlan } from "../../messaging/manifest";

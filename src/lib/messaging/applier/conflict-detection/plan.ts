@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { SandboxMessagingPlan } from "../../manifest";
+import { CHANNEL_CREDENTIAL_ENV_KEYS } from "./manifest-metadata";
 import type { ConflictRequest } from "./types";
 
 /**
@@ -21,7 +22,7 @@ export function getActiveChannelIdsFromPlan(plan: SandboxMessagingPlan): string[
  * Return credential hashes keyed by providerEnvKey from a compiled plan,
  * optionally scoped to a single channel.
  *
- * Only bindings that carry a `credentialHash` are included. When `channelId`
+ * Only available bindings with a saved hash are included. When `channelId`
  * is provided only that channel's bindings are returned, which prevents
  * hashes from other channels in the same sandbox from contaminating
  * single-channel conflict comparisons.
@@ -33,7 +34,7 @@ export function getCredentialHashesFromPlan(
   const hashes: Record<string, string> = {};
   for (const b of plan.credentialBindings) {
     if (channelId !== undefined && b.channelId !== channelId) continue;
-    if (b.credentialHash) hashes[b.providerEnvKey] = b.credentialHash;
+    if (b.credentialAvailable && b.credentialHash) hashes[b.providerEnvKey] = b.credentialHash;
   }
   return hashes;
 }
@@ -67,4 +68,23 @@ export function planToConflictChannelRequests(plan: SandboxMessagingPlan): Confl
     channel,
     credentialHashes,
   }));
+}
+
+/** Derive the same local completeness and peer comparisons for a forced add and its rebuild. */
+export function planCredentialConflictChecks(plan: SandboxMessagingPlan): {
+  incompleteChannels: string[];
+  requests: ConflictRequest[];
+} {
+  const requests = new Map(
+    planToConflictChannelRequests(plan).map((request) => [request.channel, request]),
+  );
+  const incompleteChannels: string[] = [];
+  for (const channel of getActiveChannelIdsFromPlan(plan)) {
+    const hashes = requests.get(channel)?.credentialHashes;
+    if (CHANNEL_CREDENTIAL_ENV_KEYS[channel]?.some((key) => !hashes?.[key])) {
+      incompleteChannels.push(channel);
+      requests.delete(channel);
+    }
+  }
+  return { incompleteChannels, requests: [...requests.values()] };
 }

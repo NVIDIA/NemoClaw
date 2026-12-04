@@ -16,17 +16,18 @@
 import type { ConflictRegistry, ConflictRegistryEntry } from "../messaging/applier";
 import {
   createMessagingPreEnableHookInputs,
-  findChannelConflictsFromPlan,
-  getActiveChannelIdsFromPlan,
+  describeCredentialConflict,
+  findChannelConflicts,
+  planCredentialConflictChecks,
   MessagingSetupApplier,
 } from "../messaging/applier";
-import { createBuiltInChannelManifestRegistry } from "../messaging/channels/built-ins";
+import { isAcceptedMessagingConflict } from "../messaging/applier/conflict-detection/accepted-conflicts";
 import {
   isMessagingHookConflictError,
   runMessagingHook,
   type MessagingHookRegistry,
 } from "../messaging/hooks";
-import type { MessagingChannelId, SandboxMessagingPlan } from "../messaging/manifest";
+import type { SandboxMessagingPlan } from "../messaging/manifest";
 import { createMessagingHostForwardPreEnableHookRegistry } from "./messaging-host-forward";
 
 export interface MessagingConflictGuardDeps {
@@ -69,31 +70,17 @@ function abortIncompleteConflictCheck(
   const message = error instanceof Error ? error.message : String(error);
   deps.error(`  Could not verify ${check}: ${message}`);
   deps.error(
-    "  Aborting: restore messaging registry access and rerun. Onboarding and rebuild do not support a conflict override.",
+    "  Aborting: restore messaging registry access and rerun. An incomplete check must succeed before onboarding or rebuild can continue.",
   );
   return abort(deps);
 }
 
-function findChannelsWithIncompleteCredentialHashes(plan: SandboxMessagingPlan): string[] {
-  const activeChannelIds = new Set(getActiveChannelIdsFromPlan(plan));
-  const manifestRegistry = createBuiltInChannelManifestRegistry();
-
-  return [...activeChannelIds].filter((channelId) => {
-    const manifest = manifestRegistry.get(channelId as MessagingChannelId);
-    return manifest?.credentials.some((credential) => {
-      const binding = plan.credentialBindings.find(
-        (entry) =>
-          entry.channelId === channelId && entry.providerEnvKey === credential.providerEnvKey,
-      );
-      return !binding?.credentialHash;
-    });
-  });
-}
-
 /**
- * Run both conflict axes and abort when a hard conflict is found. Calls the
- * injected `exit` and never returns when a credential conflict or an
- * abort-on-failure hook conflict is found.
+ * Recheck active channels against the registry. The rebuild offered by
+ * `channels add --force` can proceed with a credential match it verifies
+ * again for the accepted peer, channel and hashes. An unaccepted match or
+ * an incomplete required check aborts. Channel pre-enable hooks still run
+ * and enforce their own conflict rules.
  */
 export async function enforceMessagingChannelConflicts(
   deps: MessagingConflictGuardDeps,
@@ -119,30 +106,29 @@ export async function enforceMessagingChannelConflicts(
   // Axis 1: credential-scoped conflict (#1953). Every active credential-bearing
   // channel must carry complete hashes so onboarding and rebuild fail closed.
   if (currentPlan) {
-    const incompleteChannels = findChannelsWithIncompleteCredentialHashes(currentPlan);
+    const { incompleteChannels, requests } = planCredentialConflictChecks(currentPlan);
     if (incompleteChannels.length > 0) {
       deps.error(
         `  Could not verify messaging channel conflicts: credential hashes are unavailable for ${incompleteChannels.join(", ")}`,
       );
       deps.error(
-        "  Aborting: provide the intended channel credentials and rerun. Onboarding and rebuild do not support a conflict override.",
+        "  Aborting: provide the intended channel credentials and rerun. An incomplete check must succeed before onboarding or rebuild can continue.",
       );
       abort(deps);
     }
 
-    let conflicts: ReturnType<typeof findChannelConflictsFromPlan>;
+    let conflicts: ReturnType<typeof findChannelConflicts>;
     try {
-      conflicts = findChannelConflictsFromPlan(sandboxName, currentPlan, registry);
+      conflicts = findChannelConflicts(sandboxName, requests, registry);
     } catch (error) {
       abortIncompleteConflictCheck(deps, "messaging channel conflicts", error);
     }
-    if (conflicts.length > 0) {
-      for (const { channel, sandbox, reason } of conflicts) {
-        const detail =
-          reason === "matching-token"
-            ? `uses the same ${channel} credential`
-            : `already has ${channel} enabled, but its credential hash is unavailable`;
-        const message = `Sandbox '${sandbox}' ${detail}. Shared channel credentials only allow one sandbox to poll/connect.`;
+    const blocking = conflicts.filter(
+      (conflict) => !isAcceptedMessagingConflict(sandboxName, conflict),
+    );
+    if (blocking.length > 0) {
+      for (const conflict of blocking) {
+        const message = describeCredentialConflict(conflict);
         deps.error(`  Conflict: ${message}`);
       }
       deps.error(
@@ -152,9 +138,8 @@ export async function enforceMessagingChannelConflicts(
     }
   }
 
-  // Axis 2: channel-owned pre-enable checks. These may run even when credential
-  // hashes are unavailable because a channel may have a non-credential conflict
-  // axis.
+  // Channel-owned checks also cover resources without a credential hash,
+  // such as a local listener.
   if (currentPlan) {
     await enforceMessagingPreEnableHooks(deps, currentPlan);
   }
@@ -213,16 +198,12 @@ async function enforceMessagingPreEnableHooks(
         deps.log(`  ⚠ ${line}`);
       }
     }
-    if (abortOnFailure) {
-      deps.error(
-        `  Aborting: resolve the messaging pre-enable conflict above or run \`${deps.cliName()} <sandbox> channels stop <channel>\` / \`${deps.cliName()} <sandbox> channels remove <channel>\` on the other sandbox.`,
-      );
-      abort(deps);
-    }
-    if (deps.isNonInteractive()) {
-      deps.error(
-        `  Aborting: resolve the messaging pre-enable conflict above or run \`${deps.cliName()} <sandbox> channels stop <channel>\` / \`${deps.cliName()} <sandbox> channels remove <channel>\` on the other sandbox.`,
-      );
+    if (abortOnFailure || deps.isNonInteractive()) {
+      const peerHint =
+        error.channelId && error.conflictingSandboxes?.length
+          ? `, or stop or remove ${error.channelId} on the conflicting sandbox`
+          : "";
+      deps.error(`  Aborting: resolve the messaging pre-enable conflict above${peerHint}.`);
       abort(deps);
     }
     if (!(await deps.promptContinue())) {
