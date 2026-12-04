@@ -139,6 +139,12 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
@@ -883,6 +889,12 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts

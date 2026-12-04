@@ -404,6 +404,8 @@ function runInstallBlock(
     `fail_openclaw_verify_installed_lock=${failOpenClawVerifyInstalledLock ? "1" : "0"}`,
     `fail_openclaw_remediation=${failOpenClawRemediation ? "1" : "0"}`,
     "node() {",
+    '  if [ "${1:-}" = "/scripts/lib/patch-openclaw-archive-ingress.mts" ]; then printf "node %s\\n" "$*" >> "$call_log"; [ "$#" -eq 3 ] || return 48; return 0; fi',
+    '  if [ "${1:-}" = "/scripts/lib/patch-npm-archive-ingress.mts" ]; then printf "node %s\\n" "$*" >> "$call_log"; [ "$#" -eq 2 ] || return 47; return 0; fi',
     `  if [ "\${1:-}" = "/scripts/lib/remediate-openclaw-runtime-dependencies.mts" ]; then printf "node %s\\n" "$*" >> "$call_log"; [ "$#" -eq 3 ] && [ "\${2:-}" = "--prefix" ] && [ "\${3:-}" = ${JSON.stringify(openclawRuntime)} ] || return 46; [ "$fail_openclaw_remediation" = "0" ] || return 45; return 0; fi`,
     '  if printf "%s\\n" "$*" | grep -q -- "--verify-installed-lock"; then printf "node %s\\n" "$*" >> "$call_log"; [ "$fail_openclaw_verify_installed_lock" = "0" ] || return 44; return 0; fi',
     `  if [ "\${1:-}" = ${JSON.stringify(path.join(openclawRuntime, "node_modules", "openclaw", "scripts", "postinstall-bundled-plugins.mjs"))} ] || [ "\${1:-}" = ${JSON.stringify(path.join(openclawGlobal, "scripts", "postinstall-bundled-plugins.mjs"))} ]; then printf "node %s\\n" "$*" >> "$call_log"; return 0; fi`,

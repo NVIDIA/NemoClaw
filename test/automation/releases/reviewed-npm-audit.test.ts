@@ -119,7 +119,11 @@ function withInstalledGraph(
   }
 }
 
-function highFindingReport(advisory = "GHSA-aaaa-bbbb-cccc", packageName = "vulnerable-package") {
+function highFindingReport(
+  advisory = "GHSA-aaaa-bbbb-cccc",
+  packageName = "vulnerable-package",
+  range = "<=1.0.0",
+) {
   return {
     auditReportVersion: 2,
     vulnerabilities: {
@@ -143,7 +147,7 @@ function highFindingReport(advisory = "GHSA-aaaa-bbbb-cccc", packageName = "vuln
             title: "test advisory",
             url: `https://github.com/advisories/${advisory}`,
             severity: "high",
-            range: "<=1.0.0",
+            range,
           },
         ],
         effects: ["parent"],
@@ -193,7 +197,7 @@ describe("npm audit gate", () => {
           exceptionPolicy: CHECKED_IN_POLICY,
           exceptionPolicySha256: "a".repeat(64),
           graph: "nemoclaw-cli",
-          report: highFindingReport(advisory, "brace-expansion"),
+          report: highFindingReport(advisory, "brace-expansion", "<=5.0.7"),
           threshold: "high",
         });
         expect(result.status).toBe("blocked");
@@ -575,6 +579,204 @@ describe("npm audit gate", () => {
     expect(warnings).toEqual([]);
     expect(audit.report).toBeUndefined();
     expect(audit.failure?.message).toMatch(/failed closed on attempt 1\/2 without retry/);
+  });
+
+  describe("mixed installed tar versions (#15004)", () => {
+    function withMixedVersions(run: (directory: string) => void): void {
+      withInstalledGraph({ parent: "1.0.0", tar: "7.5.21" }, (directory) => {
+        const privateTar = path.join(directory, "node_modules/npm/node_modules/tar");
+        fs.mkdirSync(privateTar, { recursive: true });
+        fs.writeFileSync(
+          path.join(privateTar, "package.json"),
+          JSON.stringify({ name: "tar", version: "7.5.22" }),
+        );
+        run(directory);
+      });
+    }
+
+    function mixedReport() {
+      return {
+        auditReportVersion: 2,
+        vulnerabilities: {
+          parent: { severity: "high", nodes: ["node_modules/parent"], via: ["tar"] },
+          tar: {
+            severity: "high",
+            nodes: ["node_modules/tar", "node_modules/npm/node_modules/tar"],
+            via: [
+              {
+                url: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+                range: "<8.0.0",
+                severity: "high",
+              },
+              {
+                url: "https://github.com/advisories/GHSA-6wwr-g865-f46r",
+                range: ">=7.5.22 <8.0.0",
+                severity: "high",
+              },
+              {
+                url: "https://github.com/advisories/GHSA-p96f-8xj2-g85p",
+                range: ">=7.0.0 <8.0.0",
+                severity: "moderate",
+              },
+            ],
+          },
+        },
+        metadata: { vulnerabilities: { info: 0, low: 0, moderate: 1, high: 2, critical: 0 } },
+      };
+    }
+
+    function evaluate(
+      directory: string,
+      report = mixedReport(),
+      policy: AuditExceptionRegistry = { schemaVersion: 1, exceptions: [] },
+    ) {
+      return evaluateAuditPolicy({
+        directory,
+        report,
+        exceptionPolicy: policy,
+        exceptionPolicySha256: "a".repeat(64),
+        graph: "test-graph",
+        threshold: "high",
+      });
+    }
+
+    it("matches each advisory to affected versions and retains the full inventory", () => {
+      withMixedVersions((directory) => {
+        const report = mixedReport();
+        const inventory = JSON.stringify(report);
+        const result = evaluate(directory, report);
+        expect(result.status).toBe("blocked");
+        expect(result.unacceptedBlockingAdvisories).toEqual([
+          {
+            advisory: "GHSA-6wwr-g865-f46r",
+            package: "tar",
+            installedVersion: "7.5.22",
+            severity: "high",
+          },
+          {
+            advisory: "GHSA-aaaa-bbbb-cccc",
+            package: "tar",
+            installedVersion: "7.5.21",
+            severity: "high",
+          },
+          {
+            advisory: "GHSA-aaaa-bbbb-cccc",
+            package: "tar",
+            installedVersion: "7.5.22",
+            severity: "high",
+          },
+        ]);
+        expect(result.reported.moderate).toBe(1);
+        expect(extractAdvisoryIds(report)).toContain("GHSA-p96f-8xj2-g85p");
+        expect(JSON.stringify(report)).toBe(inventory);
+      });
+    });
+
+    it.each<[string, string[]]>([
+      ["<7.5.22", ["7.5.21"]],
+      ["<=7.5.21", ["7.5.21"]],
+      [">7.5.21", ["7.5.22"]],
+      [">=7.5.22 <8.0.0", ["7.5.22"]],
+      ["=7.5.22", ["7.5.22"]],
+      ["7.5.21", ["7.5.21"]],
+      [">=8.0.0", []],
+    ])("matches release comparator range %s", (range, versions) => {
+      withMixedVersions((directory) => {
+        const report = mixedReport();
+        report.vulnerabilities.tar.via[1].range = range;
+        expect(
+          evaluate(directory, report)
+            .unacceptedBlockingAdvisories.filter(
+              ({ advisory }) => advisory === "GHSA-6wwr-g865-f46r",
+            )
+            .map(({ installedVersion }) => installedVersion),
+        ).toEqual(versions);
+      });
+    });
+
+    it.each([
+      undefined,
+      "",
+      " ",
+      22,
+      "invalid",
+      "<7.0.0 || >=7.5.22",
+      "<7.0.0 invalid",
+      "<9007199254740992.0.0",
+      "^7.5.22",
+      ">=7.5.22-beta.1",
+    ])("fails closed for affected range %s", (range) => {
+      withMixedVersions((directory) => {
+        const report = mixedReport();
+        Object.assign(report.vulnerabilities.tar.via[1], { range });
+        expect(() => evaluate(directory, report)).toThrow(/affected range/);
+      });
+    });
+
+    it.each([undefined, "", "invalid", "7.5.22-beta.1", "9007199254740992.0.0"])(
+      "fails closed for installed version %s",
+      (version) => {
+        withMixedVersions((directory) => {
+          fs.writeFileSync(
+            path.join(directory, "node_modules/npm/node_modules/tar/package.json"),
+            JSON.stringify({ name: "tar", version }),
+          );
+          expect(() => evaluate(directory)).toThrow(/installed version/);
+        });
+      },
+    );
+
+    it("fails closed when installed package metadata is missing", () => {
+      withMixedVersions((directory) => {
+        fs.unlinkSync(path.join(directory, "node_modules/npm/node_modules/tar/package.json"));
+        expect(() => evaluate(directory)).toThrow(/ENOENT/);
+      });
+    });
+
+    it("rejects an exception for an unaffected installed version", () => {
+      withMixedVersions((directory) => {
+        const policy = exceptionPolicy({
+          advisory: "GHSA-6wwr-g865-f46r",
+          package: "tar",
+          installedVersion: "7.5.21",
+        });
+        expect(() => evaluate(directory, mixedReport(), policy)).toThrow(
+          /unused npm audit exceptions/,
+        );
+      });
+    });
+
+    it("accepts an affected version without suppressing other findings", () => {
+      withMixedVersions((directory) => {
+        const policy = exceptionPolicy({
+          advisory: "GHSA-6wwr-g865-f46r",
+          package: "tar",
+          installedVersion: "7.5.22",
+        });
+        const result = evaluate(directory, mixedReport(), policy);
+        expect(result.status).toBe("blocked");
+        expect(result.acceptedAdvisories).toEqual(["GHSA-6wwr-g865-f46r"]);
+        expect(
+          result.unacceptedBlockingAdvisories.map(({ advisory, installedVersion }) => [
+            advisory,
+            installedVersion,
+          ]),
+        ).toEqual([
+          ["GHSA-aaaa-bbbb-cccc", "7.5.21"],
+          ["GHSA-aaaa-bbbb-cccc", "7.5.22"],
+        ]);
+      });
+    });
+
+    it("fails closed when a blocking consumer has no affected advisory", () => {
+      withMixedVersions((directory) => {
+        const report = mixedReport();
+        report.vulnerabilities.tar.via = [
+          { ...report.vulnerabilities.tar.via[0], range: ">=8.0.0" },
+        ];
+        expect(() => evaluate(directory, report)).toThrow(/no traceable advisory/);
+      });
+    });
   });
 
   it("accepts one exact blocking advisory and its propagated meta-vulnerability", () => {
