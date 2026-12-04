@@ -258,6 +258,39 @@ fn a_sandbox_name_ending_in_start_cannot_borrow_another_sandbox_diagnostic() {
 }
 
 #[test]
+fn an_old_sibling_record_cannot_impersonate_a_startup_record() {
+    let run = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let document = injected_failure(run.path());
+    fs::write(
+        &document,
+        "spec:\n  sandboxes:\n    assistant: {}\n    assistant-start: {}\n",
+    )
+    .unwrap();
+    // The old writer's file for assistant-start occupies the new writer's
+    // startup path for assistant, but has no operation marker.
+    fs::write(
+        run.path()
+            .join("deployment/diagnostics/fabric-assistant-start.json"),
+        json!({
+            "stage":"start", "code":"start_failed", "effects":"unknown",
+            "message":"PRIVATE_SENTINEL Cause: openclaw_gateway_start_timeout."
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let report = collect(run.path(), &document, output.path());
+    let owner = report["sandboxes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["sandbox"] == "assistant")
+        .unwrap();
+    assert_eq!(owner["diagnostic"], "diagnostic_unavailable");
+    assert_eq!(owner["cause"], "unavailable");
+}
+
+#[test]
 fn missing_documents_and_untrusted_paths_cannot_leak_into_reports() {
     let run = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();

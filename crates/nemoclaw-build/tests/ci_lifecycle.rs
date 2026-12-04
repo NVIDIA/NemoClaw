@@ -1365,6 +1365,7 @@ fn live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_remo
             "docker-dummy",
         ])
         .env("INJECT_FABRIC_START_FAILURE", "1")
+        .env("NEMOCLAW_CI_DIAGNOSTICS_RUN", "qualification")
         .env("GITHUB_SHA", &revision)
         .output()
         .unwrap();
@@ -1384,10 +1385,24 @@ fn live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_remo
             .any(|line| line.starts_with("image rm --force nc-live-")),
         "owned-image cleanup must run on failure"
     );
-    let report = fixture
-        .0
-        .path()
-        .join("target/diagnostics/live-docker/docker-dummy.json");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reported = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Safe Fabric report: "))
+        .expect("the runner must make the retained report discoverable");
+    let report = fixture.0.path().join(reported);
+    assert!(
+        fs::canonicalize(&report).unwrap().starts_with(
+            fs::canonicalize(
+                fixture
+                    .0
+                    .path()
+                    .join("target/diagnostics/live-docker/ci-qualification")
+            )
+            .unwrap()
+        ),
+        "CI must publish only this invocation's Actions namespace"
+    );
     let encoded =
         fs::read_to_string(&report).expect("the runner must retain its safe report after teardown");
     assert!(!encoded.contains("PRIVATE_SENTINEL"));
@@ -1397,7 +1412,6 @@ fn live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_remo
         safe["sandboxes"][0]["cause"],
         "openclaw_gateway_start_timeout"
     );
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Safe Fabric report:"));
     // Export only the verified report, after the command's teardown. External
     // Docker and nextest are fixtures here; this does not qualify a cluster.
     if let Some(destination) = std::env::var_os("NEMOCLAW_TEST_DIAGNOSTICS_RECEIPT") {

@@ -288,14 +288,17 @@ pub(super) async fn run_live_kind(
         // A command that writes no report must not repeat the previous one.
         let _ = fs::remove_file(&junit);
         // Every case runs; the first failure is the step's.
-        let outcome = nemoclaw_build::ci::diagnostics::Case {
-            revision: &revision,
-            name: case_name,
-            document: &case,
-            run: &inputs.path().join("hcl").join(case_name),
-            destination: &diagnostics,
+        let mut outcome = run(&mut command);
+        if let Some(diagnostics) = &diagnostics {
+            outcome = nemoclaw_build::ci::diagnostics::Case {
+                revision: &revision,
+                name: case_name,
+                document: &case,
+                run: &inputs.path().join("hcl").join(case_name),
+                destination: diagnostics,
+            }
+            .finish(outcome);
         }
-        .finish(run(&mut command));
         if let Ok(xml) = fs::read_to_string(&junit) {
             reports.push(xml);
         }

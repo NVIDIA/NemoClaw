@@ -354,7 +354,13 @@ CI keeps each step's JUnit report, with per-test durations, for 14 days in the `
 
 After a failed live HCL case, the Docker and kind runners collect a safe Fabric
 report before removing the case's temporary directory or cluster. The log names
-`target/diagnostics/SUITE/CASE.json`. The always-run upload step retains these
+`target/diagnostics/SUITE/run-ID/CASE.json` locally. Each invocation owns a fresh
+directory and leaves earlier or overlapping runs' reports intact. Remove your
+invocation's directory when finished inspecting it. If preparation fails,
+collection is disabled with a fixed warning, while tests and cleanup continue.
+In CI, the directories are under `target/diagnostics/SUITE/ci-RUN_ID-ATTEMPT/`;
+the upload accepts only that Actions run and attempt, excluding older output.
+The always-run upload step retains these
 files in `fabric-startup-SUITE-PLATFORM-ATTEMPT` for 14 days. GitHub Actions
 artifact access follows repository access and requires sign-in to download;
 these reports must be suitable for public sharing, not treated as secret storage.
@@ -394,7 +400,8 @@ private `diagnostics/fabric-SANDBOX-OPERATION.json` files (directory mode 0700,
 file mode 0600 on Unix), and disappear with an ephemeral run. A stop failure
 cannot replace the start file; a later failed start in the same run replaces the
 earlier start. The collector reads the operation-specific format produced by the
-same candidate's provider; older single-file diagnostics are unavailable.
+same candidate's provider and requires its `operation: start` marker; older
+single-file diagnostics and mismatched operations are unavailable.
 
 The Linux AMD64 build job also drives the live Docker runner with a controlled
 failure from a fixture command, verifies that the runner deletes its private run

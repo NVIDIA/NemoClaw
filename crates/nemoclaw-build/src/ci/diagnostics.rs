@@ -12,14 +12,35 @@ use std::{
 const LIMIT: u64 = 1 << 20;
 const MAX_SANDBOXES: usize = 64;
 
-/// Start fresh so a failed command cannot publish an earlier run's reports.
-pub fn prepare(suite: &str) -> std::path::PathBuf {
+/// Allocate reports owned by this invocation, without clearing other runs.
+pub fn prepare(suite: &str) -> Option<std::path::PathBuf> {
     assert!(matches!(suite, "live-kind" | "live-docker"));
-    let directory = Path::new("target/diagnostics").join(suite);
-    if fs::remove_dir_all(&directory).is_err_and(|error| error.kind() != io::ErrorKind::NotFound) {
-        eprintln!("Cannot clear previous safe Fabric reports");
+    let mut directory = Path::new("target/diagnostics").join(suite);
+    // The workflow uploads only this Actions run and attempt, so a restored
+    // cache or a failed preparation cannot publish older reports.
+    if let Some(namespace) = std::env::var_os("NEMOCLAW_CI_DIAGNOSTICS_RUN") {
+        let Some(namespace) = namespace.to_str().filter(|namespace| identifier(namespace)) else {
+            eprintln!("Safe Fabric report directory unavailable; collection disabled");
+            return None;
+        };
+        directory.push(format!("ci-{namespace}"));
     }
-    directory
+    prepare_at(&directory)
+}
+
+fn prepare_at(directory: &Path) -> Option<std::path::PathBuf> {
+    let prepared = fs::create_dir_all(directory).and_then(|()| {
+        tempfile::Builder::new()
+            .prefix("run-")
+            .tempdir_in(directory)
+    });
+    match prepared {
+        Ok(directory) => Some(directory.keep()),
+        Err(_) => {
+            eprintln!("Safe Fabric report directory unavailable; collection disabled");
+            None
+        }
+    }
 }
 
 /// A revision shared by all case reports, including local runs.
@@ -127,6 +148,11 @@ impl Case<'_> {
         else {
             return unavailable(sandbox, "diagnostic_unavailable");
         };
+        // A legacy file for SANDBOX-start has this same path. Only the new
+        // writer records the operation; reject old or mismatched records.
+        if error["operation"] != "start" {
+            return unavailable(sandbox, "diagnostic_unavailable");
+        }
         json!({
             "sandbox": sandbox, "diagnostic": "available",
             "operation": allow(&error["operation"], &["start", "stop", "invoke", "check"]),
@@ -198,5 +224,36 @@ fn cause(message: &Value) -> &'static str {
         Some("openclaw_port_unavailable") => "openclaw_port_unavailable",
         Some("openclaw_process_supervision_failed") => "openclaw_process_supervision_failed",
         _ => "unavailable",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preparing_another_invocation_cannot_clear_or_reuse_an_existing_report() {
+        let root = tempfile::tempdir().unwrap();
+        let first = prepare_at(root.path()).unwrap();
+        fs::create_dir_all(&first).unwrap();
+        fs::write(first.join("case.json"), "first report").unwrap();
+        let second = prepare_at(root.path()).unwrap();
+        assert_ne!(
+            first, second,
+            "each invocation must own its output directory"
+        );
+        assert_eq!(
+            fs::read_to_string(first.join("case.json")).unwrap(),
+            "first report"
+        );
+    }
+
+    #[test]
+    fn failed_preparation_disables_collection_instead_of_reusing_old_output() {
+        let root = tempfile::tempdir().unwrap();
+        let blocked = root.path().join("not-a-directory");
+        fs::write(&blocked, "existing data").unwrap();
+        assert!(prepare_at(&blocked).is_none());
+        assert_eq!(fs::read_to_string(blocked).unwrap(), "existing data");
     }
 }

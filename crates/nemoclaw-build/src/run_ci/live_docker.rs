@@ -560,7 +560,7 @@ pub(super) fn run_live_docker(
         // `hcl_live::case` runs the case its environment names, one per command.
         for (case, document) in &cases {
             let run = Path::new(document).with_file_name(format!("hcl-{case}"));
-            let outcome = nextest(
+            let mut outcome = nextest(
                 "test(=hcl_live::case)",
                 &[
                     ("NEMOCLAW_HCL_CASE", case.clone()),
@@ -568,14 +568,17 @@ pub(super) fn run_live_docker(
                     ("NEMOCLAW_HCL_RUN", run.display().to_string()),
                 ],
             );
-            nemoclaw_build::ci::diagnostics::Case {
-                revision: &revision,
-                name: case,
-                document: Path::new(document),
-                run: &run,
-                destination: &diagnostics,
+            if let Some(diagnostics) = &diagnostics {
+                outcome = nemoclaw_build::ci::diagnostics::Case {
+                    revision: &revision,
+                    name: case,
+                    document: Path::new(document),
+                    run: &run,
+                    destination: diagnostics,
+                }
+                .finish(outcome);
             }
-            .finish(outcome)?;
+            outcome?;
         }
         Ok(())
     })();
