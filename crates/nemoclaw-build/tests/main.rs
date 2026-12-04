@@ -36,6 +36,7 @@ mod image_metadata;
 mod images;
 #[cfg(unix)]
 mod pinned_rust_toolchain;
+mod protoc_environment;
 #[path = "qualify.rs"]
 mod qualify;
 #[path = "registry_metadata.rs"]
