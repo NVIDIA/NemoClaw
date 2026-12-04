@@ -32,7 +32,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      automate: ${{ steps.scan.outputs.automate == 'true' && steps.changes.outputs.automate == 'true' }}
+      automate: ${{ steps.scan.outputs.automate == 'true' && steps.changes.outputs.automate == 'true' && steps.coverage.outputs.newer != 'false' }}
       head_sha: ${{ steps.changes.outputs.head_sha }}
       previous_sha: ${{ steps.scan.outputs.previous_sha }}
     steps:
@@ -87,6 +87,27 @@ jobs:
               '
           )"
           printf '%s\n' "$selection" >> "$GITHUB_OUTPUT"
+
+      # Workflow runs can finish out of order. The draft's latest workflow commit records the
+      # newest reviewed v1 commit as its last parent; that run already covered older commits.
+      - id: coverage
+        name: Skip a v1 commit that the draft already covers
+        if: ${{ steps.scan.outputs.automate == 'true' && steps.scan.outputs.previous_sha != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PREVIOUS_SHA: ${{ steps.scan.outputs.previous_sha }}
+        run: |
+          set -euo pipefail
+          covered="$(gh api "repos/$GITHUB_REPOSITORY/commits/$PREVIOUS_SHA" --jq '.parents[-1].sha')"
+          [[ "$covered" =~ ^[0-9a-f]{40}$ ]]
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$covered...$HEAD_SHA" --jq .status)"
+          newer=false
+          if [[ "$status" == ahead || "$status" == identical ]]; then newer=true; fi
+          if [[ "$newer" == false ]]; then
+            echo "::notice::The v1 documentation draft already covers $covered, which is newer than $HEAD_SHA."
+          fi
+          echo "newer=$newer" >> "$GITHUB_OUTPUT"
 
   # v1 code never runs in a job that receives the inference credential. The author and review
   # jobs run only main's tools; the validate job builds v1's documentation tool without secrets.

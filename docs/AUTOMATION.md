@@ -122,7 +122,8 @@ The v1 writer differs from the v0 writer in these ways:
   A separate job runs this check without the inference credential, because it builds v1 code.
   The author and review jobs run only main's tools.
 - The publisher continues when `v1` moved after review and still contains the reviewed commit.
-  The run for a later push that changes code extends the draft from there.
+  The run for a later push that changes code extends the draft from there. When runs finish out
+  of order, the gate skips a commit that the draft already covers.
 - When a new tag changes the range, the publisher replaces the draft's title and body only if
   they still match the workflow metadata for their recorded range. A new release candidate keeps
   the target. A new final tag moves the target to the next patch. Edited metadata still stops the

@@ -138,23 +138,20 @@ describe("v1 post-merge documentation target", () => {
       false,
     ]);
   });
-  it.each(["author", "review", "publish"])(
-    "runs the %s job for the v1 commit that the gate selected",
-    (job) => {
-      expect(workflow().jobs[job].env).toMatchObject({
-        POST_MERGE_DOCS_HEAD_SHA: "${{ needs.gate.outputs.head_sha }}",
-        POST_MERGE_DOCS_TARGET: "v1",
-      });
-    },
-  );
-  it.each(["author", "review"])("extends the selected draft in the %s job", (job) => {
-    expect(workflow().jobs[job].env.POST_MERGE_DOCS_PREVIOUS_SHA).toBe(
-      "${{ needs.gate.outputs.previous_sha }}",
-    );
-  });
   // source-shape-contract: security -- The v1 publisher must receive only a patch that passed v1 validation and independent review.
   it("validates the candidate before review and publishes only the reviewed patch", () => {
     const { jobs } = workflow();
+    const selected = {
+      POST_MERGE_DOCS_HEAD_SHA: "${{ needs.gate.outputs.head_sha }}",
+      POST_MERGE_DOCS_TARGET: "v1",
+    };
+    const extended = {
+      ...selected,
+      POST_MERGE_DOCS_PREVIOUS_SHA: "${{ needs.gate.outputs.previous_sha }}",
+    };
+    expect(jobs.author.env).toMatchObject(extended);
+    expect(jobs.review.env).toMatchObject(extended);
+    expect(jobs.publish.env).toMatchObject(selected);
     expect(jobs.validate.needs).toEqual(["gate", "author"]);
     expect(jobs.review.needs).toEqual(["gate", "author", "validate"]);
     expect(jobs.publish.needs).toEqual(["gate", "review"]);
@@ -233,6 +230,20 @@ describe("v1 post-merge documentation target", () => {
       expect(fs.readFileSync(output, "utf8")).toBe(`automate=${automate}\nhead_sha=${headSha}\n`);
     },
   );
+  it.each([
+    ["a newer v1 commit", "ahead", "newer=true"],
+    ["a rerun of the covered commit", "identical", "newer=true"],
+    ["an older v1 commit", "behind", "newer=false"],
+  ])("lets the gate author %s only when the draft does not cover it", (_case, status, expected) => {
+    const { output, run } = gateStep(
+      "coverage",
+      "covered.txt",
+      beforeSha,
+      'gh() { case "$2" in */commits/*) cat covered.txt ;; *) echo "$STATUS" ;; esac; }',
+    );
+    run({ HEAD_SHA: headSha, PREVIOUS_SHA: "c".repeat(40), STATUS: status });
+    expect(fs.readFileSync(output, "utf8")).toBe(`${expected}\n`);
+  });
   it("refuses a workflow run whose commit is not on v1", () => {
     const { output, run } = changes("diverged", beforeSha, "ahead", [
       "crates/nemoclaw/src/main.rs",
@@ -416,6 +427,15 @@ describe("v1 post-merge documentation target", () => {
     await expect(
       publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
     ).rejects.toThrow("title or body no longer matches");
+    expect(writeCount(api) + requestCount(api, "PATCH")).toBe(0);
+  });
+  it("stops without writes when the draft already covers a newer v1 commit", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    api.coverageStatus = "behind";
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).rejects.toThrow(`already covers v1 commit ${api.initialParent}`);
     expect(writeCount(api) + requestCount(api, "PATCH")).toBe(0);
   });
   it("stops when v1 no longer contains the reviewed commit", async () => {

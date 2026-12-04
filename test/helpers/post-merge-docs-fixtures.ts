@@ -118,6 +118,7 @@ export class FakeGitHub {
   activeTitle = managedTitle;
   branchRef: { object: { sha: string }; ref?: string } | null = null;
   compareStatus = "diverged";
+  coverageStatus = "ahead";
   commitBodies: Record<string, unknown>[] = [];
   liveSha: string;
   openPulls: Array<ReturnType<FakeGitHub["pull"]>> = [];
@@ -239,6 +240,8 @@ export class FakeGitHub {
         return { object: { sha: this.liveSha } };
       case `GET /repos/${repository}/compare/${this.value.mainSha}...${this.liveSha}`:
         return { status: this.compareStatus };
+      case `GET /repos/${repository}/compare/${this.initialParent}...${this.value.mainSha}`:
+        return { status: this.coverageStatus };
       case `PATCH /repos/${repository}/pulls/42`: {
         const metadata = body as { body: string; title: string };
         this.openPulls = this.openPulls.map((pull) => ({ ...pull, ...metadata }));

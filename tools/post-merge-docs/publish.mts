@@ -606,6 +606,17 @@ export async function publishDocumentation(input: {
       if (ref?.object?.sha !== active.head.sha)
         fail("managed documentation PR and branch point to different commits");
       const current = await managedCommit(repository, docs, active.head.sha, request);
+      // Runs can finish out of order once v1 may advance during review. Never rebuild a draft
+      // that already covers a newer v1 commit from an older snapshot.
+      const covered = current.parents?.at(-1)?.sha ?? "";
+      if (
+        docs.publishesAfterBranchAdvances &&
+        covered !== mainSha &&
+        !(await contains(repository, mainSha, covered, request))
+      )
+        fail(
+          `managed documentation draft already covers ${docs.branch} commit ${covered}, which ${mainSha} does not contain`,
+        );
       refreshMetadata = await requireCurrentPullMetadata(
         active,
         docs,
