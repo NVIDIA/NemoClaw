@@ -13,7 +13,7 @@ Use the [public guide](../docs/README.md) for deployment tasks. The pages here r
 | Exercise OpenTofu and bundles with local fixtures | [Integration tests](contributing/integration-tests.md) |
 | Test explicitly owned live resources | [Live tests](contributing/live-tests.md) |
 | Stage a private v1 release | [Release staging](contributing/releases.md) |
-| Prepare, assess, and follow a v1 release with an agent | [Release skill](../.agents/skills/nemoclaw-maintainer-release/SKILL.md) |
+| Prepare, assess, and stage a v1 RC with an agent | [RC staging skill](../.agents/skills/nemoclaw-maintainer-stage-rc/SKILL.md) |
 | Track changes between release candidates | [Release candidate notes](contributing/release-candidates.md) |
 | Write and reorganize guides | [Documentation contribution](contributing/documentation.md) |
 | Validate, preview, or publish the site | [Documentation build](contributing/documentation-build.md) |

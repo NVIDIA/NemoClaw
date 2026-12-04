@@ -6,7 +6,8 @@
 v1 releases stay private until the installer, onboarding, and QA and product sign-off are ready ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638), [#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).
 Staging assembles a release privately, so publishing it later is a final switch.
 
-For an agent-driven release, use the [release skill](../../.agents/skills/nemoclaw-maintainer-release/SKILL.md) to prepare the candidate, assess its images, and follow staging or publication.
+For agent-driven RC staging, use the [RC staging skill](../../.agents/skills/nemoclaw-maintainer-stage-rc/SKILL.md) to prepare the candidate, assess its images, and verify the private draft.
+The skill stops before final-release tagging or publication.
 
 ## Per-Commit Images
 

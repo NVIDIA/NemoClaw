@@ -10,7 +10,7 @@ It does not pull or run images, update the database, change registry resources, 
 This command supplies the raw assessment for [#13523](https://github.com/NVIDIA/NemoClaw/issues/13523).
 The separate release controller evaluates reviewed exceptions and controls disclosure and publication.
 
-Use the [release skill](../../.agents/skills/nemoclaw-maintainer-release/SKILL.md) to run this assessment as part of candidate preparation or release follow-through.
+Use the [RC staging skill](../../.agents/skills/nemoclaw-maintainer-stage-rc/SKILL.md) to run this assessment independently or as part of private release-candidate staging.
 
 ## Preparing the Inputs
 
