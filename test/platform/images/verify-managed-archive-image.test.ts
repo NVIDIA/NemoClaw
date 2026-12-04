@@ -54,21 +54,41 @@ describe("tar zstd proof coverage", () => {
   it("accepts a passing proof that tested a copy under every runtime root", () => {
     const record = {
       passed: true,
+      nativeZstdDecompress: true,
       tested: tested(`${runtime}/node_modules/tar`, `${migration}/node_modules/tar`),
     };
     expect(() => assertTarZstdProofCoverage(record, [runtime, migration], true)).not.toThrow();
   });
 
   it("rejects a passing proof that found no in-range copy under a runtime root", () => {
-    const record = { passed: true, tested: tested(`${runtime}/node_modules/tar`) };
+    const record = {
+      passed: true,
+      nativeZstdDecompress: true,
+      tested: tested(`${runtime}/node_modules/tar`),
+    };
     expect(() => assertTarZstdProofCoverage(record, [runtime, migration], true)).toThrow(
       `tested no in-range copy under ${migration}`,
     );
   });
 
   it("rejects a passing proof with no tested copies while the exception is active", () => {
-    expect(() => assertTarZstdProofCoverage({ passed: true, tested: [] }, [runtime], true)).toThrow(
-      `tested no in-range copy under ${runtime}`,
+    expect(() =>
+      assertTarZstdProofCoverage(
+        { passed: true, nativeZstdDecompress: true, tested: [] },
+        [runtime],
+        true,
+      ),
+    ).toThrow(`tested no in-range copy under ${runtime}`);
+  });
+
+  it("rejects an image without native Zstandard support while the exception is active", () => {
+    const record = {
+      passed: true,
+      nativeZstdDecompress: false,
+      tested: tested(`${runtime}/node_modules/tar`),
+    };
+    expect(() => assertTarZstdProofCoverage(record, [runtime], true)).toThrow(
+      "the image lacks zlib.ZstdDecompress",
     );
   });
 

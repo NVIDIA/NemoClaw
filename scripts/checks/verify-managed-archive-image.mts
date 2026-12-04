@@ -17,9 +17,18 @@ export function assertTarZstdProofCoverage(
   runtimeRoots: readonly string[],
   required: boolean,
 ) {
-  const { passed, tested } = (record ?? {}) as { passed?: unknown; tested?: unknown };
+  const { passed, tested, nativeZstdDecompress } = (record ?? {}) as {
+    passed?: unknown;
+    tested?: unknown;
+    nativeZstdDecompress?: unknown;
+  };
   assert.equal(passed, true, "GHSA-72fp-85cc-g945 tar proof did not pass");
   if (!required) return;
+  assert.equal(
+    nativeZstdDecompress,
+    true,
+    "GHSA-72fp-85cc-g945 is classified as not affected, but the image lacks zlib.ZstdDecompress",
+  );
   const paths = Array.isArray(tested)
     ? tested
         .map((copy) => (copy as { path?: unknown }).path)
