@@ -104,11 +104,23 @@ run "policy" {
           except urllib.error.HTTPError as error: print(error.status)
           except urllib.error.URLError as error: print(errno.errorcode.get(error.reason.errno, error.reason))
         EOT
-        , one([
-          for endpoint in run.cluster.document.spec.sandboxes.assistant.network.policy.explicit.network_policies["stub-health"].endpoints :
-          "http://${endpoint.host}:${endpoint.port}${endpoint.path}"
+          , one([
+            for endpoint in run.cluster.document.spec.sandboxes.assistant.network.policy.explicit.network_policies["stub-health"].endpoints :
+            "http://${endpoint.host}:${endpoint.port}${endpoint.path}"
         ])]
         contains = "404\n"
+      }
+      retained_files = {
+        sandbox = "assistant"
+        command = ["sh", "-ec", <<-EOT
+          umask 077
+          for directory in /sandbox/artifacts /sandbox/workspace; do
+            printf 'nemoclaw-retained\n' > "$directory/nemoclaw-retention-check"
+          done
+          printf 'written\n'
+        EOT
+        ]
+        contains = "written\n"
       }
       undeclared_host = {
         sandbox = "assistant"
@@ -226,6 +238,29 @@ run "redeploy" {
       && !contains(keys(output.changes), "openshell_kubernetes_storage.runtime")
     )
     error_message = "Redeploy failed or created the gateway's storage again: ${output.error}"
+  }
+}
+
+# The PVC belongs to the platform fixture, so both paths must survive the
+# destroy and replacement of the sandbox, including Fabric's artifact root.
+run "files_after_redeploy" {
+  module {
+    source = "./command"
+  }
+
+  variables {
+    targets = {
+      retained = {
+        sandbox  = "assistant"
+        command  = ["cat", "/sandbox/artifacts/nemoclaw-retention-check", "/sandbox/workspace/nemoclaw-retention-check"]
+        contains = "nemoclaw-retained\nnemoclaw-retained\n"
+      }
+    }
+  }
+
+  assert {
+    condition     = length(output.failed) == 0
+    error_message = "The replacement sandbox did not retain its workspace and artifacts."
   }
 }
 

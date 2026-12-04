@@ -46,6 +46,9 @@ on:
         value: ${{ jobs.plan.outputs.installer }}
       images:
         value: ${{ jobs.plan.outputs.images }}
+      scan_images:
+        description: Selected release Bake targets for a v1 pull request, as JSON.
+        value: ${{ jobs.plan.outputs.scan_images }}
       live:
         value: ${{ jobs.plan.outputs.live }}
       live_images:
@@ -75,6 +78,7 @@ jobs:
       lifecycle: ${{ steps.plan.outputs.lifecycle }}
       installer: ${{ steps.plan.outputs.installer }}
       images: ${{ steps.plan.outputs.images }}
+      scan_images: ${{ steps.plan.outputs.scan_images }}
       live: ${{ steps.plan.outputs.live }}
       live_images: ${{ steps.live-images.outputs['live-images'] }}
       hcl_cases: ${{ steps.cases.outputs.hcl_cases }}
@@ -170,8 +174,10 @@ jobs:
           fi
           cargo run --locked --quiet -p nemoclaw-build --no-default-features --target-dir target/ci-runner -- \
             changes plan --base "$base" > "$RUNNER_TEMP/validation-plan.json"
-          jq -er 'to_entries[] | "\(.key)=\(.value.run)"' "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_OUTPUT"
-          jq -r 'to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
+          scan_images=$(jq -ce '.scan_images | arrays' "$RUNNER_TEMP/validation-plan.json")
+          echo "scan_images=$scan_images" >> "$GITHUB_OUTPUT"
+          jq -er 'del(.scan_images) | to_entries[] | "\(.key)=\(.value.run)"' "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_OUTPUT"
+          jq -r 'del(.scan_images) | to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
             "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_STEP_SUMMARY"
       # The live HCL cases to run, and where: on a pull request, those its
       # changes affect, and for the hardware cases, those the copied pull

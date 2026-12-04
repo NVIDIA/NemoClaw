@@ -33,7 +33,8 @@ cargo ci --full
 The command needs the pinned Rust toolchain and a C linker.
 It downloads Protocol Buffers compiler 36.2 and cargo-nextest 0.9.152 into the Git-ignored `.tools` directory, verifying each against its `versions.json` checksum; it installs no host packages.
 It then runs formatting, Clippy, the unit tests and doctests, the schema check, a bundle build, and the contract and integration tests, stopping at the first failure.
-To build the SDK outside `cargo ci`, set `PROTOC` to `.tools/protoc-36.2/bin/protoc` after `cargo ci tools`, or to another protoc 36.2.
+Cargo commands inside the checkout also use `.tools/protoc-36.2/bin/protoc` after `cargo ci tools`.
+An explicit `PROTOC` overrides that default when selecting another protoc 36.2 installation.
 
 ## Selecting Expensive Local Checks
 
@@ -75,7 +76,7 @@ The same planner also reports image and live-suite decisions:
 cargo run --locked -p nemoclaw-build --no-default-features -- changes plan --base origin/v1 --worktree
 ```
 
-Its JSON contains `bundle`, `lifecycle` (the contract and integration steps), `images`, and `live`, each with `run` and `reason` fields.
+Its JSON contains `bundle`, `lifecycle` (the contract and integration steps), `images`, `live`, and `installer`, each with `run` and `reason` fields. The `scan_images` array lists the selected release Bake groups and targets.
 Omit `--worktree` for a clean committed checkout, as CI does; a dirty checkout then selects all checks rather than ignoring local edits.
 Image and live-suite decisions do not add those opt-in steps to `cargo ci`.
 Rebuild the bundle before explicitly running contract, integration, or live tests after relevant inputs change.
@@ -363,7 +364,7 @@ Documentation previews publish only for PRs targeting `v1`.
 | Workflow | Checks |
 |---|---|
 | CI / Bundle | `Test / linux_arm64`, `Test / linux_amd64`, `Test / darwin_arm64`, `Test / windows_amd64`; each platform's jobs start with their test layer, such as `linux_amd64 / Contract tests 1 of 1` or `linux_amd64 / E2E / E2E Docker tests` |
-| CI / Images | `Build / linux_arm64`, `Build / linux_amd64`; beside them, `Build / llama.cpp runtime / linux_arm64` and `Build / llama.cpp runtime / linux_amd64` build the llama.cpp runtime image and run its server's and supervisor's version commands |
+| CI / Images | The required `Build / linux_arm64` and `Build / linux_amd64` checks cover native builds and the image assessment. Each `Build / <target> runtime / <platform>` job builds one selected runtime. The llama.cpp jobs also run the server's and supervisor's version commands. |
 | CI / Dependencies | `Policy`, `Python scripts` |
 | CD / Documentation | `Validate`, then PR preview, staging, or release publication |
 | Live / Brev | In CI / Bundle's `brev` suite: image build and VM preparation alongside Linux AMD64's bundle build, then lifecycle qualification and verified VM deletion |
@@ -561,7 +562,8 @@ In each image, offline and as the image's own user, it checks:
 
 - the runtime command is `fabric-agent-ctl`, and it is executable;
 - the retained sources match the image's provenance;
-- the image runs as 10001:10001, and `/sandbox` and `TMPDIR` are laid out as OpenShell needs on Kubernetes and OpenShift;
+- the image runs as 10001:10001, and `/sandbox` is owned by 10001 with its contents readable by other users for OpenShift workspace seeding;
+- the runtime's declared `TMPDIR` is a root-owned directory with mode 1777 outside `/sandbox`, so temporary files do not depend on the mounted workspace's permissions;
 - the image carries no package installer and no build toolchain;
 - a Hermes image carries `aiohttp`, Hermes's built dashboard, and its built TUI bundle, which Hermes's API server, dashboard, and browser chat need.
 
@@ -570,6 +572,10 @@ NemoClaw doesn't run Fabric's native adapters; their behavior is Fabric's to tes
 Use the [reference image procedure](agent-image-maintenance.md#qualifying-the-reference-contract-image) to run these locally.
 
 The image workflow obtains its image decision from the shared validation plan and skips image steps when their inputs are unaffected; the `Build` checks still report.
+For a pull request targeting `v1`, the planner also selects the shipped images affected by its changes.
+A second copy of the planner, built from the base revision, checks the same diff in parallel. The workflow takes the union so proposed planner changes can add coverage. For bases that predate the gate, the workflow pins the initial controller by commit and still reads exceptions from the PR base.
+The native builds catalog those images with Syft. Both required Build checks require a complete assessment of every selected AMD64 and ARM64 image under the [release vulnerability policy](image-assessment.md).
+An empty selection passes without running Syft or Grype.
 On `v1` pushes that build images, it then pushes the checked agent and proxy images, and the reference image the live suites pull, by digest to `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<commit>-<arch>`, an internal package that releases promote from ([#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).
 It pushes only to packages that already exist and aren't public, and otherwise skips with a warning; see [provisioning the packages](releases.md#provisioning-the-packages).
 The job summary lists each digest and how long its push took.

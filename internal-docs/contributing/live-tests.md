@@ -22,6 +22,8 @@ cargo ci live-kind
 The runner builds OpenClaw, exports its metadata bundle, loads it by digest, and installs the pinned Agent Sandbox prerequisite.
 Meanwhile, the node pulls the pinned OpenShell gateway, supervisor, and sandbox images and the development issuer's image, so that no scenario's time includes those pulls.
 It then runs two [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
+The cases use caller-provisioned PVC subpaths for `/sandbox/artifacts`, `/sandbox/workspace`, and `/sandbox/.cache`; they do not qualify OpenShell's default workspace volume.
+The default volume can expose a world-writable `/sandbox` without sticky protection, which OpenClaw 2026.11.13 refuses even with `TMPDIR=/tmp` when Fabric keeps agent state beneath it.
 
 The `kind-kubernetes-development` scenario deploys one agent with the `kubernetes` target and the `development` authentication profile, whose tokens the SDK issues.
 Its CLI runs with an empty `PATH`, so no Helm executable can stand in for the bundled Helm provider.
@@ -34,6 +36,7 @@ Destroy must then keep only the gateway's storage.
 Next, a `ValidatingAdmissionPolicy` that the `hcl_live::admission` probe creates refuses StatefulSets in the deployment's namespace, so an apply fails after Helm stored the gateway release.
 That apply must fail with the refusal, and once the probe removes the policy, no record of the release may remain and the state must not bind it (#14155).
 Another apply must then reuse that storage, refreshing rather than creating it again, so the namespace, encryption key, and claims kept their identity, and the agent must answer again.
+Marker files written to `/sandbox/artifacts` and `/sandbox/workspace` before destroy must survive in the replacement sandbox.
 The scenario destroys the redeployed workload before fixture cleanup, then the runner deletes the cluster.
 That a gateway trusts only the deployment's own issuer is a [contract check](integration-tests.md#openshell-provider-contract) of the rendered chart.
 
@@ -43,9 +46,10 @@ The `openshift-oidc` scenario deploys the same agents with `openshift` on [OpenS
 Before the scenario, `cargo ci live-kind` starts a pinned registry that requires a login on the run's kind network and pushes the agent image there under a new image-index digest.
 The node may pull from that registry over HTTP, and its configuration for it holds no credentials, so a pod can pull the image only with a pull Secret.
 The new digest makes the node fetch the index from the registry, although the node already has the image's layers.
-Before its first apply, the `tests/e2e/hcl/kind` module releases a chart twice with the bundled Helm provider, as a platform and an operator would prepare the cluster: once for the namespaces, the pull Secret, and the CA, and once for the stub model and the issuer, whose release waits until both are ready:
+Before its first apply, the `tests/e2e/hcl/kind` module releases a chart twice with the bundled Helm provider, as a platform and an operator would prepare the cluster: once for the namespaces, the pull Secret, and the CA, and once for storage preparation, the stub model, and the issuer. The second release waits for the preparation Jobs and workloads:
 
 - The deployment's namespace, which holds the registry's image pull Secret. For `kind-kubernetes-oidc`, it also has the UID-range annotations its test file supplies, as OpenShift prepares a project, and holds the CA of the existing issuer.
+- One PVC per sandbox, bearing OpenShell's approval labels for the deployment's workspace. A non-root Job creates private subdirectories as the sandbox's UID, after Kubernetes grants that identity access to the volume root through `fsGroup`. On OpenShift, admission assigns the Job's identity and group. The agent mounts only the prepared subdirectories, leaving the image's `/sandbox` permissions intact.
 - A stub model server in its own namespace: the pinned `nginx-unprivileged` image that the development issuer runs, behind a Service named `model` on port 8000. It answers every `POST /v1/chat/completions` with the same streamed chat completion. The inference profile names that Service by its cluster DNS name, without a key, as [Using a Model Server in the Cluster](../../docs/build-deploy/kubernetes.md#using-a-model-server-in-the-cluster) describes.
 - For `kind-kubernetes-oidc`, an existing OIDC issuer in its own namespace: the SDK's development issuer objects, without the NetworkPolicy that admits only a gateway in the issuer's namespace.
 
@@ -60,7 +64,7 @@ The test runner then uninstalls both releases, which deletes their namespaces; i
 A case whose NodePort Service publishes the gateway, as `kind-kubernetes-oidc`'s does, gets the node's address in its `expose.endpoint`; a case without `expose` names no endpoint.
 Its node port stays as the case sets it, in the range's lower band, which Kubernetes leaves for Services that name their port.
 It passes the kubeconfig as `TF_VAR_kubeconfig` and the registry's fixture login as `TF_VAR_pull_credentials`.
-The scenario does not check pod UIDs; kind does not enforce OpenShift security context constraints, and OpenShell runs each sandbox as the range's first UID.
+The kind OIDC scenario checks that sandbox commands run as the range's first UID and can write, read, and delete files in all three mounted directories. This does not qualify OpenShift security context constraints, which kind does not enforce.
 The scenario annotates the namespace itself; don't run it on a cluster that serves the `security.openshift.io` API group, where that would replace the range the cluster assigns.
 These live tests run no model and need no GPU or user registry credentials; the stub's fixed reply does not establish inference or model compatibility.
 

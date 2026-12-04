@@ -55,17 +55,9 @@ runs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir "$inputs"
           printf '%s  %s\n' "$sha256" "$inputs/$asset" | sha256sum --check --strict > /dev/null
         done < <(jq -r '.[] | [.asset,.sha256] | @tsv' "$inputs/sboms.json")
-    - name: Install the verified scanner and prepare a fresh database
-      shell: bash
-      env:
-        GH_TOKEN: ${{ inputs.token }}
-      run: |
-        tool="$RUNNER_TEMP/grype-tool"
-        mkdir "$tool" "$RUNNER_TEMP/grype-home"
-        gh release download v0.121.3 --repo anchore/grype --pattern grype_0.121.3_linux_amd64.tar.gz --dir "$tool"
-        printf '%s  %s\n' e9da18cc1429e786722e32161288103600efffd8e483c90761f90485bd1bec85 "$tool/grype_0.121.3_linux_amd64.tar.gz" | sha256sum --check --strict > /dev/null
-        tar -xzf "$tool/grype_0.121.3_linux_amd64.tar.gz" -C "$tool" grype
-        env -i PATH=/usr/bin:/bin HOME="$RUNNER_TEMP/grype-home" GRYPE_DB_CACHE_DIR="$RUNNER_TEMP/grype-db" GRYPE_DB_AUTO_UPDATE=false GRYPE_CHECK_FOR_APP_UPDATE=false "$tool/grype" db update > "$RUNNER_TEMP/grype-db-update.log" 2>&1
+    - uses: ./.github/actions/prepare-grype
+      with:
+        token: ${{ inputs.token }}
     # Anchore publishes about once a day, often more than 24 hours apart.
     - name: Freshly assess the exact release inputs and reviewed policy
       id: gate
