@@ -43,7 +43,7 @@ struct Page {
 /// The Markdown extensions the pages use; the writer must know them to round-trip.
 const PARSER_OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH);
 
-fn parser(text: &str) -> Parser<'_> {
+pub(crate) fn parser(text: &str) -> Parser<'_> {
     Parser::new_ext(text, PARSER_OPTIONS)
 }
 
@@ -133,7 +133,7 @@ fn anchors(text: &str) -> BTreeSet<String> {
     anchors
 }
 
-fn local_path(root: &Path, path: &Path) -> Result<PathBuf> {
+pub(crate) fn local_path(root: &Path, path: &Path) -> Result<PathBuf> {
     let resolved = path
         .canonicalize()
         .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -321,6 +321,22 @@ impl Renderer<'_> {
         output.push('\n');
         Ok(output)
     }
+}
+
+/// Point a repository link in `source` at `revision` on GitHub, once its file
+/// and Markdown anchor exist under `root`.
+pub(crate) fn github_link(
+    root: &Path,
+    source: &Path,
+    destination: &str,
+    revision: &str,
+) -> Result<String> {
+    Renderer {
+        root,
+        revision,
+        routes: BTreeMap::new(),
+    }
+    .link(source, destination, false)
 }
 
 /// Preserve the original Fern MDX, including its frontmatter and examples. Relative
