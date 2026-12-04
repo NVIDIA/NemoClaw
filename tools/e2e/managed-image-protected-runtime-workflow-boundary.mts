@@ -254,7 +254,7 @@ export function validateManagedImageProtectedRuntimeWorkflow(workflow: WorkflowR
   const prepare = requireStep(errors, workflowSteps, "Prepare E2E workspace");
   if (
     prepare?.uses !==
-    "NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351"
+    "NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7"
   ) {
     errors.push(`${JOB_ID} must pin the trusted E2E preparation action`);
   }
