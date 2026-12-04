@@ -163,12 +163,12 @@ fn release_gate_keeps_input_failures_private_and_never_writes_a_passing_receipt(
 }
 
 #[test]
-fn monitoring_an_explicitly_empty_support_list_emits_an_empty_matrix() {
+fn monitoring_before_the_first_stable_release_emits_an_empty_matrix() {
     let root = tempfile::tempdir().unwrap();
     let manifest = root.path().join("supported.json");
-    fs::write(&manifest, br#"{"schema_version":1,"releases":[]}"#).unwrap();
+    fs::write(&manifest, br#"[]"#).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
-        .args(["release-monitor-plan", "--supported"])
+        .args(["release-monitor-plan", "--releases"])
         .arg(&manifest)
         .output()
         .unwrap();
