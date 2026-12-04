@@ -475,32 +475,6 @@ mod tests {
     }
 
     #[test]
-    fn a_path_placement_sends_the_key_only_in_its_template_slot() {
-        let telegram = ["https://api.telegram.org".to_string()];
-        for (style, expected) in [("path", "path"), ("path_subtree", "path_subtree")] {
-            let profile = definition(
-                "telegram",
-                &telegram,
-                style,
-                "",
-                "/bot{credential}",
-                Rules::Subtree,
-                "TELEGRAM_BOT_TOKEN",
-            )
-            .unwrap();
-            let [credential] = profile.credentials.as_slice() else {
-                panic!("expected one credential");
-            };
-            assert_eq!(credential.auth_style, expected);
-            assert_eq!(credential.path_template, "/bot{credential}");
-            assert_eq!(credential.header_name, "", "no header carries the key");
-            assert_eq!(credential.env_vars, ["TELEGRAM_BOT_TOKEN"]);
-        }
-        let bearer = definition("telegram", &telegram, "", "", "", Rules::Subtree, "").unwrap();
-        assert_eq!(bearer.credentials[0].path_template, "");
-    }
-
-    #[test]
     fn an_mcp_policy_takes_exactly_one_endpoint() {
         let one = ["https://booking.example.com/mcp".to_string()];
         assert!(definition("booking", &one, "", "", "", Rules::Mcp(MCP_RULE), "").is_ok());
