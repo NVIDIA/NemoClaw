@@ -130,7 +130,7 @@
       "integrity": "sha512-egoPVYqTnWb3NjRIxo+xc8OrAI0dlPrJm9pAiZx0pImuNIV5rKhGtTnIfH/Y1ldGPVu74ibj3KR5c9U/QSdQFA==",
       "tarballUrl": "https://registry.npmjs.org/mcporter/-/mcporter-0.7.3.tgz",
       "directory": "agents/openclaw/mcporter-runtime",
-      "lockSha256": "46619c66502618c7b85c6e309a50b5ad8075c2f6453f603e28c9edd87c6e7548"
+      "lockSha256": "6061ac5e004a189e50744eef27ecd1d12b39ddebaa2eeb6ab9da920dbd4ca14a"
     },
     {
       "id": "wechat-runtime",
