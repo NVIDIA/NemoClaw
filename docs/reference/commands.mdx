@@ -734,6 +734,15 @@ Keep the recovery record and retry `destroy` only after resolving the identity d
 
 If OpenShell did not return a durable identity fingerprint, `destroy` cannot authorize deletion of a live sandbox.
 
+If `destroy` cannot select exactly one retained recovery record, it also reports backup metadata.
+It prints a recorded location only within that sandbox's `rebuild-backups/` directory and only if the path contains no display controls.
+Treat that location as unverified.
+NemoClaw has not checked that the record is current or that the archive is intact.
+A missing or unreadable record does not prove that no backup exists, so look in the `rebuild-backups/` directory yourself.
+Before you extract a backup or do any manual cleanup, copy the backup directory somewhere safe.
+Then read `rebuild-manifest.json` in it, compute the SHA-256 digest of `native-home.tar`, and confirm that it matches the `nativeState.sha256` value in the manifest.
+Do not extract an archive whose digest does not match.
+
 For normal recovery, `destroy` can clear local recovery metadata on native Linux with default Docker when no lifecycle identity was published.
 It requires exactly one matching retained record, a recorded Docker ownership marker, and sandbox absence confirmed by the owning gateway.
 Docker must report no matching containers or managed state volumes.
@@ -3913,8 +3922,8 @@ $$nemoclaw tunnel start
 Stop host auxiliary services that `$$nemoclaw tunnel start` started (for example cloudflared).
 
 If NemoClaw cannot confirm that `cloudflared` stopped, the command returns an error and retains the process, PID file, and dashboard-port record. Do not stop the recorded PID while its identity is uncertain. Before stopping it manually, use the host process manager to verify that the recorded process is `cloudflared` (`cloudflared.exe` on Windows), then stop it and retry `$$nemoclaw tunnel stop`.
-When stop confirmation fails, NemoClaw also skips dependent gateway, channel, model, and managed gateway-port cleanup. After safely stopping the verified `cloudflared` process, rerun the command to retry that cleanup.
-If NemoClaw finds an unmanaged `cloudflared` process or cannot inspect tunnel ownership, it preserves that process and continues sandbox channel, Ollama, and requested gateway cleanup before returning an error.
+When stop confirmation fails, NemoClaw also skips Ollama model cleanup. After safely stopping the verified `cloudflared` process, rerun the command to retry tunnel and model cleanup.
+If NemoClaw finds an unmanaged `cloudflared` process or cannot inspect tunnel ownership, it preserves that process and returns an error. The in-sandbox gateway and channel delivery remain running. Ollama model cleanup can still run.
 
 Use `$$nemoclaw <name> channels stop <channel>` when you only want to pause one messaging bridge.
 
@@ -3922,7 +3931,7 @@ Use `$$nemoclaw <name> channels stop <channel>` when you only want to pause one 
 $$nemoclaw tunnel stop
 ```
 
-The command asks NemoClaw to stop an in-sandbox gateway only when NemoClaw directly owns that process. Supervisor-owned agent runtime processes remain managed inside their sandbox. The command leaves agent-owned host forwards and the managed OpenShell gateway port available.
+The command does not stop the in-sandbox gateway. The OpenClaw gateway is the sandbox's main process, so stopping it would end the sandbox. Use `$$nemoclaw <name> stop` to stop the sandbox and its channels. The command leaves agent-owned host forwards and the managed OpenShell gateway port available.
 
 If command-line inspection is unavailable for a live cloudflared PID, Windows can still verify `cloudflared.exe` and stop it through an identity-bound process handle. Other platforms require process inspection before signaling. If NemoClaw cannot perform identity-bound signaling, it leaves the process and PID record untouched and reports incomplete cleanup. Independently verify and stop the recorded cloudflared process with the host process manager, keep the PID record until that process exits, then retry `$$nemoclaw tunnel stop`.
 

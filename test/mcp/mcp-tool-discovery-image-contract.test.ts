@@ -11,6 +11,10 @@ import { stripVTControlCharacters } from "node:util";
 import { parse as parseToml } from "smol-toml";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
+  lockedArchives,
+  type LockedArchive,
+} from "../../scripts/checks/materialize-locked-npm-cache-seed.mts";
+import {
   createHermesSwitchyardRoutingIntent,
   encodeHermesSwitchyardRoutingIntent,
   encodeSwitchyardProviderBindings,
@@ -129,7 +133,7 @@ function createCacheSeedFixture(): {
   const cache = path.join(fixture, "cache");
   const retryHelper = path.join(fixture, "npm-ci-locked.sh");
   const seedDirectory = path.join(fixture, "npm-cache-seed");
-  const seedNames = ["yallist-5.0.0.tgz", "yaml-2.8.3.tgz", "yoctocolors-2.1.2.tgz"];
+  const seedNames = ["json5-2.2.3.tgz", "yaml-2.8.3.tgz", "yoctocolors-2.1.2.tgz"];
   const seed = path.join(seedDirectory, seedNames[0]);
   fs.mkdirSync(seedDirectory);
   fs.copyFileSync(
@@ -155,7 +159,7 @@ function createCacheSeedFixture(): {
       {
         name: "cache-seed-contract",
         private: true,
-        dependencies: { yallist: "5.0.0", yaml: "2.8.3", yoctocolors: "2.1.2" },
+        dependencies: { json5: "2.2.3", yaml: "2.8.3", yoctocolors: "2.1.2" },
       },
       null,
       2,
@@ -171,16 +175,16 @@ function createCacheSeedFixture(): {
           "": {
             name: "cache-seed-contract",
             dependencies: {
-              yallist: "5.0.0",
+              json5: "2.2.3",
               yaml: "2.8.3",
               yoctocolors: "2.1.2",
             },
           },
-          "node_modules/yallist": {
-            version: "5.0.0",
-            resolved: "https://registry.npmjs.org/yallist/-/yallist-5.0.0.tgz",
+          "node_modules/json5": {
+            version: "2.2.3",
+            resolved: "https://registry.npmjs.org/json5/-/json5-2.2.3.tgz",
             integrity:
-              "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==",
+              "sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg==",
           },
           "node_modules/yaml": {
             version: "2.8.3",
@@ -233,7 +237,7 @@ describe("MCP tool discovery image contract", () => {
           "offline cache seed",
         );
         expect(installedYaml.parse("enabled: true")).toEqual({ enabled: true });
-        expect(fs.existsSync(path.join(fixture, "node_modules", "yallist", "dist"))).toBe(true);
+        expect(fs.existsSync(path.join(fixture, "node_modules", "json5", "dist"))).toBe(true);
       } finally {
         fs.rmSync(fixture, { force: true, recursive: true });
       }
@@ -242,7 +246,7 @@ describe("MCP tool discovery image contract", () => {
 
   it.each([
     {
-      archiveCount: 85,
+      archiveCount: 80,
       label: "NemoClaw CLI",
       lockfile: "nemoclaw/package-lock.json",
       seedDirectory: "tools/mcp-tool-discovery-runtime/npm-cache-seed",
@@ -254,14 +258,30 @@ describe("MCP tool discovery image contract", () => {
       .readdirSync(seedDirectory)
       .filter((seedName) => seedName !== "manifest.json")
       .sort();
-    const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, fixture.lockfile), "utf8"));
+    const lockSource = fs.readFileSync(path.join(repoRoot, fixture.lockfile), "utf8");
+    const lock = JSON.parse(lockSource);
 
     expect(manifest).toMatchObject({
       archiveCount: fixture.archiveCount,
       kind: "nemoclaw-locked-npm-cache-seed-v1",
+      lockSha256: crypto.createHash("sha256").update(lockSource).digest("hex"),
       target: { cpu: "x64", libc: "glibc", os: "linux" },
     });
     expect(manifest.archives).toHaveLength(manifest.archiveCount);
+    expect(
+      manifest.archives.map(
+        ({ size: _size, ...archive }: LockedArchive & { size: number }) => archive,
+      ),
+    ).toEqual(
+      lockedArchives(
+        lockSource,
+        manifest.target,
+        fs.readFileSync(
+          path.join(repoRoot, path.dirname(fixture.lockfile), "package.json"),
+          "utf8",
+        ),
+      ),
+    );
     expect(
       seedNames
         .map((seedName) => fs.statSync(path.join(seedDirectory, seedName)).size)

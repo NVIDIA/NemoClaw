@@ -9,7 +9,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { testTimeoutOptions } from "../../../../test/helpers/timeouts";
+import { dockerfileInstructions } from "../../../../test/helpers/dockerfile-run-commands";
+import {
+  encodeJson,
+  withLegacyMessagingPlanEnvDirect,
+} from "../../../../test/messaging-plan-test-helper";
 
+import { shellQuote } from "../../core/shell-quote";
 import { ROOT } from "../../runner";
 import { createHermesPortableBuildContextPlan } from "./hermes-portable-build-context";
 import { HERMES_PORTABLE_BUILD_CONTEXT_FILES } from "./hermes-portable-build-context-files";
@@ -220,6 +226,120 @@ print(json.dumps(module.project(event, ("capable", "efficient", "capable"))))
     expect(plan.retire(contextInput())).toBe(true);
     expect(fs.existsSync(first.buildContextPath)).toBe(false);
     expect(plan.retire(contextInput())).toBe(true);
+  });
+
+  it.each([
+    { phase: "agent-install", union: "0" },
+    { phase: "managed-image-capability-union", union: "1" },
+  ])("passes staged Docker-generated HTTP constraints to $phase", async ({ phase, union }) => {
+    const staged = createHermesPortableBuildContextPlan(ROOT, BUILD_SETTINGS).materialize(
+      contextInput(),
+    );
+    const imageRoot = path.join(stateDir, "image");
+    const python = path.join(imageRoot, "opt/hermes/.venv/bin/python");
+    const tracePath = path.join(stateDir, "uv.trace");
+    const bin = path.join(stateDir, "bin");
+    fs.mkdirSync(bin);
+    fs.mkdirSync(path.join(imageRoot, "usr/local/share/nemoclaw"), { recursive: true });
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`,
+      FIXTURE_ROOT: imageRoot,
+      UV_TRACE: tracePath,
+    };
+    const run = (command: string, args: string[], commandEnv: NodeJS.ProcessEnv = env) => {
+      const result = spawnSync(command, args, {
+        env: commandEnv,
+        encoding: "utf8",
+        timeout: 10_000,
+      });
+      expect(result.status, result.stderr).toBe(0);
+    };
+    run("python3", ["-m", "venv", "--without-pip", path.dirname(path.dirname(python))]);
+    run(python, [
+      "-I",
+      "-c",
+      [
+        "from pathlib import Path",
+        "import sysconfig",
+        "for name, version in {'httpx2': '2.12.0', 'httpcore2': '2.12.0', 'aiohttp': '3.14.3', 'cryptography': '50.0.0'}.items():",
+        "    metadata = Path(sysconfig.get_path('purelib')) / f'{name}-{version}.dist-info'",
+        "    metadata.mkdir()",
+        "    (metadata / 'METADATA').write_text(f'Name: {name}\\nVersion: {version}\\n')",
+      ].join("\n"),
+    ]);
+    fs.writeFileSync(
+      path.join(bin, "uv"),
+      [
+        "#!/bin/sh",
+        "set -eu",
+        'printf \'%s\\n\' "$*" >> "$UV_TRACE"',
+        'while [ "$1" != "--constraint" ]; do shift; done',
+        'cat "$FIXTURE_ROOT$2" >> "$UV_TRACE"',
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+
+    const instructions = dockerfileInstructions(fs.readFileSync(staged.dockerfilePath, "utf8"));
+    const copy = instructions.find(
+      ({ keyword, body }) =>
+        keyword === "COPY" && body.trim().startsWith("agents/hermes/messaging-constraints.py "),
+    )!;
+    const [source, destination] = copy.body.trim().split(/\s+/u);
+    const copiedScript = path.join(
+      imageRoot,
+      destination!,
+      destination!.endsWith("/") ? path.basename(source!) : "",
+    );
+    fs.mkdirSync(path.dirname(copiedScript), { recursive: true });
+    fs.copyFileSync(path.join(staged.buildContextPath, source!), copiedScript);
+    const planEnv =
+      phase === "agent-install"
+        ? await withLegacyMessagingPlanEnvDirect(
+            {
+              ...env,
+              NEMOCLAW_MESSAGING_CHANNELS_B64: encodeJson(["teams"]),
+              NEMOCLAW_TEAMS_CONFIG_B64: encodeJson({
+                appId: "test-app",
+                tenantId: "test-tenant",
+                allowedUsers: ["00000000-0000-0000-0000-000000000001"],
+                webhookPort: "3978",
+              }),
+            },
+            "hermes",
+          )
+        : { ...env, NEMOCLAW_MESSAGING_PLAN_B64: "" };
+    const command = instructions
+      .filter(({ keyword }) => keyword === "RUN")
+      .map(({ body }) => body.replace(/\\\r?\n/gu, " "))
+      .filter((body) =>
+        /messaging-constraints[.]py|--phase (?:agent-install|managed-image-capability-union)\b/u.test(
+          body,
+        ),
+      )
+      .map((body) =>
+        body
+          .replaceAll("/usr/local", shellQuote(path.join(imageRoot, "usr/local")))
+          .replaceAll("/opt/hermes/.venv", shellQuote(path.join(imageRoot, "opt/hermes/.venv")))
+          .replaceAll(
+            "/opt/nemoclaw-hermes-teams-wheels",
+            shellQuote(path.join(imageRoot, "opt/nemoclaw-hermes-teams-wheels")),
+          )
+          .replaceAll("/src/", `${shellQuote(staged.buildContextPath)}/src/`),
+      )
+      .map((body) => `(\n${body}\n)`)
+      .join(" &&\n");
+    run("/bin/sh", ["-ec", command], {
+      ...env,
+      ...planEnv,
+      NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION: union,
+    });
+    const trace = fs.readFileSync(tracePath, "utf8").trim().split("\n");
+    expect(trace).toHaveLength(3);
+    expect(trace[0]).toContain(
+      "--constraint /usr/local/share/nemoclaw/hermes-messaging-constraints.txt --",
+    );
+    expect(trace.slice(1)).toEqual(["httpx2==2.12.0", "httpcore2==2.12.0"]);
   });
 
   it("preserves and rejects a replaced or extended staged generation (#9203)", () => {
@@ -446,6 +566,13 @@ print(json.dumps(module.project(event, ("capable", "efficient", "capable"))))
   });
 
   it.each([
+    ["unreviewed tar release", "tar-8.1.0.tgz", "tar-8.1.1.tgz"],
+    ["foreign tar registry", "https://registry.npmjs.org/tar/", "https://unreviewed.example/tar/"],
+    [
+      "wrong tar digest",
+      "025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba",
+      "0".repeat(64),
+    ],
     ["unreviewed release", "switchyard-plugin-0.3.0", "switchyard-plugin-0.3.1"],
     ["foreign repository", "NVIDIA/NeMo-Relay-Plugins", "foreign/plugins"],
     [
@@ -459,7 +586,7 @@ print(json.dumps(module.project(event, ("capable", "efficient", "capable"))))
       "0".repeat(64),
     ],
   ])(
-    "rejects a Switchyard %s before context publication (#13861)",
+    "rejects a pinned remote archive with %s before context publication",
     (_name, original, replacement) => {
       const source = primaryCloneFixture();
       const dockerfile = path.join(source, "agents/hermes/Dockerfile");

@@ -24,6 +24,7 @@ runs:
         min_glibc="2.39"
         base_inputs=(
           Dockerfile.base
+          scripts/lib/openclaw-backup/
           scripts/security/
           src/lib/sandbox-base-image/security-package-specs.ts
           agents/openclaw/openclaw-runtime/package.json

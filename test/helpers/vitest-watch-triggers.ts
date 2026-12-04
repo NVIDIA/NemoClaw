@@ -47,6 +47,24 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
+    pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
+    testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
+  },
+  {
+    pattern:
+      /(?:^|\/)scripts\/lib\/(?:validate-managed-archive\.py|patch-openclaw-backup-archive\.mts)$/,
+    testsToRun: runTests(
+      "test/agents/openclaw/openclaw-backup-archive.test.ts",
+      "test/agents/openclaw/managed-archive-ingress.test.ts",
+      "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)test\/(?:support\/openclaw-backup-archive-proof\.mts|helpers\/(?:archive-proof-npm\.mts|managed-(?:npm|worker|bootstrap|file|embedded)-archive-proof\.mts))$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts"),
+  },
+  {
     pattern:
       /(?:^|\/)test\/e2e\/fixtures\/provider-profiles\/nemoclaw-e2e-(?:extra-provider|switchyard-peer)-v1\.yaml$/,
     testsToRun: runTests("test/e2e/support/gateway-extra-provider-profile.test.ts"),
@@ -277,6 +295,17 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)agents\/hermes\/image-build-probes\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-image-build-probes.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.py$/,
+    testsToRun: runTests(
+      "src/lib/onboard/experimental/hermes-portable-build-context.test.ts",
+      "test/runtime/messaging/hermes-messaging-package-constraints.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)src\/lib\/messaging\/applier\/build\/messaging-build-applier\.mts$/,
+    testsToRun: runTests("test/runtime/messaging/hermes-messaging-package-constraints.test.ts"),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/patch-agent-home\.py$/,
@@ -525,8 +554,16 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/e2e/support/dockerhub-auth-workflow-boundary.test.ts"),
   },
   {
+    pattern: /(?:^|\/)\.github\/workflows\/docs-publish-(?:staging|public)\.yaml$/,
+    testsToRun: runTests("test/generation/docs-publish-staging-workflow.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)\.github\/workflows\/code-scanning\.yaml$/,
     testsToRun: runTests("test/repository/code-scanning-workflow.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/label-v1-prs\.yaml$/,
+    testsToRun: runTests("test/automation/pull-requests/label-v1-prs-workflow.test.ts"),
   },
   {
     pattern: /(?:^|\/)\.github\/(?:pr-limits\.json|workflows\/pr-limit\.yaml)$/,
