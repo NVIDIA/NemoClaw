@@ -10,6 +10,29 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
+// While GHSA-72fp-85cc-g945 is classified as not affected, each OpenClaw runtime root must contain
+// at least one tar copy that the proof tested, so a changed layout cannot pass by testing nothing.
+export function assertTarZstdProofCoverage(
+  record: unknown,
+  runtimeRoots: readonly string[],
+  required: boolean,
+) {
+  const { passed, tested } = (record ?? {}) as { passed?: unknown; tested?: unknown };
+  assert.equal(passed, true, "GHSA-72fp-85cc-g945 tar proof did not pass");
+  if (!required) return;
+  const paths = Array.isArray(tested)
+    ? tested
+        .map((copy) => (copy as { path?: unknown }).path)
+        .filter((p): p is string => typeof p === "string")
+    : [];
+  for (const runtime of runtimeRoots) {
+    assert(
+      paths.some((copy) => copy.startsWith(runtime + "/")),
+      "GHSA-72fp-85cc-g945 tar proof tested no in-range copy under " + runtime,
+    );
+  }
+}
+
 function qualifyInstalledArchives(agent: string) {
   process.env.TMPDIR = "/tmp";
   const deadline = Date.now() + 10 * 60_000;
@@ -34,17 +57,26 @@ function qualifyInstalledArchives(agent: string) {
       inspectModules(path.join(location, "node_modules"));
     }
   }
-  function proof(name: string, input: string) {
+  function proof(name: string, ...inputs: string[]) {
     const timeout = Math.min(180_000, deadline - Date.now());
     assert(timeout > 0, "Archive image qualification exceeded its deadline");
-    process.stdout.write(
-      execFileSync(process.execPath, [path.join(root, "test/helpers", name), input], {
+    let output: string;
+    try {
+      output = execFileSync(process.execPath, [path.join(root, "test/helpers", name), ...inputs], {
         timeout,
         encoding: "utf8",
         maxBuffer: 2 * 1024 * 1024,
         stdio: ["ignore", "pipe", "pipe"],
-      }),
-    );
+      });
+    } catch (error) {
+      // Keep the helper's own report so a failed image names the failing input.
+      const { stdout, stderr } = error as { stdout?: unknown; stderr?: unknown };
+      if (typeof stdout === "string") process.stdout.write(stdout);
+      if (typeof stderr === "string") process.stderr.write(stderr);
+      throw error;
+    }
+    process.stdout.write(output);
+    return output;
   }
   inspectModules("/usr/local/lib/node_modules");
   inspectModules("/opt/nemoclaw/node_modules");
@@ -74,9 +106,24 @@ function qualifyInstalledArchives(agent: string) {
     proof("managed-worker-archive-proof.mts", path.join(runtime, "node_modules/openclaw/dist"));
     proof("../support/openclaw-backup-archive-proof.mts", runtime);
     proof("managed-embedded-archive-proof.mts", runtime);
-    // The GHSA-72fp-85cc-g945 not-affected audit entries rely on this image's native Zstandard support.
-    proof("tar-zstd-native-proof.mts", runtime);
   }
+  // The GHSA-72fp-85cc-g945 not-affected audit entries rely on this image's native Zstandard support.
+  const zstdOutput = proof(
+    "tar-zstd-native-proof.mts",
+    ...npmRoots,
+    "/opt/nemoclaw/node_modules",
+    ...runtimeRoots,
+  );
+  const exceptions = JSON.parse(
+    fs.readFileSync(path.join(root, "ci/npm-audit-exceptions.json"), "utf8"),
+  ) as { exceptions: { advisory: string; decision: string }[] };
+  assertTarZstdProofCoverage(
+    JSON.parse(zstdOutput.trim().split("\n").at(-1) ?? ""),
+    runtimeRoots,
+    exceptions.exceptions.some(
+      ({ advisory, decision }) => advisory === "GHSA-72fp-85cc-g945" && decision === "not-affected",
+    ),
+  );
   console.log(
     JSON.stringify({
       agent,
