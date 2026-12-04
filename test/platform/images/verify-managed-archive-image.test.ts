@@ -50,6 +50,28 @@ it("limits archive qualification to 2 GiB of memory with no additional swap", ()
   });
 });
 
+it("keeps a failed archive qualification's output before rethrowing", () => {
+  const image = `sha256:${"b".repeat(64)}`;
+  exec.mockReturnValueOnce(JSON.stringify([{ Id: image, Os: "linux", Architecture: "arm64" }]));
+  const failure = Object.assign(new Error("docker run failed"), {
+    stdout: '{"advisory":"GHSA-72fp-85cc-g945","passed":false}\n',
+    stderr: "GHSA-72fp-85cc-g945 proof failed\n",
+  });
+  exec.mockImplementationOnce(() => {
+    throw failure;
+  });
+  const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+  try {
+    expect(() => verifyManagedArchiveImage(image, "linux/arm64", "openclaw")).toThrow(failure);
+    expect(stdout.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain(failure.stdout);
+    expect(stderr.mock.calls.map(([chunk]) => String(chunk)).join("")).toContain(failure.stderr);
+  } finally {
+    stdout.mockRestore();
+    stderr.mockRestore();
+  }
+});
+
 const CHECKED_IN_EXCEPTIONS = parseAuditExceptionRegistry(
   fs.readFileSync(path.join(import.meta.dirname, "../../../ci/npm-audit-exceptions.json"), "utf8"),
 );

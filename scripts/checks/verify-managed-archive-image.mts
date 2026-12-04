@@ -10,6 +10,14 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
+// Keep a failed child's captured report so the CI log names the failing proof input.
+function rethrowWithOutput(error: unknown): never {
+  const { stdout, stderr } = (error ?? {}) as { stdout?: unknown; stderr?: unknown };
+  if (typeof stdout === "string") process.stdout.write(stdout);
+  if (typeof stderr === "string") process.stderr.write(stderr);
+  throw error;
+}
+
 const OPENCLAW_RUNTIME_ROOT = "/usr/local/lib/nemoclaw/openclaw-runtime";
 const OPENCLAW_MIGRATION_ROOT = "/usr/local/lib/nemoclaw/openclaw-migrations/";
 
@@ -102,11 +110,7 @@ function qualifyInstalledArchives(agent: string) {
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (error) {
-      // Keep the helper's own report so a failed image names the failing input.
-      const { stdout, stderr } = error as { stdout?: unknown; stderr?: unknown };
-      if (typeof stdout === "string") process.stdout.write(stdout);
-      if (typeof stderr === "string") process.stderr.write(stderr);
-      throw error;
+      rethrowWithOutput(error);
     }
     process.stdout.write(output);
     return output;
@@ -196,39 +200,45 @@ export function verifyManagedArchiveImage(image: string, platform: string, agent
     platform,
     "Local image platform differs",
   );
-  const result = execFileSync(
-    "docker",
-    [
-      "run",
-      "--rm",
-      "--pull",
-      "never",
-      "--network",
-      "none",
-      "--platform",
-      platform,
-      "--memory",
-      "2g",
-      "--memory-swap",
-      "2g",
-      "--cap-drop",
-      "ALL",
-      "--security-opt",
-      "no-new-privileges",
-      "--read-only",
-      "--tmpfs",
-      "/tmp:rw,nosuid,nodev,size=1073741824,mode=1777",
-      "--mount",
-      `type=bind,source=${root},target=/nemoclaw-archive-proof,readonly`,
-      "--entrypoint",
-      "/usr/local/bin/node",
-      image,
-      "/nemoclaw-archive-proof/scripts/checks/verify-managed-archive-image.mts",
-      "--inside",
-      agent,
-    ],
-    { timeout: 11 * 60_000, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
-  );
+  let result: string;
+  try {
+    result = execFileSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--platform",
+        platform,
+        "--memory",
+        "2g",
+        "--memory-swap",
+        "2g",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,nosuid,nodev,size=1073741824,mode=1777",
+        "--mount",
+        `type=bind,source=${root},target=/nemoclaw-archive-proof,readonly`,
+        "--entrypoint",
+        "/usr/local/bin/node",
+        image,
+        "/nemoclaw-archive-proof/scripts/checks/verify-managed-archive-image.mts",
+        "--inside",
+        agent,
+      ],
+      { timeout: 11 * 60_000, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
+    );
+  } catch (error) {
+    process.stdout.write(JSON.stringify({ image, platform, agent }) + "\n");
+    rethrowWithOutput(error);
+  }
   process.stdout.write(JSON.stringify({ image, platform, agent }) + "\n" + result);
 }
 
