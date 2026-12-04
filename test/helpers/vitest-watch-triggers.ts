@@ -47,6 +47,25 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
+    pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/actions\/setup-reviewed-npm\//,
+    testsToRun: runTests(
+      "test/repository/reviewed-npm-runner-setup.test.ts",
+      "test/repository/github-actions-node-npm-invariant.test.ts",
+      "test/automation/releases/reviewed-npm-bootstrap.test.ts",
+      "test/automation/releases/reviewed-npm-audit-handoff.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
+    testsToRun: runTests(
+      "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
     testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
   },

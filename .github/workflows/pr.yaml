@@ -577,7 +577,7 @@ jobs:
             nemoclaw/package-lock.json
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Install dependencies
         run: bash .trusted-ci-actions/.github/actions/ci-install-dependencies.sh
@@ -716,6 +716,14 @@ jobs:
 
       - name: Install reviewed npm
         uses: ./.github/actions/setup-reviewed-npm
+
+      - name: Prove runner npm archive handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm_root="$(npm root --global)/npm"
+          node test/helpers/ci-npm-archive-proof.mts "$npm_root"
+          node test/helpers/managed-npm-archive-proof.mts "$npm_root"
 
       - name: Install test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
