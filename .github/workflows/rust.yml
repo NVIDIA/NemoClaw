@@ -39,20 +39,24 @@ on:
 permissions:
   contents: read
   packages: read
-# A new pull request commit cancels the run for the commit it replaces. Each v1
-# push has its own group, so it starts at once and finishes: a group per branch
-# held pushes pending behind the previous run and let a newer push replace a
-# pending one, whose commit then went untested. Only v1 pushes save the shared
-# Rust caches, which a cancelled push would leave unwritten. A push to another
-# branch and each manual run, such as Live / Brev's, which owns a VM until it
-# finishes, have their own groups too.
+# A new pull request commit cancels the run for the commit it replaces, and a
+# newer head that copy-pr-bot pushes to a pull-request/NUMBER branch cancels
+# that branch's earlier run. Without this, the earlier run's hardware jobs wait
+# for a runner only to refuse the replaced commit, or keep the runner testing
+# it. Each v1 push has its own group, so it starts at once and finishes: a
+# group per branch held pushes pending behind the previous run and let a newer
+# push replace a pending one, whose commit then went untested. Only v1 pushes
+# save the shared Rust caches, which a cancelled push would leave unwritten. A
+# push to another branch and each manual run, such as Live / Brev's, which owns
+# a VM until it finishes, have their own groups too.
 concurrency:
   group: >-
     ci-bundle-${{ github.event_name }}-${{
     github.event_name == 'workflow_dispatch' && github.run_id ||
     github.event_name == 'push' && (github.ref == 'refs/heads/v1' || startsWith(github.ref, 'refs/tags/')) && github.sha ||
-    github.event_name == 'push' && format('{0}-{1}', github.ref, github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/pull-request/') && format('{0}-{1}', github.ref, github.sha) ||
+    github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}
 jobs:
   plan:
     uses: ./.github/workflows/validation-plan.yml
