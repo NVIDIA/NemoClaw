@@ -4,30 +4,23 @@
 # Installing the CLI
 
 Install a verified [v0.1.0 release bundle](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0) on the machine that runs the CLI.
-On Windows, the native x64 bundle is separate from the first-reply path: [prepare WSL2](prerequisites.md#preparing-windows-with-wsl2) and [install the Linux bundle](#installing-on-linux-or-macos) inside Ubuntu for the tutorial.
+On Windows, the native x64 bundle is separate from the first-reply path: [prepare WSL2](prerequisites.md#preparing-windows-with-wsl2) and install the Linux bundle inside Ubuntu for the tutorial.
 OpenShell 0.1.10 does not provide a native Windows CLI.
 
-<!-- Keep earlier anchors reachable for existing links. -->
+<!-- GitHub ignores the Fern tab and anchor components. Each Anchor and linked tab has a matching <a name> beside it, so links reach the same section on GitHub and pass the docs link check. -->
+<!-- Keep these anchors for links that predate the tabs. -->
 <a name="choosing-the-archive"></a>
 <a name="choosing-an-installation-method"></a>
 <a name="installing-the-bundle"></a>
 
 ## Choosing Your Operating System
 
-Find the row for your platform and installation method, then follow its procedures.
+Use [**macOS**](#installing-with-the-macos-installer) for the Apple silicon package, [**Windows**](#installing-with-the-windows-installer) for the native x64 package or archive, or [**Linux and macOS Archives**](#installing-on-linux-or-macos) for Linux, WSL2, and the Apple silicon archive.
 An archive lets you keep multiple versions side by side.
-
-| Platform and method | Install | Upgrade | Uninstall |
-|---|---|---|---|
-| Apple silicon macOS, package | [Package installation](#installing-with-the-macos-installer) | [Package upgrade](#upgrading-with-the-macos-installer) and [failed-upgrade recovery](#recovering-from-a-failed-macos-installer-upgrade) | [Package removal](#uninstalling-with-the-macos-installer) |
-| Windows x64, MSI | [Windows installation](#installing-on-windows) | [MSI upgrade](#upgrading-with-the-windows-installer) | [MSI removal](#uninstalling-with-the-windows-installer) |
-| Windows x64, archive | [Windows installation](#installing-on-windows) | [Archive upgrade](#upgrading-a-windows-archive) | [Archive removal](#uninstalling-a-windows-archive) |
-| Linux, WSL2, or Apple silicon macOS, archive | [Archive installation](#installing-on-linux-or-macos) | [Archive upgrade](#upgrading-a-linux-or-macos-archive) | [Archive removal](#uninstalling-a-linux-or-macos-archive) |
-
 On an Intel Mac, [build the `darwin_amd64` bundle](../build-deploy/build.md#building-a-native-bundle).
 For other source builds, use the [build guide](../build-deploy/build.md) from the revision you intend to deploy.
 
-## Preparing to Verify Downloads
+### Preparing to Verify Downloads
 
 The verification commands check both the file checksum and the GitHub build attestations before installing or extracting the bundle.
 Use an empty download directory for each attempt.
@@ -37,12 +30,19 @@ The macOS and Linux commands require `curl`.
 2. Sign in to GitHub CLI.
 3. Check `release-evidence.json` in the release assets for signing, macOS notarization, and unsigned exceptions.
 
-## Installing with the macOS Installer
+<Tabs>
+<Tab title="macOS" id="macos" language="macos">
+
+<a name="installing-with-the-macos-installer"></a>
+
+<Anchor id="installing-with-the-macos-installer">
 
 On Apple silicon with macOS 15 or later, the package installs the bundle in `/usr/local/nemoclaw` and adds its `bin` directory to `PATH` for new Terminal windows.
 The package requires administrator privileges and ships only after signing and notarization.
 
-If the release omits the package or you need multiple versions, [install the archive](#installing-on-linux-or-macos) instead.
+</Anchor>
+
+If the release omits the package or you need multiple versions, [use the Linux and macOS Archives tab](#installing-on-linux-or-macos).
 If you already installed a package, follow [the upgrade procedure](#upgrading-with-the-macos-installer) first.
 
 1. Install the verified package from Terminal.
@@ -82,16 +82,27 @@ If you already installed a package, follow [the upgrade procedure](#upgrading-wi
 
 5. Repeat the path and version check if you changed `PATH`.
 
+</Tab>
+<Tab title="Windows" id="windows" language="windows">
+
 <a name="installing-with-the-windows-installer"></a>
 
-## Installing on Windows
+<Anchor id="installing-with-the-windows-installer">
 
 On x64 Windows, the MSI installs without administrator rights in `%LOCALAPPDATA%\Programs\NemoClaw` and adds its `bin` directory to your user `Path`.
 A release includes the MSI only if it signs the Windows executables.
 If you already use the MSI, follow [the upgrade procedure](#upgrading-with-the-windows-installer) first.
 
+</Anchor>
+
+<a name="installing-on-windows"></a>
+
+<Anchor id="installing-on-windows">
+
 Use the archive if the MSI is absent or you need multiple versions.
 The archive requires `tar.exe`, which ships with Windows 10 version 1803 or later and Windows Server 2019 or later.
+
+</Anchor>
 
 1. Install the verified bundle from PowerShell.
    The block uses the MSI by default. Set `$UseArchive = $true` for the archive.
@@ -131,7 +142,6 @@ The archive requires `tar.exe`, which ships with Windows 10 version 1803 or late
    Stop on any failure.
    The MSI displays installation prompts. To install without prompts, add `'/qn'` to its argument list.
    The archive puts its `bin` directory first on `Path` for the current session only.
-
 ### Checking the Windows MSI Installation
 
 Follow these steps only after an MSI install.
@@ -170,11 +180,17 @@ Follow these steps only after extracting the archive. Keep using the PowerShell 
 2. If the check selects another bundle, an alias, or a function, use the archive executable by its full path for subsequent commands.
 3. For persistent archive access, add its `dist\windows_amd64\bin` directory to your user `Path` in **Edit environment variables for your account**.
 
-## Installing on Linux or macOS
+</Tab>
+<Tab title="Linux and macOS Archives" id="linux" language="linux">
 
-Use the archive on Linux, in Ubuntu under WSL2, or on Apple silicon macOS.
+<a name="installing-on-linux-or-macos"></a>
+
+<Anchor id="installing-on-linux-or-macos">
+
 Linux requires glibc 2.35 or later.
 Bundle CI runs on macOS 15 for Apple silicon. It does not verify a browser-downloaded release archive.
+
+</Anchor>
 
 If you download through a browser, keep the original `.tar.gz` and `SHA256SUMS` from the same release in the download directory.
 The commands verify the archive and extract it into a new installation directory, regardless of any browser extraction.
@@ -240,14 +256,17 @@ Do not remove quarantine or bypass Gatekeeper to qualify a release.
    Expect the new bundle's executable and the version you installed.
 5. For access in new shells, add the full path to that `bin` directory to `PATH` in your shell startup file, such as `~/.bashrc` or `~/.zshrc`.
 
-## Keeping the Bundle Intact
+</Tab>
+</Tabs>
+
+### Keeping the Bundle Intact
 
 The bundle includes the CLI, OpenTofu, providers, and schemas.
 The CLI locates these files relative to its executable and verifies the bundle against `manifest.json` for deployment operations.
 Keep the package's installation directory or the archive's `dist/PLATFORM` directory intact.
 Run deployment commands from the deployment directory. The default state path is `.nemoclaw` in that directory.
 
-## Next Steps
+### Next Steps
 
 The CLI sends NVIDIA a usage record after `apply` or `destroy` finishes or `onboard` saves a configuration.
 To disable records, set `NEMOCLAW_DISABLE_TELEMETRY=1` before running those commands.
@@ -270,20 +289,31 @@ In an installation procedure, use the new tag to upgrade and the installed tag t
 For a new release evaluation, use a fresh `metadata.uid`, state directory, and release-matched images.
 Rebuild [derived images](../build-deploy/derived-images.md) from the matching base.
 
-### Upgrading with the macOS Installer
+<Tabs>
+<Tab title="macOS" id="upgrade-macos" language="macos">
 
-The package moves `/usr/local/nemoclaw` to `/usr/local/nemoclaw.previous` and removes the old copy after installing the new payload.
+<a name="upgrading-with-the-macos-installer"></a>
+
+<Anchor id="upgrading-with-the-macos-installer">
+
+The macOS package moves `/usr/local/nemoclaw` to `/usr/local/nemoclaw.previous` and removes the old copy after installing the new payload.
 If installation fails before cleanup, the previous bundle remains for manual recovery.
-For archive upgrades, use the [archive upgrade procedure](#upgrading-a-linux-or-macos-archive) instead.
+For archive upgrades, use the [archive upgrade procedure](#upgrade-linux) instead.
+
+</Anchor>
 
 1. If an existing deployment needs the installed release, [install that release's verified archive](#installing-on-linux-or-macos) in a separate directory before replacing the package.
 2. [Install the new release's package](#installing-with-the-macos-installer).
 
-### Recovering from a Failed macOS Installer Upgrade
+<a name="recovering-from-a-failed-macos-installer-upgrade"></a>
+
+<Anchor id="recovering-from-a-failed-macos-installer-upgrade">
 
 If a failed upgrade leaves `/usr/local/nemoclaw.previous`, restore it before retrying.
 The installer refuses to replace this recovery copy. It does not roll back automatically.
 If no previous bundle exists after an incomplete first installation, retry the installer instead.
+
+</Anchor>
 
 1. Stop any active CLI operations before restoring the previous bundle.
 2. Restore the previous bundle.
@@ -303,17 +333,22 @@ If no previous bundle exists after an incomplete first installation, retry the i
    /usr/local/nemoclaw/bin/nemoclaw --version
    ```
 
-### Upgrading with the Windows Installer
+</Tab>
+<Tab title="Windows" id="upgrade-windows" language="windows">
+
+<a name="upgrading-with-the-windows-installer"></a>
+
+<Anchor id="upgrading-with-the-windows-installer">
 
 The new MSI replaces the installed release and keeps its `Path` entry. On failure, Windows Installer restores the old release and `Path` entry.
 To go back to an older MSI, uninstall the newer one first.
 
+</Anchor>
+
 1. Before replacing the MSI, preserve access to deployments created with it by [installing the same release's verified archive](#installing-on-windows). If you are retiring those deployments instead, [preview teardown and destroy](../build-deploy/usage.md#destroying) before replacing the bundle.
-2. [Install the new release's MSI](#installing-on-windows).
+2. [Install the new release's MSI](#installing-with-the-windows-installer).
 
-### Upgrading a Windows Archive
-
-Use a separate directory for the new version.
+For an archive upgrade, use a separate directory for the new version.
 
 1. [Install the new release's verified archive](#installing-on-windows).
 2. If your user `Path` includes the old bundle, replace that entry with the new bundle's `bin` directory in **Edit environment variables for your account**.
@@ -324,9 +359,12 @@ Use a separate directory for the new version.
    nemoclaw --version
    ```
 
-### Upgrading a Linux or macOS Archive
+</Tab>
+<Tab title="Linux and macOS Archives" id="upgrade-linux" language="linux">
 
-Install the new archive alongside the old one.
+<a name="upgrade-linux"></a>
+
+On Linux or macOS, install the new archive alongside the old one.
 
 1. [Install the new release's verified archive](#installing-on-linux-or-macos) in a separate directory.
 2. If your shell startup file includes the old bundle, replace that entry with the new bundle's `dist/PLATFORM/bin` directory.
@@ -339,6 +377,9 @@ Install the new archive alongside the old one.
 
    Expect the path to the new bundle and the version you installed.
 
+</Tab>
+</Tabs>
+
 ## Uninstalling
 
 Removing the CLI does not remove deployments, YAML, engine images, or OpenShell profiles.
@@ -346,20 +387,17 @@ Keep the original bundle and entire state directory while a deployment or retain
 To retire a deployment, [preview teardown and destroy](../build-deploy/usage.md#destroying) with its original CLI.
 [Retained resources](../build-deploy/usage.md#removing-retained-resources) require separate cleanup before you remove deployment state.
 
-The following files and resources have independent lifecycles:
+<Tabs>
+<Tab title="macOS" id="uninstall-macos" language="macos">
 
-| What | Where | Removed by |
-|---|---|---|
-| Deployment state, including OpenTofu state and its configuration | The directory passed with `--state-dir`, or `.nemoclaw` in the working directory by default. Refer to [deployment state](../build-deploy/state.md#local-deployment-files). | Deleting the directory after destroy and retained-resource cleanup |
-| Deployment YAML | Where you saved it. `nemoclaw onboard` defaults to `deployment.yaml` in the current directory. | Deleting the file |
-| Sandboxes, gateways, model services, and their data | The deployment's engine or cluster | Destroy and [retained-resource cleanup](../build-deploy/state.md#understanding-the-retained-resources) |
-| Agent, gateway, and model runtime images | The engine's image store or the cluster nodes | The engine's image commands; NemoClaw does not remove images |
-| OpenShell gateway profiles | The OpenShell CLI's profile store | OpenShell commands for profiles you no longer need |
+<a name="uninstalling-with-the-macos-installer"></a>
 
-### Uninstalling with the macOS Installer
+<Anchor id="uninstalling-with-the-macos-installer">
 
-The package places files in `/usr/local/nemoclaw` and `/etc/paths.d/nemoclaw`.
-For an archive, use the [archive removal procedure](#uninstalling-a-linux-or-macos-archive) instead.
+The macOS package places files in `/usr/local/nemoclaw` and `/etc/paths.d/nemoclaw`.
+For an archive, use the [archive removal procedure](#uninstall-linux) instead.
+
+</Anchor>
 
 1. If an upgrade failed, [restore the previous bundle](#recovering-from-a-failed-macos-installer-upgrade) first.
 2. If a deployment or retained resource still needs the installed release, [install its verified archive](#installing-on-linux-or-macos) before removing the package.
@@ -384,9 +422,16 @@ For an archive, use the [archive removal procedure](#uninstalling-a-linux-or-mac
 
    The command prints the path to a remaining CLI or exits nonzero if none is on `PATH`.
 
-### Uninstalling with the Windows Installer
+</Tab>
+<Tab title="Windows" id="uninstall-windows" language="windows">
+
+<a name="uninstalling-with-the-windows-installer"></a>
+
+<Anchor id="uninstalling-with-the-windows-installer">
 
 The MSI uninstaller removes `%LOCALAPPDATA%\Programs\NemoClaw` and its `Path` entry.
+
+</Anchor>
 
 1. If a deployment or retained resource still needs the installed release, [install its verified archive](#installing-on-windows) before removing the MSI.
 2. Select **Uninstall** for **NVIDIA NemoClaw Agent Configs** in **Settings** > **Apps** > **Installed apps**.
@@ -398,30 +443,27 @@ The MSI uninstaller removes `%LOCALAPPDATA%\Programs\NemoClaw` and its `Path` en
 
    The returned process's `ExitCode` is `0` on success.
 
-3. Open a new PowerShell window.
-4. Check for a remaining installation.
-
-   ```powershell
-   Get-Command nemoclaw
-   ```
-
-### Uninstalling a Windows Archive
-
-Remove only the directory for the version you intend to retire.
+For an archive, remove only the directory for the version you intend to retire.
 
 1. Confirm that no deployment or retained resources need the bundle.
 2. Remove its saved `bin` entry, if any, from your user `Path` in **Edit environment variables for your account**.
 3. Delete that version's installation directory.
-4. Open a new PowerShell window.
-5. Check for a remaining installation.
+
+After removing either the MSI or an archive, check which CLI remains:
+
+1. Open a new PowerShell window.
+2. Check for a remaining installation.
 
    ```powershell
    Get-Command nemoclaw
    ```
 
-### Uninstalling a Linux or macOS Archive
+</Tab>
+<Tab title="Linux and macOS Archives" id="uninstall-linux" language="linux">
 
-Remove only the directory for the version you intend to retire.
+<a name="uninstall-linux"></a>
+
+On Linux or macOS, remove only the directory for the version you intend to retire.
 
 1. Identify its installation directory. If that version is on `PATH`, `command -v nemoclaw` prints its executable path.
 2. Confirm that no deployment or retained resources need the bundle.
@@ -435,3 +477,16 @@ Remove only the directory for the version you intend to retire.
    ```
 
    The command prints the path to a remaining CLI or exits nonzero if none is on `PATH`.
+
+</Tab>
+</Tabs>
+
+The following files and resources have independent lifecycles:
+
+| What | Where | Removed by |
+|---|---|---|
+| Deployment state, including OpenTofu state and its configuration | The directory passed with `--state-dir`, or `.nemoclaw` in the working directory by default. Refer to [deployment state](../build-deploy/state.md#local-deployment-files). | Deleting the directory after destroy and retained-resource cleanup |
+| Deployment YAML | Where you saved it. `nemoclaw onboard` defaults to `deployment.yaml` in the current directory. | Deleting the file |
+| Sandboxes, gateways, model services, and their data | The deployment's engine or cluster | Destroy and [retained-resource cleanup](../build-deploy/state.md#understanding-the-retained-resources) |
+| Agent, gateway, and model runtime images | The engine's image store or the cluster nodes | The engine's image commands; NemoClaw does not remove images |
+| OpenShell gateway profiles | The OpenShell CLI's profile store | OpenShell commands for profiles you no longer need |
