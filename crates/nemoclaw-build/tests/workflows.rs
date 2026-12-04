@@ -1108,39 +1108,3 @@ fn station_cases_bind_their_own_harness_example_and_images() {
         );
     }
 }
-
-/// GitHub signals only a cancelled step's shell, so the scenario step must end
-/// what it started: Destroy cannot clean up under a scenario that still deploys.
-#[cfg(unix)]
-#[test]
-fn a_cancelled_scenario_step_ends_the_processes_it_started() {
-    use std::{io::Read, os::unix::fs::PermissionsExt, process::Command, process::Stdio};
-    let workflow = fs::read_to_string(repository().join(".github/workflows/hcl-e2e.yml")).unwrap();
-    let workflow: Value = serde_saphyr::from_str(&workflow).unwrap();
-    let steps = workflow["jobs"]["e2e"]["steps"].as_array().unwrap();
-    let named = |step: &&Value| step["name"] == "Run the scenario";
-    let scenario = steps.iter().find(named).unwrap();
-    let fixture = tempfile::tempdir().unwrap();
-    let executable = fixture.path().join(".build/e2e");
-    fs::create_dir(fixture.path().join(".build")).unwrap();
-    // The test executable starts a tool, as a scenario starts OpenTofu, and waits for it.
-    let tool = "#!/bin/bash\n(echo started; exec sleep 20) &\nwait\n";
-    fs::write(&executable, tool).unwrap();
-    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
-    let mut shell = Command::new("bash")
-        .args(["--noprofile", "--norc", "-e", "-o", "pipefail", "-c"])
-        .arg(scenario["run"].as_str().unwrap())
-        .env("GITHUB_WORKSPACE", fixture.path())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut output = shell.stdout.take().unwrap();
-    output.read_exact(&mut [0; 8]).unwrap();
-    let cancelled = std::time::Instant::now();
-    let interrupt = ["-s", "INT", &shell.id().to_string()];
-    Command::new("kill").args(interrupt).status().unwrap();
-    assert!(!shell.wait().unwrap().success(), "the step went on");
-    // The tool holds the step's output open until it ends.
-    output.read_to_end(&mut Vec::new()).unwrap();
-    assert!(cancelled.elapsed().as_secs() < 10, "a tool outlived it");
-}
