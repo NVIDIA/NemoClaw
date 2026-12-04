@@ -33,7 +33,8 @@ cargo ci --full
 The command needs the pinned Rust toolchain and a C linker.
 It downloads Protocol Buffers compiler 36.2 and cargo-nextest 0.9.152 into the Git-ignored `.tools` directory, verifying each against its `versions.json` checksum; it installs no host packages.
 It then runs formatting, Clippy, the unit tests and doctests, the schema check, a bundle build, and the contract and integration tests, stopping at the first failure.
-To build the SDK outside `cargo ci`, set `PROTOC` to `.tools/protoc-36.2/bin/protoc` after `cargo ci tools`, or to another protoc 36.2.
+Cargo commands inside the checkout also use `.tools/protoc-36.2/bin/protoc` after `cargo ci tools`.
+An explicit `PROTOC` overrides that default when selecting another protoc 36.2 installation.
 
 ## Selecting Expensive Local Checks
 
@@ -561,7 +562,8 @@ In each image, offline and as the image's own user, it checks:
 
 - the runtime command is `fabric-agent-ctl`, and it is executable;
 - the retained sources match the image's provenance;
-- the image runs as 10001:10001, and `/sandbox` and `TMPDIR` are laid out as OpenShell needs on Kubernetes and OpenShift;
+- the image runs as 10001:10001, and `/sandbox` is owned by 10001 with its contents readable by other users for OpenShift workspace seeding;
+- the runtime's declared `TMPDIR` is a root-owned directory with mode 1777 outside `/sandbox`, so temporary files do not depend on the mounted workspace's permissions;
 - the image carries no package installer and no build toolchain;
 - a Hermes image carries `aiohttp`, Hermes's built dashboard, and its built TUI bundle, which Hermes's API server, dashboard, and browser chat need.
 
