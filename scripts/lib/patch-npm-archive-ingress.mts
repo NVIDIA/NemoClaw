@@ -22,7 +22,7 @@ const GUARDED_EXTRACT = `  async extract (dest) {
         error.message = 'Managed package ' + (this.spec.name || this.spec.type) + ': ' + error.message
         throw error
       })
-      return withArchiveCleanup(staged, async () => {
+      return withArchiveCleanup({ ...staged, applied: true }, async () => {
         return withArchiveAllocation(staged.inventory.entryCount * 4096 + staged.inventory.metadataBytes * 4, () =>
           extractManagedPackage(dest, () => getContents({ path: dest, depth: 1 }), directory => this.#extract(directory, staged.archivePath)))
       })

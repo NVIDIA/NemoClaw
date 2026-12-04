@@ -159,30 +159,65 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     expect(dispose).toHaveBeenCalledOnce();
   });
 
-  it("reports completed extraction when staging cleanup fails", async () => {
-    const destination = path.join(scratch, "destination");
-    const cleanupFailure = Object.assign(new Error("cleanup denied"), { code: "ENOENT" });
-    const dispose = vi.fn().mockRejectedValue(cleanupFailure);
-    const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+  it("identifies retained file staging without claiming publication completed", async () => {
+    const filename = path.join(scratch, "input.tgz");
+    await fs.writeFile(filename, valid);
+    const staged = await stageBackupArchive(filename, "headers");
+    const cleanup = vi.spyOn(fs, "rm").mockRejectedValueOnce(new Error("cleanup denied"));
+    syncBuiltinESMExports();
     try {
       await expect(
-        withArchiveCleanup({ dispose }, async () => {
-          await fs.writeFile(destination, "extracted");
-        }),
+        withArchiveCleanup(staged, () => fs.readFile(staged.archivePath)),
       ).rejects.toMatchObject({
-        code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
-        operationCompleted: true,
-        cause: cleanupFailure,
+        code: "NEMOCLAW_ARCHIVE_CLEANUP_FAILED",
+        operationCompleted: false,
+        message: expect.stringContaining(path.dirname(staged.archivePath)),
       });
-      expect(await fs.readFile(destination, "utf8")).toBe("extracted");
-      expect(dispose).toHaveBeenCalledOnce();
-      expect(warning).toHaveBeenCalledExactlyOnceWith(
-        "Archive operation completed, but staging cleanup failed; do not retry the operation",
-      );
+      expect(await fs.readFile(staged.archivePath)).toEqual(valid);
     } finally {
-      warning.mockRestore();
+      cleanup.mockRestore();
+      syncBuiltinESMExports();
+      await staged.dispose();
     }
   });
+
+  it.each([
+    {
+      operationCompleted: false,
+      code: "NEMOCLAW_ARCHIVE_CLEANUP_FAILED",
+      message: "Archive staging cleanup failed",
+    },
+    {
+      operationCompleted: true,
+      code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
+      message:
+        "Archive operation completed, but staging cleanup failed; do not retry the operation",
+    },
+  ])(
+    "reports cleanup failure for operationCompleted=$operationCompleted",
+    async ({ operationCompleted, code, message }) => {
+      const destination = path.join(scratch, "destination");
+      const cleanupFailure = Object.assign(new Error("cleanup denied"), { code: "ENOENT" });
+      const dispose = vi.fn().mockRejectedValue(cleanupFailure);
+      const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await expect(
+          withArchiveCleanup({ dispose, applied: operationCompleted }, async () => {
+            await fs.writeFile(destination, "extracted");
+          }),
+        ).rejects.toMatchObject({
+          code,
+          operationCompleted,
+          cause: cleanupFailure,
+        });
+        expect(await fs.readFile(destination, "utf8")).toBe("extracted");
+        expect(dispose).toHaveBeenCalledOnce();
+        expect(warning).toHaveBeenCalledExactlyOnceWith(message);
+      } finally {
+        warning.mockRestore();
+      }
+    },
+  );
 
   it("waits for the complete stream and exposes read-only staged bytes", async () => {
     const staged = await stageArchiveStream(

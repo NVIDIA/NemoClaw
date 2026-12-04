@@ -92,8 +92,9 @@ const MAX_ARCHIVE_BYTES = 64n * 1024n * 1024n * 1024n;
 export type ArchiveProfile = "backup" | "package" | "headers" | "worker";
 const appliedCleanupCode = "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED";
 
+// Mark work applied only when success reaches the caller's live destination.
 export async function withArchiveCleanup<T>(
-  staged: { directory?: string; dispose: () => Promise<void> },
+  staged: { directory?: string; applied?: boolean; dispose: () => Promise<void> },
   operation: () => Promise<T>,
 ): Promise<T> {
   let result: T;
@@ -125,13 +126,15 @@ export async function withArchiveCleanup<T>(
   try {
     await staged.dispose();
   } catch (error) {
-    let message =
-      "Archive operation completed, but staging cleanup failed; do not retry the operation";
+    const applied = staged.applied === true;
+    let message = applied
+      ? "Archive operation completed, but staging cleanup failed; do not retry the operation"
+      : "Archive staging cleanup failed";
     if (staged.directory) message += ". Inspect the retained directory at " + staged.directory;
     console.error(message);
     throw Object.assign(new Error(message, { cause: error }), {
-      code: appliedCleanupCode,
-      operationCompleted: true,
+      code: applied ? appliedCleanupCode : "NEMOCLAW_ARCHIVE_CLEANUP_FAILED",
+      operationCompleted: applied,
     });
   }
   return result;
@@ -382,7 +385,7 @@ export async function extractManagedPackage<T>(
   const dispose = async () => {
     if (!retained) await rm(stage, { recursive: true, force: true });
   };
-  return withArchiveCleanup({ directory: stage, dispose }, async () => {
+  return withArchiveCleanup({ directory: stage, dispose, applied: true }, async () => {
     await mkdir(fresh);
     const result = await extract(fresh);
     await mkdir(previous);
@@ -549,6 +552,7 @@ export async function stageBackupArchive(
   sourcePath: string,
   profile: ArchiveProfile = "backup",
 ): Promise<{
+  directory: string;
   archivePath: string;
   dispose: () => Promise<void>;
 }> {
@@ -601,7 +605,7 @@ export async function stageBackupArchive(
     }
     await chmod(archivePath, 0o400);
     await validateStagedArchive(archivePath, profile);
-    return { archivePath, dispose };
+    return { directory, archivePath, dispose };
   } catch (error) {
     try {
       await dispose();

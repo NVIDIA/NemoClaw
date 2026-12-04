@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 describe("managed npm archive memory", () => {
-  it("identifies completed byte copies and retained scratch when cleanup fails", async () => {
+  it("identifies retained byte copies without reporting an applied operation", async () => {
     vi.spyOn(process, "constrainedMemory").mockReturnValue(512 * MiB);
     vi.spyOn(process.memoryUsage, "rss").mockReturnValue(100 * MiB);
     const bytes = Buffer.from("opaque package bytes");
@@ -37,8 +37,8 @@ describe("managed npm archive memory", () => {
     syncBuiltinESMExports();
     try {
       await expect(collectManagedArchive(Readable.from([bytes]))).rejects.toMatchObject({
-        code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
-        operationCompleted: true,
+        code: "NEMOCLAW_ARCHIVE_CLEANUP_FAILED",
+        operationCompleted: false,
         message: expect.stringContaining(path.join(root, "nemoclaw-archive-input-")),
       });
       const directory = cleanup.mock.calls[0]![0] as string;
@@ -142,34 +142,50 @@ describe.skipIf(process.platform === "win32")("managed npm package recovery", ()
   });
 
   it.each([
-    { failed: "the package stage", dispose: () => Promise.resolve() },
-    { failed: "both stages", dispose: () => Promise.reject(new Error("archive cleanup denied")) },
-  ])("reports an applied replacement when cleanup fails for $failed", async ({ dispose }) => {
-    const root = await fs.mkdtemp(path.join(os.tmpdir(), "npm-applied-"));
-    const destination = path.join(root, "package");
-    const cleanup = vi.spyOn(fs, "rm").mockRejectedValueOnce(new Error("cleanup denied"));
-    syncBuiltinESMExports();
-    try {
-      await expect(
-        withArchiveCleanup({ dispose }, () =>
-          extractManagedPackage(
-            destination,
-            async () => [],
-            async (dir) => {
-              await fs.writeFile(path.join(dir, "payload"), "installed");
-            },
-          ),
-        ),
-      ).rejects.toMatchObject({
-        code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
-        operationCompleted: true,
-        message: expect.stringContaining(path.join(root, ".nemoclaw-package-")),
-      });
-      expect(await fs.readFile(path.join(destination, "payload"), "utf8")).toBe("installed");
-    } finally {
-      cleanup.mockRestore();
+    {
+      failed: "the package stage",
+      packageCleanup: () => Promise.reject(new Error("cleanup denied")),
+      dispose: () => Promise.resolve(),
+    },
+    {
+      failed: "the archive snapshot",
+      packageCleanup: () => Promise.resolve(),
+      dispose: () => Promise.reject(new Error("archive cleanup denied")),
+    },
+    {
+      failed: "both stages",
+      packageCleanup: () => Promise.reject(new Error("cleanup denied")),
+      dispose: () => Promise.reject(new Error("archive cleanup denied")),
+    },
+  ])(
+    "reports an applied replacement when cleanup fails for $failed",
+    async ({ packageCleanup, dispose }) => {
+      const root = await fs.mkdtemp(path.join(os.tmpdir(), "npm-applied-"));
+      const destination = path.join(root, "package");
+      const cleanup = vi.spyOn(fs, "rm").mockImplementationOnce(packageCleanup);
       syncBuiltinESMExports();
-      await fs.rm(root, { recursive: true, force: true });
-    }
-  });
+      try {
+        await expect(
+          withArchiveCleanup({ directory: root, dispose, applied: true }, () =>
+            extractManagedPackage(
+              destination,
+              async () => [],
+              async (dir) => {
+                await fs.writeFile(path.join(dir, "payload"), "installed");
+              },
+            ),
+          ),
+        ).rejects.toMatchObject({
+          code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
+          operationCompleted: true,
+          message: expect.stringContaining(root),
+        });
+        expect(await fs.readFile(path.join(destination, "payload"), "utf8")).toBe("installed");
+      } finally {
+        cleanup.mockRestore();
+        syncBuiltinESMExports();
+        await fs.rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
