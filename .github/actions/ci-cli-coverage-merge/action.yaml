@@ -38,7 +38,7 @@ runs:
         cache: npm
 
     - name: Install reviewed npm
-      uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@a3a2a271a008c6e6250848d5b16eb07c774dc5bc
+      uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
     - name: Install dependencies
       shell: bash
