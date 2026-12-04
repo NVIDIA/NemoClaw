@@ -570,7 +570,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs\.yaml|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
+      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs(?:-v1)?\.yaml|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
     testsToRun: runTests("test/generation/post-merge-docs.test.ts"),
   },
   {

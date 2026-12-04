@@ -96,6 +96,30 @@ At release cutoff, follow the canonical maintainer
 [release-train policy](https://github.com/NVIDIA/NemoClaw/blob/main/.agents/skills/nemoclaw-maintainer-policies/references/release-train.md#release-prep-docs).
 That policy owns the documentation coverage evidence, maintainer decision, and tag procedure.
 
+## v1 Post-Merge Documentation Catch-Up
+
+`Docs / Author v1 Post-Merge Catch-Up` runs the same author, independent review, and publisher
+for the `v1` branch. It runs separately from the v0 workflow and never reads or updates the v0
+draft. Its draft PRs target `v1` from `automation/post-merge-docs-v1-<sha>` branches. Their titles
+start with `docs(v1):`.
+
+The workflow lives on `main` because GitHub runs `workflow_run` workflows only from the default
+branch. It starts after v1's `CD / Documentation` workflow succeeds for a push to `v1`. A push that
+changes only `docs/**` or `fern/pages.json` does not start authoring.
+
+The v1 writer differs from the v0 writer in these ways:
+
+- The range starts at the newest `v0.<minor>.<patch>` or `v0.<minor>.<patch>-rc.<N>` tag on `v1`.
+  A release candidate's target is its final release, such as `v0.1.0` for `v0.1.0-rc.8`. A final
+  tag's target is its next patch.
+- The author follows v1's `AGENTS.md`, `WRITING.md`, and `internal-docs/contributing/documentation.md`.
+  It may change only `docs/**` and `fern/pages.json`, and never the generated
+  `docs/reference/configuration.md`.
+- The candidate must pass `cargo run --locked -p nemoclaw-build -- fern check` before review.
+
+The v0 sections above, including draft ownership, conflict resolution, and orphaned-branch recovery,
+apply to the v1 draft. Substitute `v1` for `main` and the v1 workflow name.
+
 ## Local Fern Tooling
 
 Repository npm scripts use the Fern CLI version pinned in `fern/fern.config.json`. Run

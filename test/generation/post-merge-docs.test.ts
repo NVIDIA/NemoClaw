@@ -12,6 +12,12 @@ import { parse } from "yaml";
 import { nextPatchReleaseTag } from "../../tools/post-merge-docs/contract.mts";
 import { publishDocumentation, type Request } from "../../tools/post-merge-docs/publish.mts";
 import { configurePostMergeDocs, executePostMergeDocs } from "../../tools/post-merge-docs/run.mts";
+import {
+  TARGETS,
+  v1AllowedDocumentationPath,
+  v1ReleaseTarget,
+  type DocsTarget,
+} from "../../tools/post-merge-docs/target.mts";
 import type { OpenShellTools } from "../../tools/openshell-agent/runtime.mts";
 
 const directories: string[] = [];
@@ -136,8 +142,9 @@ class FakeGitHub {
   constructor(
     readonly value: Fixture,
     readonly existingSha = "b".repeat(40),
+    readonly docs: DocsTarget = TARGETS.main,
   ) {
-    this.branch = `automation/post-merge-docs-${value.mainSha.slice(0, 12)}`;
+    this.branch = `${docs.headPrefix}${value.mainSha.slice(0, 12)}`;
     this.liveSha = value.mainSha;
   }
   pull(
@@ -147,7 +154,7 @@ class FakeGitHub {
   ) {
     return {
       body,
-      base: { ref: "main", repo: { full_name: repository, node_id: repositoryId } },
+      base: { ref: this.docs.branch, repo: { full_name: repository, node_id: repositoryId } },
       draft: true,
       head: {
         ref: this.branch,
@@ -228,9 +235,9 @@ class FakeGitHub {
       case `GET /repos/${repository}/git/commits/${this.commitSha}`:
       case `GET /repos/${repository}/git/commits/${this.partialSha}`:
         return this.commits.get(url.slice(url.lastIndexOf("/") + 1));
-      case `GET /repos/${repository}/git/ref/heads/main`:
+      case `GET /repos/${repository}/git/ref/heads/${this.docs.branch}`:
         return { object: { sha: this.liveSha } };
-      case `GET /repos/${repository}/pulls?state=open&base=main&per_page=100&page=1`: {
+      case `GET /repos/${repository}/pulls?state=open&base=${this.docs.branch}&per_page=100&page=1`: {
         const pulls = structuredClone(this.openPulls);
         this.afterPullRead();
         return pulls;
@@ -351,6 +358,20 @@ const credentials =
     " ",
   );
 type RunnerStage = "create" | "bootstrap" | "agent" | "export" | "download";
+// Variables every runner test sets; v1-only variables stay optional through NodeJS.ProcessEnv.
+type RunnerEnvironment = NodeJS.ProcessEnv &
+  Record<
+    | "GITHUB_SHA"
+    | "POST_MERGE_DOCS_ARTIFACT_DIR"
+    | "POST_MERGE_DOCS_CANDIDATE_DIR"
+    | "POST_MERGE_DOCS_CONFIG_DIR"
+    | "POST_MERGE_DOCS_PHASE"
+    | "POST_MERGE_DOCS_PREVIOUS_SHA"
+    | "POST_MERGE_DOCS_WORKDIR"
+    | "SANDBOX_NAME"
+    | "TRUSTED_CHECKOUT",
+    string
+  > & { POST_MERGE_DOCS_PHASE: "author" | "review" };
 function runnerFixture(phase: "author" | "review", startTag = rangeStartTag) {
   const { mainSha, source } = sourceFixture();
   fs.writeFileSync(path.join(source, "docs/guide.mdx"), "later\n");
@@ -380,7 +401,7 @@ function runnerFixture(phase: "author" | "review", startTag = rangeStartTag) {
       RUNNER_TEMP: path.join(root, "runner-temp"),
       SANDBOX_NAME: `docs-${phase}`,
       TRUSTED_CHECKOUT: source,
-    },
+    } as RunnerEnvironment,
   };
 }
 function runnerTools(
@@ -407,7 +428,9 @@ function runnerTools(
     create: (args) => {
       state.createArgs = args;
       fs.cpSync(path.join(root, "work/repo"), sandbox, { recursive: true });
-      expect(git(sandbox, ["rev-parse", "HEAD"])).toBe(env.GITHUB_SHA);
+      expect(git(sandbox, ["rev-parse", "HEAD"])).toBe(
+        env.POST_MERGE_DOCS_HEAD_SHA ?? env.GITHUB_SHA,
+      );
     },
     agent: (args) => {
       state.agentArgs = args;
@@ -1214,5 +1237,245 @@ describe("post-merge documentation runner", () => {
     expect(console.error).toHaveBeenCalledWith(
       "Failed to delete OpenShell sandbox docs-author: delete failed; sandbox listing also failed: list failed",
     );
+  });
+});
+
+describe("v1 post-merge documentation target", () => {
+  const v1RangeStartTag = "v0.1.0-rc.8";
+  const v1TargetReleaseTag = "v0.1.0";
+  const workflow = () =>
+    parse(
+      fs.readFileSync(
+        new URL("../../.github/workflows/post-merge-docs-v1.yaml", import.meta.url),
+        "utf8",
+      ),
+    );
+  function gateStep(id: string, fixtureName: string, fixtureContent: string, script: string) {
+    const step = workflow().jobs.gate.steps.find(
+      (candidate: { id?: string }) => candidate.id === id,
+    );
+    const root = temporary("docs-v1-gate");
+    fs.writeFileSync(path.join(root, fixtureName), fixtureContent);
+    const output = path.join(root, "output");
+    const run = (env: Record<string, string> = {}) =>
+      execFileSync("bash", ["-c", `${script}\n${step.run}`], {
+        cwd: root,
+        env: { ...process.env, GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output, ...env },
+        stdio: "pipe",
+      });
+    return { output, run };
+  }
+  function changes(status: string, filenames: string[]) {
+    return gateStep(
+      "changes",
+      "commit.json",
+      JSON.stringify({ files: filenames.map((filename) => ({ filename })) }),
+      `gh() { if [[ "$2" == */compare/* ]]; then echo "${status}"; else cat commit.json; fi; }`,
+    );
+  }
+  function v1Artifact(value: Fixture, rangeStart = v1RangeStartTag): string {
+    const directory = temporary("docs-v1-artifact");
+    fs.writeFileSync(path.join(directory, "docs.patch"), value.patch);
+    fs.writeFileSync(
+      path.join(directory, "review.json"),
+      JSON.stringify({
+        mainSha: value.mainSha,
+        outcome: "approved",
+        patchSha256: createHash("sha256").update(value.patch).digest("hex"),
+        previousSha: "",
+        rangeStartTag: rangeStart,
+        repository,
+        targetReleaseTag: v1ReleaseTarget(rangeStart),
+        version: 3,
+      }),
+    );
+    return directory;
+  }
+  function v1Runner(phase: "author" | "review") {
+    const input = runnerFixture(phase, v1RangeStartTag);
+    const headSha = input.env.GITHUB_SHA;
+    input.env.POST_MERGE_DOCS_TARGET = "v1";
+    input.env.POST_MERGE_DOCS_HEAD_SHA = headSha;
+    input.env.POST_MERGE_DOCS_SOURCE_CHECKOUT = input.env.TRUSTED_CHECKOUT;
+    // A workflow_run event sets GITHUB_SHA to main, so the runner must not use it for v1.
+    input.env.GITHUB_SHA = "f".repeat(40);
+    input.env.TRUSTED_CHECKOUT = process.cwd();
+    return { headSha, input };
+  }
+
+  it.each([
+    ["v0.1.0-rc.8", "v0.1.0"],
+    ["v0.1.0-rc.12", "v0.1.0"],
+    ["v0.1.0", "v0.1.1"],
+    ["v0.2.3", "v0.2.4"],
+  ])("targets the release after %s as %s", (tag, target) => {
+    expect(v1ReleaseTarget(tag)).toBe(target);
+  });
+  it.each(["v0.0.150", "v1.0.0", "v0.1.0-rc1", "v0.1.0-msi-validation.1", "v0.01.0", "v0.1.0+b"])(
+    "rejects %s as a v1 range start",
+    (tag) => {
+      expect(() => v1ReleaseTarget(tag)).toThrow("cannot produce a release target");
+    },
+  );
+  it.each([
+    ["docs/get-started/install.md", true],
+    ["fern/pages.json", true],
+    ["docs/reference/configuration.md", false],
+    ["fern/docs.yml", false],
+    ["fern/product.yml", false],
+    ["internal-docs/contributing/documentation.md", false],
+    ["docs/../crates/lib.rs", false],
+  ])("allows v1 writer changes to %s: %s", (file, allowed) => {
+    expect(v1AllowedDocumentationPath(file)).toBe(allowed);
+  });
+  it("keeps v0 and v1 managed branches apart", () => {
+    const v0Branch = `${TARGETS.main.headPrefix}${"a".repeat(12)}`;
+    const v1Branch = `${TARGETS.v1.headPrefix}${"a".repeat(12)}`;
+    expect(TARGETS.main.headPattern.test(v0Branch)).toBe(true);
+    expect(TARGETS.main.headPattern.test(v1Branch)).toBe(false);
+    expect(TARGETS.v1.headPattern.test(v1Branch)).toBe(true);
+    expect(TARGETS.v1.headPattern.test(v0Branch)).toBe(false);
+  });
+
+  it.each([
+    ["identical", ["crates/nemoclaw/src/main.rs", "docs/guide.md"], "true"],
+    ["behind", ["crates/nemoclaw/src/main.rs"], "true"],
+    ["identical", ["docs/guide.md", "fern/pages.json"], "false"],
+  ])("gates a %s v1 commit changing %j with automate=%s", (status, files, automate) => {
+    const { output, run } = changes(status, files);
+    run({ HEAD_SHA: "a".repeat(40) });
+    expect(fs.readFileSync(output, "utf8")).toBe(
+      `automate=${automate}\nhead_sha=${"a".repeat(40)}\n`,
+    );
+  });
+  it("refuses a workflow run whose commit is not on v1", () => {
+    const { output, run } = changes("diverged", ["crates/nemoclaw/src/main.rs"]);
+    expect(() => run({ HEAD_SHA: "a".repeat(40) })).toThrow();
+    expect(fs.existsSync(output)).toBe(false);
+  });
+  it("selects only the managed v1 draft", () => {
+    const api = new FakeGitHub(emptyFixture(), undefined, TARGETS.v1);
+    api.installActive();
+    const v1Pull = api.openPulls[0]!;
+    const v0Pull = new FakeGitHub(emptyFixture()).pull();
+    const { output, run } = gateStep(
+      "scan",
+      "pulls.json",
+      JSON.stringify([v0Pull, v1Pull]),
+      "gh() { cat pulls.json; }",
+    );
+    run();
+    expect(fs.readFileSync(output, "utf8")).toBe(
+      `automate=true\nprevious_sha=${api.existingSha}\n`,
+    );
+  });
+
+  it("authors from the v1 commit and v1 writing rules", () => {
+    const { headSha, input } = v1Runner("author");
+    const { state, tools } = runnerTools(input);
+    executePostMergeDocs(input.env, tools);
+    expect(fs.readFileSync(path.join(input.root, "artifact/docs.patch"), "utf8")).toContain(
+      "+authored",
+    );
+    expect(git(path.join(input.root, "work/repo"), ["rev-parse", "HEAD"])).toBe(headSha);
+    const task = fs.readFileSync(path.join(input.root, "config/task.txt"), "utf8");
+    expect(task).toContain("internal-docs/contributing/documentation.md");
+    expect(task).toContain("Update only files under docs/ or fern/pages.json.");
+    expect(task).not.toContain("docs/AGENTS.md");
+    expect(state.createArgs[state.createArgs.indexOf("--policy") + 1]).toBe(
+      path.join(process.cwd(), "tools/pr-merge-conflict-fixer/policy.yaml"),
+    );
+    expect(state.deleted).toBe(true);
+  });
+  it("rejects a v1 candidate that edits the generated configuration reference", () => {
+    const { input } = v1Runner("author");
+    const source = input.env.POST_MERGE_DOCS_SOURCE_CHECKOUT!;
+    fs.mkdirSync(path.join(source, "docs/reference"));
+    fs.writeFileSync(path.join(source, "docs/reference/configuration.md"), "generated\n");
+    git(source, ["add", "."]);
+    git(source, ["commit", "-m", "docs: generate reference"]);
+    input.env.POST_MERGE_DOCS_HEAD_SHA = git(source, ["rev-parse", "HEAD"]);
+    const { state, tools } = runnerTools(input);
+    state.author = (repository) =>
+      fs.writeFileSync(path.join(repository, "docs/reference/configuration.md"), "edited\n");
+    expect(() => executePostMergeDocs(input.env, tools)).toThrow(
+      "unsupported path: docs/reference/configuration.md",
+    );
+    expect(state.deleted).toBe(true);
+  });
+  it("records the v1 release target for the approved candidate", () => {
+    const { headSha, input } = v1Runner("review");
+    executePostMergeDocs(input.env, runnerTools(input).tools);
+    expect(
+      JSON.parse(fs.readFileSync(path.join(input.root, "artifact/review.json"), "utf8")),
+    ).toMatchObject({
+      mainSha: headSha,
+      rangeStartTag: v1RangeStartTag,
+      targetReleaseTag: v1TargetReleaseTag,
+    });
+  });
+
+  it("creates a verified draft PR into v1", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    await publishDocumentation({
+      artifactDirectory: v1Artifact(value),
+      expectedMainSha: value.mainSha,
+      expectedRepository: repository,
+      request: api.request,
+      sourceRepository: value.source,
+      target: TARGETS.v1,
+    });
+    expect(api.commitBodies[0]).toMatchObject({
+      message: `docs: catch up after v1\n\n${signOff}`,
+      parents: [value.mainSha],
+      tree: value.finalTree,
+    });
+    expect(api.branchRef?.ref).toBe(
+      `refs/heads/automation/post-merge-docs-v1-${value.mainSha.slice(0, 12)}`,
+    );
+    const pull = api.openPulls[0]!;
+    expect(pull.base.ref).toBe("v1");
+    expect(pull.title).toBe("docs(v1): prepare v0.1.0 documentation");
+    expect(pull.body).toContain("through the reviewed `v1` commit");
+    expect(pull.body).toContain(
+      "https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#v1-post-merge-documentation-catch-up",
+    );
+    expect(requestCount(api, "POST", "/pulls")).toBe(1);
+    expectDraftNotice(api);
+  });
+  it("stops when v1 moved after review", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.liveSha = "f".repeat(40);
+    await expect(
+      publishDocumentation({
+        artifactDirectory: v1Artifact(value),
+        expectedMainSha: value.mainSha,
+        expectedRepository: repository,
+        request: api.request,
+        sourceRepository: value.source,
+        target: TARGETS.v1,
+      }),
+    ).rejects.toThrow("v1 changed after documentation review");
+    expect(writeCount(api)).toBe(0);
+  });
+  it("rejects a v1 approval that uses the v0 release rule", async () => {
+    const value = fixture();
+    const approved = v1Artifact(value);
+    const reviewPath = path.join(approved, "review.json");
+    const review = JSON.parse(fs.readFileSync(reviewPath, "utf8"));
+    fs.writeFileSync(reviewPath, JSON.stringify({ ...review, targetReleaseTag: "v0.1.1" }));
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    await expect(
+      publishDocumentation({
+        artifactDirectory: approved,
+        expectedMainSha: value.mainSha,
+        expectedRepository: repository,
+        request: api.request,
+        sourceRepository: value.source,
+        target: TARGETS.v1,
+      }),
+    ).rejects.toThrow("release target for this v1 commit");
   });
 });

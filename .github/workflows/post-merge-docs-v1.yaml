@@ -1,0 +1,248 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Docs / Author v1 Post-Merge Catch-Up
+
+# The v1 branch has unrelated history and no Node tooling, so this writer lives on main and reuses
+# tools/post-merge-docs with POST_MERGE_DOCS_TARGET=v1. GitHub runs workflow_run only from the
+# default branch. It fires after v1's documentation build finishes for a push to v1, and the gate
+# confirms that the build passed for a commit on v1 before any credential is used.
+on:
+  workflow_run:
+    workflows: ["CD / Documentation"]
+    types: [completed]
+    branches: [v1]
+
+permissions: {}
+concurrency:
+  group: post-merge-docs-v1
+
+jobs:
+  gate:
+    name: Docs / Select v1 documentation PR ownership
+    if: >-
+      github.repository == 'NVIDIA/NemoClaw' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_branch == 'v1' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      automate: ${{ steps.scan.outputs.automate == 'true' && steps.changes.outputs.automate == 'true' }}
+      head_sha: ${{ steps.changes.outputs.head_sha }}
+      previous_sha: ${{ steps.scan.outputs.previous_sha }}
+    steps:
+      - id: changes
+        name: Confirm the v1 commit and skip documentation-only pushes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/v1...$HEAD_SHA" --jq .status)"
+          [[ "$status" == identical || "$status" == behind ]] ||
+            { echo "::error::$HEAD_SHA is not on v1"; exit 1; }
+          automate="$(
+            gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" |
+              jq -r '
+                [.files[].filename] as $files |
+                if ($files | length) == 0 or ($files | length) >= 300 then true
+                else any($files[]; (startswith("docs/") or . == "fern/pages.json") | not)
+                end
+              '
+          )"
+          printf 'automate=%s\nhead_sha=%s\n' "$automate" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+      - id: scan
+        name: Select the managed v1 documentation PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          selection="$(
+            gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=v1&per_page=100" |
+              jq --slurp -r '
+                [.[][] | select((.head.ref | test("^automation/post-merge-docs-v1-[0-9a-f]{12}$")) and .head.repo.full_name == "NVIDIA/NemoClaw")] |
+                if length > 1 then error("multiple managed v1 documentation PRs are open")
+                elif length == 0 then {automate: true, previous_sha: ""}
+                elif (.[0].draft | type) == "boolean" and (.[0].head.sha | test("^[0-9a-f]{40}$"))
+                  then {automate: .[0].draft, previous_sha: .[0].head.sha}
+                else error("invalid managed v1 documentation PR")
+                end | to_entries[] | "\(.key)=\(.value)"
+              '
+          )"
+          printf '%s\n' "$selection" >> "$GITHUB_OUTPUT"
+
+  author:
+    name: Docs / Author and review v1 documentation catch-up
+    needs: gate
+    if: ${{ needs.gate.outputs.automate == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      OPENSHELL_GATEWAY_ENDPOINT: http://127.0.0.1:8080
+      PI_IMAGE: ghcr.io/nvidia/openshell-community/sandboxes/pi@sha256:00d0c5e9e733f94f6db3eaa2ab70d4fd75bcc4aace6b13a54535cbf2dd20dfcd
+      POST_MERGE_DOCS_CONFIG_DIR: ${{ github.workspace }}/.docs-writer/config
+      POST_MERGE_DOCS_HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+      POST_MERGE_DOCS_PREVIOUS_SHA: ${{ needs.gate.outputs.previous_sha }}
+      POST_MERGE_DOCS_SOURCE_CHECKOUT: ${{ github.workspace }}
+      POST_MERGE_DOCS_TARGET: v1
+      TRUSTED_CHECKOUT: ${{ github.workspace }}/.docs-writer/trusted
+    steps:
+      # v1 sits at the workspace root because its setup-docs action resolves nested actions and
+      # versions.json from there. Check it out first: checking out the root cleans it.
+      - name: Checkout exact v1 commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.head_sha }}
+
+      - name: Checkout main's documentation writer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .docs-writer/trusted
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Install reviewed npm
+        uses: ./.docs-writer/trusted/.github/actions/setup-reviewed-npm
+
+      # Release candidates are tagged v0.<minor>.<patch>-rc.<N>. versionsort.suffix orders a
+      # candidate before its final release.
+      - name: Find the v1 documentation range
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$POST_MERGE_DOCS_HEAD_SHA" origin/v1
+          while IFS= read -r candidate; do
+            [[ "$candidate" =~ ^v0[.][1-9][0-9]*[.](0|[1-9][0-9]*)(-rc[.](0|[1-9][0-9]*))?$ ]] || continue
+            tag="$candidate"
+            break
+          done < <(git -c versionsort.suffix=-rc tag --merged "$POST_MERGE_DOCS_HEAD_SHA" --list 'v0.*' --sort=-version:refname)
+          [[ -n "${tag:-}" ]]
+          sha="$(git rev-list -n 1 "$tag")"
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "RANGE_START_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RANGE_START_SHA=$sha" >> "$GITHUB_ENV"
+
+      - name: Install OpenShell
+        run: env -u GITHUB_TOKEN -u GH_TOKEN -u OPENAI_API_KEY -u POST_MERGE_DOCS_API_KEY NEMOCLAW_NON_INTERACTIVE=1 bash "$TRUSTED_CHECKOUT/scripts/install-openshell.sh"
+
+      - name: Configure isolated inference
+        env:
+          OPENAI_API_KEY: ${{ secrets.POST_MERGE_DOCS_API_KEY }}
+        run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" configure
+
+      - name: Author the v1 documentation
+        env:
+          POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/.docs-writer/candidate
+          POST_MERGE_DOCS_PHASE: author
+          POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/.docs-writer/author
+          SANDBOX_NAME: docs-v1-author
+        run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" execute
+
+      - uses: ./.github/actions/setup-docs
+
+      - name: Validate the v1 documentation candidate
+        working-directory: .docs-writer/author/repo
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: |
+          before_status="$(git status --porcelain=v1 --untracked-files=all)"
+          before_diff="$(git diff --no-ext-diff --binary HEAD | sha256sum)"
+          cargo run --locked -p nemoclaw-build -- fern check
+          [[ "$(git status --porcelain=v1 --untracked-files=all)" == "$before_status" ]]
+          [[ "$(git diff --no-ext-diff --binary HEAD | sha256sum)" == "$before_diff" ]]
+
+      - id: review
+        name: Independently review the v1 candidate
+        env:
+          POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/.docs-writer/approved
+          POST_MERGE_DOCS_CANDIDATE_DIR: ${{ github.workspace }}/.docs-writer/candidate
+          POST_MERGE_DOCS_PHASE: review
+          POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/.docs-writer/review
+          SANDBOX_NAME: docs-v1-review
+        run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" execute
+
+      - name: Explain failed independent review
+        if: ${{ failure() && steps.review.outcome == 'failure' }}
+        run: |
+          echo "::warning title=v1 documentation candidate was not published::The independent documentation review failed, so no documentation patch was published. Inspect the failed review step and its rejection-report artifact, when available, before retrying."
+
+      - name: Upload the independent review report
+        if: ${{ failure() && steps.review.outcome == 'failure' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          if-no-files-found: warn
+          name: post-merge-docs-v1-review-rejection
+          path: ${{ github.workspace }}/.docs-writer/approved/review-report.txt
+          retention-days: 3
+
+      - id: upload
+        name: Upload the approved v1 patch
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          if-no-files-found: error
+          name: post-merge-docs-v1-approved
+          overwrite: true
+          path: ${{ github.workspace }}/.docs-writer/approved/
+          retention-days: 3
+
+  publish:
+    name: Docs / Publish v1 documentation catch-up
+    needs: [gate, author]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: write
+    env:
+      POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/approved
+      POST_MERGE_DOCS_HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+      POST_MERGE_DOCS_SOURCE_CHECKOUT: ${{ github.workspace }}/source
+      POST_MERGE_DOCS_TARGET: v1
+      TRUSTED_CHECKOUT: ${{ github.workspace }}/trusted
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Checkout exact v1 commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: source
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.head_sha }}
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Install reviewed npm
+        uses: ./trusted/.github/actions/setup-reviewed-npm
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.author.outputs.artifact_id }}
+          path: approved
+
+      - name: Publish the reviewed v1 patch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/publish.mts"

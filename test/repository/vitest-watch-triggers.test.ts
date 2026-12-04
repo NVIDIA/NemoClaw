@@ -93,6 +93,7 @@ const OPAQUE_INPUTS = [
   ".github/scripts/docker-auth-cleanup.sh",
   ".github/workflows/code-scanning.yaml",
   ".github/workflows/post-merge-docs.yaml",
+  ".github/workflows/post-merge-docs-v1.yaml",
   "tools/post-merge-docs/review-policy.yaml",
   "tools/post-merge-docs/artifact.mts",
   ".github/workflows/pr-review-advisor.yaml",
@@ -404,6 +405,9 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/repository/code-scanning-workflow.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/post-merge-docs.yaml")).toEqual([
+      "test/generation/post-merge-docs.test.ts",
+    ]);
+    expect(triggeredBy(".github/workflows/post-merge-docs-v1.yaml")).toEqual([
       "test/generation/post-merge-docs.test.ts",
     ]);
     expect(triggeredBy("tools/post-merge-docs/review-policy.yaml")).toEqual([
