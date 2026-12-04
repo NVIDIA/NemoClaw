@@ -9,8 +9,8 @@
 # answers again.
 # cargo ci live-kind runs it. The CLI runs with an empty PATH, so neither
 # install needs a helm program. The stub's reply shows each request reached
-# it; no model runs. The deployment is left in place after the second reply;
-# the runner deletes the cluster.
+# it; no model runs. Destroy the redeployed workload before removing its
+# cluster fixtures; the runner deletes the cluster afterward.
 
 run "cluster" {
   module {
@@ -248,5 +248,21 @@ run "reply_after_redeploy" {
   assert {
     condition     = length(output.failed) == 0
     error_message = "failed: ${join(", ", output.failed)}"
+  }
+}
+
+run "destroy_after_redeploy" {
+  module {
+    source = "./cli"
+  }
+
+  variables {
+    operation  = "destroy"
+    empty_path = true
+  }
+
+  assert {
+    condition     = output.exit_code == 0 && output.result.outcome == "destroyed"
+    error_message = "Destroy after redeploy failed: ${output.error}"
   }
 }
