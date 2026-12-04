@@ -20,7 +20,6 @@ const SETUP_NODE = "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020"
 const IMMUTABLE_REVIEWED_NPM_ACTION =
   "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@a3a2a271a008c6e6250848d5b16eb07c774dc5bc";
 const IMMUTABLE_PREPARE_E2E_ACTIONS = new Set([
-  "NVIDIA/NemoClaw/.github/actions/prepare-e2e@7fcbf13ecd7bc0ea835a949417cf9eb68067adf9",
   "NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7",
 ]);
 const LOCAL_REVIEWED_NPM_ACTION = /^\.\/(?:[^/\s]+\/)*\.github\/actions\/setup-reviewed-npm$/u;
@@ -171,6 +170,7 @@ describe("controlled setup-node environments", () => {
   it.each([
     "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm-fake@a3a2a271a008c6e6250848d5b16eb07c774dc5bc",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e-fake@ad646f25e55af349c10a9344e9c6c2170ce749c7",
+    "NVIDIA/NemoClaw/.github/actions/prepare-e2e@7fcbf13ecd7bc0ea835a949417cf9eb68067adf9",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e@main",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e@0000000000000000000000000000000000000000",
   ])("rejects an unreviewed npm setup action: %s", (uses) => {

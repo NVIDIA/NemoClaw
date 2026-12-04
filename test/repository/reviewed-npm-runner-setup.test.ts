@@ -16,13 +16,33 @@ afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
-function runSetup(platform: string, options: { corrupt?: boolean; drift?: boolean } = {}) {
+function runSetup(
+  platform: string,
+  options: { corrupt?: boolean; drift?: boolean; validatorSource?: string } = {},
+) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "reviewed-runner-setup-"));
   roots.push(root);
   const bin = path.join(root, "bin");
   const temporary = path.join(root, "temporary");
   fs.mkdirSync(bin);
   fs.mkdirSync(temporary);
+  const checkout = path.join(root, "checkout");
+  const installer = ".github/actions/setup-reviewed-npm/verify-and-install-npm.sh";
+  for (const file of [
+    installer,
+    "scripts/lib/npm-diagnostics.sh",
+    "scripts/lib/reviewed-npm-audit.mts",
+  ]) {
+    const destination = path.join(checkout, file);
+    fs.mkdirSync(path.dirname(destination), { recursive: true });
+    fs.copyFileSync(path.join(repo, file), destination);
+  }
+  fs.mkdirSync(path.join(checkout, "scripts/lib"), { recursive: true });
+  fs.writeFileSync(
+    path.join(checkout, "scripts/lib/validate-managed-archive.py"),
+    options.validatorSource ??
+      fs.readFileSync(path.join(repo, "scripts/lib/validate-managed-archive.py")),
+  );
   const archive = gzipSync(
     Buffer.concat([
       rawEntry({
@@ -79,25 +99,21 @@ fi
     { mode: 0o755 },
   );
   const log = path.join(root, "operations");
-  const result = spawnSync(
-    "bash",
-    [path.join(repo, ".github/actions/setup-reviewed-npm/verify-and-install-npm.sh"), config],
-    {
-      env: {
-        PATH: bin + path.delimiter + process.env.PATH,
-        HOME: root,
-        RUNNER_TEMP: temporary,
-        FIXTURE_ARCHIVE: source,
-        FIXTURE_LOG: log,
-        FIXTURE_NODE: process.execPath,
-        FIXTURE_PLATFORM: platform,
-        FIXTURE_ROOT: root,
-        FIXTURE_MIGRATION_STATUS: options.drift ? "17" : "0",
-      },
-      encoding: "utf8",
-      timeout: 30_000,
+  const result = spawnSync("bash", [path.join(checkout, installer), config], {
+    env: {
+      PATH: bin + path.delimiter + process.env.PATH,
+      HOME: root,
+      RUNNER_TEMP: temporary,
+      FIXTURE_ARCHIVE: source,
+      FIXTURE_LOG: log,
+      FIXTURE_NODE: process.execPath,
+      FIXTURE_PLATFORM: platform,
+      FIXTURE_ROOT: root,
+      FIXTURE_MIGRATION_STATUS: options.drift ? "17" : "0",
     },
-  );
+    encoding: "utf8",
+    timeout: 30_000,
+  });
   expect(result.error).toBeUndefined();
   expect(fs.readdirSync(temporary)).toEqual([]);
   return {
@@ -115,7 +131,9 @@ describe("reviewed runner npm setup", () => {
   });
 
   it.each(["darwin", "win32"])("preserves npm setup on %s", (platform) => {
-    const { result, operations } = runSetup(platform);
+    const { result, operations } = runSetup(platform, {
+      validatorSource: "raise RuntimeError('validator runtime fixture unavailable')\n",
+    });
     expect(result.status, result.stderr).toBe(0);
     expect(operations).toEqual(["install"]);
   });
@@ -124,6 +142,14 @@ describe("reviewed runner npm setup", () => {
     const { result, operations } = runSetup("linux", { corrupt: true });
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("archive integrity mismatch");
+    expect(operations).toEqual([]);
+  });
+
+  it("rejects an unusable Linux validator before global installation", () => {
+    const { result, operations } = runSetup("linux", {
+      validatorSource: "raise RuntimeError('validator runtime fixture unavailable')\n",
+    });
+    expect(result.status).not.toBe(0);
     expect(operations).toEqual([]);
   });
 

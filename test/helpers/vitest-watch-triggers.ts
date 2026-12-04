@@ -51,6 +51,14 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests(
       "test/repository/reviewed-npm-runner-setup.test.ts",
       "test/repository/github-actions-node-npm-invariant.test.ts",
+      "test/automation/releases/reviewed-npm-bootstrap.test.ts",
+      "test/automation/releases/reviewed-npm-audit-handoff.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
+    testsToRun: runTests(
+      "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
     ),
   },
   {
