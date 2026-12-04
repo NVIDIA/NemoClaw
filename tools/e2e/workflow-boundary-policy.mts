@@ -4,12 +4,12 @@
 export const E2E_ACTION_PROVENANCE = {
   reviewedNpmSetup: {
     reference:
-      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2",
+      "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd",
   },
   prepareWorkspace: {
     reference:
-      "NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351",
-    contentSha256: "9356afd1acf2038ade28c693a52194445d002115ea676f08f413f1a1530a92e6",
+      "NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c",
+    contentSha256: "d7cba608254e890f2b4cb3ffff866b96a38ad1f341fead0b72e0f22954d4d41f",
   },
   nativePodmanRuntime: {
     reference:
