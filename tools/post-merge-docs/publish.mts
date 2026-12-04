@@ -645,10 +645,13 @@ export async function publishDocumentation(input: {
         target,
         request,
       );
-      // A refreshed range also records its reviewed commit as a parent, even when the tree is
-      // unchanged, so the draft keeps commit evidence of its coverage endpoint.
+      // A refreshed range, or a v1 review of a newer commit, records its reviewed commit as a
+      // parent even when the tree is unchanged. The draft then keeps commit evidence of its
+      // coverage endpoint, and the coverage guard rejects a later run for an older commit.
+      const recordsCoverage = docs.publishesAfterBranchAdvances && covered !== mainSha;
       if (
         !refreshMetadata &&
+        !recordsCoverage &&
         (!prepared.changes.length || current.tree?.sha === prepared.finalTree)
       )
         return noticeDraft(active.html_url);

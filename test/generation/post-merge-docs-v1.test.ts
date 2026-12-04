@@ -448,6 +448,20 @@ describe("v1 post-merge documentation target", () => {
     await expect(publishV1(value, api)).rejects.toThrow("belongs to a closed PR");
     expect(writeCount(api)).toBe(0);
   });
+  it("records a newer reviewed v1 commit when the documentation tree is unchanged", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.activeBody = pullBody(repository, v1RangeStartTag, v1TargetReleaseTag, TARGETS.v1);
+    api.activeTitle = TARGETS.v1.pullTitle(v1TargetReleaseTag);
+    api.installActive(value.finalTree);
+    await publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha));
+    expect(api.commitBodies[0]).toMatchObject({
+      parents: [api.existingSha, value.mainSha],
+      tree: value.finalTree,
+    });
+    expect(api.branchRef?.object.sha).toBe(api.commitSha);
+    expect(requestCount(api, "PATCH")).toBe(0);
+  });
   it("stops without writes when the draft already covers a newer v1 commit", async () => {
     const value = fixture();
     const api = v1DraftFromEarlierCandidate(value);
