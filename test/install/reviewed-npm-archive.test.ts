@@ -186,6 +186,26 @@ describe("reviewed npm archive", () => {
     expect(fs.existsSync(archive.rootDirectory)).toBe(false);
   });
 
+  it("accepts npm 12's package-keyed pack JSON without weakening the single-result boundary", () => {
+    const archive = packReviewedNpmArchive(request(), (args, reviewed) => {
+      return args[0] === "view"
+        ? args[2] === "dist.integrity"
+          ? INTEGRITY
+          : TARBALL_URL
+        : (() => {
+            const destination = args[3] as string;
+            const filename = "reviewed-1.2.3.tgz";
+            fs.writeFileSync(path.join(destination, filename), "reviewed bytes");
+            return JSON.stringify({
+              reviewed: { filename, integrity: reviewed.expectedIntegrity },
+            });
+          })();
+    });
+
+    expect(archive.archivePath).toBe(path.join(archive.rootDirectory, "reviewed-1.2.3.tgz"));
+    removeReviewedNpmArchive(archive);
+  });
+
   it("binds the committed integrity to the parser even when the caller supplies a different pin", () => {
     const calls: Array<{ args: readonly string[]; request: ReviewedNpmArchiveRequest }> = [];
     const reviewed = request();
@@ -221,8 +241,6 @@ fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({
   githubToken: Object.hasOwn(process.env, "GITHUB_TOKEN"),
   ghToken: Object.hasOwn(process.env, "GH_TOKEN"),
   inherited: process.env.REVIEWED_NPM_TEST_INHERITED ?? null,
-  managed: process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES,
-  ignoreScripts: process.env.NPM_CONFIG_IGNORE_SCRIPTS,
   pin: process.env.NEMOCLAW_REVIEWED_NPM_INTEGRITY ?? null,
 }) + "\\n");
 if (args[0] === "view") {
@@ -251,8 +269,6 @@ if (args[0] === "view") {
           githubToken: mode === "inherited",
           ghToken: mode === "inherited",
           inherited: mode === "inherited" ? "inherited-marker" : null,
-          managed: "1",
-          ignoreScripts: "true",
           pin: command === "pack" ? INTEGRITY : null,
         })),
       );

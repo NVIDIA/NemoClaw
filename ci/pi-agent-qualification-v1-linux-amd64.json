@@ -3,13 +3,13 @@
   "agent": "pi",
   "platform": "linux/amd64",
   "image": "ghcr.io/nvidia/nemoclaw/pi-sandbox",
-  "digest": "sha256:b5ac44daf76183fd1b06a436096012cd6239a9f9833540b7b5ee7adc655cee28",
-  "reference": "ghcr.io/nvidia/nemoclaw/pi-sandbox@sha256:b5ac44daf76183fd1b06a436096012cd6239a9f9833540b7b5ee7adc655cee28",
+  "digest": "sha256:889fdfee233cb720b5274efbb4e77ab314197fd63131f0da176f38371f404760",
+  "reference": "ghcr.io/nvidia/nemoclaw/pi-sandbox@sha256:889fdfee233cb720b5274efbb4e77ab314197fd63131f0da176f38371f404760",
   "source": {
     "repository": "NVIDIA/NemoClaw",
-    "revision": "aad9ee5689d2d0f8774bba8deb38450f11941bb0",
-    "release": "v0.0.145-51-gaad9ee568",
-    "cohort": "ghrun-47304374806-2"
+    "revision": "27ce610d4c712df36ec63995db729ffd28438772",
+    "release": "v0.0.145-52-g27ce610d4",
+    "cohort": "ghrun-47306335002-1"
   },
   "startupProfileContractVersion": 1,
   "capabilityContractVersion": 1

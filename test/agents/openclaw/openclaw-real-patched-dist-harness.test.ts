@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
-import { qualifyArchiveCallers } from "../../helpers/openclaw-archive-caller-qualification";
+import {
+  linkGlobalOpenClawDist,
+  qualifyArchiveCallers,
+  prepareTarExtractionCallers,
+  verifyTarExtractionCallers,
+} from "../../helpers/openclaw-archive-caller-qualification";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -378,14 +383,6 @@ function packReviewedTarball(tarballUrl: string, destination: string): PackComma
   return first.status === 0 ? first : runPack();
 }
 
-function verifyTarExtractionCallers(executable: string, runtime: string): void {
-  const proof = path.join(REPO_ROOT, "test/helpers/openclaw-tar-extraction-proof.mts");
-  requireSpawnSuccess(
-    spawnSync(executable, [proof, runtime], { encoding: "utf8", timeout: 40_000 }),
-    "exercise published tar callers with a valid archive and a broken hard link",
-  );
-}
-
 function materializeReviewedTarball(
   tarballUrl: string,
   destination: string,
@@ -641,7 +638,9 @@ describe.skipIf(process.env.NEMOCLAW_REAL_OPENCLAW_DIST_HARNESS !== "1")(
             }),
             "install the reviewed migration lock without scripts",
           );
-          verifyTarExtractionCallers(resolveRealOpenClawNodeRuntime().executable, runtime);
+          const executable = resolveRealOpenClawNodeRuntime().executable;
+          prepareTarExtractionCallers(executable, runtime);
+          verifyTarExtractionCallers(executable, runtime);
         } finally {
           fs.rmSync(runtime, { recursive: true, force: true });
         }
@@ -906,13 +905,13 @@ try {
             });
           verifyRuntimeGraph();
 
-          verifyTarExtractionCallers(nodeRuntime.executable, runtimeRoot);
-          const dist = path.join(runtimeRoot, "node_modules", "openclaw", "dist");
+          const dist = linkGlobalOpenClawDist(runtimeRoot, tmp);
           fs.statSync(dist).isDirectory() || runtimeMismatch("not a directory", "directory", dist);
 
           const dockerPatch = runDockerfilePatchBlock(dist, tmp, version);
           requireSpawnSuccess(dockerPatch, "apply Dockerfile OpenClaw patches");
-          qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot);
+          verifyTarExtractionCallers(nodeRuntime.executable, runtimeRoot);
+          qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot, dist);
           requireRuntimeIncludes(
             dockerPatch.stdout,
             `Patch 2 applied to OpenClaw ${version}`,
@@ -996,7 +995,7 @@ try {
             "npm 12 pack JSON real parser target count",
           );
           const realParserModule = (await import(
-            `${pathToFileURL(npm12ParserTargets[0] as string).href}?nemoclaw-npm12-proof=1`
+            `${pathToFileURL(fs.realpathSync(npm12ParserTargets[0] as string)).href}?nemoclaw-npm12-proof=1`
           )) as Record<string, unknown>;
           const realMetadataResolvers = Object.values(realParserModule).filter(
             (value): value is ResolveRealNpmPackArchiveMetadata =>

@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
-  constants,
   existsSync,
   fstatSync,
   lstatSync,
@@ -97,12 +96,7 @@ export function singleNpmPackResult(value: unknown): Record<string, unknown> | u
 function runNpm(args: readonly string[], request: ReviewedNpmArchiveRequest): string {
   const result = spawnSync(request.npmExecutable ?? "npm", args, {
     encoding: "utf-8",
-    env: {
-      ...(request.env ?? process.env),
-      NEMOCLAW_MANAGED_NPM_ARCHIVES: "1",
-      NPM_CONFIG_IGNORE_SCRIPTS: "true",
-      npm_config_ignore_scripts: "true",
-    },
+    env: request.env,
     maxBuffer: NPM_OUTPUT_MAX_BUFFER,
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -135,10 +129,7 @@ export function readReviewedNpmArchiveFile(request: ReviewedNpmArchiveFileReques
   let descriptor: number | undefined;
   try {
     const archivePath = resolve(request.archivePath);
-    descriptor = openSync(
-      archivePath,
-      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-    );
+    descriptor = openSync(archivePath, "r");
     const opened = fstatSync(descriptor);
     const pathEntry = lstatSync(archivePath);
     if (
@@ -162,11 +153,7 @@ export function readReviewedNpmArchiveFile(request: ReviewedNpmArchiveFileReques
     }
     return archive;
   } catch (error) {
-    const detail =
-      (error as NodeJS.ErrnoException)?.code === "ELOOP"
-        ? "archive must be a non-symlink regular file"
-        : String(error);
-    throw new Error(`${request.label} archive is unreadable: ${detail}`);
+    throw new Error(`${request.label} archive is unreadable: ${String(error)}`);
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }

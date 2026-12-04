@@ -8,7 +8,6 @@
 # reviewed offline cache. OpenClaw requires registry provenance for official
 # plugins; npm-pack records a source path and cannot retain official trust.
 set -eu
-export NEMOCLAW_MANAGED_NPM_ARCHIVES=1
 export NEMOCLAW_REVIEWED_NPM_ARCHIVE_DIR=/opt/nemoclaw-reviewed-npm-archives
 optional_install_cache=
 packed_plugin_archive=

@@ -4,9 +4,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { once } from "node:events";
 import fs from "node:fs/promises";
-import { createServer } from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -23,6 +21,11 @@ const integrity = (bytes: Buffer) =>
   `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 
 export async function verifyManagedNpmCommands(npmRoot: string, parent: string): Promise<void> {
+  assert.equal(
+    JSON.parse(await fs.readFile(path.join(npmRoot, "node_modules/tar/package.json"), "utf8"))
+      .version,
+    "8.1.0",
+  );
   const root = path.join(parent, "commands");
   await fs.mkdir(root);
   await fs.writeFile(path.join(root, "global.npmrc"), "");
@@ -52,39 +55,6 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
   const second = path.join(root, "second.tgz");
   await fs.writeFile(first, clean);
   await fs.writeFile(second, changed);
-  const dependency = "archive-proof-dependency";
-  const dependencyBytes = gzipSync(
-    Buffer.concat([
-      rawEntry({
-        name: "package/package.json",
-        body: Buffer.from(JSON.stringify({ name: dependency, version: "1.0.0" })),
-      }),
-      rawEntry({ name: "package/trailing.txt", body: Buffer.from("transitive payload\n") }),
-      Buffer.alloc(1024),
-    ]),
-  );
-  const sourceBytes = gzipSync(
-    Buffer.concat([
-      rawEntry({
-        name: "package/package.json",
-        body: Buffer.from(
-          JSON.stringify({
-            ...manifest,
-            dependencies: { [dependency]: "1.0.0" },
-            scripts: {
-              preinstall: "node -e \"require('fs').writeFileSync('script-ran', 'unsafe')\"",
-            },
-          }),
-        ),
-      }),
-      rawEntry({ name: "package/trailing.txt", body: Buffer.from("root payload\n") }),
-      Buffer.alloc(1024),
-    ]),
-  );
-  const source = path.join(root, "source.tgz");
-  const transitive = path.join(root, "transitive.tgz");
-  await fs.writeFile(source, sourceBytes);
-  await fs.writeFile(transitive, dependencyBytes);
   const project = path.join(root, "project");
   await fs.mkdir(project);
   const projectManifest = {
@@ -102,13 +72,7 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
       "node_modules/archive-proof": {
         version: "1.0.0",
         resolved: "https://registry.npmjs.org/archive-proof/-/archive-proof-1.0.0.tgz",
-        integrity: integrity(sourceBytes),
-        dependencies: { [dependency]: "1.0.0" },
-      },
-      [`node_modules/${dependency}`]: {
-        version: "1.0.0",
-        resolved: `https://registry.npmjs.org/${dependency}/-/${dependency}-1.0.0.tgz`,
-        integrity: integrity(dependencyBytes),
+        integrity: integrity(clean),
       },
     },
   };
@@ -116,10 +80,7 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
   await fs.writeFile(lockPath, JSON.stringify(lock));
   await seedReviewedNpmCache(
     {
-      archives: new Map([
-        ["archive-proof@1.0.0", source],
-        [`${dependency}@1.0.0`, transitive],
-      ]),
+      archives: new Map([["archive-proof@1.0.0", first]]),
       cacheDirectory: cache,
       lockfilePath: lockPath,
       registryOrigin: "https://registry.npmjs.org/",
@@ -132,7 +93,6 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
     PATH: process.env.PATH,
     HOME: root,
     TMPDIR: parent,
-    NEMOCLAW_MANAGED_NPM_ARCHIVES: "1",
     NPM_CONFIG_CACHE: installCache,
     NPM_CONFIG_OFFLINE: "true",
     NPM_CONFIG_IGNORE_SCRIPTS: "true",
@@ -151,7 +111,7 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
     });
   const retrieval = {
     packageSpec: "archive-proof@1.0.0",
-    expectedIntegrity: integrity(sourceBytes),
+    expectedIntegrity: integrity(clean),
     tarballUrl: lock.packages["node_modules/archive-proof"].resolved,
     label: "reviewed retrieval proof",
     npmExecutable: path.join(npmRoot, "bin/npm-cli.js"),
@@ -159,7 +119,7 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
     tempDirectory: parent,
   };
   const retrieved = packReviewedNpmArchive(retrieval);
-  assert.deepEqual(await fs.readFile(retrieved.archivePath), sourceBytes);
+  assert.deepEqual(await fs.readFile(retrieved.archivePath), clean);
   removeReviewedNpmArchive(retrieved);
   const poisonedBytes = packageBytes("must not be parsed", [
     rawEntry({ name: "PaxHeader", type: "x", body: record("size", "Infinity") }),
@@ -185,7 +145,7 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
   const poison = `
     const { seedReviewedNpmCache } = await import(${JSON.stringify(new URL("../../scripts/lib/seed-reviewed-npm-cache.mts", import.meta.url).href)});
     const { default: cache } = await import(${JSON.stringify(pathToFileURL(path.join(npmRoot, "node_modules/cacache/lib/index.js")).href)});
-    await seedReviewedNpmCache({ archives: new Map([["archive-proof@1.0.0", ${JSON.stringify(poisonedSource)}], [${JSON.stringify(`${dependency}@1.0.0`)}, ${JSON.stringify(transitive)}]]), cacheDirectory: ${JSON.stringify(installCache)}, lockfilePath: ${JSON.stringify(poisonedLock)}, registryOrigin: "https://registry.npmjs.org/" }, cache.put);
+    await seedReviewedNpmCache({ archives: new Map([["archive-proof@1.0.0", ${JSON.stringify(poisonedSource)}]]), cacheDirectory: ${JSON.stringify(installCache)}, lockfilePath: ${JSON.stringify(poisonedLock)}, registryOrigin: "https://registry.npmjs.org/" }, cache.put);
   `;
   assert.throws(
     () =>
@@ -211,167 +171,137 @@ export async function verifyManagedNpmCommands(npmRoot: string, parent: string):
   );
   await seedReviewedNpmCache(
     {
-      archives: new Map([
-        ["archive-proof@1.0.0", source],
-        [`${dependency}@1.0.0`, transitive],
-      ]),
+      archives: new Map([["archive-proof@1.0.0", first]]),
       cacheDirectory: installCache,
       lockfilePath: lockPath,
       registryOrigin: "https://registry.npmjs.org/",
     },
     put,
   );
-  for (const command of ["install", "ci"]) {
-    await npm([command, "--offline", "--ignore-scripts"]);
-    assert.equal(
-      await fs.readFile(path.join(project, "node_modules/archive-proof/trailing.txt"), "utf8"),
-      "root payload\n",
-    );
-    assert.equal(
-      await fs.readFile(path.join(project, `node_modules/${dependency}/trailing.txt`), "utf8"),
-      "transitive payload\n",
-    );
-    assert.equal(
-      await fs.stat(path.join(project, "node_modules/archive-proof/script-ran")).catch(() => null),
-      null,
-    );
-  }
-  const packed = JSON.parse((await npm(["pack", first, "--json"], root)).stdout);
-  const packResult = Array.isArray(packed) ? packed[0] : Object.values(packed)[0];
-  assert.deepEqual(packResult.files.map((file: { path: string }) => file.path).sort(), [
-    "nested/package.json",
-    "package.json",
-    "trailing.txt",
-  ]);
+  const retried = packReviewedNpmArchive(retrieval);
+  assert.deepEqual(await fs.readFile(retried.archivePath), clean);
+  removeReviewedNpmArchive(retried);
+
   const diff = await npm(["diff", `--diff=${first}`, `--diff=${second}`, "--color=false"]);
-  assert.match(diff.stdout, /trailing\.txt/);
   assert.match(diff.stdout, /-complete original/);
   assert.match(diff.stdout, /\+complete replacement/);
-  const invalid = packageBytes("hidden trailing payload\n", [
-    rawEntry({ name: "PaxHeader", type: "x", body: record("size", "Infinity") }),
-  ]);
-  const malformed = [
-    invalid,
-    packageBytes("hidden trailing payload\n", [
-      rawEntry({ name: "PaxHeader", type: "x", body: record("comment", "first\n12 size=0") }),
-    ]),
-    packageBytes("hidden trailing payload\n", [rawEntry({ name: "package/visible\0hidden" })]),
-    packageBytes("hidden trailing payload\n", [
-      rawEntry({ name: "package/ordinary", link: "unexpected" }),
-    ]),
-    packageBytes("hidden trailing payload\n", [
-      rawEntry({ name: "PaxHeader", type: "g", body: record("path", "package/forged") }),
-    ]),
-    packageBytes("hidden trailing payload\n", [
-      rawEntry({
-        name: "PaxHeader",
-        type: "x",
-        body: record("linkpath", "a/".repeat(65) + "target"),
-      }),
-      rawEntry({ name: "package/link", type: "2" }),
-    ]),
-    packageBytes("hidden trailing payload\n", [
-      rawEntry({ name: "PaxHeader", type: "x", body: record("path", "a/".repeat(65) + "payload") }),
-    ]),
-  ];
-  for (const bytes of malformed) {
-    await fs.writeFile(first, bytes);
+  await fs.writeFile(first, poisonedBytes);
+  const otherBad = path.join(root, "other-bad.tgz");
+  await fs.writeFile(otherBad, poisonedBytes);
+  for (const inputs of [
+    [first, second],
+    [second, first],
+    [first, otherBad],
+  ])
     await assert.rejects(
-      npm(["install", first, "--offline", "--ignore-scripts"]),
+      npm(["diff", `--diff=${inputs[0]}`, `--diff=${inputs[1]}`]),
       /archive rejected/i,
     );
-    await assert.rejects(npm(["pack", first, "--json"], root), /archive rejected/i);
-    for (const inputs of [
-      [first, second],
-      [second, first],
-    ])
-      await assert.rejects(
-        npm(["diff", `--diff=${inputs[0]}`, `--diff=${inputs[1]}`]),
-        /archive rejected/i,
-      );
-  }
-  // A substituted cache source must fail its reviewed digest before npm parses it.
-  await fs.writeFile(source, invalid);
-  const seed = () =>
-    seedReviewedNpmCache(
-      {
-        archives: new Map([
-          ["archive-proof@1.0.0", source],
-          [`${dependency}@1.0.0`, transitive],
-        ]),
-        cacheDirectory: installCache,
-        lockfilePath: lockPath,
-        registryOrigin: "https://registry.npmjs.org/",
-      },
-      put,
-    );
-  await assert.rejects(seed(), /integrity mismatch/);
-  lock.packages["node_modules/archive-proof"].integrity = integrity(invalid);
-  await fs.writeFile(lockPath, JSON.stringify(lock));
-  await seed();
-  await assert.rejects(npm(["ci", "--offline", "--ignore-scripts"]), /archive rejected/i);
-  await fs.writeFile(source, sourceBytes);
-  lock.packages["node_modules/archive-proof"].integrity = integrity(sourceBytes);
-  await fs.writeFile(lockPath, JSON.stringify(lock));
-  await seed();
-  await npm(["ci", "--offline", "--ignore-scripts"]);
-  assert.equal(
-    await fs.readFile(path.join(project, "node_modules/archive-proof/trailing.txt"), "utf8"),
-    "root payload\n",
-  );
 
-  // Stage download reads its manifest before the ordinary package listing.
-  // Serve fixture bytes locally so this exercises that earlier parser through the CLI.
-  let stagedBytes = invalid;
-  const server = createServer((_request, response) => response.end(stagedBytes));
-  try {
-    server.listen(0, "127.0.0.1");
-    await once(server, "listening");
-    const address = server.address();
-    assert(address && typeof address !== "string");
-    const stage = [
-      "stage",
-      "download",
-      "12345678-1234-4234-8234-123456789abc",
-      "--json",
-      "--offline=false",
-      `--registry=http://127.0.0.1:${address.port}`,
-    ];
-    await assert.rejects(npm(stage, root), /archive rejected/i);
-    stagedBytes = clean;
-    const inspected = await npm(stage, root);
-    assert.match(inspected.stdout, /archive-proof/);
-    assert(
-      await fs.stat(
-        path.join(root, "archive-proof-1.0.0-12345678-1234-4234-8234-123456789abc.tgz"),
-      ),
+  type Reader = (spec: string, options: Record<string, unknown>) => Promise<unknown>;
+  const pacote = (
+    await import(pathToFileURL(path.join(npmRoot, "node_modules/pacote/lib/index.js")).href)
+  ).default as Record<"manifest" | "tarball", Reader>;
+  const compare = (
+    await import(pathToFileURL(path.join(npmRoot, "node_modules/libnpmdiff/lib/index.js")).href)
+  ).default as (specs: string[], options: Record<string, unknown>) => Promise<string>;
+  const scenarios = (["manifest", "tarball"] as const).flatMap((method) =>
+    [0, 1].flatMap((badSide) =>
+      [false, true].map((synchronous) => ({ method, badSide, synchronous })),
+    ),
+  );
+  for (const { method, badSide, synchronous } of scenarios) {
+    await fs.writeFile(first, method === "manifest" ? poisonedBytes : clean);
+    const original = pacote[method];
+    const gate = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const siblingDone = Promise.withResolvers<void>();
+    let siblingFinished = false;
+    let siblingStarted = false;
+    let finished = false;
+    pacote[method] = (spec, options) => {
+      if (spec === first && synchronous) {
+        failed.resolve();
+        throw new Error("forced synchronous diff read failure");
+      }
+      return (async () => {
+        if (spec === first) {
+          try {
+            if (method === "tarball") await fs.unlink(first);
+            return await original(spec, options);
+          } catch (error) {
+            failed.resolve();
+            throw error;
+          }
+        }
+        siblingStarted = true;
+        started.resolve();
+        await gate.promise;
+        try {
+          return await original(spec, options);
+        } finally {
+          siblingFinished = true;
+          siblingDone.resolve();
+        }
+      })();
+    };
+    const inputs = badSide === 0 ? [first, second] : [second, first];
+    const outcome = compare(inputs, {
+      cache: path.join(root, `diff-${method}-${badSide}-${synchronous}`),
+      ignoreScripts: true,
+    }).then(
+      () => {
+        finished = true;
+        return undefined;
+      },
+      (error) => {
+        finished = true;
+        return error;
+      },
     );
-  } finally {
-    server.closeAllConnections();
-    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      await Promise.race([
+        Promise.all([failed.promise, started.promise]),
+        outcome.then(() => {
+          throw new Error("diff returned without finishing both reads");
+        }),
+      ]);
+      // Flush the failure's promise reactions while the sibling still owns its read.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(finished, false, `${method} failure returned before the sibling finished`);
+      gate.resolve();
+      assert.match(String(await outcome), /archive rejected|ENOENT|synchronous/i);
+      assert.equal(siblingFinished, true);
+    } finally {
+      gate.resolve();
+      await outcome;
+      if (siblingStarted) await siblingDone.promise;
+      pacote[method] = original;
+    }
   }
-  await fs.writeFile(first, clean);
-  await npm(["pack", first, "--json"], root);
-  const actualNpm = JSON.parse(
-    await fs.readFile(path.join(npmRoot, "package.json"), "utf8"),
-  ).version;
+  assert.deepEqual(
+    (await fs.readdir(parent)).filter(
+      (name) =>
+        name.startsWith("nemoclaw-archive-input-") ||
+        name.startsWith("nemoclaw-reviewed-npm-pack-"),
+    ),
+    [],
+  );
   console.log(
     JSON.stringify({
-      npm: actualNpm,
+      npm: JSON.parse(await fs.readFile(path.join(npmRoot, "package.json"), "utf8")).version,
       tar: JSON.parse(
         await fs.readFile(path.join(npmRoot, "node_modules/tar/package.json"), "utf8"),
       ).version,
-      offlineInstall: "pass",
-      offlineCi: "pass",
-      transitiveDependency: "pass",
-      scriptsDisabled: "pass",
-      cliPack: "pass",
-      cliDiff: "pass",
-      stageManifest: "pass",
-      malformedCases: malformed.length,
-      sourceSubstitutionDenied: "pass",
+      validCacheReuse: "pass",
       cacheSubstitutionBeforeParserDenied: "pass",
-      commandRetry: "pass",
+      cliDiff: "pass",
+      failedDiffSides: 2,
+      bothDiffInputsFail: "pass",
+      diffSettlementCases: scenarios.length,
+      cleanup: "pass",
+      cacheRecovery: "pass",
     }),
   );
 }

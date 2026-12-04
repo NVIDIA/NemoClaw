@@ -53,7 +53,7 @@ function schemaFixture() {
     registryOrigin: "https://registry.npmjs.org/",
     severityThreshold: "high",
     archiveGraphId: "fixture-archive",
-    archiveTarVersion: "7.5.21",
+    archiveTarVersion: "8.1.0",
     archivePackages: [],
     exceptionFile: "ci/fixture-exceptions.json",
     sourceNestedShrinkwrapPackages: [],

@@ -293,8 +293,7 @@ if (args[0] === "view") {
 } else {
   fs.writeFileSync(${JSON.stringify(capture)}, JSON.stringify({
     pin: process.env.NEMOCLAW_REVIEWED_NPM_INTEGRITY,
-    managed: process.env.NEMOCLAW_MANAGED_NPM_ARCHIVES,
-  }));
+    }));
   process.exit(23);
 }
 `,
@@ -313,7 +312,7 @@ if (args[0] === "view") {
           },
         }),
       ).toThrow(OpenClawNpmRemediationCommandError);
-      expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({ pin: integrity, managed: "1" });
+      expect(JSON.parse(readFileSync(capture, "utf8"))).toEqual({ pin: integrity });
       const remediationDirectories = readdirSync(workingDirectory);
       expect(remediationDirectories).toHaveLength(1);
       expect(

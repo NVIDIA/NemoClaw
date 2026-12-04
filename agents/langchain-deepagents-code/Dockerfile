@@ -28,7 +28,6 @@ FROM ${BASE_IMAGE} AS langchain-deepagents-code-system
 # The dependency stage needs root; the final stage selects the runtime user.
 # hadolint ignore=DL3066,DL3002
 USER root
-ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=1
 
 ARG NEMOCLAW_CORPORATE_CA_B64
 
@@ -109,7 +108,7 @@ COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts
 COPY scripts/lib/bundled-npm-package.mts /scripts/lib/bundled-npm-package.mts
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts
 COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts /scripts/lib/
-COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/npm-tar8-migration.mts scripts/lib/managed-tar8.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/patch-bundled-npm-tar.mts /scripts/patch-bundled-npm-tar.mts
 COPY scripts/lib/reviewed-npm-audit.mts /scripts/lib/reviewed-npm-audit.mts
 COPY scripts/lib/reviewed-npm-identity.mts /scripts/lib/reviewed-npm-identity.mts
@@ -134,7 +133,7 @@ RUN rm /tmp/npm-12.0.2.tgz
 # of base freshness. Reassert every reviewed npm-private remediation.
 # hadolint ignore=DL3059
 RUN node /scripts/patch-bundled-npm-tar.mts \
-    --npm-root /usr/local/lib/node_modules/npm
+    --npm-root /usr/local/lib/node_modules/npm --managed
 # hadolint ignore=DL3059
 RUN node /scripts/patch-bundled-npm-brace-expansion.mts \
     --npm-root /usr/local/lib/node_modules/npm
@@ -412,8 +411,6 @@ RUN case "$NEMOCLAW_MANAGED_IMAGE_RUNTIME_USER" in \
     && command -v setpriv >/dev/null 2>&1
 # Native restore preserves the old home cache and requires no image-owned collision.
 RUN test ! -e /sandbox/.npm && test ! -L /sandbox/.npm
-# Operator package operations retain their native archive handling.
-ENV NEMOCLAW_MANAGED_NPM_ARCHIVES=0
 USER ${NEMOCLAW_MANAGED_IMAGE_RUNTIME_USER}
 ENTRYPOINT ["/usr/local/bin/nemoclaw-start"]
 CMD ["/bin/bash"]

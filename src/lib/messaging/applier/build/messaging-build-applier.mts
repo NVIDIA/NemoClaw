@@ -790,7 +790,6 @@ function installOpenClawPluginPackages(
       : undefined;
     const installEnv: Env = {
       ...env,
-      NEMOCLAW_MANAGED_NPM_ARCHIVES: "1",
       NPM_CONFIG_IGNORE_SCRIPTS: "true",
       npm_config_ignore_scripts: "true",
       ...(install.runtimeLock

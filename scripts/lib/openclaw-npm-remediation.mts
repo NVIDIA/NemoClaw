@@ -2252,7 +2252,6 @@ export function buildRemediatedOpenClawPluginArchive(
   const env = {
     ...process.env,
     ...request.env,
-    NEMOCLAW_MANAGED_NPM_ARCHIVES: "1",
     NPM_CONFIG_AUDIT: "false",
     NPM_CONFIG_FUND: "false",
     NPM_CONFIG_IGNORE_SCRIPTS: "true",
