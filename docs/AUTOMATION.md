@@ -127,7 +127,10 @@ The v1 writer differs from the v0 writer in these ways:
 - When a new tag changes the range, the publisher replaces the draft's title and body only if
   they still match the workflow metadata for their recorded range. A new release candidate keeps
   the target. A new final tag moves the target to the next patch. Edited metadata still stops the
-  publisher.
+  publisher. If a run updates the branch but stops before the metadata update, the next qualifying
+  push retries it while the draft keeps its workflow metadata.
+- A rerun does not reopen a managed draft that a maintainer closed. Delete the closed draft's branch
+  to let a later run create a new draft.
 
 The v0 sections above, including draft ownership, conflict resolution, and orphaned-branch recovery,
 apply to the v1 draft. Substitute `v1` for `main` and the v1 workflow name.

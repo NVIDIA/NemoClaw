@@ -546,6 +546,25 @@ async function createPull(input: {
   return pull;
 }
 
+// v1 can publish after its branch advances, so a rerun could otherwise reopen a managed draft that
+// a maintainer closed without deleting its branch.
+async function requireNoClosedPull(
+  repository: string,
+  branch: string,
+  request: Request,
+): Promise<void> {
+  const owner = repository.split("/")[0]!;
+  const head = encodeURIComponent(`${owner}:${branch}`);
+  const pulls = await request(
+    "GET",
+    `/repos/${repository}/pulls?state=closed&head=${head}&per_page=1`,
+  );
+  if (!Array.isArray(pulls)) fail("GitHub returned an invalid pull request list");
+  if (pulls.length)
+    fail(
+      `managed documentation branch ${branch} belongs to a closed PR; delete the branch to let a later run create a new draft`,
+    );
+}
 async function updatePullMetadata(input: {
   active: Pull;
   body: string;
@@ -634,6 +653,7 @@ export async function publishDocumentation(input: {
       )
         return noticeDraft(active.html_url);
     } else if (orphanSha) {
+      if (docs.publishesAfterBranchAdvances) await requireNoClosedPull(repository, branch, request);
       requireSamePull(undefined, await checkpoint(repository, docs, mainSha, request));
       const pull = await createPull({
         body,
@@ -673,11 +693,14 @@ export async function publishDocumentation(input: {
       // and refreshes it again.
       if (refreshMetadata) {
         const observed = await checkpoint(repository, docs, mainSha, request);
+        // Read the branch ref, not the PR head, which GitHub updates after a delay.
+        const published = (await request("GET", refPath)) as { object?: { sha?: string } } | null;
         if (
           observed?.number !== active.number ||
           !observed.draft ||
           observed.title !== active.title ||
-          observed.body !== active.body
+          observed.body !== active.body ||
+          published?.object?.sha !== commitSha
         )
           fail("managed documentation PR changed during publication");
         await updatePullMetadata({ active, body, docs, repository, request, title });

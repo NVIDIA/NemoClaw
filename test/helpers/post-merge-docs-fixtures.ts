@@ -118,6 +118,7 @@ export class FakeGitHub {
   activeTitle = managedTitle;
   branchRef: { object: { sha: string }; ref?: string } | null = null;
   compareStatus = "diverged";
+  closedPulls: unknown[] = [];
   coverageStatus = "ahead";
   commitBodies: Record<string, unknown>[] = [];
   liveSha: string;
@@ -202,7 +203,7 @@ export class FakeGitHub {
     };
     this.commits.set(this.existingSha, {
       author: { email: "41898282+github-actions[bot]@users.noreply.github.com" },
-      message: `docs: catch up after main\n\n${signOff}`,
+      message: `${this.docs.commitMessage}\n\n${signOff}`,
       parents: [{ sha: this.value.mainSha }],
       sha: this.existingSha,
       tree: { sha: tree },
@@ -240,6 +241,8 @@ export class FakeGitHub {
         return { object: { sha: this.liveSha } };
       case `GET /repos/${repository}/compare/${this.value.mainSha}...${this.liveSha}`:
         return { status: this.compareStatus };
+      case `GET /repos/${repository}/pulls?state=closed&head=${encodeURIComponent(`NVIDIA:${this.branch}`)}&per_page=1`:
+        return this.closedPulls;
       case `GET /repos/${repository}/compare/${this.initialParent}...${this.value.mainSha}`:
         return { status: this.coverageStatus };
       case `PATCH /repos/${repository}/pulls/42`: {

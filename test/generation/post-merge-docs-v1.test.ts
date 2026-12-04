@@ -429,6 +429,25 @@ describe("v1 post-merge documentation target", () => {
     ).rejects.toThrow("title or body no longer matches");
     expect(writeCount(api) + requestCount(api, "PATCH")).toBe(0);
   });
+  it("leaves the metadata unchanged when a person moves the draft branch during publication", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    api.afterWrite = () => {
+      api.branchRef = { object: { sha: "9".repeat(40) } };
+    };
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).rejects.toThrow("managed documentation PR changed during publication");
+    expect(requestCount(api, "PATCH")).toBe(0);
+  });
+  it("does not reopen a draft that a maintainer closed without deleting its branch", async () => {
+    const value = fixture();
+    const api = new FakeGitHub(value, undefined, TARGETS.v1);
+    api.installOrphan();
+    api.closedPulls = [{ number: 7 }];
+    await expect(publishV1(value, api)).rejects.toThrow("belongs to a closed PR");
+    expect(writeCount(api)).toBe(0);
+  });
   it("stops without writes when the draft already covers a newer v1 commit", async () => {
     const value = fixture();
     const api = v1DraftFromEarlierCandidate(value);
