@@ -93,8 +93,10 @@ const OPAQUE_INPUTS = [
   ".github/scripts/docker-auth-cleanup.sh",
   ".github/workflows/code-scanning.yaml",
   ".github/workflows/post-merge-docs.yaml",
+  ".github/workflows/post-merge-docs-v1.yaml",
   "tools/post-merge-docs/review-policy.yaml",
   "tools/post-merge-docs/artifact.mts",
+  "test/helpers/post-merge-docs-fixtures.ts",
   ".github/workflows/pr-review-advisor.yaml",
   "tools/pr-review-advisor/openshell-policy.yaml",
   ".github/workflows/hosted-runner-recovery.yaml",
@@ -405,12 +407,19 @@ describe("Vitest opaque-input watch triggers", () => {
     ]);
     expect(triggeredBy(".github/workflows/post-merge-docs.yaml")).toEqual([
       "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
+    ]);
+    expect(triggeredBy(".github/workflows/post-merge-docs-v1.yaml")).toEqual([
+      "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
     ]);
     expect(triggeredBy("tools/post-merge-docs/review-policy.yaml")).toEqual([
       "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
     ]);
     expect(triggeredBy("tools/post-merge-docs/artifact.mts")).toEqual([
       "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
     ]);
     expect(triggeredBy(".github/workflows/pr-review-advisor.yaml")).toEqual([
       "test/e2e/support/pr-review-advisor-workflow-boundary.test.ts",

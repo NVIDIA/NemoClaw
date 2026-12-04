@@ -23,7 +23,8 @@ import {
   RESOLVER_MODEL_ID,
   resolverModelConfiguration,
 } from "../pr-merge-conflict-fixer/resolve.mts";
-import { allowedDocumentationPath, nextPatchReleaseTag, readBoundedFile } from "./contract.mts";
+import { readBoundedFile } from "./contract.mts";
+import { docsTarget } from "./target.mts";
 
 const PATCH_FILE = "docs.patch";
 const REVIEW_REPORT_FILE = "review-report.txt";
@@ -59,6 +60,18 @@ function exactSha(value: string | undefined, name: string): string {
   return SHA.test(sha) ? sha : fail(`${name} must be a full commit SHA`);
 }
 
+// The commit being documented: GITHUB_SHA for main, or the v1 commit that the v1 workflow passes.
+function headSha(env: NodeJS.ProcessEnv): string {
+  const name = docsTarget(env).headShaVariable;
+  return exactSha(env[name], name);
+}
+
+// The trusted checkout of the documented branch. The v1 workflow keeps main's tooling in
+// TRUSTED_CHECKOUT and the v1 branch in POST_MERGE_DOCS_SOURCE_CHECKOUT.
+function sourceCheckout(env: NodeJS.ProcessEnv): string {
+  return env.POST_MERGE_DOCS_SOURCE_CHECKOUT || required(env.TRUSTED_CHECKOUT, "TRUSTED_CHECKOUT");
+}
+
 function previousSha(env: NodeJS.ProcessEnv): string {
   return env.POST_MERGE_DOCS_PREVIOUS_SHA
     ? exactSha(env.POST_MERGE_DOCS_PREVIOUS_SHA, "POST_MERGE_DOCS_PREVIOUS_SHA")
@@ -73,7 +86,12 @@ function git(repository: string, args: readonly string[]): string {
   }).trim();
 }
 
-function mergeDraftTree(repository: string, main: string, previous: string): string {
+function mergeDraftTree(
+  repository: string,
+  branch: string,
+  main: string,
+  previous: string,
+): string {
   const result = spawnSync(
     "git",
     ["-C", repository, "merge-tree", "--write-tree", "--name-only", main, previous],
@@ -88,7 +106,7 @@ function mergeDraftTree(repository: string, main: string, previous: string): str
   const messages = separator < 0 ? [] : rest.slice(separator + 1);
   return fail(
     [
-      `The managed documentation draft ${previous} conflicts with main ${main} in: ${files.join(", ")}`,
+      `The managed documentation draft ${previous} conflicts with ${branch} ${main} in: ${files.join(", ")}`,
       ...messages,
       "Follow the recovery procedure: https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#resolve-a-draft-merge-conflict",
     ].join("\n"),
@@ -107,27 +125,26 @@ function write(file: string, content: string | Buffer): void {
 function prepareRepository(env: NodeJS.ProcessEnv): string {
   const work = required(env.POST_MERGE_DOCS_WORKDIR, "POST_MERGE_DOCS_WORKDIR");
   const repository = path.join(work, "repo");
-  const mainSha = exactSha(env.GITHUB_SHA, "GITHUB_SHA");
+  const mainSha = headSha(env);
   reset(work);
-  const source = required(env.TRUSTED_CHECKOUT, "TRUSTED_CHECKOUT");
+  const source = sourceCheckout(env);
   execFileSync("git", ["clone", "--no-hardlinks", "--no-checkout", source, repository], {
     env: GIT_ENV,
     stdio: "inherit",
   });
   git(repository, ["checkout", "--detach", mainSha]);
   if (git(repository, ["rev-parse", "HEAD"]) !== mainSha)
-    fail("The prepared checkout does not match GITHUB_SHA");
+    fail(`The prepared checkout does not match ${docsTarget(env).headShaVariable}`);
   return repository;
 }
 
-function validateCandidate(repository: string): void {
+function validateCandidate(repository: string, allowedPath: (file: string) => boolean): void {
   const output = git(repository, ["diff", "--cached", "--name-only", "-z"]);
   const files = output ? output.split("\0").filter(Boolean) : [];
   if (files.length > 200) fail("Documentation patch changes too many files");
   let total = 0;
   for (const file of files) {
-    if (!allowedDocumentationPath(file))
-      fail(`Documentation patch contains an unsupported path: ${file}`);
+    if (!allowedPath(file)) fail(`Documentation patch contains an unsupported path: ${file}`);
     const entry = git(repository, ["ls-files", "--stage", "--", file]);
     if (!entry) continue;
     if (!entry.startsWith("100644 ")) fail(`Documentation output must be a regular file: ${file}`);
@@ -146,7 +163,11 @@ function patchPath(env: NodeJS.ProcessEnv): string {
   );
 }
 
-function applyPatch(repository: string, file: string): void {
+function applyPatch(
+  repository: string,
+  file: string,
+  allowedPath: (file: string) => boolean,
+): void {
   const patch = readBoundedFile(file, MAX_PATCH_BYTES, true);
   if (patch.length) {
     execFileSync(
@@ -155,17 +176,17 @@ function applyPatch(repository: string, file: string): void {
       { env: GIT_ENV, input: patch, stdio: ["pipe", "inherit", "inherit"] },
     );
   }
-  validateCandidate(repository);
+  validateCandidate(repository, allowedPath);
 }
 
 function prompt(env: NodeJS.ProcessEnv, current: Phase): string {
+  const target = docsTarget(env);
   const range = exactSha(env.RANGE_START_SHA, "RANGE_START_SHA");
-  const main = exactSha(env.GITHUB_SHA, "GITHUB_SHA");
-  const rules =
-    "Read AGENTS.md, WRITING.md, docs/AGENTS.md, docs/CONTRIBUTING.md, .agents/skills/nemoclaw-contributor-update-docs/SKILL.md, and .agents/skills/_shared/documentation-writing-review.md.";
+  const main = headSha(env);
+  const rules = target.promptRules;
   const previous = previousSha(env);
   const continuity = previous
-    ? `The staged changes include the draft at ${previous} merged with main. Preserve its documentation. Check every revision or removal against current source and tests.`
+    ? `The staged changes include the draft at ${previous} merged with ${target.branch}. Preserve its documentation. Check every revision or removal against current source and tests.`
     : "";
   if (current === "review") {
     return [
@@ -186,24 +207,25 @@ function prompt(env: NodeJS.ProcessEnv, current: Phase): string {
     continuity,
     "Extend the staged documentation changes. Do not regenerate the draft from scratch.",
     `Inspect git history and git diff ${range}..${main}, then verify behavior in source and tests.`,
-    "Update only public docs/ files, fern/docs.yml, or files under fern/assets/.",
-    "Do not change fern/fern.config.json, docs/_build, dependencies, or code.",
+    ...target.promptScope,
     "Make no speculative or unrelated edits. Do not commit. If coverage is current, leave the worktree unchanged.",
   ].join("\n");
 }
 
 function prepare(env: NodeJS.ProcessEnv): void {
   const current = phase(env);
+  const target = docsTarget(env);
   const repository = prepareRepository(env);
-  const main = exactSha(env.GITHUB_SHA, "GITHUB_SHA");
+  const main = headSha(env);
   const previous = previousSha(env);
   if (previous) {
-    git(repository, ["read-tree", "--reset", "-u", mergeDraftTree(repository, main, previous)]);
-    validateCandidate(repository);
+    const merged = mergeDraftTree(repository, target.branch, main, previous);
+    git(repository, ["read-tree", "--reset", "-u", merged]);
+    validateCandidate(repository, target.allowedPath);
   }
   if (current === "review") {
     git(repository, ["read-tree", "--reset", "-u", main]);
-    applyPatch(repository, patchPath(env));
+    applyPatch(repository, patchPath(env), target.allowedPath);
   }
   const output = path.join(
     required(env.POST_MERGE_DOCS_WORKDIR, "POST_MERGE_DOCS_WORKDIR"),
@@ -372,8 +394,8 @@ function exportArtifact(env: NodeJS.ProcessEnv, tools: OpenShellTools): void {
       required(env.POST_MERGE_DOCS_WORKDIR, "POST_MERGE_DOCS_WORKDIR"),
       "repo",
     );
-    git(repository, ["read-tree", "--reset", "-u", exactSha(env.GITHUB_SHA, "GITHUB_SHA")]);
-    applyPatch(repository, file);
+    git(repository, ["read-tree", "--reset", "-u", headSha(env)]);
+    applyPatch(repository, file, docsTarget(env).allowedPath);
     return;
   }
   const decision = download(env, "decision.json", tools).toString("utf8").trim();
@@ -388,13 +410,13 @@ function exportArtifact(env: NodeJS.ProcessEnv, tools: OpenShellTools): void {
   write(
     path.join(artifact, "review.json"),
     `${JSON.stringify({
-      mainSha: exactSha(env.GITHUB_SHA, "GITHUB_SHA"),
+      mainSha: headSha(env),
       outcome: "approved",
       patchSha256: createHash("sha256").update(patch).digest("hex"),
       previousSha: previousSha(env),
       rangeStartTag: required(env.RANGE_START_TAG, "RANGE_START_TAG"),
       repository: required(env.GITHUB_REPOSITORY, "GITHUB_REPOSITORY"),
-      targetReleaseTag: nextPatchReleaseTag(
+      targetReleaseTag: docsTarget(env).releaseTarget(
         required(env.RANGE_START_TAG, "RANGE_START_TAG"),
         "RANGE_START_TAG cannot produce a release target",
       ),
