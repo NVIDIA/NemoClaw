@@ -21,6 +21,7 @@ mod ci_lifecycle;
 mod dependency_sources;
 #[path = "docs.rs"]
 mod docs;
+mod example_guides;
 #[path = "fabric_cache.rs"]
 mod fabric_cache;
 #[cfg(feature = "sdk")]
