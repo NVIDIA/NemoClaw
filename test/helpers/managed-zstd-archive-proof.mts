@@ -7,7 +7,7 @@
 // given roots rejects that input without an uncaught exception. Each copy runs in its own child
 // under a deadline, so a crash or hang fails the proof instead of taking it down.
 //
-//   node tar-zstd-native-proof.mts <search-root>...
+//   node managed-zstd-archive-proof.mts <search-root>...
 //
 // TAR_ZSTD_PROOF_REMOVE_NATIVE_ZSTD=1 removes zlib.ZstdDecompress in each child. Use it as a
 // negative control: the proof must then fail for every in-range copy.
@@ -173,7 +173,7 @@ function runCopy(copy: TarCopy) {
 }
 
 function runParent(roots: readonly string[]): void {
-  if (roots.length === 0) throw new Error("usage: tar-zstd-native-proof.mts <search-root>...");
+  if (roots.length === 0) throw new Error("usage: managed-zstd-archive-proof.mts <search-root>...");
   const copies = findTarCopies(roots);
   const tested = copies.filter((copy) => inAdvisoryRange(copy.version)).map(runCopy);
   const record = {

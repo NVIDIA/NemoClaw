@@ -1,12 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import fs from "node:fs";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { assert, describe, expect, it, vi } from "vitest";
 import {
   assertTarZstdProofCoverage,
+  tarZstdCoverageRequirements,
   verifyManagedArchiveImage,
 } from "../../../scripts/checks/verify-managed-archive-image.mts";
+import { parseAuditExceptionRegistry } from "../../../scripts/lib/reviewed-npm-audit.mts";
 
 const exec = vi.hoisted(() => vi.fn<(command: string, args: string[]) => string>());
 vi.mock("node:child_process", () => ({ execFileSync: exec }));
@@ -46,62 +50,62 @@ it("limits archive qualification to 2 GiB of memory with no additional swap", ()
   });
 });
 
+const CHECKED_IN_EXCEPTIONS = parseAuditExceptionRegistry(
+  fs.readFileSync(path.join(import.meta.dirname, "../../../ci/npm-audit-exceptions.json"), "utf8"),
+);
 const runtime = "/usr/local/lib/nemoclaw/openclaw-runtime";
-const migration = "/usr/local/lib/nemoclaw/openclaw-migrations/2026.9.5";
-const tested = (...paths: string[]) => paths.map((path) => ({ path, passed: true }));
+const npm = `${runtime}/node_modules/npm`;
+const graphs = ["openclaw-runtime", "reviewed-archive-graph"];
+const requirements = tarZstdCoverageRequirements(graphs, [npm]);
+const record = (nativeZstdDecompress: boolean, ...paths: string[]) => ({
+  passed: true,
+  nativeZstdDecompress,
+  tested: paths.map((path) => ({ path, passed: true })),
+});
 
 describe("tar zstd proof coverage", () => {
-  it("accepts a passing proof that tested a copy under every runtime root", () => {
-    const record = {
-      passed: true,
-      nativeZstdDecompress: true,
-      tested: tested(`${runtime}/node_modules/tar`, `${migration}/node_modules/tar`),
-    };
-    expect(() => assertTarZstdProofCoverage(record, [runtime, migration], true)).not.toThrow();
+  it("accepts a proof that tested a copy for every covered graph", () => {
+    const proof = record(true, `${runtime}/node_modules/tar`, `${npm}/node_modules/tar`);
+    expect(() => assertTarZstdProofCoverage(proof, requirements)).not.toThrow();
   });
 
-  it("rejects a passing proof that found no in-range copy under a runtime root", () => {
-    const record = {
-      passed: true,
-      nativeZstdDecompress: true,
-      tested: tested(`${runtime}/node_modules/tar`),
-    };
-    expect(() => assertTarZstdProofCoverage(record, [runtime, migration], true)).toThrow(
-      `tested no in-range copy under ${migration}`,
+  it("rejects a proof without a tested copy for one covered graph", () => {
+    // The runtime's top-level tar does not cover the npm-private archive graph.
+    const proof = record(true, `${runtime}/node_modules/tar`);
+    expect(() => assertTarZstdProofCoverage(proof, requirements)).toThrow(
+      `tested no in-range copy for reviewed-archive-graph under ${npm}`,
     );
   });
 
-  it("rejects a passing proof with no tested copies while the exception is active", () => {
-    expect(() =>
-      assertTarZstdProofCoverage(
-        { passed: true, nativeZstdDecompress: true, tested: [] },
-        [runtime],
-        true,
-      ),
-    ).toThrow(`tested no in-range copy under ${runtime}`);
+  it("rejects a proof that tested nothing while an exception is active", () => {
+    expect(() => assertTarZstdProofCoverage(record(true), requirements)).toThrow(
+      "tested no in-range copy for openclaw-runtime",
+    );
   });
 
-  it("rejects an image without native Zstandard support while the exception is active", () => {
-    const record = {
-      passed: true,
-      nativeZstdDecompress: false,
-      tested: tested(`${runtime}/node_modules/tar`),
-    };
-    expect(() => assertTarZstdProofCoverage(record, [runtime], true)).toThrow(
+  it("rejects an image without native Zstandard support while an exception is active", () => {
+    const proof = record(false, `${runtime}/node_modules/tar`, `${npm}/node_modules/tar`);
+    expect(() => assertTarZstdProofCoverage(proof, requirements)).toThrow(
       "the image lacks zlib.ZstdDecompress",
     );
   });
 
-  it("allows no in-range copies once the exception is gone", () => {
-    expect(() =>
-      assertTarZstdProofCoverage({ passed: true, tested: [] }, [runtime], false),
-    ).not.toThrow();
+  it("allows no in-range copies once the exceptions are gone", () => {
+    expect(() => assertTarZstdProofCoverage(record(false), [])).not.toThrow();
   });
 
-  it("rejects a failed proof regardless of the exception", () => {
-    const record = { passed: false, tested: tested(`${runtime}/node_modules/tar`) };
-    expect(() => assertTarZstdProofCoverage(record, [runtime], false)).toThrow(
-      "tar proof did not pass",
+  it("rejects a failed proof regardless of the exceptions", () => {
+    const proof = { ...record(true, `${runtime}/node_modules/tar`), passed: false };
+    expect(() => assertTarZstdProofCoverage(proof, [])).toThrow("tar proof did not pass");
+  });
+
+  it("maps every graph in the checked-in exceptions and rejects an unmapped graph", () => {
+    const checkedIn = CHECKED_IN_EXCEPTIONS.exceptions
+      .filter(({ advisory }) => advisory === "GHSA-72fp-85cc-g945")
+      .map(({ graph }) => graph);
+    expect(() => tarZstdCoverageRequirements(checkedIn, [npm])).not.toThrow();
+    expect(() => tarZstdCoverageRequirements(["new-graph"], [npm])).toThrow(
+      "No managed image root is mapped for GHSA-72fp-85cc-g945 graph new-graph",
     );
   });
 });

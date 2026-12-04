@@ -10,12 +10,36 @@ import { fileURLToPath } from "node:url";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
-// While GHSA-72fp-85cc-g945 is classified as not affected, each OpenClaw runtime root must contain
-// at least one tar copy that the proof tested, so a changed layout cannot pass by testing nothing.
+const OPENCLAW_RUNTIME_ROOT = "/usr/local/lib/nemoclaw/openclaw-runtime";
+const OPENCLAW_MIGRATION_ROOT = "/usr/local/lib/nemoclaw/openclaw-migrations/";
+
+export type TarZstdCoverageRequirement = { graph: string; roots: readonly string[] };
+
+// Map each audit graph with a GHSA-72fp-85cc-g945 not-affected entry to the image roots whose tar
+// copies are its evidence. The CI-only archive graph's tar is private to npm, so any npm root counts.
+export function tarZstdCoverageRequirements(
+  notAffectedGraphs: readonly string[],
+  npmRoots: readonly string[],
+): TarZstdCoverageRequirement[] {
+  const graphRoots: Record<string, readonly string[]> = {
+    "openclaw-runtime": [OPENCLAW_RUNTIME_ROOT],
+    "openclaw-migration-2026.9.5-runtime": [OPENCLAW_MIGRATION_ROOT + "2026.9.5"],
+    "openclaw-migration-2026.9.7-runtime": [OPENCLAW_MIGRATION_ROOT + "2026.9.7"],
+    "reviewed-archive-graph": npmRoots,
+  };
+  return notAffectedGraphs.map((graph) => {
+    const roots = graphRoots[graph];
+    assert(roots, "No managed image root is mapped for GHSA-72fp-85cc-g945 graph " + graph);
+    return { graph, roots };
+  });
+}
+
+// While GHSA-72fp-85cc-g945 is classified as not affected, the image must have native Zstandard
+// support and every covered graph must have a tested tar copy, so a changed layout cannot pass by
+// testing nothing.
 export function assertTarZstdProofCoverage(
   record: unknown,
-  runtimeRoots: readonly string[],
-  required: boolean,
+  requirements: readonly TarZstdCoverageRequirement[],
 ) {
   const { passed, tested, nativeZstdDecompress } = (record ?? {}) as {
     passed?: unknown;
@@ -23,7 +47,7 @@ export function assertTarZstdProofCoverage(
     nativeZstdDecompress?: unknown;
   };
   assert.equal(passed, true, "GHSA-72fp-85cc-g945 tar proof did not pass");
-  if (!required) return;
+  if (requirements.length === 0) return;
   assert.equal(
     nativeZstdDecompress,
     true,
@@ -34,10 +58,10 @@ export function assertTarZstdProofCoverage(
         .map((copy) => (copy as { path?: unknown }).path)
         .filter((p): p is string => typeof p === "string")
     : [];
-  for (const runtime of runtimeRoots) {
+  for (const { graph, roots } of requirements) {
     assert(
-      paths.some((copy) => copy.startsWith(runtime + "/")),
-      "GHSA-72fp-85cc-g945 tar proof tested no in-range copy under " + runtime,
+      paths.some((copy) => roots.some((owner) => copy.startsWith(owner + "/"))),
+      `GHSA-72fp-85cc-g945 tar proof tested no in-range copy for ${graph} under ${roots.join(", ")}`,
     );
   }
 }
@@ -91,9 +115,9 @@ function qualifyInstalledArchives(agent: string) {
   inspectModules("/opt/nemoclaw/node_modules");
   const runtimeRoots: string[] = [];
   if (agent === "openclaw") {
-    runtimeRoots.push("/usr/local/lib/nemoclaw/openclaw-runtime");
+    runtimeRoots.push(OPENCLAW_RUNTIME_ROOT);
     for (const version of ["2026.9.5", "2026.9.7"])
-      runtimeRoots.push("/usr/local/lib/nemoclaw/openclaw-migrations/" + version);
+      runtimeRoots.push(OPENCLAW_MIGRATION_ROOT + version);
     for (const runtime of runtimeRoots) {
       assert(
         fs.existsSync(path.join(runtime, "node_modules/openclaw/package.json")),
@@ -119,20 +143,27 @@ function qualifyInstalledArchives(agent: string) {
   }
   // The GHSA-72fp-85cc-g945 not-affected audit entries rely on this image's native Zstandard support.
   const zstdOutput = proof(
-    "tar-zstd-native-proof.mts",
+    "managed-zstd-archive-proof.mts",
     ...npmRoots,
     "/opt/nemoclaw/node_modules",
     ...runtimeRoots,
   );
   const exceptions = JSON.parse(
     fs.readFileSync(path.join(root, "ci/npm-audit-exceptions.json"), "utf8"),
-  ) as { exceptions: { advisory: string; decision: string }[] };
+  ) as { exceptions: { graph: string; advisory: string; decision: string }[] };
+  // The audited graphs ship in the OpenClaw image; other agents only need a passing proof.
+  const notAffectedGraphs =
+    agent === "openclaw"
+      ? exceptions.exceptions
+          .filter(
+            ({ advisory, decision }) =>
+              advisory === "GHSA-72fp-85cc-g945" && decision === "not-affected",
+          )
+          .map(({ graph }) => graph)
+      : [];
   assertTarZstdProofCoverage(
     JSON.parse(zstdOutput.trim().split("\n").at(-1) ?? ""),
-    runtimeRoots,
-    exceptions.exceptions.some(
-      ({ advisory, decision }) => advisory === "GHSA-72fp-85cc-g945" && decision === "not-affected",
-    ),
+    tarZstdCoverageRequirements(notAffectedGraphs, [...npmRoots]),
   );
   console.log(
     JSON.stringify({
