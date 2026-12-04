@@ -393,8 +393,8 @@ by this collector or its upload step. Raw messages remain in the deployment's
 private `diagnostics/fabric-SANDBOX-OPERATION.json` files (directory mode 0700,
 file mode 0600 on Unix), and disappear with an ephemeral run. A stop failure
 cannot replace the start file; a later failed start in the same run replaces the
-earlier start. Existing bundles' single-file diagnostics can be read, but their
-operation is `unavailable` when it was not recorded.
+earlier start. The collector reads the operation-specific format produced by the
+same candidate's provider; older single-file diagnostics are unavailable.
 
 The Linux AMD64 build job also drives the live Docker runner with a controlled
 failure from a fixture command, verifies that the runner deletes its private run

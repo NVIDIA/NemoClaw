@@ -233,6 +233,31 @@ fn startup_diagnostics_survive_a_later_stop_failure() {
 }
 
 #[test]
+fn a_sandbox_name_ending_in_start_cannot_borrow_another_sandbox_diagnostic() {
+    let run = tempfile::tempdir().unwrap();
+    let output = tempfile::tempdir().unwrap();
+    let document = injected_failure(run.path());
+    fs::write(
+        &document,
+        "spec:\n  sandboxes:\n    assistant: {}\n    assistant-start: {}\n",
+    )
+    .unwrap();
+    let report = collect(run.path(), &document, output.path());
+    let sandboxes = report["sandboxes"].as_array().unwrap();
+    let owner = sandboxes
+        .iter()
+        .find(|entry| entry["sandbox"] == "assistant")
+        .unwrap();
+    assert_eq!(owner["code"], "start_failed");
+    let sibling = sandboxes
+        .iter()
+        .find(|entry| entry["sandbox"] == "assistant-start")
+        .unwrap();
+    assert_eq!(sibling["diagnostic"], "diagnostic_unavailable");
+    assert_eq!(sibling["cause"], "unavailable");
+}
+
+#[test]
 fn missing_documents_and_untrusted_paths_cannot_leak_into_reports() {
     let run = tempfile::tempdir().unwrap();
     let output = tempfile::tempdir().unwrap();

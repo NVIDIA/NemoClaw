@@ -120,13 +120,7 @@ impl Case<'_> {
         {
             return unavailable(sandbox, "diagnostic_unavailable");
         }
-        let start = directory.join(format!("fabric-{sandbox}-start.json"));
-        let path = if fs::symlink_metadata(&start).is_ok() {
-            start
-        } else {
-            // Existing bundles wrote only one file per sandbox.
-            directory.join(format!("fabric-{sandbox}.json"))
-        };
+        let path = directory.join(format!("fabric-{sandbox}-start.json"));
         let Some(error) = read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
