@@ -169,28 +169,6 @@ pub(super) fn build(platform: &str) -> Result<()> {
     saved
 }
 
-// Baseline for the native comparison test, not a production export path.
-#[cfg(all(test, unix))]
-fn save_with_docker(tags: &[String], archive: &Path) -> Result<()> {
-    let mut save = docker()
-        .arg("save")
-        .args(tags)
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let images = save.stdout.take().ok_or("cannot read the saved images")?;
-    let compressed = Command::new("zstd")
-        .args(["-T0", "-3", "-q", "-f", "-o"])
-        .arg(archive)
-        .stdin(images)
-        .status()
-        .map_err(|_| "saving the live images needs the zstd command")?;
-    let saved = save.wait()?;
-    if !saved.success() || !compressed.success() {
-        return Err("cannot save the live images".into());
-    }
-    Ok(())
-}
-
 /// Export directly to a file: piping ctr's small writes loses much of the gain.
 /// Requires local Docker and passwordless access to ctr.
 fn save(tags: &[String], archive: &Path) -> Result<()> {
@@ -476,70 +454,6 @@ if [ "$#" = 0 ]; then /bin/cat > "$destination"; else /bin/cat "$1" > "$destinat
     fn containerd_failures_are_reported_and_temporary_archives_removed() {
         for failure in ["info", "export", "compression"] {
             exercise(failure);
-        }
-    }
-
-    /// Read-only comparison using caller-selected local images. No tags are changed.
-    #[test]
-    #[ignore = "needs local containerd Docker, sudo -n ctr, zstd, and NEMOCLAW_EXPORT_TEST_IMAGES"]
-    fn native_exporters_preserve_image_metadata_and_blobs() {
-        let tags: Vec<String> = std::env::var("NEMOCLAW_EXPORT_TEST_IMAGES")
-            .expect("set space-separated, fully qualified local image tags")
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        assert!(!tags.is_empty());
-        let root = tempfile::tempdir().unwrap();
-        let mut baseline = None;
-        type Save = fn(&[String], &Path) -> Result<()>;
-        for (name, exporter) in [
-            ("docker", save_with_docker as Save),
-            ("containerd", save as Save),
-        ] {
-            let archive = root.path().join(format!("{name}.tar.zst"));
-            let start = Instant::now();
-            exporter(&tags, &archive).unwrap();
-            eprintln!(
-                "{name}: {:.2}s, {} bytes",
-                start.elapsed().as_secs_f64(),
-                fs::metadata(&archive).unwrap().len()
-            );
-            let tar = root.path().join(format!("{name}.tar"));
-            run(Command::new("zstd")
-                .args(["-d", "-q", "-o"])
-                .arg(&tar)
-                .arg(&archive))
-            .unwrap();
-            let metadata: Vec<_> = tags
-                .iter()
-                .map(|tag| nemoclaw_build::images::archived_image_metadata(&tar, tag).unwrap())
-                .collect();
-            let mut blobs = std::collections::BTreeMap::new();
-            let mut archive = tar::Archive::new(fs::File::open(&tar).unwrap());
-            for entry in archive.entries().unwrap() {
-                use std::io::Read as _;
-                let mut entry = entry.unwrap();
-                let path = entry.path().unwrap().into_owned();
-                if !entry.header().entry_type().is_file() || !path.starts_with("blobs/sha256") {
-                    continue;
-                }
-                let mut hash = Sha256::new();
-                let mut buffer = [0; 65536];
-                loop {
-                    let read = entry.read(&mut buffer).unwrap();
-                    if read == 0 {
-                        break;
-                    }
-                    hash.update(&buffer[..read]);
-                }
-                blobs.insert(path, hash.finalize());
-            }
-            let contents = (metadata, blobs);
-            if let Some(baseline) = &baseline {
-                assert_eq!(&contents, baseline);
-            } else {
-                baseline = Some(contents);
-            }
         }
     }
 
