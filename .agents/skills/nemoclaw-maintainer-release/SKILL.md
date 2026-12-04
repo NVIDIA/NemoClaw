@@ -32,58 +32,26 @@ Record the requested tag, candidate SHA, previous release and comparison range, 
 Keep the candidate fixed while collecting evidence; a candidate change requires reviewing the affected evidence again.
 Do not include credentials or private package and advisory details in public messages.
 
-Collect the applicable readiness evidence:
-
-- Required candidate checks and image build results, bound to their tested commits.
-  Let staging determine whether checked per-commit images can be reused; do not substitute images by mutable tag.
-- Existing internal release packages and repository Actions access, following [package provisioning](../../../internal-docs/contributing/releases.md#provisioning-the-packages).
-  Derive the image set from the candidate's Bake `release-agents` group and staging catalog, which exclude `claude` and include the proxy and runtime images.
-- For a final release, the same version's staged RC, matching image platform manifests, installer, onboarding, QA, and product sign-off, and completed [image license review](../../../internal-docs/contributing/image-licenses.md).
-  A matching RC inventory proves image identity, not sign-off.
-- Applicable [signing configuration](../../../internal-docs/contributing/releases.md#signing), installer prerequisites, and any already reviewed tag-specific unsigned exception.
-  Report missing configuration to its owner; do not create an exception or change repository variables to make a release pass.
+Collect required candidate checks and image build results, bound to their tested commits.
+Follow the release guide's [package provisioning](../../../internal-docs/contributing/releases.md#provisioning-the-packages), [signing](../../../internal-docs/contributing/releases.md#signing), and [publication prerequisites](../../../internal-docs/contributing/releases.md#publishing), including its linked license review.
+Record the evidence and responsible owner for each prerequisite in the brief.
+Report missing configuration to its owner; do not create an exception or change repository variables to make a release pass.
 
 Use a compact ready, pending, blocked, or unverified status for each item, with its evidence and next action.
 Do not treat a green RC staging run as final-release readiness: RC security findings can be report-only and RC artifacts can be unsigned.
 
 ## Assessing Saved Images
 
-For a staged candidate, acquire `inventory.json`, `sboms.json`, and every mapped SPDX asset from that candidate's private draft into approved private storage.
-For caller-supplied inputs, record their source and expected image set; consistency checks do not authenticate the inventory's source.
-Follow [input preparation](../../../internal-docs/contributing/image-assessment.md#preparing-the-inputs) for the pinned Grype binary and prepared database.
-Assessment reads saved assets; it does not generate SBOMs, pull images, or update the database.
-Verify coverage of every expected image on Linux AMD64 and ARM64, mapping checksums, and minimum package matching information.
+Record the supplied assets' source and expected image set, or acquire the staged candidate's saved assets from its private draft.
+Follow [input preparation](../../../internal-docs/contributing/image-assessment.md#preparing-the-inputs) and [running an assessment](../../../internal-docs/contributing/image-assessment.md#running-an-assessment) for the current tool pins, saved inputs, database requirements, and invocation.
+Capture the report and exit status in private storage, then follow [result interpretation](../../../internal-docs/contributing/image-assessment.md#interpreting-the-result) for classification and recovery.
+Record assessed subjects, scanner and database identities, the applied policy, and [evidence limits](../../../internal-docs/contributing/image-assessment.md#evidence-limits) in the brief or assessment-only report.
+Keep partial findings when evidence is incomplete; do not report an incomplete assessment as clean.
 
-From the repository root, use absolute paths for the prepared inputs:
-
-```sh
-cargo run --locked -p nemoclaw-build --no-default-features -- release-assess \
-  --inventory /private/release/inventory.json \
-  --sboms /private/release/sboms.json \
-  --sbom-directory /private/release/sboms \
-  --grype /tools/grype --database /private/grype-db \
-  --max-db-age-hours 72 --format json
-```
-
-Capture the report and exit status in private storage without printing findings to public logs.
-The hosted release uses a 72-hour database age limit; another local limit does not change release policy.
-Use `--exception-policy` only with the reviewed policy for the assessment; for a PR, use its base commit's policy.
-For a release-bound receipt, follow [binding a release assessment](../../../internal-docs/contributing/image-assessment.md#binding-a-release-assessment) with `release-gate`, the reviewed controller and policy hash, and a fresh absolute output directory.
-It rescans and writes `assessment.json`, `assessment.sarif`, and, when evidence permits, `gate.json`.
-A saved passing report or locally supplied policy checksum does not authorize publication.
-
-| Result | Exit | Next Action |
-|---|---|---|
-| Passed | `0` | Record the assessed subjects, scanner and database identities, policy, and evidence limits. |
-| Blocked | `2` | Identify the affected pin or dependency owner and assess regenerated assets after repair. Distinguish parser usage errors from assessment reports. |
-| Incomplete | `3` | Preserve findings, repair the reported input, database, scanner, or policy problem, and rerun. |
-
-High and Critical findings with published fixes block unless the reviewed policy permits the exact finding.
-Unknown severity and findings without a fix remain reported without blocking.
-Keep unidentified packages, scanner-suppressed matches, and inventory completeness limits visible in the brief.
-For exception requests, follow [upstream exception review](../../../internal-docs/contributing/image-assessment.md#reviewing-upstream-exceptions): establish inherited origin, exact subject and match count, immutable evidence, validity window, rationale, and tracking issue.
-NemoClaw-controlled findings remain blocking; do not broaden an exception or renew it without review.
-A dependency or image digest change requires new inventories, SBOM assets, and assessment.
+For a release-bound receipt, follow [binding a release assessment](../../../internal-docs/contributing/image-assessment.md#binding-a-release-assessment).
+A saved passing report does not authorize publication.
+For exception requests, follow [upstream exception review](../../../internal-docs/contributing/image-assessment.md#reviewing-upstream-exceptions); do not broaden or renew an exception without review.
+Keep findings and inventory details out of public logs and messages until the owning publication workflow discloses them.
 
 ## Cutting the Authorized Tag
 
@@ -104,22 +72,18 @@ Report verified tag creation as a progress checkpoint and continue following its
 Bind runs by workflow path, tag-push event, tag, candidate SHA, run ID, and attempt.
 Follow [CI / Bundle](../../../.github/workflows/rust.yml) and [Release / Stage](../../../.github/workflows/release.yml); for a final release, also classify the applicable [documentation publication](../../../.github/workflows/docs.yml).
 
-- For an RC, verify the release remains a private draft and prerelease, the staged image digests and expected assets are present, and the private security assessment completed.
-  Report a blocking policy result even if the report-only job succeeded.
-- For a final release, require assessment, registry digest verification, version-pin verification, provenance attestation, and publication to succeed.
-  Verify the release is published and its `release-evidence.json`, checksums, CLI archives, applicable installers, metadata, version pins, inventory, SBOM mapping, and assessment assets agree with the workflow results.
-  Follow [provenance verification](../../../internal-docs/contributing/releases.md#verifying-provenance) for images and downloaded archives.
-- Package visibility is a separate administrator action and making packages public is irreversible.
-  Do not change visibility or publish a draft by hand to bypass the workflow.
+Verify each applicable workflow's effects against [staging](../../../internal-docs/contributing/releases.md#staging-from-a-tag), [hosted assessment](../../../internal-docs/contributing/image-assessment.md#hosted-enforcement), [publication](../../../internal-docs/contributing/releases.md#publishing), and [provenance verification](../../../internal-docs/contributing/releases.md#verifying-provenance).
+Record observed release state, artifact verification, and assessment outcome separately from job success.
+For an RC, report a blocking policy result even if its report-only job succeeded.
+Do not change package visibility or publish a draft by hand to bypass the workflow.
 
 Classify a failure before recovery: missing or expired producer artifacts, configuration or access, assessment evidence, blocking vulnerabilities, signing, or publication.
-For missing bundles, follow [CLI bundle recovery](../../../internal-docs/contributing/releases.md#cli-bundles): recover the tag-push CI run, then rerun staging; a manual bundle run numbers its artifacts differently.
+For missing bundles, follow [CLI bundle recovery](../../../internal-docs/contributing/releases.md#cli-bundles).
 Check authorization before rerunning a workflow that pushes images or can publish.
 Do not repair a failed release by moving its tag or changing a published release.
 Preserve partial evidence and report the failing job, owner, and smallest permitted next action.
 
 After a final publication, inspect [supported-release monitoring](../../../internal-docs/contributing/image-assessment.md#monitoring-supported-releases).
-It selects the highest stable `v0.1.N`, requires the signed receipt and public image access, and depends on the default-branch dispatcher and reviewed controller pin.
 Report its configuration and latest applicable run; do not claim scheduling is active merely because the workflow exists on `v1`.
 Changing the dispatcher or policy pin, dispatching a scan, or changing visibility requires the applicable authorization.
 
