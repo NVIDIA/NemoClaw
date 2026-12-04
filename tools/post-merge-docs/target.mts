@@ -1,7 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { allowedDocumentationPath, nextPatchReleaseTag } from "./contract.mts";
+import {
+  allowedDocumentationPath,
+  nextPatchReleaseTag,
+  safeDocumentationPath,
+} from "./contract.mts";
 
 // One documentation branch served by the post-merge writer. `main` is the v0 writer; `v1` is the
 // separate writer for the unrelated v1 branch. Each target has its own managed PR branch, base, and
@@ -29,20 +33,6 @@ export type DocsTarget = {
   releaseTarget: (rangeStartTag: string, invalidMessage?: string) => string;
 };
 
-const SAFE_PATH = /^[A-Za-z0-9._/-]+$/u;
-const UNSAFE_SEGMENT =
-  /(?:^|\/)(?:\.{1,2}|\.git|\.gitattributes|\.gitmodules|node_modules)(?:\/|$)/u;
-
-function safePath(file: string): boolean {
-  return (
-    SAFE_PATH.test(file) &&
-    Buffer.byteLength(file) <= 512 &&
-    !file.includes("//") &&
-    !UNSAFE_SEGMENT.test(file) &&
-    !file.endsWith("/")
-  );
-}
-
 // v1 release candidates are tagged v0.<minor>.<patch>-rc.<N>; a candidate's release is its final
 // version, and a final release is followed by the next patch.
 export function v1ReleaseTarget(
@@ -57,7 +47,7 @@ export function v1ReleaseTarget(
 
 export function v1AllowedDocumentationPath(file: string): boolean {
   return (
-    safePath(file) &&
+    safeDocumentationPath(file) &&
     (file === "fern/pages.json" || file.startsWith("docs/")) &&
     // Generated from Rust types; schema maintenance owns it.
     file !== "docs/reference/configuration.md"

@@ -8,6 +8,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
+import { allowedDocumentationPath } from "../../tools/post-merge-docs/contract.mts";
 import { publishDocumentation, pullBody } from "../../tools/post-merge-docs/publish.mts";
 import { executePostMergeDocs } from "../../tools/post-merge-docs/run.mts";
 import {
@@ -122,6 +123,60 @@ describe("v1 post-merge documentation target", () => {
     ["docs/../crates/lib.rs", false],
   ])("allows v1 writer changes to %s: %s", (file, allowed) => {
     expect(v1AllowedDocumentationPath(file)).toBe(allowed);
+  });
+  it.each([
+    "docs/../crates/lib.rs",
+    "docs/.git/config",
+    "docs/a//b.md",
+    "docs/node_modules/x.md",
+    "docs/space name.md",
+    "docs/guide/",
+  ])("rejects the unsafe path %s for both writers", (file) => {
+    expect([allowedDocumentationPath(file), v1AllowedDocumentationPath(file)]).toEqual([
+      false,
+      false,
+    ]);
+  });
+  it.each(["author", "review", "publish"])(
+    "runs the %s job for the v1 commit that the gate selected",
+    (job) => {
+      expect(workflow().jobs[job].env).toMatchObject({
+        POST_MERGE_DOCS_HEAD_SHA: "${{ needs.gate.outputs.head_sha }}",
+        POST_MERGE_DOCS_TARGET: "v1",
+      });
+    },
+  );
+  it.each(["author", "review"])("extends the selected draft in the %s job", (job) => {
+    expect(workflow().jobs[job].env.POST_MERGE_DOCS_PREVIOUS_SHA).toBe(
+      "${{ needs.gate.outputs.previous_sha }}",
+    );
+  });
+  // source-shape-contract: security -- The v1 publisher must receive only a patch that passed v1 validation and independent review.
+  it("validates the candidate before review and publishes only the reviewed patch", () => {
+    const { jobs } = workflow();
+    expect(jobs.validate.needs).toEqual(["gate", "author"]);
+    expect(jobs.review.needs).toEqual(["gate", "author", "validate"]);
+    expect(jobs.publish.needs).toEqual(["gate", "review"]);
+    expect(JSON.stringify(jobs.validate)).toContain("${{ needs.author.outputs.artifact_id }}");
+    expect(JSON.stringify(jobs.validate)).toContain("fern check");
+    expect(JSON.stringify(jobs.publish)).toContain("${{ needs.review.outputs.artifact_id }}");
+  });
+  // source-shape-contract: security -- v1 code must never run in a job that holds the inference credential.
+  it("runs v1 code only in the job without the inference credential", () => {
+    const { jobs } = workflow();
+    const credentialed = Object.keys(jobs).filter((name) =>
+      JSON.stringify(jobs[name]).includes("secrets."),
+    );
+    const localActions = (name: string): string[] =>
+      jobs[name].steps
+        .map((step: { uses?: string }) => step.uses ?? "")
+        .filter((uses: string) => uses.startsWith("./"));
+    expect(credentialed).toEqual(["author", "review"]);
+    expect(credentialed.flatMap(localActions)).toEqual([
+      "./trusted/.github/actions/setup-reviewed-npm",
+      "./trusted/.github/actions/setup-reviewed-npm",
+    ]);
+    expect(localActions("validate")).toEqual(["./.github/actions/setup-docs"]);
   });
   it("keeps v0 and v1 managed branches apart", () => {
     const v0Branch = `${TARGETS.main.headPrefix}${"a".repeat(12)}`;

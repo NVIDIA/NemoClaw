@@ -107,7 +107,7 @@ The workflow lives on `main` because GitHub runs `workflow_run` workflows only f
 branch. It starts after v1's `CD / Documentation` workflow succeeds for a push to `v1`. A push whose
 commits change only `docs/**` or `fern/pages.json` does not start authoring. The workflow reads the
 push range from GitHub's push activity. It authors when that range is missing, creates the branch,
-or rewrites history.
+rewrites history, or changes 300 or more files, because GitHub lists at most 300 changed files.
 
 The v1 writer differs from the v0 writer in these ways:
 
@@ -118,6 +118,8 @@ The v1 writer differs from the v0 writer in these ways:
   It may change only `docs/**` and `fern/pages.json`, and never the generated
   `docs/reference/configuration.md`.
 - The candidate must pass `cargo run --locked -p nemoclaw-build -- fern check` before review.
+  A separate job runs this check without the inference credential, because it builds v1 code.
+  The author and review jobs run only main's tools.
 - The publisher continues when `v1` moved after review and still contains the reviewed commit.
   The run for a later push that changes code extends the draft from there.
 - When a new tag changes the range, the publisher replaces the draft's title and body only if

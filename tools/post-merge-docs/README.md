@@ -21,7 +21,8 @@ cleanup removes the gateway runtime copy. Sandboxes, artifacts, and the publishe
 secret.
 
 The [v1 workflow](../../.github/workflows/post-merge-docs-v1.yaml) runs the same tools with
-`POST_MERGE_DOCS_TARGET=v1`, following the same secret boundary. [`target.mts`](target.mts) defines
+`POST_MERGE_DOCS_TARGET=v1`. It exposes the secret only to the `Configure isolated inference`
+steps of its author and review jobs. Its validate job builds v1 code and receives no secret. [`target.mts`](target.mts) defines
 each target's branch, managed PR prefix, allowed paths, writing rules, and release target.
 The v1 workflow keeps these tools in `TRUSTED_CHECKOUT` and the v1 commit in
 `POST_MERGE_DOCS_SOURCE_CHECKOUT`. It passes that commit as `POST_MERGE_DOCS_HEAD_SHA` because

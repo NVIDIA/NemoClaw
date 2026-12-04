@@ -87,52 +87,57 @@ jobs:
           )"
           printf '%s\n' "$selection" >> "$GITHUB_OUTPUT"
 
+  # v1 code never runs in a job that receives the inference credential. The author and review
+  # jobs run only main's tools; the validate job builds v1's documentation tool without secrets.
   author:
-    name: Docs / Author and review v1 documentation catch-up
+    name: Docs / Author v1 documentation catch-up
     needs: gate
     if: ${{ needs.gate.outputs.automate == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 40
     permissions:
       contents: read
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      range_start_sha: ${{ steps.range.outputs.range_start_sha }}
+      range_start_tag: ${{ steps.range.outputs.range_start_tag }}
     env:
       OPENSHELL_GATEWAY_ENDPOINT: http://127.0.0.1:8080
       PI_IMAGE: ghcr.io/nvidia/openshell-community/sandboxes/pi@sha256:00d0c5e9e733f94f6db3eaa2ab70d4fd75bcc4aace6b13a54535cbf2dd20dfcd
-      POST_MERGE_DOCS_CONFIG_DIR: ${{ github.workspace }}/.docs-writer/config
+      POST_MERGE_DOCS_CONFIG_DIR: ${{ github.workspace }}/config
       POST_MERGE_DOCS_HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
       POST_MERGE_DOCS_PREVIOUS_SHA: ${{ needs.gate.outputs.previous_sha }}
-      POST_MERGE_DOCS_SOURCE_CHECKOUT: ${{ github.workspace }}
+      POST_MERGE_DOCS_SOURCE_CHECKOUT: ${{ github.workspace }}/source
       POST_MERGE_DOCS_TARGET: v1
-      TRUSTED_CHECKOUT: ${{ github.workspace }}/.docs-writer/trusted
+      TRUSTED_CHECKOUT: ${{ github.workspace }}/trusted
     steps:
-      # v1 sits at the workspace root because its setup-docs action resolves nested actions and
-      # versions.json from there. Check it out first: checking out the root cleans it.
+      - name: Checkout main's documentation writer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
       - name: Checkout exact v1 commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          path: source
           persist-credentials: false
           ref: ${{ needs.gate.outputs.head_sha }}
-
-      - name: Checkout main's documentation writer
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          path: .docs-writer/trusted
-          persist-credentials: false
-          ref: ${{ github.sha }}
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: "24.22.1"
 
       - name: Install reviewed npm
-        uses: ./.docs-writer/trusted/.github/actions/setup-reviewed-npm
+        uses: ./trusted/.github/actions/setup-reviewed-npm
 
       # Release candidates are tagged v0.<minor>.<patch>-rc.<N>. versionsort.suffix orders a
       # candidate before its final release.
-      - name: Find the v1 documentation range
+      - id: range
+        name: Find the v1 documentation range
+        working-directory: source
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "$POST_MERGE_DOCS_HEAD_SHA" origin/v1
@@ -144,8 +149,8 @@ jobs:
           [[ -n "${tag:-}" ]]
           sha="$(git rev-list -n 1 "$tag")"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
-          echo "RANGE_START_TAG=$tag" >> "$GITHUB_ENV"
-          echo "RANGE_START_SHA=$sha" >> "$GITHUB_ENV"
+          printf 'RANGE_START_TAG=%s\nRANGE_START_SHA=%s\n' "$tag" "$sha" >> "$GITHUB_ENV"
+          printf 'range_start_tag=%s\nrange_start_sha=%s\n' "$tag" "$sha" >> "$GITHUB_OUTPUT"
 
       - name: Install OpenShell
         run: env -u GITHUB_TOKEN -u GH_TOKEN -u OPENAI_API_KEY -u POST_MERGE_DOCS_API_KEY NEMOCLAW_NON_INTERACTIVE=1 bash "$TRUSTED_CHECKOUT/scripts/install-openshell.sh"
@@ -157,32 +162,120 @@ jobs:
 
       - name: Author the v1 documentation
         env:
-          POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/.docs-writer/candidate
+          POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/candidate
           POST_MERGE_DOCS_PHASE: author
-          POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/.docs-writer/author
+          POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/author
           SANDBOX_NAME: docs-v1-author
         run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" execute
+
+      - id: upload
+        name: Upload the v1 documentation candidate
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          if-no-files-found: error
+          name: post-merge-docs-v1-candidate
+          overwrite: true
+          path: ${{ github.workspace }}/candidate/
+          retention-days: 3
+
+  validate:
+    name: Docs / Validate v1 documentation candidate
+    needs: [gate, author]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      # v1's setup-docs action resolves nested actions and versions.json from the workspace root.
+      - name: Checkout exact v1 commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.head_sha }}
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.author.outputs.artifact_id }}
+          path: ${{ runner.temp }}/candidate
 
       - uses: ./.github/actions/setup-docs
 
       - name: Validate the v1 documentation candidate
-        working-directory: .docs-writer/author/repo
         env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          PATCH_FILE: ${{ runner.temp }}/candidate/docs.patch
         run: |
+          set -euo pipefail
+          if [[ -s "$PATCH_FILE" ]]; then git apply --binary --index "$PATCH_FILE"; fi
           before_status="$(git status --porcelain=v1 --untracked-files=all)"
           before_diff="$(git diff --no-ext-diff --binary HEAD | sha256sum)"
           cargo run --locked -p nemoclaw-build -- fern check
           [[ "$(git status --porcelain=v1 --untracked-files=all)" == "$before_status" ]]
           [[ "$(git diff --no-ext-diff --binary HEAD | sha256sum)" == "$before_diff" ]]
 
+  review:
+    name: Docs / Review v1 documentation catch-up
+    needs: [gate, author, validate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      OPENSHELL_GATEWAY_ENDPOINT: http://127.0.0.1:8080
+      PI_IMAGE: ghcr.io/nvidia/openshell-community/sandboxes/pi@sha256:00d0c5e9e733f94f6db3eaa2ab70d4fd75bcc4aace6b13a54535cbf2dd20dfcd
+      POST_MERGE_DOCS_CONFIG_DIR: ${{ github.workspace }}/config
+      POST_MERGE_DOCS_HEAD_SHA: ${{ needs.gate.outputs.head_sha }}
+      POST_MERGE_DOCS_PREVIOUS_SHA: ${{ needs.gate.outputs.previous_sha }}
+      POST_MERGE_DOCS_SOURCE_CHECKOUT: ${{ github.workspace }}/source
+      POST_MERGE_DOCS_TARGET: v1
+      RANGE_START_SHA: ${{ needs.author.outputs.range_start_sha }}
+      RANGE_START_TAG: ${{ needs.author.outputs.range_start_tag }}
+      TRUSTED_CHECKOUT: ${{ github.workspace }}/trusted
+    steps:
+      - name: Checkout main's documentation writer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: trusted
+          persist-credentials: false
+          ref: ${{ github.sha }}
+
+      - name: Checkout exact v1 commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: source
+          persist-credentials: false
+          ref: ${{ needs.gate.outputs.head_sha }}
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+
+      - name: Install reviewed npm
+        uses: ./trusted/.github/actions/setup-reviewed-npm
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.author.outputs.artifact_id }}
+          path: candidate
+
+      - name: Install OpenShell
+        run: env -u GITHUB_TOKEN -u GH_TOKEN -u OPENAI_API_KEY -u POST_MERGE_DOCS_API_KEY NEMOCLAW_NON_INTERACTIVE=1 bash "$TRUSTED_CHECKOUT/scripts/install-openshell.sh"
+
+      - name: Configure isolated inference
+        env:
+          OPENAI_API_KEY: ${{ secrets.POST_MERGE_DOCS_API_KEY }}
+        run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" configure
+
       - id: review
         name: Independently review the v1 candidate
         env:
-          POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/.docs-writer/approved
-          POST_MERGE_DOCS_CANDIDATE_DIR: ${{ github.workspace }}/.docs-writer/candidate
+          POST_MERGE_DOCS_ARTIFACT_DIR: ${{ github.workspace }}/approved
+          POST_MERGE_DOCS_CANDIDATE_DIR: ${{ github.workspace }}/candidate
           POST_MERGE_DOCS_PHASE: review
-          POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/.docs-writer/review
+          POST_MERGE_DOCS_WORKDIR: ${{ github.workspace }}/review
           SANDBOX_NAME: docs-v1-review
         run: node --no-warnings "$TRUSTED_CHECKOUT/tools/post-merge-docs/run.mts" execute
 
@@ -197,7 +290,7 @@ jobs:
         with:
           if-no-files-found: warn
           name: post-merge-docs-v1-review-rejection
-          path: ${{ github.workspace }}/.docs-writer/approved/review-report.txt
+          path: ${{ github.workspace }}/approved/review-report.txt
           retention-days: 3
 
       - id: upload
@@ -207,12 +300,12 @@ jobs:
           if-no-files-found: error
           name: post-merge-docs-v1-approved
           overwrite: true
-          path: ${{ github.workspace }}/.docs-writer/approved/
+          path: ${{ github.workspace }}/approved/
           retention-days: 3
 
   publish:
     name: Docs / Publish v1 documentation catch-up
-    needs: [gate, author]
+    needs: [gate, review]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -248,7 +341,7 @@ jobs:
 
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
-          artifact-ids: ${{ needs.author.outputs.artifact_id }}
+          artifact-ids: ${{ needs.review.outputs.artifact_id }}
           path: approved
 
       - name: Publish the reviewed v1 patch
