@@ -149,7 +149,7 @@ function openClawBaseProvenance(
     version === PINNED_OPENCLAW_VERSION ? PINNED_OPENCLAW_LOCK_SHA256 : "none-legacy-fixture";
   const recipe =
     version === PINNED_OPENCLAW_VERSION
-      ? "locked-ci+reviewed-lifecycle-v2"
+      ? "locked-ci+reviewed-lifecycle-v3"
       : version === LEGACY_REBUILD_OPENCLAW_VERSION
         ? "ignore-scripts+reviewed-lifecycle+transitive-remediation-v1"
         : "ignore-scripts+reviewed-lifecycle-v1";
@@ -1116,10 +1116,19 @@ export function registerOpenClawIntegrityPinTests(group: OpenClawIntegrityPinTes
           },
         ],
         [
+          "older archive guard generation",
+          {
+            baseProvenance: openClawBaseProvenance().replace(
+              "recipe=locked-ci+reviewed-lifecycle-v3",
+              "recipe=locked-ci+reviewed-lifecycle-v2",
+            ),
+          },
+        ],
+        [
           "wrong lifecycle recipe",
           {
             baseProvenance: openClawBaseProvenance().replace(
-              "recipe=locked-ci+reviewed-lifecycle-v2",
+              "recipe=locked-ci+reviewed-lifecycle-v3",
               "recipe=ignore-scripts-only-v1",
             ),
           },
