@@ -371,30 +371,35 @@ jobs:
         env:
           # Only the cases that read the key receive it.
           NVIDIA_INFERENCE_API_KEY: ${{ contains(fromJSON(needs.cases.outputs.cases).nvidia_key, matrix.case) && secrets.NVIDIA_API_KEY || '' }}
-        run: '"$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture'
-      # A cancelled or timed-out job still runs this step, while the scenario's
-      # processes keep running: GitHub signals only that step's shell.
+        # GitHub signals only this shell when it cancels the job. End the test's
+        # process group with it: Destroy cannot clean up under a running apply.
+        run: |
+          set -m
+          "$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture &
+          trap 'kill -KILL -- "-$!"' INT TERM
+          wait $!
+      # A cancelled or timed-out job still runs this step; the test's process does not survive.
       - name: Destroy
         id: destroy
         if: always()
+        env:
+          CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
-          executable="$GITHUB_WORKSPACE/.build/e2e"
-          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
-          # A running apply holds the deployment lock, so stop it first.
-          if [[ ${NEMOCLAW_HCL_PERSISTENT:-} == true ]]; then
-            "$executable" hcl_live::scenario_stop --exact --ignored --nocapture ||
-              echo "::warning::The scenario's processes could not be stopped."
-          fi
           state="$NEMOCLAW_HCL_RUN/deployment"
           [[ -d $state ]] || exit 0
           destroyed=false
           if "$NEMOCLAW_TEST_BUNDLE/bin/nemoclaw" destroy --output json --progress off --state-dir "$state" \
             > "$NEMOCLAW_HCL_RUN/reports/destroy.json" &&
             jq -e '.outcome == "destroyed"' "$NEMOCLAW_HCL_RUN/reports/destroy.json"; then destroyed=true; fi
-          # Destroy refuses an interrupted apply; any other failed teardown keeps its resources.
-          if [[ $destroyed != true && -e $NEMOCLAW_HCL_RUN/reports/interrupted.json ]] &&
-            "$executable" hcl_live::interrupted_cleanup --exact --ignored --nocapture; then destroyed=true; fi
+          executable="$GITHUB_WORKSPACE/.build/e2e"
+          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          # Destroy refuses an apply that a cancellation ended. A persistent runner
+          # then removes the attempt's objects by label, running containers included.
+          if [[ $destroyed != true && $CANCELLED == true && ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
+            NEMOCLAW_HCL_FORCE=true "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture; then
+            destroyed=true
+          fi
           "$executable" hcl_live::docker_cleanup --exact --ignored --nocapture
           test "$destroyed" = true
       - name: Release this run's cached model mount

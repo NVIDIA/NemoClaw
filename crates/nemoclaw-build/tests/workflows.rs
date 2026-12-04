@@ -1109,66 +1109,38 @@ fn station_cases_bind_their_own_harness_example_and_images() {
     }
 }
 
-/// Live / HCL's Destroy step against a fake CLI and a fake test executable.
+/// GitHub signals only a cancelled step's shell, so the scenario step must end
+/// what it started: Destroy cannot clean up under a scenario that still deploys.
 #[cfg(unix)]
 #[test]
-fn destroy_stops_a_persistent_runners_scenario_and_removes_only_an_interrupted_apply() {
-    use std::{os::unix::fs::PermissionsExt, process::Command};
+fn a_cancelled_scenario_step_ends_the_processes_it_started() {
+    use std::{io::Read, os::unix::fs::PermissionsExt, process::Command, process::Stdio};
     let workflow = fs::read_to_string(repository().join(".github/workflows/hcl-e2e.yml")).unwrap();
     let workflow: Value = serde_saphyr::from_str(&workflow).unwrap();
     let steps = workflow["jobs"]["e2e"]["steps"].as_array().unwrap();
-    let destroy = steps.iter().find(|step| step["name"] == "Destroy").unwrap();
-    // Both tools: each records its test or command, then does what the case says.
-    let script = r#"#!/bin/bash
-case "$*" in
-*scenario_stop*)
-  printf 'stop ' >> "$RAN"
-  [[ $STOP != interrupted ]] || touch "$NEMOCLAW_HCL_RUN/reports/interrupted.json"
-  [[ $STOP != failed ]] ;;
-*interrupted_cleanup*) printf 'remove ' >> "$RAN"; [[ $REMOVAL == works ]] ;;
-*docker_cleanup*) printf 'verify ' >> "$RAN" ;;
-destroy*) printf 'destroy ' >> "$RAN"; echo "{\"outcome\":\"$OUTCOME\"}" ;;
-esac
-"#;
-    let tools = tempfile::tempdir().unwrap();
-    let tool = tools.path().join("tool");
-    fs::write(&tool, script).unwrap();
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).unwrap();
-    // Persistent runner, what stopping the scenario did, what destroy reported,
-    // and the forced removal: the step's exit status, and what it ran.
-    let cases = "\
-        true  idle        destroyed -     : 0 stop destroy verify
-        false idle        destroyed -     : 0 destroy verify
-        true  failed      destroyed -     : 0 stop destroy verify
-        true  undeployed  destroyed -     : 0 stop
-        true  interrupted destroyed works : 0 stop destroy verify
-        true  interrupted failed    works : 0 stop destroy remove verify
-        true  interrupted failed    fails : 1 stop destroy remove verify
-        true  idle        failed    works : 1 stop destroy verify";
-    for case in cases.lines() {
-        let (given, expected) = case.split_once(':').unwrap();
-        let fixture = tempfile::tempdir().unwrap();
-        let path = |name: &str| fixture.path().join(name);
-        let state = ["run/deployment", "run"][usize::from(given.contains("undeployed"))];
-        for directory in ["run/reports", state, "bundle/bin"] {
-            fs::create_dir_all(path(directory)).unwrap();
-        }
-        for file in ["run/e2e", "bundle/bin/nemoclaw"] {
-            fs::hard_link(&tool, path(file)).unwrap();
-        }
-        let names = ["NEMOCLAW_HCL_PERSISTENT", "STOP", "OUTCOME", "REMOVAL"];
-        let step = Command::new("bash")
-            .args(["--noprofile", "--norc", "-e", "-c"])
-            .arg(destroy["run"].as_str().unwrap())
-            .envs(names.into_iter().zip(given.split_whitespace()))
-            .env("NEMOCLAW_HCL_RUN", path("run"))
-            .env("NEMOCLAW_TEST_BUNDLE", path("bundle"))
-            .env("RAN", path("ran"))
-            .output()
-            .unwrap();
-        let ran = fs::read_to_string(path("ran")).unwrap_or_default();
-        let result = format!("{} {}", step.status.code().unwrap(), ran.trim_end());
-        let errors = String::from_utf8_lossy(&step.stderr);
-        assert_eq!(result, expected.trim(), "{case}: {errors}");
-    }
+    let named = |step: &&Value| step["name"] == "Run the scenario";
+    let scenario = steps.iter().find(named).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let executable = fixture.path().join(".build/e2e");
+    fs::create_dir(fixture.path().join(".build")).unwrap();
+    // The test executable starts a tool, as a scenario starts OpenTofu, and waits for it.
+    let tool = "#!/bin/bash\n(echo started; exec sleep 20) &\nwait\n";
+    fs::write(&executable, tool).unwrap();
+    fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+    let mut shell = Command::new("bash")
+        .args(["--noprofile", "--norc", "-e", "-o", "pipefail", "-c"])
+        .arg(scenario["run"].as_str().unwrap())
+        .env("GITHUB_WORKSPACE", fixture.path())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = shell.stdout.take().unwrap();
+    output.read_exact(&mut [0; 8]).unwrap();
+    let cancelled = std::time::Instant::now();
+    let interrupt = ["-s", "INT", &shell.id().to_string()];
+    Command::new("kill").args(interrupt).status().unwrap();
+    assert!(!shell.wait().unwrap().success(), "the step went on");
+    // The tool holds the step's output open until it ends.
+    output.read_to_end(&mut Vec::new()).unwrap();
+    assert!(cancelled.elapsed().as_secs() < 10, "a tool outlived it");
 }

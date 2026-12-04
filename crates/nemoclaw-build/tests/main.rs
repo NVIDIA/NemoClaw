@@ -35,8 +35,6 @@ mod image_metadata;
 #[path = "images.rs"]
 mod images;
 #[cfg(unix)]
-mod interrupt;
-#[cfg(unix)]
 mod pinned_rust_toolchain;
 mod protoc_environment;
 #[path = "qualify.rs"]
