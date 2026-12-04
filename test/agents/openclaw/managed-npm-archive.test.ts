@@ -144,29 +144,46 @@ describe.skipIf(process.platform === "win32")("managed npm package recovery", ()
   it.each([
     {
       failed: "the package stage",
+      retained: ["package"] as const,
       packageCleanup: () => Promise.reject(new Error("cleanup denied")),
       dispose: () => Promise.resolve(),
     },
     {
       failed: "the archive snapshot",
+      retained: ["archive"] as const,
       packageCleanup: () => Promise.resolve(),
       dispose: () => Promise.reject(new Error("archive cleanup denied")),
     },
     {
       failed: "both stages",
+      retained: ["package", "archive"] as const,
       packageCleanup: () => Promise.reject(new Error("cleanup denied")),
       dispose: () => Promise.reject(new Error("archive cleanup denied")),
     },
   ])(
     "reports an applied replacement when cleanup fails for $failed",
-    async ({ packageCleanup, dispose }) => {
+    async ({ packageCleanup, dispose, retained }) => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "npm-applied-"));
       const destination = path.join(root, "package");
-      const cleanup = vi.spyOn(fs, "rm").mockImplementationOnce(packageCleanup);
+      const archive = path.join(root, "archive-snapshot");
+      await fs.mkdir(archive);
+      const remove = fs.rm;
+      const cleanup = vi.spyOn(fs, "rm").mockImplementationOnce(async (...args) => {
+        await packageCleanup();
+        await remove(...args);
+      });
       syncBuiltinESMExports();
       try {
-        await expect(
-          withArchiveCleanup({ directory: root, dispose, applied: true }, () =>
+        const failure: unknown = await withArchiveCleanup(
+          {
+            directory: archive,
+            applied: true,
+            dispose: async () => {
+              await dispose();
+              await remove(archive, { recursive: true, force: true });
+            },
+          },
+          () =>
             extractManagedPackage(
               destination,
               async () => [],
@@ -174,12 +191,13 @@ describe.skipIf(process.platform === "win32")("managed npm package recovery", ()
                 await fs.writeFile(path.join(dir, "payload"), "installed");
               },
             ),
-          ),
-        ).rejects.toMatchObject({
+        ).catch((error: unknown) => error);
+        expect(failure).toMatchObject({
           code: "NEMOCLAW_ARCHIVE_COMPLETED_CLEANUP_FAILED",
           operationCompleted: true,
-          message: expect.stringContaining(root),
         });
+        const directories = { package: cleanup.mock.calls[0]![0] as string, archive };
+        retained.forEach((kind) => expect((failure as Error).message).toContain(directories[kind]));
         expect(await fs.readFile(path.join(destination, "payload"), "utf8")).toBe("installed");
       } finally {
         cleanup.mockRestore();

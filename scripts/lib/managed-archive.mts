@@ -97,6 +97,9 @@ export async function withArchiveCleanup<T>(
   staged: { directory?: string; applied?: boolean; dispose: () => Promise<void> },
   operation: () => Promise<T>,
 ): Promise<T> {
+  const cleanupLocation = staged.directory
+    ? ". Inspect the retained directory at " + staged.directory
+    : "";
   let result: T;
   try {
     result = await operation();
@@ -106,7 +109,9 @@ export async function withArchiveCleanup<T>(
     } catch (cleanupError) {
       if (error instanceof Error && "code" in error && error.code === appliedCleanupCode) {
         throw Object.assign(
-          new AggregateError([error, cleanupError], error.message, { cause: error }),
+          new AggregateError([error, cleanupError], error.message + cleanupLocation, {
+            cause: error,
+          }),
           {
             code: appliedCleanupCode,
             operationCompleted: true,
@@ -115,7 +120,9 @@ export async function withArchiveCleanup<T>(
       }
       throw new AggregateError(
         [error, cleanupError],
-        "Archive operation and staging cleanup failed",
+        "Archive operation and staging cleanup failed" +
+          cleanupLocation +
+          (error instanceof Error ? ": " + error.message : ""),
         {
           cause: error,
         },
@@ -127,10 +134,10 @@ export async function withArchiveCleanup<T>(
     await staged.dispose();
   } catch (error) {
     const applied = staged.applied === true;
-    let message = applied
-      ? "Archive operation completed, but staging cleanup failed; do not retry the operation"
-      : "Archive staging cleanup failed";
-    if (staged.directory) message += ". Inspect the retained directory at " + staged.directory;
+    const message =
+      (applied
+        ? "Archive operation completed, but staging cleanup failed; do not retry the operation"
+        : "Archive staging cleanup failed") + cleanupLocation;
     console.error(message);
     throw Object.assign(new Error(message, { cause: error }), {
       code: applied ? appliedCleanupCode : "NEMOCLAW_ARCHIVE_CLEANUP_FAILED",

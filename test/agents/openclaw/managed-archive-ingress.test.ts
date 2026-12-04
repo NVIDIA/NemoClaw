@@ -149,12 +149,13 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     const cleanupFailure = new Error("cleanup denied");
     const dispose = vi.fn().mockRejectedValue(cleanupFailure);
     await expect(
-      withArchiveCleanup({ dispose }, async () => {
+      withArchiveCleanup({ directory: scratch, dispose }, async () => {
         throw failure;
       }),
     ).rejects.toMatchObject({
       cause: failure,
       errors: [failure, cleanupFailure],
+      message: expect.stringContaining(scratch),
     });
     expect(dispose).toHaveBeenCalledOnce();
   });
@@ -179,6 +180,34 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
       syncBuiltinESMExports();
       await staged.dispose();
     }
+  });
+
+  it.each([false, true])("reports both retained stages when applied=%s", async (applied) => {
+    const first = path.join(scratch, "first-stage");
+    const second = path.join(scratch, "second-stage");
+    const failure: unknown = await withArchiveCleanup(
+      {
+        directory: second,
+        dispose: async () => {
+          throw new Error("second cleanup denied");
+        },
+      },
+      () =>
+        withArchiveCleanup(
+          {
+            directory: first,
+            applied,
+            dispose: async () => {
+              throw new Error("first cleanup denied");
+            },
+          },
+          async () => {},
+        ),
+    ).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as Error).message).toContain(first);
+    expect((failure as Error).message).toContain(second);
+    expect((failure as { operationCompleted?: boolean }).operationCompleted === true).toBe(applied);
   });
 
   it.each([
