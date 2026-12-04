@@ -110,3 +110,9 @@ if [ "$installed_version" != "$version" ]; then
   echo "ERROR: installed npm@$installed_version does not match reviewed npm@$version." >&2
   exit 1
 fi
+
+# The managed validator requires POSIX Python; native Windows is outside this migration.
+if [ "$(node -p 'process.platform')" = "linux" ]; then
+  node "$script_dir/../../../scripts/patch-bundled-npm-tar.mts" \
+    --npm-root "$(npm root --global)/npm" --managed
+fi

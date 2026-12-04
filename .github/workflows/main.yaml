@@ -253,6 +253,14 @@ jobs:
       - name: Install reviewed npm
         uses: ./.github/actions/setup-reviewed-npm
 
+      - name: Prove runner npm archive handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm_root="$(npm root --global)/npm"
+          node test/helpers/ci-npm-archive-proof.mts "$npm_root"
+          node test/helpers/managed-npm-archive-proof.mts "$npm_root"
+
       - name: Install test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 

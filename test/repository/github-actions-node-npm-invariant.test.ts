@@ -24,6 +24,15 @@ const IMMUTABLE_PREPARE_E2E_ACTIONS = new Set([
   "NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351",
 ]);
 const LOCAL_REVIEWED_NPM_ACTION = /^\.\/(?:[^/\s]+\/)*\.github\/actions\/setup-reviewed-npm$/u;
+const REVIEWED_NPM_MIGRATION_FILES = [
+  "scripts/patch-bundled-npm-tar.mts",
+  "scripts/lib/bundled-npm-package.mts",
+  "scripts/lib/patch-npm-archive-ingress.mts",
+  "scripts/lib/managed-archive.mts",
+  "scripts/lib/managed-tar8.mts",
+  "scripts/lib/npm-tar8-migration.mts",
+  "scripts/lib/validate-managed-archive.py",
+];
 
 type Step = {
   if?: string;
@@ -270,7 +279,8 @@ describe("controlled setup-node environments", () => {
           (sparsePaths.includes(".github/actions/setup-reviewed-npm") &&
             sparsePaths.includes("ci/reviewed-npm-audit.json") &&
             sparsePaths.includes("scripts/lib/npm-diagnostics.sh") &&
-            sparsePaths.includes("scripts/lib/reviewed-npm-audit.mts"));
+            sparsePaths.includes("scripts/lib/reviewed-npm-audit.mts") &&
+            REVIEWED_NPM_MIGRATION_FILES.every((file) => sparsePaths.includes(file)));
         return {
           label: `${path.relative(REPO_ROOT, file)}:${label}:${step.uses}`,
           valid: match !== null && checkout !== undefined && completeSparseCheckout,
@@ -287,6 +297,7 @@ describe("controlled setup-node environments", () => {
       ".github/actions/setup-reviewed-npm",
       "ci/reviewed-npm-audit.json",
       "scripts/lib/npm-diagnostics.sh",
+      ...REVIEWED_NPM_MIGRATION_FILES,
     ];
 
     const invalidCheckouts = workflowGroups

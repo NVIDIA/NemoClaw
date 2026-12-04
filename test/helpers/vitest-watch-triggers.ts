@@ -47,6 +47,13 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
+    pattern: /(?:^|\/)\.github\/actions\/setup-reviewed-npm\//,
+    testsToRun: runTests(
+      "test/repository/reviewed-npm-runner-setup.test.ts",
+      "test/repository/github-actions-node-npm-invariant.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
     testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
   },

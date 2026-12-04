@@ -1220,6 +1220,13 @@ jobs:
             src/lib/onboard/runtime-provider/native-qualification-authority.ts
             test/e2e/registry/native-runtime-qualification.ts
             tools/e2e/native-runtime-qualification-producer-plan.mts
+            scripts/patch-bundled-npm-tar.mts
+            scripts/lib/bundled-npm-package.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/validate-managed-archive.py
           sparse-checkout-cone-mode: false
 
       - name: Check out the candidate for source authentication
@@ -1755,6 +1762,13 @@ jobs:
             test/e2e/registry/native-runtime-qualification.ts
             tools/e2e/native-runtime-qualification-producer-plan.mts
             tools/e2e/native-runtime-qualification-producer-evidence.mts
+            scripts/patch-bundled-npm-tar.mts
+            scripts/lib/bundled-npm-package.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/validate-managed-archive.py
           sparse-checkout-cone-mode: false
 
       - name: Check out the candidate commit
@@ -2980,6 +2994,13 @@ jobs:
             test/e2e/registry/native-runtime-qualification.ts
             tools/e2e/native-runtime-qualification-producer-plan.mts
             tools/e2e/native-runtime-qualification-producer-aggregate.mts
+            scripts/patch-bundled-npm-tar.mts
+            scripts/lib/bundled-npm-package.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/validate-managed-archive.py
           sparse-checkout-cone-mode: false
 
       - name: Download the exact case evidence cohort
@@ -4567,6 +4588,13 @@ jobs:
             scripts/lib/reviewed-npm-audit.mts
             scripts/install-openshell.sh
             tools/e2e/openshell-dev-artifact.mts
+            scripts/patch-bundled-npm-tar.mts
+            scripts/lib/bundled-npm-package.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/validate-managed-archive.py
 
       - name: Set up Node for OpenShell dev artifact resolution
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
