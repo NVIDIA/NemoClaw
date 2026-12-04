@@ -995,7 +995,7 @@ try {
             "npm 12 pack JSON real parser target count",
           );
           const realParserModule = (await import(
-            `${pathToFileURL(npm12ParserTargets[0] as string).href}?nemoclaw-npm12-proof=1`
+            `${pathToFileURL(fs.realpathSync(npm12ParserTargets[0] as string)).href}?nemoclaw-npm12-proof=1`
           )) as Record<string, unknown>;
           const realMetadataResolvers = Object.values(realParserModule).filter(
             (value): value is ResolveRealNpmPackArchiveMetadata =>
