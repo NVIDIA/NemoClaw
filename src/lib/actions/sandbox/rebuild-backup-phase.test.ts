@@ -37,11 +37,7 @@ vi.mock("./runtime/openclaw-lifecycle", () => ({
   retireOpenClawPostRestoreDoctorForDelete: mocks.retireOpenClawPostRestoreDoctorForDelete,
 }));
 
-import {
-  findEndpointTlsConflicts,
-  loadPresetForAgent,
-  resolveAgentBaselinePolicy,
-} from "../../policy";
+import { loadPresetForAgent, resolveAgentBaselinePolicy } from "../../policy";
 import { parseNetworkPolicies } from "../../policy/preset-parsing";
 import {
   type RebuildBackupPhaseInput,
@@ -52,37 +48,18 @@ import {
 
 const temporaryDirectories: string[] = [];
 
-/** A live policy left by an older release: brew (TLS skipped on GitHub) and pricing appended. */
-function legacyConflictingPolicy(): string {
+/** An older release's policy: npm appended beside the inspected baseline npm route. */
+function conflictingPolicy(): string {
   const document = YAML.parse(resolveAgentBaselinePolicy("openclaw")!.content) as Record<
     string,
     unknown
   >;
   document.network_policies = {
     ...(document.network_policies as Record<string, unknown>),
-    ...Object.fromEntries(
-      Object.entries(parseNetworkPolicies(loadPresetForAgent("brew", { agent: "openclaw" }))!).map(
-        ([key, entry]) => [
-          key,
-          {
-            ...(entry as Record<string, unknown>),
-            endpoints: (entry as { endpoints: Array<Record<string, unknown>> }).endpoints.map(
-              (endpoint) =>
-                ["raw.githubusercontent.com", "github.com"].includes(String(endpoint.host))
-                  ? { ...endpoint, tls: "skip" }
-                  : endpoint,
-            ),
-          },
-        ],
-      ),
-    ),
-    ...parseNetworkPolicies(loadPresetForAgent("openclaw-pricing", { agent: "openclaw" }))!,
+    ...parseNetworkPolicies(loadPresetForAgent("npm", { agent: "openclaw" }))!,
   };
   return YAML.stringify(document);
 }
-
-const tlsConflictsIn = (policyPath: string) =>
-  findEndpointTlsConflicts(parseNetworkPolicies(fs.readFileSync(policyPath, "utf-8"))!);
 
 beforeEach(() => {
   mocks.abortOpenClawPostRestoreDoctor.mockReset().mockResolvedValue({ ok: true });
@@ -387,51 +364,13 @@ describe("rebuild policy handoff", () => {
     });
   });
 
-  it("updates a conflicting captured policy before the old sandbox is deleted (#14323)", async () => {
-    const live = legacyConflictingPolicy();
-    expect(findEndpointTlsConflicts(parseNetworkPolicies(live)!).length).toBeGreaterThan(0);
-    mocks.captureRecordedSandboxBasePolicy.mockReturnValue(live);
+  it("stops before deletion when the captured policy conflicts under current OpenShell (#14323)", async () => {
+    mocks.captureRecordedSandboxBasePolicy.mockReturnValue(conflictingPolicy());
+    const backup = vi.fn(async () => null);
 
-    const result = await runRebuildBackupPhase(
-      input(),
-      vi.fn(async () => null),
+    await expect(runRebuildBackupPhase(input(), backup)).rejects.toThrow(
+      /was not upgraded.*Remove the presets npm.*No sandbox resources were removed/u,
     );
-
-    expect(result).not.toBeNull();
-    expect(tlsConflictsIn(result!.policySourcePath)).toEqual([]);
-  });
-
-  it("updates a conflicting policy retained by a pre-upgrade backup (#14323)", async () => {
-    const backupPath = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-legacy-handoff-"));
-    temporaryDirectories.push(backupPath);
-    const legacy = legacyConflictingPolicy();
-    const sha256 = createHash("sha256").update(legacy).digest("hex");
-    const file = `rebuild-policy-handoff.${sha256}.yaml`;
-    fs.writeFileSync(path.join(backupPath, file), legacy, { mode: 0o600 });
-    const preparedRecoveryManifest = {
-      version: 1,
-      sandboxName: "alpha",
-      timestamp: "2026-12-02T00-00-00-000Z",
-      agentType: "openclaw",
-      agentVersion: null,
-      expectedVersion: null,
-      dir: "/sandbox/.openclaw",
-      backupPath,
-      blueprintDigest: "digest",
-      rebuildPolicyHandoff: { file, sha256 },
-    };
-
-    const result = await runRebuildBackupPhase(
-      input({ preparedRecoveryManifest }),
-      vi.fn(async () => null),
-    );
-
-    expect(result).not.toBeNull();
-    expect(mocks.captureRecordedSandboxBasePolicy).not.toHaveBeenCalled();
-    expect(path.basename(result!.policySourcePath)).not.toBe(file);
-    expect(tlsConflictsIn(result!.policySourcePath)).toEqual([]);
-    expect(result!.backupManifest?.rebuildPolicyHandoff?.file).toBe(
-      path.basename(result!.policySourcePath),
-    );
+    expect(backup).not.toHaveBeenCalled();
   });
 });

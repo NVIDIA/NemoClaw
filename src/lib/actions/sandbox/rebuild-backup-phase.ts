@@ -16,7 +16,7 @@ import type { SandboxMessagingPlan } from "../../messaging";
 import { resolveDockerSnapshotRecreateGpuDevice } from "../../onboard/runtime-provider/snapshot";
 import { secureTempFile } from "../../onboard/temp-files";
 import { readRebuildPolicyHandoff, writeRebuildPolicyHandoff } from "../../state/sandbox";
-import { captureRecordedSandboxBasePolicy, migrateConflictingRebuildPolicy } from "../../policy";
+import { captureRecordedSandboxBasePolicy, describeRebuildPolicyConflicts } from "../../policy";
 import { isSandboxPolicyCredentialFree } from "../../policy/sandbox-policy-validation";
 import type { RebuildBail, RebuildLog } from "./rebuild-credential-preflight";
 import { backupSandboxStateForRebuild, type RebuildSandboxEntry } from "./rebuild-flow-helpers";
@@ -35,6 +35,8 @@ import {
   type OpenClawPostRestoreDoctorWindow,
 } from "./runtime/openclaw-lifecycle";
 import type { PreparedStoppedNativeState } from "../../state/state-directory-restore";
+
+export { describeRebuildPolicyConflicts };
 
 export {
   clearRebuildMcpHandoff,
@@ -220,32 +222,11 @@ export async function captureRebuildPolicyDocument(
       `Cannot prepare a rebuild policy handoff for sandbox '${sandboxName}' because its live OpenShell policy contains a literal credential value. Replace literal credentials with supported OpenShell credential bindings or resolver placeholders, then retry the rebuild.`,
     );
   }
-  return prepareRebuildPolicyForCurrentOpenShell(sandboxName, policy, agentName).policy;
-}
-
-/**
- * A policy composed by an older release can route one host with conflicting
- * TLS settings, which current OpenShell refuses at create (#14323). Rebuild
- * those rules from current presets before the old sandbox is deleted. Applies
- * to freshly captured policies and to handoffs retained by a pre-upgrade backup.
- */
-export function prepareRebuildPolicyForCurrentOpenShell(
-  sandboxName: string,
-  policy: string,
-  agentName?: string | null,
-): { policy: string; migrated: boolean } {
-  const migration = migrateConflictingRebuildPolicy(sandboxName, policy, agentName);
-  if (migration.migrated) {
-    console.log(
-      `  Updated network policy for '${sandboxName}' to the current preset definitions: ${migration.refreshedPresets.join(", ") || "baseline only"}.`,
-    );
-    if (migration.keptCustomPolicies.length > 0) {
-      console.log(
-        `  Kept custom network policy entries: ${migration.keptCustomPolicies.join(", ")}.`,
-      );
-    }
-  }
-  return { policy: migration.policy, migrated: migration.migrated };
+  // An older release can leave a policy the current OpenShell refuses at
+  // create (#14323). Stop here, before the old sandbox is deleted.
+  const conflict = describeRebuildPolicyConflicts(sandboxName, policy, agentName);
+  if (conflict) throw new Error(`${conflict} No sandbox resources were removed.`);
+  return policy;
 }
 
 function writeRebuildPolicySource(policy: string, policySourcePath?: string): string {
@@ -342,28 +323,18 @@ export async function runRebuildBackupPhase(
       );
     }
     if (retainedPolicy && backupManifest && retainedHandoff) {
-      let handoffFile = retainedHandoff.file;
-      try {
-        const prepared = prepareRebuildPolicyForCurrentOpenShell(
-          input.sandboxName,
-          retainedPolicy,
-          input.sandboxEntry.agent,
-        );
-        if (prepared.migrated) {
-          backupManifest = writeRebuildPolicyHandoff(backupManifest, prepared.policy);
-          const updated = backupManifest.rebuildPolicyHandoff;
-          if (!updated) throw new Error("rebuild policy handoff was not published");
-          handoffFile = updated.file;
-        }
-      } catch (error) {
-        return input.bail(
-          `The retained rebuild policy for sandbox '${input.sandboxName}' cannot be used with the current OpenShell: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+      const conflict = describeRebuildPolicyConflicts(
+        input.sandboxName,
+        retainedPolicy,
+        input.sandboxEntry.agent,
+      );
+      if (conflict) return input.bail(`${conflict} No sandbox resources were removed.`);
       transferSourceWindow = true;
       return {
         backupManifest,
-        policySourcePath: fs.realpathSync(path.join(backupManifest.backupPath, handoffFile)),
+        policySourcePath: fs.realpathSync(
+          path.join(backupManifest.backupPath, retainedHandoff.file),
+        ),
         ...(sourceBackupWindow ? { sourceOpenClawDoctorWindow: sourceBackupWindow } : {}),
       };
     }

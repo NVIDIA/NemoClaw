@@ -3155,66 +3155,19 @@ async function selectFromList(
 }
 
 export type { ExternalPolicyPreset };
-// Rebuild policy migration for policies composed by older releases (#14323).
 
-/** Two policy entries that route the same host and port with different TLS handling. */
+// Rebuild policy check for policies composed by older releases (#14323).
+
 interface EndpointTlsConflict {
   readonly host: string;
   readonly port: string;
   readonly policyKeys: readonly string[];
 }
 
-interface RebuildPolicyMigration {
-  readonly policy: string;
-  readonly migrated: boolean;
-  readonly refreshedPresets: readonly string[];
-  readonly keptCustomPolicies: readonly string[];
-}
-
-/** Preset that must compose after the presets whose routes it narrows. */
-const LAST_PRESET = "openclaw-pricing";
-
-/**
- * Baseline entries that older releases shipped and NemoClaw later removed
- * because a built-in mechanism replaced them, with the exact content every
- * release shipped. A captured entry with that key is dropped only when it
- * matches exactly; anything else may be operator-managed and is kept.
- */
-const RETIRED_BASELINE_POLICY_ENTRIES: Readonly<Record<string, Readonly<Record<string, unknown>>>> =
-  {
-    openclaw: {
-      // Shipped unchanged in v0.0.65 through v0.0.124; replaced by the native
-      // sandbox gateway loopback (#11695).
-      openclaw_gateway_dialback: {
-        name: "openclaw_gateway_dialback",
-        endpoints: [18789, 18790].map((port) => ({
-          host: "10.200.0.2",
-          port,
-          access: "full",
-          tls: "skip",
-          allowed_ips: ["10.200.0.2"],
-        })),
-        binaries: [
-          { path: "/usr/local/bin/openclaw" },
-          { path: "/usr/local/bin/node" },
-          { path: "/usr/bin/node" },
-        ],
-      },
-    },
-  };
-
-function endpointPorts(endpoint: PolicyObject): string[] {
-  const ports = Array.isArray(endpoint.ports) ? endpoint.ports : [endpoint.port];
-  return ports
-    .filter((port) => typeof port === "number" || typeof port === "string")
-    .map((port) => String(port));
-}
-
 /**
  * Find hosts that two policy entries route on the same port with different TLS
- * handling. Current OpenShell refuses such overlaps at sandbox create. Reviewed
- * presets keep shared hosts on automatic TLS, so a current policy has none;
- * policies captured from older releases can.
+ * handling. Current OpenShell refuses such a policy when it creates a sandbox;
+ * policies captured from older releases can contain one.
  */
 function findEndpointTlsConflicts(networkPolicies: PolicyObject): EndpointTlsConflict[] {
   const routes = new Map<string, Map<string, Set<string>>>();
@@ -3223,285 +3176,67 @@ function findEndpointTlsConflicts(networkPolicies: PolicyObject): EndpointTlsCon
     for (const endpoint of entry.endpoints) {
       if (!isPolicyObject(endpoint) || typeof endpoint.host !== "string") continue;
       const tls = typeof endpoint.tls === "string" && endpoint.tls ? endpoint.tls : "auto";
-      for (const port of endpointPorts(endpoint)) {
+      const ports = Array.isArray(endpoint.ports) ? endpoint.ports : [endpoint.port];
+      for (const port of ports) {
+        if (typeof port !== "number" && typeof port !== "string") continue;
         const route = `${endpoint.host.replace(/\.$/u, "").toLowerCase()}:${port}`;
         const byTls = routes.get(route) ?? new Map<string, Set<string>>();
-        const keys = byTls.get(tls) ?? new Set<string>();
-        keys.add(policyKey);
-        byTls.set(tls, keys);
+        byTls.set(tls, (byTls.get(tls) ?? new Set<string>()).add(policyKey));
         routes.set(route, byTls);
       }
     }
   }
-  const conflicts: EndpointTlsConflict[] = [];
-  for (const [route, byTls] of routes) {
-    if (byTls.size < 2) continue;
-    const separator = route.lastIndexOf(":");
-    const policyKeys = new Set<string>();
-    for (const keys of byTls.values()) for (const key of keys) policyKeys.add(key);
-    conflicts.push({
-      host: route.slice(0, separator),
-      port: route.slice(separator + 1),
-      policyKeys: [...policyKeys].sort(),
-    });
-  }
-  return conflicts;
+  return [...routes]
+    .filter(([, byTls]) => byTls.size > 1)
+    .map(([route, byTls]) => ({
+      host: route.slice(0, route.lastIndexOf(":")),
+      port: route.slice(route.lastIndexOf(":") + 1),
+      policyKeys: [...new Set([...byTls.values()].flatMap((keys) => [...keys]))].sort(),
+    }));
 }
 
-function describeConflicts(conflicts: readonly EndpointTlsConflict[]): string {
-  return conflicts
+/**
+ * Explain why a captured policy cannot be used to recreate a sandbox, or
+ * return null when it can. The sandbox is left untouched; the user removes the
+ * presets involved, reruns the upgrade, and adds them back.
+ */
+function describeRebuildPolicyConflicts(
+  sandboxName: string,
+  policy: string,
+  agentName?: string | null,
+): string | null {
+  const networkPolicies = parseNetworkPolicies(policy);
+  if (!networkPolicies) return null;
+  const conflicts = findEndpointTlsConflicts(networkPolicies);
+  if (conflicts.length === 0) return null;
+  const agent = agentName || "openclaw";
+  const liveKeys = new Set(Object.keys(networkPolicies));
+  const baselineKeys = new Set(
+    Object.keys(parseNetworkPolicies(resolveAgentBaselinePolicy(agent)?.content) ?? {}),
+  );
+  const presetByKey = new Map<string, string>();
+  for (const preset of listPresets({ agent })) {
+    const keys = parsePresetPolicyKeys(loadPresetForAgent(preset.name, { agent, sandboxName }));
+    if (keys.length === 0 || !keys.every((key) => liveKeys.has(key))) continue;
+    for (const key of keys) presetByKey.set(key, preset.name);
+  }
+  const involved = [...new Set(conflicts.flatMap((conflict) => conflict.policyKeys))];
+  const presets = [...new Set(involved.flatMap((key) => presetByKey.get(key) ?? []))].sort();
+  const custom = involved.filter((key) => !presetByKey.has(key) && !baselineKeys.has(key));
+  const routes = conflicts
     .map(({ host, port, policyKeys }) => `${host}:${port} (${policyKeys.join(", ")})`)
     .join("; ");
-}
-
-/**
- * Prepare a live policy captured before a rebuild for the current OpenShell.
- *
- * A policy without conflicting routes is returned unchanged. A policy with
- * conflicting routes was composed by an older release; its network rules are
- * rebuilt from the reviewed agent baseline plus the current content of every
- * preset that owns a conflicting route, which is how a fresh onboarding
- * composes them. Only conflicting entries are replaced; other entries and IP
- * pins stay as captured, and baseline entries NemoClaw has since retired are
- * dropped. If a conflict remains, this throws before the old sandbox is deleted
- * so the user can correct it.
- */
-function migrateConflictingRebuildPolicy(
-  sandboxName: string,
-  livePolicy: string,
-  agentName: string | null | undefined,
-): RebuildPolicyMigration {
-  const unchanged: RebuildPolicyMigration = {
-    policy: livePolicy,
-    migrated: false,
-    refreshedPresets: [],
-    keptCustomPolicies: [],
-  };
-  const liveNetworkPolicies = parseNetworkPolicies(livePolicy);
-  if (!liveNetworkPolicies) return unchanged;
-  const conflicts = findEndpointTlsConflicts(liveNetworkPolicies);
-  if (conflicts.length === 0) return unchanged;
-
-  const agent = agentName || "openclaw";
-  const baseline = resolveAgentBaselinePolicy(agent);
-  const baselineNetworkPolicies = baseline ? parseNetworkPolicies(baseline.content) : null;
-  if (!baselineNetworkPolicies) {
-    throw new Error(
-      `Cannot rebuild sandbox '${sandboxName}': its network policy has conflicting routes (${describeConflicts(conflicts)}) and the reviewed '${agent}' baseline policy is unavailable to rebuild it. No sandbox resources were removed.`,
-    );
-  }
-
-  const conflictKeys = new Set(conflicts.flatMap((conflict) => conflict.policyKeys));
-  const retiredEntries = RETIRED_BASELINE_POLICY_ENTRIES[agent] ?? {};
-  const retiredKeys = new Set(
-    Object.keys(liveNetworkPolicies).filter(
-      (key) =>
-        retiredEntries[key] !== undefined &&
-        isDeepStrictEqual(liveNetworkPolicies[key], retiredEntries[key]),
-    ),
-  );
-  const baselineKeys = new Set(Object.keys(baselineNetworkPolicies));
-  const refreshedPresets = new Map<string, string[]>();
-  for (const preset of listPresets({ agent })) {
-    const current = parseNetworkPolicies(loadPresetForAgent(preset.name, { agent, sandboxName }));
-    const keys = Object.keys(current ?? {});
-    if (!current || keys.length === 0 || !keys.some((key) => conflictKeys.has(key))) continue;
-    // Refresh a preset only when every captured entry still matches the
-    // reviewed preset apart from TLS handling and IP pins; an entry an operator
-    // changed in any other way stays as captured.
-    if (keys.every((key) => matchesReviewedEntry(liveNetworkPolicies[key], current[key]))) {
-      refreshedPresets.set(preset.name, keys);
-    }
-  }
-  const refreshedKeys = new Set([...refreshedPresets.values()].flat());
-  const presetNames = [...refreshedPresets.keys()].sort(
-    (a, b) => Number(a === LAST_PRESET) - Number(b === LAST_PRESET),
-  );
-
-  const liveDocument = YAML.parse(livePolicy);
-  if (!isPolicyDocument(liveDocument)) return unchanged;
-  // Replace only what takes part in a conflict: the presets that own a
-  // conflicting route and the conflicting baseline entries. Everything else,
-  // including preset-materialized pins and custom entries, stays as captured.
-  const startingNetworkPolicies: PolicyObject = {};
-  const replacedKeys = new Set(refreshedKeys);
-  const npmRefreshed = refreshedKeys.has(OPENCLAW_NPM_PRESET_KEY);
-  for (const [key, entry] of Object.entries(liveNetworkPolicies)) {
-    if (retiredKeys.has(key) || refreshedKeys.has(key)) continue;
-    const reset =
-      (conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key])) ||
-      (npmRefreshed &&
-        key === OPENCLAW_NPM_BASELINE_KEY &&
-        isNpmCompatibilityOverlay(entry, baselineNetworkPolicies[key], [
-          liveNetworkPolicies[OPENCLAW_NPM_PRESET_KEY],
-        ]));
-    if (reset) replacedKeys.add(key);
-    startingNetworkPolicies[key] = reset ? baselineNetworkPolicies[key] : entry;
-  }
-  let merged: ReturnType<typeof mergePresetNamesIntoPolicy>;
-  try {
-    merged = mergePresetNamesIntoPolicy(
-      YAML.stringify({ ...liveDocument, network_policies: startingNetworkPolicies }),
-      presetNames,
-      { agent, sandboxName },
-    );
-  } catch (error) {
-    throw new Error(
-      `Cannot rebuild sandbox '${sandboxName}': its network policy could not be brought up to date (${error instanceof Error ? error.message : String(error)}). No sandbox resources were removed.`,
-      { cause: error },
-    );
-  }
-  if (merged.missingPresets.length > 0) {
-    throw new Error(
-      `Cannot rebuild sandbox '${sandboxName}': its network policy presets ${merged.missingPresets.join(", ")} could not be loaded. No sandbox resources were removed.`,
-    );
-  }
-
-  const mergedDocument = YAML.parse(merged.policy);
-  const mergedNetworkPolicies =
-    isPolicyDocument(mergedDocument) && isPolicyObject(mergedDocument.network_policies)
-      ? mergedDocument.network_policies
-      : null;
-  if (!isPolicyDocument(mergedDocument) || !mergedNetworkPolicies) {
-    throw new Error(
-      `Cannot rebuild sandbox '${sandboxName}': the rebuilt network policy is invalid. No sandbox resources were removed.`,
-    );
-  }
-  // Refreshing npm must not turn an inspected OpenClaw registry route into the
-  // npm compatibility pass-through when the captured policy did not have it.
-  const capturedNpmBaseline = liveNetworkPolicies[OPENCLAW_NPM_BASELINE_KEY];
-  if (
-    npmRefreshed &&
-    capturedNpmBaseline !== undefined &&
-    !isNpmCompatibilityOverlay(
-      capturedNpmBaseline,
-      baselineNetworkPolicies[OPENCLAW_NPM_BASELINE_KEY],
-      [liveNetworkPolicies[OPENCLAW_NPM_PRESET_KEY]],
-    ) &&
-    !matchesReviewedEntry(mergedNetworkPolicies[OPENCLAW_NPM_BASELINE_KEY], capturedNpmBaseline)
-  ) {
-    throw new Error(
-      `Cannot rebuild sandbox '${sandboxName}': refreshing its npm preset would switch OpenClaw's npm registry route from inspected requests to full pass-through, which its current policy does not allow. To keep inspection, run \`nemoclaw ${sandboxName} policy remove npm\`, then \`nemoclaw ${sandboxName} rebuild --yes\`, then add npm back with \`nemoclaw ${sandboxName} policy add npm\`, which shows the pass-through it enables. No sandbox resources were removed.`,
-    );
-  }
-  // Composition may rewrite entries it does not own, for example the Personal
-  // web normalization. Restore every captured entry outside the managed set,
-  // where npm's baseline overlay belongs to the refreshed npm preset.
-  const composedKeys = new Set(replacedKeys);
-  if (npmRefreshed) composedKeys.add(OPENCLAW_NPM_BASELINE_KEY);
-  for (const [key, entry] of Object.entries(startingNetworkPolicies)) {
-    if (!composedKeys.has(key)) mergedNetworkPolicies[key] = entry;
-  }
-  preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, replacedKeys);
-  // With Personal active, OpenShell rejects exact web endpoints beside its
-  // hostless route, and the TLS check does not see that overlap. Stop before
-  // deletion rather than restore entries the replacement cannot accept.
-  if (
-    Object.prototype.hasOwnProperty.call(mergedNetworkPolicies, PERSONAL_OPEN_INTERNET_POLICY_KEY)
-  ) {
-    const normalized = parseNetworkPolicies(
-      normalizePersonalOpenInternetPolicy(
-        YAML.stringify({ ...mergedDocument, network_policies: mergedNetworkPolicies }),
-      ),
-    );
-    const incompatible = Object.keys(mergedNetworkPolicies).filter(
-      (key) => !isDeepStrictEqual(normalized?.[key], mergedNetworkPolicies[key]),
-    );
-    if (incompatible.length > 0) {
-      throw new Error(
-        `Cannot rebuild sandbox '${sandboxName}': these network policy entries route web ports 80 or 443 beside the Personal preset's open web route, which current OpenShell refuses: ${incompatible.join(", ")}. Change or remove them, then retry. No sandbox resources were removed.`,
-      );
-    }
-  }
-  const remaining = findEndpointTlsConflicts(mergedNetworkPolicies);
-  if (remaining.length > 0) {
-    throw new Error(
-      `Cannot rebuild sandbox '${sandboxName}': these network policy routes use different TLS settings for the same host and current OpenShell refuses them: ${describeConflicts(remaining)}. These entries differ from the current NemoClaw presets and baseline, so NemoClaw did not replace them. Change or remove them, then retry. No sandbox resources were removed.`,
-    );
-  }
-  mergedDocument.network_policies = mergedNetworkPolicies;
-  return {
-    policy: YAML.stringify(mergedDocument),
-    migrated: true,
-    refreshedPresets: merged.appliedPresets,
-    keptCustomPolicies: Object.keys(liveNetworkPolicies).filter(
-      (key) => !baselineKeys.has(key) && !refreshedKeys.has(key) && !retiredKeys.has(key),
-    ),
-  };
-}
-
-/** Whether a captured npm baseline entry is the npm compatibility overlay of the reviewed baseline. */
-function isNpmCompatibilityOverlay(
-  captured: unknown,
-  reviewedBaseline: unknown,
-  capturedNpmEntries: readonly unknown[],
-): boolean {
-  if (!isPolicyObject(reviewedBaseline as PolicyValue)) return false;
-  return capturedNpmEntries.some((npmEntry) => {
-    if (!isPolicyObject(npmEntry as PolicyValue)) return false;
-    try {
-      const overlay = npmCompatibilityEntry(
-        reviewedBaseline as PolicyObject,
-        npmEntry as PolicyObject,
-      );
-      return matchesReviewedEntry(captured, overlay);
-    } catch {
-      return false;
-    }
-  });
-}
-
-/** Compare a captured entry with its reviewed source, ignoring TLS handling and IP pins. */
-function matchesReviewedEntry(captured: unknown, reviewed: unknown): boolean {
-  const comparable = (entry: unknown): unknown => {
-    if (!isPolicyObject(entry as PolicyValue)) return entry;
-    const object = entry as PolicyObject;
-    return {
-      ...object,
-      endpoints: Array.isArray(object.endpoints)
-        ? object.endpoints.map((endpoint) => {
-            if (!isPolicyObject(endpoint)) return endpoint;
-            const { tls: _tls, allowed_ips: _allowedIps, ...rest } = endpoint;
-            return rest;
-          })
-        : object.endpoints,
-    };
-  };
-  return reviewed !== undefined && isDeepStrictEqual(comparable(captured), comparable(reviewed));
-}
-
-/**
- * Keep the IP pins a replaced preset or baseline entry carried, such as the
- * OpenRouter pins materialized onto `openclaw-pricing` or a narrowed
- * `local_inference` route, so a refresh never widens egress.
- */
-function preserveEndpointPins(
-  live: PolicyObject,
-  merged: PolicyObject,
-  refreshedKeys: ReadonlySet<string>,
-): void {
-  for (const key of refreshedKeys) {
-    const before = live[key];
-    const after = merged[key];
-    if (!isPolicyObject(before) || !isPolicyObject(after)) continue;
-    if (!Array.isArray(before.endpoints) || !Array.isArray(after.endpoints)) continue;
-    // The captured pins always win, so a replacement keeps a narrower
-    // captured restriction instead of taking the preset's broader ranges.
-    for (const endpoint of after.endpoints) {
-      if (!isPolicyObject(endpoint)) continue;
-      const pinned = before.endpoints.find(
-        (candidate) =>
-          isPolicyObject(candidate) &&
-          candidate.host === endpoint.host &&
-          candidate.port === endpoint.port &&
-          Array.isArray(candidate.allowed_ips),
-      );
-      if (isPolicyObject(pinned)) endpoint.allowed_ips = pinned.allowed_ips;
-    }
-  }
+  const steps = [
+    presets.length > 0
+      ? `Remove the presets ${presets.join(", ")} with \`nemoclaw ${sandboxName} policy remove <preset> --yes\`, rerun the upgrade, then add them back with \`nemoclaw ${sandboxName} policy add <preset> --yes\`.`
+      : null,
+    custom.length > 0 ? `Change or remove the custom policy entries ${custom.join(", ")}.` : null,
+  ].filter(Boolean);
+  return `Sandbox '${sandboxName}' was not upgraded: its network policy routes the same host and port with different TLS settings (${routes}), which the current OpenShell refuses. NemoClaw kept the sandbox and its policy unchanged. ${steps.join(" ")}`.trim();
 }
 
 export {
+  describeRebuildPolicyConflicts,
   findEndpointTlsConflicts,
   applyPreset,
   applyPresetContent,
@@ -3528,7 +3263,6 @@ export {
   listSetupPolicyPresets,
   loadPreset,
   loadPresetForAgent,
-  migrateConflictingRebuildPolicy,
   loadPresetForSandbox,
   loadPresetFromFile,
   logOpenClawNpmCompatibilityDisclosure,

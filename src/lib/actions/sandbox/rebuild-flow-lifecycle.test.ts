@@ -5,7 +5,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
-import YAML from "yaml";
 import { expectNoSandboxDelete } from "../../../../test/helpers/rebuild-delete-assertions";
 import { makePlan } from "../../../../test/helpers/messaging-conflict-fixtures";
 import {
@@ -18,8 +17,6 @@ import {
   tempFiles,
 } from "../../../../test/helpers/rebuild-flow-generic-harness";
 import { makePreparedRecoveryManifest } from "./rebuild-flow-test-fixtures";
-import * as policies from "../../policy";
-import { parseNetworkPolicies } from "../../policy/preset-parsing";
 import { HERMES_API_PORT_ENV, resolveOnboardHermesApiPort } from "../../onboard/hermes-api-port";
 import { enforceRemovedImmutabilityMigrationBoundary } from "../../state/migrations/removed-immutability";
 import type { SandboxRuntimeSnapshot } from "../../state/registry/runtime-snapshot";
@@ -1018,81 +1015,5 @@ describe("rebuildSandbox flow: lifecycle", () => {
     } finally {
       restoreEnv();
     }
-  });
-
-  /** The baseline plus brew (TLS skipped on GitHub) and pricing, as older releases left it. */
-  const legacyConflictingPolicy = (extra: Record<string, unknown> = {}): string => {
-    const document = YAML.parse(policies.resolveAgentBaselinePolicy("openclaw")!.content) as Record<
-      string,
-      unknown
-    >;
-    document.network_policies = {
-      ...(document.network_policies as Record<string, unknown>),
-      ...Object.fromEntries(
-        Object.entries(
-          parseNetworkPolicies(policies.loadPresetForAgent("brew", { agent: "openclaw" }))!,
-        ).map(([key, entry]) => [
-          key,
-          {
-            ...(entry as Record<string, unknown>),
-            endpoints: (entry as { endpoints: Array<Record<string, unknown>> }).endpoints.map(
-              (endpoint) =>
-                ["raw.githubusercontent.com", "github.com"].includes(String(endpoint.host))
-                  ? { ...endpoint, tls: "skip" }
-                  : endpoint,
-            ),
-          },
-        ]),
-      ),
-      ...parseNetworkPolicies(
-        policies.loadPresetForAgent("openclaw-pricing", { agent: "openclaw" }),
-      )!,
-      ...extra,
-    };
-    return YAML.stringify(document);
-  };
-
-  it("hands replacement onboarding the updated policy when the captured one conflicts (#14323)", async () => {
-    let recreatedPolicy: string | undefined;
-    const harness = createRebuildFlowHarness({
-      sandboxEntry: {},
-      mcpPreparation: {
-        entries: [],
-        detachedProviderEntries: [],
-        policyHandoff: legacyConflictingPolicy(),
-      },
-      onboard: (_session, options) => {
-        recreatedPolicy = fs.readFileSync(String(options.rebuildPolicySourcePath), "utf8");
-      },
-    });
-
-    await expect(
-      harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
-    ).resolves.toBeUndefined();
-
-    expect(harness.onboardSpy).toHaveBeenCalledOnce();
-    expect(policies.findEndpointTlsConflicts(parseNetworkPolicies(recreatedPolicy)!)).toEqual([]);
-  });
-
-  it("keeps the source sandbox when a custom policy entry still conflicts (#14323)", async () => {
-    const harness = createRebuildFlowHarness({
-      sandboxEntry: {},
-      mcpPreparation: {
-        entries: [],
-        detachedProviderEntries: [],
-        policyHandoff: legacyConflictingPolicy({
-          mirror: {
-            endpoints: [{ host: "raw.githubusercontent.com", port: 443, tls: "terminate" }],
-          },
-        }),
-      },
-    });
-
-    await expect(
-      harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
-    ).rejects.toThrow(/No sandbox resources were removed/u);
-
-    expect(harness.onboardSpy).not.toHaveBeenCalled();
-    expectNoSandboxDelete(harness.runOpenshellSpy);
   });
 });

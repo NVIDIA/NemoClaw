@@ -25,7 +25,7 @@ import * as onboardSession from "../../state/onboard-session";
 import * as registry from "../../state/registry";
 import {
   captureRebuildPolicyDocument,
-  prepareRebuildPolicyForCurrentOpenShell,
+  describeRebuildPolicyConflicts,
   bindRebuildSnapshotGpuAuthority,
   clearRebuildMcpHandoff,
   clearRebuildPolicyHandoff,
@@ -597,14 +597,7 @@ async function rebuildSandboxUnlocked(
       rebuildPolicySourcePath = backup.policySourcePath;
       rebuildPolicySourceIsEphemeral = backup.backupManifest === null;
       rebuildPolicyHandoffManifest = backup.backupManifest;
-      const publishPolicyHandoff = (capturedPolicyDocument: string): boolean => {
-        // Every handoff the replacement consumes passes the current-OpenShell
-        // policy check; a remaining conflict throws before deletion (#14323).
-        const policyDocument = prepareRebuildPolicyForCurrentOpenShell(
-          sandboxName,
-          capturedPolicyDocument,
-          rebuildAgent,
-        ).policy;
+      const publishPolicyHandoff = (policyDocument: string): boolean => {
         if (!backup.backupManifest) {
           try {
             fs.writeFileSync(backup.policySourcePath, policyDocument, {
@@ -875,15 +868,24 @@ async function rebuildSandboxUnlocked(
             }
           }
           if (preparation.policyHandoff !== undefined) {
+            const conflict = describeRebuildPolicyConflicts(
+              sandboxName,
+              preparation.policyHandoff,
+              rebuildAgent,
+            );
+            if (conflict) {
+              return { ok: false, message: `${conflict} No sandbox resources were removed.` };
+            }
             try {
               if (!publishPolicyHandoff(preparation.policyHandoff)) {
                 throw new Error("publish failed");
               }
               preservedMcpPolicyHandoff = true;
-            } catch (error) {
+            } catch {
               return {
                 ok: false,
-                message: `The complete live OpenShell policy could not be retained after MCP teardown: ${rebuildFailureDetail(error)}`,
+                message:
+                  "The complete live OpenShell policy could not be retained after MCP teardown.",
               };
             }
           }

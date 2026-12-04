@@ -6,7 +6,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
-import YAML from "yaml";
 import { expectNoSandboxDelete } from "../../../../test/helpers/rebuild-delete-assertions";
 import {
   createRebuildFlowHarness,
@@ -20,7 +19,6 @@ import {
   pairingSettlement,
 } from "../../../../test/helpers/rebuild-flow-harness";
 import * as sandboxState from "../../state/sandbox";
-import { parseNetworkPolicies } from "../../policy/preset-parsing";
 import { textContainsHighConfidenceCredential } from "../../security/credential-filter";
 import { fingerprintSandboxLiveIdentity } from "../../onboard/sandbox-recreate-transaction";
 import {
@@ -357,61 +355,6 @@ describe("rebuildSandbox flow: recovery", () => {
 
     expect(policies.captureRecordedSandboxBasePolicy).not.toHaveBeenCalled();
     expect(recreatedPolicy).toBe(policy);
-  });
-
-  it("hands replacement onboarding the updated retained pre-upgrade policy (#14323)", async () => {
-    const legacy = YAML.parse(policies.resolveAgentBaselinePolicy("openclaw")!.content) as Record<
-      string,
-      unknown
-    >;
-    legacy.network_policies = {
-      ...(legacy.network_policies as Record<string, unknown>),
-      ...Object.fromEntries(
-        Object.entries(
-          parseNetworkPolicies(policies.loadPresetForAgent("brew", { agent: "openclaw" }))!,
-        ).map(([key, entry]) => [
-          key,
-          {
-            ...(entry as Record<string, unknown>),
-            endpoints: (entry as { endpoints: Array<Record<string, unknown>> }).endpoints.map(
-              (endpoint) =>
-                ["raw.githubusercontent.com", "github.com"].includes(String(endpoint.host))
-                  ? { ...endpoint, tls: "skip" }
-                  : endpoint,
-            ),
-          },
-        ]),
-      ),
-      ...parseNetworkPolicies(
-        policies.loadPresetForAgent("openclaw-pricing", { agent: "openclaw" }),
-      )!,
-    };
-    const legacyPolicy = YAML.stringify(legacy);
-    expect(policies.findEndpointTlsConflicts(parseNetworkPolicies(legacyPolicy)!).length).toBe(1);
-    const recoveryManifest = makePreparedRecoveryPolicy(legacyPolicy);
-    let recreatedPolicy = "";
-    const harness = createRebuildFlowHarness({
-      sandboxInventory: {
-        sandboxes: [{ name: "alpha", phase: "Provisioning", readiness: "not_ready" }],
-      },
-      preDeleteLatestManifest: recoveryManifest,
-      onboard: (_session, options) => {
-        recreatedPolicy = fs.readFileSync(String(options.rebuildPolicySourcePath), "utf8");
-      },
-    });
-    vi.mocked(policies.captureRecordedSandboxBasePolicy).mockRejectedValue(
-      new Error("legacy provider is unavailable"),
-    );
-
-    await expect(
-      harness.rebuildSandbox("alpha", ["--yes"], {
-        throwOnError: true,
-        recoveryManifest,
-      }),
-    ).resolves.toBeUndefined();
-
-    expect(harness.onboardSpy).toHaveBeenCalledOnce();
-    expect(policies.findEndpointTlsConflicts(parseNetworkPolicies(recreatedPolicy)!)).toEqual([]);
   });
 
   it("stops before deletion when the retained pre-upgrade policy changes at the delete edge", async () => {
