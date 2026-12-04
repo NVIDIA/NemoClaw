@@ -580,6 +580,7 @@ describe("deterministic PR risk plan", () => {
     "Dockerfile",
     "agents/hermes/Dockerfile",
     "ci/npm-audit-exceptions.json",
+    "ci/npm-audit-exceptions-tar8.json",
     "nemoclaw/src/index.ts",
     "nemoclaw-blueprint/blueprint.yaml",
     "scripts/checks/build-protected-managed-images.sh",

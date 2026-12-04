@@ -88,6 +88,7 @@ on:
       - "agents/openclaw/mcporter-runtime/package.json"
       - "agents/openclaw/mcporter-runtime/package-lock.json"
       - "ci/npm-audit-exceptions.json"
+      - "ci/npm-audit-exceptions-tar8.json"
       - "ci/reviewed-npm-audit.json"
       # Dockerfile.base validates min_openclaw_version from this file at build time.
       - "nemoclaw-blueprint/blueprint.yaml"
