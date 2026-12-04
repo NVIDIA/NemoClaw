@@ -5,8 +5,11 @@ import { describe, expect, it } from "vitest";
 
 import {
   classifyOrphanedRegistrySandboxes,
+  interruptedRebuildRemediation,
   ORPHANED_SANDBOX_MARKER,
   orphanedRegistryRemediation,
+  orphanedRegistryRemediationLines,
+  unverifiedRebuildRecoveryRemediation,
   orphanedRegistrySummary,
 } from "./orphan-detection";
 
@@ -63,5 +66,43 @@ describe("orphaned-registry messaging (#6520)", () => {
     expect(remediation).toContain("cannot be recovered automatically");
     expect(remediation).toContain("`nemoclaw <name> destroy` to clear");
     expect(remediation).toContain("`nemoclaw onboard` to rebuild");
+    expect(orphanedRegistryRemediation("nemoclaw", ["a", "b"])).toMatch(
+      /^For a, b: their gateway registration/,
+    );
+  });
+
+  it("routes an interrupted rebuild to rebuild --yes (#14323)", () => {
+    expect(interruptedRebuildRemediation("nemoclaw", "upg-old")).toBe(
+      "An earlier rebuild or upgrade deleted 'upg-old' but could not recreate it; its backup was kept. Run `nemoclaw upg-old rebuild --yes` to recreate it from that backup.",
+    );
+  });
+
+  it.each([
+    [["a", "b"], {}, [orphanedRegistryRemediation("nemoclaw")]],
+    [["a"], { a: "resumable" }, [interruptedRebuildRemediation("nemoclaw", "a")]],
+    [
+      ["a", "b", "c"],
+      { b: "resumable", c: "unverified" },
+      [
+        interruptedRebuildRemediation("nemoclaw", "b"),
+        unverifiedRebuildRecoveryRemediation("nemoclaw", "c", "marker is damaged."),
+        orphanedRegistryRemediation("nemoclaw", ["a"]),
+      ],
+    ],
+  ] as const)(
+    "routes orphans %j with retained recovery %j to recovery or scoped destroy advice (#14323)",
+    (names, kinds: Readonly<Record<string, "resumable" | "unverified">>, expected) => {
+      const classify = (name: string) =>
+        kinds[name] === "unverified"
+          ? { kind: "unverified" as const, detail: "marker is damaged." }
+          : { kind: kinds[name] ?? ("none" as const) };
+      expect(orphanedRegistryRemediationLines("nemoclaw", names, classify)).toEqual(expected);
+    },
+  );
+
+  it("tells the operator not to destroy a sandbox with unverified recovery (#14323)", () => {
+    expect(unverifiedRebuildRecoveryRemediation("nemoclaw", "upg-old", "marker is damaged.")).toBe(
+      "An earlier rebuild or upgrade of 'upg-old' kept recovery state that could not be verified: marker is damaged. Do not run `nemoclaw upg-old destroy` until it is resolved.",
+    );
   });
 });

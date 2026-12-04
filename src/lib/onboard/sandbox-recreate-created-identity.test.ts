@@ -208,6 +208,26 @@ describe("created sandbox exact identity journal", () => {
     },
   );
 
+  it("keeps an interrupted create at 'creating' when absence is confirmed again (#14323)", () => {
+    const fixture = createdIdentityFixture();
+    const resumed = createSandboxRecreateRuntime(
+      fixture.sessionStore,
+      {
+        id: TRANSACTION_ID,
+        targetGeneration: TARGET_GENERATION,
+        targetIntentFingerprint: TARGET_INTENT,
+      },
+      "alpha",
+      "nemoclaw-31818",
+      SOURCE_ENTRY,
+      () => ({ state: "missing", liveIdentityFingerprint: null }),
+      () => undefined,
+    );
+
+    expect(() => resumed.confirmDeleted()).not.toThrow();
+    expect(fixture.sessionStore.loadSession()?.checkpoint?.sandboxRecreate?.phase).toBe("creating");
+  });
+
   it("fails closed when the identity writer cannot own the session lock (#9833)", () => {
     const fixture = createdIdentityFixture();
     const original = structuredClone(fixture.session);
