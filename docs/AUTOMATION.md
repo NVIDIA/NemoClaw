@@ -104,8 +104,10 @@ draft. Its draft PRs target `v1` from `automation/post-merge-docs-v1-<sha>` bran
 start with `docs(v1):`.
 
 The workflow lives on `main` because GitHub runs `workflow_run` workflows only from the default
-branch. It starts after v1's `CD / Documentation` workflow succeeds for a push to `v1`. A push that
-changes only `docs/**` or `fern/pages.json` does not start authoring.
+branch. It starts after v1's `CD / Documentation` workflow succeeds for a push to `v1`. A push whose
+commits change only `docs/**` or `fern/pages.json` does not start authoring. The workflow reads the
+push range from GitHub's push activity. It authors when that range is missing, creates the branch,
+or rewrites history.
 
 The v1 writer differs from the v0 writer in these ways:
 
@@ -116,6 +118,12 @@ The v1 writer differs from the v0 writer in these ways:
   It may change only `docs/**` and `fern/pages.json`, and never the generated
   `docs/reference/configuration.md`.
 - The candidate must pass `cargo run --locked -p nemoclaw-build -- fern check` before review.
+- The publisher continues when `v1` moved after review and still contains the reviewed commit.
+  The run for a later push that changes code extends the draft from there.
+- When a new tag changes the range, the publisher replaces the draft's title and body only if
+  they still match the workflow metadata for their recorded range. A new release candidate keeps
+  the target. A new final tag moves the target to the next patch. Edited metadata still stops the
+  publisher.
 
 The v0 sections above, including draft ownership, conflict resolution, and orphaned-branch recovery,
 apply to the v1 draft. Substitute `v1` for `main` and the v1 workflow name.

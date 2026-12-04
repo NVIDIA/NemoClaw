@@ -15,7 +15,7 @@ import { docsTarget, TARGETS, type DocsTarget } from "./target.mts";
 const SIGN_OFF =
   "Signed-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>";
 const SHA = /^[0-9a-f]{40}$/u;
-type Method = "GET" | "POST";
+type Method = "GET" | "PATCH" | "POST";
 export type Request = (method: Method, apiPath: string, body?: unknown) => Promise<unknown>;
 type Repo = { full_name: string; node_id?: string };
 type Pull = {
@@ -233,10 +233,32 @@ async function checkpoint(
   const ref = (await request("GET", `/repos/${repo}/git/ref/heads/${target.branch}`)) as {
     object?: { sha?: string };
   };
-  if (ref?.object?.sha !== main) fail(`${target.branch} changed after documentation review`);
+  const tip = ref?.object?.sha ?? "";
+  if (
+    tip !== main &&
+    !(
+      target.publishesAfterBranchAdvances &&
+      SHA.test(tip) &&
+      (await contains(repo, tip, main, request))
+    )
+  )
+    fail(`${target.branch} changed after documentation review`);
   const pulls = await managed(repo, target, request);
   if (pulls.length > 1) fail("multiple managed documentation PRs are open");
   return pulls[0];
+}
+// Whether `tip` descends from `commit`. A later push to the branch still contains the reviewed
+// commit, and its own queued run extends the draft from there.
+async function contains(
+  repo: string,
+  tip: string,
+  commit: string,
+  request: Request,
+): Promise<boolean> {
+  const comparison = (await request("GET", `/repos/${repo}/compare/${commit}...${tip}`)) as {
+    status?: string;
+  } | null;
+  return comparison?.status === "ahead";
 }
 function samePull(left: Pull | undefined, right: Pull | undefined): boolean {
   return left === undefined
@@ -258,7 +280,7 @@ function managedBranchIdentity(branch: string, commitSha: string): string {
 function orphanRecoveryUrl(repository: string): string {
   return `https://github.com/${repository}/blob/main/docs/AUTOMATION.md#recover-an-orphaned-managed-branch`;
 }
-function pullBody(
+export function pullBody(
   repository: string,
   rangeStart: string,
   target: string,
@@ -309,6 +331,30 @@ async function legacyCoverageSha(
   const previous = await managedCommit(repository, docs, firstParent, request);
   return previous.parents?.length === 1 ? previous.parents[0]?.sha : undefined;
 }
+// The release range that untouched workflow metadata records, or undefined for edited metadata.
+function recordedRange(
+  pull: Pull,
+  docs: DocsTarget,
+  repository: string,
+): { rangeStart: string; target: string } | undefined {
+  const match =
+    /^This cumulative draft prepares documentation for `([^`\n]+)`[.]\nIt covers merged changes after `([^`\n]+)` /mu.exec(
+      pull.body ?? "",
+    );
+  if (!match) return undefined;
+  const [, target = "", rangeStart = ""] = match;
+  try {
+    if (docs.releaseTarget(rangeStart) !== target) return undefined;
+  } catch {
+    return undefined;
+  }
+  return pull.title === docs.pullTitle(target) &&
+    pull.body === pullBody(repository, rangeStart, target, docs)
+    ? { rangeStart, target }
+    : undefined;
+}
+// Returns true when the draft carries untouched workflow metadata for an earlier release range,
+// which the publisher replaces with the reviewed range.
 async function requireCurrentPullMetadata(
   pull: Pull,
   docs: DocsTarget,
@@ -317,12 +363,13 @@ async function requireCurrentPullMetadata(
   rangeStart: string,
   target: string,
   request: Request,
-): Promise<void> {
+): Promise<boolean> {
   if (
     pull.title === docs.pullTitle(target) &&
     pull.body === pullBody(repository, rangeStart, target, docs)
   )
-    return;
+    return false;
+  if (docs.refreshesRangeMetadata && recordedRange(pull, docs, repository)) return true;
   const coverageSha = docs.legacyMetadata
     ? await legacyCoverageSha(repository, docs, commit, request)
     : undefined;
@@ -499,6 +546,24 @@ async function createPull(input: {
   return pull;
 }
 
+async function updatePullMetadata(input: {
+  active: Pull;
+  body: string;
+  docs: DocsTarget;
+  repository: string;
+  request: Request;
+  title: string;
+}): Promise<void> {
+  const pull = (await input.request(
+    "PATCH",
+    `/repos/${input.repository}/pulls/${input.active.number}`,
+    { body: input.body, title: input.title },
+  )) as Pull;
+  checkedPull(pull, input.docs, input.repository, input.active.head.ref, input.body, input.title);
+  if (pull.number !== input.active.number || !pull.draft)
+    fail("GitHub did not confirm the documentation PR metadata update");
+}
+
 function noticeDraft(url: string): void {
   console.log(`::notice::Documentation draft awaits maintainer review and merge: ${url}`);
 }
@@ -533,6 +598,7 @@ export async function publishDocumentation(input: {
     const branch = active?.head.ref ?? `${docs.headPrefix}${mainSha.slice(0, 12)}`;
     const refPath = `/repos/${repository}/git/ref/heads/${branch}`;
     const ref = (await request("GET", refPath)) as { object?: { sha?: string } } | null;
+    let refreshMetadata = false;
     const orphanSha = active
       ? undefined
       : await recoverableOrphan(repository, docs, mainSha, prepared.finalTree, ref, request);
@@ -540,7 +606,7 @@ export async function publishDocumentation(input: {
       if (ref?.object?.sha !== active.head.sha)
         fail("managed documentation PR and branch point to different commits");
       const current = await managedCommit(repository, docs, active.head.sha, request);
-      await requireCurrentPullMetadata(
+      refreshMetadata = await requireCurrentPullMetadata(
         active,
         docs,
         current,
@@ -550,6 +616,10 @@ export async function publishDocumentation(input: {
         request,
       );
       if (!prepared.changes.length || current.tree?.sha === prepared.finalTree) {
+        if (refreshMetadata) {
+          requireSamePull(active, await checkpoint(repository, docs, mainSha, request));
+          await updatePullMetadata({ active, body, docs, repository, request, title });
+        }
         return noticeDraft(active.html_url);
       }
     } else if (orphanSha) {
@@ -587,6 +657,10 @@ export async function publishDocumentation(input: {
         } | null;
         if (reconciled?.object?.sha !== commitSha) throw error;
       }
+      // After a lost metadata response, the next run still sees the earlier workflow metadata and
+      // refreshes it again.
+      if (refreshMetadata)
+        await updatePullMetadata({ active, body, docs, repository, request, title });
       return noticeDraft(active.html_url);
     }
 

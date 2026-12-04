@@ -21,6 +21,10 @@ export type DocsTarget = {
   promptRules: string;
   promptScope: readonly string[];
   pullTitle: (target: string) => string;
+  // v1 cuts release candidates without a documentation cutoff, so its drafts follow new range
+  // tags and other v1 pushes. The v0 writer keeps its release-cutoff contract.
+  publishesAfterBranchAdvances: boolean;
+  refreshesRangeMetadata: boolean;
   releaseRule: (target: string, rangeStart: string) => string;
   releaseTarget: (rangeStartTag: string, invalidMessage?: string) => string;
 };
@@ -77,7 +81,9 @@ export const TARGETS: Readonly<Record<DocsTarget["branch"], DocsTarget>> = {
       "Update only public docs/ files, fern/docs.yml, or files under fern/assets/.",
       "Do not change fern/fern.config.json, docs/_build, dependencies, or code.",
     ],
+    publishesAfterBranchAdvances: false,
     pullTitle: (target) => `docs: prepare ${target} documentation`,
+    refreshesRangeMetadata: false,
     releaseRule: (target, rangeStart) =>
       `The workflow selects \`${target}\` by incrementing the patch component of \`${rangeStart}\`.`,
     releaseTarget: nextPatchReleaseTag,
@@ -99,7 +105,9 @@ export const TARGETS: Readonly<Record<DocsTarget["branch"], DocsTarget>> = {
       "Do not edit docs/reference/configuration.md; it is generated from Rust types.",
       "Do not change other fern/ files, internal-docs/, dependencies, or code.",
     ],
+    publishesAfterBranchAdvances: true,
     pullTitle: (target) => `docs(v1): prepare ${target} documentation`,
+    refreshesRangeMetadata: true,
     releaseRule: (target, rangeStart) =>
       `The workflow selects \`${target}\` as the final release of the \`${rangeStart}\` candidate, or the next patch after a final tag.`,
     releaseTarget: v1ReleaseTarget,

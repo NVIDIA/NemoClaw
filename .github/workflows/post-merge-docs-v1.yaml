@@ -36,6 +36,8 @@ jobs:
       head_sha: ${{ steps.changes.outputs.head_sha }}
       previous_sha: ${{ steps.scan.outputs.previous_sha }}
     steps:
+      # A push can carry several commits, so the skip reads the whole push range from the
+      # repository's push activity. Authoring runs whenever that range is unknown or incomplete.
       - id: changes
         name: Confirm the v1 commit and skip documentation-only pushes
         env:
@@ -47,15 +49,22 @@ jobs:
           status="$(gh api "repos/$GITHUB_REPOSITORY/compare/v1...$HEAD_SHA" --jq .status)"
           [[ "$status" == identical || "$status" == behind ]] ||
             { echo "::error::$HEAD_SHA is not on v1"; exit 1; }
-          automate="$(
-            gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" |
-              jq -r '
-                [.files[].filename] as $files |
-                if ($files | length) == 0 or ($files | length) >= 300 then true
-                else any($files[]; (startswith("docs/") or . == "fern/pages.json") | not)
-                end
-              '
+          before="$(
+            gh api "repos/$GITHUB_REPOSITORY/activity?ref=refs/heads/v1&activity_type=push&per_page=100" |
+              jq -r --arg head "$HEAD_SHA" '[.[] | select(.after == $head) | .before][0] // ""'
           )"
+          automate=true
+          if [[ "$before" =~ ^[0-9a-f]{40}$ && "$before" != 0000000000000000000000000000000000000000 ]]; then
+            automate="$(
+              gh api "repos/$GITHUB_REPOSITORY/compare/$before...$HEAD_SHA" |
+                jq -r '
+                  [.files[].filename] as $files |
+                  if .status != "ahead" or ($files | length) == 0 or ($files | length) >= 300 then true
+                  else any($files[]; (startswith("docs/") or . == "fern/pages.json") | not)
+                  end
+                '
+            )"
+          fi
           printf 'automate=%s\nhead_sha=%s\n' "$automate" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
       - id: scan
