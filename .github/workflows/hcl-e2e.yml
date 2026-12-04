@@ -372,11 +372,12 @@ jobs:
           # Only the cases that read the key receive it.
           NVIDIA_INFERENCE_API_KEY: ${{ contains(fromJSON(needs.cases.outputs.cases).nvidia_key, matrix.case) && secrets.NVIDIA_API_KEY || '' }}
         # GitHub signals only this shell when it cancels the job. End the test's
-        # process group with it: Destroy cannot clean up under a running apply.
+        # whole session with it: `nemoclaw` starts OpenTofu in another process
+        # group, and Destroy cannot clean up under a running apply.
         run: |
           set -m
-          "$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture &
-          trap 'kill -KILL -- "-$!"' INT TERM
+          setsid --wait "$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture &
+          trap 'pkill -KILL --session "$(pgrep --parent $!)"' INT TERM
           wait $!
       # A cancelled or timed-out job still runs this step; the test's process does not survive.
       - name: Destroy
