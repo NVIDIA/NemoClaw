@@ -18,7 +18,10 @@ import {
   EMBEDDED_BACKUP_GUARDS,
   SPLIT_BACKUP_RESTORE_GUARDS,
 } from "../../../scripts/lib/managed-backup-archive.mts";
-import { restoreToTarget } from "../../../scripts/lib/openclaw-backup/admission.mts";
+import {
+  restoreToTarget,
+  validateHardlinks,
+} from "../../../scripts/lib/openclaw-backup/admission.mts";
 
 import {
   archive,
@@ -29,6 +32,49 @@ import {
   restoreContainerRemoval,
   type Entry,
 } from "../../helpers/backup-archive-fixture";
+
+describe("backup hardlink admission", () => {
+  it.each([
+    { relationship: "ancestor", target: "root", links: [["root/link", "root"]] },
+    { relationship: "descendant", target: "link/leaf", links: [["link", "link/leaf"]] },
+    {
+      relationship: "ancestor through a hardlink chain",
+      target: "root",
+      links: [
+        ["root/link", "alias"],
+        ["alias", "root"],
+      ],
+    },
+    {
+      relationship: "descendant through a hardlink chain",
+      target: "link/leaf",
+      links: [
+        ["link", "alias"],
+        ["alias", "link/leaf"],
+      ],
+    },
+  ] satisfies { relationship: string; target: string; links: [string, string][] }[])(
+    "rejects a hardlink whose target is its $relationship",
+    ({ target, links }) => {
+      expect(() => validateHardlinks(new Map(links), [{ path: target, type: "File" }])).toThrow(
+        "Backup hardlink path cannot be an ancestor or descendant of its regular-file target.",
+      );
+    },
+  );
+
+  it.each(["File", "OldFile"])(
+    "preserves sibling hardlinks and shared name prefixes for a %s target",
+    (type) => {
+      const target = ASSET + "/file";
+      const links = new Map([
+        [ASSET + "/file-copy", ASSET + "/alias"],
+        [ASSET + "/alias", target],
+      ]);
+      validateHardlinks(links, [{ path: target, type }]);
+      expect([...links.values()]).toEqual([target, target]);
+    },
+  );
+});
 
 describe.skipIf(process.platform === "win32")("managed backup archive validation", () => {
   let scratch: string;

@@ -6,6 +6,14 @@ import { createRequire } from "node:module";
 import { existsSync, lstatSync, renameSync, rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { patchBundledNpmTar } from "../patch-bundled-npm-tar.mts";
+import { patchNpmArchiveIngress } from "./patch-npm-archive-ingress.mts";
+import {
+  MANAGED_TAR_INTEGRITY,
+  MANAGED_TAR_TARBALL,
+  MANAGED_TAR_VERSION,
+  verifyManagedTar8Package,
+} from "./managed-tar8.mts";
 import {
   readJsonObject,
   rewriteRegularFile,
@@ -180,6 +188,60 @@ export function remediateOpenClawRuntimeDependencies(
       npmUndici.integrity = FIXED_UNDICI_INTEGRITY;
       delete npmUndici.inBundle;
     }
+    if (packages["node_modules/tar"]?.version === MANAGED_TAR_VERSION) {
+      const location = "node_modules/npm/node_modules/tar";
+      const installed = packages[location];
+      if (
+        !installed ||
+        (installed.version !== MANAGED_TAR_VERSION &&
+          !(options.updateLock && installed.version === "7.5.22"))
+      )
+        throw new Error("OpenClaw private npm tar lock identity has drifted");
+      const npmRoot = join(root, "node_modules/npm");
+      // The image calls this after its offline npm ci; reuse that verified input.
+      const replacementRoot = requireRealDirectory(
+        join(root, "node_modules/tar"),
+        "OpenClaw managed tar root",
+      );
+      verifyManagedTar8Package(replacementRoot);
+      patchBundledNpmTar({ npmRoot, replacementRoot, managed: true });
+      patchNpmArchiveIngress(npmRoot);
+      if (options.updateLock) {
+        packages[location] = {
+          version: MANAGED_TAR_VERSION,
+          resolved: MANAGED_TAR_TARBALL,
+          integrity: MANAGED_TAR_INTEGRITY,
+          license: "BlueOak-1.0.0",
+          engines: { node: ">=22" },
+        };
+        npm.bundleDependencies = readJsonObject(
+          join(npmRoot, "package.json"),
+          "Managed npm",
+        ).bundleDependencies;
+        for (const name of ["@isaacs/fs-minipass", "chownr", "yallist"]) {
+          const orphan = `${"node_modules/npm/node_modules/"}${name}`;
+          for (const [location, entry] of Object.entries(packages)) {
+            if (
+              !location.startsWith("node_modules/npm/") ||
+              location === orphan ||
+              !Object.hasOwn((entry.dependencies ?? {}) as object, name)
+            )
+              continue;
+            const resolved = createRequire(join(root, location, "package.json")).resolve(
+              `${name}/package.json`,
+            );
+            if (dirname(resolved) === join(root, orphan))
+              throw new Error(`Removed tar dependency is still referenced: ${name}`);
+          }
+          delete packages[orphan];
+          rmSync(join(npmRoot, "node_modules", name), { recursive: true, force: true });
+        }
+        npm.dependencies = readJsonObject(
+          join(npmRoot, "package.json"),
+          "Managed npm",
+        ).dependencies;
+      }
+    }
   }
 
   const legacyUndiciLocation = "node_modules/openclaw/node_modules/undici";
@@ -245,6 +307,20 @@ export function remediateOpenClawRuntimeDependencies(
     if (dependencies.npm !== "12.2.0" && dependencies.npm !== "12.2.1")
       throw new Error("OpenClaw npm dependency declaration has drifted");
     dependencies.npm = "12.2.1";
+    writeUnchangedJsonObject(ownerFile, originalOwner, owner);
+    if (options.updateLock) packages["node_modules/openclaw"].dependencies = dependencies;
+  }
+  if (
+    packages["node_modules/tar"]?.version === MANAGED_TAR_VERSION &&
+    packages["node_modules/openclaw"]
+  ) {
+    const ownerFile = join(root, "node_modules/openclaw/package.json");
+    const owner = readJsonObject(ownerFile, "OpenClaw tar migration owner");
+    const originalOwner = JSON.stringify(owner);
+    const dependencies = owner.dependencies as Record<string, unknown>;
+    if (dependencies?.tar !== "7.5.22" && dependencies?.tar !== MANAGED_TAR_VERSION)
+      throw new Error("OpenClaw tar dependency declaration has drifted");
+    dependencies.tar = MANAGED_TAR_VERSION;
     writeUnchangedJsonObject(ownerFile, originalOwner, owner);
     if (options.updateLock) packages["node_modules/openclaw"].dependencies = dependencies;
   }

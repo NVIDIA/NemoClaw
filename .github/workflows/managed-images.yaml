@@ -40,6 +40,7 @@ on:
       - "Dockerfile"
       - "agents/**"
       - "ci/npm-audit-exceptions.json"
+      - "ci/npm-audit-exceptions-tar8.json"
       - "ci/pi-agent-qualification-v1-*.json"
       - "ci/reviewed-npm-audit.json"
       - "nemoclaw/**"
@@ -61,8 +62,13 @@ on:
       - "src/lib/sandbox-base-image/security-package-specs.ts"
       - "src/lib/state/paths.ts"
       - "src/lib/state/state-root.ts"
+      - "test/helpers/archive-proof-npm.mts"
+      - "test/helpers/backup-archive-fixture.ts"
+      - "test/helpers/managed-*-archive-proof.mts"
       - "test/helpers/openclaw-real-agent-reload-proof.ts"
       - "test/helpers/openclaw-real-legacy-migration-proof.ts"
+      - "test/helpers/openclaw-real-worker-directory.ts"
+      - "test/support/openclaw-backup-archive-proof.mts"
       - "test/package-contract/channels/hermes-discord-runtime.test.ts"
       - "test/package-contract/onboard/hermes-policy-cleanup.test.ts"
       - "test/e2e/fixtures/docker-build-guard.ts"
@@ -223,6 +229,13 @@ jobs:
             scripts/lib/patch-bundled-npm-ip-address.mts \
             scripts/lib/patch-bundled-npm-undici.mts \
             scripts/lib/patch-npm-archive-ingress.mts \
+            scripts/lib/managed-tar8.mts \
+            scripts/lib/npm-tar8-migration.mts \
+            scripts/lib/openclaw-tar8-backup-reader.mts \
+            scripts/lib/openclaw-tar8-bootstrap.mts \
+            scripts/lib/openclaw-tar8-library.mts \
+            scripts/lib/openclaw-tar8-migration.mts \
+            scripts/lib/openclaw-tar8-worker-reader.mts \
             scripts/lib/managed-archive.mts \
             scripts/lib/validate-managed-archive.py \
             scripts/lib/managed-worker-archive.mts \
@@ -1013,6 +1026,36 @@ jobs:
             node scripts/lib/openshell-sdk-install.mts check
           fi
           npm run build:policy-boundary
+
+      - name: Verify offline managed npm tar migration
+        if: matrix.agent == 'openclaw'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          NEMOCLAW_OFFLINE_NPM_TEST_IMAGE: ${{ steps.base.outputs.ref }}
+        run: |
+          set -euo pipefail
+          : "${NEMOCLAW_OFFLINE_NPM_TEST_IMAGE:?Missing cached OpenClaw base image}"
+          fixture="$(mktemp -d "$RUNNER_TEMP/managed-npm-offline.XXXXXX")"
+          trap 'rm -rf "$fixture"' EXIT
+          export NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME="$fixture/runtime"
+          export NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE="$fixture/npm-12.2.1.tgz"
+          mkdir "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME"
+          cp agents/openclaw/managed-image-messaging-runtime/package{,-lock}.json \
+            "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME/"
+          # Fixture preparation may download packages; the regression disables Docker networking.
+          unset NODE_AUTH_TOKEN NPM_TOKEN GH_TOKEN GITHUB_TOKEN
+          npm ci --prefix "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME" \
+            --ignore-scripts --omit=dev --legacy-peer-deps --no-audit --no-fund \
+            --userconfig /dev/null --registry https://registry.npmjs.org/
+          node scripts/lib/remediate-openclaw-runtime-dependencies.mts \
+            --prefix "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME"
+          curl --fail --silent --show-error --location \
+            https://registry.npmjs.org/npm/-/npm-12.2.1.tgz \
+            --output "$NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE"
+          # The test authenticates the archive against the lock before extraction.
+          npx --no-install vitest run --project integration \
+            test/agents/openclaw/openclaw-managed-npm-offline-image.test.ts
 
       - name: Build CLI for Hermes runtime contract
         if: matrix.agent == 'hermes'

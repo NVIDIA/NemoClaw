@@ -9,20 +9,35 @@ import shutil
 import sys
 import subprocess
 
-DIST = Path(sys.argv[1])
+DIST = Path(sys.argv[1]).resolve()
 SOURCE = Path(__file__).resolve().parent
+TAR8 = False
+for tar_manifest in (DIST.parent / "node_modules/tar/package.json",
+                     DIST.parent.parent / "tar/package.json"):
+    if tar_manifest.is_file():
+        tar_identity = json.loads(tar_manifest.read_text())
+        TAR8 = tar_identity.get("name") == "tar" and tar_identity.get("version") == "8.1.0"
+        break
 
 
-def patch(name, digest, patched_digest, replacements, *, previous_digest=None, upgrades=()):
+def patch(name, digest, patched_digest, replacements, *, previous_digest=None, upgrades=(),
+          tar8_digest=None, tar8_replacements=()):
     target = DIST / name
     data = target.read_bytes()
     current = hashlib.sha256(data).hexdigest()
+    prior_patched_digest = patched_digest
+    if TAR8 and tar8_digest is not None:
+        patched_digest = tar8_digest
     if current == patched_digest:
         return
-    if current == previous_digest:
+    if TAR8 and tar8_digest is not None and current == prior_patched_digest:
+        replacements = ()
+    elif current == previous_digest:
         replacements = upgrades
     elif current != digest:
         raise ValueError(f"Unreviewed OpenClaw module: {name}")
+    if TAR8 and tar8_digest is not None:
+        replacements = [*replacements, *tar8_replacements]
     text = data.decode()
     for old, new in replacements:
         if text.count(old) != 1:
@@ -82,7 +97,17 @@ patch("backup-verify-cuxjlRVP.mjs", "a033bc2049adc2d3e78679a5095cfa05526817b9d9e
     ('return (await prepareBackupArchive(archive, requiredSnapshots)).result;', '''return await verifyOrRestore(resolveUserPath(archive), { requiredSnapshots });'''),
 ] + verify_read_bounds,
       previous_digest="5ae6df42878eadeebabf9684b833aca560998c7c368a40a605d3e71e058be955",
-      upgrades=verify_read_bounds)
+      upgrades=verify_read_bounds,
+      tar8_digest="f02257be71b3be1d53648803fec9929ff7b6b1e6b75b08dd35b1f9e04c65029d",
+      tar8_replacements=[
+          ('async function extractManifest(params) {',
+           '/* nemoclaw: tar 8 backup manifest 7 */\nasync function extractManifest(params) {'),
+          ('manifestContentPromise = Promise.resolve(',
+           'manifestContentPromise = await Promise.resolve('),
+          ('entry.concat()', 'entry.bytes().then(nemoclawBytes => Buffer.from(nemoclawBytes))'),
+          ('onReadEntry: (entry) => {\n\t\t\tmanifestContentPromise',
+           'onReadEntry: async (entry) => {\n\t\t\tmanifestContentPromise'),
+      ])
 patch("backup-restore-BdAeSNgA.mjs", "0bae9bc3b9cbe6701829f8d4dc618cce687505fbe1c509de8e1fd6d01994ad95",
       "bf28b1aec53f6d9da7540a60538230e1efff6a16f9665da5e5722fbdf2fffc87", [
     ('import path from', 'import { restoreToTarget } ' + admission + 'import { o as resolveUserPath } from "./home-dir-Dc6nN6HB.mjs";\nimport path from'),
