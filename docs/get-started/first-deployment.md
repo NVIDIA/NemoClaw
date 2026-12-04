@@ -17,7 +17,7 @@ Use a shell on Linux or Apple silicon macOS with `curl`, `jq`, and `uuidgen`.
 On Windows AMD64 or ARM64, [prepare Ubuntu under WSL2](prerequisites.md#preparing-windows-with-wsl2) and run every command in that Linux shell.
 
 1. [Install the v0.1.0 CLI bundle](install.md).
-   In WSL2, use the [Linux archive](install.md#installing-on-linux-or-macos) in Ubuntu, not the native Windows installer.
+   In WSL2, use the [Linux archive](install.md?language=linux#installing-on-linux-or-macos) in Ubuntu, not the native Windows installer.
    The Linux and macOS bundles include OpenShell. A local Docker deployment needs no standalone client.
 2. Verify the version.
 

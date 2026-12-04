@@ -7,7 +7,7 @@ Install a verified [v0.1.0 release bundle](https://github.com/NVIDIA/NemoClaw/re
 On Windows, the native x64 bundle is separate from the first-reply path: [prepare WSL2](prerequisites.md#preparing-windows-with-wsl2) and install the Linux bundle inside Ubuntu for the tutorial.
 OpenShell 0.1.10 does not provide a native Windows CLI.
 
-<!-- GitHub ignores the Fern tab and anchor components. Each Anchor and linked tab has a matching <a name> beside it, so links reach the same section on GitHub and pass the docs link check. -->
+<!-- GitHub ignores the Fern tab and anchor components. Each Anchor and linked tab has a matching <a name> beside it for GitHub and the docs link check. Link to tab content as install.md?language=LANGUAGE#anchor: Fern selects the tab from the query, and GitHub needs the file name. -->
 <!-- Keep these anchors for links that predate the tabs. -->
 <a name="choosing-the-archive"></a>
 <a name="choosing-an-installation-method"></a>
@@ -15,7 +15,7 @@ OpenShell 0.1.10 does not provide a native Windows CLI.
 
 ## Choosing Your Operating System
 
-Use [**macOS**](#installing-with-the-macos-installer) for the Apple silicon package, [**Windows**](#installing-with-the-windows-installer) for the native x64 package or archive, or [**Linux and macOS Archives**](#installing-on-linux-or-macos) for Linux, WSL2, and the Apple silicon archive.
+Use [**macOS**](install.md?language=macos#installing-with-the-macos-installer) for the Apple silicon package, [**Windows**](install.md?language=windows#installing-with-the-windows-installer) for the native x64 package or archive, or [**Linux and macOS Archives**](install.md?language=linux#installing-on-linux-or-macos) for Linux, WSL2, and the Apple silicon archive.
 An archive lets you keep multiple versions side by side.
 On an Intel Mac, [build the `darwin_amd64` bundle](../build-deploy/build.md#building-a-native-bundle).
 For other source builds, use the [build guide](../build-deploy/build.md) from the revision you intend to deploy.
@@ -42,8 +42,8 @@ The package requires administrator privileges and ships only after signing and n
 
 </Anchor>
 
-If the release omits the package or you need multiple versions, [use the Linux and macOS Archives tab](#installing-on-linux-or-macos).
-If you already installed a package, follow [the upgrade procedure](#upgrading-with-the-macos-installer) first.
+If the release omits the package or you need multiple versions, [use the Linux and macOS Archives tab](install.md?language=linux#installing-on-linux-or-macos).
+If you already installed a package, follow [the upgrade procedure](install.md?language=macos#upgrading-with-the-macos-installer) first.
 
 1. Install the verified package from Terminal.
    For the graphical installer, replace the final `sudo installer` line with `open "$PKG"`; the installation finishes when you complete its prompts.
@@ -91,7 +91,7 @@ If you already installed a package, follow [the upgrade procedure](#upgrading-wi
 
 On x64 Windows, the MSI installs without administrator rights in `%LOCALAPPDATA%\Programs\NemoClaw` and adds its `bin` directory to your user `Path`.
 A release includes the MSI only if it signs the Windows executables.
-If you already use the MSI, follow [the upgrade procedure](#upgrading-with-the-windows-installer) first.
+If you already use the MSI, follow [the upgrade procedure](install.md?language=windows#upgrading-with-the-windows-installer) first.
 
 </Anchor>
 
@@ -298,12 +298,12 @@ Rebuild [derived images](../build-deploy/derived-images.md) from the matching ba
 
 The macOS package moves `/usr/local/nemoclaw` to `/usr/local/nemoclaw.previous` and removes the old copy after installing the new payload.
 If installation fails before cleanup, the previous bundle remains for manual recovery.
-For archive upgrades, use the [archive upgrade procedure](#upgrade-linux) instead.
+For archive upgrades, use the [archive upgrade procedure](install.md?language=linux#upgrade-linux) instead.
 
 </Anchor>
 
-1. If an existing deployment needs the installed release, [install that release's verified archive](#installing-on-linux-or-macos) in a separate directory before replacing the package.
-2. [Install the new release's package](#installing-with-the-macos-installer).
+1. If an existing deployment needs the installed release, [install that release's verified archive](install.md?language=linux#installing-on-linux-or-macos) in a separate directory before replacing the package.
+2. [Install the new release's package](install.md?language=macos#installing-with-the-macos-installer).
 
 <a name="recovering-from-a-failed-macos-installer-upgrade"></a>
 
@@ -345,12 +345,12 @@ To go back to an older MSI, uninstall the newer one first.
 
 </Anchor>
 
-1. Before replacing the MSI, preserve access to deployments created with it by [installing the same release's verified archive](#installing-on-windows). If you are retiring those deployments instead, [preview teardown and destroy](../build-deploy/usage.md#destroying) before replacing the bundle.
-2. [Install the new release's MSI](#installing-with-the-windows-installer).
+1. Before replacing the MSI, preserve access to deployments created with it by [installing the same release's verified archive](install.md?language=windows#installing-on-windows). If you are retiring those deployments instead, [preview teardown and destroy](../build-deploy/usage.md#destroying) before replacing the bundle.
+2. [Install the new release's MSI](install.md?language=windows#installing-with-the-windows-installer).
 
 For an archive upgrade, use a separate directory for the new version.
 
-1. [Install the new release's verified archive](#installing-on-windows).
+1. [Install the new release's verified archive](install.md?language=windows#installing-on-windows).
 2. If your user `Path` includes the old bundle, replace that entry with the new bundle's `bin` directory in **Edit environment variables for your account**.
 3. Open a new PowerShell window if you updated the user `Path`.
 4. Check the version selected by the updated `Path`.
@@ -366,7 +366,7 @@ For an archive upgrade, use a separate directory for the new version.
 
 On Linux or macOS, install the new archive alongside the old one.
 
-1. [Install the new release's verified archive](#installing-on-linux-or-macos) in a separate directory.
+1. [Install the new release's verified archive](install.md?language=linux#installing-on-linux-or-macos) in a separate directory.
 2. If your shell startup file includes the old bundle, replace that entry with the new bundle's `dist/PLATFORM/bin` directory.
 3. Open a new shell if you updated your startup file.
 4. Check the path and version selected by the updated `PATH`.
@@ -395,12 +395,12 @@ To retire a deployment, [preview teardown and destroy](../build-deploy/usage.md#
 <Anchor id="uninstalling-with-the-macos-installer">
 
 The macOS package places files in `/usr/local/nemoclaw` and `/etc/paths.d/nemoclaw`.
-For an archive, use the [archive removal procedure](#uninstall-linux) instead.
+For an archive, use the [archive removal procedure](install.md?language=linux#uninstall-linux) instead.
 
 </Anchor>
 
-1. If an upgrade failed, [restore the previous bundle](#recovering-from-a-failed-macos-installer-upgrade) first.
-2. If a deployment or retained resource still needs the installed release, [install its verified archive](#installing-on-linux-or-macos) before removing the package.
+1. If an upgrade failed, [restore the previous bundle](install.md?language=macos#recovering-from-a-failed-macos-installer-upgrade) first.
+2. If a deployment or retained resource still needs the installed release, [install its verified archive](install.md?language=linux#installing-on-linux-or-macos) before removing the package.
 3. Remove the package's files.
 
    ```sh
@@ -433,7 +433,7 @@ The MSI uninstaller removes `%LOCALAPPDATA%\Programs\NemoClaw` and its `Path` en
 
 </Anchor>
 
-1. If a deployment or retained resource still needs the installed release, [install its verified archive](#installing-on-windows) before removing the MSI.
+1. If a deployment or retained resource still needs the installed release, [install its verified archive](install.md?language=windows#installing-on-windows) before removing the MSI.
 2. Select **Uninstall** for **NVIDIA NemoClaw Agent Configs** in **Settings** > **Apps** > **Installed apps**.
    For a quiet uninstall, run the following in the original installer's directory with `$Installer` set to its filename:
 

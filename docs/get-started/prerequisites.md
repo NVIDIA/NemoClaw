@@ -65,7 +65,7 @@ Keep both CLIs, the YAML, and deployment state on the Linux filesystem under you
    Expect both a client and a server.
 7. Continue with the path you chose:
 
-   - For a release deployment, [install the Linux bundle from its archive](install.md#installing-on-linux-or-macos).
+   - For a release deployment, [install the Linux bundle from its archive](install.md?language=linux#installing-on-linux-or-macos).
      The archive procedure maps the Ubuntu architecture to the Linux bundle. Follow the post-install link to the OpenClaw tutorial.
    - For a source build, continue to [Preparing the Shell and Docker](from-source.md#preparing-the-shell-and-docker).
 

@@ -22,6 +22,7 @@ Publication does not qualify the procedures or product configurations they descr
 | [Fern CLI pin](../../fern/fern.config.json) | The exact CLI used locally and in CI |
 
 The [Cargo renderer](../../crates/nemoclaw-build/src/docs.rs) preserves code examples and license comments, removes the source H1 because Fern supplies the title, and converts file links to published routes.
+It keeps a link's query, such as `?language=linux` for selecting a tab, and rejects a query-only link because GitHub resolves it to the directory.
 It checks local files and Markdown heading anchors before replacing generated output.
 Links to examples, code, notices, and unpublished design pages point to GitHub at the build's commit.
 External URLs are retained without network validation.
