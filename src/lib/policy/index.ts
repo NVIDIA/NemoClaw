@@ -3325,10 +3325,16 @@ function migrateConflictingRebuildPolicy(
   // including preset-materialized pins and custom entries, stays as captured.
   const startingNetworkPolicies: PolicyObject = {};
   const replacedKeys = new Set(refreshedKeys);
+  const npmRefreshed = refreshedKeys.has(OPENCLAW_NPM_PRESET_KEY);
   for (const [key, entry] of Object.entries(liveNetworkPolicies)) {
     if (retiredKeys.has(key) || refreshedKeys.has(key)) continue;
     const reset =
-      conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key]);
+      (conflictKeys.has(key) && matchesReviewedEntry(entry, baselineNetworkPolicies[key])) ||
+      (npmRefreshed &&
+        key === OPENCLAW_NPM_BASELINE_KEY &&
+        isNpmCompatibilityOverlay(entry, baselineNetworkPolicies[key], [
+          liveNetworkPolicies[OPENCLAW_NPM_PRESET_KEY],
+        ]));
     if (reset) replacedKeys.add(key);
     startingNetworkPolicies[key] = reset ? baselineNetworkPolicies[key] : entry;
   }
@@ -3353,6 +3359,14 @@ function migrateConflictingRebuildPolicy(
       `Cannot rebuild sandbox '${sandboxName}': the rebuilt network policy is invalid. No sandbox resources were removed.`,
     );
   }
+  // Composition may rewrite entries it does not own, for example the Personal
+  // web normalization. Restore every captured entry outside the managed set,
+  // where npm's baseline overlay belongs to the refreshed npm preset.
+  const composedKeys = new Set(replacedKeys);
+  if (npmRefreshed) composedKeys.add(OPENCLAW_NPM_BASELINE_KEY);
+  for (const [key, entry] of Object.entries(startingNetworkPolicies)) {
+    if (!composedKeys.has(key)) mergedNetworkPolicies[key] = entry;
+  }
   preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, replacedKeys);
   const remaining = findEndpointTlsConflicts(mergedNetworkPolicies);
   if (remaining.length > 0) {
@@ -3369,6 +3383,27 @@ function migrateConflictingRebuildPolicy(
       (key) => !baselineKeys.has(key) && !refreshedKeys.has(key) && !retiredKeys.has(key),
     ),
   };
+}
+
+/** Whether a captured npm baseline entry is the npm compatibility overlay of the reviewed baseline. */
+function isNpmCompatibilityOverlay(
+  captured: unknown,
+  reviewedBaseline: unknown,
+  capturedNpmEntries: readonly unknown[],
+): boolean {
+  if (!isPolicyObject(reviewedBaseline as PolicyValue)) return false;
+  return capturedNpmEntries.some((npmEntry) => {
+    if (!isPolicyObject(npmEntry as PolicyValue)) return false;
+    try {
+      const overlay = npmCompatibilityEntry(
+        reviewedBaseline as PolicyObject,
+        npmEntry as PolicyObject,
+      );
+      return matchesReviewedEntry(captured, overlay);
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Compare a captured entry with its reviewed source, ignoring TLS handling and IP pins. */

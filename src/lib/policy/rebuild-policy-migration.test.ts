@@ -290,4 +290,37 @@ describe("migrateConflictingRebuildPolicy", () => {
       }),
     ).toEqual([{ host: "example.com", port: "443", policyKeys: ["a", "b"] }]);
   });
+
+  it("refreshes npm when the captured baseline carries the npm compatibility overlay", () => {
+    const composed = YAML.parse(
+      mergePresetNamesIntoPolicy(YAML.stringify(baselineDocument()), ["npm"], { agent: "openclaw" })
+        .policy,
+    ) as { network_policies: Record<string, { endpoints: Array<Record<string, unknown>> }> };
+    const overlay = structuredClone(composed.network_policies.npm_registry);
+    composed.network_policies.npm_yarn.endpoints = composed.network_policies.npm_yarn.endpoints.map(
+      ({ tls: _tls, ...endpoint }) => endpoint,
+    );
+    const live = YAML.stringify(composed);
+    expect(findEndpointTlsConflicts(networkPoliciesOf(live)).length).toBeGreaterThan(0);
+
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
+
+    expect(result.refreshedPresets).toContain("npm");
+    const rebuilt = networkPoliciesOf(result.policy);
+    expect(findEndpointTlsConflicts(rebuilt)).toEqual([]);
+    expect(rebuilt.npm_registry).toEqual(overlay);
+  });
+
+  it("keeps unrelated web entries when the Personal preset is present", () => {
+    const corp = { corp: { name: "corp", endpoints: [{ host: "corp.example.com", port: 443 }] } };
+    const live = legacyLivePolicy({
+      ...presetEntries("personal-open-internet"),
+      ...corp,
+    });
+
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
+
+    expect(result.migrated).toBe(true);
+    expect(networkPoliciesOf(result.policy).corp).toEqual(corp.corp);
+  });
 });

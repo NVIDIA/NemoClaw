@@ -151,7 +151,7 @@ Use `openshell` when the docs explicitly call for a live OpenShell gateway opera
   openshell policy set --policy current-policy.yaml --wait <sandbox-name>
   ```
 
-`openshell policy update` merges specific endpoint and rule changes into the live sandbox policy. `openshell policy set` replaces the live policy with the file you provide. For normal NemoClaw network access changes, prefer `$$nemoclaw <name> policy add` when a maintained or custom preset expresses the intended change. Rebuild preserves the complete current OpenShell policy, including approved host-side edits. It replaces only entries that route the same host and port with conflicting TLS settings; see [Rebuild While Preserving State](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state).
+`openshell policy update` merges specific endpoint and rule changes into the live sandbox policy. `openshell policy set` replaces the live policy with the file you provide. For normal NemoClaw network access changes, prefer `$$nemoclaw <name> policy add` when a maintained or custom preset expresses the intended change. Rebuild preserves the complete current OpenShell policy, including approved host-side edits. It replaces only entries that route the same host and port with conflicting TLS settings, and while doing so it removes the retired `openclaw_gateway_dialback` entry if present; see [Rebuild While Preserving State](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state).
 
 ## Common Decisions
 
@@ -249,7 +249,7 @@ $$nemoclaw <name> status
 
 ### Update Network Policy
 
-Use `$$nemoclaw <name> policy add` or `policy remove` for NemoClaw presets and custom preset files. NemoClaw merges the requested change with the live OpenShell policy. Rebuild preserves the current policy, except for the entries that route the same host and port with conflicting TLS settings described above.
+Use `$$nemoclaw <name> policy add` or `policy remove` for NemoClaw presets and custom preset files. NemoClaw merges the requested change with the live OpenShell policy. Rebuild preserves the current policy, except for the entries that route the same host and port with conflicting TLS settings and the retired entry described above.
 
 Use `openshell policy update` for precise live endpoint or REST rule changes. Use `$$nemoclaw <name> policy get` and `openshell policy set --policy <file> --wait <name>` only when you need to edit and replace the complete base policy. Replace every `[STRIPPED_BY_MIGRATION]` marker before you apply the file. Use `openshell policy get --full <name>` only to inspect the effective policy, including provider-composed rules.
 
