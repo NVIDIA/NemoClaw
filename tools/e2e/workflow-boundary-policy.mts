@@ -8,7 +8,7 @@ export const E2E_ACTION_PROVENANCE = {
   },
   prepareWorkspace: {
     reference:
-      "NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7",
+      "NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c",
     contentSha256: "d7cba608254e890f2b4cb3ffff866b96a38ad1f341fead0b72e0f22954d4d41f",
   },
   nativePodmanRuntime: {

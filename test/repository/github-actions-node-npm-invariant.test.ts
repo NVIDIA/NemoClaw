@@ -20,7 +20,7 @@ const SETUP_NODE = "actions/setup-node@820762786026740c76f36085b0efc47a31fe5020"
 const IMMUTABLE_REVIEWED_NPM_ACTION =
   "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd";
 const IMMUTABLE_PREPARE_E2E_ACTIONS = new Set([
-  "NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7",
+  "NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c",
 ]);
 const LOCAL_REVIEWED_NPM_ACTION = /^\.\/(?:[^/\s]+\/)*\.github\/actions\/setup-reviewed-npm$/u;
 const REVIEWED_NPM_MIGRATION_FILES = [
@@ -169,7 +169,7 @@ describe("controlled setup-node environments", () => {
 
   it.each([
     "NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm-fake@eb615c2bfe9c30959cd809702ee383398ce728bd",
-    "NVIDIA/NemoClaw/.github/actions/prepare-e2e-fake@ad646f25e55af349c10a9344e9c6c2170ce749c7",
+    "NVIDIA/NemoClaw/.github/actions/prepare-e2e-fake@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e@7fcbf13ecd7bc0ea835a949417cf9eb68067adf9",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e@main",
     "NVIDIA/NemoClaw/.github/actions/prepare-e2e@0000000000000000000000000000000000000000",

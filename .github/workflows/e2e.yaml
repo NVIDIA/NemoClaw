@@ -1144,7 +1144,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
       - name: Set up the isolated Spark registry builder
         uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
         with:
@@ -3320,7 +3320,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -3572,7 +3572,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -3897,7 +3897,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -3983,7 +3983,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -4271,7 +4271,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -4449,7 +4449,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -4759,7 +4759,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -5025,7 +5025,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -5551,7 +5551,7 @@ jobs:
               http = true
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
 
@@ -5920,7 +5920,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -6267,7 +6267,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -6581,7 +6581,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -6930,7 +6930,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
@@ -7083,7 +7083,7 @@ jobs:
           path: ${{ runner.temp }}/openshell-sdk
 
       - name: Prepare E2E workspace
-        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@ad646f25e55af349c10a9344e9c6c2170ce749c7
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
         with:
           build-cli: "false"
           install-dependencies: "false"
