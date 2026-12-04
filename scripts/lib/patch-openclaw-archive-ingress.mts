@@ -8,6 +8,11 @@ import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { patchOpenClawBackupArchive } from "./patch-openclaw-backup-archive.mts";
 import { patchNpmArchiveIngress } from "./patch-npm-archive-ingress.mts";
+import { managedTar8ForConsumer } from "./managed-tar8.mts";
+import {
+  migrateOpenClawTar8Callers,
+  restoreOpenClawTar8Callers,
+} from "./openclaw-tar8-migration.mts";
 import {
   backupPrepareGuard,
   backupVerifyGuard,
@@ -36,6 +41,7 @@ function apply(source: string, edit: readonly [string, string]): string {
 export function patchOpenClawArchiveIngress(dist: string, version: string): void {
   if (!["2026.9.5", "2026.9.7", "2026.10.5"].includes(version))
     throw new Error("Unreviewed OpenClaw archive ingress version");
+  const tar8 = managedTar8ForConsumer(path.resolve(dist, ".."));
   const names = fs.readdirSync(dist).filter((name) => /^worker-bundle-archive-.*\.mjs$/.test(name));
   if (names.length !== 1) throw new Error("Expected one reviewed worker archive module");
   if (version === "2026.9.7") names.push("package-update-activation-recovery.mjs");
@@ -44,6 +50,7 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
   const changes = names.map((name) => {
     const filename = path.join(dist, name);
     let original = fs.readFileSync(filename, "utf8");
+    if (tar8) original = restoreOpenClawTar8Callers(original, tar8);
     for (const [before, after] of [WORKER_EXTRACT_GUARD, WORKER_MANIFEST_GUARD])
       original = original.replace(after, before);
     const start = original.indexOf(WORKER_MANIFEST_GUARD[0]);
@@ -111,7 +118,7 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
       const call = "await So({\n\t\t\tcwd: extractedRoot,\n\t\t\tfile: packedTarballPath,";
       updated = apply(updated, [call, call.replace("await So(", "await nemoclawTarFile(So,")]);
     }
-    return { filename, updated };
+    return { filename, updated: tar8 ? migrateOpenClawTar8Callers(updated, tar8) : updated };
   });
   const fileConsumers = fs
     .readdirSync(dist)
@@ -136,6 +143,24 @@ export function patchOpenClawArchiveIngress(dist: string, version: string): void
         `await nemoclawTarFile(tar.${operation},{`,
       ]);
     changes.push({ filename, updated });
+  }
+  if (tar8) {
+    for (const name of fs
+      .readdirSync(dist)
+      .filter(
+        (name) =>
+          /^node-bootstrap-artifact-.*\.mjs$/u.test(name) ||
+          (version !== "2026.10.5" && /^backup-verify-.*\.mjs$/u.test(name)),
+      )) {
+      const filename = path.join(dist, name);
+      const original = fs.readFileSync(filename, "utf8");
+      if (
+        !original.includes("async function prepareNodeBootstrapArtifact(") &&
+        !original.includes("async function extractManifest(")
+      )
+        continue;
+      changes.push({ filename, updated: migrateOpenClawTar8Callers(original, tar8) });
+    }
   }
   for (const { filename, updated } of changes) fs.writeFileSync(filename, updated);
 }
