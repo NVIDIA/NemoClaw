@@ -314,60 +314,71 @@ describe("migrateConflictingRebuildPolicy", () => {
     expect(rebuilt.npm_registry).toEqual(overlay);
   });
 
-  it("keeps unrelated web entries when the Personal preset is present", () => {
-    const corp = { corp: { name: "corp", endpoints: [{ host: "corp.example.com", port: 443 }] } };
-    const live = legacyLivePolicy({
-      ...presetEntries("personal-open-internet"),
-      ...corp,
-    });
-
-    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
-
-    expect(result.migrated).toBe(true);
-    expect(networkPoliciesOf(result.policy).corp).toEqual(corp.corp);
-  });
-
-  it("keeps a captured pin that is narrower than the current preset's", () => {
+  /**
+   * A Personal sandbox's live policy as current releases leave it (web routes
+   * already folded into Personal), plus a legacy local_inference conflict on a
+   * non-web port that triggers migration.
+   */
+  const personalPolicyWith = (extra: PolicyObject): string => {
+    const document = YAML.parse(
+      mergePresetNamesIntoPolicy(YAML.stringify(baselineDocument()), ["personal-open-internet"], {
+        agent: "openclaw",
+      }).policy,
+    ) as { network_policies: PolicyObject };
     const local = structuredClone(presetEntries("local-inference")) as {
       local_inference: { endpoints: Array<Record<string, unknown>> };
     };
     local.local_inference.endpoints = local.local_inference.endpoints.map((endpoint) => ({
       ...endpoint,
       tls: "skip",
-      allowed_ips: ["10.200.0.2/32"],
     }));
-    const probe = {
+    document.network_policies = {
+      ...document.network_policies,
+      ...(local as unknown as PolicyObject),
       probe: { name: "probe", endpoints: [{ host: "host.openshell.internal", port: 8081 }] },
+      ...extra,
     };
+    return YAML.stringify(document);
+  };
 
-    const result = migrateConflictingRebuildPolicy(
-      "upg-old",
-      legacyLivePolicy({ ...(local as unknown as PolicyObject), ...probe }),
-      "openclaw",
-    );
+  it("stops before deletion when a kept web entry would conflict with the Personal preset", () => {
+    const live = personalPolicyWith({
+      corp: { name: "corp", endpoints: [{ host: "corp.example.com", port: 443 }] },
+    });
 
-    expect(result.refreshedPresets).toContain("local-inference");
-    const endpoints = (
-      networkPoliciesOf(result.policy).local_inference as {
-        endpoints: Array<Record<string, unknown>>;
-      }
-    ).endpoints;
-    expect(endpoints.map((endpoint) => endpoint.allowed_ips)).toEqual(
-      endpoints.map(() => ["10.200.0.2/32"]),
+    expect(() => migrateConflictingRebuildPolicy("upg-old", live, "openclaw")).toThrow(
+      /beside the Personal preset's open web route, which current OpenShell refuses: corp\. .*No sandbox resources were removed/u,
     );
   });
 
-  it("stops before deletion when refreshing npm would turn inspected registry access into pass-through", () => {
-    const document = YAML.parse(legacyLivePolicy()) as { network_policies: PolicyObject };
-    document.network_policies = { ...document.network_policies, ...presetEntries("npm") };
-    const live = YAML.stringify(document);
-    const before = (
-      networkPoliciesOf(live).npm_registry as { endpoints: Array<Record<string, unknown>> }
-    ).endpoints;
-    expect(before.some((endpoint) => endpoint.protocol === "rest")).toBe(true);
+  it("keeps a non-web entry when the Personal preset is present", () => {
+    const ssh = { name: "corp_ssh", endpoints: [{ host: "git.example.com", port: 22 }] };
+    const live = personalPolicyWith({ corp_ssh: ssh });
 
-    expect(() => migrateConflictingRebuildPolicy("upg-old", live, "openclaw")).toThrow(
-      /inspected requests to full pass-through.*policy remove npm.*No sandbox resources were removed/u,
-    );
+    const result = migrateConflictingRebuildPolicy("upg-old", live, "openclaw");
+
+    expect(result.refreshedPresets).toContain("local-inference");
+    expect(networkPoliciesOf(result.policy).corp_ssh).toEqual(ssh);
+  });
+
+  it("stops before deletion when npm refreshes beside an edited npm registry entry", () => {
+    const document = YAML.parse(legacyLivePolicy()) as {
+      network_policies: Record<string, { endpoints: Array<Record<string, unknown>> }>;
+    };
+    document.network_policies = {
+      ...document.network_policies,
+      ...(presetEntries("npm") as unknown as Record<
+        string,
+        { endpoints: Array<Record<string, unknown>> }
+      >),
+    };
+    document.network_policies.npm_registry.endpoints = [
+      ...document.network_policies.npm_registry.endpoints,
+      { host: "npm.corp.example.com", port: 443 },
+    ];
+
+    expect(() =>
+      migrateConflictingRebuildPolicy("upg-old", YAML.stringify(document), "openclaw"),
+    ).toThrow(/No sandbox resources were removed/u);
   });
 });

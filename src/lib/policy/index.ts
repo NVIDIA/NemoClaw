@@ -3338,11 +3338,19 @@ function migrateConflictingRebuildPolicy(
     if (reset) replacedKeys.add(key);
     startingNetworkPolicies[key] = reset ? baselineNetworkPolicies[key] : entry;
   }
-  const merged = mergePresetNamesIntoPolicy(
-    YAML.stringify({ ...liveDocument, network_policies: startingNetworkPolicies }),
-    presetNames,
-    { agent, sandboxName },
-  );
+  let merged: ReturnType<typeof mergePresetNamesIntoPolicy>;
+  try {
+    merged = mergePresetNamesIntoPolicy(
+      YAML.stringify({ ...liveDocument, network_policies: startingNetworkPolicies }),
+      presetNames,
+      { agent, sandboxName },
+    );
+  } catch (error) {
+    throw new Error(
+      `Cannot rebuild sandbox '${sandboxName}': its network policy could not be brought up to date (${error instanceof Error ? error.message : String(error)}). No sandbox resources were removed.`,
+      { cause: error },
+    );
+  }
   if (merged.missingPresets.length > 0) {
     throw new Error(
       `Cannot rebuild sandbox '${sandboxName}': its network policy presets ${merged.missingPresets.join(", ")} could not be loaded. No sandbox resources were removed.`,
@@ -3385,6 +3393,26 @@ function migrateConflictingRebuildPolicy(
     if (!composedKeys.has(key)) mergedNetworkPolicies[key] = entry;
   }
   preserveEndpointPins(liveNetworkPolicies, mergedNetworkPolicies, replacedKeys);
+  // With Personal active, OpenShell rejects exact web endpoints beside its
+  // hostless route, and the TLS check does not see that overlap. Stop before
+  // deletion rather than restore entries the replacement cannot accept.
+  if (
+    Object.prototype.hasOwnProperty.call(mergedNetworkPolicies, PERSONAL_OPEN_INTERNET_POLICY_KEY)
+  ) {
+    const normalized = parseNetworkPolicies(
+      normalizePersonalOpenInternetPolicy(
+        YAML.stringify({ ...mergedDocument, network_policies: mergedNetworkPolicies }),
+      ),
+    );
+    const incompatible = Object.keys(mergedNetworkPolicies).filter(
+      (key) => !isDeepStrictEqual(normalized?.[key], mergedNetworkPolicies[key]),
+    );
+    if (incompatible.length > 0) {
+      throw new Error(
+        `Cannot rebuild sandbox '${sandboxName}': these network policy entries route web ports 80 or 443 beside the Personal preset's open web route, which current OpenShell refuses: ${incompatible.join(", ")}. Change or remove them, then retry. No sandbox resources were removed.`,
+      );
+    }
+  }
   const remaining = findEndpointTlsConflicts(mergedNetworkPolicies);
   if (remaining.length > 0) {
     throw new Error(
