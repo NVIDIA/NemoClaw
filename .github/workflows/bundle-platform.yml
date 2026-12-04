@@ -196,9 +196,12 @@ jobs:
       - name: Qualify safe Fabric report retention after an injected failure
         if: inputs.unit && inputs.platform == 'linux_amd64'
         env:
+          # Match cargo ci build's profile and workspace feature graph so
+          # qualification reuses its executables rather than recompiling.
+          CARGO_PROFILE_DEV_DEBUG: "0"
           NEMOCLAW_TEST_DIAGNOSTICS_RECEIPT: ${{ github.workspace }}/target/diagnostics-qualification
         run: >-
-          cargo nextest run --locked -p nemoclaw-build --test integration
+          cargo nextest run --locked --workspace --all-targets
           -E 'test(=ci_lifecycle::live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_removed)'
       - name: Upload safe Fabric retention qualification
         if: inputs.unit && inputs.platform == 'linux_amd64'
