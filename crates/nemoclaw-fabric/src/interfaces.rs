@@ -27,7 +27,7 @@ pub enum SignIn {
     /// None: anyone who can reach the port can use the interface.
     None,
     /// The `terminal` command reads the runtime's credential for the
-    /// interface itself, as Fabric's Hermes attach helper does.
+    /// interface itself, as Fabric's Hermes attach helper and Pi launcher do.
     TerminalCommand,
     /// The adapter's documentation says; NemoClaw doesn't know this interface.
     AdapterDocumented,
@@ -89,6 +89,14 @@ fn hermes_terminal(_: Option<u16>, interfaces: Option<&str>) -> Option<String> {
     })
 }
 
+/// Fabric's Pi terminal interface, experimental, writes a launcher in the
+/// runtime's Pi directory. It opens Pi's own terminal UI on the runtime's
+/// agent directory and fetches the environment and model key from the runtime
+/// itself, so it holds no secrets and takes no arguments.
+fn pi_terminal(_: Option<u16>, interfaces: Option<&str>) -> Option<String> {
+    interfaces.map(|directory| format!("{directory}/terminal"))
+}
+
 /// What the P0 adapters' READMEs document for each interface, and the
 /// command that opens the harness's terminal UI on it.
 fn convention(adapter_id: &str, interface: &str) -> Option<Convention> {
@@ -108,6 +116,9 @@ fn convention(adapter_id: &str, interface: &str) -> Option<Convention> {
                 SignIn::TerminalCommand,
                 Some(hermes_terminal),
             ),
+            ("nvidia.fabric.pi", "terminal") => {
+                ("pi", false, SignIn::TerminalCommand, Some(pi_terminal))
+            }
             _ => return None,
         };
     Some(Convention {
@@ -210,4 +221,36 @@ pub fn access(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Without `runtime.keep_state`, as with an image whose Pi adapter doesn't
+    /// keep its state, each runtime writes its launcher in its own Pi
+    /// directory, known once the runtime has an ID.
+    #[test]
+    fn pi_terminal_launcher_is_in_the_runtime_directory_without_kept_state() {
+        let configuration = json!({
+            "metadata": {"name": "main"},
+            "harness": {"adapter_id": "nvidia.fabric.pi",
+                "settings": {"sdk": {"enabled": false}, "interfaces": {"terminal": {}}}},
+            "runtime": {"artifacts": "/sandbox/artifacts"},
+        });
+        let launcher = |runtime_id| {
+            access("coder", &configuration, runtime_id)
+                .into_iter()
+                .map(|access| access.terminal)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            launcher(Some("rt-pi-1")),
+            [Some(
+                "/sandbox/artifacts/.fabric/pi/runtimes/rt-pi-1/interfaces/terminal".to_string()
+            )]
+        );
+        assert_eq!(launcher(None), [None]);
+    }
 }
