@@ -10,11 +10,11 @@ case "${1:-}" in
       migration_root="/usr/local/lib/nemoclaw/openclaw-migrations/$migration_version"
       case "$migration_version" in
         2026.9.5)
-          migration_lock=d52070a1af9e43a0531f47f0897466527b771cd98b3202d0337228eaa53033b4
+          migration_lock=5fb32d7ca8d34934602b15b3276d8a90d2191ff32b78f7d3c5a422137ee11d1a
           migration_integrity='sha512-TCO/ImVLh5HkF4tdfo7iriIa7kT6iYkIr/jR5ZOkePGFGhUx5Oe7DE716Y1DzzG2teRAVDdCjgJDu1A24Yta7w=='
           ;;
         2026.9.7)
-          migration_lock=03fd3c759c3185afd1b8ba3f385ffd2fdc66fa8ff8184231d0f8f9314e21d649
+          migration_lock=f0675109e1d480ac122acdc4eb82edf4471c82cb1a7db96a726b8e89c171262a
           migration_integrity='sha512-/8N2LnfTFQPvnZizi8qKSFfnLQaPvSG3Cb4xo1YV7b4JhYiUc43ZNRpXJ01bWghLK0Ezk3HVeo/DGHcIRQwRWA=='
           ;;
       esac
@@ -37,8 +37,8 @@ case "${1:-}" in
     for migration_version in 2026.9.5 2026.9.7; do
       migration_root="/usr/local/lib/nemoclaw/openclaw-migrations/$migration_version"
       case "$migration_version" in
-        2026.9.5) migration_lock=d52070a1af9e43a0531f47f0897466527b771cd98b3202d0337228eaa53033b4 ;;
-        2026.9.7) migration_lock=03fd3c759c3185afd1b8ba3f385ffd2fdc66fa8ff8184231d0f8f9314e21d649 ;;
+        2026.9.5) migration_lock=5fb32d7ca8d34934602b15b3276d8a90d2191ff32b78f7d3c5a422137ee11d1a ;;
+        2026.9.7) migration_lock=f0675109e1d480ac122acdc4eb82edf4471c82cb1a7db96a726b8e89c171262a ;;
       esac
       NPM_CONFIG_OFFLINE=true npm_config_offline=true \
         NPM_CONFIG_IGNORE_SCRIPTS=true npm_config_ignore_scripts=true \

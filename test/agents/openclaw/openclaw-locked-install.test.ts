@@ -19,7 +19,7 @@ const PACKAGE_SPEC = "openclaw@2026.10.5";
 const INTEGRITY =
   "sha512-9rCuXMweqVKZIK3KBtGcLzesz9G6+FmQ30lvwomRhmcNWDcOtlBoqdLbPditoJMuTP55jPqXpt1AA0L8tSzFHg==";
 const TARBALL = "https://registry.npmjs.org/openclaw/-/openclaw-2026.10.5.tgz";
-const LOCK_SHA256 = "acbd413ebf384e95819cff950d8bd6e50fafc2600df4c74f836e2e0fa215d7fa";
+const LOCK_SHA256 = "bc9df915cace8e19af6c659da59c951d12c6c460c2dec5c9d4d27f7b6086f349";
 const roots: string[] = [];
 
 function sha256(file: string): string {
