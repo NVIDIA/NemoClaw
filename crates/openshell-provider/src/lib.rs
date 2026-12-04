@@ -10,6 +10,7 @@ pub mod agent;
 mod client;
 mod composite;
 mod connected;
+mod creation;
 mod credential;
 mod driver_config;
 mod gateway_source;

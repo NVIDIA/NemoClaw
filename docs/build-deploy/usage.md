@@ -527,13 +527,14 @@ Follow the [change constraints](#choosing-the-change-path).
 If the error still reports an unfinished creation, preserve that resource's original configuration while correcting unrelated settings.
 Reapply successfully before removing or changing that unresolved resource or requesting teardown.
 The server might have created it without returning its identity.
+A lost OpenShell create reply alone doesn't leave one: the provider sends the create again with its request ID and records the object the first attempt created, unless the gateway doesn't confirm or refuse it for 60 seconds or a second interrupt stops the apply first.
 Older unfinished records without per-resource recovery evidence still require the exact configuration from the unfinished operation.
 If managed gateway or inference runtime apply fails, revised intent or teardown can proceed using recorded bindings and the existing ownership checks.
 The same applies when an OpenShell-graph apply only observes resources, updates or deletes established bindings, or changes disposable compute.
 Runtime recovery doesn't clear pending OpenShell creations.
 When OpenShell rejects a new sandbox's create as an invalid argument, it has stored nothing, so the apply drops that sandbox's pending creation: correct the configuration and apply again, or run destroy.
 This applies only when every error in that apply was such a rejection.
-Any other create failure, including a lost reply, keeps the pending-creation guard in place.
+Any other create failure, including one OpenShell never confirmed, keeps the pending-creation guard in place.
 Preserve that record and its original bundle rather than deleting state or attempting adoption from another state directory.
 Export remains unavailable during pending creation recovery or unfinished teardown.
 If an apply planned no non-disposable OpenShell creations, a later export can verify its established bindings without another successful apply.
