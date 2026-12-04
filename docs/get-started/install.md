@@ -29,9 +29,41 @@ The verification commands check both the file checksum and the GitHub build atte
 Use an empty download directory for each attempt.
 The macOS and Linux commands require `curl`.
 
-1. Install the [GitHub CLI](https://cli.github.com/).
-2. Sign in to GitHub CLI.
-3. Check `release-evidence.json` in the release assets for signing, macOS notarization, and unsigned exceptions.
+1. Check whether GitHub CLI is installed.
+
+   ```sh
+   gh --version
+   ```
+
+   Expect a GitHub CLI version.
+   If the command is not found, follow the [GitHub CLI installation instructions](https://cli.github.com/).
+   On macOS with Homebrew already installed, run `brew install gh`, then repeat the check.
+2. Check whether you are signed in.
+
+   ```sh
+   gh auth status
+   ```
+
+   Expect a signed-in account for `github.com`.
+   If you are not signed in, run the following command, complete its prompts, and repeat the status check.
+
+   ```sh
+   gh auth login --hostname github.com
+   ```
+
+3. Open [release-evidence.json](https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/release-evidence.json) from the v0.1.0 release's **Assets** list.
+   If the browser downloads the file, open it in a text editor.
+   This file records the release's signing checks; it does not verify the copy you download later.
+
+   | Field | What to check |
+   |---|---|
+   | `version` | It matches the release you are installing, `v0.1.0` for this guide. |
+   | `signing.unsigned` and `signing.exception` | An empty list and `null` mean no unsigned macOS or Windows executable exception was recorded. Linux archives do not use OS code signing. If your platform is listed, read the exception and release notes before continuing. |
+   | `installers` | Find your package's `file` entry. For a macOS package or Windows MSI, expect `signed: true` and a `signature_verification` result. The macOS package's result includes `accepted` and `source=Notarized Developer ID`. |
+   | `archives` | If using a macOS or Windows archive, find its `archive` entry and review its `signed` file list and `signature_verification` output. Linux entries have an empty signed-file list and no OS signature output. |
+
+   Stop and contact the maintainers if the evidence is missing, identifies another release, or reports a failed signing check for your download.
+   Then follow your platform's installation procedure to verify the downloaded file's checksum and GitHub attestations.
 
 <Tabs>
 <Tab title="macOS" id="macos" language="macos">
@@ -262,6 +294,9 @@ Keep the package's installation directory or the archive's `dist/PLATFORM` direc
 Run deployment commands from the deployment directory. The default state path is `.nemoclaw` in that directory.
 
 ### Next Steps
+
+If you came from [Deploying Your First OpenClaw Agent](first-deployment.md#preparing-the-tools-and-services), return there after checking the installed CLI path and version, then create the tutorial's private working directory.
+You do not need to follow another platform's installation procedure or build the CLI from source.
 
 The CLI sends NVIDIA a usage record after `apply` or `destroy` finishes or `onboard` saves a configuration.
 To disable records, set `NEMOCLAW_DISABLE_TELEMETRY=1` before running those commands.

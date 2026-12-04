@@ -4,8 +4,9 @@
 # NemoClaw
 
 > [!NOTE]
-> Start with the [NemoClaw Agent Configs v0.1.0 first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started).
-> If you use [NemoClaw v0](https://github.com/NVIDIA/NemoClaw/tree/main), [evaluate NemoClaw Agent Configs in a separate deployment](https://docs.nvidia.com/nemoclaw/v1/migration) without changing the original.
+> With Agent Configs, describe an agent deployment in YAML, then preview and apply it through the CLI.
+> [Understand Agent Configs](https://docs.nvidia.com/nemoclaw/v1/overview) or [try the v0.1.0 first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started).
+> Already using NemoClaw v0? [Evaluate Agent Configs in a separate deployment](https://docs.nvidia.com/nemoclaw/v1/migration) without changing the original.
 
 ## NemoClaw Agent Configs
 
@@ -70,8 +71,8 @@ The [43-second lifecycle recording](docs/assets/terminal-lifecycle-verbose.mp4) 
 - [Understand NemoClaw](https://docs.nvidia.com/nemoclaw/v1/overview).
 - [Get started with NemoClaw Agent Configs](https://docs.nvidia.com/nemoclaw/v1/get-started).
 - [Author deployment YAML with onboarding](https://docs.nvidia.com/nemoclaw/v1/onboard).
-- [Browse shipped examples by use case and environment](examples/README.md).
-- [Explore community recipes](#community-recipes).
+- [Browse shipped examples](examples/README.md) for focused agent configurations, deployment features, and platform setups.
+- [Explore community recipes](#community-recipes) for use cases that combine agent configurations with skills, services, and other tools.
 - [Build NemoClaw from source](https://docs.nvidia.com/nemoclaw/v1/build) for a custom revision or build-only target.
 - [Build and onboard from source](https://docs.nvidia.com/nemoclaw/v1/from-source) on an Apple silicon Mac or in WSL2.
 - [Configure and operate a deployment](https://docs.nvidia.com/nemoclaw/v1/usage).
