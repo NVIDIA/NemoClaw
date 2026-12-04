@@ -381,4 +381,55 @@ describe("migrateConflictingRebuildPolicy", () => {
       migrateConflictingRebuildPolicy("upg-old", YAML.stringify(document), "openclaw"),
     ).toThrow(/No sandbox resources were removed/u);
   });
+
+  it("keeps a captured pin that is narrower than the current preset's", () => {
+    const local = structuredClone(presetEntries("local-inference")) as {
+      local_inference: { endpoints: Array<Record<string, unknown>> };
+    };
+    local.local_inference.endpoints = local.local_inference.endpoints.map((endpoint) => ({
+      ...endpoint,
+      tls: "skip",
+      allowed_ips: ["10.200.0.2/32"],
+    }));
+    const probe = {
+      probe: { name: "probe", endpoints: [{ host: "host.openshell.internal", port: 8081 }] },
+    };
+
+    const result = migrateConflictingRebuildPolicy(
+      "upg-old",
+      legacyLivePolicy({ ...(local as unknown as PolicyObject), ...probe }),
+      "openclaw",
+    );
+
+    expect(result.refreshedPresets).toContain("local-inference");
+    const endpoints = (
+      networkPoliciesOf(result.policy).local_inference as {
+        endpoints: Array<Record<string, unknown>>;
+      }
+    ).endpoints;
+    expect(endpoints.map((endpoint) => endpoint.allowed_ips)).toEqual(
+      endpoints.map(() => ["10.200.0.2/32"]),
+    );
+  });
+
+  it("stops a v0.0.93 Balanced policy before deletion instead of opening npm pass-through", () => {
+    const document = YAML.parse(legacyLivePolicy()) as { network_policies: PolicyObject };
+    document.network_policies = {
+      ...document.network_policies,
+      ...presetEntries("npm"),
+      ...presetEntries("pypi"),
+      ...presetEntries("huggingface"),
+    };
+    const live = YAML.stringify(document);
+    const before = networkPoliciesOf(live).npm_registry;
+    expect(
+      (before as { endpoints: Array<Record<string, unknown>> }).endpoints.every(
+        (endpoint) => endpoint.protocol === "rest" && endpoint.tls === undefined,
+      ),
+    ).toBe(true);
+
+    expect(() => migrateConflictingRebuildPolicy("upg-old", live, "openclaw")).toThrow(
+      /inspected requests to full pass-through.*policy remove npm.*rebuild --yes.*policy add npm.*No sandbox resources were removed/u,
+    );
+  });
 });
