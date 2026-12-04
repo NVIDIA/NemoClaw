@@ -403,7 +403,7 @@ earlier start. The collector reads the operation-specific format produced by the
 same candidate's provider and requires its `operation: start` marker; older
 single-file diagnostics and mismatched operations are unavailable.
 
-The Linux AMD64 build job also drives the live Docker runner with a controlled
+A separate Linux AMD64 qualification job drives the live Docker runner with a controlled
 failure from a fixture command, verifies that the runner deletes its private run
 and calls owned-image cleanup, checks the surviving report and secret exclusion, and uploads
 only that verified JSON as `fabric-retention-qualification-linux_amd64-ATTEMPT`.

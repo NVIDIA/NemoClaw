@@ -162,9 +162,11 @@ fn unknown_fields_and_cause_like_private_text_are_withheld() {
         let path = run
             .path()
             .join("deployment/diagnostics/fabric-assistant.start.json");
-        fs::write(path, json!({"operation":"PRIVATE_SENTINEL", "stage":"PRIVATE_SENTINEL", "code":"PRIVATE_SENTINEL", "effects":"PRIVATE_SENTINEL", "message":message}).to_string()).unwrap();
+        fs::write(path, json!({"operation":"start", "stage":"PRIVATE_SENTINEL", "code":"PRIVATE_SENTINEL", "effects":"PRIVATE_SENTINEL", "message":message}).to_string()).unwrap();
         let report = collect(run.path(), &document, output.path());
-        for field in ["operation", "stage", "code", "effects", "cause"] {
+        assert_eq!(report["sandboxes"][0]["diagnostic"], "available");
+        assert_eq!(report["sandboxes"][0]["operation"], "start");
+        for field in ["stage", "code", "effects", "cause"] {
             assert_eq!(
                 report["sandboxes"][0][field], "unavailable",
                 "{field}: {message}"
@@ -258,35 +260,32 @@ fn a_sandbox_name_ending_in_start_cannot_borrow_another_sandbox_diagnostic() {
 }
 
 #[test]
-fn an_old_sibling_record_cannot_impersonate_a_startup_record() {
-    let run = tempfile::tempdir().unwrap();
-    let output = tempfile::tempdir().unwrap();
-    let document = injected_failure(run.path());
-    fs::write(
-        &document,
-        "spec:\n  sandboxes:\n    assistant: {}\n    assistant-start: {}\n",
-    )
-    .unwrap();
-    // A malformed startup record without its operation marker is unavailable.
-    fs::write(
-        run.path()
-            .join("deployment/diagnostics/fabric-assistant.start.json"),
-        json!({
+fn startup_records_with_missing_or_invalid_operations_are_unavailable() {
+    for operation in [Value::Null, json!("stop"), json!("PRIVATE_SENTINEL")] {
+        let run = tempfile::tempdir().unwrap();
+        let output = tempfile::tempdir().unwrap();
+        let document = injected_failure(run.path());
+        let mut record = json!({
             "stage":"start", "code":"start_failed", "effects":"unknown",
             "message":"PRIVATE_SENTINEL Cause: openclaw_gateway_start_timeout."
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let report = collect(run.path(), &document, output.path());
-    let owner = report["sandboxes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|entry| entry["sandbox"] == "assistant")
+        });
+        if !operation.is_null() {
+            record["operation"] = operation;
+        }
+        fs::write(
+            run.path()
+                .join("deployment/diagnostics/fabric-assistant.start.json"),
+            record.to_string(),
+        )
         .unwrap();
-    assert_eq!(owner["diagnostic"], "diagnostic_unavailable");
-    assert_eq!(owner["cause"], "unavailable");
+        let report = collect(run.path(), &document, output.path());
+        assert_eq!(
+            report["sandboxes"][0]["diagnostic"],
+            "diagnostic_unavailable"
+        );
+        assert_eq!(report["sandboxes"][0]["cause"], "unavailable");
+        assert!(!report.to_string().contains("PRIVATE_SENTINEL"));
+    }
 }
 
 #[test]
