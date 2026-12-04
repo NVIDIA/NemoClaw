@@ -104,6 +104,7 @@ import {
 } from "./docker-health";
 import {
   classifySandboxPhaseRecoveryAction,
+  getMissingSandboxRetainedRecoveryGuidance,
   getSandboxPhaseRecoveryGuidance,
   isDockerRuntimeDown,
   printDockerRuntimeDownGuidance,
@@ -1164,11 +1165,13 @@ export async function ensureLiveSandboxOrExit(
     console.error(
       `  If the live sandbox is stuck mid-provision, retry \`${CLI_NAME} ${sandboxName} rebuild --yes\` once it reappears to recreate it (workspace state is preserved when the live sandbox still exists).`,
     );
-    // An interrupted upgrade or rebuild can delete the sandbox and keep its
-    // backup; rebuild resumes that recreate from the backup (#14323).
-    console.error(
-      `  If an upgrade or rebuild deleted it and kept a backup, run \`${CLI_NAME} ${sandboxName} rebuild --yes\` now to recreate it from that backup.`,
-    );
+    // An interrupted upgrade or rebuild can delete the sandbox and keep
+    // recovery state; destroy advice would abandon it (#14323).
+    const recoveryLine = getMissingSandboxRetainedRecoveryGuidance(sandboxName);
+    if (recoveryLine) {
+      console.error(`  ${recoveryLine}`);
+      exit(1);
+    }
     console.error(
       `  If the sandbox was intentionally deleted, run \`${CLI_NAME} ${sandboxName} destroy\` to remove the stale local entry, or \`${CLI_NAME} onboard\` to create a new one.`,
     );

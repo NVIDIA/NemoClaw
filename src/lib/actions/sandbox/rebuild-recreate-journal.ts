@@ -10,7 +10,10 @@ import {
   checkpointGatewayAuthority,
   gatewayOwnerFromCheckpoint,
 } from "../../onboard/gateway-authority-checkpoint";
-import type { RetainedRebuildRecovery } from "../../domain/maintenance/orphan-detection";
+import {
+  type RetainedRebuildRecovery,
+  retainedRebuildRecoveryRemediation,
+} from "../../domain/maintenance/orphan-detection";
 import { describeGatewayOwnerForError, sameGatewayOwner } from "../../onboard/gateway-ownership";
 import {
   GatewayAuthorityError,
@@ -426,6 +429,18 @@ export function classifyRetainedRebuildRecovery(sandboxName: string): RetainedRe
     // An unreadable or invalid marker is not proof that nothing was kept.
     return { kind: "unverified", detail: error instanceof Error ? error.message : String(error) };
   }
+}
+
+/** Remediation line for a missing sandbox's retained rebuild recovery, if any (#14323). */
+export function retainedRebuildRecoveryGuidance(
+  cliName: string,
+  sandboxName: string,
+): string | null {
+  return retainedRebuildRecoveryRemediation(
+    cliName,
+    sandboxName,
+    classifyRetainedRebuildRecovery(sandboxName),
+  );
 }
 
 /** Retire the bounded recovery record after restore and post-restore succeed. */
