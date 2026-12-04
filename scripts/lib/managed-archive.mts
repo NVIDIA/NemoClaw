@@ -546,9 +546,11 @@ async function spoolStream<T>(
       try {
         await rm(directory, { recursive: true, force: true });
       } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], "Archive staging and cleanup failed", {
-          cause: error,
-        });
+        throw new AggregateError(
+          [error, cleanupError],
+          "Archive staging and cleanup failed. Inspect the retained directory at " + directory,
+          { cause: error },
+        );
       }
     }
     throw error;

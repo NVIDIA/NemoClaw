@@ -10,6 +10,7 @@ import { Readable, Writable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  collectManagedArchive,
   stageArchiveStream,
   stageBackupArchive,
   validateArchiveBuffer,
@@ -272,7 +273,10 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     expect(await fs.readdir(scratch)).toEqual([]);
   });
 
-  it("retains the integrity failure when partial snapshot cleanup also fails", async () => {
+  it.each([
+    { label: "validation", stage: stageArchiveStream },
+    { label: "byte collection", stage: collectManagedArchive },
+  ])("reports retained $label input when integrity and cleanup fail", async ({ stage }) => {
     const failure = new Error("integrity verification failed");
     const cleanupFailure = new Error("cleanup denied");
     const input = Readable.from(
@@ -284,11 +288,16 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     const cleanup = vi.spyOn(fs, "rm").mockRejectedValueOnce(cleanupFailure);
     syncBuiltinESMExports();
     try {
-      await expect(stageArchiveStream(input)).rejects.toMatchObject({
+      const operation = stage(input);
+      await expect(operation).rejects.toMatchObject({
         cause: failure,
         errors: [failure, cleanupFailure],
       });
-      expect(await fs.readdir(scratch)).toHaveLength(1);
+      const retained = await fs.readdir(scratch);
+      expect(retained).toHaveLength(1);
+      await expect(operation).rejects.toMatchObject({
+        message: expect.stringContaining(path.join(scratch, retained[0]!)),
+      });
     } finally {
       cleanup.mockRestore();
       syncBuiltinESMExports();
