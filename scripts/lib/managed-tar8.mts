@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -64,7 +64,7 @@ export function verifyManagedTar8Package(packageRoot: string): void {
 export function managedTar8ForConsumer(consumerRoot: string): string | undefined {
   let filename: string;
   try {
-    filename = createRequire(path.join(path.resolve(consumerRoot), "package.json")).resolve(
+    filename = createRequire(path.join(realpathSync(consumerRoot), "package.json")).resolve(
       "tar/package.json",
     );
   } catch (error) {

@@ -3,6 +3,7 @@
 
 import { spawnSync } from "node:child_process";
 import {
+  linkGlobalOpenClawDist,
   qualifyArchiveCallers,
   prepareTarExtractionCallers,
   verifyTarExtractionCallers,
@@ -904,13 +905,13 @@ try {
             });
           verifyRuntimeGraph();
 
-          const dist = path.join(runtimeRoot, "node_modules", "openclaw", "dist");
+          const dist = linkGlobalOpenClawDist(runtimeRoot, tmp);
           fs.statSync(dist).isDirectory() || runtimeMismatch("not a directory", "directory", dist);
 
           const dockerPatch = runDockerfilePatchBlock(dist, tmp, version);
           requireSpawnSuccess(dockerPatch, "apply Dockerfile OpenClaw patches");
           verifyTarExtractionCallers(nodeRuntime.executable, runtimeRoot);
-          qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot);
+          qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot, dist);
           requireRuntimeIncludes(
             dockerPatch.stdout,
             `Patch 2 applied to OpenClaw ${version}`,

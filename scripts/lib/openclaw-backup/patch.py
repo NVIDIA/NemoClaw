@@ -9,7 +9,7 @@ import shutil
 import sys
 import subprocess
 
-DIST = Path(sys.argv[1])
+DIST = Path(sys.argv[1]).resolve()
 SOURCE = Path(__file__).resolve().parent
 TAR8 = False
 for tar_manifest in (DIST.parent / "node_modules/tar/package.json",

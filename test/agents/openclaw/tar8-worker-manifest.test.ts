@@ -5,8 +5,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { tar8WorkerManifestReader } from "../../../scripts/lib/managed-tar8.mts";
+import {
+  managedTar8ForConsumer,
+  tar8WorkerManifestReader,
+} from "../../../scripts/lib/managed-tar8.mts";
 
 let directory: string;
 let input: string;
@@ -39,6 +43,39 @@ async function read(entries: object[], limits = { maxEntries: 5, maxExpandedByte
 const file = { path: "worker.mjs", size: 5, type: "File", mode: 0o700 };
 
 describe("tar 8 worker manifest", () => {
+  it("selects the verified tar package through a global consumer symlink", () => {
+    const modules = path.join(directory, "runtime", "node_modules");
+    const tar = path.join(modules, "tar");
+    const consumer = path.join(modules, "openclaw");
+    const linkedConsumer = path.join(directory, "global", "openclaw");
+    fs.mkdirSync(tar, { recursive: true });
+    fs.mkdirSync(consumer);
+    fs.mkdirSync(path.dirname(linkedConsumer));
+    fs.writeFileSync(path.join(consumer, "package.json"), '{"name":"openclaw"}');
+    const extracted = spawnSync(
+      "tar",
+      [
+        "-xzf",
+        path.resolve(
+          import.meta.dirname,
+          "../../../tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-8.1.0.tgz",
+        ),
+        "-C",
+        tar,
+        "--strip-components=1",
+      ],
+      { encoding: "utf8" },
+    );
+    expect(extracted.status, extracted.stderr).toBe(0);
+    fs.symlinkSync(consumer, linkedConsumer, process.platform === "win32" ? "junction" : "dir");
+
+    const direct = managedTar8ForConsumer(consumer);
+    expect(direct).toMatch(/^data:text\/javascript;base64,/);
+    const linked = managedTar8ForConsumer(linkedConsumer);
+    expect(typeof linked).toBe("string");
+    expect(linked).toBe(direct);
+  });
+
   it("hashes streamed bytes and preserves executable modes in sorted results", async () => {
     expect(await read([file, { ...file, path: "a.mjs" }])).toEqual(
       ["a.mjs", "worker.mjs"].map((name) => ({

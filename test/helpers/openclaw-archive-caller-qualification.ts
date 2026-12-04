@@ -5,9 +5,15 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+export function linkGlobalOpenClawDist(runtime: string, directory: string): string {
+  const consumer = path.join(directory, "global-node-modules", "openclaw");
+  fs.mkdirSync(path.dirname(consumer));
+  fs.symlinkSync(path.join(runtime, "node_modules", "openclaw"), consumer, "dir");
+  return path.join(consumer, "dist");
+}
+
 // Apply the image's native backup owner before exercising the real distribution's callers.
-export function qualifyArchiveCallers(executable: string, runtime: string): void {
-  const dist = path.join(runtime, "node_modules/openclaw/dist");
+export function qualifyArchiveCallers(executable: string, runtime: string, dist: string): void {
   const version = JSON.parse(fs.readFileSync(path.join(dist, "../package.json"), "utf8")).version;
   if (version === "2026.10.5") {
     const result = spawnSync(
