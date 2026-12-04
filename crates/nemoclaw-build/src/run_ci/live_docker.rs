@@ -464,6 +464,7 @@ pub(super) fn run_live_docker(
     images: live_images::Source<'_>,
     hcl_cases: Option<&[String]>,
 ) -> Result<()> {
+    let diagnostics = nemoclaw_build::ci::diagnostics::prepare("live-docker");
     let bundle = std::path::absolute(Path::new("dist").join(platform))?;
     if !bundle.join("manifest.json").is_file() {
         return Err("build the bundle first: cargo ci bundle".into());
@@ -518,6 +519,7 @@ pub(super) fn run_live_docker(
         unreachable!("live-docker writes a JUnit report")
     };
     let junit = Path::new("target").join("nextest").join(profile).join(file);
+    let revision = nemoclaw_build::ci::diagnostics::revision();
     let mut reports = Vec::new();
     let mut nextest = |filter: &str, extra: &[(&str, String)]| -> Result<()> {
         let mut command = match archive {
@@ -558,14 +560,22 @@ pub(super) fn run_live_docker(
         // `hcl_live::case` runs the case its environment names, one per command.
         for (case, document) in &cases {
             let run = Path::new(document).with_file_name(format!("hcl-{case}"));
-            nextest(
+            let outcome = nextest(
                 "test(=hcl_live::case)",
                 &[
                     ("NEMOCLAW_HCL_CASE", case.clone()),
                     ("NEMOCLAW_HCL_DOCUMENT", document.clone()),
                     ("NEMOCLAW_HCL_RUN", run.display().to_string()),
                 ],
-            )?;
+            );
+            nemoclaw_build::ci::diagnostics::Case {
+                revision: &revision,
+                name: case,
+                document: Path::new(document),
+                run: &run,
+                destination: &diagnostics,
+            }
+            .finish(outcome)?;
         }
         Ok(())
     })();

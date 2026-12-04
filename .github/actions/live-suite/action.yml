@@ -76,6 +76,8 @@ runs:
         HCL_CASES: ${{ inputs.hcl-cases }}
         PULL_TOKEN: ${{ github.token }}
       run: |
+        # Nothing from a previous attempt may be published as this run's report.
+        rm -rf "target/diagnostics/$LIVE_STEP"
         if [ -n "$IMAGES_COMMIT" ]; then
           # The Kubernetes suite pulls into its node and reads the image's
           # metadata from the registry with these.
@@ -96,5 +98,13 @@ runs:
       with:
         name: ${{ inputs.suite }}-${{ inputs.platform }}-${{ github.run_attempt }}
         path: target/nextest/${{ inputs.suite }}/${{ inputs.suite }}.xml
+        if-no-files-found: ignore
+        retention-days: 14
+    - name: Upload safe Fabric startup reports
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: fabric-startup-${{ inputs.suite }}-${{ inputs.platform }}-${{ github.run_attempt }}
+        path: target/diagnostics/${{ inputs.suite }}/*.json
         if-no-files-found: ignore
         retention-days: 14

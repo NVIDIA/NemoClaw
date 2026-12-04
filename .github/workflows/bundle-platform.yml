@@ -193,6 +193,21 @@ jobs:
       - name: Check generated configuration schema and reference
         if: inputs.unit
         run: cargo ci schema
+      - name: Qualify safe Fabric report retention after an injected failure
+        if: inputs.unit && inputs.platform == 'linux_amd64'
+        env:
+          NEMOCLAW_TEST_DIAGNOSTICS_RECEIPT: ${{ github.workspace }}/target/diagnostics-qualification
+        run: >-
+          cargo nextest run --locked -p nemoclaw-build --test integration
+          -E 'test(=ci_lifecycle::live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_removed)'
+      - name: Upload safe Fabric retention qualification
+        if: inputs.unit && inputs.platform == 'linux_amd64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabric-retention-qualification-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: target/diagnostics-qualification/startup.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Archive lifecycle executables and inputs
         if: inputs.lifecycle || inputs.e2e
         run: cargo ci archive
