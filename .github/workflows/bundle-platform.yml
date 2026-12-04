@@ -72,10 +72,6 @@ on:
         description: The validation plan's live HCL case selection, by where each case runs; required with e2e.
         type: string
         default: ""
-      hcl-target:
-        description: With hcl-gpu, Live / HCL's hardware target, which runs on this platform.
-        type: string
-        default: rtx-pro-6000
       hcl-hosted:
         description: With hcl-gpu, also run the hosted cases in Live / HCL.
         type: boolean
@@ -816,7 +812,6 @@ jobs:
       hcl-gpu: ${{ inputs.hcl-gpu }}
       hcl-cases: ${{ inputs.hcl-cases }}
       live-suites: ${{ inputs.live-suites }}
-      hcl-target: ${{ inputs.hcl-target }}
       hcl-hosted: ${{ inputs.hcl-hosted }}
       hcl-jobs: ${{ inputs.hcl-jobs }}
     # The HCL cases read NVIDIA_API_KEY.

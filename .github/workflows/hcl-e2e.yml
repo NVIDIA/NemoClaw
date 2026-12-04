@@ -14,7 +14,7 @@ on:
   workflow_call:
     inputs:
       target:
-        description: RTX PRO 6000 by default, or the qualified Station. Spark requires a manual dispatch.
+        description: RTX PRO 6000 by default, or a qualified DGX Station or Spark.
         type: string
         default: rtx-pro-6000
       hosted:
@@ -116,12 +116,11 @@ jobs:
           persistent=false
           case "$TARGET" in
             rtx-pro-6000) runner=linux-amd64-gpu-rtxpro6000-latest-1 platform=linux_amd64 ;;
-            dgx-station)
+            dgx-station | dgx-spark)
               [[ $GITHUB_EVENT_NAME == workflow_dispatch || ($GITHUB_EVENT_NAME == push && $GITHUB_ACTOR == 'copy-pr-bot[bot]' && $GITHUB_REF_NAME == pull-request/*) ]] || exit 1
-              runner=colossus-gb300 platform=linux_arm64 persistent=true ;;
-            dgx-spark)
-              [[ $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
-              runner=colossus-gb10 platform=linux_arm64 persistent=true ;;
+              platform=linux_arm64 persistent=true
+              if [[ $TARGET == dgx-spark ]]; then runner=colossus-gb10
+              else runner=colossus-gb300; fi ;;
             *) echo "Unknown target: $TARGET" >&2; exit 1 ;;
           esac
           printf 'runner=%s\nplatform=%s\npersistent=%s\n' "$runner" "$platform" "$persistent" >> "$GITHUB_OUTPUT"
@@ -152,8 +151,7 @@ jobs:
           # Every case's document, which the case's job binds; a page row's
           # is its example.
           documents=$("$tool" changes cases --all | jq -c .documents)
-          # Station and Spark cases run on their own runners. Spark is
-          # manual-only: automatic selection reads the gpu and dgx-station runners.
+          # Station and Spark cases run on their own runners.
           if [[ $TARGET == dgx-station || $TARGET == dgx-spark ]]; then
             CASES=$(jq -c --arg target "$TARGET" '.runners.gpu = (.runners[$target] // []) | .runners.hosted = []' <<< "$CASES")
           fi
