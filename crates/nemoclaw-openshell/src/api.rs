@@ -351,16 +351,8 @@ mod tests {
                 vec![],
             ),
         ] {
-            let profile = definition(
-                "booking",
-                &[url.to_string()],
-                "",
-                "",
-                "",
-                Rules::Subtree,
-                "",
-            )
-            .unwrap();
+            let profile =
+                definition("booking", &[url.to_owned()], "", "", "", Rules::Subtree, "").unwrap();
             assert_eq!(profile.endpoints.len(), 1);
             let endpoint = &profile.endpoints[0];
             assert_eq!(endpoint.host, host);
