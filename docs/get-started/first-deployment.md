@@ -237,6 +237,84 @@ After destroy succeeds, decide whether to keep the remaining resources and local
 ## Using an Existing Gateway and Inference Endpoint
 
 Use this configuration in place of local Docker and NVIDIA Endpoints. You need permission to create a workspace and sandbox on the existing gateway.
+If you don't have a gateway, [start one with Docker Compose](#starting-a-gateway-with-docker-compose) first.
+
+### Starting a Gateway With Docker Compose
+
+This procedure runs OpenShell's [Docker Compose gateway](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/container-deployment.mdx#docker-compose) from OpenShell 0.1.10, the version that NemoClaw v0.1.0 pins.
+Use the Compose setup, not that page's Quick Start: the Quick Start copies `/openshell-sandbox` from the supervisor image, and the 0.1.10 image doesn't contain that file.
+Use the Compose files that the steps below download, not the page's links to OpenShell's `main` branch.
+
+You own this gateway: NemoClaw connects to it, and destroy leaves it running.
+The gateway runs as root with access to the Docker socket.
+It keeps its database and sandbox signing keys in `/var/lib/openshell` on the host.
+It accepts gRPC requests without authentication on `127.0.0.1:8080`, so any user or process on the host can manage its sandboxes and run commands in them.
+Use it only on a host where you trust every local user.
+
+Before you start, complete [Preparing the Tools and Services](#preparing-the-tools-and-services) on the Linux host that runs the sandbox.
+The procedure also needs:
+
+- Docker Engine 28.0 or later with the Compose plugin, which the `docker` command reaches at `unix:///var/run/docker.sock`
+- Docker access for your user, and `sudo` to remove the gateway's data
+- Free ports 8080 and 8081 on `127.0.0.1`
+- No existing `/var/lib/openshell` directory
+
+1. Create a directory for the gateway, then download OpenShell 0.1.10's Compose files and the release's version pins into it.
+
+   ```sh
+   test ! -e /var/lib/openshell && mkdir "$HOME/openshell-compose" && cd "$HOME/openshell-compose" &&
+     OPENSHELL_FILES=https://raw.githubusercontent.com/ai-openshell/openshell/152c59d3178039e3fbb4a5595f9fff7216a6be92/deploy/docker &&
+     curl -fLO "$OPENSHELL_FILES/docker-compose.yml" &&
+     curl -fLO "$OPENSHELL_FILES/gateway.toml" &&
+     curl -fLO https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/version-pins.json
+   ```
+
+   Stop if the block fails before it downloads a file: `/var/lib/openshell` or the gateway directory already exists, and the removal steps would delete it.
+   If a download fails, run `cd "$HOME" && rm -r "$HOME/openshell-compose"`, then rerun the block.
+   Keep the directory until you [remove the gateway](#removing-a-compose-gateway).
+
+2. Replace the files' `latest` image tags with the release's OpenShell image digests, then list the selected images.
+
+   ```sh
+   GATEWAY_IMAGE=$(jq -er .components.gateway.image version-pins.json) &&
+     SUPERVISOR_IMAGE=$(jq -er .components.supervisor.image version-pins.json) &&
+     SANDBOX_IMAGE=$(jq -er .components.sandboxRuntime.image version-pins.json) &&
+     sed -i.orig "s|quay.io/ai-openshell/gateway:\${IMAGE_TAG:-latest}|$GATEWAY_IMAGE|" docker-compose.yml &&
+     sed -i.orig -e "s|quay.io/ai-openshell/supervisor:latest|$SUPERVISOR_IMAGE|" -e "s|quay.io/ai-openshell/sandbox:latest|$SANDBOX_IMAGE|" gateway.toml &&
+     docker compose config --images && grep -E '^(supervisor|sandbox_runtime)_image' gateway.toml
+   ```
+
+   Expect every listed image to be one of the three `@sha256:` references in `version-pins.json`, with no `latest` tag.
+
+3. Start the gateway from the same directory.
+
+   ```sh
+   docker compose up -d
+   ```
+
+   The `init` service creates the signing keys and exits, and the `gateway` service keeps running.
+   If the command fails, read its error and `docker compose logs`, fix the cause, such as a busy port, and rerun it.
+
+4. Check the gateway's gRPC endpoint with the bundle's OpenShell client.
+
+   ```sh
+   OPENSHELL_GATEWAY_ENDPOINT=http://127.0.0.1:8080 "$(dirname "$(command -v nemoclaw)")/../libexec/openshell" status
+   ```
+
+   Expect `Status: Connected` and `Version: 0.1.10`.
+   The gateway can take several seconds to accept connections after `docker compose up -d` returns.
+   If the client reports a connection error, wait a few seconds and rerun it.
+   If it still fails, read `docker compose logs gateway`.
+   Don't check the published health port 8081: OpenShell 0.1.10's `gateway.toml` binds the health server to the container's loopback address, so the host's connections to it are reset.
+
+5. Return to the tutorial's working directory.
+
+   ```sh
+   cd "${deployment_dir:?Create the working directory first}"
+   ```
+
+In [Checking Service Compatibility](#checking-service-compatibility) and [Configuring the External Deployment](#configuring-the-external-deployment), use endpoint `http://127.0.0.1:8080`, no gateway credentials, and engine `unix:///var/run/docker.sock` in `spec.gateway.target.docker.engine`.
+Step 4 showed the gateway's version, and the Compose configuration selects the Docker compute driver.
 
 ### Checking Service Compatibility
 
@@ -309,6 +387,32 @@ After any required setup, return to the shared walkthrough:
 
 1. Follow [Sending a Verification Request](#sending-a-verification-request).
 2. Follow [Previewing and Removing the Deployment](#previewing-and-removing-the-deployment) when you are done. Teardown leaves the external gateway and inference endpoint intact.
+3. If you started a gateway with Docker Compose for this deployment, [remove it](#removing-a-compose-gateway) when you no longer need it.
+
+### Removing a Compose Gateway
+
+Destroy every deployment that uses the gateway first, because destroy needs the gateway to remove each deployment's sandbox and workspace.
+Removal deletes the gateway's database and signing keys.
+
+1. Stop and remove the gateway's containers and network.
+
+   ```sh
+   cd "$HOME/openshell-compose" && docker compose down
+   ```
+
+2. Delete the gateway's data.
+
+   ```sh
+   sudo rm -rf /var/lib/openshell
+   ```
+
+3. Remove the OpenShell images if nothing else uses them, then remove the gateway directory.
+
+   ```sh
+   cd "$HOME/openshell-compose" &&
+     jq -r '.components | .gateway.image, .supervisor.image, .sandboxRuntime.image' version-pins.json | xargs docker image rm &&
+     cd "$HOME" && rm -r "$HOME/openshell-compose"
+   ```
 
 ## Next Steps
 
