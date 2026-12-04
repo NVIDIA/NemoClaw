@@ -136,14 +136,20 @@ These local checks cannot prevent a repository writer or package administrator f
 
 ## Reviewing Upstream Exceptions
 
-The default policy at `.github/security/v1-vulnerability-exceptions.json` is empty.
+The policy at `.github/security/v1-vulnerability-exceptions.json` records reviewed exceptions for exact release image subjects.
+The RC10 entries expire at `2026-12-10T00:00:00Z`; [#15045](https://github.com/NVIDIA/NemoClaw/issues/15045) tracks upstream pin reassessment before that deadline.
 It has `schema_version: 1` and an `exceptions` array.
 An exception must identify one exact image reference, platform, advisory, package, version, and PURL, together with its upstream, rationale, current validity window, and a project issue tracking the pin update.
 Its origin evidence names an immutable GitHub blob and its SHA-256.
+An entry defaults to one matching High or Critical finding.
+For repeated copies with the same image, platform, advisory, package, version, and PURL, set `expected_matches` to the exact positive count reviewed.
+An additional or missing match rejects the entry; the report retains every copy.
 
-`upstream` names exactly one source of the finding:
+`upstream` uses one of these origin forms:
 
 - `base_image`: the digest of an upstream image the assessed image is built from, such as `{"base_image": "docker.io/vllm/vllm-openai@sha256:..."}`.
+- `base_images`: distinct immutable upstream images when identical package copies come from multiple inputs, such as the Node npm bundle and OpenClaw's application image.
+  The origin evidence must establish each input's contribution.
 - `lock_file`: a lock file at an exact commit of an upstream project that pins the package, with its SHA-256, such as `{"lock_file": {"reference": "https://github.com/NVIDIA/NeMo-Fabric/blob/COMMIT/uv.lock", "sha256": "..."}}`.
   A lock file in the NemoClaw repository can't support an exception, because NemoClaw controls what it pins.
 
