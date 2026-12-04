@@ -89,7 +89,7 @@ const EXPECTED_SECURITY_PACKAGE_INVENTORY = [
   "vim-common=2:9.2.0858-1",
   "vim-tiny=2:9.2.0858-1",
   "libssh2-1t64=1.11.1-1+deb13u2+nemoclaw2",
-  "libssl3t64=3.5.7-1~deb13u3",
+  "libssl3t64=3.5.10-1~deb13u1",
   "nemoclaw-python3.13-htmlparser-fix=3.13.5-2+deb13u5+nemoclaw1",
   "perl-base=5.44.0-1nemoclaw1",
   "perl=5.44.0-1nemoclaw1",
@@ -602,9 +602,13 @@ describe("sandbox base security packages", () => {
     },
   );
 
-  it.each(ARCHITECTURES)(
-    "accepts Hermes inventory with refreshed glibc and pinned Python on %s",
-    (architecture) => {
+  it.each(
+    ARCHITECTURES.flatMap((architecture) =>
+      ["3.5.7-1~deb13u3", "3.5.10-1~deb13u1"].map((openssl) => [architecture, openssl] as const),
+    ),
+  )(
+    "checks the OpenSSL floor with refreshed glibc and pinned Python on %s with %s",
+    (architecture, openssl) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-published-security-"));
       const hermes = SECURITY_IMAGES.find((image) => image.name === "Hermes")!;
       const prepared = completedImageSecurityCommand(
@@ -612,7 +616,7 @@ describe("sandbox base security packages", () => {
         tmp,
         architecture,
         PUBLISHED_HERMES_SECURITY_PACKAGE_INVENTORY.map((spec) =>
-          spec.replace("2.41-12+deb13u4", "2.41-12+deb13u5"),
+          spec.replace("2.41-12+deb13u4", "2.41-12+deb13u5").replace("3.5.7-1~deb13u3", openssl),
         ),
       );
 
@@ -636,11 +640,11 @@ describe("sandbox base security packages", () => {
           ],
           { timeoutMs: 15_000 },
         );
-        expect({ status: result.status, stderr: result.stderr }).toEqual({
-          status: 0,
-          stderr: "",
-        });
-        expect(result.stdout).toContain("nemoclaw-security-inventory-ok");
+        expect(result.status === 0, result.stderr).toBe(openssl === "3.5.10-1~deb13u1");
+        expect(result.stderr).toBe("");
+        expect(result.stdout.includes("nemoclaw-security-inventory-ok")).toBe(
+          openssl === "3.5.10-1~deb13u1",
+        );
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
