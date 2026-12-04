@@ -452,16 +452,17 @@ export async function withArchiveSnapshot<T>(input: Buffer, consume: (file: stri
   if (!Buffer.isBuffer(input) || input.length === 0 || BigInt(input.length) > inputLimit("package"))
     throw new Error("Invalid managed archive buffer");
   const directory = mkdtempSync(path.join(tmpdir(), "nemoclaw-archive-input-"));
-  try {
-    const filename = path.join(directory, "archive.tar");
-    writeFileSync(filename, input, { flag: "wx", mode: 0o400 });
-    const { entryCount, metadataBytes } = await validateStagedArchive(filename, "package");
-    return await withArchiveAllocation(entryCount * 2048 + metadataBytes * 4, () =>
-      consume(filename),
-    );
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  return withArchiveCleanup(
+    { directory, dispose: () => rm(directory, { recursive: true, force: true }) },
+    async () => {
+      const filename = path.join(directory, "archive.tar");
+      writeFileSync(filename, input, { flag: "wx", mode: 0o400 });
+      const { entryCount, metadataBytes } = await validateStagedArchive(filename, "package");
+      return await withArchiveAllocation(entryCount * 2048 + metadataBytes * 4, () =>
+        consume(filename),
+      );
+    },
+  );
 }
 
 // npm's buffered listing consumers depend on synchronous Minipass entry delivery.

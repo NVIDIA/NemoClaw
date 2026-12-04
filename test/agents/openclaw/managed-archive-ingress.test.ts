@@ -16,7 +16,9 @@ import {
   validateArchiveBuffer,
   publishArchiveArtifact,
   verifyArchiveArtifact,
+  withArchiveBudget,
   withArchiveCleanup,
+  withArchiveSnapshot,
 } from "../../../scripts/lib/managed-archive.mts";
 import { archive, linkDepthEntries, rawEntry, record } from "../../helpers/backup-archive-fixture";
 import { patchNpmArchiveIngress } from "../../../scripts/lib/patch-npm-archive-ingress.mts";
@@ -248,6 +250,53 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
       }
     },
   );
+
+  const snapshotReadFailure = new Error("listing failed");
+  it.each([
+    {
+      label: "successful read",
+      result: () => 42,
+      failure: (cleanup: Error) => ({
+        code: "NEMOCLAW_ARCHIVE_CLEANUP_FAILED",
+        operationCompleted: false,
+        cause: cleanup,
+      }),
+    },
+    {
+      label: "read failure",
+      result: () => {
+        throw snapshotReadFailure;
+      },
+      failure: (cleanup: Error) => ({
+        cause: snapshotReadFailure,
+        errors: [snapshotReadFailure, cleanup],
+      }),
+    },
+  ])("identifies a retained listing snapshot after $label", async ({ result, failure }) => {
+    const cleanupFailure = new Error("cleanup denied");
+    const cleanup = vi.spyOn(fs, "rm").mockRejectedValueOnce(cleanupFailure);
+    const warning = vi.spyOn(console, "error").mockImplementation(() => {});
+    syncBuiltinESMExports();
+    try {
+      const operation = withArchiveBudget(() =>
+        withArchiveSnapshot(valid, async (filename) => {
+          expect(await fs.readFile(filename)).toEqual(valid);
+          return result();
+        }),
+      );
+      await expect(operation).rejects.toMatchObject(failure(cleanupFailure));
+      const retained = await fs.readdir(scratch);
+      expect(retained).toHaveLength(1);
+      await expect(operation).rejects.toMatchObject({
+        message: expect.stringContaining(path.join(scratch, retained[0]!)),
+      });
+      expect(await fs.readFile(path.join(scratch, retained[0]!, "archive.tar"))).toEqual(valid);
+    } finally {
+      cleanup.mockRestore();
+      warning.mockRestore();
+      syncBuiltinESMExports();
+    }
+  });
 
   it("waits for the complete stream and exposes read-only staged bytes", async () => {
     const staged = await stageArchiveStream(
