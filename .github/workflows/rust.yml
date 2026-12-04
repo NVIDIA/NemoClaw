@@ -7,7 +7,7 @@ on:
   # A version tag's run builds bundles that report the tag as their version,
   # which Release / Stage attaches to the tag's release. copy-pr-bot's
   # pull-request/NUMBER pushes run the pull request's affected GPU and DGX
-  # Station cases, and run-brev-v1-e2e/ pushes run Live / Brev.
+  # Station and Spark cases, and run-brev-v1-e2e/ pushes run Live / Brev.
   push:
     branches: [v1, "pull-request/[0-9]+", run-brev-v1-e2e/**]
     tags: ["v0.1.*"]
@@ -88,7 +88,6 @@ jobs:
       hcl-cases: ${{ needs.plan.outputs.hcl_cases }}
       # The DGX Station and Spark cases, through Live / HCL.
       hcl-gpu: ${{ needs.plan.outputs.suite != 'ci' }}
-      hcl-target: ${{ needs.plan.outputs.arm64_target }}
       hcl-hosted: false
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
     secrets: inherit
@@ -204,9 +203,10 @@ jobs:
               then ": \($scenario.title) ([example](https://github.com/\($repository)/blob/\($sha)/\($scenario.example)))"
               else "" end;
             if .commit == $sha and (.cases | type) == "object" and
-              (.runners.gpu | type) == "array" and (.runners["dgx-station"] | type) == "array"
+              (.runners.gpu | type) == "array" and (.runners["dgx-station"] | type) == "array" and
+              (.runners["dgx-spark"] | type) == "array"
             then . else error("Invalid recommendation plan") end |
-            . as $plan | (.runners.gpu + .runners["dgx-station"] | unique | sort) as $ids |
+            . as $plan | (.runners.gpu + .runners["dgx-station"] + .runners["dgx-spark"] | unique | sort) as $ids |
             if all($ids[]; if type == "string" then test("^[a-z0-9-]+$") else false end) and
               all($ids[]; $plan.cases[.].run == true and ($plan.cases[.].reason | type) == "string")
             then ["<!-- nemoclaw-v1-e2e-recommendations -->", "## Selected hardware E2Es", "", "Commit: `\($sha)`", "",
