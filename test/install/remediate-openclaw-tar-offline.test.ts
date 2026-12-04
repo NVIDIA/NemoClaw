@@ -120,7 +120,9 @@ describe("offline OpenClaw npm tar remediation", () => {
     () => {
       fs.renameSync(source, source + "-target");
       fs.symlinkSync("tar-target", source, "dir");
-      expect(() => remediateOpenClawRuntimeDependencies(root)).toThrow();
+      expect(() => remediateOpenClawRuntimeDependencies(root)).toThrow(
+        "OpenClaw managed tar root must be a real directory",
+      );
       expect(
         JSON.parse(fs.readFileSync(path.join(installed, "package.json"), "utf8")).version,
       ).toBe("7.5.22");

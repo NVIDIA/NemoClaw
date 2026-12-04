@@ -42,31 +42,39 @@ async function read(entries: object[], limits = { maxEntries: 5, maxExpandedByte
 }
 const file = { path: "worker.mjs", size: 5, type: "File", mode: 0o700 };
 
+function consumerFixture() {
+  const consumer = path.join(directory, "runtime", "node_modules", "openclaw");
+  const tar = path.join(path.dirname(consumer), "tar");
+  fs.mkdirSync(consumer, { recursive: true });
+  fs.writeFileSync(path.join(consumer, "package.json"), '{"name":"openclaw"}');
+  return { consumer, tar };
+}
+
+function extractReviewedTar(tar: string) {
+  fs.mkdirSync(tar, { recursive: true });
+  const extracted = spawnSync(
+    "tar",
+    [
+      "-xzf",
+      path.resolve(
+        import.meta.dirname,
+        "../../../tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-8.1.0.tgz",
+      ),
+      "-C",
+      tar,
+      "--strip-components=1",
+    ],
+    { encoding: "utf8" },
+  );
+  expect(extracted.status, extracted.stderr).toBe(0);
+}
+
 describe("tar 8 worker manifest", () => {
   it("selects the verified tar package through a global consumer symlink", () => {
-    const modules = path.join(directory, "runtime", "node_modules");
-    const tar = path.join(modules, "tar");
-    const consumer = path.join(modules, "openclaw");
+    const { consumer, tar } = consumerFixture();
     const linkedConsumer = path.join(directory, "global", "openclaw");
-    fs.mkdirSync(tar, { recursive: true });
-    fs.mkdirSync(consumer);
     fs.mkdirSync(path.dirname(linkedConsumer));
-    fs.writeFileSync(path.join(consumer, "package.json"), '{"name":"openclaw"}');
-    const extracted = spawnSync(
-      "tar",
-      [
-        "-xzf",
-        path.resolve(
-          import.meta.dirname,
-          "../../../tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-8.1.0.tgz",
-        ),
-        "-C",
-        tar,
-        "--strip-components=1",
-      ],
-      { encoding: "utf8" },
-    );
-    expect(extracted.status, extracted.stderr).toBe(0);
+    extractReviewedTar(tar);
     fs.symlinkSync(consumer, linkedConsumer, process.platform === "win32" ? "junction" : "dir");
 
     const direct = managedTar8ForConsumer(consumer);
@@ -74,6 +82,25 @@ describe("tar 8 worker manifest", () => {
     const linked = managedTar8ForConsumer(linkedConsumer);
     expect(typeof linked).toBe("string");
     expect(linked).toBe(direct);
+  });
+
+  it("keeps the tar 7 path for a consumer with tar 7 installed", () => {
+    const { consumer, tar } = consumerFixture();
+    fs.mkdirSync(tar);
+    fs.writeFileSync(path.join(tar, "package.json"), '{"name":"tar","version":"7.5.22"}');
+    expect(managedTar8ForConsumer(consumer)).toBeUndefined();
+  });
+
+  it("keeps the legacy path when no tar package resolves for the consumer", () => {
+    const { consumer } = consumerFixture();
+    expect(managedTar8ForConsumer(consumer)).toBeUndefined();
+  });
+
+  it("rejects changed tar 8 code before selecting the migration", () => {
+    const { consumer, tar } = consumerFixture();
+    extractReviewedTar(tar);
+    fs.appendFileSync(path.join(tar, "dist/esm/server/index.min.js"), "\n");
+    expect(() => managedTar8ForConsumer(consumer)).toThrow(/artifact has drifted: index\.min\.js/u);
   });
 
   it("hashes streamed bytes and preserves executable modes in sorted results", async () => {
