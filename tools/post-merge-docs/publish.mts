@@ -615,13 +615,13 @@ export async function publishDocumentation(input: {
         target,
         request,
       );
-      if (!prepared.changes.length || current.tree?.sha === prepared.finalTree) {
-        if (refreshMetadata) {
-          requireSamePull(active, await checkpoint(repository, docs, mainSha, request));
-          await updatePullMetadata({ active, body, docs, repository, request, title });
-        }
+      // A refreshed range also records its reviewed commit as a parent, even when the tree is
+      // unchanged, so the draft keeps commit evidence of its coverage endpoint.
+      if (
+        !refreshMetadata &&
+        (!prepared.changes.length || current.tree?.sha === prepared.finalTree)
+      )
         return noticeDraft(active.html_url);
-      }
     } else if (orphanSha) {
       requireSamePull(undefined, await checkpoint(repository, docs, mainSha, request));
       const pull = await createPull({
@@ -657,10 +657,20 @@ export async function publishDocumentation(input: {
         } | null;
         if (reconciled?.object?.sha !== commitSha) throw error;
       }
-      // After a lost metadata response, the next run still sees the earlier workflow metadata and
-      // refreshes it again.
-      if (refreshMetadata)
+      // GitHub cannot make the metadata update conditional, so reread the draft immediately
+      // before it. After a lost response, the next run still sees the earlier workflow metadata
+      // and refreshes it again.
+      if (refreshMetadata) {
+        const observed = await checkpoint(repository, docs, mainSha, request);
+        if (
+          observed?.number !== active.number ||
+          !observed.draft ||
+          observed.title !== active.title ||
+          observed.body !== active.body
+        )
+          fail("managed documentation PR changed during publication");
         await updatePullMetadata({ active, body, docs, repository, request, title });
+      }
       return noticeDraft(active.html_url);
     }
 

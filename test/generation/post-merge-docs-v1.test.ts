@@ -71,7 +71,8 @@ describe("v1 post-merge documentation target", () => {
   const headSha = "a".repeat(40);
   const beforeSha = "b".repeat(40);
   // gh returns the v1 ancestry status, the push activity, and the push range comparison.
-  function changes(ancestry: string, before: string, rangeStatus: string, filenames: string[]) {
+  type ChangedFile = string | { filename: string; previous_filename: string };
+  function changes(ancestry: string, before: string, rangeStatus: string, files: ChangedFile[]) {
     const gate = gateStep(
       "changes",
       "activity.json",
@@ -79,7 +80,7 @@ describe("v1 post-merge documentation target", () => {
       'gh() { case "$2" in */compare/v1...*) echo "$ANCESTRY" ;; */activity*) cat activity.json ;; *) printf %s "$RANGE" ;; esac; }',
     );
     const range = JSON.stringify({
-      files: filenames.map((filename) => ({ filename })),
+      files: files.map((file) => (typeof file === "string" ? { filename: file } : file)),
       status: rangeStatus,
     });
     return {
@@ -208,11 +209,30 @@ describe("v1 post-merge documentation target", () => {
     ["a push missing from the activity list", "identical", "", "ahead", ["docs/guide.md"], "true"],
     ["a branch-creating push", "identical", "0".repeat(40), "ahead", ["docs/guide.md"], "true"],
     ["a force push", "identical", beforeSha, "diverged", ["docs/guide.md"], "true"],
-  ])("gates %s with automate=%s", (_case, ancestry, before, rangeStatus, files, automate) => {
-    const { output, run } = changes(ancestry, before, rangeStatus, files);
-    run();
-    expect(fs.readFileSync(output, "utf8")).toBe(`automate=${automate}\nhead_sha=${headSha}\n`);
-  });
+    [
+      "a rename from code into docs",
+      "identical",
+      beforeSha,
+      "ahead",
+      [{ filename: "docs/examples/client.sh", previous_filename: "examples/client.sh" }],
+      "true",
+    ],
+    [
+      "a rename within docs",
+      "identical",
+      beforeSha,
+      "ahead",
+      [{ filename: "docs/new.md", previous_filename: "docs/old.md" }],
+      "false",
+    ],
+  ] as Array<[string, string, string, string, ChangedFile[], string]>)(
+    "gates %s with automate=%s",
+    (_case, ancestry, before, rangeStatus, files, automate) => {
+      const { output, run } = changes(ancestry, before, rangeStatus, files);
+      run();
+      expect(fs.readFileSync(output, "utf8")).toBe(`automate=${automate}\nhead_sha=${headSha}\n`);
+    },
+  );
   it("refuses a workflow run whose commit is not on v1", () => {
     const { output, run } = changes("diverged", beforeSha, "ahead", [
       "crates/nemoclaw/src/main.rs",
@@ -369,13 +389,25 @@ describe("v1 post-merge documentation target", () => {
     expect(requestCount(api, "PATCH")).toBe(1);
     expectDraftNotice(api);
   });
-  it("refreshes untouched draft metadata when the reviewed patch adds nothing", async () => {
+  it("records the reviewed v1 commit when a range refresh adds no documentation", async () => {
     const value = emptyFixture();
     const api = v1DraftFromEarlierCandidate(value);
     await publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha));
+    expect(api.commitBodies[0]).toMatchObject({ parents: [api.existingSha, value.mainSha] });
     expect(api.openPulls[0]?.body).toContain("after `v0.1.0-rc.8`");
-    expect(requestCount(api, "POST")).toBe(0);
     expect(requestCount(api, "PATCH")).toBe(1);
+  });
+  it("leaves the metadata unchanged when a person marks the draft ready during publication", async () => {
+    const value = fixture();
+    const api = v1DraftFromEarlierCandidate(value);
+    api.afterWrite = () => {
+      api.openPulls[0]!.draft = false;
+    };
+    await expect(
+      publishV1(value, api, v1Artifact(value, v1RangeStartTag, api.existingSha)),
+    ).rejects.toThrow("managed documentation PR changed during publication");
+    expect(api.openPulls[0]?.body).toContain("after `v0.1.0-rc.7`");
+    expect(requestCount(api, "PATCH")).toBe(0);
   });
   it("stops without writes when a person edited the v1 draft metadata", async () => {
     const value = fixture();

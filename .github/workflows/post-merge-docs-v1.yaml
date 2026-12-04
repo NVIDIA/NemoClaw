@@ -38,6 +38,7 @@ jobs:
     steps:
       # A push can carry several commits, so the skip reads the whole push range from the
       # repository's push activity. Authoring runs whenever that range is unknown or incomplete.
+      # A rename counts both paths.
       - id: changes
         name: Confirm the v1 commit and skip documentation-only pushes
         env:
@@ -58,7 +59,7 @@ jobs:
             automate="$(
               gh api "repos/$GITHUB_REPOSITORY/compare/$before...$HEAD_SHA" |
                 jq -r '
-                  [.files[].filename] as $files |
+                  [.files[] | .filename, (.previous_filename // empty)] as $files |
                   if .status != "ahead" or ($files | length) == 0 or ($files | length) >= 300 then true
                   else any($files[]; (startswith("docs/") or . == "fern/pages.json") | not)
                   end

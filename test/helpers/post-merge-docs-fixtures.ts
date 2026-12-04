@@ -151,7 +151,10 @@ export class FakeGitHub {
   ) {
     return {
       body,
-      base: { ref: this.docs.branch, repo: { full_name: repository, node_id: repositoryId } },
+      base: {
+        ref: this.docs.branch as string,
+        repo: { full_name: repository, node_id: repositoryId },
+      },
       draft: true,
       head: {
         ref: this.branch,
@@ -319,8 +322,9 @@ export class FakeGitHub {
       }
       case `POST /repos/${repository}/pulls`: {
         this.beforePullCreation();
-        const metadata = body as { body: string; title: string };
+        const metadata = body as { base: string; body: string; title: string };
         const pull = this.pull(metadata.body, undefined, metadata.title);
+        pull.base.ref = metadata.base;
         this.openPulls = [pull];
         this.afterWrite();
         return pull;

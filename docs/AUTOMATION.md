@@ -105,7 +105,8 @@ start with `docs(v1):`.
 
 The workflow lives on `main` because GitHub runs `workflow_run` workflows only from the default
 branch. It starts after v1's `CD / Documentation` workflow succeeds for a push to `v1`. A push whose
-commits change only `docs/**` or `fern/pages.json` does not start authoring. The workflow reads the
+commits change only `docs/**` or `fern/pages.json` does not start authoring. A renamed file counts at
+both its old and new paths. The workflow reads the
 push range from GitHub's push activity. It authors when that range is missing, creates the branch,
 rewrites history, or changes 300 or more files, because GitHub lists at most 300 changed files.
 
