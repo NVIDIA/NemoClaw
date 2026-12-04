@@ -1,9 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-locals {
-  gateway = data.openshell_gateway.current.ref
+# The team's six agents, each in its own sandbox, from one table of roles.
 
+terraform {
+  required_providers {
+    openshell = { source = "nvidia.github.io/nemoclaw/openshell" }
+    fabric    = { source = "nvidia.github.io/nemoclaw/fabric" }
+  }
+}
+
+locals {
   # What each researcher looks into. A key names the researcher's sandbox and
   # agent.
   researchers = {
@@ -28,12 +35,7 @@ locals {
   )
 
   # Each role's harness executables, which its grants and registrations allow.
-  binaries = { for role, harness in data.fabric_harness.agent : role => jsondecode(harness.launch_json).binaries }
-  model_binaries = {
-    for model in ["local", "frontier"] : model => sort(distinct(flatten([
-      for role, settings in local.roles : local.binaries[role] if settings.model == model
-    ])))
-  }
+  binaries        = { for role, harness in data.fabric_harness.agent : role => jsondecode(harness.launch_json).binaries }
   search_binaries = sort(distinct(flatten([for role, settings in local.roles : local.binaries[role] if settings.search])))
 
   # Where the optional skills volume appears in researchers' sandboxes.
@@ -83,24 +85,17 @@ locals {
 # registrations instead.
 locals {
   models = {
-    local = {
+    for name, model in var.models : name => {
       # Hermes's custom profile is for OpenAI-compatible servers such as
-      # Ollama; it sends the reasoning_effort that turns reasoning off, as
-      # Fabric's Hermes adapter asks by default.
-      provider    = "custom"
-      model       = var.local_model.name
-      base_url    = coalesce(var.sandbox_model_endpoint, var.model_endpoint)
-      api_key_env = "NEMOCLAW_ANONYMOUS_API_KEY"
-    }
-    frontier = {
-      # As for the local model: the custom profile sends the hosted endpoint
-      # the reasoning_effort that turns reasoning off.
+      # Ollama and NVIDIA's API; it sends the reasoning_effort that turns
+      # reasoning off, as Fabric's Hermes adapter asks by default.
       provider = "custom"
-      model    = var.frontier.model
-      base_url = var.frontier.endpoint
-      # Sandboxes see the key in the registration's variable, not in
-      # credential_env, which names it on this machine.
-      api_key_env = openshell_inference.frontier.sandbox_env
+      model    = model.name
+      base_url = model.endpoint
+      # Sandboxes see a model's key in its registration's variable, not in the
+      # variable that holds it on this machine. A model that takes no key gets
+      # NEMOCLAW_ANONYMOUS_API_KEY, which the harness's launch sets.
+      api_key_env = coalesce(model.key_env, "NEMOCLAW_ANONYMOUS_API_KEY")
     }
   }
 
@@ -171,14 +166,16 @@ resource "terraform_data" "agent_config" {
 
 resource "openshell_sandbox" "agent" {
   for_each    = local.roles
-  gateway     = local.gateway
-  workspace   = openshell_workspace.team.ref
-  owner       = openshell_workspace.team.owner
+  gateway     = var.gateway
+  workspace   = var.workspace
+  owner       = var.workspace.owner
   name        = each.key
   image       = local.harnesses[each.value.harness].image
   launch_json = data.fabric_harness.agent[each.key].launch_json
+  # Each sandbox attaches one inference registration, so each agent has exactly
+  # one model: researchers the local one, the scheduler and buyer the hosted one.
   providers = concat(
-    [each.value.model == "local" ? openshell_inference.local.ref : openshell_inference.frontier.ref],
+    [var.models[each.value.model].registration],
     each.value.search ? [openshell_api.research.ref] : [],
     each.key == "buyer" ? [openshell_api.bookings.ref] : [],
   )
@@ -219,7 +216,7 @@ resource "openshell_sandbox" "agent" {
 
 resource "fabric_agent" "agent" {
   for_each    = local.agent_configs
-  gateway     = local.gateway
+  gateway     = var.gateway
   sandbox     = openshell_sandbox.agent[each.key].ref
   harness     = data.fabric_harness.agent[each.key].ref
   name        = each.key
