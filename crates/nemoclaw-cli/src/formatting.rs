@@ -41,6 +41,7 @@ impl RenderContext {
             Command::Apply { file, .. } => ("Apply", Some(file.clone())),
             Command::Destroy { .. } => ("Destroy", None),
             Command::Compile { file, .. } => ("Compile", Some(file.clone())),
+            Command::Handover { .. } => ("Handover", None),
             Command::Export { .. } => ("Export", None),
             Command::Onboard { file, .. } => ("Onboard", file.clone()),
             Command::OpenShell { .. } => ("OpenShell", None),
@@ -165,6 +166,7 @@ pub(crate) fn render(
     match result {
         CommandResult::Export(document) => Ok(document.yaml()?),
         CommandResult::Compiled { output, files } => Ok(compiled(&output, &files)),
+        CommandResult::HandedOver { output, files } => Ok(handed_over(&output, &files, context)),
         CommandResult::Authored { path, missing_credentials } => Ok(path
             .map(|path| {
                 let mut text = authored(&path, context);
@@ -202,6 +204,27 @@ fn compiled(output: &std::path::Path, files: &[String]) -> String {
     format!(
         "Wrote an OpenTofu project to {directory}: {}.\nThe CLI won't read it again. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n",
         files.join(", ")
+    )
+}
+
+/// What `handover` wrote and moved, and that the state directory is no
+/// longer the deployment's. A rerun that only finished moving the state
+/// wrote no files.
+fn handed_over(output: &std::path::Path, files: &[String], context: &RenderContext) -> String {
+    let directory = terminal_text(&output.display().to_string());
+    let state = terminal_text(&context.state_dir.display().to_string());
+    let moved = if files.is_empty() {
+        format!(
+            "Finished handing the deployment over: moved its OpenTofu state to {directory}/terraform.tfstate.\n"
+        )
+    } else {
+        format!(
+            "Handed the deployment over to an OpenTofu project in {directory}: wrote {}, and moved the deployment's OpenTofu state to terraform.tfstate.\n",
+            files.join(", ")
+        )
+    };
+    format!(
+        "{moved}NemoClaw no longer operates on {state}; run OpenTofu in {directory}. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n"
     )
 }
 

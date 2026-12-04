@@ -258,6 +258,55 @@ fn unsupported_ownership_annotations_leave_an_applied_deployment_unchanged() {
     }
 }
 
+/// A bundle whose hashes verify and whose files can't execute, so a command
+/// reaches the deployment's state and can't start OpenTofu.
+fn guard_bundle(directory: &std::path::Path) {
+    use nemoclaw_sdk::bundle::{Manifest, hash_file, required_files};
+    let mut manifest = Manifest {
+        version: "0.1.0".into(),
+        rust: "fixture".into(),
+        opentofu: nemoclaw_sdk::compile::OPENTOFU_VERSION.into(),
+        files: Default::default(),
+    };
+    for name in required_files(&manifest.version).unwrap() {
+        let path = directory.join(&name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"non-executable fixture").unwrap();
+        manifest.files.insert(name, hash_file(&path).unwrap());
+    }
+    fs::write(
+        directory.join("manifest.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+}
+
+/// Without a deployment in the state directory, handover fails with exit
+/// status 1, says what to do first, and writes no project.
+#[test]
+fn handover_without_a_deployment_refuses_and_writes_no_project() {
+    let directory = tempfile::tempdir().unwrap();
+    let bundle = directory.path().join("bundle");
+    guard_bundle(&bundle);
+    let project = directory.path().join("project");
+    let output = crate::nemoclaw()
+        .args(["handover", "--progress", "off", "--output"])
+        .arg(&project)
+        .arg("--bundle")
+        .arg(&bundle)
+        .arg("--state-dir")
+        .arg(directory.path().join("state"))
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("apply a configuration before handing it over"),
+        "{stderr}"
+    );
+    assert!(!project.exists(), "wrote a project");
+}
+
 #[test]
 fn bundle_flag_selects_an_explicit_bundle() {
     let directory = tempfile::tempdir().unwrap();

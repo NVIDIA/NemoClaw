@@ -15,6 +15,7 @@ mod readme;
 mod render;
 mod template;
 
+pub(crate) use readme::Origin;
 pub use render::Schemas;
 
 use crate::{CancellationToken, Error, bundle::Bundle, config::Document};
@@ -232,6 +233,23 @@ pub async fn write(
     output: &Path,
     cancel: &CancellationToken,
 ) -> Result<Project, ProjectError> {
+    writable(document, output)?;
+    let bundle = Bundle::open(bundle_directory)?;
+    let generations = crate::state::Record::new(document.clone())?.generations;
+    write_project(
+        &bundle,
+        document,
+        &generations,
+        Origin::Compiled { source },
+        output,
+        cancel,
+    )
+    .await
+}
+
+/// Refuse a document whose project needs what only the SDK supplies, and an
+/// output directory that already has files.
+pub(crate) fn writable(document: &Document, output: &Path) -> Result<(), ProjectError> {
     check(document)?;
     match fs::read_dir(output) {
         Ok(mut entries) => {
@@ -247,15 +265,26 @@ pub async fn write(
             });
         }
     }
-    let bundle = Bundle::open(bundle_directory)?;
-    let generations = crate::state::Record::new(document.clone())?.generations;
-    let graph = crate::compile::compile(document, &generations, &bundle.manifest.version)?;
-    let retained = retained(document, &generations, &bundle.manifest.version, &graph)?;
-    let schemas = schemas(&bundle, &graph, cancel).await?;
+    Ok(())
+}
+
+/// Compile `document` with `generations` and write its project, with a
+/// README that names its `origin`, into `output`, which `writable` accepted.
+pub(crate) async fn write_project(
+    bundle: &Bundle,
+    document: &Document,
+    generations: &crate::compile::Generations,
+    origin: Origin<'_>,
+    output: &Path,
+    cancel: &CancellationToken,
+) -> Result<Project, ProjectError> {
+    let graph = crate::compile::compile(document, generations, &bundle.manifest.version)?;
+    let retained = retained(document, generations, &bundle.manifest.version, &graph)?;
+    let schemas = schemas(bundle, &graph, cancel).await?;
     let (mut project, lifted, lifted_graph) = rendered(document, &graph, &schemas)?;
-    format(&bundle, &mut project, cancel).await?;
+    format(bundle, &mut project, cancel).await?;
     let about = readme::About {
-        source,
+        origin,
         version: &bundle.manifest.version,
         opentofu: &bundle.manifest.opentofu,
         bundle: &bundle.directory,
