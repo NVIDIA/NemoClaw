@@ -374,7 +374,7 @@ $$nemoclaw <sandbox-name> policy exclude <key> --force
 
 The command prints the endpoints, method and path rules, binaries, and supported features affected by the removal. It refuses entries without a reviewed feature-impact disclosure and refuses keys required by an active preset. The critical `managed_inference` entry cannot be excluded because it carries the required managed-inference route.
 
-NemoClaw reads the current OpenShell policy, removes the selected key, writes the complete modified document, and verifies the live result. It does not create an exclusion record, journal, or replay state. Rebuild and clone preserve the current OpenShell policy as a whole, so a change made with this command has the same lifecycle as one made through the OpenShell TUI or another trusted host process.
+NemoClaw reads the current OpenShell policy, removes the selected key, writes the complete modified document, and verifies the live result. It does not create an exclusion record, journal, or replay state. Rebuild and clone preserve the current OpenShell policy as a whole, so a change made with this command has the same lifecycle as one made through the OpenShell TUI or another trusted host process. The one exception is a rebuild of a policy whose entries route the same host and port with conflicting TLS settings; refer to [Rebuild While Preserving State](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state).
 
 Restore an entry from the current agent baseline with:
 

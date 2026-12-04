@@ -128,7 +128,18 @@ describe("migrateConflictingRebuildPolicy", () => {
     const dialback = {
       openclaw_gateway_dialback: {
         name: "openclaw_gateway_dialback",
-        endpoints: [{ host: "10.200.0.2", port: 18789, access: "full", tls: "skip" }],
+        endpoints: [18789, 18790].map((port) => ({
+          host: "10.200.0.2",
+          port,
+          access: "full",
+          tls: "skip",
+          allowed_ips: ["10.200.0.2"],
+        })),
+        binaries: [
+          { path: "/usr/local/bin/openclaw" },
+          { path: "/usr/local/bin/node" },
+          { path: "/usr/bin/node" },
+        ],
       },
     };
     const result = migrateConflictingRebuildPolicy(
@@ -247,5 +258,36 @@ describe("migrateConflictingRebuildPolicy", () => {
     expect(
       endpoints.find((endpoint) => endpoint.host === "registry.npmjs.org")?.allowed_ips,
     ).toEqual(["198.51.100.4"]);
+  });
+
+  it("keeps an entry with a retired key unless it matches the shipped content", () => {
+    const managed = {
+      openclaw_gateway_dialback: {
+        name: "openclaw_gateway_dialback",
+        endpoints: [
+          { host: "10.200.0.2", port: 18789, access: "full", allowed_ips: ["10.200.0.2"] },
+        ],
+      },
+    };
+
+    const result = migrateConflictingRebuildPolicy(
+      "upg-old",
+      legacyLivePolicy(managed),
+      "openclaw",
+    );
+
+    expect(result.keptCustomPolicies).toContain("openclaw_gateway_dialback");
+    expect(networkPoliciesOf(result.policy).openclaw_gateway_dialback).toEqual(
+      managed.openclaw_gateway_dialback,
+    );
+  });
+
+  it("detects a conflict between host spellings that differ by a trailing dot", () => {
+    expect(
+      findEndpointTlsConflicts({
+        a: { endpoints: [{ host: "example.com.", port: 443, tls: "skip" }] },
+        b: { endpoints: [{ host: "Example.com", port: 443 }] },
+      }),
+    ).toEqual([{ host: "example.com", port: "443", policyKeys: ["a", "b"] }]);
   });
 });
