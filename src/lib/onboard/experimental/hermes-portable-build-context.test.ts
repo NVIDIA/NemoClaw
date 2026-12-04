@@ -541,6 +541,13 @@ describe("Hermes portable staged build context", testTimeoutOptions(30_000), () 
   });
 
   it.each([
+    ["unreviewed tar release", "tar-8.1.0.tgz", "tar-8.1.1.tgz"],
+    ["foreign tar registry", "https://registry.npmjs.org/tar/", "https://unreviewed.example/tar/"],
+    [
+      "wrong tar digest",
+      "025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba",
+      "0".repeat(64),
+    ],
     ["unreviewed release", "switchyard-plugin-0.3.0", "switchyard-plugin-0.3.1"],
     ["foreign repository", "NVIDIA/NeMo-Relay-Plugins", "foreign/plugins"],
     [
@@ -554,7 +561,7 @@ describe("Hermes portable staged build context", testTimeoutOptions(30_000), () 
       "0".repeat(64),
     ],
   ])(
-    "rejects a Switchyard %s before context publication (#13861)",
+    "rejects a pinned remote archive with %s before context publication",
     (_name, original, replacement) => {
       const source = primaryCloneFixture();
       const dockerfile = path.join(source, "agents/hermes/Dockerfile");

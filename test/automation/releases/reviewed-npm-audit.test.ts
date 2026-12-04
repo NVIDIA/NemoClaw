@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { windowsNpmCli } from "../../../scripts/checks/validation-command.mts";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -38,7 +39,6 @@ import {
   runReviewedNpmAudit,
   vulnerabilityCounts,
 } from "../../../scripts/lib/reviewed-npm-audit.mts";
-import { windowsNpmCli } from "../../../scripts/checks/validation-command.mts";
 import { resolveReviewedNpmImageIdentity } from "../../../scripts/lib/reviewed-npm-identity.mts";
 import { reviewedNpmAuditWorkflowDeadlines } from "../../helpers/reviewed-npm-audit-workflow";
 
@@ -51,7 +51,7 @@ const CONFIG = JSON.parse(
 
 describe("reviewed archive graph materialization", () => {
   it("selects patched npm for the aggregate archive audit", () => {
-    expect(reviewedArchiveGraphManifest("7.5.21").overrides.npm).toEqual({
+    expect(reviewedArchiveGraphManifest("8.1.0").overrides.npm).toEqual({
       ".": "12.2.1",
       undici: "6.29.1",
     });
@@ -59,7 +59,7 @@ describe("reviewed archive graph materialization", () => {
 
   it("rejects an affected tar release", () => {
     expect(() => reviewedArchiveGraphManifest("7.5.20")).toThrow(
-      "reviewed archive graph tar version must be exactly 7.5.21",
+      "reviewed archive graph tar version must be exactly 8.1.0",
     );
   });
 
@@ -211,65 +211,25 @@ describe("npm audit gate", () => {
     },
   );
 
-  const npmCallers = {
-    "node_modules/npm": "12.2.1",
-    "node_modules/npm/node_modules/libnpmdiff": "9.0.4",
-    "node_modules/npm/node_modules/node-gyp": "13.0.0",
-    "node_modules/npm/node_modules/pacote": "22.0.0",
-  };
-  const reviewedCallers: Record<string, Record<string, string>> = {
-    "openclaw-runtime": { "node_modules/openclaw": "2026.10.5", ...npmCallers },
-    "openclaw-migration-2026.9.5-runtime": { "node_modules/openclaw": "2026.9.5" },
-    "openclaw-migration-2026.9.7-runtime": { "node_modules/openclaw": "2026.9.7", ...npmCallers },
-  };
-  const tarPolicy = {
-    ...CHECKED_IN_POLICY,
-    exceptions: CHECKED_IN_POLICY.exceptions.filter(
-      ({ advisory }) => advisory === "GHSA-25mm-r35j-6hgm",
-    ),
-  };
-  const activeTarGraphs = tarPolicy.exceptions.map(({ graph }) => graph);
-
-  it("limits the tar advisory to reviewed graphs", () => {
-    expect(() =>
-      assertExceptionGraphs(
-        tarPolicy,
-        new Set([...Object.keys(reviewedCallers), "reviewed-archive-graph"]),
-      ),
-    ).not.toThrow();
+  it.each([
+    "openclaw-runtime",
+    "openclaw-migration-2026.9.5-runtime",
+    "openclaw-migration-2026.9.7-runtime",
+    "managed-image-messaging-runtime",
+  ])("resolves every tar dependency to version 8 in %s", (graph) => {
+    const cwd = path.join(REPO_ROOT, "agents/openclaw", graph);
+    const npmCli = windowsNpmCli(cwd, "npm", process.env);
+    const args = ["query", "#tar", "--package-lock-only", "--offline"];
+    const copies = JSON.parse(
+      execFileSync(npmCli ? process.execPath : "npm", npmCli ? [npmCli, ...args] : args, {
+        cwd,
+        encoding: "utf8",
+        timeout: 30_000,
+      }),
+    ) as { version: string }[];
+    expect(copies.length).toBeGreaterThan(0);
+    expect(copies.map(({ version }) => version)).toEqual(Array(copies.length).fill("8.1.0"));
   });
-
-  describe.each(Object.entries(reviewedCallers))(
-    "tar consumers in %s",
-    (graph, expectedCallers) => {
-      it.runIf(activeTarGraphs.includes(graph))(
-        "retains the evaluated tar callers while the exception is active",
-        () => {
-          const cwd = path.join(REPO_ROOT, "agents/openclaw", graph);
-          const npmCli = windowsNpmCli(cwd, "npm", process.env);
-          const args = [
-            "query",
-            ':has(> #tar[version="7.5.22"])',
-            "--package-lock-only",
-            "--offline",
-          ];
-          const result = execFileSync(
-            npmCli ? process.execPath : "npm",
-            npmCli ? [npmCli, ...args] : args,
-            {
-              cwd,
-              encoding: "utf-8",
-              timeout: 30_000,
-            },
-          );
-          const callers = JSON.parse(result) as { location: string; version: string }[];
-          expect(
-            Object.fromEntries(callers.map(({ location, version }) => [location, version])),
-          ).toEqual(expectedCallers);
-        },
-      );
-    },
-  );
 
   it("fails at high or critical findings while retaining lower severities", () => {
     const report = {

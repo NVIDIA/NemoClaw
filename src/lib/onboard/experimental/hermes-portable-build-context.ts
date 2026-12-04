@@ -92,6 +92,8 @@ const LOCAL_COPY_SOURCES = [
   "scripts/lib/corporate-ca-runtime.sh",
   "scripts/lib/entrypoint-env-wrapper.sh",
   "scripts/lib/managed-archive.mts",
+  "scripts/lib/managed-tar8.mts",
+  "scripts/lib/npm-tar8-migration.mts",
   "scripts/lib/openclaw-npm-remediation.mts",
   "scripts/lib/patch-bundled-npm-ip-address.mts",
   "scripts/lib/patch-bundled-npm-undici.mts",
@@ -123,7 +125,6 @@ const LOCAL_COPY_SOURCES = [
   "src/lib/messaging/channels/googlechat/runtime/hermes-adapter.py",
   "src/lib/tool-disclosure.ts",
   "src/lib/providerless-inference.ts",
-  "tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-7.5.21.tgz",
   "agents/hermes/managed-startup-image-runtime.bundle",
   "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/BUNDLED_PACKAGES.json",
   "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/THIRD_PARTY_LICENSES.txt",
@@ -374,6 +375,10 @@ function parseDockerfileSources(
       const isReviewedPythonArchive = source?.startsWith("https://files.pythonhosted.org/");
       const isReviewedNpmArchive =
         source === reviewedNpm.source && checksum === reviewedNpm.checksum;
+      const isReviewedTarArchive =
+        source === "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz" &&
+        checksum ===
+          "--checksum=sha256:025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba";
       const isReviewedSwitchyardArchive =
         source !== undefined &&
         Object.hasOwn(SWITCHYARD_ARCHIVES, source) &&
@@ -382,7 +387,10 @@ function parseDockerfileSources(
         sources.length !== 1 ||
         options.length !== 1 ||
         !/^--checksum=sha256:[a-f0-9]{64}$/u.test(checksum ?? "") ||
-        (!isReviewedPythonArchive && !isReviewedNpmArchive && !isReviewedSwitchyardArchive)
+        (!isReviewedPythonArchive &&
+          !isReviewedNpmArchive &&
+          !isReviewedTarArchive &&
+          !isReviewedSwitchyardArchive)
       ) {
         fail("Dockerfile has an unsupported local or unpinned ADD instruction");
       }

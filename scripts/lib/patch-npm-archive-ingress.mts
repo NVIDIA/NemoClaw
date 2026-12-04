@@ -8,9 +8,16 @@ import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { pathToFileURL } from "node:url";
 import { publishArchiveArtifact, verifyArchiveArtifact } from "./managed-archive.mts";
+import {
+  migrateNpmTar8Caller,
+  restoreNpmTar8Caller,
+  NPM_TAR8_ADDITIONAL_CALLERS,
+} from "./npm-tar8-migration.mts";
+import { MANAGED_TAR_VERSION } from "./managed-tar8.mts";
 
 type Edit = readonly [string, string];
 const MARKER = "// nemoclaw: validate complete archive before node-tar\n";
+const TAR8_MARKER = "// nemoclaw: tar 8.1.0 API migration\n";
 const PACOTE_EXTRACT = `  async extract (dest) {
     await this.#mkdir(dest)
     return this.tarballStream((tarball) => this.#extract(dest, tarball))
@@ -145,12 +152,43 @@ export function patchNpmArchiveIngress(root: string): void {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   if (manifest.name !== "npm" || !["12.0.2", "12.2.1"].includes(manifest.version))
     throw new Error("Unreviewed npm archive ingress version");
-  const changes = plans.map(({ file, sha256, edits }) => {
+  const tarManifest = path.join(root, "node_modules/tar/package.json");
+  const hasTarManifest = fs.existsSync(tarManifest);
+  const tarVersion: unknown = hasTarManifest
+    ? JSON.parse(fs.readFileSync(tarManifest, "utf8")).version
+    : undefined;
+  if (
+    hasTarManifest &&
+    (typeof tarVersion !== "string" ||
+      (!/^7\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tarVersion) && tarVersion !== MANAGED_TAR_VERSION))
+  )
+    throw new Error("Unreviewed npm tar archive ingress version");
+  const tar8 = tarVersion === MANAGED_TAR_VERSION;
+  if (tar8) {
+    const originalRange = manifest.version === "12.0.2" ? "^7.5.19" : "^7.5.22";
+    if (![originalRange, MANAGED_TAR_VERSION].includes(manifest.dependencies?.tar))
+      throw new Error("npm tar dependency declaration has drifted");
+    if (
+      manifest.overrides !== undefined &&
+      (!manifest.overrides ||
+        typeof manifest.overrides !== "object" ||
+        Array.isArray(manifest.overrides))
+    )
+      throw new Error("npm dependency overrides have drifted");
+    if (manifest.overrides?.tar !== undefined && manifest.overrides.tar !== MANAGED_TAR_VERSION)
+      throw new Error("npm tar dependency override has drifted");
+  }
+  const selectedPlans = tar8 ? [...plans, ...NPM_TAR8_ADDITIONAL_CALLERS] : plans;
+  const changes = selectedPlans.map(({ file, sha256, edits }) => {
     const filename = path.join(root, file);
     const current = fs.readFileSync(filename, "utf8");
     let original = current;
     if (current.startsWith(MARKER)) {
       original = current.slice(MARKER.length);
+      if (original.startsWith(TAR8_MARKER)) {
+        if (!tar8) throw new Error("Cannot restore tar 7 after migrating npm callers");
+        original = restoreNpmTar8Caller(file, original.slice(TAR8_MARKER.length));
+      }
       for (const [before, after] of [...edits].reverse())
         original = replaceOnce(original, after, before);
     }
@@ -158,6 +196,7 @@ export function patchNpmArchiveIngress(root: string): void {
       throw new Error(`Unreviewed npm archive caller: ${file}`);
     let updated = original;
     for (const [before, after] of edits) updated = replaceOnce(updated, before, after);
+    if (tar8) updated = TAR8_MARKER + migrateNpmTar8Caller(file, updated);
     return { filename, updated: MARKER + updated };
   });
   const artifacts = [
@@ -182,6 +221,11 @@ export function patchNpmArchiveIngress(root: string): void {
     publishArchiveArtifact(filename, bytes);
   }
   for (const { filename, updated } of changes) fs.writeFileSync(filename, updated);
+  if (tar8) {
+    manifest.dependencies.tar = MANAGED_TAR_VERSION;
+    manifest.overrides = { ...manifest.overrides, tar: MANAGED_TAR_VERSION };
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

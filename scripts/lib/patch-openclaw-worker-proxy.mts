@@ -11,6 +11,17 @@ import { WORKER_ARCHIVE_DELETE_PATCHES } from "./patch-openclaw-secondary-main-s
 import { OPENCLAW_EXPLICIT_PROXY_GUARD } from "./patch-openclaw-explicit-proxy.mts";
 import { WORKER_ARCHIVE_MCP_PATCHES } from "./patch-openclaw-worker-mcp-reliability.mts";
 import { WORKER_ARCHIVE_DEVICE_PATCHES } from "./patch-openclaw-worker-device-approval.mts";
+import { managedTar8ForConsumer } from "./managed-tar8.mts";
+import {
+  migrateOpenClawTar8Callers,
+  restoreOpenClawTar8Callers,
+} from "./openclaw-tar8-migration.mts";
+import {
+  CURRENT_EMBEDDED_WORKER_IDENTITY,
+  installEmbeddedTar8Library,
+  maskEmbeddedTarLibrary,
+  migrateSplitTar8Library,
+} from "./openclaw-tar8-library.mts";
 import {
   WORKER_MANIFEST_GUARD,
   WORKER_MANIFEST_READ_BOUND,
@@ -137,11 +148,14 @@ const ARCHIVE_PATCHES: Record<string, readonly (readonly [string, string])[]> = 
 export function patchOpenClawWorkerArchiveModule(
   source: string,
   moduleName: string,
+  tar8?: string,
 ): {
   text: string;
   originalSize: number;
   originalSha256: string;
 } {
+  const split = migrateSplitTar8Library(source, moduleName, tar8);
+  if (split) return split;
   const patches = [
     ...(ARCHIVE_PATCHES[moduleName] ?? []),
     ...(WORKER_ARCHIVE_DEVICE_PATCHES[moduleName] ?? []),
@@ -149,7 +163,9 @@ export function patchOpenClawWorkerArchiveModule(
   ];
   if (patches.length === 0)
     throw new Error(`Unreviewed OpenClaw worker archive module: ${moduleName}`);
-  let original = source;
+  const partitioned = tar8 !== undefined && moduleName === "sqlite-store.worker.mjs";
+  let original = tar8 ? restoreOpenClawTar8Callers(source, tar8) : source;
+  if (partitioned) original = maskEmbeddedTarLibrary(original, tar8!);
   for (const [upstream, patched] of patches) {
     const patchedCount = original.split(patched).length - 1;
     const upstreamCount = original.replace(patched, "").split(upstream).length - 1;
@@ -157,12 +173,21 @@ export function patchOpenClawWorkerArchiveModule(
     else if (patchedCount !== 0 || upstreamCount !== 1)
       throw new Error(`Unreviewed worker expression in ${moduleName}: ${upstream}`);
   }
+  const originalSha256 = createHash("sha256").update(original).digest("hex");
+  if (partitioned && originalSha256 !== CURRENT_EMBEDDED_WORKER_IDENTITY.maskedSha256)
+    throw new Error("Unreviewed source outside the embedded tar library");
   let text = original;
   for (const [upstream, patched] of patches) text = text.replace(upstream, patched);
+  if (tar8) {
+    if (partitioned) text = installEmbeddedTar8Library(text, tar8);
+    text = migrateOpenClawTar8Callers(text, tar8);
+  }
   return {
     text,
-    originalSize: Buffer.byteLength(original),
-    originalSha256: createHash("sha256").update(original).digest("hex"),
+    originalSize: partitioned
+      ? CURRENT_EMBEDDED_WORKER_IDENTITY.originalSize
+      : Buffer.byteLength(original),
+    originalSha256: partitioned ? CURRENT_EMBEDDED_WORKER_IDENTITY.originalSha256 : originalSha256,
   };
 }
 
@@ -237,11 +262,12 @@ export function patchOpenClawWorkerProxy(dist: string): boolean {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  if (process.argv[2] === "--archive-module" && process.argv.length === 5) {
+  if (process.argv[2] === "--archive-module" && [5, 6].includes(process.argv.length)) {
     const moduleName = process.argv[3]!;
     const file = process.argv[4]!;
     const source = fs.readFileSync(file, "utf8");
-    const result = patchOpenClawWorkerArchiveModule(source, moduleName);
+    const tar8 = process.argv[5] ? managedTar8ForConsumer(process.argv[5]) : undefined;
+    const result = patchOpenClawWorkerArchiveModule(source, moduleName, tar8);
     if (source !== result.text) fs.writeFileSync(file, result.text);
     process.stdout.write(
       JSON.stringify({ originalSize: result.originalSize, originalSha256: result.originalSha256 }),

@@ -10,7 +10,7 @@ Compression uses gzip with timestamp zero. Decompression requires no network or 
 
 `test/automation/releases/reviewed-npm-ws-lock-artifacts.test.ts` passes these bytes through the production
 identity selector and strict lock verifier. Each graph must select its reviewed identity and reject
-one-byte lock drift. The fixtures remain useful when a replacement becomes the primary identity.
+one-byte lock drift. Tests retain the historical replacement digests listed below when production adopts a newer lock.
 
 The fixtures contain dependency metadata only. Tests do not execute package scripts.
 Registry metadata uses the existing deterministic test stub; these cases do not claim a live registry audit.

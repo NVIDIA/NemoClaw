@@ -302,6 +302,8 @@ const PI_IMAGE_SOURCE_OWNING_PATHS = [
   "scripts/lib/patch-bundled-npm-ip-address.mts",
   "scripts/lib/patch-bundled-npm-undici.mts",
   "scripts/lib/patch-npm-archive-ingress.mts",
+  "scripts/lib/npm-tar8-migration.mts",
+  "scripts/lib/managed-tar8.mts",
   "scripts/lib/managed-archive.mts",
   "scripts/lib/validate-managed-archive.py",
   "scripts/lib/reviewed-npm-archive.mts",
