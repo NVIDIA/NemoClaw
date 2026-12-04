@@ -267,7 +267,6 @@ resource "openshell_api" "telegram" {
 }
 ```
 
-A path style takes no `header_name`, and `path_template` takes a path style.
 Query parameters, OAuth and refresh flows are not supported by this resource.
 Endpoints must use HTTP(S) without embedded credentials, queries, fragments or globs.
 By default, the profile grants full REST access to each endpoint's path subtree.

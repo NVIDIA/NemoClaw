@@ -88,7 +88,22 @@ pub fn definition(
     if rules != Rules::Subtree && endpoints.len() != 1 {
         return Err(ObservationError::Query);
     }
-    let (auth_style, header_name) = placement(auth_style, header_name, path_template)?;
+    let (auth_style, header_name) = match (auth_style, header_name) {
+        ("" | "bearer", "") => ("bearer", "Authorization"),
+        ("" | "bearer", header) => ("bearer", header),
+        ("header", header) if !header.is_empty() => ("header", header),
+        // OpenShell validates the path template.
+        (style @ ("path" | "path_subtree"), "") => (style, ""),
+        _ => return Err(ObservationError::Query),
+    };
+    // An HTTP field name is a token, never a value containing whitespace or
+    // line breaks. Keep invalid names out of the profile creation request.
+    if !header_name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
+    {
+        return Err(ObservationError::Query);
+    }
     let id = format!("nemoclaw-api-{name}");
     let policy_endpoints = endpoints
         .iter()
@@ -126,48 +141,6 @@ pub fn definition(
         endpoints: policy.network_policies[&id].endpoints.clone(),
         ..Default::default()
     })
-}
-
-/// The marker a path template holds where the key goes.
-const CREDENTIAL_SLOT: &str = "{credential}";
-
-/// Where a request carries the key: the auth style and header OpenShell
-/// records. A header style takes a header name and no path template; a path
-/// style takes a template and no header, since the key belongs in exactly one
-/// request location. `path` places it in exactly the template's path, and
-/// `path_subtree` also beneath it.
-pub fn placement<'a>(
-    auth_style: &'a str,
-    header_name: &'a str,
-    path_template: &str,
-) -> Result<(&'a str, &'a str), ObservationError> {
-    let (auth_style, header_name) = match (auth_style, header_name, path_template) {
-        ("" | "bearer", "", "") => ("bearer", "Authorization"),
-        ("" | "bearer", header, "") => ("bearer", header),
-        ("header", header, "") if !header.is_empty() => ("header", header),
-        (style @ ("path" | "path_subtree"), "", template) => {
-            // The rule OpenShell applies to the placement it compiles: one
-            // slot in an absolute path, with no query, fragment or control
-            // characters. Check it here so a plan fails before any change.
-            if !template.starts_with('/')
-                || template.matches(CREDENTIAL_SLOT).count() != 1
-                || template.chars().any(|c| c.is_control() || "?#".contains(c))
-            {
-                return Err(ObservationError::Query);
-            }
-            return Ok((style, ""));
-        }
-        _ => return Err(ObservationError::Query),
-    };
-    // An HTTP field name is a token, never a value containing whitespace or
-    // line breaks. Keep invalid names out of the profile creation request.
-    if !header_name
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte))
-    {
-        return Err(ObservationError::Query);
-    }
-    Ok((auth_style, header_name))
 }
 
 /// One endpoint's policy rule: the URL's path subtree, with an MCP policy its
@@ -533,40 +506,6 @@ mod tests {
         }
         let bearer = definition("telegram", &telegram, "", "", "", Rules::Subtree, "").unwrap();
         assert_eq!(bearer.credentials[0].path_template, "");
-    }
-
-    #[test]
-    fn a_path_placement_needs_exactly_one_slot_in_an_absolute_path() {
-        let telegram = ["https://api.telegram.org".to_string()];
-        let place = |style: &str, header: &str, template: &str| {
-            definition(
-                "telegram",
-                &telegram,
-                style,
-                header,
-                template,
-                Rules::Subtree,
-                "",
-            )
-        };
-        for (style, header, template) in [
-            ("path_subtree", "", ""),
-            ("path_subtree", "", "bot{credential}"),
-            ("path_subtree", "", "/bot"),
-            ("path_subtree", "", "/bot{credential}/{credential}"),
-            ("path", "", "/bot{credential}?x=1"),
-            ("path", "", "/bot{credential}#x"),
-            ("path", "", "/bot{credential}\n"),
-            // A placement names one request location.
-            ("path_subtree", "X-Token", "/bot{credential}"),
-            ("", "", "/bot{credential}"),
-            ("header", "X-Token", "/bot{credential}"),
-        ] {
-            assert!(
-                place(style, header, template).is_err(),
-                "{style:?} {header:?} {template:?} must be rejected"
-            );
-        }
     }
 
     #[test]

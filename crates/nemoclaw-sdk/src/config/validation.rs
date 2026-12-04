@@ -204,7 +204,6 @@ impl Document {
                 "an api integration requires references to the sandbox's agent",
             )?;
             schema::validate_definition("SecretRef", &api.api.credential)?;
-            api.api.validate_placement()?;
             let registration = api.registration(&image_scope);
             require(
                 selected_providers

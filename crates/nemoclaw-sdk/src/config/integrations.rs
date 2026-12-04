@@ -41,23 +41,6 @@ pub struct Api {
     pub path_template: Option<String>,
 }
 
-impl Api {
-    /// Check that the key goes to exactly one valid request location.
-    pub(crate) fn validate_placement(&self) -> Result<(), ConfigError> {
-        nemoclaw_openshell::api::placement(
-            self.auth_style.map_or("", ApiAuthStyle::name),
-            self.header_name.as_deref().unwrap_or_default(),
-            self.path_template.as_deref().unwrap_or_default(),
-        )
-        .map(drop)
-        .map_err(|_| {
-            ConfigError::new(
-                "an api integration's key needs one request location: headerName only with bearer or header, and pathTemplate, an absolute path holding {credential} once without a query or fragment, only with path or pathSubtree",
-            )
-        })
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 /// How an API key is sent.

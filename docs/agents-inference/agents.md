@@ -275,7 +275,6 @@ Telegram's Bot API takes its token as `/bot<token>/<method>`, so one placeholder
 ```
 
 A client that reads its token from `TELEGRAM_BOT_TOKEN` builds request paths with the placeholder, and OpenShell replaces the placeholder only in the template's slot at the endpoint's host.
-NemoClaw rejects a `pathTemplate` without a path style, a path style without a `pathTemplate` or with a `headerName`, and a template without exactly one `{credential}`.
 Set the referenced variable on the applying host.
 Exported YAML and OpenTofu state retain only the reference.
 Registering a key doesn't configure the harness to send it.
