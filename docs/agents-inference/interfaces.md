@@ -390,7 +390,7 @@ NemoClaw compares the retained public Fabric configuration with the runtime host
 Fabric owns configuration validation and native diagnostics.
 Configuration failures name the sandbox and report a fixed stage, code, and runtime state.
 Fabric's own message is left out of the output, because it can repeat what the harness printed, including secrets NemoClaw can't recognize to redact.
-NemoClaw keeps it in `diagnostics/fabric-SANDBOX-OPERATION.json` in the deployment's state directory, and the error names that file: `Fabric's message is in PATH`.
+NemoClaw keeps it in `diagnostics/fabric-SANDBOX.OPERATION.json` in the deployment's state directory, and the error names that file: `Fabric's message is in PATH`.
 On Linux and macOS, only the state directory's owner can read the file.
 Inspect it privately before sharing excerpts.
 A later failure in the same sandbox replaces it.

@@ -179,7 +179,7 @@ In `deployment`, `cli_terminal_outputs_preserve_lifecycle_and_json_contract` che
 In `multi_agent`:
 
 - `one_failed_agent_is_reported_alone_and_its_retry_replaces_only_it` replaces two sandboxes in an update, and Fabric rejects one agent's start.
-  The CLI's JSON report names only the failed sandbox, says that changes may already have been made, and leaves out Fabric's message, which `diagnostics/fabric-SANDBOX-OPERATION.json` keeps.
+  The CLI's JSON report names only the failed sandbox, says that changes may already have been made, and leaves out Fabric's message, which `diagnostics/fabric-SANDBOX.OPERATION.json` keeps.
   The other replacement finishes, the unchanged agent is neither replaced, stopped, nor restarted, and the retry replaces only the failed agent's sandbox.
 - `a_foreign_owner_on_one_agent_stops_planning_without_touching_the_others` gives one sandbox a different owner label on the gateway.
   Plan, `plan_destroy`, export, apply, and destroy each fail on the ownership change without changing `terraform.tfstate`, `intent.json`, the gateway, or any sandbox.

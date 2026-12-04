@@ -141,15 +141,14 @@ impl Case<'_> {
         {
             return unavailable(sandbox, "diagnostic_unavailable");
         }
-        let path = directory.join(format!("fabric-{sandbox}-start.json"));
+        let path = directory.join(format!("fabric-{sandbox}.start.json"));
         let Some(error) = read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         else {
             return unavailable(sandbox, "diagnostic_unavailable");
         };
-        // A legacy file for SANDBOX-start has this same path. Only the new
-        // writer records the operation; reject old or mismatched records.
+        // Require a matching operation even in the isolated filename namespace.
         if error["operation"] != "start" {
             return unavailable(sandbox, "diagnostic_unavailable");
         }

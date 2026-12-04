@@ -217,7 +217,7 @@ async fn a_rejected_start_is_reported_safely_and_a_corrected_document_replaces_t
     let saved = std::path::absolute(directory.path())
         .unwrap()
         .join("diagnostics")
-        .join("fabric-assistant-start.json");
+        .join("fabric-assistant.start.json");
     assert!(
         error.contains(&format!("Fabric's message is in {}", saved.display())),
         "{error}"

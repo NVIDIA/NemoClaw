@@ -59,7 +59,7 @@ printf '%s\n' "${NEMOCLAW_BUNDLE_VERSION-unset}" > bundle-version-env
 [ -n "${NEMOCLAW_HCL_CASE-}" ] && printf '%s\n' "$NEMOCLAW_HCL_CASE" >> hcl-cases
 if [ -n "$NEMOCLAW_HCL_RUN" ] && [ "$INJECT_FABRIC_START_FAILURE" = 1 ]; then
     /bin/mkdir -p "$NEMOCLAW_HCL_RUN/deployment/diagnostics"
-    printf '%s\n' '{"operation":"start","stage":"start","code":"start_failed","effects":"unknown","message":"PRIVATE_SENTINEL Cause: openclaw_gateway_start_timeout."}' > "$NEMOCLAW_HCL_RUN/deployment/diagnostics/fabric-assistant-start.json"
+    printf '%s\n' '{"operation":"start","stage":"start","code":"start_failed","effects":"unknown","message":"PRIVATE_SENTINEL Cause: openclaw_gateway_start_timeout."}' > "$NEMOCLAW_HCL_RUN/deployment/diagnostics/fabric-assistant.start.json"
     printf '%s\n' "$NEMOCLAW_HCL_RUN" > failed-run
     exit 42
 fi

@@ -11,7 +11,7 @@ fn injected_failure(run: &Path) -> std::path::PathBuf {
     fs::write(&document, "spec:\n  sandboxes:\n    assistant: {}\n").unwrap();
     fs::create_dir_all(run.join("deployment/diagnostics")).unwrap();
     fs::write(
-        run.join("deployment/diagnostics/fabric-assistant-start.json"),
+        run.join("deployment/diagnostics/fabric-assistant.start.json"),
         json!({
             "operation":"start", "stage":"start", "code":"start_failed", "effects":"unknown",
             "message":"PRIVATE_SENTINEL Cause: openclaw_gateway_start_timeout.",
@@ -83,7 +83,7 @@ fn missing_malformed_oversized_and_non_file_diagnostics_are_explicitly_unavailab
         let document = injected_failure(run.path());
         let path = run
             .path()
-            .join("deployment/diagnostics/fabric-assistant-start.json");
+            .join("deployment/diagnostics/fabric-assistant.start.json");
         match fault {
             "missing" => fs::remove_file(&path).unwrap(),
             "malformed" => fs::write(&path, "PRIVATE_SENTINEL").unwrap(),
@@ -113,7 +113,7 @@ fn unreadable_files_and_symlinks_are_not_published() {
     let document = injected_failure(run.path());
     let path = run
         .path()
-        .join("deployment/diagnostics/fabric-assistant-start.json");
+        .join("deployment/diagnostics/fabric-assistant.start.json");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
     // Privileged runners can read mode-000 files; the no-access case applies
     // where the OS enforces it, while the symlink refusal applies everywhere.
@@ -161,7 +161,7 @@ fn unknown_fields_and_cause_like_private_text_are_withheld() {
         let document = injected_failure(run.path());
         let path = run
             .path()
-            .join("deployment/diagnostics/fabric-assistant-start.json");
+            .join("deployment/diagnostics/fabric-assistant.start.json");
         fs::write(path, json!({"operation":"PRIVATE_SENTINEL", "stage":"PRIVATE_SENTINEL", "code":"PRIVATE_SENTINEL", "effects":"PRIVATE_SENTINEL", "message":message}).to_string()).unwrap();
         let report = collect(run.path(), &document, output.path());
         for field in ["operation", "stage", "code", "effects", "cause"] {
@@ -220,7 +220,7 @@ fn startup_diagnostics_survive_a_later_stop_failure() {
     let document = injected_failure(run.path());
     fs::write(
         run.path()
-            .join("deployment/diagnostics/fabric-assistant-stop.json"),
+            .join("deployment/diagnostics/fabric-assistant.stop.json"),
         json!({"operation":"stop", "code":"stop_failed", "message":"PRIVATE_SENTINEL"}).to_string(),
     )
     .unwrap();
@@ -267,11 +267,10 @@ fn an_old_sibling_record_cannot_impersonate_a_startup_record() {
         "spec:\n  sandboxes:\n    assistant: {}\n    assistant-start: {}\n",
     )
     .unwrap();
-    // The old writer's file for assistant-start occupies the new writer's
-    // startup path for assistant, but has no operation marker.
+    // A malformed startup record without its operation marker is unavailable.
     fs::write(
         run.path()
-            .join("deployment/diagnostics/fabric-assistant-start.json"),
+            .join("deployment/diagnostics/fabric-assistant.start.json"),
         json!({
             "stage":"start", "code":"start_failed", "effects":"unknown",
             "message":"PRIVATE_SENTINEL Cause: openclaw_gateway_start_timeout."

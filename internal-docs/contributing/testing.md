@@ -396,7 +396,7 @@ behavioral coverage, not copying native output into CI.
 Raw messages always say `withheld`. Raw diagnostic JSON, native stderr,
 environment, credentials, deployment state, and unrelated files are never copied
 by this collector or its upload step. Raw messages remain in the deployment's
-private `diagnostics/fabric-SANDBOX-OPERATION.json` files (directory mode 0700,
+private `diagnostics/fabric-SANDBOX.OPERATION.json` files (directory mode 0700,
 file mode 0600 on Unix), and disappear with an ephemeral run. A stop failure
 cannot replace the start file; a later failed start in the same run replaces the
 earlier start. The collector reads the operation-specific format produced by the
