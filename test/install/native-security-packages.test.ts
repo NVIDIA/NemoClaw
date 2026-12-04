@@ -410,7 +410,7 @@ describe("native security package remediation", () => {
     expect(content).toContain(
       "/tmp/nemoclaw-native-security/nemoclaw-python3.13-htmlparser-fix.deb",
     );
-    expect(content).toContain("libssl3t64=3.5.7-1~deb13u3");
+    expect(content).toContain("libssl3t64=3.5.10-1~deb13u1");
     expect(content).toContain("4ff43a8578bda2f14686c67911b64c18e869841973722b1c623b5727491bdaf7");
     expect(content).toContain("[p.feed('') for _ in range(20000)]");
     expect(content).toContain("or sys.exit('empty feeds accumulated pending entries')");
