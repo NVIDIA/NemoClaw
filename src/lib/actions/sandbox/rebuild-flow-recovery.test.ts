@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 
 import { describe, expect, it, vi } from "vitest";
 import { expectNoSandboxDelete } from "../../../../test/helpers/rebuild-delete-assertions";
@@ -19,6 +20,7 @@ import {
   pairingSettlement,
 } from "../../../../test/helpers/rebuild-flow-harness";
 import * as sandboxState from "../../state/sandbox";
+import { loadPresetForAgent, resolveAgentBaselinePolicy } from "../../policy";
 import { textContainsHighConfidenceCredential } from "../../security/credential-filter";
 import { fingerprintSandboxLiveIdentity } from "../../onboard/sandbox-recreate-transaction";
 import {
@@ -355,6 +357,56 @@ describe("rebuildSandbox flow: recovery", () => {
 
     expect(policies.captureRecordedSandboxBasePolicy).not.toHaveBeenCalled();
     expect(recreatedPolicy).toBe(policy);
+  });
+
+  it("recreates a missing sandbox with a narrowed legacy policy and keeps the original", async () => {
+    const document = YAML.parse(resolveAgentBaselinePolicy("openclaw")!.content);
+    const brew = YAML.parse(loadPresetForAgent("brew", { agent: "openclaw" })!);
+    brew.network_policies.brew.endpoints.find(
+      (endpoint: { host: string }) => endpoint.host === "github.com",
+    )!.tls = "skip";
+    brew.network_policies.brew.endpoints.find(
+      (endpoint: { host: string }) => endpoint.host === "raw.githubusercontent.com",
+    )!.tls = "skip";
+    document.network_policies.brew = brew.network_policies.brew;
+    document.network_policies.npm_yarn = YAML.parse(
+      loadPresetForAgent("npm", { agent: "openclaw" })!,
+    ).network_policies.npm_yarn;
+    document.network_policies["openclaw-pricing"] = YAML.parse(
+      loadPresetForAgent("openclaw-pricing", { agent: "openclaw" })!,
+    ).network_policies["openclaw-pricing"];
+    document.network_policies.custom = {
+      endpoints: [{ host: "example.com", port: 443, tls: "skip" }],
+    };
+    const original = YAML.stringify(document);
+    const recoveryManifest = makePreparedRecoveryPolicy(original);
+    const originalPath = path.join(
+      recoveryManifest.backupPath,
+      recoveryManifest.rebuildPolicyHandoff!.file,
+    );
+    let recreatedPolicy = "";
+    const harness = createRebuildFlowHarness({
+      staleRecovery: true,
+      preDeleteLatestManifest: recoveryManifest,
+      onboard: (_session, options) => {
+        recreatedPolicy = fs.readFileSync(String(options.rebuildPolicySourcePath), "utf8");
+      },
+    });
+
+    await expect(
+      harness.rebuildSandbox("alpha", ["--yes"], {
+        throwOnError: true,
+        recoveryManifest,
+      }),
+    ).resolves.toBeUndefined();
+
+    const replacement = YAML.parse(recreatedPolicy);
+    expect(replacement.network_policies.brew).toBeUndefined();
+    expect(replacement.network_policies.npm_yarn).toBeUndefined();
+    expect(replacement.network_policies["openclaw-pricing"]).toBeUndefined();
+    expect(replacement.network_policies.custom).toEqual(document.network_policies.custom);
+    expect(fs.readFileSync(originalPath, "utf8")).toBe(original);
+    expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
   });
 
   it("stops before deletion when the retained pre-upgrade policy changes at the delete edge", async () => {

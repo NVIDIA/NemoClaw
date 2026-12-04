@@ -3195,6 +3195,53 @@ function findEndpointTlsConflicts(networkPolicies: PolicyObject): EndpointTlsCon
     }));
 }
 
+/** Narrow only reviewed OpenClaw preset entries in a retained legacy policy. */
+function narrowRetainedRebuildPolicy(
+  policy: string,
+  agentName?: string | null,
+): { policy: string; removedPresets: string[] } | null {
+  if (agentName && agentName !== "openclaw") return null;
+  const document = YAML.parse(policy);
+  if (!isPolicyDocument(document) || !isPolicyObject(document.network_policies)) return null;
+  const networkPolicies = document.network_policies;
+  const conflicts = findEndpointTlsConflicts(networkPolicies);
+  if (conflicts.length === 0) return null;
+  const involved = new Set(conflicts.flatMap(({ policyKeys }) => policyKeys));
+  const removedPresets: string[] = [];
+  for (const [name, key] of [
+    ["brew", "brew"],
+    ["npm", "npm_yarn"],
+    ["openclaw-pricing", "openclaw-pricing"],
+  ] as const) {
+    if (!involved.has(key) || !Object.hasOwn(networkPolicies, key)) continue;
+    const reviewed = parseNetworkPolicies(loadPresetForAgent(name, { agent: "openclaw" }))?.[key];
+    if (!isPolicyObject(reviewed)) return null;
+    const legacy = structuredClone(reviewed);
+    if (name === "brew" && Array.isArray(legacy.endpoints)) {
+      for (const endpoint of legacy.endpoints) {
+        if (
+          isPolicyObject(endpoint) &&
+          (endpoint.host === "github.com" || endpoint.host === "raw.githubusercontent.com")
+        ) {
+          endpoint.tls = "skip";
+        }
+      }
+    }
+    if (
+      !isDeepStrictEqual(networkPolicies[key], reviewed) &&
+      !(name === "brew" && isDeepStrictEqual(networkPolicies[key], legacy))
+    ) {
+      return null;
+    }
+    delete networkPolicies[key];
+    removedPresets.push(name);
+  }
+  if (removedPresets.length === 0 || findEndpointTlsConflicts(networkPolicies).length > 0) {
+    return null;
+  }
+  return { policy: YAML.stringify(document), removedPresets };
+}
+
 /**
  * Explain why a captured policy cannot be used to recreate a sandbox, or
  * return null when it can. The sandbox is left untouched; the user removes the
@@ -3238,6 +3285,7 @@ function describeRebuildPolicyConflicts(
 export {
   describeRebuildPolicyConflicts,
   findEndpointTlsConflicts,
+  narrowRetainedRebuildPolicy,
   applyPreset,
   applyPresetContent,
   applyPresets,

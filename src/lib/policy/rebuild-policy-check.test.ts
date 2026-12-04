@@ -9,6 +9,7 @@ import {
   findEndpointTlsConflicts,
   loadPresetForAgent,
   mergePresetNamesIntoPolicy,
+  narrowRetainedRebuildPolicy,
   resolveAgentBaselinePolicy,
 } from ".";
 import { parseNetworkPolicies, type PolicyObject } from "./preset-parsing";
@@ -102,5 +103,46 @@ describe("describeRebuildPolicyConflicts", () => {
       "openclaw",
     );
     expect(message).toContain("Change or remove the custom policy entries mirror");
+  });
+});
+
+describe("narrowRetainedRebuildPolicy", () => {
+  it("removes only reviewed conflicting presets from a retained v0.0.93 policy", () => {
+    const original = v0093BalancedPolicy({
+      custom: { endpoints: [{ host: "example.com", port: 443, tls: "skip" }] },
+    });
+    const narrowed = narrowRetainedRebuildPolicy(original, "openclaw");
+    expect(narrowed?.removedPresets).toEqual(["brew", "npm", "openclaw-pricing"]);
+    expect(narrowed && describeRebuildPolicyConflicts("alpha", narrowed.policy)).toBeNull();
+    const before = parseNetworkPolicies(original)!;
+    const after = parseNetworkPolicies(narrowed!.policy)!;
+    expect(after).toEqual(
+      Object.fromEntries(
+        Object.entries(before).filter(
+          ([key]) => !["brew", "npm_yarn", "openclaw-pricing"].includes(key),
+        ),
+      ),
+    );
+  });
+
+  it("refuses to remove an edited preset or a conflicting custom entry", () => {
+    const edited = YAML.parse(v0093BalancedPolicy()) as {
+      network_policies: Record<string, { endpoints: Array<Record<string, unknown>> }>;
+    };
+    edited.network_policies.brew!.endpoints[0]!.host = "custom.example.com";
+    expect(narrowRetainedRebuildPolicy(YAML.stringify(edited), "openclaw")).toBeNull();
+    expect(
+      narrowRetainedRebuildPolicy(
+        v0093BalancedPolicy(
+          { mirror: { endpoints: [{ host: "pypi.org", port: 443, tls: "terminate" }] } },
+          ["brew", "npm", "openclaw-pricing"],
+        ),
+        "openclaw",
+      ),
+    ).toBeNull();
+  });
+
+  it("does not narrow a non-OpenClaw policy", () => {
+    expect(narrowRetainedRebuildPolicy(v0093BalancedPolicy(), "hermes")).toBeNull();
   });
 });

@@ -16,7 +16,11 @@ import type { SandboxMessagingPlan } from "../../messaging";
 import { resolveDockerSnapshotRecreateGpuDevice } from "../../onboard/runtime-provider/snapshot";
 import { secureTempFile } from "../../onboard/temp-files";
 import { readRebuildPolicyHandoff, writeRebuildPolicyHandoff } from "../../state/sandbox";
-import { captureRecordedSandboxBasePolicy, describeRebuildPolicyConflicts } from "../../policy";
+import {
+  captureRecordedSandboxBasePolicy,
+  describeRebuildPolicyConflicts,
+  narrowRetainedRebuildPolicy,
+} from "../../policy";
 import { isSandboxPolicyCredentialFree } from "../../policy/sandbox-policy-validation";
 import type { RebuildBail, RebuildLog } from "./rebuild-credential-preflight";
 import { backupSandboxStateForRebuild, type RebuildSandboxEntry } from "./rebuild-flow-helpers";
@@ -328,12 +332,35 @@ export async function runRebuildBackupPhase(
         retainedPolicy,
         input.sandboxEntry.agent,
       );
-      if (conflict) return input.bail(`${conflict} No sandbox resources were removed.`);
+      if (conflict) {
+        const narrowed = input.staleRecovery
+          ? narrowRetainedRebuildPolicy(retainedPolicy, input.sandboxEntry.agent)
+          : null;
+        if (!narrowed) {
+          return input.bail(
+            input.staleRecovery
+              ? `The retained policy has incompatible TLS routes that NemoClaw cannot safely narrow. The source sandbox is absent. Keep the backup at '${backupManifest.backupPath}'. Create a fresh sandbox under a new name and recover required data from the backup.`
+              : `${conflict} No sandbox resources were removed.`,
+          );
+        }
+        try {
+          backupManifest = writeRebuildPolicyHandoff(backupManifest, narrowed.policy, {
+            retainPreviousFile: true,
+          });
+        } catch (error) {
+          return input.bail(
+            `Cannot retain a narrowed replacement policy: ${error instanceof Error ? error.message : String(error)} The original policy remains in '${backupManifest.backupPath}'.`,
+          );
+        }
+        console.log(
+          `  The source sandbox is absent. Rebuild will omit conflicting preset entries for ${narrowed.removedPresets.join(", ")} from its replacement policy. The original policy remains in '${backupManifest.backupPath}'.`,
+        );
+      }
       transferSourceWindow = true;
       return {
         backupManifest,
         policySourcePath: fs.realpathSync(
-          path.join(backupManifest.backupPath, retainedHandoff.file),
+          path.join(backupManifest.backupPath, backupManifest.rebuildPolicyHandoff!.file),
         ),
         ...(sourceBackupWindow ? { sourceOpenClawDoctorWindow: sourceBackupWindow } : {}),
       };
