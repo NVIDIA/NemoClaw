@@ -29,6 +29,8 @@ pub struct EvidenceReference {
 pub enum Upstream {
     /// An upstream image the assessed image is built from, by digest.
     BaseImage(String),
+    /// Identical package copies inherited from distinct upstream images.
+    BaseImages(Vec<String>),
     /// A lock file at an exact commit of an upstream project, outside
     /// NemoClaw, that pins the package.
     LockFile(EvidenceReference),
@@ -43,12 +45,23 @@ pub struct Exception {
     pub package: String,
     pub version: String,
     pub purl: Option<String>,
+    /// Multiple copies need an explicit count; additional or missing matches fail.
+    #[serde(default = "one_match", skip_serializing_if = "is_one_match")]
+    pub expected_matches: usize,
     pub upstream: Upstream,
     pub origin_evidence: EvidenceReference,
     pub tracking_issue: String,
     pub rationale: String,
     pub valid_from: String,
     pub expires: String,
+}
+
+fn one_match() -> usize {
+    1
+}
+
+fn is_one_match(value: &usize) -> bool {
+    *value == 1
 }
 
 #[derive(Debug, Serialize)]
@@ -223,6 +236,13 @@ pub fn evaluate(
         }
         let upstream = match &entry.upstream {
             Upstream::BaseImage(image) => immutable_image(image) && image != &entry.reference,
+            Upstream::BaseImages(images) => {
+                images.len() >= 2
+                    && images.iter().collect::<BTreeSet<_>>().len() == images.len()
+                    && images
+                        .iter()
+                        .all(|image| immutable_image(image) && image != &entry.reference)
+            }
             Upstream::LockFile(lock_file) => upstream_lock_file(lock_file),
         };
         if !upstream
@@ -230,7 +250,7 @@ pub fn evaluate(
             || !tracking_issue(&entry.tracking_issue)
         {
             return Err(invalid(
-                "requires an upstream base-image digest or upstream lock file, immutable origin evidence and checksum, and a tracking issue",
+                "requires distinct upstream base-image digests or an upstream lock file, immutable origin evidence and checksum, and a tracking issue",
             ));
         }
         let start = OffsetDateTime::parse(&entry.valid_from, &Rfc3339)
@@ -266,9 +286,9 @@ pub fn evaluate(
                     && matches_finding(entry, subject, finding)
             })
             .count();
-        if matches != 1 {
+        if entry.expected_matches == 0 || matches != entry.expected_matches {
             return Err(invalid(
-                "must match exactly one High or Critical finding in the assessed subject",
+                "must match the positive expected_matches count of High or Critical findings in the assessed subject (default 1)",
             ));
         }
     }
@@ -533,6 +553,69 @@ mod tests {
         let evaluated = run(&assessment, &policy(&assessment)).unwrap();
         assert_eq!(evaluated.status, Status::Incomplete);
         assert_eq!(evaluated.matched_exceptions.len(), 1);
+    }
+
+    #[test]
+    fn copies_inherited_from_multiple_images_require_immutable_distinct_sources() {
+        let mut assessment = assessment();
+        let mut candidate = policy(&assessment);
+        let finding = assessment.subjects[0].findings[0].clone();
+        assessment.subjects[0].findings.push(finding);
+        candidate["exceptions"][0]["expected_matches"] = 2.into();
+        let sources = json!([
+            format!("docker.io/library/node@sha256:{}", "a".repeat(64)),
+            format!("ghcr.io/openclaw/openclaw@sha256:{}", "b".repeat(64))
+        ]);
+        candidate["exceptions"][0]["upstream"] = json!({"base_images": sources});
+        assert_eq!(run(&assessment, &candidate).unwrap().status, Status::Passed);
+
+        for sources in [
+            json!([]),
+            json!([
+                format!("docker.io/library/node@sha256:{}", "a".repeat(64)),
+                "node:latest"
+            ]),
+            json!([
+                format!("docker.io/library/node@sha256:{}", "a".repeat(64)),
+                format!("docker.io/library/node@sha256:{}", "a".repeat(64))
+            ]),
+            json!([
+                format!("docker.io/library/node@sha256:{}", "a".repeat(64)),
+                assessment.subjects[0].reference
+            ]),
+        ] {
+            candidate["exceptions"][0]["upstream"] = json!({"base_images": sources});
+            assert!(run(&assessment, &candidate).is_err());
+        }
+    }
+
+    #[test]
+    fn an_explicit_count_covers_only_the_reviewed_number_of_package_copies() {
+        let mut assessment = assessment();
+        let mut candidate = policy(&assessment);
+        candidate["exceptions"][0]["expected_matches"] = 3.into();
+        let finding = assessment.subjects[0].findings[0].clone();
+        assessment.subjects[0].findings = vec![finding.clone(); 3];
+
+        let evaluated = run(&assessment, &candidate).unwrap();
+        assert_eq!(evaluated.status, Status::Passed);
+        assert_eq!(evaluated.blocking_findings, 0);
+        assert_eq!(assessment.subjects[0].findings.len(), 3);
+        assert!(!evaluated.publication_authorized);
+
+        assessment.subjects[0].findings.push(finding);
+        assert!(run(&assessment, &candidate).is_err());
+        assessment.subjects[0].findings.truncate(2);
+        assert!(run(&assessment, &candidate).is_err());
+    }
+
+    #[test]
+    fn a_zero_match_count_cannot_accept_an_unmatched_exception() {
+        let assessment = assessment();
+        let mut candidate = policy(&assessment);
+        candidate["exceptions"][0]["expected_matches"] = 0.into();
+        candidate["exceptions"][0]["advisory"] = "CVE-2026-99999".into();
+        assert!(run(&assessment, &candidate).is_err());
     }
 
     #[test]

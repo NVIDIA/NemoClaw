@@ -49,6 +49,76 @@ kind: Namespace
 metadata:
   name: {{ .Values.modelNamespace }}
 {{- else if eq .Values.part "workloads" }}
+{{- range $sandbox, $volume := .Values.agentStorage }}
+---
+# Approved caller-owned storage, separate from the gateway's managed storage.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $volume.claim }}
+  namespace: {{ $.Values.deploymentNamespace }}
+  labels:
+    openshell.ai/sandbox-attachable: "true"
+    openshell.ai/sandbox-attachable-workspace: {{ $.Values.workspace | quote }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 256Mi
+---
+# Prepare the subpaths as the sandbox identity, never as root. The volume
+# root gets fsGroup access before this Job creates its private children.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $sandbox }}-prepare-data
+  namespace: {{ $.Values.deploymentNamespace }}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 120
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        fsGroupChangePolicy: OnRootMismatch
+{{- if ne $.Values.volumeOwner nil }}
+        runAsUser: {{ $.Values.volumeOwner | int64 }}
+        runAsGroup: {{ $.Values.volumeOwner | int64 }}
+        fsGroup: {{ $.Values.volumeOwner | int64 }}
+{{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prepare
+          image: {{ $.Values.image }}
+          imagePullPolicy: IfNotPresent
+          command: ["sh", "-ec", "umask 077; mkdir -p -- \"$@\"", "prepare"]
+          args:
+{{- range $volume.directories }}
+            - {{ printf "/volume/%s" . | quote }}
+{{- end }}
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 32Mi
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /volume
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $volume.claim }}
+{{- end }}
 {{- if .Values.issuer }}
 # The existing issuer: the SDK's development issuer objects.
 {{- range .Values.issuer.objects }}
