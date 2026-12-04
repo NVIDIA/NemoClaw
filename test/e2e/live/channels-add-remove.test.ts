@@ -34,6 +34,7 @@ import {
   telegramArtifactContainsCredential,
   type OpenClawTelegramState,
 } from "./channels-add-remove-helpers.ts";
+import { channelPlanStateErrors } from "./channels-stop-start-plan-state.ts";
 import { sendWithInstalledTelegramRuntime } from "./messaging-providers-telegram-runtime-proof.ts";
 
 // Preserve the user-visible contract: onboard OpenClaw without messaging,
@@ -163,19 +164,36 @@ function stringArray(value: unknown): string[] {
     : [];
 }
 
-function messagingPlan(): JsonRecord {
-  const state = readSandboxEntry().messaging;
+function messagingPlan(state = readSandboxEntry().messaging): JsonRecord {
   expect(state?.schemaVersion, "messaging state missing or schemaVersion != 1").toBe(1);
   const plan = state?.plan ?? {};
   expect(plan.sandboxName, "messaging.plan.sandboxName mismatch").toBe(SANDBOX_NAME);
   return plan;
 }
 
-function expectHostTelegramConfig(
+function expectTelegramPlanState(
+  plan: JsonRecord,
+  expected: "active" | "removed",
+  context: string,
+) {
+  expect(
+    channelPlanStateErrors(plan, {
+      agent: "openclaw",
+      channelId: "telegram",
+      credentialBindingRequired: true,
+      expected,
+      sandboxName: SANDBOX_NAME,
+    }),
+    context,
+  ).toEqual([]);
+}
+
+function expectActiveHostTelegramPlan(
   context: string,
   requireMention = TELEGRAM_REQUIRE_MENTION,
 ): void {
   const plan = messagingPlan();
+  expectTelegramPlanState(plan, "active", context);
   const channel = planArray(plan, "channels").find((item) => item.channelId === "telegram");
   const inputs = planArray(channel ?? {}, "inputs");
   const inputValue = (id: string): unknown => inputs.find((input) => input.inputId === id)?.value;
@@ -185,38 +203,22 @@ function expectHostTelegramConfig(
   expect(inputValue("requireMention"), `requireMention input mismatch ${context}`).toBe(
     requireMention,
   );
+  expect(channel?.active, `telegram plan active expected true ${context}`).toBe(true);
+  expect(
+    planArray(plan, "credentialBindings").some(
+      (entry) => entry.channelId === "telegram" && entry.providerEnvKey === "TELEGRAM_BOT_TOKEN",
+    ),
+    `telegram TELEGRAM_BOT_TOKEN credential binding missing ${context}`,
+  ).toBe(true);
 }
 
-function expectHostTelegramPlan(expected: "active" | "removed", context: string): void {
+function expectRemovedHostTelegramPlan(context: string): void {
   const state = readSandboxEntry().messaging;
-  const plan =
-    expected === "active" || (state?.schemaVersion === 1 && state.plan) ? messagingPlan() : {};
-  const channels = planArray(plan, "channels");
-  const channel = channels.find((item) => item.channelId === "telegram");
-  const disabledChannels = stringArray(plan.disabledChannels);
-  const credentialBindings = planArray(plan, "credentialBindings");
-
-  if (expected === "active") {
-    expect(channel?.active, `telegram plan active expected true ${context}`).toBe(true);
-    expect(channel?.disabled, `telegram plan disabled unexpectedly true ${context}`).not.toBe(true);
-    expect(
-      credentialBindings.some(
-        (entry) => entry.channelId === "telegram" && entry.providerEnvKey === "TELEGRAM_BOT_TOKEN",
-      ),
-      `telegram TELEGRAM_BOT_TOKEN credential binding missing ${context}`,
-    ).toBe(true);
-    expect(disabledChannels, `telegram unexpectedly disabled ${context}`).not.toContain("telegram");
-    return;
-  }
-
+  if (!state?.plan) return;
+  const plan = messagingPlan(state);
+  expectTelegramPlanState(plan, "removed", context);
+  const channel = planArray(plan, "channels").find((item) => item.channelId === "telegram");
   expect(channel, `telegram still present in messaging.plan.channels ${context}`).toBeUndefined();
-  expect(disabledChannels, `telegram still present in disabledChannels ${context}`).not.toContain(
-    "telegram",
-  );
-  expect(
-    credentialBindings.some((entry) => entry.channelId === "telegram"),
-    `telegram credential binding still present ${context}`,
-  ).toBe(false);
 }
 
 function expectQueuedTelegramRemoval(context: string): void {
@@ -516,8 +518,7 @@ test(
       timeoutMs: COMMAND_TIMEOUT_MS,
     });
     assertExitZero(add, `nemoclaw ${SANDBOX_NAME} channels add telegram`);
-    expectHostTelegramConfig("after channels add");
-    expectHostTelegramPlan("active", "after channels add");
+    expectActiveHostTelegramPlan("after channels add");
 
     // Stage a real sibling provider so the same binding can be refreshed before rebuild.
     const refreshSlack = (artifactName: string) =>
@@ -564,7 +565,10 @@ test(
     expect(resultText(queued)).toContain(
       `Refresh the missing credential identity with 'NEMOCLAW_GATEWAY_PORT=8080 nemoclaw ${SANDBOX_NAME} channels add slack'`,
     );
-    expectHostTelegramConfig("after the forced add queued a new mention setting", queuedMention);
+    expectActiveHostTelegramPlan(
+      "after the forced add queued a new mention setting",
+      queuedMention,
+    );
     expect(await readSandboxId(sandbox, SANDBOX_NAME, "phase-3-id-after-queued-add")).toBe(
       beforeRebuildId,
     );
@@ -656,8 +660,7 @@ test(
       replacementId,
     );
     await expectProvider(host, "present", "phase-4-provider-get-after-add");
-    expectHostTelegramConfig("after add+rebuild");
-    expectHostTelegramPlan("active", "after add+rebuild");
+    expectActiveHostTelegramPlan("after add+rebuild");
 
     const fakeTelegram = await startFakeDockerApi(host, cleanup.add.bind(cleanup), {
       kind: "telegram",
@@ -749,7 +752,7 @@ test(
       attempts: 12,
       delayMs: 5_000,
     });
-    expectHostTelegramPlan("removed", "after remove rebuild");
+    expectRemovedHostTelegramPlan("after remove rebuild");
 
     progress.phase("validate Telegram removal");
     const removedTelegram = await readOpenClawTelegramState(

@@ -261,6 +261,19 @@ describe("channels add --force rebuild offer (#14072)", () => {
     });
   });
 
+  it("queues a conflict-free forced add after an unrecognized rebuild answer", async () => {
+    arrangeSandboxes(BOB_SLACK);
+    vi.mocked(store.prompt).mockResolvedValue("nope");
+    const offeredRebuild = vi.spyOn(policyChannelDependencies, "rebuildSandboxAcceptingConflicts");
+
+    await addSandboxChannel("alpha", { channel: "telegram", force: true });
+
+    expect(alpha.messaging?.plan.channels.map(({ channelId }) => channelId)).toContain("telegram");
+    expect(policyChannelDependencies.rebuildSandbox).not.toHaveBeenCalled();
+    expect(offeredRebuild).not.toHaveBeenCalled();
+    expect(output()).toContain("Run 'nemoclaw alpha rebuild' when you are ready to apply");
+  });
+
   it.each([
     { mode: "non-interactive", env: "1", answer: "" },
     { mode: "declined", env: "", answer: "n" },
