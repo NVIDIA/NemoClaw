@@ -10,6 +10,8 @@ It does not pull or run images, update the database, change registry resources, 
 This command supplies the raw assessment for [#13523](https://github.com/NVIDIA/NemoClaw/issues/13523).
 The separate release controller evaluates reviewed exceptions and controls disclosure and publication.
 
+Use the [release skill](../../.agents/skills/nemoclaw-maintainer-release/SKILL.md) to run this assessment as part of candidate preparation or release follow-through.
+
 ## Preparing the Inputs
 
 Use the pinned Rust toolchain from [build prerequisites](../../docs/build-deploy/build.md) and a verified Grype 0.121.3 binary.
