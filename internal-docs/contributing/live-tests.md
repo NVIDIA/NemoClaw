@@ -283,8 +283,9 @@ To recover a failed DGX run, set `run` to its retained directory and `case_id` t
 its selected case ID. Before any recovery attempt, confirm that the original
 runner job and supervisor have stopped. Always inspect the owned host's process
 tree and command working directories to establish that this run's scenario,
-CLI, OpenTofu, and provider workers have exited, including workers in other
-process groups and workers from earlier destroy or cache-recovery attempts.
+CLI, OpenTofu, provider, and cleanup command processes have exited, including
+workers in other process groups and workers from earlier destroy, cache
+recovery, or retained-resource removal attempts.
 The scenario's `reports/processes.json` receipt covers only the scenario; even
 `stopped == true` cannot confirm a subsequent destroy attempt has stopped. A
 missing parent or an available deployment lock alone does not establish this.
@@ -323,6 +324,25 @@ WSL guest once that lane is available:
 NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
   "$executable" hcl_live::model_cache_cleanup --exact --ignored --nocapture
 ```
+
+For attempts that created run-owned Docker resources, finish recovery by
+verifying the UID-scoped purge. `reports/retained-cleanup.json` reports
+`succeeded: true` only after the purge command completes. A missing, invalid, or
+false receipt requires verification and recovery even when destroy and cache
+recovery succeeded; the one-minute cutoff can leave a partial purge. Repeat the
+worker checks above before retrying. With the original document and executable,
+remove the remaining resources through the same UID-scoped cleanup and record
+its outcome:
+
+```bash
+printf '%s\n' '{"succeeded":false}' > "$run/reports/retained-cleanup.json" && \
+NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
+  "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture && \
+  printf '%s\n' '{"succeeded":true}' > "$run/reports/retained-cleanup.json"
+```
+
+Docker refuses removal of running containers or volumes still in use. A failed
+purge preserves its incomplete result for the host owner to investigate.
 
 ## Spark and Fabric
 

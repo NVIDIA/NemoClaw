@@ -383,6 +383,8 @@ jobs:
           if [[ ! -d $state ]]; then
             if [[ ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
               ! jq -e '.started == false and .stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null; then
+              mkdir -p "$NEMOCLAW_HCL_RUN/reports"
+              printf '%s\n' '{"succeeded":false,"state":"unavailable"}' > "$NEMOCLAW_HCL_RUN/reports/cleanup.json"
               echo "::error::Deployment state is missing; preserve this run until its deployment history is verified"
               exit 1
             fi
@@ -425,7 +427,9 @@ jobs:
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -d $NEMOCLAW_HCL_RUN/deployment ]] || exit 0
           executable="$GITHUB_WORKSPACE/.build/e2e"
           if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          printf '%s\n' '{"succeeded":false}' > "$NEMOCLAW_HCL_RUN/reports/retained-cleanup.json"
           "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture
+          printf '%s\n' '{"succeeded":true}' > "$NEMOCLAW_HCL_RUN/reports/retained-cleanup.json"
       # Reports hold outcomes only; requests, replies, state, and credentials stay on the runner.
       - name: Upload observations and cleanup receipt
         if: always()

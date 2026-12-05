@@ -1143,6 +1143,58 @@ fn missing_hardware_state_does_not_prove_deployment_never_started() {
             allowed,
             "persistent={persistent} started={started}: missing state cannot authorize hardware cache recovery"
         );
+        let cleanup = root.path().join("reports/cleanup.json");
+        if persistent && started {
+            let receipt: Value = serde_json::from_slice(
+                &fs::read(cleanup).expect("unavailable state must be reported"),
+            )
+            .unwrap();
+            assert_eq!(receipt["succeeded"], false);
+            assert_eq!(receipt["state"], "unavailable");
+        } else {
+            assert!(
+                !cleanup.exists(),
+                "a verified no-op must not report failed state cleanup"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_resource_purge_reports_success_only_after_its_command_finishes() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    let script = workflow_script(
+        "hcl-e2e.yml",
+        "e2e",
+        "Remove this hardware run's retained Docker resources",
+    );
+    for status in [1, 0] {
+        let root = tempfile::tempdir().unwrap();
+        let run = root.path().join("run");
+        fs::create_dir_all(run.join("deployment")).unwrap();
+        fs::create_dir_all(run.join("reports")).unwrap();
+        fs::create_dir(root.path().join(".build")).unwrap();
+        let executable = root.path().join(".build/e2e");
+        fs::write(&executable, format!("#!/bin/sh\nexit {status}\n")).unwrap();
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", &run)
+            .env("GITHUB_WORKSPACE", root.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), status == 0);
+        let receipt: Value = serde_json::from_slice(
+            &fs::read(run.join("reports/retained-cleanup.json"))
+                .expect("purge must report its own outcome"),
+        )
+        .unwrap();
+        assert_eq!(
+            receipt["succeeded"],
+            status == 0,
+            "destroy and cache receipts cannot establish final purge completion"
+        );
     }
 }
 
