@@ -290,7 +290,8 @@ The scenario's `reports/processes.json` receipt covers only the scenario; even
 missing parent or an available deployment lock alone does not establish this.
 If ownership or process completion is uncertain, preserve the run and ask the
 host owner to recover it; do not start destroy or bypass locks. Once shutdown
-is established, use the original executables:
+is established, if this run has an existing deployment record, use the original
+executables:
 
 ```bash
 "$run/bundle/bin/nemoclaw" destroy --output json --progress off --state-dir "$run/deployment" && \
@@ -298,8 +299,22 @@ NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run
   "$run/e2e" hcl_live::docker_cleanup --exact --ignored --nocapture
 ```
 
+Without a deployment record, a missing directory alone does not prove that
+deployment never began. Automatic cleanup of a persistent run stops unless the
+supervisor confirms the scenario was never started. For a cache claim created
+before deployment, the host owner may use the cache-only recovery command below
+after establishing from the original failure output and complete command
+history that no deployment command has run, and completing the worker checks
+above. For example, cache preparation or `tofu init` may have failed before
+`tofu test` started. Skip SDK destroy and state-based Docker verification only
+for that verified history; the cache helper recovers this run's UID claims
+without a deployment record and still protects live references. If deployment
+activity cannot be ruled out, preserve the state, resources, and cache journals
+for the host owner to recover; do not treat missing state as a fresh run.
+
 For a retained run with the host cache installed, release its mount after SDK
-destroy and independent Docker cleanup succeed. Set `document` and `executable`
+destroy and independent Docker cleanup succeed, or through the verified
+pre-deployment recovery path above. Set `document` and `executable`
 to its original bound configuration and E2E executable. DGX retains them at
 `$run/case.yaml` and `$run/e2e`. RTX Spark recovery must run inside the same owned
 WSL guest once that lane is available:

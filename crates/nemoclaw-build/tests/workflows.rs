@@ -1117,6 +1117,37 @@ fn hardware_destroy_waits_for_confirmed_process_shutdown() {
 
 #[cfg(unix)]
 #[test]
+fn missing_hardware_state_does_not_prove_deployment_never_started() {
+    use std::process::Command;
+    let script = workflow_script("hcl-e2e.yml", "e2e", "Destroy");
+    for (persistent, started, allowed) in [
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("reports")).unwrap();
+        fs::write(
+            root.path().join("reports/processes.json"),
+            serde_json::json!({"started":started,"stopped":true}).to_string(),
+        )
+        .unwrap();
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", root.path())
+            .env("NEMOCLAW_HCL_PERSISTENT", persistent.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            allowed,
+            "persistent={persistent} started={started}: missing state cannot authorize hardware cache recovery"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn cache_recovery_requires_a_completed_destroy_even_after_the_scenario_stopped() {
     use std::{os::unix::fs::PermissionsExt, process::Command};
     let script = workflow_script(

@@ -380,7 +380,14 @@ jobs:
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
           state="$NEMOCLAW_HCL_RUN/deployment"
-          [[ -d $state ]] || exit 0
+          if [[ ! -d $state ]]; then
+            if [[ ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
+              ! jq -e '.started == false and .stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null; then
+              echo "::error::Deployment state is missing; preserve this run until its deployment history is verified"
+              exit 1
+            fi
+            exit 0
+          fi
           jq -e '.stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null
           destroyed=false
           if "$NEMOCLAW_TEST_BUNDLE/bin/nemoclaw" destroy --output json --progress off --state-dir "$state" \
