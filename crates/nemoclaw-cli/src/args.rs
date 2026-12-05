@@ -103,6 +103,13 @@ pub(crate) enum Command {
         #[arg(long)]
         docker_desktop: bool,
     },
+    /// Hand the deployment over, once, to a new OpenTofu project in HCL with its OpenTofu state.
+    #[command(after_help = "Examples:\n  nemoclaw handover --output spark-tofu")]
+    Handover {
+        /// New or empty directory for the project and the deployment's OpenTofu state.
+        #[arg(short, long, value_name = "DIR")]
+        output: PathBuf,
+    },
     /// Export observed configuration without secret values.
     #[command(after_help = "Examples:\n  nemoclaw export --output spark.yaml\n  nemoclaw export")]
     Export {
@@ -125,6 +132,7 @@ impl Command {
                 *output
             }
             Self::Compile { .. }
+            | Self::Handover { .. }
             | Self::Export { .. }
             | Self::Onboard { .. }
             | Self::OpenShell { .. } => OutputFormat::Text,
@@ -278,6 +286,38 @@ mod tests {
                 ErrorKind::MissingRequiredArgument
             );
         }
+    }
+
+    /// Handover writes the project from the saved deployment, so it takes no
+    /// document, only the project's directory.
+    #[test]
+    fn handover_requires_an_output_directory_and_takes_no_document() {
+        let cli = Cli::try_parse_from(["nemoclaw", "handover", "--output", "spark-tofu"]).unwrap();
+        assert!(matches!(
+            &cli.command,
+            Command::Handover { output } if output.as_path() == std::path::Path::new("spark-tofu")
+        ));
+        assert_eq!(cli.command.output_format(), OutputFormat::Text);
+        assert_eq!(
+            Cli::try_parse_from(["nemoclaw", "handover"])
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::MissingRequiredArgument
+        );
+        assert_eq!(
+            Cli::try_parse_from([
+                "nemoclaw",
+                "handover",
+                "spark.yaml",
+                "--output",
+                "spark-tofu"
+            ])
+            .err()
+            .unwrap()
+            .kind(),
+            ErrorKind::UnknownArgument
+        );
     }
 
     #[test]

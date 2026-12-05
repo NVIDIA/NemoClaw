@@ -21,6 +21,12 @@ pub(crate) enum CommandResult {
         output: std::path::PathBuf,
         files: Vec<String>,
     },
+    /// The project directory `handover` moved the deployment's state to, and
+    /// the files it wrote there; none when it only finished moving the state.
+    HandedOver {
+        output: std::path::PathBuf,
+        files: Vec<String>,
+    },
     Authored {
         path: Option<std::path::PathBuf>,
         missing_credentials: Vec<(String, &'static str)>,
@@ -170,6 +176,13 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             return Ok(CommandResult::Export(Box::new(
                 deployment.export(cancel).await?,
             )));
+        }
+        Command::Handover { output } => {
+            let project = deployment.hand_over(&output, cancel).await?;
+            return Ok(CommandResult::HandedOver {
+                output,
+                files: project.files.into_keys().collect(),
+            });
         }
         Command::Destroy { .. } => {
             *read = saved_intent(&state_dir);

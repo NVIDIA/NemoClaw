@@ -17,7 +17,7 @@ They are implementation details for identifying retained state, not a manual edi
 
 | Location under the state directory | Purpose |
 |---|---|
-| `intent.json` | Desired document, ownership generations, digest, and operation progress |
+| `intent.json` | Desired document, ownership generations, digest, operation progress, and the project a [handover](../reference/cli.md#handing-a-deployment-over-to-hcl) moved the deployment to |
 | `deployment.lock` | Excludes concurrent NemoClaw operations on this state directory |
 | `terraform.tfstate` | OpenTofu resource state and durable bindings |
 | `main.tf.json`, `providers.tfrc` | SDK-generated graph and provider configuration |
@@ -314,3 +314,4 @@ To [evaluate NemoClaw Agent Configs alongside NemoClaw v0](../get-started/migrat
 The platform owns transfer of mounted native data.
 A copied volume doesn't move deployment ownership or establish compatibility with another harness version.
 Moving deployment state to another host is unqualified, and native conversation continuity depends on Fabric and the selected harness.
+To manage the deployment from your own OpenTofu project instead of the CLI, [hand it over](../reference/cli.md#handing-a-deployment-over-to-hcl); every command then refuses its state directory.
