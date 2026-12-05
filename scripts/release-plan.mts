@@ -183,9 +183,16 @@ function main(): void {
 
   run("git", ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
 
-  const semverTags = readRemoteSemverTags();
+  const remoteTags = readRemoteSemverTags();
+  if (remoteTags.some(({ name }) => name === options.version)) {
+    throw new Error(`Remote tag already exists: ${options.version}`);
+  }
+  const mainCommits = new Set(run("git", ["rev-list", "origin/main"]).trim().split("\n"));
+  const semverTags = remoteTags.filter(({ object, commit }) =>
+    mainCommits.has(commit ?? object ?? ""),
+  );
   if (semverTags.length === 0) {
-    throw new Error("No remote semver tags found");
+    throw new Error("No remote semver tags found in origin/main history");
   }
 
   const previousTag = semverTags[0].name;
@@ -193,9 +200,6 @@ function main(): void {
   const previousTagCommit = semverTags[0].commit;
   if (!previousTagObject || !previousTagCommit) {
     throw new Error(`Latest remote release tag must be annotated: ${previousTag}`);
-  }
-  if (semverTags.some(({ name }) => name === options.version)) {
-    throw new Error(`Remote tag already exists: ${options.version}`);
   }
   if (compareSemverDescending(options.version, previousTag) >= 0) {
     throw new Error(`Release tag ${options.version} must be newer than ${previousTag}`);

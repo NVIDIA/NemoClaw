@@ -252,14 +252,20 @@ if ! highest_remote_semver="$(
           process.stderr.write("Remote tag already exists: " + requested + "\n");
           process.exit(2);
         }
-        const sorted = [...tags].sort((left, right) => {
-          for (let index = 0; index < 3; index += 1) {
-            if (left[1].parts[index] !== right[1].parts[index]) {
-              return left[1].parts[index] > right[1].parts[index] ? -1 : 1;
+        const { execFileSync } = require("node:child_process");
+        const mainCommits = new Set(execFileSync("git", ["rev-list", "origin/main"], {
+          encoding: "utf8",
+        }).trim().split("\n"));
+        const sorted = [...tags]
+          .filter(([, entry]) => mainCommits.has(entry.commit ?? entry.object))
+          .sort((left, right) => {
+            for (let index = 0; index < 3; index += 1) {
+              if (left[1].parts[index] !== right[1].parts[index]) {
+                return left[1].parts[index] > right[1].parts[index] ? -1 : 1;
+              }
             }
-          }
-          return 0;
-        });
+            return 0;
+          });
         if (sorted.length === 0) process.exit(3);
         const [name, entry] = sorted[0];
         if (!entry.object || !entry.commit) {
