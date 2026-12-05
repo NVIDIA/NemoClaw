@@ -361,6 +361,7 @@ export async function waitForTunnelLifecycleReady(
   if (
     validPid &&
     !wrongTarget &&
+    !inspectedProcess &&
     (classification === "cloudflare" ||
       (classification === "unknown" &&
         start.exitCode !== 0 &&

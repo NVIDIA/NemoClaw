@@ -228,6 +228,16 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
     expect(deps.skip).not.toHaveBeenCalled();
   });
 
+  it("rejects a live PID mismatch even when the log reports a Cloudflare error", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    const deps = fixture({ alive: true, statusUrl: tunnelUrl, statusPid: 9999 });
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
+  });
+
   it("returns the verified live PID and URL without cleanup", async () => {
     const deps = fixture({ alive: true, statusUrl: tunnelUrl });
     const result = await waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot);
@@ -283,9 +293,10 @@ describe("tunnel lifecycle readiness wiring", () => {
             openshell: () => shellResult({ stdout: "e2e-tunnel-life Ready\n" }),
             curl: () =>
               shellResult({
-                stdout: args.includes(tunnelUrl)
-                  ? "<title>OpenClaw Control</title>\n__HTTP_CODE:200\n"
-                  : "200",
+                stdout:
+                  args.at(-1) === tunnelUrl
+                    ? "<title>OpenClaw Control</title>\n__HTTP_CODE:200\n"
+                    : "200",
               }),
           };
           return (responses[command] ?? shellResult)();
