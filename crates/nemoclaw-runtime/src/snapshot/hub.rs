@@ -455,6 +455,65 @@ mod tests {
         assert_eq!(requests[0], requests[1], "retry the same pinned inventory");
     }
     #[tokio::test]
+    async fn retries_a_partial_model_file_and_validates_the_complete_blob() {
+        let (fixture, requests, task) = super::super::tests::server(vec![
+            response("200 OK", &info().to_string()),
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{".into(),
+            response("200 OK", "{}"),
+        ])
+        .await;
+        let client = Client::at(&fixture.base_url).unwrap();
+        let result = client.resolve("another/model", &"a".repeat(40)).await;
+        task.abort();
+        let manifest = result.unwrap();
+        let config = manifest
+            .files
+            .iter()
+            .find(|file| file.name == "config.json")
+            .unwrap();
+        assert_eq!(config.sha256, hex(Sha256::digest(b"{}")));
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[1], requests[2], "retry only the partial blob");
+    }
+    #[tokio::test]
+    async fn rejects_permanent_inventory_errors_and_malformed_json_after_one_request() {
+        for first in [
+            response("401 Unauthorized", ""),
+            response("403 Forbidden", ""),
+            response("404 Not Found", ""),
+            response("501 Not Implemented", ""),
+            response("200 OK", "{"),
+        ] {
+            let (fixture, requests, task) = super::super::tests::server(vec![
+                first,
+                response("200 OK", &info().to_string()),
+                response("200 OK", "{}"),
+            ])
+            .await;
+            let client = Client::at(&fixture.base_url).unwrap();
+            let result = client.resolve("another/model", &"a".repeat(40)).await;
+            task.abort();
+            assert!(result.is_err());
+            assert_eq!(requests.lock().unwrap().len(), 1);
+        }
+    }
+    #[tokio::test]
+    async fn weight_download_does_not_retry_a_temporary_error() {
+        let (fixture, requests, task) = super::super::tests::server(vec![
+            response("503 Service Unavailable", ""),
+            response("200 OK", "abc"),
+        ])
+        .await;
+        let client = Client::at(&fixture.base_url).unwrap();
+        let result = client
+            .download("another/model", &"a".repeat(40), "model.safetensors")
+            .await;
+        task.abort();
+        assert!(result.is_err());
+        assert_eq!(requests.lock().unwrap().len(), 1);
+    }
+    #[tokio::test]
     async fn selected_commit_resolves_without_weights_then_downloads_and_reuses_exact_snapshot() {
         let requests = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen = requests.clone();
@@ -661,15 +720,17 @@ mod tests {
         );
         assert_pinned_and_safe(&message);
 
-        let (client, _, task) = super::super::tests::server(vec![
+        let (client, requests, task) = super::super::tests::server(vec![
             "HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"sha\":".into();
             3
         ])
         .await;
         let message = resolution_error(&client).await;
-        task.await.unwrap();
+        task.abort();
         assert!(message.contains("partial response"), "{message}");
         assert!(message.contains("inventory"), "{message}");
+        assert!(message.contains("after 3 attempts"), "{message}");
+        assert_eq!(requests.lock().unwrap().len(), 3);
         assert_pinned_and_safe(&message);
     }
     /// Accept one connection and read its request head.

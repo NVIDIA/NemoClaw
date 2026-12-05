@@ -49,7 +49,11 @@ pub(crate) async fn prepare(
         }
         None => {
             report("downloading", "resolving selected immutable model", 0)?;
-            tokio::select! { ()=cancel.cancelled()=>return Err(Error::Cancelled), m=hf::resolve_manifest(service)=>m? }
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(Error::Cancelled),
+                manifest = hf::resolve_manifest(service) => manifest?,
+            }
         }
     };
     let verified = snapshot::ModelManifest::read(&model)?
