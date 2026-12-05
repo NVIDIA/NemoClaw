@@ -17,7 +17,9 @@
 # its tests. Each binary's override in the contract profile in
 # .config/nextest.toml must use its test_seconds as the slow-timeout period.
 
-# Each of the two unit test partitions. Before the split, the whole suite took
+# Each unit test partition: three on Linux AMD64, two elsewhere. Two AMD64
+# partitions reached 30.4-31.7 s on December 4; three keep the 30 s limit.
+# Before the split, the whole suite took
 # 35 to 47 s on linux_amd64 in v1 runs from November 20 and 21, with the slowest
 # test at 5.3 s; split into two slices, the slowest of those runs would have
 # taken about 24 s per partition.
