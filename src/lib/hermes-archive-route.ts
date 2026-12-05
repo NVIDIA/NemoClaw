@@ -19,9 +19,9 @@ import { fixedNativeProviderForAttachment } from "./inference/native-provider/fi
 
 /** Registered provider and authorized agent endpoint used by archive sanitation. */
 export type HermesRegisteredRoute = Readonly<{
-  provider?: string | null;
-  endpointUrl?: string | null;
-}>;
+  provider: string;
+  endpointUrl: string;
+}> | null;
 
 function hermesArchiveEndpoint(value: string): string {
   const raw = /^https?:\/\/([^/]+)(\/.*)?$/iu.exec(value);
@@ -42,31 +42,27 @@ export function hermesRegisteredRoute(
   selection: Parameters<typeof customNativeProviderForSelection>[0],
 ): HermesRegisteredRoute {
   const { provider, endpointUrl: logicalEndpointUrl } = selection;
+  if (!provider) return null;
   try {
-    const logicalEndpoint = logicalEndpointUrl && hermesArchiveEndpoint(logicalEndpointUrl);
+    // Check the original spelling before a provider projects it to the agent endpoint.
+    if (logicalEndpointUrl != null) hermesArchiveEndpoint(logicalEndpointUrl);
     const customDefinition = customNativeProviderForSelection(selection);
     const attachment = selection.nativeHostedProviderAttachment;
-    let attachmentEndpoint = attachment?.endpointUrl;
-    if (attachment !== undefined && !customDefinition) {
-      const definition = fixedNativeProviderForAttachment(attachment);
-      if (definition.logicalProvider !== provider) return { provider, endpointUrl: null };
-      attachmentEndpoint = definition.endpointUrl ?? hostedNativeProvider(provider)?.endpoint;
-    } else if (!attachment && provider === "hermes-provider") {
-      const defaultEndpoint = hostedNativeProvider(provider)!.endpoint;
-      return {
-        provider,
-        endpointUrl:
-          logicalEndpoint == null || logicalEndpoint === defaultEndpoint ? defaultEndpoint : null,
-      };
+    if (customDefinition) {
+      // The binding checks the logical endpoint, API and credential name, and
+      // supplies the agent projection (for example /team -> /team/v1).
+      if (logicalEndpointUrl && !nativeHostedAgentConfig(provider, logicalEndpointUrl)) return null;
+      return { provider, endpointUrl: hermesArchiveEndpoint(customDefinition.endpoint) };
     }
-    // The binding owner checks the logical endpoint, API and credential name,
-    // then supplies the agent projection (for example /team -> /team/v1).
-    if (
-      customDefinition &&
-      logicalEndpointUrl &&
-      !nativeHostedAgentConfig(provider, logicalEndpointUrl)
-    )
-      return { provider, endpointUrl: null };
+    const attached =
+      attachment === undefined ? undefined : fixedNativeProviderForAttachment(attachment);
+    // NVIDIA uses its own registration field, separate from hosted attachments.
+    if (attached && (attached.logicalProvider !== provider || provider === "nvidia-prod"))
+      return null;
+    const fixedEndpoint =
+      provider === "nvidia-prod"
+        ? NVIDIA_HOSTED_NATIVE_ENDPOINT
+        : (attached?.endpointUrl ?? hostedNativeProvider(provider)?.endpoint);
     const legacyAgentEndpointUrl =
       !attachment && logicalEndpointUrl
         ? resolveCustomAgentEndpoint(
@@ -75,26 +71,15 @@ export function hermesRegisteredRoute(
             resolveAgentInferenceApi("hermes", provider, selection.preferredInferenceApi ?? null),
           )
         : logicalEndpointUrl;
-    // customDefinition.endpointUrl is the agent endpoint written to Hermes.
-    // customDefinition.custom.endpointUrl is the logical binding: Anthropic
-    // OpenAI APIs project /team to /team/v1 only in the agent endpoint.
-    const agentEndpoints = (
-      customDefinition
-        ? [customDefinition.endpointUrl]
-        : [legacyAgentEndpointUrl, attachmentEndpoint]
-    )
+    const agentEndpoints = [legacyAgentEndpointUrl, attachment?.endpointUrl, fixedEndpoint]
       .filter((endpoint): endpoint is string => endpoint !== null && endpoint !== undefined)
       .map(hermesArchiveEndpoint);
     const agentEndpointUrl = agentEndpoints[0];
-    return {
-      provider,
-      endpointUrl:
-        agentEndpointUrl && agentEndpoints.every((endpoint) => endpoint === agentEndpointUrl)
-          ? agentEndpointUrl
-          : null,
-    };
+    return agentEndpointUrl && agentEndpoints.every((endpoint) => endpoint === agentEndpointUrl)
+      ? { provider, endpointUrl: agentEndpointUrl }
+      : null;
   } catch {
-    return { provider, endpointUrl: null };
+    return null;
   }
 }
 
@@ -114,22 +99,22 @@ export function hermesManagedRouteReference(
   baseUrl: unknown,
   registered?: HermesRegisteredRoute,
 ): { endpoint: string; template: string } | null {
-  if (registered !== undefined && registered.provider !== provider) return null;
-  if (provider === "nvidia-prod") {
-    return { endpoint: NVIDIA_HOSTED_NATIVE_ENDPOINT, template: NVIDIA_INFERENCE_PLACEHOLDER };
-  }
-  const fixed = HOSTED_NATIVE_PROVIDERS.find((entry) => entry.logicalProvider === provider);
-  if (fixed && provider !== "hermes-provider") {
-    return { endpoint: fixed.endpoint, template: `\${${fixed.credentialEnv}}` };
-  }
   if (typeof baseUrl !== "string") return null;
   try {
     const endpoint = hermesArchiveEndpoint(baseUrl);
     if (
-      (registered !== undefined && registered.endpointUrl !== endpoint) ||
-      nativeLocalCredentialReference(provider, baseUrl)
+      registered !== undefined &&
+      (registered?.provider !== provider || registered.endpointUrl !== endpoint)
     )
       return null;
+    if (provider === "nvidia-prod") {
+      return { endpoint: NVIDIA_HOSTED_NATIVE_ENDPOINT, template: NVIDIA_INFERENCE_PLACEHOLDER };
+    }
+    const fixed = HOSTED_NATIVE_PROVIDERS.find((entry) => entry.logicalProvider === provider);
+    if (fixed && provider !== "hermes-provider") {
+      return { endpoint: fixed.endpoint, template: `\${${fixed.credentialEnv}}` };
+    }
+    if (nativeLocalCredentialReference(provider, baseUrl)) return null;
     // Reuse the writer's provider and endpoint restrictions.
     const hosted = nativeHostedAgentConfig(provider, baseUrl);
     return hosted ? { endpoint: baseUrl, template: `\${${hosted.credentialEnv}}` } : null;

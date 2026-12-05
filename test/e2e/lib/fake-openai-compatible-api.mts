@@ -136,7 +136,9 @@ function isAuthOk(req: IncomingMessage): boolean {
 }
 
 function requestPath(req: IncomingMessage): string {
-  return URL.parse(req.url || "/", "http://fake-openai-compatible.local")?.pathname ?? "";
+  const target = req.url ?? "";
+  // POST receipts attest to the exact request target. Discovery probes may carry a query.
+  return req.method === "POST" ? target : target.split("?", 1)[0]!;
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer | null> {

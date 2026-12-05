@@ -266,6 +266,56 @@ describe("Hermes custom hosted rebuild evidence", () => {
     }
   });
 
+  it("rejects a noncanonical wire path before a successful hosted POST", async () => {
+    const progress = startTestProgress("Hermes chat path", ["serve endpoint", "read receipts"], {
+      logLine: () => {},
+    });
+    const fixture = await startFakeOpenAiCompatibleServer({
+      progress,
+      apiKey: "fixture-key",
+      requireAuth: true,
+    });
+    try {
+      const url = new URL(fixture.baseUrl + "/chat/completions");
+      const headers = { authorization: "Bearer fixture-key", "content-type": "application/json" };
+      const body = JSON.stringify({ model: "custom-model" });
+      const execShell = vi.fn(async () => {
+        // Pass the wire target separately so the client does not normalize its path.
+        const request = http.request(url, {
+          method: "POST",
+          path: "/v1/./chat/completions",
+          headers,
+        });
+        const response = once(request, "response");
+        request.end(body);
+        const [reply] = await response;
+        reply.resume();
+        const canonical = await fetch(url, { method: "POST", headers, body });
+        await canonical.text();
+        return result();
+      });
+      await expect(
+        expectHermesEndpointTurn({
+          endpoint: fixture,
+          sandbox: { execShell } as unknown as SandboxClient,
+          hostedUrl: url,
+          requireFirstChat: true,
+          model: "custom-model",
+          artifactName: "replacement",
+          redactionValues: [],
+          onEvidence: vi.fn(),
+        }),
+      ).rejects.toThrow();
+      expect(fixture.postArrivals()).toMatchObject([
+        { method: "POST", path: "(unsupported)", rejectedStatus: 404 },
+        { method: "POST", path: "/v1/chat/completions", auth: "ok", model: "custom-model" },
+      ]);
+    } finally {
+      await fixture.close();
+      progress.stop();
+    }
+  });
+
   it("uses the first arrival when two hosted POSTs finish in reverse order", async () => {
     const progress = startTestProgress(
       "Hermes arrival order",

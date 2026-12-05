@@ -50,12 +50,14 @@ function writeSandboxRegistry(
   route: {
     provider: string;
     endpointUrl?: string;
+    fixedAttachment?: ReturnType<typeof hostedNativeProvider>;
     attachmentEndpointUrl?: string;
     preferredInferenceApi?: string | null;
   } = { provider: "p" },
 ): void {
   const definition =
-    route.attachmentEndpointUrl === undefined
+    route.fixedAttachment ??
+    (route.attachmentEndpointUrl === undefined
       ? undefined
       : route.provider === "hermes-provider"
         ? {
@@ -70,7 +72,7 @@ function writeSandboxRegistry(
               resolveAgentInferenceApi(agent, route.provider, "openai-completions"),
             credentialEnv: CUSTOM_CREDENTIAL_ENVS[route.provider as keyof typeof CUSTOM_ENDPOINTS],
             allowedIps: ["8.8.8.8"],
-          });
+          }));
   const stateRoot = path.join(TMP_HOME, ".nemoclaw");
   fs.mkdirSync(stateRoot, { recursive: true });
   fs.writeFileSync(
@@ -477,15 +479,37 @@ describe("complete native-home machine authority", () => {
   });
 
   it.each([
-    ...CUSTOM_PROVIDERS.map((provider) => ({
-      provider,
-      baseUrl: CUSTOM_ENDPOINTS[provider],
+    ...[
+      ...CUSTOM_PROVIDERS.map((provider) => ({ provider, baseUrl: CUSTOM_ENDPOINTS[provider] })),
+      { provider: "hermes-provider", baseUrl: "https://portal.example.test/v1" },
+      { provider: "hermes-provider", baseUrl: "https://inference-api.nousresearch.com/v1" },
+      { provider: "openai-api", baseUrl: hostedNativeProvider("openai-api")!.endpoint },
+    ].map((route) => ({
+      ...route,
+      registration: { endpointUrl: "https://other.example/v1" },
+      reason: "conflicting endpoint",
+      expected: "[STRIPPED_BY_MIGRATION]",
     })),
-    { provider: "hermes-provider", baseUrl: "https://portal.example.test/v1" },
-    { provider: "hermes-provider", baseUrl: "https://inference-api.nousresearch.com/v1" },
+    {
+      provider: "openai-api",
+      baseUrl: hostedNativeProvider("openai-api")!.endpoint,
+      registration: {
+        endpointUrl: "https://other.example/v1",
+        fixedAttachment: hostedNativeProvider("openai-api")!,
+      },
+      reason: "conflicting fixed attachment",
+      expected: "[STRIPPED_BY_MIGRATION]",
+    },
+    {
+      provider: "openai-api",
+      baseUrl: hostedNativeProvider("openai-api")!.endpoint,
+      registration: {},
+      reason: "default registration",
+      expected: "${OPENAI_API_KEY}",
+    },
   ])(
-    "strips a $provider reference when the registered endpoint differs (#14300)",
-    ({ provider, baseUrl }) => {
+    "checks the $provider archive against the $reason (#14300)",
+    ({ provider, baseUrl, registration, expected }) => {
       const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-custom-registry-"));
       try {
         const nativeRoot = path.join(fixture, "native-home");
@@ -500,7 +524,7 @@ describe("complete native-home machine authority", () => {
         fs.writeFileSync(path.join(nativeRoot, ".hermes/config.yaml"), JSON.stringify(config));
         writeSandboxRegistry("hermes-custom-registry", "hermes", {
           provider,
-          endpointUrl: "https://other.example/v1",
+          ...registration,
         });
 
         const backup = sandboxState.backupSandboxState("hermes-custom-registry", {
@@ -512,9 +536,9 @@ describe("complete native-home machine authority", () => {
           const restored = parseYaml(
             fs.readFileSync(path.join(root, ".hermes/config.yaml"), "utf8"),
           );
-          expect(restored.model.api_key).toBe("[STRIPPED_BY_MIGRATION]");
-          expect(restored.providers[provider].api_key).toBe("[STRIPPED_BY_MIGRATION]");
-          expect(restored.custom_providers[0].api_key).toBe("[STRIPPED_BY_MIGRATION]");
+          expect(restored.model.api_key).toBe(expected);
+          expect(restored.providers[provider].api_key).toBe(expected);
+          expect(restored.custom_providers[0].api_key).toBe(expected);
         });
       } finally {
         fs.rmSync(fixture, { recursive: true, force: true });

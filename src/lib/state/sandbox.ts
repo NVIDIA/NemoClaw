@@ -1599,7 +1599,7 @@ export function sanitizeMachineLocalArchiveConfig(
   archivePath: string,
   maxBytes = NATIVE_STATE_CAPTURE_MAX_BYTES,
   deadlineMs?: number,
-  registered: HermesRegisteredRoute = {},
+  registered: HermesRegisteredRoute = null,
 ): string | null {
   const hermesTarget = ".hermes/.env";
   const openClawDatabaseTargets = new Set([

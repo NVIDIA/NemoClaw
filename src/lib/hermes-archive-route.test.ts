@@ -62,7 +62,32 @@ describe("Hermes archive route authority", () => {
     });
     expect(hermesManagedRouteReference(provider, baseUrl, registered)).toBeNull();
     expect(hermesManagedRouteReference(provider, baseUrl)).toBeNull();
-    expect(hermesRegisteredRoute({ provider, endpointUrl: baseUrl }).endpointUrl).toBeNull();
+    expect(hermesRegisteredRoute({ provider, endpointUrl: baseUrl })).toBeNull();
+  });
+
+  it.each([
+    ["nvidia-prod", "https://integrate.api.nvidia.com/v1"],
+    ["openai-api", "https://api.openai.com/v1"],
+    ["gemini-api", "https://generativelanguage.googleapis.com/v1beta/openai/"],
+  ])("requires a valid registration for the fixed %s endpoint", (provider, baseUrl) => {
+    const reference = (selection: Parameters<typeof hermesRegisteredRoute>[0]) =>
+      hermesManagedRouteReference(provider, baseUrl, hermesRegisteredRoute(selection));
+    const other = hostedNativeProvider("openrouter-api")!;
+    expect(reference({ provider })).toEqual(hermesManagedRouteReference(provider, baseUrl));
+    expect(reference({ provider, endpointUrl: baseUrl })?.endpoint).toBe(baseUrl);
+    expect(reference({ provider, endpointUrl: "https://other.example/v1" })).toBeNull();
+    expect(reference({ provider, endpointUrl: "invalid-endpoint" })).toBeNull();
+    expect(
+      reference({
+        provider,
+        nativeHostedProviderAttachment: {
+          schemaVersion: 1,
+          profileId: other.profileId,
+          providerName: other.providerName,
+          providerId: "provider-id",
+        },
+      }),
+    ).toBeNull();
   });
 
   it("uses the fixed Hermes endpoint when its attachment omits the endpoint", () => {
@@ -268,7 +293,7 @@ describe("Hermes archive route authority", () => {
       const selection = selectionFor(provider, api, `https://host.example.test${logicalPath}`);
       selection.endpointUrl = "https://other.example.test/team";
       const registered = hermesRegisteredRoute(selection);
-      expect(registered).toEqual({ provider, endpointUrl: null });
+      expect(registered).toBeNull();
       expect(
         hermesManagedRouteReference(provider, `https://host.example.test${agentPath}`, registered),
       ).toBeNull();
