@@ -10,6 +10,9 @@ use std::{
 };
 use tokio::time::{Instant, sleep_until, timeout_at};
 
+#[cfg(test)]
+mod tests;
+
 const MAX_ATTEMPTS: u8 = 3;
 
 pub(super) struct FailedAttempt {
@@ -31,12 +34,12 @@ pub(super) fn retryable_status(status: StatusCode) -> bool {
 }
 
 pub(super) fn retryable_transport(error: &Error) -> bool {
-    if error.is_timeout() {
-        return true;
-    }
-    // A connection error can also be a TLS or DNS error. Only retry known
-    // transient socket errors, including ones wrapped by the TLS connector.
-    let mut cause: &(dyn StdError + 'static) = error;
+    error.is_timeout() || retryable_socket_error(error)
+}
+
+// A connection error can also be a TLS or DNS error. Only retry known
+// transient socket errors, including ones wrapped by the TLS connector.
+fn retryable_socket_error(mut cause: &(dyn StdError + 'static)) -> bool {
     loop {
         let io_error = cause.downcast_ref::<io::Error>();
         if io_error.is_some_and(|error| {
@@ -46,6 +49,7 @@ pub(super) fn retryable_transport(error: &Error) -> bool {
                     | ErrorKind::ConnectionRefused
                     | ErrorKind::ConnectionReset
                     | ErrorKind::BrokenPipe
+                    | ErrorKind::TimedOut
                     | ErrorKind::UnexpectedEof
             )
         }) {
@@ -97,9 +101,9 @@ where
     loop {
         attempts += 1;
         let error = match timeout_at(deadline, attempt()).await {
-            Ok(Ok(bytes)) => return Ok(bytes),
+            Ok(Ok(bytes)) if Instant::now() < deadline => return Ok(bytes),
             Ok(Err(error)) => error,
-            Err(_) => return Err((timed_out(), attempts)),
+            Ok(Ok(_)) | Err(_) => return Err((timed_out(), attempts)),
         };
         let Some(retry_after) = error.retry_after.filter(|_| attempts < MAX_ATTEMPTS) else {
             return Err((error, attempts));
