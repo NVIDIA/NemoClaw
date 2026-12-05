@@ -1069,6 +1069,54 @@ fn workflow_script(file: &str, job: &str, step: &str) -> String {
 
 #[cfg(unix)]
 #[test]
+fn hardware_destroy_waits_for_confirmed_process_shutdown() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    let script = workflow_script("hcl-e2e.yml", "e2e", "Destroy");
+    for stopped in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let run = root.path().join("run");
+        fs::create_dir_all(run.join("deployment")).unwrap();
+        fs::create_dir_all(run.join("reports")).unwrap();
+        fs::create_dir_all(root.path().join("bundle/bin")).unwrap();
+        fs::create_dir_all(root.path().join(".build")).unwrap();
+        fs::write(
+            run.join("reports/processes.json"),
+            serde_json::json!({"started":true,"stopped":stopped}).to_string(),
+        )
+        .unwrap();
+        for (path, content) in [
+            (
+                root.path().join("bundle/bin/nemoclaw"),
+                "#!/bin/sh\ntouch \"$NEMOCLAW_HCL_RUN/mutated\"\nprintf '{\"outcome\":\"destroyed\"}\\n'\n",
+            ),
+            (root.path().join(".build/e2e"), "#!/bin/sh\nexit 0\n"),
+        ] {
+            fs::write(&path, content).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", &run)
+            .env("NEMOCLAW_TEST_BUNDLE", root.path().join("bundle"))
+            .env("GITHUB_WORKSPACE", root.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            stopped,
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            run.join("mutated").exists(),
+            stopped,
+            "an uncertain process must retain its deployment"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn the_hardware_plan_keeps_every_selected_arm64_target() {
     use std::{os::unix::fs::PermissionsExt, process::Command};
 

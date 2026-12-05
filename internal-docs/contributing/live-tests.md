@@ -217,6 +217,22 @@ Both targets release any model-cache mount first; shared host model files remain
 Failed teardown leaves resources for recovery. Later attempts use fresh UIDs and
 volumes; do not reapply an old attempt's state after cleanup.
 
+The HCL job keeps its 60-minute limit. Its first step starts a 45-minute
+execution window that includes artifact downloads and image preparation. A
+supervisor refuses to start the scenario after that window expires; otherwise,
+it interrupts the scenario's process group at the deadline and allows up to two
+minutes for commands to finish saving state. Destroy runs only after the
+supervisor confirms shutdown in `reports/processes.json`. A forced stop or
+missing receipt leaves shutdown unconfirmed and preserves the run. GitHub can
+forcibly terminate a manually cancelled supervisor before it confirms shutdown;
+that also requires recovery rather than an automatic destroy.
+
+Destroy, model-cache recovery, and retained-resource removal have limits of
+five, two, and one minute, respectively. Missing or invalid deployment state
+produces a failed `reports/cleanup.json` with `state: unavailable`; it cannot
+establish successful cleanup. These checks preserve the original scenario
+failure and never remove another run's deployment to make a host available.
+
 For persistent Nemotron vLLM cases, host provisioning can install the root-owned
 `/usr/local/libexec/colorunner-model-cache` helper. A successful cold run publishes
 its verified model files. Subsequent runs mount those files read-only into a

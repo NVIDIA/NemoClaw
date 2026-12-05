@@ -36,6 +36,68 @@ use std::{
     time::Duration,
 };
 
+/// Keep cancellation handling outside the scenario's process. Its local-exec
+/// commands must finish saving state before another step attempts destroy.
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "live: supervises one HCL case and records whether cleanup can proceed"]
+async fn supervised_case() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tokio::signal::unix::{SignalKind, signal};
+    let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
+    let reports = run.join("reports");
+    fs::create_dir_all(&reports).unwrap();
+    let receipt = |started, stopped| {
+        let mut file = tempfile::NamedTempFile::new_in(&reports).unwrap();
+        serde_json::to_writer(&mut file, &json!({"started":started,"stopped":stopped})).unwrap();
+        file.persist(reports.join("processes.json")).unwrap();
+    };
+    // Fail closed if the supervisor itself is killed before it can confirm
+    // shutdown; never turn missing or partial evidence into permission to clean.
+    receipt(true, false);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let remaining = var("NEMOCLAW_HCL_DEADLINE")
+        .map(|value| {
+            Duration::from_secs(
+                value
+                    .parse::<u64>()
+                    .expect("a Unix deadline")
+                    .saturating_sub(now),
+            )
+        })
+        .unwrap_or(Duration::from_secs(45 * 60));
+    let mut interrupt = signal(SignalKind::interrupt()).unwrap();
+    let mut terminate = signal(SignalKind::terminate()).unwrap();
+    let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["hcl_live::case", "--exact", "--ignored", "--nocapture"]);
+    let outcome = nemoclaw_build::ci::supervised::run(
+        &mut command,
+        remaining,
+        Duration::from_secs(120),
+        async {
+            tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+        },
+    )
+    .await
+    .expect("cannot supervise live case; preserve this run");
+    receipt(outcome.started, outcome.stopped);
+    assert!(
+        outcome.stopped,
+        "command shutdown unconfirmed; preserve this run"
+    );
+    assert!(
+        !outcome.interrupted,
+        "live case interrupted or its execution window expired"
+    );
+    assert!(
+        outcome.status.is_some_and(|status| status.success()),
+        "live case failed"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "live: needs NEMOCLAW_TEST_BUNDLE, NEMOCLAW_HCL_CASE, NEMOCLAW_HCL_RUN, Docker, and the case's images and credentials"]
 async fn case() {
@@ -367,6 +429,14 @@ fn docker_cleanup() {
             && rows[0]["State"]["ExitCode"] == 0;
     }
     let volumes = nemoclaw_e2e::state::docker_volumes(&run.join("deployment"));
+    if volumes.is_err() {
+        fs::write(
+            run.join("reports/cleanup.json"),
+            json!({"succeeded":false,"state":"unavailable"}).to_string(),
+        )
+        .unwrap();
+    }
+    let volumes = volumes.expect("deployment state unavailable; preserve this run");
     for (kind, expected) in [
         ("volume", volumes),
         ("network", vec![format!("{workspace}-network")]),

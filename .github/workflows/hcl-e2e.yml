@@ -204,6 +204,8 @@ jobs:
       NEMOCLAW_HCL_CASE: ${{ matrix.case }}
       NEMOCLAW_TEST_BUNDLE: ${{ github.workspace }}/dist/${{ needs.cases.outputs.platform }}
     steps:
+      - name: Reserve time for command shutdown and cleanup
+        run: echo "NEMOCLAW_HCL_DEADLINE=$(( $(date +%s) + 45 * 60 ))" >> "$GITHUB_ENV"
       - name: Recheck the copied PR head
         if: startsWith(github.ref, 'refs/heads/pull-request/')
         env:
@@ -369,15 +371,17 @@ jobs:
         env:
           # Only the cases that read the key receive it.
           NVIDIA_INFERENCE_API_KEY: ${{ contains(fromJSON(needs.cases.outputs.cases).nvidia_key, matrix.case) && secrets.NVIDIA_API_KEY || '' }}
-        run: '"$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture'
-      # A cancelled or timed-out job still runs this step; the test's process does not survive.
+        run: '"$GITHUB_WORKSPACE/.build/e2e" hcl_live::supervised_case --exact --ignored --nocapture'
+      # Cleanup requires the supervisor's confirmation, including after cancellation.
       - name: Destroy
         id: destroy
         if: always()
+        timeout-minutes: 5
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
           state="$NEMOCLAW_HCL_RUN/deployment"
           [[ -d $state ]] || exit 0
+          jq -e '.stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null
           destroyed=false
           if "$NEMOCLAW_TEST_BUNDLE/bin/nemoclaw" destroy --output json --progress off --state-dir "$state" \
             > "$NEMOCLAW_HCL_RUN/reports/destroy.json" &&
@@ -389,12 +393,17 @@ jobs:
       - name: Release this run's cached model mount
         id: model_cache_cleanup
         if: always() && needs.cases.outputs.persistent == 'true'
+        timeout-minutes: 2
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -f ${NEMOCLAW_HCL_DOCUMENT:-} ]] || exit 0
+          receipt="$NEMOCLAW_HCL_RUN/reports/processes.json"
+          jq -e '.stopped == true' "$receipt" > /dev/null
+          if jq -e '.started == false' "$receipt" > /dev/null; then exit 0; fi
           executable="$GITHUB_WORKSPACE/.build/e2e"
           if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
           "$executable" hcl_live::model_cache_cleanup --exact --ignored --nocapture
       - name: Remove this hardware run's retained Docker resources
+        timeout-minutes: 1
         if: >-
           always() && steps.destroy.outcome == 'success' &&
           steps.model_cache_cleanup.outcome == 'success' &&
