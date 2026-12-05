@@ -331,6 +331,13 @@ export async function waitForTunnelLifecycleReady(
     await sleep(1_000);
   }
 
+  const finalCommand = validPid
+    ? await host.command("ps", ["-ww", "-p", String(pid), "-o", "args="], {
+        artifactName: `cloudflared-command-line-after-${stage}-failure`,
+        env: buildAvailabilityProbeEnv(),
+        timeoutMs: COMMAND_TIMEOUT_MS,
+      })
+    : undefined;
   // Capture the current invocation's log before recovery or fixture cleanup can remove evidence.
   const logPath = getCloudflaredLogPath(stateRoot);
   const log = logPath ? fs.readFileSync(logPath, "utf8") : "";
@@ -345,12 +352,23 @@ export async function waitForTunnelLifecycleReady(
     start,
     pid: validPid ? pid : null,
     command,
+    finalCommand,
     status,
     classification,
   });
 
   const inspectedProcess = command?.exitCode === 0 && command.stdout.trim().length > 0;
   const wrongTarget = inspectedProcess && !targetMatches;
+  // Keep unavailable or contradictory observations as failures, rather than external skips.
+  const processExited =
+    finalCommand?.exitCode === 1 &&
+    !finalCommand.timedOut &&
+    finalCommand.signal === null &&
+    finalCommand.stdout.trim() === "" &&
+    finalCommand.stderr.trim() === "";
+  const statusStopped =
+    status?.exitCode === 0 &&
+    /cloudflared\s+\((?:stale PID(?: file| \d+)?|stopped)\)/i.test(resultText(status));
   await bestEffortRecovery(() =>
     host.nemoclaw(["tunnel", "stop"], {
       artifactName: `tunnel-stop-after-${stage}-failure`,
@@ -361,7 +379,8 @@ export async function waitForTunnelLifecycleReady(
   if (
     validPid &&
     !wrongTarget &&
-    !inspectedProcess &&
+    processExited &&
+    statusStopped &&
     (classification === "cloudflare" ||
       (classification === "unknown" &&
         start.exitCode !== 0 &&

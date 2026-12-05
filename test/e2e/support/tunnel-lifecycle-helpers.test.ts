@@ -238,6 +238,62 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
     expect(deps.skip).not.toHaveBeenCalled();
   });
 
+  it("classifies a child that exits during status polling as external", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    const deps = fixture();
+    deps.host.command.mockResolvedValueOnce(
+      shellResult({ stdout: "cloudflared tunnel --url http://localhost:18790" }),
+    );
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[Cloudflare fault]") });
+    expect(deps.skip).toHaveBeenCalledOnce();
+    expect(deps.host.command).toHaveBeenCalledTimes(2);
+  });
+
+  it("retains a wrong target observed before the child exits", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    const deps = fixture();
+    deps.host.command.mockResolvedValueOnce(
+      shellResult({ stdout: "cloudflared tunnel --url http://localhost:18789" }),
+    );
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+    );
+    expect(result.error).toMatchObject({
+      message: expect.stringContaining("registered dashboard port 18790"),
+    });
+    expect(deps.skip).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { exitCode: 1, stderr: "process inspection denied" },
+    { exitCode: 127 },
+    { exitCode: null, timedOut: true },
+    { exitCode: 0 },
+  ])("rejects inconclusive process exit evidence: %j", async (probe) => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    const deps = fixture();
+    deps.host.command.mockResolvedValue(shellResult(probe));
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
+  });
+
+  it("rejects absent process evidence contradicted by running status", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    const deps = fixture({ alive: true });
+    deps.host.command.mockResolvedValue(shellResult({ exitCode: 1 }));
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
+  });
+
   it("returns the verified live PID and URL without cleanup", async () => {
     const deps = fixture({ alive: true, statusUrl: tunnelUrl });
     const result = await waitForTunnelLifecycleReady(deps, shellResult(), stage, stateRoot);
