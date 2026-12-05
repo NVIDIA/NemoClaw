@@ -394,8 +394,14 @@ jobs:
         id: model_cache_cleanup
         if: always() && needs.cases.outputs.persistent == 'true'
         timeout-minutes: 2
+        env:
+          NEMOCLAW_HCL_DESTROY_OUTCOME: ${{ steps.destroy.outcome }}
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -f ${NEMOCLAW_HCL_DOCUMENT:-} ]] || exit 0
+          if [[ ${NEMOCLAW_HCL_DESTROY_OUTCOME:-} != success ]]; then
+            echo "::error::Destroy did not complete; preserve this run for recovery"
+            exit 1
+          fi
           receipt="$NEMOCLAW_HCL_RUN/reports/processes.json"
           jq -e '.stopped == true' "$receipt" > /dev/null
           if jq -e '.started == false' "$receipt" > /dev/null; then exit 0; fi

@@ -1117,6 +1117,55 @@ fn hardware_destroy_waits_for_confirmed_process_shutdown() {
 
 #[cfg(unix)]
 #[test]
+fn cache_recovery_requires_a_completed_destroy_even_after_the_scenario_stopped() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    let script = workflow_script(
+        "hcl-e2e.yml",
+        "e2e",
+        "Release this run's cached model mount",
+    );
+    let root = tempfile::tempdir().unwrap();
+    let run = root.path().join("run");
+    fs::create_dir_all(run.join("reports")).unwrap();
+    fs::create_dir_all(root.path().join(".build")).unwrap();
+    fs::write(run.join("case.yaml"), "").unwrap();
+    fs::write(
+        run.join("reports/processes.json"),
+        r#"{"started":true,"stopped":true}"#,
+    )
+    .unwrap();
+    let executable = root.path().join(".build/e2e");
+    fs::write(
+        &executable,
+        "#!/bin/sh\ntouch \"$NEMOCLAW_HCL_RUN/recovered\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
+    for outcome in ["failure", "cancelled", "skipped", "", "success"] {
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", &run)
+            .env("NEMOCLAW_HCL_DOCUMENT", run.join("case.yaml"))
+            .env("NEMOCLAW_HCL_DESTROY_OUTCOME", outcome)
+            .env("GITHUB_WORKSPACE", root.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            outcome == "success",
+            "{outcome}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            run.join("recovered").exists(),
+            outcome == "success",
+            "cache recovery must not race an uncertain destroy"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn the_hardware_plan_keeps_every_selected_arm64_target() {
     use std::{os::unix::fs::PermissionsExt, process::Command};
 
