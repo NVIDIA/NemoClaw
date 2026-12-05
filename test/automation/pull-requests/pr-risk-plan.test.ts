@@ -130,7 +130,7 @@ describe("deterministic PR risk plan", () => {
     },
   );
 
-  it.each(["security-posture", "network-policy", "jetson-nvmap-gpu"])(
+  it.each(["security-posture", "network-policy"])(
     "classifies %s as manual-only when the controller rejects the job",
     (jobId) => {
       expect(isPrE2eManualControllerJob(jobId)).toBe(false);

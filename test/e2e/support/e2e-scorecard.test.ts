@@ -520,7 +520,7 @@ describe("E2E scorecard", () => {
             status: "completed",
           },
           { conclusion: "success", name: "cloud / inner", status: "completed" },
-          { conclusion: "skipped", name: "jetson-nvmap-gpu", status: "completed" },
+          { conclusion: "skipped", name: "manual-hardware-job", status: "completed" },
           {
             conclusion: "success",
             name: "mcp-bridge-dev",
@@ -528,7 +528,7 @@ describe("E2E scorecard", () => {
           },
           { conclusion: "success", name: "report-to-pr", status: "completed" },
         ],
-        explicitOnlyJobNames: ["jetson-nvmap-gpu", "mcp-bridge-dev"],
+        explicitOnlyJobNames: ["manual-hardware-job", "mcp-bridge-dev"],
         explicitlySelected: ["mcp-bridge-dev"],
         metaJobNames: ["generate-matrix", "report-to-pr", "scorecard"],
         needs: {},
@@ -581,14 +581,14 @@ describe("E2E scorecard", () => {
     expect(
       scorecardJobs.summarizeJobs({
         apiJobs: null,
-        explicitOnlyJobNames: ["jetson-nvmap-gpu", "mcp-bridge-dev"],
-        explicitlySelected: ["jetson-nvmap-gpu"],
+        explicitOnlyJobNames: ["manual-hardware-job", "mcp-bridge-dev"],
+        explicitlySelected: ["manual-hardware-job"],
         metaJobNames: ["generate-matrix", "report-to-pr", "scorecard"],
         needs: {
           "generate-matrix": { result: "success" },
           cloud: { result: "success" },
           malformed: { result: "timed_out" },
-          "jetson-nvmap-gpu": { result: "skipped" },
+          "manual-hardware-job": { result: "skipped" },
           "mcp-bridge-dev": { result: "skipped" },
           "report-to-pr": { result: "success" },
         },
