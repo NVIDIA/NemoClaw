@@ -2658,6 +2658,21 @@ def canonical_cli_baseline_settled(paired, pending):
     admin_token_scopes = {
         'operator.admin', 'operator.pairing', 'operator.read', 'operator.write',
     }
+
+    def settled_request_scopes(device, expected):
+        if not exact_string_set(device.get('scopes'), expected):
+            return False
+        # `openclaw devices list --json` strips `approvedScopes` via redactPairedDevice;
+        # when present (unredacted state), still require it to match exactly.
+        return 'approvedScopes' not in device or exact_string_set(device.get('approvedScopes'), expected)
+
+    def single_operator_token(tokens):
+        if isinstance(tokens, dict) and set(tokens) == {'operator'}:
+            return tokens.get('operator')
+        if isinstance(tokens, list) and len(tokens) == 1:
+            return tokens[0]
+        return None
+
     candidates = [
         device for device in paired
         if isinstance(device, dict)
@@ -2668,16 +2683,12 @@ def canonical_cli_baseline_settled(paired, pending):
         and device.get('role') == 'operator'
         and exact_string_set(device.get('roles'), {'operator'})
         and (
-            (
-                exact_string_set(device.get('scopes'), baseline_request_scopes)
-                and exact_string_set(device.get('approvedScopes'), baseline_request_scopes)
-            )
+            settled_request_scopes(device, baseline_request_scopes)
             or (
                 # An explicit admin approval can persist across a rebuild.
                 # Recognizing its exact settled shape only controls polling;
                 # the watcher still never approves operator.admin requests.
-                exact_string_set(device.get('scopes'), admin_request_scopes)
-                and exact_string_set(device.get('approvedScopes'), admin_request_scopes)
+                settled_request_scopes(device, admin_request_scopes)
             )
         )
     ]
@@ -2690,8 +2701,7 @@ def canonical_cli_baseline_settled(paired, pending):
         if exact_string_set(device.get('scopes'), admin_request_scopes)
         else baseline_token_scopes
     )
-    tokens = device.get('tokens')
-    operator = tokens.get('operator') if isinstance(tokens, dict) and set(tokens) == {'operator'} else None
+    operator = single_operator_token(device.get('tokens'))
     if (
         not device_id
         or not isinstance(operator, dict)
