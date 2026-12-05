@@ -254,6 +254,38 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  # Qualification publication must not gate lifecycle archives or their consumers.
+  fabric-retention:
+    name: Fabric diagnostic retention qualification
+    if: inputs.unit && inputs.platform == 'linux_amd64'
+    runs-on: ${{ inputs.build-runner || inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.14"
+      - uses: ./.github/actions/setup-rust
+        with:
+          platform: ${{ inputs.platform }}
+          save-cache: "false"
+      - name: Qualify safe Fabric report retention after an injected failure
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          NEMOCLAW_TEST_DIAGNOSTICS_RECEIPT: ${{ github.workspace }}/target/diagnostics-qualification
+        run: >-
+          cargo nextest run --locked --package nemoclaw-build --test integration
+          -E 'test(=ci_lifecycle::live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_removed)'
+      - name: Upload safe Fabric retention qualification
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fabric-retention-qualification-${{ inputs.platform }}-${{ github.run_attempt }}
+          path: target/diagnostics-qualification/startup.json
+          if-no-files-found: error
+          retention-days: 14
+
   # The unit tests' second partition, on its own runner. The suite keeps the
   # hosted runners' few vCPUs busy, so each partition takes about half its
   # time and stays within its budget on slower runners. This job compiles the
