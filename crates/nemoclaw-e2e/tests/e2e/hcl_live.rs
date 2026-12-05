@@ -38,7 +38,7 @@ use std::{
 
 /// Keep cancellation handling outside the scenario's process. Its local-exec
 /// commands must finish saving state before another step attempts destroy.
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 #[tokio::test]
 #[ignore = "live: supervises one HCL case and records whether cleanup can proceed"]
 async fn supervised_case() {

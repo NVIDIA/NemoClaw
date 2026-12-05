@@ -17,6 +17,9 @@ pub struct Outcome {
     pub interrupted: bool,
 }
 
+/// Run in a dedicated supervisor process. On Linux, adopt orphaned descendants
+/// so a worker's separate process group cannot hide an unfinished state save.
+/// Other Unix systems observe only the original group; HCL CI runs on Linux.
 pub async fn run(
     command: &mut Command,
     remaining: Duration,
@@ -31,11 +34,13 @@ pub async fn run(
             interrupted: true,
         });
     }
+    let mut descendants = Descendants::new()?;
     let mut child = command.process_group(0).kill_on_drop(true).spawn()?;
     let pid = Pid::from_raw(
         i32::try_from(child.id().expect("a spawned child has an ID")).map_err(io::Error::other)?,
     );
     let mut group = Group(Some(pid));
+    descendants.exclude(pid);
     let (mut status, mut interrupted) = tokio::select! {
         result = child.wait() => (Some(result?), false),
         () = tokio::time::sleep(remaining) => (None, true),
@@ -43,14 +48,20 @@ pub async fn run(
     };
     // The test's parent can exit while local-exec commands are still saving
     // deployment state. Signal and drain the whole owned group before destroy.
-    if interrupted || group.alive()? {
+    let orphaned = descendants.alive(None)?;
+    if interrupted || group.alive()? || orphaned {
         interrupted = true;
         group.signal(Signal::SIGINT)?;
         let drained = tokio::time::timeout(grace, async {
             if status.is_none() {
                 status = Some(child.wait().await?);
             }
-            while group.alive()? {
+            loop {
+                let group_alive = group.alive()?;
+                let orphaned = descendants.alive(Some(Signal::SIGINT))?;
+                if !group_alive && !orphaned {
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             Ok::<_, io::Error>(())
@@ -63,6 +74,13 @@ pub async fn run(
                 // saved its state. Keep cleanup disabled and preserve recovery.
                 group.signal(Signal::SIGKILL)?;
                 let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(1), async {
+                    while descendants.alive(Some(Signal::SIGKILL))? {
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                    Ok::<_, io::Error>(())
+                })
+                .await;
                 return Ok(Outcome {
                     status,
                     started: true,
@@ -79,6 +97,90 @@ pub async fn run(
         stopped: true,
         interrupted,
     })
+}
+
+#[cfg(target_os = "linux")]
+struct Descendants {
+    excluded: std::collections::BTreeSet<i32>,
+    interrupted: std::collections::BTreeSet<i32>,
+}
+#[cfg(target_os = "linux")]
+impl Descendants {
+    fn children() -> io::Result<std::collections::BTreeSet<i32>> {
+        let mut children = std::collections::BTreeSet::new();
+        for task in std::fs::read_dir("/proc/self/task")? {
+            let path = task?.path().join("children");
+            let text = match std::fs::read_to_string(path) {
+                Ok(text) => text,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            for pid in text.split_whitespace() {
+                children.insert(pid.parse().map_err(io::Error::other)?);
+            }
+        }
+        Ok(children)
+    }
+    fn new() -> io::Result<Self> {
+        let excluded = Self::children()?;
+        nix::sys::prctl::set_child_subreaper(true).map_err(io::Error::other)?;
+        Ok(Self {
+            excluded,
+            interrupted: Default::default(),
+        })
+    }
+    fn exclude(&mut self, pid: Pid) {
+        self.excluded.insert(pid.as_raw());
+    }
+    fn alive(&mut self, signal: Option<Signal>) -> io::Result<bool> {
+        use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
+        let mut alive = false;
+        for pid in Self::children()?.difference(&self.excluded) {
+            let child = Pid::from_raw(*pid);
+            match waitpid(child, Some(WaitPidFlag::WNOHANG)) {
+                Ok(WaitStatus::StillAlive) => {
+                    alive = true;
+                    if let Some(signal) = signal
+                        && (signal == Signal::SIGKILL || self.interrupted.insert(*pid))
+                    {
+                        // Interrupt the adopted worker itself. OpenTofu owns
+                        // its providers' shutdown and state persistence.
+                        match nix::sys::signal::kill(child, signal) {
+                            Ok(()) | Err(Errno::ESRCH) => {}
+                            Err(error) => return Err(io::Error::other(error)),
+                        }
+                    }
+                }
+                Ok(_) | Err(Errno::ECHILD) => {}
+                Err(error) => return Err(io::Error::other(error)),
+            }
+        }
+        // A child can exit while this snapshot is being reaped, handing us
+        // another generation of workers. Observe that adoption before success.
+        Ok(alive
+            || Self::children()?
+                .difference(&self.excluded)
+                .next()
+                .is_some())
+    }
+}
+#[cfg(target_os = "linux")]
+impl Drop for Descendants {
+    fn drop(&mut self) {
+        let _ = self.alive(Some(Signal::SIGKILL));
+    }
+}
+#[cfg(not(target_os = "linux"))]
+struct Descendants;
+#[cfg(not(target_os = "linux"))]
+impl Descendants {
+    fn new() -> io::Result<Self> {
+        Ok(Self)
+    }
+    fn exclude(&mut self, _: Pid) {}
+    fn alive(&mut self, _: Option<Signal>) -> io::Result<bool> {
+        Ok(false)
+    }
 }
 
 struct Group(Option<Pid>);
@@ -114,6 +216,71 @@ mod tests {
     };
     use std::{fs, path::Path};
 
+    // Subreaper ownership belongs to a dedicated supervisor process. Keep
+    // these tests separate from other unit tests that also launch commands.
+    fn isolated(name: &str) -> bool {
+        if std::env::var("NEMOCLAW_SUPERVISOR_TEST").as_deref() == Ok(name) {
+            return false;
+        }
+        assert!(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    &format!("ci::supervised::tests::{name}"),
+                    "--nocapture"
+                ])
+                .env("NEMOCLAW_SUPERVISOR_TEST", name)
+                .status()
+                .unwrap()
+                .success()
+        );
+        true
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_orphaned_worker_in_another_group_finishes_before_cleanup() {
+        if isolated("an_orphaned_worker_in_another_group_finishes_before_cleanup") {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "ci::supervised::tests::command_fixture",
+                "--nocapture",
+            ])
+            .env("NEMOCLAW_STOP_FIXTURE", "escaped-parent")
+            .env("NEMOCLAW_STOP_ROOT", root);
+        let outcome = run(
+            &mut command,
+            Duration::from_secs(5),
+            Duration::from_secs(1),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        // Keep a failing regression run from leaving its worker behind.
+        if !root.join("saved").exists() {
+            let pid: i32 = fs::read_to_string(root.join("worker"))
+                .unwrap()
+                .parse()
+                .unwrap();
+            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+        assert!(outcome.stopped);
+        assert_eq!(
+            fs::read_to_string(root.join("saved")).unwrap(),
+            "state saved"
+        );
+        fs::File::open(root.join("lock"))
+            .unwrap()
+            .try_lock()
+            .expect("cleanup must acquire the worker's released lock");
+    }
+
     async fn ready(path: &Path) {
         tokio::time::timeout(Duration::from_secs(5), async {
             while !path.exists() {
@@ -126,6 +293,9 @@ mod tests {
 
     #[tokio::test]
     async fn cancellation_waits_for_the_command_holding_the_deployment_lock() {
+        if isolated("cancellation_waits_for_the_command_holding_the_deployment_lock") {
+            return;
+        }
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let mut unrelated = Command::new("/bin/sleep")
@@ -183,6 +353,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_expired_window_never_starts_the_case() {
+        if isolated("an_expired_window_never_starts_the_case") {
+            return;
+        }
         let directory = tempfile::tempdir().unwrap();
         let marker = directory.path().join("started");
         let mut command = Command::new("/usr/bin/touch");
@@ -203,6 +376,9 @@ mod tests {
 
     #[tokio::test]
     async fn the_execution_deadline_stops_a_case_that_does_not_finish() {
+        if isolated("the_execution_deadline_stops_a_case_that_does_not_finish") {
+            return;
+        }
         let mut command = Command::new("/bin/sleep");
         command.arg("10");
         let outcome = run(
@@ -219,6 +395,9 @@ mod tests {
 
     #[tokio::test]
     async fn forced_shutdown_does_not_authorize_deployment_cleanup() {
+        if isolated("forced_shutdown_does_not_authorize_deployment_cleanup") {
+            return;
+        }
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path();
         let mut command = Command::new(std::env::current_exe().unwrap());
@@ -230,11 +409,15 @@ mod tests {
             ])
             .env("NEMOCLAW_STOP_FIXTURE", "stubborn")
             .env("NEMOCLAW_STOP_ROOT", root);
+        let cancelled = std::cell::Cell::new(None);
         let outcome = run(
             &mut command,
             Duration::from_secs(5),
             Duration::from_millis(50),
-            async { ready(&root.join("ready")).await },
+            async {
+                ready(&root.join("ready")).await;
+                cancelled.set(Some(std::time::Instant::now()));
+            },
         )
         .await
         .unwrap();
@@ -243,10 +426,17 @@ mod tests {
             "forced termination cannot prove saved state"
         );
         assert!(outcome.interrupted);
+        assert!(
+            cancelled.get().unwrap().elapsed() < Duration::from_millis(750),
+            "forced shutdown must not wait out the one-second child-reaping bound"
+        );
     }
 
     #[tokio::test]
     async fn a_completed_command_keeps_its_exit_status() {
+        if isolated("a_completed_command_keeps_its_exit_status") {
+            return;
+        }
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "exit 7"]);
         let outcome = run(
@@ -273,17 +463,25 @@ mod tests {
         if mode == "stubborn" {
             fs::write(root.join("ready"), "").unwrap();
             std::future::pending::<()>().await;
-        } else if mode == "parent" {
+        } else if mode == "parent" || mode == "escaped-parent" {
             fs::write(root.join("parent"), std::process::id().to_string()).unwrap();
-            let mut child = Command::new(std::env::current_exe().unwrap())
+            let mut command = Command::new(std::env::current_exe().unwrap());
+            command
                 .args([
                     "--exact",
                     "ci::supervised::tests::command_fixture",
                     "--nocapture",
                 ])
-                .env("NEMOCLAW_STOP_FIXTURE", "worker")
-                .spawn()
-                .unwrap();
+                .env("NEMOCLAW_STOP_FIXTURE", "worker");
+            if mode == "escaped-parent" {
+                command.process_group(0);
+            }
+            let mut child = command.spawn().unwrap();
+            if mode == "escaped-parent" {
+                fs::write(root.join("worker"), child.id().unwrap().to_string()).unwrap();
+                ready(&root.join("ready")).await;
+                return;
+            }
             tokio::select! { _ = interrupt.recv() => {}, _ = child.wait() => {} }
         } else {
             let lock = fs::File::create(root.join("lock")).unwrap();
