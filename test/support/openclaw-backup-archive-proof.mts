@@ -92,6 +92,7 @@ try {
     assert.equal(result.signal, null);
     assert.equal(result.status === 0, !expectedFailure, result.stderr);
     if (expectedFailure) {
+      assert.doesNotMatch(result.stdout + result.stderr, /unsettled top-level await/i);
       if (args.includes("--json")) {
         const failure = JSON.parse(result.stdout);
         assert.equal(failure.ok, false);
@@ -121,6 +122,8 @@ try {
           body: Buffer.from("saved"),
         },
         { name: asset + "/alias", type: "2", link: longName },
+        { name: asset + "/file", body: Buffer.from("saved") },
+        { name: asset + "/file-copy", type: "1", link: asset + "/file" },
         { name: asset + "/dangling", type: "2", link: "missing" },
         { name: external.entryPath, type: "2", link: external.linkpath },
       ],
@@ -145,6 +148,7 @@ try {
   // The CLI can retain its per-user temp root and log after the control restore.
   // Snapshot those names so a leaked staging file on either route fails the proof.
   const scratchBaseline = fs.readdirSync(scratch, { recursive: true }).sort();
+  const configBaseline = fs.readFileSync(config);
   assert(
     scratchBaseline.every((entry) =>
       /^openclaw-\d+(?:[/\\]openclaw-\d{4}-\d{2}-\d{2}\.log)?$/.test(String(entry)),
@@ -187,6 +191,60 @@ try {
         assert.equal(fs.existsSync(external.linkpath), false);
       } else if (fs.existsSync(target)) assert.deepEqual(fs.readdirSync(target), []);
       assert.deepEqual(fs.readdirSync(scratch, { recursive: true }).sort(), scratchBaseline);
+    }
+    if (storageSupported) {
+      for (const [layout, name, link] of [
+        ["target-is-ancestor", "root", "root/link"],
+        ["target-is-descendant", "link/leaf", "link"],
+      ] as const) {
+        const retryTarget = path.join(directory, `${route}-${layout}`);
+        if (route === "download") fs.mkdirSync(retryTarget);
+        const malformed = gzipSync(
+          archive(
+            [
+              { name: asset + "/" + name, body: Buffer.from("rejected") },
+              { name: asset + "/" + link, type: "1", link: asset + "/" + name },
+            ],
+            { ...manifest, externalSymbolicLinks: [] },
+          ),
+        );
+        fs.writeFileSync(filename, malformed);
+        fs.writeFileSync(objectPath, malformed);
+        const denial =
+          /Backup hardlink path cannot be an ancestor or descendant of its regular-file target/;
+        for (const command of [
+          ["backup", "verify", ...args, "--json"],
+          ["backup", "restore", ...args, "--target", retryTarget, "--json"],
+        ]) {
+          run(command, denial);
+          if (fs.existsSync(retryTarget)) assert.deepEqual(fs.readdirSync(retryTarget), []);
+          assert.deepEqual(fs.readFileSync(config), configBaseline);
+          assert.deepEqual(fs.readdirSync(scratch, { recursive: true }).sort(), scratchBaseline);
+        }
+        fs.writeFileSync(filename, valid);
+        fs.writeFileSync(objectPath, valid);
+        run(["backup", "verify", ...args, "--json"]);
+        run(["backup", "restore", ...args, "--target", retryTarget, "--json"]);
+        const file = path.join(retryTarget, asset, "file");
+        const alias = path.join(retryTarget, asset, "file-copy");
+        assert.equal(fs.readFileSync(alias, "utf8"), "saved");
+        assert.equal(fs.statSync(alias).ino, fs.statSync(file).ino);
+        assert.equal(fs.statSync(alias).dev, fs.statSync(file).dev);
+        assert.deepEqual(fs.readFileSync(config), configBaseline);
+        assert.deepEqual(fs.readdirSync(scratch, { recursive: true }).sort(), scratchBaseline);
+        console.log(
+          JSON.stringify({
+            advisory: "GHSA-98v3-7xjr-fg83",
+            layout,
+            route,
+            verify: "rejected",
+            restore: "rejected",
+            cleanup: "pass",
+            liveState: "preserved",
+            retryWithSiblingHardlink: "pass",
+          }),
+        );
+      }
     }
   }
   const cleanupHook = path.join(directory, "fail-staging-cleanup.mjs");

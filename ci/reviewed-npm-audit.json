@@ -12,7 +12,9 @@
     "integrity": "sha512-MFnyX2vs47f/yVJRUXKmA7C6wZDH03ZGFFg+R5gZME+yMQDg9WF6G4Kdz/APM7nCUpaoGk2bwNEdUUmR60J54A==",
     "tarballUrl": "https://npm.pkg.github.com/download/@nvidia/openshell-sdk/0.0.116/3380652847354127ed1bb8010490f8815040ada3"
   },
-  "sourceNestedShrinkwrapPackages": ["@earendil-works/pi-coding-agent@0.80.6"],
+  "sourceNestedShrinkwrapPackages": [
+    "@earendil-works/pi-coding-agent@0.80.6"
+  ],
   "sourceRegistryPackagesWithoutIntegrity": [
     {
       "label": "Pi agent core 0.80.6 nested shrinkwrap entry",
@@ -33,7 +35,7 @@
   "severityThreshold": "high",
   "exceptionFile": "ci/npm-audit-exceptions.json",
   "archiveGraphId": "reviewed-archive-graph",
-  "archiveTarVersion": "7.5.21",
+  "archiveTarVersion": "8.1.0",
   "artifactDirectory": "coverage/reviewed-npm-audit",
   "archivePackages": [
     {
@@ -117,7 +119,7 @@
         "packageSpec": "openclaw@2026.10.5",
         "integrity": "sha512-9rCuXMweqVKZIK3KBtGcLzesz9G6+FmQ30lvwomRhmcNWDcOtlBoqdLbPditoJMuTP55jPqXpt1AA0L8tSzFHg==",
         "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.10.5.tgz",
-        "lockSha256": "acbd413ebf384e95819cff950d8bd6e50fafc2600df4c74f836e2e0fa215d7fa",
+        "lockSha256": "bc9df915cace8e19af6c659da59c951d12c6c460c2dec5c9d4d27f7b6086f349",
         "exceptionFile": "ci/npm-audit-exceptions-tar8.json"
       }
     },
@@ -128,7 +130,7 @@
       "integrity": "sha512-egoPVYqTnWb3NjRIxo+xc8OrAI0dlPrJm9pAiZx0pImuNIV5rKhGtTnIfH/Y1ldGPVu74ibj3KR5c9U/QSdQFA==",
       "tarballUrl": "https://registry.npmjs.org/mcporter/-/mcporter-0.7.3.tgz",
       "directory": "agents/openclaw/mcporter-runtime",
-      "lockSha256": "46619c66502618c7b85c6e309a50b5ad8075c2f6453f603e28c9edd87c6e7548"
+      "lockSha256": "6061ac5e004a189e50744eef27ecd1d12b39ddebaa2eeb6ab9da920dbd4ca14a"
     },
     {
       "id": "wechat-runtime",
@@ -150,7 +152,7 @@
       "integrity": "sha512-8BviX/hK4Gd2eL1KdTwm0gfl4d3wdoErW0Jd00h6nomUAtk6IJk5vwQJc6kfWtJTzN5OEV/lgIiJKI8fiDGAlA==",
       "tarballUrl": "https://registry.npmjs.org/@modelcontextprotocol/sdk/-/sdk-1.32.0.tgz",
       "directory": "tools/mcp-tool-discovery-runtime",
-      "lockSha256": "f8ab33d1bd4acf1ef9b33a674d65a2c1d1aa85641072e0c21b4cf88eb58e05b7"
+      "lockSha256": "ed3686c78243d9905fb3e4a34b68cd0d837639ff6d2fd89d58ae0f3fd951c79d"
     },
     {
       "id": "openclaw-migration-2026.9.5-runtime",
@@ -165,7 +167,7 @@
         "packageSpec": "openclaw@2026.9.5",
         "integrity": "sha512-TCO/ImVLh5HkF4tdfo7iriIa7kT6iYkIr/jR5ZOkePGFGhUx5Oe7DE716Y1DzzG2teRAVDdCjgJDu1A24Yta7w==",
         "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.5.tgz",
-        "lockSha256": "d52070a1af9e43a0531f47f0897466527b771cd98b3202d0337228eaa53033b4",
+        "lockSha256": "5fb32d7ca8d34934602b15b3276d8a90d2191ff32b78f7d3c5a422137ee11d1a",
         "exceptionFile": "ci/npm-audit-exceptions-tar8.json"
       }
     },
@@ -182,7 +184,7 @@
         "packageSpec": "openclaw@2026.9.7",
         "integrity": "sha512-/8N2LnfTFQPvnZizi8qKSFfnLQaPvSG3Cb4xo1YV7b4JhYiUc43ZNRpXJ01bWghLK0Ezk3HVeo/DGHcIRQwRWA==",
         "tarballUrl": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.7.tgz",
-        "lockSha256": "03fd3c759c3185afd1b8ba3f385ffd2fdc66fa8ff8184231d0f8f9314e21d649",
+        "lockSha256": "f0675109e1d480ac122acdc4eb82edf4471c82cb1a7db96a726b8e89c171262a",
         "exceptionFile": "ci/npm-audit-exceptions-tar8.json"
       }
     }

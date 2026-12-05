@@ -18,8 +18,8 @@ Update it and `agents/openclaw/mcporter-runtime/package*.json` together whenever
 - Advisory command: `npm --prefix agents/openclaw/mcporter-runtime ci --ignore-scripts --omit=dev && node scripts/lib/reviewed-npm-audit.mts --directory agents/openclaw/mcporter-runtime --exceptions ci/npm-audit-exceptions.json --graph mcporter-runtime --threshold high && npm --prefix agents/openclaw/mcporter-runtime audit signatures --registry=https://registry.yarnpkg.com --omit=dev`
 - Historical advisory review date: 2026-10-20, before the cross-spawn override below.
 - Historical advisory result: that graph reported `4` moderate findings and no high or critical findings. All 121 installed package registry signatures verified; 16 packages had verified attestations.
-- Audit evidence for the changed lock: [cross-spawn repair #14956](https://github.com/NVIDIA/NemoClaw/pull/14956). Historical results do not qualify this lock.
-- Security override: `cross-spawn@7.1.0` prevents command injection when launching Windows batch files ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m)). The CLI, plugin, OpenClaw, managed messaging, mcporter, tool discovery, migration and Pi production graphs pin this release. Offline archive seeds and lock digests must change with the pin. Remove the override when the upstream graphs resolve a patched release.
+- Earlier repair evidence: [cross-spawn repair #14956](https://github.com/NVIDIA/NemoClaw/pull/14956). Historical results do not qualify this lock.
+- Security override: `cross-spawn@7.1.1` prevents Windows command injection ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)). The CLI, plugin, OpenClaw, managed messaging, mcporter, tool discovery, migration and Pi production graphs pin this release. Offline archive seeds and lock digests must change with the pin. Remove the override when the upstream graphs resolve a patched release.
 - Security override: `@modelcontextprotocol/sdk@1.32.0` (`sha512-8BviX/hK4Gd2eL1KdTwm0gfl4d3wdoErW0Jd00h6nomUAtk6IJk5vwQJc6kfWtJTzN5OEV/lgIiJKI8fiDGAlA==`) replaces `1.31.0` for [GHSA-22jm-h49p-29qw](https://github.com/advisories/GHSA-22jm-h49p-29qw) and retains the earlier fix for [GHSA-6qxp-vccf-f47h](https://github.com/modelcontextprotocol/typescript-sdk/security/advisories/GHSA-6qxp-vccf-f47h). The replacement stays within mcporter's declared `^1.25.1` range and preserves the MIT license and Node.js `>=18` floor. Mcporter persists complete token and client-information objects, preserving the patched SDK's `issuer` field. Existing OAuth credentials saved without `issuer` require clearing and a new sign-in, as specified by the earlier advisory. Remove this override when the reviewed graph resolves to a patched SDK.
 - SDK compatibility: `1.32.0` binds experimental tasks to their creating session and restricts HTTP redirects to the same origin by default. Mcporter uses the SDK's client transports; it does not configure a server task store. The managed discovery client already refuses redirects. OpenClaw, managed messaging, the reviewed archive audit, and the generated discovery bundle use the same SDK release.
 - Security override: `@hono/node-server@2.0.11` (`sha512-bjD221KPLoJTWUwso1J6fGKiTXEUFedG/s0visavY4zakFPkeGURMRNly+FhBHs7T8Dz4qHaZIMX9ZoJHSJtKA==`) replaces the SDK's vulnerable `1.19.14` resolution for `GHSA-frvp-7c67-39w9` and the previously reviewed `2.0.5` resolution affected by `GHSA-9mqv-5hh9-4cgg`. `2.0.5` is the first patched release for `GHSA-frvp-7c67-39w9`. The reviewed v2 range retains the `getRequestListener` API used by `@modelcontextprotocol/sdk`; its Node.js 20 floor is below NemoClaw's Node.js 22.19 floor, and the `/vercel` adapter is not consumed. Mcporter's production path imports the SDK's client transport, not the server adapter, and the image build still exercises the installed CLI after the locked install. Remove the override when the SDK's declared range resolves to a reviewed release outside both affected ranges.
@@ -33,18 +33,24 @@ Update it and `agents/openclaw/mcporter-runtime/package*.json` together whenever
 Both image paths install the committed graph with `npm ci --ignore-scripts --omit=dev` because the published package declares no install-time lifecycle script and NemoClaw needs only its already-built CLI.
 The reviewed audit wrapper reports lower-severity production findings and blocks unaccepted high or critical advisories. Each entry in `ci/npm-audit-exceptions.json` must match one advisory, graph, package, installed version and severity. Entries identify an owner and a NemoClaw tracking issue, explain the decision and expire within 30 days. Temporary risk acceptances also record compensating controls. Missing, malformed, expired, overlong, mismatched, or unused exceptions fail closed. The repository-wide audit also rejects exceptions for unknown graph IDs. Registry signature verification remains a separate control.
 
-The tar 7.5.22 decisions cover the reviewed OpenClaw 2026.10.5, 2026.9.5 and 2026.9.7 runtimes and the copy bundled with npm in the reviewed archive graph. Reassess the extraction paths when the callers or archive recipe change, and remove the entries by December 29, 2026. [Tar advisory follow-up](https://github.com/NVIDIA/NemoClaw/issues/14974)
+Managed installed consumers use exact-pinned upstream tar 8.1.0; their tar 7 exception entries are removed from the candidate policy.
+The trusted audit controller selects the empty replacement policy only after independently admitting each replacement lock digest.
+Other audit inputs retain their independently reviewed policy; a candidate cannot authorize its own locks or exceptions.
+Reassess the extraction paths when the callers or archive recipe change. [Tar advisory follow-up](https://github.com/NVIDIA/NemoClaw/issues/14974)
 
 ## Managed tar archive validation
 
-The managed archive guard is a temporary bridge for the pinned tar 7 callers.
+The managed archive recipes temporarily port reviewed callers to tar 8.1.0 while retaining independent archive admission checks.
 It covers OpenClaw 2026.10.5 and the retained 2026.9.5 and 2026.9.7 migration runtimes, including compiled worker and recovery copies.
 It also covers the npm 12.0.2 base installation used by all managed agent images and OpenClaw's private npm 12.2.1 installation.
-It changes no dependency version, advisory exception or expiry.
+The NemoClaw plugin also pins tar 8.1.0; its source has no tar API callers.
+`managed-tar8.mts` verifies the upstream package manifest, CommonJS and ESM entrypoints, and license before accepting an installed replacement.
+The replacement preserves the BlueOak-1.0.0 license and requires Node.js 22 or newer, within NemoClaw's supported Node.js floor.
+No exception expiry is renewed and no advisory is waived.
 
 `managed-archive.mts` stages file and stream input in private scratch storage.
 Stream staging completes before parsing, including pacote's integrity verification.
-Buffered npm consumers receive a validated snapshot without changing their synchronous entry-delivery semantics.
+Buffered npm consumers receive a validated snapshot and await tar 8 listing and entry-body consumption.
 `validate-managed-archive.py` checks raw framing, PAX records, names, sizes and entry types independently of node-tar.
 The consumers use the staged bytes and remove scratch after success or failure.
 Managed archive input must use raw tar or gzip compression.
@@ -66,12 +72,12 @@ Every record still counts against the entry and path-work limits. Type changes r
 The header and worker profiles reject links before node-tar sees them.
 Worker extraction retains the native manifest checks and reads the same staged bytes after verification.
 Project artifact and public-package bootstrap extraction also validate file input before parsing.
-Creation-only callers retain their native implementation; their inputs are filesystem entries or generated headers, rather than parsed external archive records.
+Creation-only callers use tar 8 stream APIs; their inputs are filesystem entries or generated headers, rather than parsed external archive records.
 
 Validation limits are 64 GiB of input and expanded archive bytes, 100,000 entries, 4 KiB paths, 64 path components and 40 link hops.
 Workers retain the native 512 MiB input, 2 GiB file-payload and 64:1 expansion limits before parsing.
 Metadata records have a 1 MiB limit. Metadata and names together have a 64 MiB limit.
-The sum of path-prefix lengths has a 32 MiB limit to bound tar 7 reservation work.
+The sum of path-prefix lengths has a 32 MiB limit to bound cumulative path-processing work.
 The validator child has a 120-second CPU limit and a 125-second wall deadline.
 Linux also limits its address space to 512 MiB. Tighter inherited limits remain effective.
 
@@ -108,7 +114,10 @@ The archive-guard maintainer records each caller's disposition in the advisory t
 For each PR image, copy the tested commit, platform and published digest from `contract.json` in the matching `managed-pr-contract-*` artifact. Pi publishes its contract under `managed-candidate-contract-*-pi-*`.
 Use the named proof fixture to identify the caller and archive supplier. Record its outcome from the same job's published-image verifier log.
 For callers that import tar, record the resolved manifest path and version from the npm proof's `tarCopies` or the file proof's `tarManifest` and `tarVersion`. If the log omits the caller's resolution, resolve tar from that caller's module in the tested image and read its manifest.
-For callers that embed tar, record the bundle path, archive member if applicable, and SHA-256 of the module containing tar from that image. Match those bytes to the integrity-locked OpenClaw package with the tested commit's patches applied. Read the tar pin from the upstream `pnpm-lock.yaml` at the release commit in that package's `dist/build-info.json`.
+For callers that embed tar, record the bundle path, archive member if applicable, and SHA-256 of the module containing tar from that image.
+Match those bytes to the integrity-locked OpenClaw package with the tested commit's patches applied.
+The migrated workers carry the verified tar 8 ESM module and license from `managed-tar8.mts` because they execute separately from the installed package.
+The upstream `pnpm-lock.yaml` at the release commit in `dist/build-info.json` identifies the original dependency, not the migrated worker's supplier.
 Copy the graph ID and policy status from the matching `reviewed-npm-audit` artifact. Retain these values in the issue before the artifacts expire. Leave the disposition open when a field is unverified.
 
 These controls require final-image qualification and security review before advisory dispositions can close.
@@ -119,7 +128,8 @@ Covered npm extraction, Node-header, backup, worker and artifact file consumers 
 Those limits alone do not establish safe memory use or backpressure in every downstream tar consumer.
 The existing npm audit remains a required gate; this bridge adds no waiver and does not bypass that gate to build images.
 Review routes remain the NemoClaw maintainers and security CODEOWNERS.
-Remove the bridge only after compatible downstream releases retire each tar 7 consumer and pass the same caller and final-image regressions without it.
+Remove a migration recipe only after reviewed downstream releases natively support tar 8 and pass the same caller and final-image regressions without it.
+Retire the independent admission checks only when equivalent native controls preserve their asserted archive and resource limits.
 
 ## Managed messaging proxy address remediation
 

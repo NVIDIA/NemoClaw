@@ -177,7 +177,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Validate staging QA source
         shell: bash
@@ -229,6 +229,13 @@ jobs:
             scripts/lib/patch-bundled-npm-ip-address.mts \
             scripts/lib/patch-bundled-npm-undici.mts \
             scripts/lib/patch-npm-archive-ingress.mts \
+            scripts/lib/managed-tar8.mts \
+            scripts/lib/npm-tar8-migration.mts \
+            scripts/lib/openclaw-tar8-backup-reader.mts \
+            scripts/lib/openclaw-tar8-bootstrap.mts \
+            scripts/lib/openclaw-tar8-library.mts \
+            scripts/lib/openclaw-tar8-migration.mts \
+            scripts/lib/openclaw-tar8-worker-reader.mts \
             scripts/lib/managed-archive.mts \
             scripts/lib/validate-managed-archive.py \
             scripts/lib/managed-worker-archive.mts \
@@ -578,7 +585,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Prepare same-run mcporter audit evidence
         if: matrix.agent == 'openclaw'
@@ -1020,6 +1027,36 @@ jobs:
           fi
           npm run build:policy-boundary
 
+      - name: Verify offline managed npm tar migration
+        if: matrix.agent == 'openclaw'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          NEMOCLAW_OFFLINE_NPM_TEST_IMAGE: ${{ steps.base.outputs.ref }}
+        run: |
+          set -euo pipefail
+          : "${NEMOCLAW_OFFLINE_NPM_TEST_IMAGE:?Missing cached OpenClaw base image}"
+          fixture="$(mktemp -d "$RUNNER_TEMP/managed-npm-offline.XXXXXX")"
+          trap 'rm -rf "$fixture"' EXIT
+          export NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME="$fixture/runtime"
+          export NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE="$fixture/npm-12.2.1.tgz"
+          mkdir "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME"
+          cp agents/openclaw/managed-image-messaging-runtime/package{,-lock}.json \
+            "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME/"
+          # Fixture preparation may download packages; the regression disables Docker networking.
+          unset NODE_AUTH_TOKEN NPM_TOKEN GH_TOKEN GITHUB_TOKEN
+          npm ci --prefix "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME" \
+            --ignore-scripts --omit=dev --legacy-peer-deps --no-audit --no-fund \
+            --userconfig /dev/null --registry https://registry.npmjs.org/
+          node scripts/lib/remediate-openclaw-runtime-dependencies.mts \
+            --prefix "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME"
+          curl --fail --silent --show-error --location \
+            https://registry.npmjs.org/npm/-/npm-12.2.1.tgz \
+            --output "$NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE"
+          # The test authenticates the archive against the lock before extraction.
+          npx --no-install vitest run --project integration \
+            test/agents/openclaw/openclaw-managed-npm-offline-image.test.ts
+
       - name: Build CLI for Hermes runtime contract
         if: matrix.agent == 'hermes'
         run: npm run build:cli
@@ -1331,7 +1368,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Bind E2E correlation identity
         shell: bash
@@ -1463,7 +1500,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Bind E2E correlation identity
         shell: bash
@@ -1814,7 +1851,7 @@ jobs:
       # published-base contract with the rest of the release cohort.
       - name: Install reviewed npm
         if: github.event_name == 'pull_request'
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Install trusted-event reviewed npm
         if: github.event_name != 'pull_request'

@@ -556,6 +556,23 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     }
   });
 
+  it.each(["8.0.2", "8.2.0", "9.0.0", "7.invalid", null])(
+    "rejects an unreviewed tar version %j before changing npm callers",
+    async (version) => {
+      await fs.writeFile(path.join(scratch, "package.json"), '{"name":"npm","version":"12.0.2"}');
+      const tar = path.join(scratch, "node_modules/tar");
+      const caller = path.join(scratch, "node_modules/pacote/lib/fetcher.js");
+      await fs.mkdir(tar, { recursive: true });
+      await fs.mkdir(path.dirname(caller), { recursive: true });
+      await fs.writeFile(path.join(tar, "package.json"), JSON.stringify({ name: "tar", version }));
+      await fs.writeFile(caller, "unchanged caller");
+      expect(() => patchNpmArchiveIngress(scratch)).toThrow(
+        "Unreviewed npm tar archive ingress version",
+      );
+      expect(await fs.readFile(caller, "utf8")).toBe("unchanged caller");
+    },
+  );
+
   it("refuses an unreviewed npm caller without changing it", async () => {
     await fs.writeFile(path.join(scratch, "package.json"), '{"name":"npm","version":"12.0.2"}');
     const location = path.join(scratch, "node_modules/pacote/lib");
