@@ -71,6 +71,7 @@ function harness(
     baseline?: ShellProbeResult;
     beforeBaselineChat?: FakeOpenAiCompatibleRequest[];
     rebuild?: ShellProbeResult;
+    rebuildPosts?: FakeOpenAiCompatibleRequest[];
     requests?: FakeOpenAiCompatibleRequest[];
     post?: ShellProbeResult;
   } = {},
@@ -84,6 +85,7 @@ function harness(
         ? "rebuild"
         : "configure";
     operations.push(operation);
+    requests.push(...(operation === "rebuild" ? (options.rebuildPosts ?? []) : []));
     return options[operation] ?? result();
   });
   const exec = vi.fn<SandboxClient["exec"]>(async () =>
@@ -160,6 +162,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     };
     const h = harness({
       beforeBaselineChat: [inventory],
+      rebuildPosts: [authenticatedRequest],
       requests: [inventory, authenticatedRequest],
     });
     await h.run();
@@ -234,6 +237,43 @@ describe("Hermes custom hosted rebuild evidence", () => {
     expect(h.operations).toEqual(["destroy", "configure", "baseline"]);
   });
 
+  const markedPost = { ...authenticatedRequest, forbiddenMarkerMatches: 1 };
+  it.each([
+    {
+      phase: "baseline probe",
+      options: { beforeBaselineChat: [markedPost] },
+      last: "baseline",
+    },
+    {
+      phase: "replacement startup",
+      options: { rebuildPosts: [markedPost] },
+      last: "post",
+    },
+    {
+      phase: "replacement probe",
+      options: { rebuildPosts: [authenticatedRequest], requests: [markedPost] },
+      last: "post",
+    },
+  ])("rejects a forbidden marker on an authenticated $phase POST", async ({ options, last }) => {
+    const h = harness(options);
+    await expect(h.run()).rejects.toThrow("hermes-custom-");
+    expect(h.operations.at(-1)).toBe(last);
+  });
+
+  it("rejects a failed first POST during rebuild despite a successful replacement probe", async () => {
+    const h = harness({
+      rebuildPosts: [{ ...authenticatedRequest, auth: "missing", rejectedStatus: 401 }],
+    });
+    await expect(h.run()).rejects.toThrow("hermes-custom-after-rebuild");
+    expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild", "post"]);
+  });
+
+  it("requires a fresh probe POST after an authenticated first POST during rebuild", async () => {
+    const h = harness({ rebuildPosts: [authenticatedRequest], requests: [] });
+    await expect(h.run()).rejects.toThrow("hermes-custom-after-rebuild");
+    expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild", "post"]);
+  });
+
   it.each([
     { fault: "missing", damage: (file: string) => fs.unlinkSync(file) },
     { fault: "malformed", damage: (file: string) => fs.appendFileSync(file, "{") },
@@ -259,7 +299,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
           return [...fixture.requests()];
         });
       await expect(h.run(readRequests)).rejects.toThrow("Cannot read fixture request history");
-      expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild"]);
+      expect(h.operations).toEqual(["destroy", "configure", "baseline"]);
     } finally {
       await fixture.close();
       progress.stop();
@@ -425,7 +465,8 @@ describe("Hermes custom hosted rebuild evidence", () => {
         .fn((rows: FakeOpenAiCompatibleRequest[]) => rows)
         .mockReturnValueOnce([])
         .mockReturnValueOnce([authenticatedRequest])
-        .mockReturnValueOnce([authenticatedRequest])
+        .mockReturnValueOnce([authenticatedRequest]) // before rebuild
+        .mockReturnValueOnce([authenticatedRequest]) // before the explicit replacement probe
         .mockImplementationOnce((rows) => {
           fs.writeFileSync(
             fixture.requestsFile,

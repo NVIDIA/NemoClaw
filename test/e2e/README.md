@@ -527,7 +527,9 @@ That endpoint uses the hosted `${COMPATIBLE_API_KEY}` reference.
 OpenShell resolves it at the HTTPS interception boundary; a plaintext fixture would receive the unresolved placeholder.
 Onboarding retains the endpoint admission and DNS pinning checks.
 After a baseline Hermes turn, the test rebuilds without a host `COMPATIBLE_API_KEY` and makes one native Hermes API request.
-Both turns must return `PONG`. In each turn, the first POST the fixture sees must authenticate at the hosted endpoint on the canonical chat path and request the selected model. A later successful retry does not count. Readiness and model-inventory GETs are not chat requests.
+Both turns must return `PONG`. The first POST from each probe must authenticate at the hosted endpoint on the canonical chat path, request the selected model, and contain no forbidden OpenShell marker.
+For the replacement, the fixture also checks the first POST received since the rebuild command began. If startup sends a POST, both that request and the explicit probe must satisfy these checks.
+A later successful retry does not count. Readiness and model-inventory GETs are not chat requests.
 No route or credential rewrite occurs between rebuild and the first replacement request.
 
 The endpoint fixture owns the synthetic credential; OpenShell retains the provider binding across replacement.

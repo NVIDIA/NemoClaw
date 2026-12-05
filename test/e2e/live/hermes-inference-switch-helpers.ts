@@ -32,7 +32,10 @@ import {
   requireCompatibleAnthropicProviderAbsent,
 } from "../fixtures/compatible-anthropic-switch.ts";
 import { expect } from "../fixtures/e2e-test.ts";
-import type { FakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import type {
+  FakeOpenAiCompatibleRequest,
+  FakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import {
   DEFAULT_HOSTED_INFERENCE_BASE_URL,
   DEFAULT_HOSTED_INFERENCE_MODEL,
@@ -481,6 +484,7 @@ export async function expectHermesEndpointTurn(
   } & (
     | {
         requireFirstChat: true;
+        rebuildPostOffset?: number;
         hostedUrl: URL;
         endpoint: Pick<FakeOpenAiCompatibleServer, "postArrivals">;
       }
@@ -516,27 +520,31 @@ export async function expectHermesEndpointTurn(
         },
       ),
   });
-  const candidates = options.requireFirstChat
-    ? options.endpoint.postArrivals().slice(offset, offset + 1)
-    : options.endpoint
-        .requests()
-        .slice(offset)
-        .filter(({ method }) => method === "POST");
   const hosted = options.hostedUrl;
-  expect(
-    candidates.some(
-      (request) =>
-        request !== undefined &&
-        request.path === "/v1/chat/completions" &&
-        (!hosted ||
-          request.hostHeader?.toLowerCase() === hosted.host ||
-          (!hosted.port && request.hostHeader?.toLowerCase() === `${hosted.hostname}:443`)) &&
-        request.rejectedStatus === undefined &&
-        request.auth === "ok" &&
-        request.model === options.model &&
-        (!options.requireFirstChat || request.authorizationSent === true),
-    ),
-  ).toBe(true);
+  const matches = (request: FakeOpenAiCompatibleRequest | undefined) =>
+    request !== undefined &&
+    request.method === "POST" &&
+    request.path === "/v1/chat/completions" &&
+    request.rejectedStatus === undefined &&
+    request.auth === "ok" &&
+    request.model === options.model &&
+    (!hosted ||
+      (request.authorizationSent === true &&
+        request.forbiddenMarkerMatches === 0 &&
+        (request.hostHeader?.toLowerCase() === hosted.host ||
+          (!hosted.port && request.hostHeader?.toLowerCase() === `${hosted.hostname}:443`))));
+
+  let reachedEndpoint: boolean;
+  if (options.requireFirstChat) {
+    const arrivals = options.endpoint.postArrivals();
+    // Startup may send its own POST. It cannot supply the explicit probe's receipt.
+    reachedEndpoint =
+      (options.rebuildPostOffset === undefined || matches(arrivals[options.rebuildPostOffset])) &&
+      matches(arrivals[offset]);
+  } else {
+    reachedEndpoint = options.endpoint.requests().slice(offset).some(matches);
+  }
+  expect(reachedEndpoint, options.artifactName).toBe(true);
 }
 
 export async function runHermesCliPongWithRetry(
@@ -1040,6 +1048,7 @@ export async function rebuildHermesCustomBaseline({
     },
   });
   progress.phase("rebuild the custom Hermes route without a host credential");
+  const rebuildPostOffset = endpoint.postArrivals().length;
   const rebuilt = await host.command("node", [CLI, SANDBOX_NAME, "rebuild", "--yes"], {
     artifactName: "hermes-custom-baseline-rebuild",
     env: env(),
@@ -1054,6 +1063,7 @@ export async function rebuildHermesCustomBaseline({
     model,
     redactionValues,
     requireFirstChat: true,
+    rebuildPostOffset,
     artifactName: "hermes-custom-after-rebuild",
     onEvidence: async (evidence) => {
       await artifacts.writeJson("retry/hermes-custom-after-rebuild.json", evidence);
