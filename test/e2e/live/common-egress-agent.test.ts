@@ -61,12 +61,15 @@ const PERSONAL_PUBLIC_FETCH_EXPECTATION = {
   content: "United States",
   url: "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json",
 } satisfies OpenClawPublicFetchExpectation;
-const PERSONAL_PUBLIC_FETCH_PROMPT = `Use web_fetch to fetch exactly this public HTTPS URL:
+function publicFetchPrompt(expectedReply: string): string {
+  return `First inspect the exposed tools. If web_fetch is not exposed, use tool_search and tool_describe to discover openclaw:core:web_fetch, then invoke it through tool_call with that id and args containing url and maxChars. Never call an unexposed tool directly.
+Fetch exactly this public HTTPS URL with web_fetch:
 ${PERSONAL_PUBLIC_FETCH_EXPECTATION.url}
-If progressive tool disclosure is active, you may use tool_search, tool_describe, and tool_call only to discover and invoke web_fetch.
 Do not invoke any other target tool. Do not use web_search, Brave Search, or Tavily Search.
 Set web_fetch maxChars to no more than 8000.
-After web_fetch returns, reply exactly PERSONAL_PUBLIC_FETCH_OK if the fetched response says entity Q30 has the English label United States. Do not fetch any other URL.`;
+After web_fetch returns, reply exactly ${expectedReply} if the fetched response says entity Q30 has the English label United States. Do not fetch any other URL.`;
+}
+const PERSONAL_PUBLIC_FETCH_PROMPT = publicFetchPrompt("PERSONAL_PUBLIC_FETCH_OK");
 const CHAT_MODEL = process.env.NEMOCLAW_MODEL ?? "nvidia/nemotron-3-super-120b-a12b";
 const ONBOARD_TIMEOUT_MS = execTimeout(25 * 60_000);
 const HERMES_AGENT_TIMEOUT_MS = 150_000;
@@ -842,11 +845,11 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         redactOutputInFailure: true,
         label: "c2-agent-reference",
         sandboxName: OPENCLAW_OPEN_SANDBOX,
-        prompt: `Use the web_fetch tool to fetch exactly this URL:
-https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json
-If web_fetch is not a directly callable tool, invoke it through tool_call with id openclaw:core:web_fetch and the URL in args.url.
-You may use tool_search and tool_describe only to discover web_fetch. Do not call an unexposed tool directly.
-After web_fetch returns, reply exactly REFERENCE_AGENT_OK if the fetched response says entity Q30 has the English label United States. Do not fetch any other URL.`,
+        toolEvidence: {
+          validate: (evidence) => assessPersonalPublicFetchToolEvidence(evidence).matches,
+          project: projectPersonalPublicFetchToolEvidenceArtifact,
+        },
+        prompt: publicFetchPrompt("REFERENCE_AGENT_OK"),
       });
       await artifacts.target.complete({
         id: "common-egress-agent",

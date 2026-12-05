@@ -519,6 +519,19 @@ export function reduceOpenClawToolEvidence(
   const toolCalls: OpenClawToolRecord[] = [];
   const sessionDocuments = parseJsonLines(sessionJsonLines, "session");
   const allowedWrapperIdParts = new Set<string>();
+  const sessionCalls = new Map<string, Record<string, unknown>>();
+  const rememberSessionCall = (id: string, block: Record<string, unknown>): void => {
+    if (sessionCalls.has(id)) addError("duplicate session tool call id");
+    if (sessionCalls.size < MAX_RECORDS) sessionCalls.set(id, block);
+    else addError("session tool call id limit exceeded");
+  };
+  const argumentsFrom = (block: Record<string, unknown>): unknown => {
+    const original = sessionCalls.get(
+      normalizedId(block.id ?? block.toolCallId ?? block.tool_call_id) ?? "",
+    );
+    const source = original ?? block;
+    return source.arguments ?? source.input ?? source.args;
+  };
   const controlTargetViolationIds = new Set<string>();
   const sessionCallIds = new Set<string>();
   const sessionToolNames = new Set<string>();
@@ -553,6 +566,7 @@ export function reduceOpenClawToolEvidence(
         continue;
       }
       sessionCallIds.add(id);
+      rememberSessionCall(id, block);
       const allowedControlTarget = isAllowedWebFetchControlTarget(argumentsValue);
       if ((name === "tool_call" || name === "tool_describe") && !allowedControlTarget) {
         controlTargetViolationIds.add(id);
@@ -588,7 +602,80 @@ export function reduceOpenClawToolEvidence(
   // paired web_fetch target whose generated ID binds to an allowed native
   // wrapper grants the control-tool exemption; direct-disclosure sessions
   // remain web_fetch-only.
-  const proofMessages = projectedMessages.length > 0 ? projectedMessages : sessionDocuments;
+  const proofMessages = [...(projectedMessages.length > 0 ? projectedMessages : sessionDocuments)];
+  // Native tool_call keeps its target result nested in structured details.
+  // Bind the original transcript arguments, result identity, and successful
+  // native execution receipt before projecting that target into the same proof
+  // path as direct disclosure. Snapshot arguments may be depth-truncated.
+  const projectNativeResult = (document: unknown): void => {
+    const root = asRecord(document);
+    const message = asRecord(root?.message ?? document);
+    if (message?.role !== "toolResult" || message.toolName !== "tool_call") return;
+    const details = asRecord(message.details);
+    const tool = asRecord(details?.tool);
+    const result = asRecord(details?.result);
+    if (!tool || !result) return;
+    const wrapperId = normalizedId(message.toolCallId);
+    const wrapper = wrapperId ? sessionCalls.get(wrapperId) : undefined;
+    const argumentsValue = asRecord(wrapper?.arguments ?? wrapper?.input ?? wrapper?.args);
+    const targetArguments = asRecord(argumentsValue?.args);
+    const prefix = wrapperId ? `tool_call:${sanitizeToolCallIdPart(wrapperId)}:web_fetch:` : "";
+    let executionId: string | null = null;
+    for (const trajectory of trajectoryDocuments) {
+      const event = asRecord(trajectory);
+      const data = asRecord(event?.data);
+      if (event?.type !== "trace.artifacts" || !Array.isArray(data?.toolMetas)) continue;
+      for (const value of data.toolMetas) {
+        const meta = asRecord(value);
+        const id = normalizedId(meta?.toolCallId);
+        if (
+          prefix &&
+          id?.startsWith(prefix) &&
+          /^[1-9][0-9]*$/u.test(id.slice(prefix.length)) &&
+          meta?.toolName === "web_fetch" &&
+          meta.isError === false &&
+          normalizedUrl(directUrlFrom(meta.meta)) === expectedUrl
+        )
+          executionId = id;
+      }
+    }
+    if (
+      !wrapperId ||
+      !wrapper ||
+      wrapper.name !== "tool_call" ||
+      !isAllowedWebFetchControlTarget(argumentsValue) ||
+      tool.id !== "openclaw:core:web_fetch" ||
+      tool.source !== "openclaw" ||
+      tool.sourceName !== "core" ||
+      tool.name !== "web_fetch" ||
+      message.isError === true ||
+      result.isError === true ||
+      !executionId
+    ) {
+      addError("native web fetch wrapper is not bound to a successful target execution");
+      return;
+    }
+    if (normalizedUrl(directUrlFrom(targetArguments)) !== expectedUrl) {
+      unexpectedWebFetchCallIds.add(wrapperId);
+    }
+    projectedTargetCallIds.add(executionId);
+    proofMessages.push(
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: executionId, name: "web_fetch", arguments: targetArguments },
+        ],
+      },
+      {
+        ...result,
+        role: "toolResult",
+        toolCallId: executionId,
+        toolName: "web_fetch",
+        isError: false,
+      },
+    );
+  };
+  proofMessages.slice().forEach(projectNativeResult);
   const callsById = new Map<
     string,
     {
@@ -605,7 +692,7 @@ export function reduceOpenClawToolEvidence(
     for (const blockValue of message.content) {
       const block = asRecord(blockValue);
       if (block?.type !== "toolCall") continue;
-      const argumentsValue = block.arguments ?? block.input ?? block.args;
+      const argumentsValue = argumentsFrom(block);
       recordTool(toolCalls, block, argumentsValue);
       const id = normalizedId(block.id ?? block.toolCallId ?? block.tool_call_id);
       const name = normalizedName(block.name ?? block.toolName ?? block.tool_name);
