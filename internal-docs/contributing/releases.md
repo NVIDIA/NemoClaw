@@ -6,6 +6,9 @@
 v1 releases stay private until the installer, onboarding, and QA and product sign-off are ready ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638), [#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).
 Staging assembles a release privately, so publishing it later is a final switch.
 
+For agent-driven RC staging, use the [RC staging skill](../../.agents/skills/nemoclaw-maintainer-stage-rc/SKILL.md) to prepare the candidate, assess its images, and verify the private draft.
+The skill stops before final-release tagging or publication.
+
 ## Per-Commit Images
 
 On each `v1` push that builds images, the [image workflow](testing.md#image-source-checks) pushes the agent and proxy images it checked, and the reference image the live suites use, to one package, as `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<commit>-<arch>`.
