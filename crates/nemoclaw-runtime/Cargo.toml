@@ -35,6 +35,7 @@ regex.workspace = true
 async-trait.workspace = true
 tokio-util.workspace = true
 reqwest.workspace = true
+httpdate = "1"
 futures-util.workspace = true
 tempfile.workspace = true
 getrandom.workspace = true
