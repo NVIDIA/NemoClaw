@@ -149,13 +149,11 @@ async function waitForReady(portFile: string, child: ChildProcess, host: string)
 
 function parseRequests(requestsFile: string): FakeOpenAiCompatibleRequest[] {
   try {
-    return fs
-      .readFileSync(requestsFile, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as FakeOpenAiCompatibleRequest);
+    const lines = fs.readFileSync(requestsFile, "utf8").split("\n");
+    if (lines.at(-1) === "") lines.pop();
+    return lines.map((line) => JSON.parse(line) as FakeOpenAiCompatibleRequest);
   } catch {
-    return [];
+    throw new Error("Cannot read fixture request history");
   }
 }
 
@@ -181,6 +179,7 @@ export async function startFakeOpenAiCompatibleServer(
   const host = options.host ?? "127.0.0.1";
   let child: ChildProcess;
   try {
+    fs.writeFileSync(requestsFile, "", { flag: "wx", mode: 0o600 });
     child = spawnObservedChild(process.execPath, [SERVER_SCRIPT], {
       activityLabel: "command: fake-openai-compatible-server",
       progress: options.progress,

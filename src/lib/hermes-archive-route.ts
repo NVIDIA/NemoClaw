@@ -51,11 +51,13 @@ export function hermesRegisteredRoute(
       const definition = fixedNativeProviderForAttachment(attachment);
       if (definition.logicalProvider !== provider) return { provider, endpointUrl: null };
       attachmentEndpoint = definition.endpointUrl ?? hostedNativeProvider(provider)?.endpoint;
-    } else if (
-      provider === "hermes-provider" &&
-      logicalEndpoint !== hostedNativeProvider(provider)!.endpoint
-    ) {
-      return { provider, endpointUrl: null };
+    } else if (!attachment && provider === "hermes-provider") {
+      const defaultEndpoint = hostedNativeProvider(provider)!.endpoint;
+      return {
+        provider,
+        endpointUrl:
+          logicalEndpoint == null || logicalEndpoint === defaultEndpoint ? defaultEndpoint : null,
+      };
     }
     // The binding owner checks the logical endpoint, API and credential name,
     // then supplies the agent projection (for example /team -> /team/v1).

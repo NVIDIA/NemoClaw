@@ -49,13 +49,10 @@ function writeSandboxRegistry(
   agent: "hermes" | null = null,
   route: {
     provider: string;
-    endpointUrl: string;
+    endpointUrl?: string;
     attachmentEndpointUrl?: string;
     preferredInferenceApi?: string | null;
-  } = {
-    provider: "p",
-    endpointUrl: "",
-  },
+  } = { provider: "p" },
 ): void {
   const definition =
     route.attachmentEndpointUrl === undefined
@@ -527,6 +524,12 @@ describe("complete native-home machine authority", () => {
 
   it.each([
     {
+      provider: "hermes-provider",
+      agentEndpoint: hostedNativeProvider("hermes-provider")!.endpoint,
+      reference: "${OPENAI_API_KEY}",
+      attached: false,
+    },
+    {
       provider: "compatible-endpoint",
       endpointUrl: CUSTOM_ENDPOINTS["compatible-endpoint"],
       agentEndpoint: "http://203.0.113.10:11541/v1",
@@ -569,7 +572,14 @@ describe("complete native-home machine authority", () => {
           provider,
           preferredInferenceApi ?? "openai-completions",
         );
-        const route = getSandboxInferenceConfig("m", provider, api, true, endpointUrl, "hermes");
+        const route = getSandboxInferenceConfig(
+          "m",
+          provider,
+          api,
+          provider === "hermes-provider" ? undefined : true,
+          endpointUrl,
+          "hermes",
+        );
         const config: Record<string, unknown> = { settings: { max_turns: 12 } };
         applyHermesManagedRoute(config, {
           model: "m",

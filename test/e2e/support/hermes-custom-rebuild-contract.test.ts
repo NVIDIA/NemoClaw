@@ -1,13 +1,18 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import fs from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { usesCustomNativeOnboarding } from "../../../src/lib/inference/native-provider/custom-setup.ts";
 import { applyHermesManagedRoute } from "../../../src/lib/hermes-managed-route.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
-import type { FakeOpenAiCompatibleRequest } from "../fixtures/fake-openai-compatible.ts";
+import {
+  startFakeOpenAiCompatibleServer,
+  type FakeOpenAiCompatibleRequest,
+} from "../fixtures/fake-openai-compatible.ts";
+import { startTestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
   CLI,
@@ -112,14 +117,14 @@ function harness(
     execShell,
     operations,
     writeJson,
-    run: () =>
+    run: (readRequests = (rows: FakeOpenAiCompatibleRequest[]) => rows) =>
       rebuildHermesCustomBaseline({
         host: { command },
         sandbox: { exec, execShell } as unknown as SandboxClient,
         endpointUrl: options.endpointUrl ?? "https://custom-fixture.example/v1",
         endpoint: {
           baseUrl: "http://host.openshell.internal:11434/v1",
-          requests: () => requests,
+          requests: () => readRequests(requests),
         },
         apiKey: "fixture-key",
         model: "custom-model",
@@ -213,6 +218,41 @@ describe("Hermes custom hosted rebuild evidence", () => {
     const h = harness({ beforeBaselineChat: [{ ...authenticatedRequest, auth: "rejected" }] });
     await expect(h.run()).rejects.toThrow();
     expect(h.operations).toEqual(["destroy", "configure", "baseline"]);
+  });
+
+  it.each([
+    { fault: "missing", damage: (file: string) => fs.unlinkSync(file) },
+    { fault: "malformed", damage: (file: string) => fs.appendFileSync(file, "{") },
+  ])("rejects $fault receipt history before the replacement turn", async ({ damage }) => {
+    const progress = startTestProgress(
+      "Hermes receipt history",
+      ["serve compatible endpoint", "read request receipts"],
+      { logLine: () => {} },
+    );
+    const fixture = await startFakeOpenAiCompatibleServer({ progress });
+    const h = harness({ requests: [] });
+    try {
+      const readHistory = (rows: FakeOpenAiCompatibleRequest[]) => {
+        fs.writeFileSync(
+          fixture.requestsFile,
+          rows.map((row) => JSON.stringify(row) + "\n").join(""),
+        );
+        return [...fixture.requests()];
+      };
+      const readRequests = vi
+        .fn(readHistory)
+        .mockImplementationOnce(readHistory) // before the baseline turn
+        .mockImplementationOnce(readHistory) // after its authenticated POST
+        .mockImplementationOnce(() => {
+          damage(fixture.requestsFile);
+          return [...fixture.requests()];
+        });
+      await expect(h.run(readRequests)).rejects.toThrow("Cannot read fixture request history");
+      expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild"]);
+    } finally {
+      await fixture.close();
+      progress.stop();
+    }
   });
 
   it.each([{ destroy: result(1) }, { configure: result(1) }, { rebuild: result(1) }])(
