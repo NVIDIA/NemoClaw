@@ -105,7 +105,7 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
                     )
                 })
                 .map_err(|_| Error::Conflict(
-                "API credentials require one or more valid HTTP(S) endpoints and an authentication style. Set at most one of mcp and rest, each with exactly one endpoint: mcp needs a canonical endpoint path and rules with at most one tool selector each; rest needs an endpoint without a path and rules that each name a method and a path",
+                "API credentials require one or more valid HTTP(S) or WSS endpoints and an authentication style. Set at most one of mcp and rest, each with exactly one HTTP(S) endpoint: mcp needs a canonical endpoint path and rules with at most one tool selector each; rest needs an endpoint without a path and rules that each name a method and a path",
             ))?;
             if value(desired, "credential_env").is_empty() {
                 return Err(Error::Conflict(
