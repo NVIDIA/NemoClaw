@@ -714,21 +714,21 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     owningPaths: OPENCLAW_SEARCH_RUNTIME_OWNING_PATHS,
   }),
   commonEgressTarget({
-    displayName: "Networking: OpenClaw reaches a public reference through open egress",
-    environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference and public reference endpoint",
+    displayName: "Networking: OpenClaw open applies public-reference policy",
+    environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference; installed open egress policy",
     shard: "openclaw-open-reference",
     selector: "^common-egress.+C2.+$",
   }),
   commonEgressTarget({
-    displayName: "Networking: Hermes reaches a public reference through open egress",
-    environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference and public reference endpoint",
+    displayName: "Networking: Hermes open applies public-reference and Nous policies",
+    environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference; installed open egress policy",
     hermes: true,
     shard: "hermes-open-reference",
     selector: "^common-egress.+C3.+$",
   }),
   commonEgressTarget({
     displayName: "Networking: Personal public fetch without Brave Search or Tavily Search API keys",
-    environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference and public Wikidata endpoint",
+    environmentOrInferenceEndpoint: "Ubuntu; NVIDIA hosted inference and public HTTPS connectivity",
     profile: "nvidia-inference",
     runnerComparison: false,
     owningPaths: [

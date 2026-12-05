@@ -1272,7 +1272,7 @@ The execution profile owns the credentials available to its target step:
 `common-egress-agent` runs 4 isolated scenario shards.
 The balanced OpenClaw shard also checks the installed no-search configuration and sends a fresh documentation-search request.
 Its structured reply must report unavailable search and contain no installation-documentation result; reduced tool evidence must show no successful fetch or search-provider call, execution, or result.
-This fresh turn must disclose the known disabled-search state without tool activity. Its payload and final visible answer must both satisfy the unavailable-search reply contract. C1 opts into `finalReplyContract: "unavailable-search"`; missing or fabricated `meta.finalAssistantVisibleText` rejects an otherwise successful CLI turn deterministically. Final text cannot override a failed or replay-risk CLI response. C1 rejects every tool call, execution, and result, including generic search, file reads, shell commands, memory access, and unknown tools. This restriction belongs to the unavailable-search evidence check. The Personal fetch scenario retains its progressive tool disclosure support.
+This fresh turn must disclose the known disabled-search state without tool activity. Its payload and final visible answer must both satisfy the unavailable-search reply contract. C1 opts into `finalReplyContract: "unavailable-search"`; missing or fabricated `meta.finalAssistantVisibleText` rejects an otherwise successful CLI turn deterministically. Final text cannot override a failed or replay-risk CLI response. C1 rejects every tool call, execution, and result, including generic search, file reads, shell commands, memory access, and unknown tools. This restriction belongs to the unavailable-search evidence check. Direct-fetch hook and tool behavior is covered by the real-distribution integration proof.
 The plugin, agent manifest, and blueprint require OpenClaw 2026.9.2 or newer. Image builds enforce the blueprint minimum and include only the current reviewed runtime pins. Rebuild coverage uses the exact managed image. Historical gateway-upgrade coverage injects a reviewed archive into the frozen old installer; it does not use the current Dockerfiles. Generated configuration grants conversation-hook access only to the NemoClaw plugin. Before gateway startup, the entrypoint also reconciles that grant in restored native configuration, preserving unrelated plugin settings. Both root and non-root startup apply it after offline restoration. Direct OpenClaw commands reconcile the grant without rotating an existing valid gateway token. OpenClaw requires this opt-in for the prompt, turn-admission and completion hooks; without it, prompt filtering and lifecycle cleanup cannot run. The real-distribution proof checks the generated grant against the pinned loader policy before exercising those hooks. The real-distribution proof exercises the OpenClaw 2026.9.2 compatibility minimum, including propagation of the prompt hook’s tool allowlist. The source hook tests own prompt construction and tool denial.
 
 When search is disabled, requests for web research receive an empty per-turn tool allowlist before inference. This keeps discovery and substitute tools out of those requests. Search, research, look-up, find and related discovery requests without a supplied source identify external research, as do provider requests such as “Google” and requests for official installation documentation. A local task or supplied URL does not exempt a separate request for web research. Questions about local work, such as “What files are in the current directory?”, keep their tools without naming a local path. Searches targeting the project, current directory, logs, memory or a supplied URL retain their tools. A local term in the research topic does not identify a local source. Direct URL retrieval also keeps its tools. Words inside a supplied URL do not establish intent to search the web. The real distribution harness verifies prompt-hook propagation and the runtime prompt-policy and filtering contract. The execution hook also blocks search-provider calls and discovery immediately.
@@ -1288,32 +1288,24 @@ Changes to `agents/openclaw/manifest.yaml`, `nemoclaw-blueprint/blueprint.yaml`,
 Each attempt records bounded reply diagnostics before validation, including parse and surrounding-prose status, expected field names, extra-field count, search-status category, and documentation value type.
 Artifacts retain no raw reply, arbitrary field names, queries, URLs, or retrieved content.
 The negative-path reducer uses no expected fetch URL; its validator checks the unavailable-search behavior directly.
-Each scenario supplies its validator and diagnostic projector together. Unavailable-search artifacts contain only fixed counts for tool activity, discovery, successful fetches, provider mentions, and completion, plus the same acceptance result. Both rejected completed turns and failed-turn collection use that projector. Personal fetch retains its own evidence projector and expected-content diagnostics.
+Each scenario supplies its validator and diagnostic projector together. Unavailable-search artifacts contain only fixed counts for tool activity, discovery, successful fetches, provider mentions, and completion, plus the same acceptance result. Both rejected completed turns and failed-turn collection use that projector.
+C2 and C3 verify the policies installed by ordinary OpenClaw and Hermes open onboarding.
+C3 also verifies the Hermes Nous managed-tool policy presets.
+These scenarios do not ask a model to retrieve third-party reference content.
+The Hermes agent execution contract remains in the dedicated Hermes E2E targets.
+
 The Personal public-fetch shard exercises ordinary onboarding with an explicit Personal selection; it does not exercise Portable profile selection.
-It uses OpenClaw as one representative agent witness, runs with `nvidia-inference`, sets web search to `none`, and receives neither a Brave Search nor a Tavily Search API key.
-The Personal and C2 OpenClaw public-reference agent assertions disable ordinary agent-attempt shell artifacts because OpenClaw stdout can contain fetched content and complete URLs.
-OpenShell SSH configuration stays in a private temporary file outside the artifact directory.
-The assertion attempts removal after it finishes and fails if the directory remains.
-A failed agent attempt retains only schema metadata, the attempt number, failure class, exit code, signal, timeout state, and one allowlisted diagnostic summary.
-Raw OpenClaw session and trajectory JSONL stay inside the sandbox. Reduced agent evidence artifacts retain schema metadata, the source hostname and protocol, bounded aggregate counts, and status booleans while omitting fetched content, complete URLs and queries, tool names, and provider values.
-When a redacted agent turn fails with tool-evidence validation enabled, the helper also attempts a read-only session reduction before cleanup.
-The failure artifact records fixed collection status and the existing aggregate tool-evidence projection, without raw session data or command errors.
-This diagnostic read cannot accept the failed turn or change its retry classification.
-Both scenarios collect bounded session tool-result diagnostics even when the agent reply fails its assertion.
-At most 64 tool-result records retain numeric HTTP status, a tool-error flag, and a call-pairing flag.
-HTTP status comes from a numeric tool-result field or the fixed `Web fetch failed (NNN):` prefix in an OpenClaw `web_fetch` error result.
-These records exclude raw content, URLs, and credentials.
-An agent's final text alone does not establish the HTTP result.
-Missing tool-result evidence remains unavailable; collection does not add retries or change the fetch and reply assertions.
-After an unsuccessful agent assertion, both scenarios make one separate sandbox curl request to the same expected HTTPS URL.
-The probe uses a 15-second curl limit within a 20-second command limit and does not follow redirects.
-Its artifact records HTTP status, exit code, signal, and timeout state, or marks the probe unavailable.
-It does not retain response bodies, headers, or raw errors.
-This separate request cannot establish the original `web_fetch` response and never changes success or retry decisions.
-Diagnostic write errors after a failed turn preserve the original retry classification.
-Required evidence for a successful turn must still be saved.
-The Personal live assertions require `web_fetch` for one fixed public reference, reject `web_search` and Brave Search or Tavily Search use, permit public access from curl, and deny loopback and link-local targets.
-C2 retains its expected-reply and parsed-result checks; its tool-result diagnostics do not add the Personal validation contract.
+It runs with `nvidia-inference`, sets web search to `none`, and receives neither a Brave Search nor a Tavily Search API key.
+It verifies the active Personal policy, absent search credentials, public HTTPS access through curl, and denial of loopback and link-local targets.
+It does not run a model-driven reference fetch or contact Wikimedia.
+
+The real-distribution integration harness owns keyless native OpenClaw `web_fetch` request and response behavior.
+`test/helpers/openclaw-real-worker-proxy-proof.ts` uses generated no-search configuration with the pinned worker's native tool, hostname checks, proxy selection and response parsing.
+Only the final HTTP transport is redirected to a loopback fixture; no external website or inference endpoint is contacted.
+The fixture verifies successful JSON retrieval, HTTP 403 and 429 propagation, and exactly one request per invocation.
+It runs for both embedded and split worker layouts in `openclaw-real-patched-dist-harness.test.ts`.
+The existing `network-policy` live target separately proves that the installed native tool obeys real OpenShell allow and deny rules against controlled host-gateway servers.
+Integration fixture results do not establish live OpenShell enforcement.
 
 The `concurrent-gateway-ports` target records the original dashboard listener before and after its raw, unscoped OpenShell restart.
 A separate observed forward uses an ephemeral localhost port and records readiness, exit status, signal, and allowlisted sandbox-state or bind-failure flags.
