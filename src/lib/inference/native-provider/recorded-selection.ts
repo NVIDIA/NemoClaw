@@ -11,7 +11,7 @@ import {
   requireHostedProviderAttachment,
   hostedNativeProviderForAttachment,
 } from "./hosted-attachment";
-import { customNativeProviderForSelection } from "./custom";
+import { requireMatchingCustomNativeSelection } from "./custom";
 import type { NativeProviderAttachment } from "./contract";
 import { nativeProviderLifecycle } from "./index";
 import type {
@@ -32,9 +32,7 @@ export function recordedNativeProviderAttachment(selection: {
     selection.nativeHostedProviderAttachment,
     selection.provider,
   );
-  if (hosted?.custom) {
-    customNativeProviderForSelection({ ...selection, nativeHostedProviderAttachment: hosted });
-  }
+  if (hosted?.custom) requireMatchingCustomNativeSelection(selection, hosted.custom);
   if (selection.nativeNvidiaProviderAttachment !== undefined) {
     const nvidia = normalizeNativeNvidiaProviderAttachment(
       selection.nativeNvidiaProviderAttachment,

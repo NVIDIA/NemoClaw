@@ -10,15 +10,14 @@ import {
   type HostedProviderDefinition,
 } from "./hosted";
 
-export function hostedNativeProviderForAttachment(
-  value: unknown,
-): HostedProviderDefinition | undefined {
+function validatedHostedAttachment(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const receipt = value as Record<string, unknown>;
   if (receipt.custom !== undefined) {
     try {
       const definition = customNativeProvider(receipt.custom);
-      return normalizeNativeProviderAttachment(value, definition) ? definition : undefined;
+      const attachment = normalizeNativeProviderAttachment(value, definition);
+      return attachment ? { definition, attachment } : undefined;
     } catch {
       return undefined;
     }
@@ -38,16 +37,22 @@ export function hostedNativeProviderForAttachment(
     } catch {
       continue;
     }
-    if (normalizeNativeProviderAttachment(value, definition)) return definition;
+    const attachment = normalizeNativeProviderAttachment(value, definition);
+    if (attachment) return { definition, attachment };
   }
   return undefined;
+}
+
+export function hostedNativeProviderForAttachment(
+  value: unknown,
+): HostedProviderDefinition | undefined {
+  return validatedHostedAttachment(value)?.definition;
 }
 
 export function normalizeHostedProviderAttachment(
   value: unknown,
 ): NativeProviderAttachment | undefined {
-  const definition = hostedNativeProviderForAttachment(value);
-  return definition ? normalizeNativeProviderAttachment(value, definition) : undefined;
+  return validatedHostedAttachment(value)?.attachment;
 }
 
 export function requireHostedProviderAttachment(
@@ -55,14 +60,10 @@ export function requireHostedProviderAttachment(
   provider: string | null | undefined,
 ): NativeProviderAttachment | undefined {
   if (value === undefined) return undefined;
-  const definition = hostedNativeProviderForAttachment(value);
-  const receipt =
-    definition && definition.logicalProvider === provider?.trim()
-      ? normalizeNativeProviderAttachment(value, definition)
-      : undefined;
-  if (!receipt)
+  const validated = validatedHostedAttachment(value);
+  if (!validated || validated.definition.logicalProvider !== provider?.trim())
     throw new Error("Invalid native hosted provider attachment for the selected provider");
-  return receipt;
+  return validated.attachment;
 }
 
 export function isNativeHostedProviderName(name: string | null | undefined): boolean {

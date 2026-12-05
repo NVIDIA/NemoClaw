@@ -229,6 +229,22 @@ describe("Hermes archive route authority", () => {
     });
   });
 
+  it("strips a custom route reference when its attachment lacks a binding", () => {
+    const selection = selectionFor(
+      "compatible-endpoint",
+      "openai-completions",
+      "https://host.example.test/v1",
+    );
+    const attachment = { ...selection.nativeHostedProviderAttachment, custom: undefined };
+    const registered = hermesRegisteredRoute({
+      ...selection,
+      nativeHostedProviderAttachment: attachment,
+    });
+    expect(
+      hermesManagedRouteReference(selection.provider, selection.endpointUrl, registered),
+    ).toBeNull();
+  });
+
   it.each(routes)(
     "validates %s %s archives against the agent endpoint (#14300)",
     (provider, api, logicalPath, agentPath) => {

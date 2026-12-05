@@ -21,11 +21,7 @@ import {
 } from "./llama-cpp/contract";
 import { hostedNativeProvider, usesNativeHermesEndpoint } from "./native-provider/hosted";
 import { isCustomHostedProvider, resolveCustomNativeApi } from "./native-provider/hosted";
-import {
-  isBedrockRuntimeEndpoint,
-  BEDROCK_RUNTIME_ADAPTER_OPENAI_BASE_URL,
-} from "./bedrock-runtime";
-import { getCompatibleAnthropicOpenAiSurfaceBaseUrl } from "./anthropic/openai-surface";
+import { resolveAgentInferenceApi, resolveCustomAgentEndpoint } from "./anthropic/openai-surface";
 import { nativeOpenClawProviderKey } from "./native-provider/fixed";
 import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "./native-nvidia";
 import type { ManagedLlamaCppOwnership } from "./llama-cpp/managed-state";
@@ -221,23 +217,7 @@ export interface SandboxInferenceConfig {
   inferenceCompat: Record<string, unknown> | null;
 }
 
-/**
- * Resolve provider-specific managed-proxy protocol requirements for an agent.
- * Hermes must use the OpenAI-compatible frontend for custom Anthropic routes
- * because the managed Anthropic SSE frontend can emit duplicate message_start
- * events (#6289). Provider setup then verifies the endpoint's OpenAI surface
- * and aligns the OpenShell provider type before the route is used.
- */
-export function resolveAgentInferenceApi(
-  agentName: string | null | undefined,
-  provider: string | null | undefined,
-  preferredInferenceApi: string | null,
-): string | null {
-  return agentName === "hermes" && provider === "compatible-anthropic-endpoint"
-    ? "openai-completions"
-    : preferredInferenceApi;
-}
-
+export { resolveAgentInferenceApi };
 export { getCompatibleAnthropicOpenAiSurfaceBaseUrl } from "./anthropic/openai-surface";
 
 export function getProviderSelectionConfig(
@@ -375,15 +355,12 @@ export function getSandboxInferenceConfig(
   const hostedNative = useNativeProvider
     ? hostedNativeProvider(provider, nativeEndpointUrl)
     : undefined;
-  let customEndpoint = nativeCustom ? nativeEndpointUrl : undefined;
-  if (nativeCustom && !customEndpoint)
+  if (nativeCustom && !nativeEndpointUrl)
     throw new Error("Native custom inference is missing its recorded endpoint");
-  if (customEndpoint && provider === "compatible-anthropic-endpoint")
-    customEndpoint = isBedrockRuntimeEndpoint(customEndpoint)
-      ? BEDROCK_RUNTIME_ADAPTER_OPENAI_BASE_URL
-      : selectedApi && selectedApi !== "anthropic-messages"
-        ? getCompatibleAnthropicOpenAiSurfaceBaseUrl(customEndpoint)
-        : customEndpoint;
+  const customEndpoint =
+    nativeCustom && nativeEndpointUrl
+      ? resolveCustomAgentEndpoint(provider, nativeEndpointUrl, selectedApi)
+      : undefined;
   let inferenceBaseUrl = customEndpoint ?? hostedNative?.endpoint ?? INFERENCE_ROUTE_URL;
   let inferenceApi = selectedApi || "openai-completions";
   // Providers without a /v1/responses endpoint must never be configured with the

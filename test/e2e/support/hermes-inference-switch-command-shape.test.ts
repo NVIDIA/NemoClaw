@@ -428,6 +428,23 @@ describe("Hermes inference switch command shape", () => {
     ).toThrow();
   });
 
+  it("rejects a proxy attempt with an uninspected POST before successful chat", () => {
+    const baseline = {
+      requests: () => [
+        { method: "POST", path: "/responses", bodyBytes: 0, rejectedStatus: 401 },
+        {
+          method: "POST",
+          path: "/v1/chat/completions",
+          bodyBytes: 64,
+          auth: "ok",
+          authorizationSent: true,
+          model: "selected",
+        },
+      ],
+    };
+    expect(() => expectAuthenticatedProxyResolutionRequests(baseline, 0, "selected")).toThrow();
+  });
+
   it("recognizes only the requested mock Anthropic switch", () => {
     const mockAnthropic = {
       NEMOCLAW_SWITCH_PROVIDER: "compatible-anthropic-endpoint",

@@ -7,6 +7,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 
 type JsonObject = Record<string, unknown>;
 
+const MAX_BODY_BYTES = 1024 * 1024;
+
 const host = process.env.NEMOCLAW_FAKE_OPENAI_HOST || "127.0.0.1";
 const port = Number(process.env.NEMOCLAW_FAKE_OPENAI_PORT || "0");
 const portFile = process.env.NEMOCLAW_FAKE_OPENAI_PORT_FILE || "";
@@ -134,15 +136,19 @@ function isAuthOk(req: IncomingMessage): boolean {
 }
 
 function requestPath(req: IncomingMessage): string {
-  return new URL(req.url || "/", "http://fake-openai-compatible.local").pathname;
+  return URL.parse(req.url || "/", "http://fake-openai-compatible.local")?.pathname ?? "";
 }
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-  });
+async function readBody(req: IncomingMessage): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  // Keep the socket open long enough to return 413 for an oversized stream.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length;
+    if (bytes > MAX_BODY_BYTES) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, bytes);
 }
 
 function parseJsonBody(raw: Buffer): JsonObject {
@@ -311,17 +317,43 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  const raw = await readBody(req);
-  const payload = parseJsonBody(raw);
-  const auth = isAuthOk(req) ? "ok" : "missing";
-  recordRequest({
-    method: req.method || "GET",
-    path,
+  const chat = ["/v1/chat/completions", "/chat/completions"].includes(path);
+  const supported =
+    req.method === "POST" && (chat || ["/v1/responses", "/responses"].includes(path));
+  const authorized = isAuthOk(req);
+  const receipt = {
+    method: req.method,
+    path: supported ? path : "(unsupported)",
     hostHeader: req.headers.host,
-    bodyBytes: raw.length,
-    auth,
-    // Presence only (never the token), matching the models request record.
+    auth: authorized ? "ok" : "missing",
     authorizationSent: Boolean(req.headers.authorization),
+  };
+  function reject(status: number, message: string): void {
+    // Keep denied attempts in the first-POST evidence without reading their payload.
+    recordRequest({
+      ...receipt,
+      bodyBytes: 0,
+      rejectedStatus: status,
+      forbiddenMarkerMatches: forbiddenMarkerMatches(req, Buffer.alloc(0)),
+    });
+    if (res.destroyed) return;
+    res.setHeader("Connection", "close");
+    sendJson(res, status, { error: { message } });
+  }
+  if (!supported) return reject(404, "not found");
+  if (!authorized) return reject(401, "missing bearer credential");
+
+  let raw: Buffer | null;
+  try {
+    raw = await readBody(req);
+  } catch {
+    return reject(400, "incomplete request body");
+  }
+  if (raw === null) return reject(413, "payload too large");
+  const payload = parseJsonBody(raw);
+  recordRequest({
+    ...receipt,
+    bodyBytes: raw.length,
     model: payload.model,
     stream: Boolean(payload.stream),
     forbiddenMarkerMatches: forbiddenMarkerMatches(req, raw),
@@ -329,14 +361,10 @@ const server = createServer(async (req, res) => {
     toolResultPresent: toolResultPresent(payload),
   });
 
-  if (req.method === "POST" && ["/v1/chat/completions", "/chat/completions"].includes(path)) {
+  if (chat) {
     log(
-      `POST ${path} auth=${auth} model=${String(payload.model || "")} stream=${Boolean(payload.stream)}`,
+      `POST ${path} auth=ok model=${String(payload.model || "")} stream=${Boolean(payload.stream)}`,
     );
-    if (!isAuthOk(req)) {
-      sendJson(res, 401, { error: { message: "missing bearer credential" } });
-      return;
-    }
     const content = requestedPromptReply(payload) ?? chatContent;
     const toolCall = requestedCanaryToolCall(payload, raw);
     if (toolCall && payload.stream) {
@@ -386,32 +414,23 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && ["/v1/responses", "/responses"].includes(path)) {
-    log(`POST ${path} auth=${auth} stream=${Boolean(payload.stream)}`);
-    if (!isAuthOk(req)) {
-      sendJson(res, 401, { error: { message: "missing bearer credential" } });
-      return;
-    }
-    const content = requestedPromptReply(payload) ?? responseText;
-    if (payload.stream) {
-      sendResponseSse(res, content);
-      return;
-    }
-    sendJson(res, 200, {
-      id: "resp-fake-openai-compatible",
-      object: "response",
-      output: [
-        {
-          type: "message",
-          role: "assistant",
-          content: [{ type: "output_text", text: content }],
-        },
-      ],
-    });
+  log(`POST ${path} auth=ok stream=${Boolean(payload.stream)}`);
+  const content = requestedPromptReply(payload) ?? responseText;
+  if (payload.stream) {
+    sendResponseSse(res, content);
     return;
   }
-
-  sendJson(res, 404, { error: { message: "not found" } });
+  sendJson(res, 200, {
+    id: "resp-fake-openai-compatible",
+    object: "response",
+    output: [
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: content }],
+      },
+    ],
+  });
 });
 
 server.listen(port, host, () => {

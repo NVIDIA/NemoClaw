@@ -70,8 +70,10 @@ Legacy Deep Agents Code local sandboxes without an attachment require a backup a
 Legacy Hermes Ollama, standalone vLLM, llama.cpp, and qualifying host-local compatible routes without a native attachment cannot resume or rebuild.
 Back up required sandbox state before running `nemohermes onboard --fresh --name <sandbox-name> --recreate-sandbox` to replace the sandbox with a native attachment.
 Owned Local NVIDIA NIM and nonqualifying custom routes retain their shared route.
-For an attached Hermes route, startup refreshes the credential reference before starting the gateway.
-Rebuild refreshes only the restored credential references, preserving the selected model and provider settings.
+For attached local Hermes routes, startup refreshes the credential reference before starting the gateway.
+After restore, Hermes rebuild refreshes the credential references for NVIDIA Endpoints and attached local routes, preserving the selected model and provider settings.
+For a hosted custom route, rebuild uses the environment reference preserved in the backup.
+See [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots#rebuild-and-recreation) for the checks that determine which references a backup keeps.
 When a rebuild reuses an automatically bridged compatible-endpoint route without a host API key, NemoClaw reapplies the config-only bridge rewrite without reading or passing the credential stored in OpenShell.
 
 <AgentOnly variant="deepagents">

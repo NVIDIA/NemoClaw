@@ -27,7 +27,7 @@ import {
   isBedrockRuntimeEndpoint,
   BEDROCK_RUNTIME_ADAPTER_OPENAI_BASE_URL,
 } from "../bedrock-runtime";
-import { getCompatibleAnthropicOpenAiSurfaceBaseUrl } from "../anthropic/openai-surface";
+import { resolveCustomAgentEndpoint } from "../anthropic/openai-surface";
 
 export type CustomNativeBinding = Readonly<{
   provider: "compatible-endpoint" | "compatible-anthropic-endpoint";
@@ -120,11 +120,7 @@ export function customNativeProvider(value: unknown): NativeProviderDefinition &
     ...(adapter ? { adapterEndpointUrl: binding.adapterEndpointUrl } : {}),
   };
   const suffix = createHash("sha256").update(JSON.stringify(custom)).digest("hex").slice(0, 32);
-  const nativeEndpoint =
-    custom.adapterEndpointUrl ??
-    (custom.provider === "compatible-anthropic-endpoint" && custom.api !== "anthropic-messages"
-      ? getCompatibleAnthropicOpenAiSurfaceBaseUrl(canonical)
-      : canonical);
+  const nativeEndpoint = resolveCustomAgentEndpoint(custom.provider, canonical, custom.api);
   return {
     logicalProvider: custom.provider,
     label: "custom hosted",
@@ -139,25 +135,25 @@ export function customNativeProvider(value: unknown): NativeProviderDefinition &
   };
 }
 
-/** Resolve the agent endpoint only from a matching logical selection and receipt. */
-export function customNativeProviderForSelection(selection: {
+type CustomNativeSelection = {
   provider?: string | null;
   endpointUrl?: string | null;
   credentialEnv?: string | null;
   preferredInferenceApi?: string | null;
-  nativeHostedProviderAttachment?: NativeProviderAttachment;
-}) {
-  const attachment = selection.nativeHostedProviderAttachment;
-  if (!attachment?.custom) return undefined;
-  const definition = customNativeProvider(attachment.custom);
-  const binding = definition.custom;
+};
+
+/** Check the recorded selection against its validated custom binding. */
+export function requireMatchingCustomNativeSelection(
+  selection: CustomNativeSelection,
+  binding: CustomNativeBinding | undefined,
+): void {
   const api =
     selection.preferredInferenceApi === "responses"
       ? "openai-responses"
       : selection.preferredInferenceApi;
   if (
-    definition.logicalProvider !== selection.provider?.trim() ||
-    !normalizeNativeProviderAttachment(attachment, definition) ||
+    !binding ||
+    binding.provider !== selection.provider?.trim() ||
     (api && api !== binding.api) ||
     (selection.credentialEnv && selection.credentialEnv !== binding.credentialEnv) ||
     (selection.endpointUrl &&
@@ -169,6 +165,17 @@ export function customNativeProviderForSelection(selection: {
     throw new Error(
       "Recorded custom native selection does not match its endpoint, API or credential authority",
     );
+}
+
+/** Resolve the agent endpoint only from a matching logical selection and receipt. */
+export function customNativeProviderForSelection(
+  selection: CustomNativeSelection & { nativeHostedProviderAttachment?: NativeProviderAttachment },
+) {
+  const attachment = selection.nativeHostedProviderAttachment;
+  if (!attachment?.custom) return undefined;
+  const definition = customNativeProvider(attachment.custom);
+  const receipt = normalizeNativeProviderAttachment(attachment, definition);
+  requireMatchingCustomNativeSelection(selection, receipt?.custom);
   return definition;
 }
 

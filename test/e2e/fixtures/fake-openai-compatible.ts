@@ -18,6 +18,8 @@ export interface FakeOpenAiCompatibleRequest {
   readonly path: string;
   readonly hostHeader?: string;
   readonly bodyBytes: number;
+  /** HTTP rejection before payload inspection. */
+  readonly rejectedStatus?: number;
   readonly auth?: string;
   readonly authorizationSent?: boolean;
   readonly model?: string;

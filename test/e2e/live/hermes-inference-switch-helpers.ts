@@ -140,9 +140,13 @@ export function expectAuthenticatedProxyResolutionRequests(
 ): void {
   if (!baseline) return;
   const attemptRequests = baseline.requests().slice(requestOffset);
-  expect(attemptRequests.filter((request) => (request.forbiddenMarkerMatches ?? 0) > 0)).toEqual(
-    [],
-  );
+  expect(
+    attemptRequests.filter(
+      (request) =>
+        (request.forbiddenMarkerMatches ?? 0) > 0 ||
+        (request.method === "POST" && request.rejectedStatus !== undefined),
+    ),
+  ).toEqual([]);
   const proxyRequests = attemptRequests.filter(
     (request) =>
       request.method === "POST" &&

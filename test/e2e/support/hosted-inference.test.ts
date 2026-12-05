@@ -729,6 +729,19 @@ printf '{"data":[]}'
       });
       expect(unauthenticatedChat.status).toBe(401);
 
+      const rejected = fake.requests().filter(({ method }) => method === "POST");
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]).not.toHaveProperty("model");
+
+      const unknown = await fetch(`${fake.baseUrl}/unknown`, { method: "POST", body: "{}" });
+      expect(unknown.status).toBe(404);
+      const oversized = await fetch(`${fake.baseUrl}/responses`, {
+        method: "POST",
+        headers: { Authorization: "Bearer fake-compatible-key" },
+        body: Buffer.alloc(1024 * 1024 + 1),
+      });
+      expect(oversized.status).toBe(413);
+
       const chat = await fetch(`${fake.baseUrl}/chat/completions`, {
         body: JSON.stringify({
           messages: [{ content: "ping EXPECTED_REQUEST_CANARY", role: "user" }],
@@ -761,7 +774,9 @@ printf '{"data":[]}'
 
       const toolReply = await fetch(`${fake.baseUrl}/chat/completions`, {
         body: JSON.stringify({
-          messages: [{ content: "PRIVATE_TOOL_RESULT_BODY", role: "tool" }],
+          messages: [
+            { content: "PRIVATE_TOOL_RESULT_BODY FORBIDDEN_REQUEST_MARKER", role: "tool" },
+          ],
           model: "nvidia/nvidia/fake-model",
         }),
         headers: {
@@ -794,9 +809,10 @@ printf '{"data":[]}'
           expect.objectContaining({ method: "GET", path: "/v1/models" }),
           expect.objectContaining({
             auth: "missing",
-            forbiddenMarkerMatches: 1,
+            rejectedStatus: 401,
+            bodyBytes: 0,
+            forbiddenMarkerMatches: 0,
             path: "/v1/chat/completions",
-            requestCanaryPresent: false,
           }),
           expect.objectContaining({
             auth: "ok",
@@ -812,6 +828,7 @@ printf '{"data":[]}'
             authorizationSent: true,
             model: "nvidia/nvidia/fake-model",
             path: "/v1/chat/completions",
+            forbiddenMarkerMatches: 1,
             toolResultPresent: true,
           }),
           expect.objectContaining({ auth: "ok", path: "/v1/responses", stream: true }),

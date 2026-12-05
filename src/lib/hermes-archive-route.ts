@@ -6,11 +6,10 @@ import {
   hostedNativeProvider,
   nativeHostedAgentConfig,
 } from "./inference/native-provider/agent-config.ts";
-import { getCompatibleAnthropicOpenAiSurfaceBaseUrl } from "./inference/anthropic/openai-surface.ts";
 import {
-  BEDROCK_RUNTIME_ADAPTER_OPENAI_BASE_URL,
-  isBedrockRuntimeEndpoint,
-} from "./inference/bedrock-runtime.ts";
+  resolveAgentInferenceApi,
+  resolveCustomAgentEndpoint,
+} from "./inference/anthropic/openai-surface.ts";
 import { customNativeProviderForSelection } from "./inference/native-provider/custom.ts";
 import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "./inference/native-nvidia/contract.ts";
 import { NVIDIA_INFERENCE_PLACEHOLDER } from "./inference-credential.ts";
@@ -48,15 +47,15 @@ export function hermesRegisteredRoute(
     const customDefinition = customNativeProviderForSelection(selection);
     const attachment = selection.nativeHostedProviderAttachment;
     let attachmentEndpoint = attachment?.endpointUrl;
-    if (provider === "hermes-provider") {
-      const fixedEndpoint = hostedNativeProvider(provider)!.endpoint;
-      if (attachment === undefined) {
-        if (logicalEndpoint !== fixedEndpoint) return { provider, endpointUrl: null };
-      } else {
-        const definition = fixedNativeProviderForAttachment(attachment);
-        if (definition.logicalProvider !== provider) return { provider, endpointUrl: null };
-        attachmentEndpoint = definition.endpointUrl ?? fixedEndpoint;
-      }
+    if (attachment !== undefined && !customDefinition) {
+      const definition = fixedNativeProviderForAttachment(attachment);
+      if (definition.logicalProvider !== provider) return { provider, endpointUrl: null };
+      attachmentEndpoint = definition.endpointUrl ?? hostedNativeProvider(provider)?.endpoint;
+    } else if (
+      provider === "hermes-provider" &&
+      logicalEndpoint !== hostedNativeProvider(provider)!.endpoint
+    ) {
+      return { provider, endpointUrl: null };
     }
     // The binding owner checks the logical endpoint, API and credential name,
     // then supplies the agent projection (for example /team -> /team/v1).
@@ -66,16 +65,14 @@ export function hermesRegisteredRoute(
       !nativeHostedAgentConfig(provider, logicalEndpointUrl)
     )
       return { provider, endpointUrl: null };
-    // Legacy selections have no custom binding. Compare their logical endpoint
-    // through the same API projection that writes the agent configuration.
-    let legacyAgentEndpointUrl = logicalEndpointUrl;
-    if (!customDefinition && provider === "compatible-anthropic-endpoint" && logicalEndpointUrl) {
-      if (!attachment && isBedrockRuntimeEndpoint(logicalEndpointUrl)) {
-        legacyAgentEndpointUrl = BEDROCK_RUNTIME_ADAPTER_OPENAI_BASE_URL;
-      } else if (!attachment || selection.preferredInferenceApi !== "anthropic-messages") {
-        legacyAgentEndpointUrl = getCompatibleAnthropicOpenAiSurfaceBaseUrl(logicalEndpointUrl);
-      }
-    }
+    const legacyAgentEndpointUrl =
+      !attachment && logicalEndpointUrl
+        ? resolveCustomAgentEndpoint(
+            provider,
+            logicalEndpointUrl,
+            resolveAgentInferenceApi("hermes", provider, selection.preferredInferenceApi ?? null),
+          )
+        : logicalEndpointUrl;
     // customDefinition.endpointUrl is the agent endpoint written to Hermes.
     // customDefinition.custom.endpointUrl is the logical binding: Anthropic
     // OpenAI APIs project /team to /team/v1 only in the agent endpoint.
