@@ -33,6 +33,7 @@ import {
   requireCompatibleAnthropicProviderAbsent,
 } from "../fixtures/compatible-anthropic-switch.ts";
 import { expect } from "../fixtures/e2e-test.ts";
+import { evidenceDigest } from "../lib/fake-openai-evidence.mts";
 import type {
   FakeOpenAiCompatibleRequest,
   FakeOpenAiCompatibleServer,
@@ -536,14 +537,15 @@ export async function expectHermesEndpointTurn(
     (!hosted ||
       (request.authorizationSent === true &&
         request.forbiddenMarkerMatches === 0 &&
-        (request.hostHeader?.toLowerCase() === hosted.host ||
-          (!hosted.port && request.hostHeader?.toLowerCase() === `${hosted.hostname}:443`))));
+        (request.hostDigest === evidenceDigest(hosted.host) ||
+          (!hosted.port && request.hostDigest === evidenceDigest(`${hosted.hostname}:443`)))));
 
   let reachedEndpoint: boolean;
   if (options.requireFirstChat) {
     const arrivals = options.endpoint.postArrivals();
     const fresh = arrivals.slice(offset);
-    const probe = fresh.findIndex((request) => request?.hermesTurnId === turnId);
+    const turnDigest = evidenceDigest(turnId);
+    const probe = fresh.findIndex((request) => request?.hermesTurnDigest === turnDigest);
     // Startup may overlap the probe. Every arrival through the probe's receipt must qualify.
     reachedEndpoint =
       (options.rebuildPostOffset === undefined || matches(arrivals[options.rebuildPostOffset])) &&

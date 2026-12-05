@@ -12,13 +12,17 @@ import { resolveRequestedProviderSelection } from "../../../src/lib/onboard/prov
 import { createPortableOnboardEnvironmentScope } from "../../../src/lib/onboard/session-bootstrap.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { ProviderClient, trustedProviderEndpoint } from "../fixtures/clients/provider.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import {
   buildHostedInferenceModelsProbe,
   hostedInferenceCredentialReferencePattern,
   requireHostedInferenceConfig,
   stagePortableHostedInferenceDescriptor,
 } from "../fixtures/hosted-inference.ts";
+import { evidenceDigest } from "../lib/fake-openai-evidence.mts";
 import { startTestProgress } from "../fixtures/progress.ts";
 import type {
   ShellProbeResult,
@@ -689,6 +693,77 @@ printf '{"data":[]}'
     },
   );
 
+  it.each([
+    {
+      failure: "receipt read",
+      prepare: fs.unlinkSync,
+      message: "Cannot read fixture request history",
+      writes: 0,
+    },
+    { failure: "artifact write", prepare: () => {}, message: "artifact write failed", writes: 1 },
+  ])(
+    "closes the endpoint and reports a failed $failure during evidence cleanup",
+    async ({ prepare, message, writes }) => {
+      const progress = startTestProgress("fixture cleanup", ["serve endpoint", "save receipts"], {
+        logLine: () => {},
+      });
+      const fake = await startFakeOpenAiCompatibleServer({ progress });
+      const writeJson = vi.fn().mockRejectedValue(new Error("artifact write failed"));
+      try {
+        prepare(fake.requestsFile);
+        await expect(saveRequestsAndClose(fake, { writeJson }, "requests.json")).rejects.toThrow(
+          message,
+        );
+        expect(writeJson).toHaveBeenCalledTimes(writes);
+        expect(fs.existsSync(path.dirname(fake.requestsFile))).toBe(false);
+      } finally {
+        await fake.close();
+        progress.stop();
+      }
+    },
+  );
+
+  it.each([
+    { model: "switched-model", expected: "switched-model" },
+    { model: "unconfigured-example-model", expected: undefined },
+  ])("records only configured evidence for a request to $model", async ({ model, expected }) => {
+    const progress = startTestProgress("fixture evidence", ["serve endpoint", "record requests"], {
+      logLine: () => {},
+    });
+    const fake = await startFakeOpenAiCompatibleServer({
+      receiptModels: ["switched-model"],
+      progress,
+    });
+    try {
+      const models = await fetch(fake.baseUrl + "/models");
+      expect(await models.json()).toEqual({
+        object: "list",
+        data: [{ id: "test-model", object: "model" }],
+      });
+      const turnId = "a1b2c3d4".repeat(4);
+      const response = await fetch(fake.baseUrl + "/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: `hermes-turn-${turnId}` }],
+        }),
+      });
+      await response.text();
+      expect(response.status).toBe(200);
+      const arrivals = fake.postArrivals();
+      expect(arrivals).toMatchObject([{ method: "POST", path: "/v1/chat/completions" }]);
+      expect(arrivals[0]!.model).toBe(expected);
+      const evidence =
+        fs.readFileSync(fake.requestsFile, "utf8") + fs.readFileSync(fake.logFile, "utf8");
+      expect(evidence).not.toContain("unconfigured-example-model");
+      expect(evidence).not.toContain(new URL(fake.baseUrl).host);
+      expect(evidence).not.toContain(turnId);
+    } finally {
+      await fake.close();
+      progress.stop();
+    }
+  });
+
   it("serves fake OpenAI-compatible chat and responses contracts", async () => {
     const progressLines: string[] = [];
     const progress = startTestProgress(
@@ -817,7 +892,7 @@ printf '{"data":[]}'
           expect.objectContaining({
             auth: "ok",
             forbiddenMarkerMatches: 0,
-            hostHeader: new URL(fake.baseUrl).host,
+            hostDigest: evidenceDigest(new URL(fake.baseUrl).host),
             model: "nvidia/nvidia/fake-model",
             path: "/v1/chat/completions",
             requestCanaryPresent: true,

@@ -14,6 +14,7 @@ import {
   startFakeOpenAiCompatibleServer,
   type FakeOpenAiCompatibleRequest,
 } from "../fixtures/fake-openai-compatible.ts";
+import { evidenceDigest, MAX_FIXTURE_EVIDENCE_BYTES } from "../lib/fake-openai-evidence.mts";
 import { startTestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
@@ -46,7 +47,7 @@ const authenticatedRequest = {
   authorizationSent: true,
   method: "POST",
   path: "/v1/chat/completions",
-  hostHeader: "custom-fixture.example",
+  hostDigest: evidenceDigest("custom-fixture.example"),
   model: "custom-model",
   bodyBytes: 1,
   forbiddenMarkerMatches: 0,
@@ -107,8 +108,9 @@ function harness(
 
       requests.push(...(options.beforeBaselineChat ?? []), {
         ...authenticatedRequest,
-        hermesTurnId: script.match(/hermes-turn-([a-f0-9]{32})/u)?.[1],
-        hostHeader: options.baselineHost ?? authenticatedRequest.hostHeader,
+        hermesTurnDigest: evidenceDigest(script.match(/hermes-turn-([a-f0-9]{32})/u)?.[1]),
+        hostDigest:
+          evidenceDigest(options.baselineHost?.toLowerCase()) ?? authenticatedRequest.hostDigest,
         auth: startupHasCustomCredential ? "ok" : "missing",
       });
       return startupHasCustomCredential
@@ -129,9 +131,12 @@ function harness(
     })
     .mockImplementationOnce(async (_name, script) => {
       operations.push("post");
-      const hermesTurnId = script.match(/hermes-turn-([a-f0-9]{32})/u)?.[1];
+      const hermesTurnDigest = evidenceDigest(script.match(/hermes-turn-([a-f0-9]{32})/u)?.[1]);
       requests.push(
-        ...(options.requests ?? [authenticatedRequest]).map((row) => ({ ...row, hermesTurnId })),
+        ...(options.requests ?? [authenticatedRequest]).map((row) => ({
+          ...row,
+          hermesTurnDigest,
+        })),
       );
       return options.post ?? result();
     });
@@ -284,6 +289,10 @@ describe("Hermes custom hosted rebuild evidence", () => {
 
   it.each([
     { fault: "missing", damage: (file: string) => fs.unlinkSync(file) },
+    {
+      fault: "oversized",
+      damage: (file: string) => fs.truncateSync(file, MAX_FIXTURE_EVIDENCE_BYTES + 1),
+    },
     { fault: "malformed", damage: (file: string) => fs.appendFileSync(file, "{") },
   ])("rejects $fault receipt history before the replacement turn", async ({ damage }) => {
     const progress = startTestProgress(
@@ -385,6 +394,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
       progress,
       apiKey: "fixture-key",
       requireAuth: true,
+      model: "custom-model",
     });
     try {
       const url = new URL(fixture.baseUrl + "/chat/completions");
@@ -437,6 +447,8 @@ describe("Hermes custom hosted rebuild evidence", () => {
       progress,
       apiKey: "fixture-key",
       requireAuth: true,
+      model: "custom-model",
+      additionalModels: ["earlier-model"],
     });
     const url = new URL(fixture.baseUrl + "/chat/completions");
     const headers = { authorization: "Bearer fixture-key", "content-type": "application/json" };
@@ -563,7 +575,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
       );
       const fixture = await startFakeOpenAiCompatibleServer({ progress });
       try {
-        const budget = 1024 * 1024;
+        const budget = MAX_FIXTURE_EVIDENCE_BYTES;
         const firstPost = postHistoryRow(authenticatedRequest, 0).trimEnd();
         fs.writeFileSync(fixture.requestsFile, firstPost + "\n");
         fs.writeFileSync(fixture[file], firstPost.padEnd(budget - 1, " ") + "\n");
@@ -604,7 +616,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     { requests: [{ ...authenticatedRequest, auth: "rejected" }, authenticatedRequest] },
     {
       requests: [
-        { ...authenticatedRequest, hostHeader: "host.openshell.internal:11434" },
+        { ...authenticatedRequest, hostDigest: evidenceDigest("host.openshell.internal:11434") },
         authenticatedRequest,
       ],
     },
@@ -618,8 +630,12 @@ describe("Hermes custom hosted rebuild evidence", () => {
     { requests: [{ ...authenticatedRequest, auth: "missing" }, authenticatedRequest] },
     { requests: [{ ...authenticatedRequest, authorizationSent: false }, authenticatedRequest] },
     { requests: [{ ...authenticatedRequest, model: "wrong-model" }, authenticatedRequest] },
-    { requests: [{ ...authenticatedRequest, hostHeader: undefined }] },
-    { requests: [{ ...authenticatedRequest, hostHeader: "custom-fixture.example:8443" }] },
+    { requests: [{ ...authenticatedRequest, hostDigest: undefined }] },
+    {
+      requests: [
+        { ...authenticatedRequest, hostDigest: evidenceDigest("custom-fixture.example:8443") },
+      ],
+    },
     { requests: [{ ...authenticatedRequest, model: "wrong-model" }] },
     { requests: [{ ...authenticatedRequest, path: "/v1/models", method: "GET" }] },
   ])(
@@ -638,7 +654,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
       const h = harness(
         phase === "baseline"
           ? { baselineHost: localHost }
-          : { requests: [{ ...authenticatedRequest, hostHeader: localHost }] },
+          : { requests: [{ ...authenticatedRequest, hostDigest: evidenceDigest(localHost) }] },
       );
       await expect(h.run()).rejects.toThrow();
       expect(h.operations).toEqual(

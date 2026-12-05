@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, METHODS, type IncomingMessage, type ServerResponse } from "node:http";
 
-import { createEvidenceAppender } from "./fake-openai-evidence.mts";
+import { createEvidenceAppender, evidenceDigest } from "./fake-openai-evidence.mts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -18,16 +18,24 @@ const logFile = process.env.NEMOCLAW_FAKE_OPENAI_LOG_FILE || "";
 const requestsFile = process.env.NEMOCLAW_FAKE_OPENAI_REQUESTS_FILE || "";
 const environmentFile = process.env.NEMOCLAW_FAKE_OPENAI_ENVIRONMENT_FILE || "";
 const model = process.env.NEMOCLAW_FAKE_OPENAI_MODEL || "test-model";
-const additionalModels = (() => {
+function configuredNames(raw: string | undefined): string[] {
   try {
-    const value = JSON.parse(process.env.NEMOCLAW_FAKE_OPENAI_ADDITIONAL_MODELS || "[]");
+    const value = JSON.parse(raw || "[]");
     return Array.isArray(value)
       ? value.filter((entry): entry is string => typeof entry === "string")
       : [];
   } catch {
     return [];
   }
-})();
+}
+const servedModels = [
+  model,
+  ...configuredNames(process.env.NEMOCLAW_FAKE_OPENAI_ADDITIONAL_MODELS),
+];
+const receiptModels = [
+  ...servedModels,
+  ...configuredNames(process.env.NEMOCLAW_FAKE_OPENAI_RECEIPT_MODELS),
+];
 // Optional runtime context window advertised on /v1/models, mirroring vLLM's
 // max_model_len so onboarding can probe a real endpoint's context (#6177).
 const maxModelLen = (() => {
@@ -135,10 +143,23 @@ function isAuthOk(req: IncomingMessage): boolean {
   return req.headers.authorization === `Bearer ${apiKey}`;
 }
 
+const supportedPaths = [
+  "/health",
+  "/props",
+  "/metrics",
+  "/v1/models",
+  "/models",
+  "/v1/chat/completions",
+  "/chat/completions",
+  "/v1/responses",
+  "/responses",
+];
+
 function requestPath(req: IncomingMessage): string {
   const target = req.url ?? "";
   // POST receipts attest to the exact request target. Discovery probes may carry a query.
-  return req.method === "POST" ? target : target.split("?", 1)[0]!;
+  const path = req.method === "POST" ? target : target.split("?", 1)[0];
+  return supportedPaths.find((allowed) => allowed === path) ?? "(unsupported)";
 }
 
 async function readBody(req: IncomingMessage): Promise<Buffer | null> {
@@ -256,6 +277,8 @@ const server = createServer(async (req, res) => {
   const postSequence = req.method === "POST" ? ++postArrivals : undefined;
   if (postSequence !== undefined) recordRequest({ postArrival: postSequence });
   const path = requestPath(req);
+  const method = METHODS.find((allowed) => allowed === req.method);
+  const hostDigest = evidenceDigest(req.headers.host?.toLowerCase());
 
   if (
     llamaCppFingerprint &&
@@ -290,13 +313,13 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (["GET", "HEAD"].includes(req.method ?? "") && ["/v1/models", "/models"].includes(path)) {
+  if ((method === "GET" || method === "HEAD") && ["/v1/models", "/models"].includes(path)) {
     const modelsAuthOk = !requireAuthModels || req.headers.authorization === `Bearer ${apiKey}`;
-    log(`${req.method} ${path} auth=${modelsAuthOk ? "ok" : "missing"}`);
+    log(`${method} ${path} auth=${modelsAuthOk ? "ok" : "missing"}`);
     recordRequest({
-      method: req.method!,
+      method,
       path,
-      hostHeader: req.headers.host,
+      hostDigest,
       bodyBytes: 0,
       auth: modelsAuthOk ? "ok" : "missing",
       // Presence only (never the token) so callers can prove a probe sent its
@@ -309,7 +332,7 @@ const server = createServer(async (req, res) => {
       sendJson(res, 401, { error: { message: "missing bearer credential" } });
       return;
     }
-    const entries = [model, ...additionalModels].map((servedModel) => {
+    const entries = servedModels.map((servedModel) => {
       const modelEntry: JsonObject = { id: servedModel, object: "model" };
       if (llamaCppFingerprint) {
         modelEntry.owned_by = "llamacpp";
@@ -332,10 +355,10 @@ const server = createServer(async (req, res) => {
     req.method === "POST" && (chat || ["/v1/responses", "/responses"].includes(path));
   const authorized = isAuthOk(req);
   const receipt = {
-    method: req.method,
+    method,
     postSequence,
     path: supported ? path : "(unsupported)",
-    hostHeader: req.headers.host,
+    hostDigest,
     auth: authorized ? "ok" : "missing",
     authorizationSent: Boolean(req.headers.authorization),
   };
@@ -362,14 +385,15 @@ const server = createServer(async (req, res) => {
   }
   if (raw === null) return reject(413, "payload too large");
   const payload = parseJsonBody(raw);
+  const requestedModel = receiptModels.find((expected) => expected === payload.model);
   recordRequest({
     ...receipt,
     bodyBytes: raw.length,
-    model: payload.model,
+    model: requestedModel,
     stream: Boolean(payload.stream),
     forbiddenMarkerMatches: forbiddenMarkerMatches(req, raw),
-    hermesTurnId: chat
-      ? latestUserPrompt(payload)?.match(/\bhermes-turn-([a-f0-9]{32})\b/u)?.[1]
+    hermesTurnDigest: chat
+      ? evidenceDigest(latestUserPrompt(payload)?.match(/\bhermes-turn-([a-f0-9]{32})\b/u)?.[1])
       : undefined,
     requestCanaryPresent: requestCanaryPresent(req, raw),
     toolResultPresent: toolResultPresent(payload),
@@ -377,7 +401,7 @@ const server = createServer(async (req, res) => {
 
   if (chat) {
     log(
-      `POST ${path} auth=ok model=${String(payload.model || "")} stream=${Boolean(payload.stream)}`,
+      `POST ${path} auth=ok model=${requestedModel ?? "(unconfigured)"} stream=${Boolean(payload.stream)}`,
     );
     const content = requestedPromptReply(payload) ?? chatContent;
     const toolCall = requestedCanaryToolCall(payload, raw);

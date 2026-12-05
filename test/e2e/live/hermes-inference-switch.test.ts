@@ -40,6 +40,7 @@ import {
   parseInferenceRoute,
   prepareCompatibleAnthropicSwitchBinding,
   prepareProxyResolutionRoute,
+  PROXY_RESOLUTION_MODEL,
   RUNTIME_SWITCH_API,
   registryState,
   runHermesCliPongWithRetry,
@@ -137,6 +138,7 @@ test(
 
     // OpenShell reaches this fixture from its gateway network namespace, where
     // the runner's loopback address is not routable.
+    const localModel = `${MOCK_BASELINE_MODEL}-switched`;
     const mockBaseline = useLocalHermesInferenceBaseline()
       ? await startFakeOpenAiCompatibleServer({
           apiKey: MOCK_BASELINE_API_KEY,
@@ -144,6 +146,7 @@ test(
           forbiddenMarkers: PROXY_FORBIDDEN_MARKERS,
           host: "0.0.0.0",
           model: MOCK_BASELINE_MODEL,
+          receiptModels: [localModel, PROXY_RESOLUTION_MODEL],
           port: 11434,
           publicHost: "host.openshell.internal",
           progress,
@@ -210,7 +213,6 @@ test(
           await artifacts.writeJson("retry/hermes-native-local-startup.json", evidence);
         },
       }));
-    const localModel = `${MOCK_BASELINE_MODEL}-switched`;
     const localSwitch =
       mockBaseline &&
       (await host.command(

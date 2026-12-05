@@ -9,7 +9,7 @@ import path from "node:path";
 
 import { z } from "zod";
 
-import { historyMarker, MAX_FIXTURE_EVIDENCE_BYTES } from "../lib/fake-openai-evidence.mts";
+import { historyMarker, readEvidenceFile } from "../lib/fake-openai-evidence.mts";
 import type { ArtifactSink } from "./artifacts.ts";
 import { spawnObservedChild } from "./observed-child-process.ts";
 import type { TestProgress, TestProgressCapability } from "./progress.ts";
@@ -22,7 +22,7 @@ export interface FakeOpenAiCompatibleRequest {
   /** One-based ingress order on completed POST receipts. */
   readonly postSequence?: number;
   readonly path: string;
-  readonly hostHeader?: string;
+  readonly hostDigest?: string;
   readonly bodyBytes: number;
   /** HTTP rejection before payload inspection. */
   readonly rejectedStatus?: number;
@@ -33,8 +33,8 @@ export interface FakeOpenAiCompatibleRequest {
   readonly forbiddenMarkerMatches?: number;
   /** Presence only; the configured non-secret canary is never persisted. */
   readonly requestCanaryPresent?: boolean;
-  /** Non-secret correlation ID from the latest user message in a hosted Hermes probe. */
-  readonly hermesTurnId?: string;
+  /** Digest of the per-turn marker from the latest user message in a hosted Hermes probe. */
+  readonly hermesTurnDigest?: string;
   readonly toolResultPresent?: boolean;
 }
 
@@ -51,6 +51,8 @@ export interface FakeOpenAiCompatibleServer {
 
 export interface FakeOpenAiCompatibleServerOptions {
   readonly additionalModels?: readonly string[];
+  /** Expected model names on the wire that are absent from the discovery response. */
+  readonly receiptModels?: readonly string[];
   readonly apiKey?: string;
   readonly chatContent?: string;
   readonly forbiddenMarkers?: readonly string[];
@@ -164,16 +166,13 @@ const receiptSchema = z.strictObject({
   bodyBytes: z.int().nonnegative(),
   auth: z.enum(["ok", "missing"]),
   authorizationSent: z.boolean(),
-  hostHeader: z.string().optional(),
+  hostDigest: z.hash("sha256").optional(),
   rejectedStatus: z.int().min(400).max(599).optional(),
   model: z.string().optional(),
   stream: z.boolean().optional(),
   forbiddenMarkerMatches: z.int().nonnegative().optional(),
   requestCanaryPresent: z.boolean().optional(),
-  hermesTurnId: z
-    .string()
-    .regex(/^[a-f0-9]{32}$/u)
-    .optional(),
+  hermesTurnDigest: z.hash("sha256").optional(),
   toolResultPresent: z.boolean().optional(),
 });
 
@@ -181,8 +180,7 @@ const historyEvent = z.union([z.strictObject({ postArrival: z.int().positive() }
 
 function readRequestHistory(requestsFile: string) {
   try {
-    if (fs.statSync(requestsFile).size > MAX_FIXTURE_EVIDENCE_BYTES) throw new Error();
-    const lines = fs.readFileSync(requestsFile, "utf8").split("\n");
+    const lines = readEvidenceFile(requestsFile).split("\n");
     fs.accessSync(historyMarker(requestsFile));
     if (lines.pop() !== "") throw new Error();
     const requests: FakeOpenAiCompatibleRequest[] = [];
@@ -269,6 +267,7 @@ export async function startFakeOpenAiCompatibleServer(
           HOME: process.env.HOME ?? "",
           NEMOCLAW_FAKE_OPENAI_API_KEY: options.apiKey ?? "",
           NEMOCLAW_FAKE_OPENAI_ADDITIONAL_MODELS: JSON.stringify(options.additionalModels ?? []),
+          NEMOCLAW_FAKE_OPENAI_RECEIPT_MODELS: JSON.stringify(options.receiptModels ?? []),
           NEMOCLAW_FAKE_OPENAI_CHAT_CONTENT: options.chatContent ?? "ok",
           NEMOCLAW_FAKE_OPENAI_ENVIRONMENT_FILE: environmentFile,
           NEMOCLAW_FAKE_OPENAI_FORBIDDEN_MARKERS: JSON.stringify(options.forbiddenMarkers ?? []),

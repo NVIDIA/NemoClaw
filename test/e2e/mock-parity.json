@@ -201,7 +201,8 @@
         "test/e2e/support/managed-image-receipt.test.ts",
         "test/e2e/support/stock-managed-image-workflow-boundary.test.ts",
         "test/e2e/support/e2e-cleanup-resources.test.ts",
-        "test/e2e/support/e2e-clients.test.ts"
+        "test/e2e/support/e2e-clients.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ]
     },
     {
@@ -463,7 +464,8 @@
         "test/e2e/support/e2e-cleanup-resources.test.ts",
         "test/e2e/support/e2e-clients.test.ts",
         "test/e2e/support/mcp-bridge-hermes-http.test.ts",
-        "test/e2e/support/openclaw-owner-diagnostic.test.ts"
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ]
     },
     {
@@ -500,7 +502,8 @@
         "test/e2e/support/e2e-clients.test.ts",
         "test/e2e/support/onboard-timeout-contract.test.ts",
         "test/e2e/support/mcp-bridge-hermes-http.test.ts",
-        "test/e2e/support/openclaw-owner-diagnostic.test.ts"
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ]
     },
     {
@@ -561,7 +564,8 @@
         "test/runtime/messaging/telegram-diagnostics.test.ts",
         "test/e2e/support/messaging-providers-runtime-proofs.test.ts",
         "test/e2e/support/hermes-discord-policy-binding.test.ts",
-        "test/e2e/support/openclaw-owner-diagnostic.test.ts"
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ],
       "liveSources": [
         "test/e2e/fixtures/sandbox-failure-diagnostics.ts",
@@ -629,7 +633,8 @@
         "test/e2e/support/openshell-sandbox-list.test.ts",
         "test/e2e/support/forward-restart-observation.test.ts",
         "test/e2e/support/onboard-interactive-pty.test.ts",
-        "test/e2e/support/openclaw-owner-diagnostic.test.ts"
+        "test/e2e/support/openclaw-owner-diagnostic.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ],
       "liveSources": [
         "test/e2e/fixtures/openshell-sandbox-list.ts",
@@ -661,7 +666,8 @@
         "test/e2e/support/e2e-cleanup-resources.test.ts",
         "test/e2e/support/e2e-clients.test.ts",
         "test/onboarding/onboard-finalization-dashboard-forward.test.ts",
-        "test/onboarding/onboard-sandbox-recreation.test.ts"
+        "test/onboarding/onboard-sandbox-recreation.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ]
     },
     {
@@ -1034,7 +1040,8 @@
         "test/install/installer-hash-check.test.ts",
         "test/installer-integration/install-openshell-version-check.test.ts",
         "test/process-recovery/rebuild-stale-recovery.test.ts",
-        "test/state/snapshot-recovery-validation.test.ts"
+        "test/state/snapshot-recovery-validation.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ]
     },
     {
@@ -1185,7 +1192,8 @@
         "test/e2e/support/e2e-cleanup-resources.test.ts",
         "test/e2e/support/e2e-clients.test.ts",
         "test/e2e/support/e2e-phase-environment.test.ts",
-        "test/e2e/support/openclaw-container-diagnostics.test.ts"
+        "test/e2e/support/openclaw-container-diagnostics.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ]
     },
     {
@@ -1273,7 +1281,8 @@
         "test/e2e/support/e2e-progress-fixture.test.ts",
         "test/e2e/support/e2e-progress-outcome.test.ts",
         "test/e2e/support/e2e-semantic-phase-check.test.ts",
-        "test/e2e/support/workflow-e2e-progress.test.ts"
+        "test/e2e/support/workflow-e2e-progress.test.ts",
+        "test/e2e/support/hosted-inference.test.ts"
       ]
     },
     {
