@@ -183,11 +183,16 @@ function main(): void {
 
   run("git", ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
 
+  const originMainCommit = run("git", ["rev-parse", "origin/main"]).trim();
   const remoteTags = readRemoteSemverTags();
   if (remoteTags.some(({ name }) => name === options.version)) {
     throw new Error(`Remote tag already exists: ${options.version}`);
   }
-  const mainCommits = new Set(run("git", ["rev-list", "origin/main"]).trim().split("\n"));
+  const remoteMain = run("git", ["ls-remote", "--heads", "origin", "refs/heads/main"]).trim();
+  if (remoteMain !== `${originMainCommit}\trefs/heads/main`) {
+    throw new Error("Remote main changed while reading release tags; retry with a fresh snapshot");
+  }
+  const mainCommits = new Set(run("git", ["rev-list", originMainCommit]).trim().split("\n"));
   const semverTags = remoteTags.filter(({ object, commit }) =>
     mainCommits.has(commit ?? object ?? ""),
   );
@@ -205,8 +210,7 @@ function main(): void {
     throw new Error(`Release tag ${options.version} must be newer than ${previousTag}`);
   }
 
-  const originMainCommit = run("git", ["rev-parse", "origin/main"]).trim();
-  const originMainHeadline = run("git", ["log", "--oneline", "-1", "origin/main"]).trim();
+  const originMainHeadline = run("git", ["log", "--oneline", "-1", originMainCommit]).trim();
   const candidateCommit = options.candidate
     ? run("git", ["rev-parse", "--verify", `${options.candidate}^{commit}`]).trim()
     : originMainCommit;

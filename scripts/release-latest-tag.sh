@@ -41,7 +41,7 @@ release_commit="$(git rev-parse "${RELEASE_TAG}^{commit}")"
 main_ref="refs/remotes/${REMOTE_NAME}/main"
 main_commit="$(git rev-parse "$main_ref")"
 
-if ! git merge-base --is-ancestor "$release_commit" "$main_ref"; then
+if ! git merge-base --is-ancestor "$release_commit" "$main_commit"; then
   fail "Refusing to promote $RELEASE_TAG: $release_commit is not reachable from $main_ref ($main_commit)"
 fi
 
@@ -64,11 +64,15 @@ if ! main_remote_semver_tags="$(
           }
           process.stdout.write([...tags].join("\n"));
         });
-      ' "$main_ref" \
+      ' "$main_commit" \
     | sort -Vr
 )"; then
   fail "Could not read remote semver tags in main history"
 fi
+remote_main="$(git ls-remote --heads "$REMOTE_NAME" refs/heads/main)" \
+  || fail "Could not recheck remote main"
+[[ "$remote_main" == "$main_commit"$'\trefs/heads/main' ]] \
+  || fail "Remote main changed while reading release tags; retry with a fresh snapshot"
 IFS= read -r latest_remote_semver <<<"$main_remote_semver_tags"
 
 if [[ -z "$latest_remote_semver" ]]; then
