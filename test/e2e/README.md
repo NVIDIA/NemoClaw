@@ -3111,10 +3111,10 @@ Job cleanup and artifact redaction do not revoke the key or erase a copy made by
 Rotate or revoke the key in its issuing provider to remove later access.
 Hermes interactive OAuth evidence is also deferred for Slice 2 (#12589).
 
-In `channels-add-remove`, the OpenClaw sandbox shares a Telegram credential with a registry peer. While the sandbox's active Slack binding is unavailable but still has its hash, an interactive forced Telegram add must name the Slack recovery command, save the changed Telegram setting, and preserve the OpenShell sandbox ID. Re-enrolling Slack restores the binding so the next forced Telegram add can rebuild the sandbox. The target sends a prompt through the replacement OpenClaw agent and checks that the CLI returns the inference fixture's reply.
+In `channels-add-remove`, the OpenClaw sandbox shares a Telegram credential with a registry peer. While the sandbox's active Slack binding is unavailable but still has its hash, an interactive forced Telegram add must name the Slack recovery command, save the changed Telegram setting, and preserve the OpenShell sandbox ID. Re-enrolling Slack restores the binding so the next forced Telegram add can rebuild the sandbox. The target sends a prompt through the replacement OpenClaw agent and checks that the CLI returns the inference fixture's reply. After Telegram removal and rebuild, the saved plan must retain active Slack and its refreshed app credential hash.
 
 The Hermes shard of `channels-stop-start` also exercises the rebuild offered by an interactive `channels add telegram --force`.
-A registry peer holds the hash of the fixture token. After accepting the offer, the target verifies that the OpenShell sandbox ID changed.
+A registry peer holds the hash of the fixture token. Both agent scenarios check that the CLI names this peer when it keeps the Telegram override. After accepting the offer, the Hermes target verifies that the OpenShell sandbox ID changed.
 It waits for the replacement's Hermes API, asks it an arithmetic question, and checks the answer. It also verifies that the replacement enabled Telegram in its Hermes configuration.
 CLI tests cover which active channels block the offer and the recovery command for an incomplete comparison.
 

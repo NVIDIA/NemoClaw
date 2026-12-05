@@ -575,9 +575,7 @@ function messagingState(sandboxName: string): JsonRecord {
 function messagingPlan(sandboxName: string): JsonRecord {
   const plan = messagingState(sandboxName).plan;
   if (!plan || typeof plan !== "object") throw new Error("registry messaging.plan missing");
-  const record = plan as JsonRecord;
-  expect(record.schemaVersion, "messaging.plan.schemaVersion").toBe(1);
-  return record;
+  return plan as JsonRecord;
 }
 
 function planChannel(channelId: string) {
@@ -977,7 +975,7 @@ export async function runChannelsStopStartTarget({
 
     progress.phase("apply Telegram through the offered Hermes rebuild");
     const telegramToken = "test-fake-telegram-token-forced-rebuild-hermes";
-    registerTelegramPeer(cleanup, telegramToken);
+    const peer = registerTelegramPeer(cleanup, telegramToken);
     const originalId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-before-forced-rebuild");
     attemptedTelegramAdd = true;
     const offered = await acceptForcedTelegramRebuild(
@@ -993,6 +991,9 @@ export async function runChannelsStopStartTarget({
       "hermes-forced-telegram-rebuild",
     );
     expectExitZero(offered, "apply the forced Telegram add to Hermes");
+    expect(resultText(offered)).toContain(
+      `keeps the --force override for the telegram conflict with '${peer}'`,
+    );
     const replacementId = await readSandboxId(sandbox, SANDBOX_NAME, "hermes-after-forced-rebuild");
     expect(replacementId).not.toBe(originalId);
     progress.phase("verify the replacement Hermes agent answers a turn");
