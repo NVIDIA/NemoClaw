@@ -127,6 +127,12 @@ Do not treat an unavailable observation as a passing result.
 
 ### Per-Turn Target Evidence
 
+When verified Switchyard routing is active, gateway logs can contain bounded `[switchyard-evidence]` JSON records.
+The records include UUID ancestry, turn boundaries, classifier decisions, judge or answer roles, and hashes of the selected models.
+They omit prompts, answers, private reasoning, arbitrary metadata, provider errors, credentials, and token metrics.
+Capture stops after 4,096 records and writes a truncation marker.
+A missing, failed, truncated, or uncorrelated capture does not prove adaptive routing.
+
 The operator procedure for inspecting canonical events without sandbox-internal inspection remains pending in [#13866](https://github.com/NVIDIA/NemoClaw/issues/13866).
 Do not infer the selected target from the configured capable model, a health check, or the answer text.
 Private classifier reasoning, prompts, provider response bodies, and credential values must not enter shared evidence.
