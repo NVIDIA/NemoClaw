@@ -552,6 +552,36 @@ describe("release-latest-tag.sh", () => {
     expect(remoteCommit(fixture, `refs/tags/${nextTag}`)).toBe(releaseCommit);
   });
 
+  it("releases from main when an unrelated history has a higher lightweight tag", () => {
+    const fixture = createFixture();
+    pushTag(fixture, "v0.0.1", fixture.firstCommit);
+    const releaseCommit = commit(fixture, "planned release commit");
+    const tree = run(fixture.work, ["git", "rev-parse", "HEAD^{tree}"]).trim();
+    const unrelated = run(fixture.work, [
+      "git",
+      "commit-tree",
+      tree,
+      "-m",
+      "separate history",
+    ]).trim();
+    run(fixture.work, ["git", "push", "origin", `${unrelated}:refs/heads/v1`]);
+    pushTag(fixture, "v0.1.0", unrelated, false);
+    const planPath = path.join(fixture.root, "release", "plan.json");
+    const { plan } = createPlan(fixture, planPath, releaseCommit);
+
+    const cut = cutFromPlan(fixture, planPath, confirmationFor(plan));
+    expect(cut.status, String(cut.stderr)).toBe(0);
+    const promotion = runReleaseLatest(fixture, "v0.0.2");
+
+    expect(promotion.status, String(promotion.stderr)).toBe(0);
+    expect(remoteCommit(fixture, "refs/tags/v0.0.2")).toBe(releaseCommit);
+    expect(remoteObject(fixture, "refs/tags/latest")).toBe(
+      remoteObject(fixture, "refs/tags/v0.0.2"),
+    );
+    expect(remoteObject(fixture, "refs/tags/v0.1.0")).toBe(unrelated);
+    expect(remoteCommit(fixture, "refs/heads/v1")).toBe(unrelated);
+  });
+
   it("promotes latest to the newest annotated semver tag without touching lkg", () => {
     const fixture = createFixture();
     pushTag(fixture, "lkg", fixture.firstCommit);
@@ -1335,7 +1365,7 @@ describe("release-latest-tag.sh", () => {
     expect(localTagObject(fixture, "v0.0.2")).toBe("");
   });
 
-  it("rejects a candidate that does not follow the previous release", () => {
+  it("rejects planning when no remote release belongs to main history", () => {
     const fixture = createFixture();
     const tree = run(fixture.work, ["git", "rev-parse", "HEAD^{tree}"]).trim();
     const orphanRelease = run(fixture.work, [
@@ -1356,7 +1386,7 @@ describe("release-latest-tag.sh", () => {
     );
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("does not follow previous release v0.0.1");
+    expect(result.stderr).toContain("No remote semver tags found in origin/main history");
     expect(fs.existsSync(planPath)).toBe(false);
   });
 
