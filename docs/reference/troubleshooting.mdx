@@ -1661,7 +1661,14 @@ After a host reboot, the container runtime, OpenShell gateway, and sandbox may n
 
 <Warning title="If the sandbox does not recover">
 
-If the sandbox remains missing after restarting the gateway, its authoritative OpenShell policy and live workspace are unavailable, so `rebuild --yes` cannot recreate it from NemoClaw registry metadata. Run `$$nemoclaw <name> destroy --yes` to remove the stale local entry, then run `$$nemoclaw onboard`. The missing sandbox's state cannot be recovered unless you already have an independently maintained backup; transfer that state explicitly after onboarding. For details, refer to [Transfer State Manually](../manage-sandboxes/state-and-backups/transfer-state-manually).
+If `$$nemoclaw <name> status` reports that an earlier rebuild or upgrade deleted the sandbox and kept its backup, do not destroy it.
+Run `$$nemoclaw <name> rebuild --yes` to recreate the sandbox from that backup.
+For details, refer to [Continue an Interrupted Replacement](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#continue-an-interrupted-replacement).
+
+If `status` reports that the recovery state could not be verified, do not run `rebuild` or `destroy`.
+Preserve the backup directory and its recovery files, follow the repair steps that `status` prints for the recovery marker, and then run `status` again.
+
+Otherwise, if the sandbox remains missing after restarting the gateway, its authoritative OpenShell policy and live workspace are unavailable, so `rebuild --yes` cannot recreate it from NemoClaw registry metadata. Run `$$nemoclaw <name> destroy --yes` to remove the stale local entry, then run `$$nemoclaw onboard`. The missing sandbox's state cannot be recovered unless you already have an independently maintained backup; transfer that state explicitly after onboarding. For details, refer to [Transfer State Manually](../manage-sandboxes/state-and-backups/transfer-state-manually).
 
 </Warning>
 
@@ -1860,7 +1867,7 @@ Deep Agents Code does not provide the `recover` command. Use `$$nemoclaw <name> 
 
 ### Sandbox is registered locally but missing from the gateway
 
-After a gateway restart, host reboot, or manual OpenShell cleanup, NemoClaw may still have a local registry entry for a sandbox that the live gateway no longer lists. `$$nemoclaw <name> status` and `$$nemoclaw <name> connect` preserve that local registry entry and print recovery guidance instead of deleting it automatically. First restore the gateway and retry status in case the sandbox returns. If it remains absent, run `$$nemoclaw <name> destroy --yes` to remove the stale entry, then run `$$nemoclaw onboard`. Rebuild cannot recreate the missing sandbox because no authoritative OpenShell policy remains. State is recoverable only from an independent host copy restored after onboarding.
+After a gateway restart, host reboot, or manual OpenShell cleanup, NemoClaw may still have a local registry entry for a sandbox that the live gateway no longer lists. `$$nemoclaw <name> status` and `$$nemoclaw <name> connect` preserve that local registry entry and print recovery guidance instead of deleting it automatically. First restore the gateway and retry status in case the sandbox returns. If status reports that an earlier rebuild or upgrade deleted the sandbox and kept its backup, do not destroy it; run `$$nemoclaw <name> rebuild --yes` to recreate it from that backup. If status reports that the recovery state could not be verified, do not destroy it either; follow the printed marker repair steps, then run status again. Otherwise, if it remains absent, run `$$nemoclaw <name> destroy --yes` to remove the stale entry, then run `$$nemoclaw onboard`. Rebuild cannot recreate that sandbox because no authoritative OpenShell policy remains. State is recoverable only from an independent host copy restored after onboarding.
 
 ### A command reports that the registry file is not valid JSON
 

@@ -22,8 +22,17 @@ const cacache = await load("node_modules/cacache/lib/index.js");
 const { getContents } = await load("lib/utils/tar.js");
 const readTarballs = await load("node_modules/libnpmdiff/lib/untar.js");
 const installHeaders = await load("node_modules/node-gyp/lib/install.js");
+const packageTarball = await load("node_modules/libnpmdiff/lib/tarball.js");
+const Arborist = await load("node_modules/@npmcli/arborist/lib/index.js");
+const nativeTarManifest = JSON.parse(
+  await fs.readFile(path.join(npmRoot, "node_modules/tar/package.json"), "utf8"),
+);
+const nativeTar = await load(
+  path.join("node_modules/tar", nativeTarManifest.exports["."].require.default),
+);
 // Count calls on the actual tar copy resolved by each npm consumer. A valid
-// extraction below is the positive control for observing reserve().
+// extraction below is the positive control. tar 8 keeps reservations private;
+// reservedPaths() runs immediately before reserve(), so count that boundary.
 let reservations = 0;
 const tarCopies = new Map<string, string>();
 for (const caller of [
@@ -40,10 +49,12 @@ for (const caller of [
   // npm loads the require export. Its ESM counterpart has its own prototype.
   const entry = path.join(path.dirname(manifest), pkg.exports["."].require.default);
   const { Unpack } = (await import(pathToFileURL(entry).href)).default;
-  const { reservations: instance } = new Unpack();
-  const prototype = Object.getPrototypeOf(instance);
-  const reserve = prototype.reserve;
-  prototype.reserve = function (...args: unknown[]) {
+  const method = pkg.version === "8.1.0" ? "reservedPaths" : "reserve";
+  const prototype =
+    pkg.version === "8.1.0" ? Unpack.prototype : Object.getPrototypeOf(new Unpack().reservations);
+  const reserve = prototype[method];
+  assert.equal(typeof reserve, "function", "Missing tar reservation boundary");
+  prototype[method] = function (...args: unknown[]) {
     reservations++;
     return reserve.apply(this, args);
   };
@@ -124,9 +135,8 @@ try {
     const reader = createReadStream(...args);
     if (String(args[0]).endsWith("/archive.tar")) {
       failedReaders.push(reader);
-      reader.pipe = (consumer) => {
-        queueMicrotask(() => consumer.emit("error", new Error("forced extraction failure")));
-        return consumer;
+      reader._read = () => {
+        reader.destroy(new Error("forced extraction failure"));
       };
     }
     return reader;
@@ -186,6 +196,56 @@ try {
   assert.equal(diff.refs.get("b/payload").content, "changed payload");
 
   assert.equal(reservations, beforeListing, "Package listing or diff reserved extraction paths");
+
+  const project = path.join(scratch, "node_modules/archive-pack-proof");
+  const manifest = {
+    name: "archive-pack-proof",
+    version: "1.0.0",
+    bin: { "archive-pack-proof": "bin.js" },
+    patchedDependencies: { "local-only@1.0.0": "private.patch" },
+  };
+  await fs.mkdir(project, { recursive: true });
+  await fs.writeFile(path.join(project, "package.json"), JSON.stringify(manifest));
+  await fs.writeFile(path.join(project, "bin.js"), "#!/usr/bin/env node\n");
+  const packed = await pacote.tarball(project, { cache, Arborist, ignoreScripts: true });
+  const packedContents = await getContents(manifest, packed);
+  assert.equal(packedContents.entryCount, 2);
+  assert.equal(
+    packedContents.files.find((file: { path: string }) => file.path === "bin.js").mode & 0o111,
+    0o111,
+  );
+  const unpacked = path.join(scratch, "unpacked");
+  const packedPath = path.join(scratch, "packed.tgz");
+  await fs.writeFile(packedPath, packed);
+  await pacote.extract(packedPath, unpacked, { cache });
+  assert.equal(
+    "patchedDependencies" in
+      JSON.parse(await fs.readFile(path.join(unpacked, "package.json"), "utf8")),
+    false,
+  );
+  assert.deepEqual(
+    JSON.parse(await fs.readFile(path.join(project, "package.json"), "utf8")),
+    manifest,
+  );
+  const installedPackage = await packageTarball(
+    { ...manifest, _resolved: project },
+    { where: scratch, cache },
+  );
+  const installedContents = await getContents(manifest, installedPackage);
+  assert.equal(installedContents.entryCount, 2);
+  const installedDiff = await readTarballs([{ item: installedPackage, prefix: "installed/" }]);
+  assert.equal(installedDiff.refs.get("installed/bin.js").content, "#!/usr/bin/env node\n");
+  // Strict creation options are introduced by the tar 8 caller migration.
+  if (nativeTarManifest.version === "8.1.0") {
+    await assert.rejects(async () => {
+      const missing = nativeTar.create(pacote.DirFetcher.tarCreateOptions({ _resolved: project }), [
+        "missing-file",
+      ]);
+      for await (const _chunk of missing) {
+        /* Consume the archive until packing completes or fails. */
+      }
+    }, /ENOENT/u);
+  }
 
   const headers = gzipSync(
     Buffer.concat([
@@ -364,6 +424,7 @@ try {
       cleanup: "pass",
       retry: "pass",
       concurrency: "pass",
+      creation: "pass",
     }),
   );
 } finally {

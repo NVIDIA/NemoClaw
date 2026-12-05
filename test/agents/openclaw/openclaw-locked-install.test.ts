@@ -19,7 +19,7 @@ const PACKAGE_SPEC = "openclaw@2026.10.5";
 const INTEGRITY =
   "sha512-9rCuXMweqVKZIK3KBtGcLzesz9G6+FmQ30lvwomRhmcNWDcOtlBoqdLbPditoJMuTP55jPqXpt1AA0L8tSzFHg==";
 const TARBALL = "https://registry.npmjs.org/openclaw/-/openclaw-2026.10.5.tgz";
-const LOCK_SHA256 = "4a70b6aa6b7be9aa37a16e891814a6a85d5e187885bb8b8a8fd4495a083b6ce6";
+const LOCK_SHA256 = "bc9df915cace8e19af6c659da59c951d12c6c460c2dec5c9d4d27f7b6086f349";
 const roots: string[] = [];
 
 function sha256(file: string): string {
@@ -170,7 +170,7 @@ afterEach(() => {
 describe("locked OpenClaw production installation (#5896)", () => {
   it("binds the reviewed root artifact to the complete committed closure", () => {
     const verified = verifyReviewedNpmLock(lockRequest(), reviewedMetadata);
-    expect(verified).toHaveLength(413);
+    expect(verified).toHaveLength(408);
     expect(verified).toContain("body-parser@2.4.0");
     expect(verified).toContain("qs@6.16.1");
     expect(verified).toContain(PACKAGE_SPEC);
@@ -180,7 +180,7 @@ describe("locked OpenClaw production installation (#5896)", () => {
     expect(verified).not.toContain("fast-uri@3.1.6");
     expect(verified).toContain("hono@4.13.11");
     expect(verified).toContain("ip-address@10.7.4");
-    expect(verified).toContain("tar@7.5.22");
+    expect(verified).toContain("tar@8.1.0");
     expect(verified).not.toContain("tar@7.5.19");
     expect(verified).toContain("undici@8.12.3");
     expect(sha256(LOCKFILE)).toBe(LOCK_SHA256);

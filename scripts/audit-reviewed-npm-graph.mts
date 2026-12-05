@@ -40,7 +40,8 @@ type ReviewedPackage = Readonly<{
   packageSpec: string;
   tarballUrl: string;
 }>;
-type LockedGraphIdentity = ReviewedPackage & Readonly<{ lockSha256: string }>;
+type LockedGraphIdentity = ReviewedPackage &
+  Readonly<{ lockSha256: string; exceptionFile?: string }>;
 type SourceRegistryPackage = ReviewedPackage & Readonly<{ artifactName: string }>;
 type PackageWithoutIntegrity = Readonly<{
   label: string;
@@ -61,7 +62,7 @@ type LockedGraph = LockedGraphIdentity &
 type AuditConfig = Readonly<{
   archivePackages: readonly ReviewedPackage[];
   archiveGraphId: string;
-  archiveTarVersion: "7.5.21";
+  archiveTarVersion: "8.1.0";
   artifactDirectory: string;
   exceptionFile: string;
   lockedGraphs: readonly LockedGraph[];
@@ -133,7 +134,9 @@ function isLockedGraphIdentity(value: unknown): value is LockedGraphIdentity {
     typeof candidate.tarballUrl === "string" &&
     candidate.tarballUrl.length > 0 &&
     typeof candidate.lockSha256 === "string" &&
-    /^[0-9a-f]{64}$/.test(candidate.lockSha256)
+    /^[0-9a-f]{64}$/.test(candidate.lockSha256) &&
+    (candidate.exceptionFile === undefined ||
+      (typeof candidate.exceptionFile === "string" && candidate.exceptionFile.length > 0))
   );
 }
 
@@ -223,7 +226,7 @@ export function parseAuditConfig(contents: string): AuditConfig {
     !SEVERITIES.includes(parsed.severityThreshold) ||
     typeof parsed.archiveGraphId !== "string" ||
     !parsed.archiveGraphId ||
-    parsed.archiveTarVersion !== "7.5.21" ||
+    parsed.archiveTarVersion !== "8.1.0" ||
     typeof parsed.exceptionFile !== "string" ||
     !parsed.exceptionFile ||
     !Array.isArray(parsed.archivePackages) ||
@@ -295,8 +298,8 @@ export function readTrustedAuditConfig(): AuditConfig {
 }
 
 export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
-  if (archiveTarVersion !== "7.5.21") {
-    throw new Error("reviewed archive graph tar version must be exactly 7.5.21");
+  if (archiveTarVersion !== "8.1.0") {
+    throw new Error("reviewed archive graph tar version must be exactly 8.1.0");
   }
   return {
     name: "nemoclaw-reviewed-production-graph",
@@ -341,7 +344,7 @@ export function stageReviewedArchiveForInstall(
 function materializeArchiveGraph(
   packages: readonly ReviewedPackage[],
   tempRoot: string,
-  archiveTarVersion: "7.5.21",
+  archiveTarVersion: "8.1.0",
 ): string {
   const graphDirectory = path.join(tempRoot, "reviewed-archive-graph");
   fs.mkdirSync(graphDirectory);
@@ -499,6 +502,15 @@ export function selectReviewedLockedGraphIdentity(
   throw new Error(
     `${graph.label} lock SHA-256 mismatch\nExpected one of: ${reviewedDigests.join(", ")}\nActual:          ${actual}`,
   );
+}
+
+export function reviewedLockedGraphExceptionFile(
+  identity: LockedGraphIdentity,
+  fallback: string,
+): string {
+  return identity.exceptionFile === undefined
+    ? fallback
+    : trustedRepositoryPath(identity.exceptionFile, "reviewed replacement audit exception policy");
 }
 
 /** Model the shipped tar package in a disposable audit graph; never run its npm callers. */
@@ -862,7 +874,7 @@ function auditLockedGraph(
   const result = runReviewedNpmAudit({
     cacheFile: graphCacheFile(graph.id),
     directory,
-    exceptionFile,
+    exceptionFile: reviewedLockedGraphExceptionFile(identity, exceptionFile),
     graph: graph.id,
     provenance: lockedGraphAuditProvenance(
       identity,

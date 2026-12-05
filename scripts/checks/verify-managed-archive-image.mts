@@ -7,6 +7,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyManagedTar8Package } from "../lib/managed-tar8.mts";
 
 const root = path.resolve(import.meta.dirname, "../..");
 
@@ -14,6 +15,7 @@ function qualifyInstalledArchives(agent: string) {
   process.env.TMPDIR = "/tmp";
   const deadline = Date.now() + 10 * 60_000;
   const npmRoots = new Set<string>();
+  const tarRoots = new Set<string>();
   const seen = new Set<string>();
   function inspectModules(directory: string) {
     if (!fs.existsSync(directory)) return;
@@ -29,8 +31,14 @@ function qualifyInstalledArchives(agent: string) {
       }
       if (!fs.statSync(location).isDirectory()) continue;
       const manifest = path.join(location, "package.json");
-      if (fs.existsSync(manifest) && JSON.parse(fs.readFileSync(manifest, "utf8")).name === "npm")
-        npmRoots.add(fs.realpathSync(location));
+      if (fs.existsSync(manifest)) {
+        const identity = JSON.parse(fs.readFileSync(manifest, "utf8"));
+        if (identity.name === "npm") npmRoots.add(fs.realpathSync(location));
+        if (identity.name === "tar") {
+          verifyManagedTar8Package(location);
+          tarRoots.add(fs.realpathSync(location));
+        }
+      }
       inspectModules(path.join(location, "node_modules"));
     }
   }
@@ -69,6 +77,7 @@ function qualifyInstalledArchives(agent: string) {
     npmRoots.has(fs.realpathSync("/usr/local/lib/node_modules/npm")),
     "Base npm was not inventoried",
   );
+  assert(tarRoots.size > 0, "No managed tar packages were inventoried");
   for (const npm of npmRoots) proof("managed-npm-archive-proof.mts", npm);
   for (const runtime of runtimeRoots) {
     proof("managed-worker-archive-proof.mts", path.join(runtime, "node_modules/openclaw/dist"));
@@ -80,6 +89,7 @@ function qualifyInstalledArchives(agent: string) {
     JSON.stringify({
       agent,
       npmRoots: [...npmRoots],
+      tarRoots: [...tarRoots],
       openclawRuntimes: runtimeRoots,
       result: "pass",
     }),

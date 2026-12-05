@@ -47,6 +47,25 @@ function runTests(...tests: string[]): () => string[] {
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
+    pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/actions\/setup-reviewed-npm\//,
+    testsToRun: runTests(
+      "test/repository/reviewed-npm-runner-setup.test.ts",
+      "test/repository/github-actions-node-npm-invariant.test.ts",
+      "test/automation/releases/reviewed-npm-bootstrap.test.ts",
+      "test/automation/releases/reviewed-npm-audit-handoff.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
+    testsToRun: runTests(
+      "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
     testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
   },
@@ -284,6 +303,13 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)agents\/hermes\/switchyard-preflight\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-switchyard-preflight.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)agents\/hermes\/plugin\/(?:switchyard_events\.py|__init__\.py)$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-switchyard-events.test.ts",
+      "test/agents/hermes/hermes-plugin-handlers.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/image-build-probes\.py$/,
@@ -570,8 +596,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs\.yaml|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
-    testsToRun: runTests("test/generation/post-merge-docs.test.ts"),
+      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs(?:-v1)?\.yaml|test\/helpers\/post-merge-docs-fixtures\.ts|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
+    testsToRun: runTests(
+      "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/pr-review-advisor\.yaml$/,
