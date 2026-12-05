@@ -41,6 +41,7 @@ import {
   createContainerBuildGuard,
 } from "../fixtures/docker-build-guard.ts";
 import {
+  saveRequestsAndClose,
   startFakeOpenAiCompatibleServer,
   type FakeOpenAiCompatibleRequest,
 } from "../fixtures/fake-openai-compatible.ts";
@@ -1245,10 +1246,9 @@ export async function qualifyManagedImageActivation(fixtures: RuntimeFixtures): 
       }),
     },
   });
-  cleanup.trackDisposable("close managed activation inference responder", async () => {
-    await artifacts.writeJson("compatible-inference-requests.json", inference.requests());
-    await inference.close();
-  });
+  cleanup.trackDisposable("close managed activation inference responder", () =>
+    saveRequestsAndClose(inference, artifacts, "compatible-inference-requests.json"),
+  );
 
   for (const agent of SHIPPED_MANAGED_IMAGE_AGENTS) {
     await qualifyAgent(

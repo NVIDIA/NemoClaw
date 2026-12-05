@@ -7,6 +7,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
+import { z } from "zod";
+
+import { historyMarker, MAX_FIXTURE_EVIDENCE_BYTES } from "../lib/fake-openai-evidence.mts";
+import type { ArtifactSink } from "./artifacts.ts";
 import { spawnObservedChild } from "./observed-child-process.ts";
 import type { TestProgress, TestProgressCapability } from "./progress.ts";
 
@@ -147,14 +151,53 @@ async function waitForReady(portFile: string, child: ChildProcess, host: string)
   throw new Error("fake OpenAI-compatible endpoint did not become ready");
 }
 
+const receiptSchema = z.object({
+  method: z.string().refine((method) => http.METHODS.includes(method)),
+  path: z.string().min(1),
+  bodyBytes: z.int().nonnegative(),
+  auth: z.enum(["ok", "missing"]),
+  authorizationSent: z.boolean(),
+  hostHeader: z.string().optional(),
+  rejectedStatus: z.int().min(400).max(599).optional(),
+  model: z.string().optional(),
+  stream: z.boolean().optional(),
+  forbiddenMarkerMatches: z.int().nonnegative().optional(),
+  requestCanaryPresent: z.boolean().optional(),
+  toolResultPresent: z.boolean().optional(),
+});
+
 function parseRequests(requestsFile: string): FakeOpenAiCompatibleRequest[] {
   try {
+    if (fs.statSync(requestsFile).size > MAX_FIXTURE_EVIDENCE_BYTES) throw new Error();
     const lines = fs.readFileSync(requestsFile, "utf8").split("\n");
-    if (lines.at(-1) === "") lines.pop();
-    return lines.map((line) => JSON.parse(line) as FakeOpenAiCompatibleRequest);
+    fs.accessSync(historyMarker(requestsFile));
+    if (lines.pop() !== "") throw new Error();
+    return lines.map((line) => receiptSchema.parse(JSON.parse(line)));
   } catch {
     throw new Error("Cannot read fixture request history");
   }
+}
+
+export async function saveRequestsAndClose(
+  fixture: FakeOpenAiCompatibleServer | undefined,
+  artifacts: Pick<ArtifactSink, "writeJson">,
+  filename: string,
+): Promise<void> {
+  const failures: unknown[] = [];
+  try {
+    await artifacts.writeJson(filename, fixture?.requests() ?? []);
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    try {
+      await fixture?.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1)
+    throw new AggregateError(failures, "Saving fixture requests and cleanup failed");
 }
 
 function parseEnvironmentKeys(environmentFile: string): string[] {

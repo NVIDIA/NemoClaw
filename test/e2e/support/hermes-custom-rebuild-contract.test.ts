@@ -255,6 +255,71 @@ describe("Hermes custom hosted rebuild evidence", () => {
     }
   });
 
+  it("rejects an invalid receipt before a successful replacement POST", async () => {
+    const progress = startTestProgress(
+      "Hermes receipt history",
+      ["serve endpoint", "read receipts"],
+      { logLine: () => {} },
+    );
+    const fixture = await startFakeOpenAiCompatibleServer({ progress });
+    const h = harness();
+    try {
+      const read = vi
+        .fn((rows: FakeOpenAiCompatibleRequest[]) => rows)
+        .mockReturnValueOnce([])
+        .mockReturnValueOnce([authenticatedRequest])
+        .mockReturnValueOnce([authenticatedRequest])
+        .mockImplementationOnce((rows) => {
+          fs.writeFileSync(
+            fixture.requestsFile,
+            [rows[0], {}, rows[1]].map((row) => JSON.stringify(row)).join("\n") + "\n",
+          );
+          return [...fixture.requests()];
+        });
+      await expect(h.run(read)).rejects.toThrow("Cannot read fixture request history");
+      expect(h.operations.at(-1)).toBe("post");
+    } finally {
+      await fixture.close();
+      progress.stop();
+    }
+  });
+
+  it.each(["requestsFile", "logFile"] as const)(
+    "stops recording when %s reaches its byte limit",
+    async (file) => {
+      const progress = startTestProgress(
+        "Hermes fixture capacity",
+        ["seed request history", "check evidence limit"],
+        { logLine: () => {} },
+      );
+      const fixture = await startFakeOpenAiCompatibleServer({ progress });
+      try {
+        const budget = 1024 * 1024;
+        const firstPost = JSON.stringify(authenticatedRequest);
+        fs.writeFileSync(fixture.requestsFile, firstPost + "\n");
+        fs.writeFileSync(fixture[file], firstPost.padEnd(budget - 1, " ") + "\n");
+        expect(fixture.requests()[0]).toEqual(authenticatedRequest);
+        const sizes = () => [
+          fs.statSync(fixture.requestsFile).size,
+          fs.statSync(fixture.logFile).size,
+        ];
+        const inventory = () =>
+          fetch(fixture.baseUrl + "/models").then((response) => response.text());
+        await inventory();
+        expect(() => fixture.requests()).toThrow();
+        const exhausted = sizes();
+        expect(Math.max(...exhausted)).toBeLessThanOrEqual(budget);
+        expect(fs.readFileSync(fixture.requestsFile, "utf8").startsWith(firstPost)).toBe(true);
+        await inventory();
+        expect(sizes()).toEqual(exhausted);
+        expect(() => fixture.requests()).toThrow();
+      } finally {
+        await fixture.close();
+        progress.stop();
+      }
+    },
+  );
+
   it.each([{ destroy: result(1) }, { configure: result(1) }, { rebuild: result(1) }])(
     "rejects unsuccessful setup or replacement before a post-rebuild turn: %j",
     async (options) => {

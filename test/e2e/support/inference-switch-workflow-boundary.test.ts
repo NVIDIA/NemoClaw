@@ -18,6 +18,67 @@ import { PUBLIC_NVIDIA_SWITCH_MODEL } from "../live/public-nvidia-switch-provide
 readFreeStandingJobsInventory();
 
 describe("inference-switch catalogue boundary", () => {
+  it.each(["read", "write"] as const)(
+    "closes the Hermes baseline fixture after an evidence %s failure",
+    async (fault) => {
+      const register = vi.fn();
+      const trackDisposable = vi.fn();
+      const failure = new Error("receipt failure");
+      const fixture = {
+        requests: vi.fn().mockReturnValue([]),
+        close: vi.fn().mockResolvedValue(undefined),
+      };
+      const artifacts = { target: { declare: vi.fn() }, writeJson: vi.fn() };
+      const injectFault = {
+        read: () =>
+          fixture.requests.mockImplementation(() => {
+            throw failure;
+          }),
+        write: () => artifacts.writeJson.mockRejectedValue(failure),
+      };
+      injectFault[fault]();
+      vi.resetModules();
+      vi.doMock("../fixtures/e2e-test.ts", () => ({ expect, test: register }));
+      vi.doMock("../fixtures/fake-openai-compatible.ts", async (original) => ({
+        ...(await original<typeof import("../fixtures/fake-openai-compatible.ts")>()),
+        startFakeOpenAiCompatibleServer: () => fixture,
+      }));
+      vi.doMock("../live/hermes-inference-switch-helpers.ts", async (original) => ({
+        ...(await original<typeof import("../live/hermes-inference-switch-helpers.ts")>()),
+        cleanupHermesSwitch: vi.fn(),
+        useLocalHermesInferenceBaseline: () => true,
+        SWITCH_PROVIDER: "nvidia-prod",
+      }));
+      try {
+        await import("../live/hermes-inference-switch.test.ts");
+        const scenario = register.mock.calls[0]![2];
+        const stop = new Error("fixture registered");
+        await expect(
+          scenario({
+            artifacts,
+            cleanup: { trackGateway: vi.fn(), trackSandbox: vi.fn(), trackDisposable },
+            runtimeProvider: { requireAvailable: vi.fn() },
+            secrets: {
+              required: () => {
+                throw stop;
+              },
+            },
+          }),
+        ).rejects.toBe(stop);
+        const cleanup = trackDisposable.mock.calls.find(
+          ([name]) => name === "close Hermes inference switch baseline fixture",
+        )![1];
+        await expect(cleanup()).rejects.toBe(failure);
+        expect(fixture.close).toHaveBeenCalledOnce();
+      } finally {
+        vi.doUnmock("../fixtures/e2e-test.ts");
+        vi.doUnmock("../fixtures/fake-openai-compatible.ts");
+        vi.doUnmock("../live/hermes-inference-switch-helpers.ts");
+        vi.resetModules();
+      }
+    },
+  );
+
   it.each([
     ["hermes-inference-switch", "rebuild the custom Hermes route without a host credential"],
     [

@@ -14,7 +14,10 @@ import {
 import { resultText } from "../fixtures/clients/command.ts";
 import { sandboxAccessEnv, validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import { captureOpenClawOnboardFailure } from "../fixtures/openclaw-onboard-diagnostics.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
 
@@ -310,10 +313,9 @@ test(
       publicHost: "host.openshell.internal",
       responseText: "OK",
     });
-    cleanup.trackDisposable("stop fake OpenAI-compatible endpoint for token rotation", async () => {
-      await artifacts.writeJson("fake-openai-compatible-requests.json", fakeOpenAI.requests());
-      await fakeOpenAI.close();
-    });
+    cleanup.trackDisposable("stop fake OpenAI-compatible endpoint for token rotation", () =>
+      saveRequestsAndClose(fakeOpenAI, artifacts, "fake-openai-compatible-requests.json"),
+    );
 
     await artifacts.target.declare({
       id: "token-rotation",

@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { appendFileSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+
+import { createEvidenceAppender } from "./fake-openai-evidence.mts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -69,17 +71,15 @@ if (environmentFile) {
   writeFileSync(environmentFile, JSON.stringify(Object.keys(process.env).sort()));
 }
 
+const appendEvidence = createEvidenceAppender(requestsFile);
+
 function log(message: string): void {
-  if (logFile) {
-    appendFileSync(logFile, `${message}\n`);
-    return;
-  }
-  console.log(message);
+  appendEvidence(logFile, message);
 }
 
 function recordRequest(entry: JsonObject): void {
   if (!requestsFile) return;
-  appendFileSync(requestsFile, `${JSON.stringify(entry)}\n`);
+  appendEvidence(requestsFile, JSON.stringify(entry));
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {

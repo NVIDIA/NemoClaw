@@ -24,7 +24,10 @@ import type { HostCliClient } from "../fixtures/clients/host.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
 import { validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import { buildOpenClawGatewayWaitScript } from "../fixtures/gateway-runtime-start.ts";
 import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
 import { CLI_ENTRYPOINT } from "../fixtures/paths.ts";
@@ -736,10 +739,9 @@ test(
       gatewayB,
       fakeBaseUrl: fake.baseUrl,
     });
-    cleanup.add("close fake OpenAI-compatible endpoint", async () => {
-      await artifacts.writeJson("fake-openai-requests.json", fake.requests());
-      await fake.close();
-    });
+    cleanup.add("close fake OpenAI-compatible endpoint", () =>
+      saveRequestsAndClose(fake, artifacts, "fake-openai-requests.json"),
+    );
     [gatewayA, gatewayB].forEach((gateway) => {
       cleanup.trackGateway(host, gateway, {
         artifactName: `cleanup-gateway-destroy-${gateway}`,

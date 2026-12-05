@@ -9,7 +9,10 @@ import { resultText } from "../fixtures/clients/index.ts";
 import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import { DEFAULT_HOSTED_INFERENCE_BASE_URL } from "../fixtures/hosted-inference.ts";
 import {
   apiKeyShape,
@@ -148,13 +151,9 @@ test(
           requireAuthModels: true,
         })
       : undefined;
-    cleanup.trackDisposable("close Hermes inference switch baseline fixture", async () => {
-      await artifacts.writeJson(
-        "baseline-openai-compatible-requests.json",
-        mockBaseline?.requests() ?? [],
-      );
-      await mockBaseline?.close();
-    });
+    cleanup.trackDisposable("close Hermes inference switch baseline fixture", () =>
+      saveRequestsAndClose(mockBaseline, artifacts, "baseline-openai-compatible-requests.json"),
+    );
     const publicApiKey =
       SWITCH_PROVIDER === PUBLIC_NVIDIA_SWITCH_PROVIDER
         ? requirePublicNvidiaSwitchKey(secrets.required("NVIDIA_API_KEY"))
