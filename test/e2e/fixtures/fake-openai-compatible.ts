@@ -43,6 +43,11 @@ export interface FakeOpenAiCompatibleServer {
   readonly logFile: string;
   readonly requestsFile: string;
   environmentKeys(): readonly string[];
+  /** Both views come from the same read, including pending POST arrivals. */
+  requestHistory(): {
+    readonly requests: readonly FakeOpenAiCompatibleRequest[];
+    readonly posts: readonly (FakeOpenAiCompatibleRequest | undefined)[];
+  };
   requests(): readonly FakeOpenAiCompatibleRequest[];
   /** One slot per POST at ingress. A pending body has no completed receipt. */
   postArrivals(): readonly (FakeOpenAiCompatibleRequest | undefined)[];
@@ -334,14 +339,16 @@ export async function startFakeOpenAiCompatibleServer(
     }
     throw error;
   }
+  const requestHistory = () => readRequestHistory(requestsFile);
   const publicHost = options.publicHost ?? readinessProbeHost(host);
   return {
     baseUrl: `http://${formatHttpHost(publicHost)}:${port}/v1`,
     logFile,
     requestsFile,
     environmentKeys: () => parseEnvironmentKeys(environmentFile),
-    requests: () => readRequestHistory(requestsFile).requests,
-    postArrivals: () => readRequestHistory(requestsFile).posts,
+    requestHistory,
+    requests: () => requestHistory().requests,
+    postArrivals: () => requestHistory().posts,
     close,
   };
 }

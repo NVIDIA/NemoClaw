@@ -138,54 +138,61 @@ export function expectAuthenticatedBaselineInventoryRequest(
   );
 }
 
+type ProxyResolutionOffset = { requests: number; posts: number };
+
+type ProxyResolutionFixture = Pick<FakeOpenAiCompatibleServer, "requestHistory">;
+
+function proxyResolutionPhase(baseline: ProxyResolutionFixture, offset: ProxyResolutionOffset) {
+  const history = baseline.requestHistory();
+  const posts = history.posts.slice(offset.posts);
+  const markedNonPosts = history.requests
+    .slice(offset.requests)
+    .filter((request) => request.method !== "POST" && (request.forbiddenMarkerMatches ?? 0) > 0);
+  const invalidPosts = posts.filter(
+    (request) =>
+      request?.method !== "POST" ||
+      !["/v1/chat/completions", "/chat/completions"].includes(request.path) ||
+      request.rejectedStatus !== undefined ||
+      request.forbiddenMarkerMatches !== 0,
+  );
+  return { posts, invalid: [...markedNonPosts, ...invalidPosts] };
+}
+
+export function hasAuthenticatedProxyResolutionRequest(
+  baseline: ProxyResolutionFixture | undefined,
+  offset: ProxyResolutionOffset,
+  expectedModel: string,
+): boolean {
+  if (!baseline) return true;
+  const { posts, invalid } = proxyResolutionPhase(baseline, offset);
+  return (
+    invalid.length === 0 &&
+    posts.length > 0 &&
+    posts.every(
+      (request) =>
+        request?.auth === "ok" &&
+        request.authorizationSent === true &&
+        request.model === expectedModel,
+    )
+  );
+}
+
 export function expectAuthenticatedProxyResolutionRequests(
-  baseline: Pick<FakeOpenAiCompatibleServer, "requests"> | undefined,
-  requestOffset: number,
+  baseline: ProxyResolutionFixture | undefined,
+  offset: ProxyResolutionOffset,
   expectedModel: string,
 ): void {
   if (!baseline) return;
-  const attemptRequests = baseline.requests().slice(requestOffset);
-  expect(
-    attemptRequests.filter((request) =>
-      request.method === "POST"
-        ? request.forbiddenMarkerMatches !== 0 || request.rejectedStatus !== undefined
-        : (request.forbiddenMarkerMatches ?? 0) > 0,
-    ),
-  ).toEqual([]);
-  const proxyRequests = attemptRequests.filter(
-    (request) =>
-      request.method === "POST" &&
-      ["/v1/chat/completions", "/chat/completions"].includes(request.path),
-  );
-  expect(proxyRequests.length).toBeGreaterThan(0);
-  for (const request of proxyRequests) {
+  const { posts, invalid } = proxyResolutionPhase(baseline, offset);
+  expect(invalid, "Pending, rejected, misrouted or marker-bearing proxy traffic").toEqual([]);
+  expect(posts.length, "Proxy chat POSTs since route setup").toBeGreaterThan(0);
+  for (const request of posts) {
     expect(request).toMatchObject({
       auth: "ok",
       authorizationSent: true,
       model: expectedModel,
     });
   }
-}
-
-export function hasAuthenticatedProxyResolutionRequest(
-  baseline: Pick<FakeOpenAiCompatibleServer, "requests"> | undefined,
-  requestOffset: number,
-  expectedModel: string,
-): boolean {
-  if (!baseline) return true;
-  return baseline
-    .requests()
-    .slice(requestOffset)
-    .some(
-      (request) =>
-        request.method === "POST" &&
-        ["/v1/chat/completions", "/chat/completions"].includes(request.path) &&
-        request.auth === "ok" &&
-        request.authorizationSent === true &&
-        request.model === expectedModel &&
-        request.forbiddenMarkerMatches === 0 &&
-        request.rejectedStatus === undefined,
-    );
 }
 
 export function hostedInstallModel(runtimeEnv: NodeJS.ProcessEnv = process.env): string {
@@ -260,14 +267,18 @@ export async function prepareProxyResolutionRoute({
   host: HostCliClient;
   mockBaseline: FakeOpenAiCompatibleServer | undefined;
   redactionValues: string[];
-}): Promise<{ model: string; requestOffset: number }> {
+}): Promise<{ model: string; requestOffset: ProxyResolutionOffset }> {
   const endpoint =
     mockBaseline?.baseUrl ??
     (USE_COMPATIBLE_HOSTED
       ? (process.env.NEMOCLAW_ENDPOINT_URL ?? DEFAULT_HOSTED_INFERENCE_BASE_URL)
       : NVIDIA_HOSTED_NATIVE_ENDPOINT);
   const model = mockBaseline ? PROXY_RESOLUTION_MODEL : SWITCH_MODEL;
-  const requestOffset = mockBaseline?.requests().length ?? 0;
+  const history = mockBaseline?.requestHistory();
+  const requestOffset = {
+    requests: history?.requests.length ?? 0,
+    posts: history?.posts.length ?? 0,
+  };
 
   const registered = await host.command(
     "openshell",
