@@ -102,7 +102,7 @@ If you decline or ran the add without a terminal, repeat the forced add interact
 
 After registration and plan storage succeed, a forced add queues the change without offering a rebuild if a required conflict check is incomplete or a shared resource is in use, such as Slack Socket Mode on the same gateway.
 If a registry error prevents planning or saving the change, restore registry access and repeat the add.
-The offer checks every active channel.
+Before offering a rebuild, the forced add checks credentials for every active channel.
 A credential match on another channel must be resolved before rebuilding.
 For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.

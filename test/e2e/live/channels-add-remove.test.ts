@@ -204,7 +204,6 @@ function expectActiveHostTelegramPlan(
   expect(inputValue("requireMention"), `requireMention input mismatch ${context}`).toBe(
     requireMention,
   );
-  expect(channel?.active, `telegram plan active expected true ${context}`).toBe(true);
   expect(
     planArray(plan, "credentialBindings").some(
       (entry) => entry.channelId === "telegram" && entry.providerEnvKey === "TELEGRAM_BOT_TOKEN",
@@ -213,12 +212,12 @@ function expectActiveHostTelegramPlan(
   ).toBe(true);
 }
 
-function expectRefreshedSlackPlan(plan: JsonRecord, context: string): void {
+function expectSlackAppBinding(plan: JsonRecord, available: boolean, context: string): void {
   expectChannelPlanState(plan, "slack", "active", context);
   const app = planArray(plan, "credentialBindings").find(
     (binding) => binding.channelId === "slack" && binding.providerEnvKey === "SLACK_APP_TOKEN",
   );
-  expect(app?.credentialAvailable, context).toBe(true);
+  expect(app?.credentialAvailable, context).toBe(available);
   expect(app?.credentialHash, context).toBe(hashCredential(FIXTURE_SLACK_APP_TOKEN));
 }
 
@@ -413,6 +412,7 @@ test(
         "channels add telegram registers the bridge and saves the allowed IDs and mention setting",
         "post-add rebuild reuses the gateway-stored inference credential when COMPATIBLE_API_KEY is absent",
         "an unavailable Slack binding with a saved hash queues the Telegram change and preserves the running sandbox",
+        "standalone rebuild names the Slack refresh and rebuild commands and preserves the original sandbox while the binding is unavailable",
         "the rebuild offered by a forced add replaces the sandbox and enables Telegram with a confirmed peer match",
         "the replacement OpenClaw agent completes a turn through the configured inference provider",
         "a subsequent standalone rebuild refuses that same match before replacing the sandbox",
@@ -513,8 +513,8 @@ test(
     expectActiveHostTelegramPlan("after channels add");
 
     // Stage a real sibling provider so the same binding can be refreshed before rebuild.
-    const refreshSlack = (artifactName: string) =>
-      host.nemoclaw([SANDBOX_NAME, "channels", "add", "slack"], {
+    const refreshSlack = async (artifactName: string) => {
+      const result = await host.nemoclaw([SANDBOX_NAME, "channels", "add", "slack"], {
         artifactName,
         env: baseEnv({
           SLACK_BOT_TOKEN: FIXTURE_SLACK_BOT_TOKEN,
@@ -523,7 +523,9 @@ test(
         redactionValues: secretsToRedact,
         timeoutMs: COMMAND_TIMEOUT_MS,
       });
-    assertExitZero(await refreshSlack("phase-3-stage-slack"), "stage the sibling Slack channel");
+      assertExitZero(result, artifactName);
+    };
+    await refreshSlack("phase-3-stage-slack");
     const messaging = getSandbox(SANDBOX_NAME)?.messaging;
     const app = messaging?.plan.credentialBindings.find(
       (b) => b.providerEnvKey === "SLACK_APP_TOKEN",
@@ -534,18 +536,27 @@ test(
     const credentialBindings = messaging.plan.credentialBindings.map((b) =>
       b === app ? { ...b, credentialAvailable: false } : b,
     );
-    expect(
-      updateSandbox(SANDBOX_NAME, {
-        messaging: { ...messaging, plan: { ...messaging.plan, credentialBindings } },
-      }),
-      "stage the unavailable Slack app binding",
-    ).toBe(true);
+    updateSandbox(SANDBOX_NAME, {
+      messaging: { ...messaging, plan: { ...messaging.plan, credentialBindings } },
+    });
     const peer = registerTelegramPeer(cleanup, TELEGRAM_TOKEN);
     const beforeRebuildId = await readSandboxId(
       sandbox,
       SANDBOX_NAME,
       "phase-3-id-before-offered-rebuild",
     );
+    const readStandaloneRebuildRefusal = async (artifactName: string, expectedId: string) => {
+      const result = await host.nemoclaw([SANDBOX_NAME, "rebuild", "--yes"], {
+        artifactName,
+        env: channelEnv(),
+        redactionValues: secretsToRedact,
+        timeoutMs: REBUILD_TIMEOUT_MS,
+      });
+      const output = resultText(result);
+      expect(result.exitCode, output).toBe(1);
+      expect(await readSandboxId(sandbox, SANDBOX_NAME, `${artifactName}-id`)).toBe(expectedId);
+      return output;
+    };
     const queuedMention = TELEGRAM_REQUIRE_MENTION === "1" ? "0" : "1";
     const queued = await acceptForcedTelegramRebuild(
       host,
@@ -564,11 +575,20 @@ test(
     expect(await readSandboxId(sandbox, SANDBOX_NAME, "phase-3-id-after-queued-add")).toBe(
       beforeRebuildId,
     );
-    assertExitZero(
-      await refreshSlack("phase-3-refresh-slack"),
-      "refresh the unavailable Slack app token",
+    expectSlackAppBinding(
+      messagingPlan(),
+      false,
+      "before standalone rebuild with incomplete Slack",
     );
-    expectRefreshedSlackPlan(messagingPlan(), "after refreshing Slack");
+    const incompleteSlack = await readStandaloneRebuildRefusal(
+      "phase-3-standalone-rebuild-incomplete-slack",
+      beforeRebuildId,
+    );
+    const registryTarget = `NEMOCLAW_GATEWAY_PORT=8080 nemoclaw ${SANDBOX_NAME}`;
+    expect(incompleteSlack).toContain(`'${registryTarget} channels add slack'`);
+    expect(incompleteSlack).toContain(`'${registryTarget} rebuild'`);
+    await refreshSlack("phase-3-refresh-slack");
+    expectSlackAppBinding(messagingPlan(), true, "after refreshing Slack");
 
     const baselineRequestCountBeforeCredentialReuseRebuild = baseline.requests().length;
     const offered = await acceptForcedTelegramRebuild(
@@ -637,17 +657,11 @@ test(
     expect(turn.exitCode, resultText(turn)).toBe(0);
     expect(parseOpenClawAgentText(turn.stdout)).toBe("CHANNEL_REBUILD_OK");
 
-    const refused = await host.nemoclaw([SANDBOX_NAME, "rebuild", "--yes"], {
-      artifactName: "phase-4-standalone-rebuild-refused",
-      env: channelEnv(),
-      redactionValues: secretsToRedact,
-      timeoutMs: REBUILD_TIMEOUT_MS,
-    });
-    expect(refused.exitCode).toBe(1);
-    expect(resultText(refused)).toContain(`Sandbox '${peer}' uses the same telegram credential`);
-    expect(await readSandboxId(sandbox, SANDBOX_NAME, "phase-4-id-after-refusal")).toBe(
+    const peerConflict = await readStandaloneRebuildRefusal(
+      "phase-4-standalone-rebuild-refused",
       replacementId,
     );
+    expect(peerConflict).toContain(`Sandbox '${peer}' uses the same telegram credential`);
     expectActiveHostTelegramPlan("after add+rebuild");
 
     const fakeTelegram = await startFakeDockerApi(host, cleanup.add.bind(cleanup), {
@@ -741,7 +755,7 @@ test(
       delayMs: 5_000,
     });
     const remainingPlan = messagingPlan();
-    expectRefreshedSlackPlan(remainingPlan, "after remove rebuild");
+    expectSlackAppBinding(remainingPlan, true, "after remove rebuild");
     expectChannelPlanState(remainingPlan, "telegram", "removed", "after remove rebuild");
     const remainingTelegram = planArray(remainingPlan, "channels").find(
       (channel) => channel.channelId === "telegram",

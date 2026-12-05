@@ -771,6 +771,7 @@
     {
       "live": "test/e2e/live/hermes-inference-switch.test.ts",
       "liveSources": [
+        "test/e2e/fixtures/hermes-api-command.ts",
         "test/e2e/fixtures/hermes-nvidia-recovery.ts",
         "test/e2e/live/hermes-inference-switch-helpers.ts",
         "test/e2e/live/public-nvidia-switch-provider.ts"
@@ -1207,6 +1208,7 @@
       ],
       "fast": [
         "src/lib/actions/sandbox/policy-channel-force-rebuild.test.ts",
+        "test/e2e/support/hermes-inference-switch-command-shape.test.ts",
         "src/lib/messaging/applier/setup-applier.test.ts",
         "test/e2e/support/channels-add-remove-helpers.test.ts",
         "test/e2e/support/discord-enrollment-child.test.ts",

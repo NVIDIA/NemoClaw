@@ -12,6 +12,8 @@ import { resolveAgentInferenceApi } from "../../../src/lib/inference/config.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
 import { compatibleAnthropicSwitchBinding } from "../fixtures/compatible-anthropic-switch.ts";
+import { hermesApiCommand } from "../fixtures/hermes-api-command.ts";
+import { readRequestBody } from "../fixtures/http-protocol.ts";
 import { DEFAULT_HOSTED_INFERENCE_MODEL } from "../fixtures/hosted-inference.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
@@ -23,7 +25,6 @@ import {
   expectAuthenticatedBaselineInventoryRequest,
   expectAuthenticatedProxyResolutionRequests,
   hasAuthenticatedProxyResolutionRequest,
-  hermesApiCommand,
   hermesGatewayPid,
   hostedInstallModel,
   parseHermesGatewayPid,
@@ -509,10 +510,14 @@ describe("Hermes inference switch command shape", () => {
         { status, body: failureBody, method: firstResponseMethod },
         { status: 200, body: successBody, method: "end" as const },
       ];
-      let requests = 0;
-      const server = createServer((request, response) => {
-        request.resume();
-        const reply = replies[requests++];
+      const payload = JSON.stringify({
+        model: "target-model",
+        messages: [{ role: "user", content: "What's next?" }],
+      });
+      const bodies: string[] = [];
+      const server = createServer(async (request, response) => {
+        bodies.push(await readRequestBody(request));
+        const reply = replies[bodies.length - 1];
         response.writeHead(reply.status, { "Content-Type": "application/json" });
         response[reply.method](reply.body);
       });
@@ -520,7 +525,7 @@ describe("Hermes inference switch command shape", () => {
       try {
         const address = server.address();
         assert(address && typeof address !== "string", "Missing probe server address");
-        const command = hermesApiCommand('{"model":"target-model"}')
+        const command = hermesApiCommand(payload)
           .replace("http://localhost:8642", `http://127.0.0.1:${address.port}`)
           .replace("--max-time 120", "--max-time 0.5");
         const results: ShellProbeResult[] = [];
@@ -552,7 +557,7 @@ describe("Hermes inference switch command shape", () => {
         expect(results[0].stdout).toBe(failureBody);
         expect(results[0].stderr).toContain(`__NEMOCLAW_HTTP_STATUS__=${status}`);
         expect(result.stdout).toBe(successBody);
-        expect(requests).toBe(2);
+        expect(bodies).toEqual([payload, payload]);
         expect(delay.mock.calls).toEqual([[5_000]]);
       } finally {
         await new Promise<void>((resolve, reject) =>
