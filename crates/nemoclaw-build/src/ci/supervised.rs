@@ -110,17 +110,33 @@ struct Descendants {
 #[cfg(target_os = "linux")]
 impl Descendants {
     fn children() -> io::Result<std::collections::BTreeSet<i32>> {
+        Self::children_at(std::path::Path::new("/proc/self/task"))
+    }
+    fn children_at(tasks: &std::path::Path) -> io::Result<std::collections::BTreeSet<i32>> {
         let mut children = std::collections::BTreeSet::new();
-        for task in std::fs::read_dir("/proc/self/task")? {
-            let path = task?.path().join("children");
+        let mut observed = false;
+        for task in std::fs::read_dir(tasks)? {
+            let task = task?.path();
+            let path = task.join("children");
             let text = match std::fs::read_to_string(path) {
                 Ok(text) => text,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                // A thread can exit during the scan. A live task whose
+                // children interface is missing is unavailable evidence.
+                Err(error) if error.kind() == io::ErrorKind::NotFound && !task.try_exists()? => {
+                    continue;
+                }
                 Err(error) => return Err(error),
             };
+            observed = true;
             for pid in text.split_whitespace() {
                 children.insert(pid.parse().map_err(io::Error::other)?);
             }
+        }
+        if !observed {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "process child discovery unavailable",
+            ));
         }
         Ok(children)
     }
@@ -211,6 +227,27 @@ mod tests {
         unistd::Pid,
     };
     use std::{fs, path::Path};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn unavailable_child_discovery_cannot_confirm_shutdown() {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("123")).unwrap();
+        assert!(
+            Descendants::children_at(root.path()).is_err(),
+            "a live task without the procfs children interface cannot establish shutdown"
+        );
+        fs::write(root.path().join("123/children"), "").unwrap();
+        assert!(
+            Descendants::children_at(root.path()).unwrap().is_empty(),
+            "an available empty listing establishes no children"
+        );
+        fs::remove_dir_all(root.path().join("123")).unwrap();
+        assert!(
+            Descendants::children_at(root.path()).is_err(),
+            "an entirely missing task listing cannot establish shutdown"
+        );
+    }
 
     // Subreaper ownership belongs to a dedicated supervisor process. Keep
     // these tests separate from other unit tests that also launch commands.

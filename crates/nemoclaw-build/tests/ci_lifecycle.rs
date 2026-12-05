@@ -407,7 +407,13 @@ fn lifecycle_partition_reaches_nextest_without_changing_the_selected_suite() {
 /// with the first partition.
 #[test]
 fn unit_test_partitions_reach_nextest_and_only_the_first_runs_the_doctests() {
-    for (partition, doctests) in [("slice:1/2", true), ("slice:2/2", false)] {
+    for (partition, doctests) in [
+        ("slice:1/2", true),
+        ("slice:2/2", false),
+        ("slice:1/3", true),
+        ("slice:2/3", false),
+        ("slice:3/3", false),
+    ] {
         let fixture = Fixture::new();
         let output = fixture.run(&["test", "--partition", partition]);
         assert!(
