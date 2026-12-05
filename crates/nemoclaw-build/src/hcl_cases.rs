@@ -43,7 +43,7 @@ pub enum Runner {
     Gpu,
     /// The qualified ARM64 GB300 runner, separate from the generic GPU runner.
     DgxStation,
-    /// The ARM64 GB10 runner, which runs only when dispatched by hand.
+    /// The qualified ARM64 GB10 runner, separate from the Station runner.
     DgxSpark,
     /// An OpenShift cluster, such as OpenShift Local, where the case runs by
     /// hand: no CI job has one.
