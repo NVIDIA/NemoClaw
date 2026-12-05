@@ -520,7 +520,15 @@ export function reduceOpenClawToolEvidence(
   const sessionDocuments = parseJsonLines(sessionJsonLines, "session");
   const allowedWrapperIdParts = new Set<string>();
   const sessionCalls = new Map<string, Record<string, unknown>>();
-  const rememberSessionCall = (id: string, block: Record<string, unknown>): void => {
+  const recordSessionCall = (id: string, block: Record<string, unknown>): void => {
+    const argumentsValue = block.arguments ?? block.input ?? block.args;
+    if (
+      normalizedName(block.name ?? block.toolName ?? block.tool_name) === "tool_call" &&
+      isAllowedWebFetchControlTarget(argumentsValue) &&
+      normalizedUrl(directUrlFrom(asRecord(argumentsValue)?.args)) !== expectedUrl
+    ) {
+      unexpectedWebFetchCallIds.add(id);
+    }
     if (sessionCalls.has(id)) addError("duplicate session tool call id");
     if (sessionCalls.size < MAX_RECORDS) sessionCalls.set(id, block);
     else addError("session tool call id limit exceeded");
@@ -566,7 +574,7 @@ export function reduceOpenClawToolEvidence(
         continue;
       }
       sessionCallIds.add(id);
-      rememberSessionCall(id, block);
+      recordSessionCall(id, block);
       const allowedControlTarget = isAllowedWebFetchControlTarget(argumentsValue);
       if ((name === "tool_call" || name === "tool_describe") && !allowedControlTarget) {
         controlTargetViolationIds.add(id);
@@ -654,9 +662,6 @@ export function reduceOpenClawToolEvidence(
     ) {
       addError("native web fetch wrapper is not bound to a successful target execution");
       return;
-    }
-    if (normalizedUrl(directUrlFrom(targetArguments)) !== expectedUrl) {
-      unexpectedWebFetchCallIds.add(wrapperId);
     }
     projectedTargetCallIds.add(executionId);
     proofMessages.push(

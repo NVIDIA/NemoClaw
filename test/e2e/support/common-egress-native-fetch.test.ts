@@ -193,6 +193,29 @@ describe("native OpenClaw public-fetch evidence", () => {
     expect(assessPersonalPublicFetchToolEvidence(fixture.evidence()).matches).toBe(false);
   });
 
+  it("rejects another wrapped request when its result is absent from the snapshot", () => {
+    const fixture = nativePublicFetchFixture();
+    const otherCall = {
+      ...fixture.call,
+      id: "another-wrapper",
+      arguments: {
+        id: "openclaw:core:web_fetch",
+        args: { url: "https://example.com/", maxChars: 8000 },
+      },
+    };
+    const session = [
+      fixture.session(),
+      JSON.stringify({ message: { role: "assistant", content: [otherCall] } }),
+    ].join("\n");
+    const evidence = reduceOpenClawToolEvidence(
+      session,
+      fixture.trajectory(),
+      PUBLIC_FETCH_EXPECTATION,
+    );
+    expect(evidence.unexpectedWebFetchCalls).toBe(1);
+    expect(assessPersonalPublicFetchToolEvidence(evidence).matches).toBe(false);
+  });
+
   it("executes the generated reducer against native OpenClaw SQLite artifacts", () => {
     const native = nativePublicFetchFixture();
     const directory = mkdtempSync(join(tmpdir(), "nemoclaw-openclaw-reducer-"));
