@@ -1,9 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //! Resolve immutable public Hugging Face snapshots without downloading weights.
+mod retry;
+
 use super::*;
+use reqwest::{StatusCode, header::RETRY_AFTER};
+use retry::FailedAttempt;
 use serde::Deserialize;
-use std::fmt;
+use std::{fmt, time::SystemTime};
+use tokio::time::Instant;
 
 /// Why one model metadata request failed. It names the pinned model, the
 /// request, and the failure, plus Hugging Face's request ID when that is safe
@@ -15,6 +20,7 @@ pub struct MetadataDiagnostic {
     revision: String,
     failure: Failure,
     request_id: Option<String>,
+    attempts: u8,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Document {
@@ -110,6 +116,11 @@ impl fmt::Display for MetadataDiagnostic {
         if let Some(request_id) = &self.request_id {
             write!(f, " (request ID {request_id})")?;
         }
+        match self.attempts {
+            0 => f.write_str(" before the first attempt")?,
+            1 => f.write_str(" after 1 attempt")?,
+            attempts => write!(f, " after {attempts} attempts")?,
+        }
         write!(f, "; {}", self.failure.next_step())
     }
 }
@@ -201,36 +212,68 @@ impl Client {
         document: Document,
         repository: &str,
         revision: &str,
+        deadline: Instant,
     ) -> Result<Vec<u8>, MetadataDiagnostic> {
-        let failed = |failure, request_id| MetadataDiagnostic {
-            document: document.clone(),
-            repository: safe(repository),
-            revision: revision.into(),
-            failure,
-            request_id,
-        };
+        retry::read(deadline, || self.read_metadata(url.clone(), limit))
+            .await
+            .map_err(|(error, attempts)| MetadataDiagnostic {
+                document,
+                repository: safe(repository),
+                revision: revision.into(),
+                failure: error.failure,
+                request_id: error.request_id,
+                attempts,
+            })
+    }
+
+    async fn read_metadata(
+        &self,
+        url: reqwest::Url,
+        limit: usize,
+    ) -> Result<Vec<u8>, FailedAttempt> {
         let mut response = self
             .http
             .get(url)
             .send()
             .await
-            .map_err(|error| failed(Failure::sending(&error), None))?;
+            .map_err(|error| FailedAttempt {
+                failure: Failure::sending(&error),
+                request_id: None,
+                retry_after: retry::retryable_transport(&error).then_some(Duration::ZERO),
+            })?;
         let request_id = response
             .headers()
             .get("x-request-id")
             .and_then(|value| value.to_str().ok())
             .and_then(safe);
-        if response.status() != reqwest::StatusCode::OK {
-            return Err(failed(Failure::Status(response.status()), request_id));
+        let status = response.status();
+        if status != StatusCode::OK {
+            let retry_after = retry::retryable_status(status).then(|| {
+                response
+                    .headers()
+                    .get(RETRY_AFTER)
+                    .and_then(|value| value.to_str().ok())
+                    .and_then(|value| retry::retry_after(value, SystemTime::now()))
+                    .unwrap_or_default()
+            });
+            return Err(FailedAttempt {
+                failure: Failure::Status(status),
+                request_id,
+                retry_after,
+            });
         }
         let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| failed(Failure::reading(&error), request_id.clone()))?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|error| FailedAttempt {
+            failure: Failure::reading(&error),
+            request_id: request_id.clone(),
+            retry_after: retry::retryable_transport(&error).then_some(Duration::ZERO),
+        })? {
             if bytes.len() + chunk.len() > limit {
-                return Err(failed(Failure::Oversized(limit), request_id));
+                return Err(FailedAttempt {
+                    failure: Failure::Oversized(limit),
+                    request_id,
+                    retry_after: None,
+                });
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -243,115 +286,119 @@ impl Client {
         if revision.len() != 40 {
             return Err(failure("Hugging Face requires a commit revision"));
         }
-        let work = async {
-            let mut url =
-                reqwest::Url::parse(&self.base_url).map_err(|_| failure("invalid model origin"))?;
-            url.path_segments_mut()
-                .map_err(|_| failure("invalid model origin"))?
-                .extend(["api", "models"])
-                .extend(repository.split('/'))
-                .extend(["revision", revision]);
-            url.set_query(Some("blobs=true"));
-            let body = self
-                .bounded(url, 4 << 20, Document::Inventory, repository, revision)
-                .await?;
-            let info: Info =
-                serde_json::from_slice(&body).map_err(|_| failure("incomplete model inventory"))?;
-            if info.sha != revision || info.siblings.is_empty() || info.siblings.len() > 10000 {
-                return Err(failure("model inventory differs from requested commit"));
-            }
-            // Validate every path, including entries not selected for this backend.
-            let inventory = Manifest {
-                repository: repository.into(),
-                revision: revision.into(),
-                files: info
-                    .siblings
-                    .iter()
-                    .map(|f| File {
-                        name: f.rfilename.clone(),
-                        size: f.size.max(1),
-                        sha256: "0".repeat(64),
-                    })
-                    .collect(),
-            };
-            inventory.validate()?;
-            let mut manifest = Manifest {
-                repository: repository.into(),
-                revision: revision.into(),
-                files: Vec::new(),
-            };
-            for entry in info.siblings {
-                let name = &entry.rfilename;
-                // Native safetensors and tokenizer/config data only; never execute repo code.
-                let selected = !name.contains('/')
-                    && (name.ends_with(".safetensors")
-                        || name.ends_with(".json")
-                        || name.ends_with(".txt")
-                        || name.ends_with(".model")
-                        || name.ends_with(".jinja")
-                        || name.starts_with("LICENSE")
-                        || name.starts_with("NOTICE"));
-                if !selected {
-                    continue;
-                }
-                if entry.size == 0 {
-                    continue;
-                }
-                let digest = if let Some(lfs) = entry.lfs {
-                    if lfs.size != entry.size {
-                        return Err(failure("model LFS size conflicts with inventory"));
-                    }
-                    lfs.sha256
-                } else {
-                    if entry.size > 32 << 20 {
-                        return Err(failure("non-LFS model file exceeds metadata limit"));
-                    }
-                    let mut url = reqwest::Url::parse(&self.base_url)
-                        .map_err(|_| failure("invalid model origin"))?;
-                    url.path_segments_mut()
-                        .map_err(|_| failure("invalid model origin"))?
-                        .extend(repository.split('/'))
-                        .extend(["resolve", revision, name]);
-                    let bytes = self
-                        .bounded(
-                            url,
-                            32 << 20,
-                            Document::File(safe(name)),
-                            repository,
-                            revision,
-                        )
-                        .await?;
-                    let mut git = sha1::Sha1::new();
-                    git.update(format!("blob {}\0", bytes.len()).as_bytes());
-                    git.update(&bytes);
-                    if bytes.len() as u64 != entry.size || hex(git.finalize()) != entry.blob {
-                        return Err(failure("model metadata does not match its Git blob"));
-                    }
-                    hex(Sha256::digest(bytes))
-                };
-                manifest.files.push(File {
-                    name: entry.rfilename,
-                    size: entry.size,
-                    sha256: digest,
-                });
-            }
-            manifest.files.sort_by(|a, b| a.name.cmp(&b.name));
-            manifest.validate()?;
-            if !manifest.files.iter().any(|f| f.name == "config.json")
-                || !manifest
-                    .files
-                    .iter()
-                    .any(|f| f.name.ends_with(".safetensors"))
-            {
-                return Err(failure(
-                    "backend requires config.json and safetensors weights",
-                ));
-            }
-            Ok(manifest)
+        let deadline = Instant::now() + Duration::from_secs(120);
+        let mut url =
+            reqwest::Url::parse(&self.base_url).map_err(|_| failure("invalid model origin"))?;
+        url.path_segments_mut()
+            .map_err(|_| failure("invalid model origin"))?
+            .extend(["api", "models"])
+            .extend(repository.split('/'))
+            .extend(["revision", revision]);
+        url.set_query(Some("blobs=true"));
+        let body = self
+            .bounded(
+                url,
+                4 << 20,
+                Document::Inventory,
+                repository,
+                revision,
+                deadline,
+            )
+            .await?;
+        let info: Info =
+            serde_json::from_slice(&body).map_err(|_| failure("incomplete model inventory"))?;
+        if info.sha != revision || info.siblings.is_empty() || info.siblings.len() > 10000 {
+            return Err(failure("model inventory differs from requested commit"));
+        }
+        // Validate every path, including entries not selected for this backend.
+        let inventory = Manifest {
+            repository: repository.into(),
+            revision: revision.into(),
+            files: info
+                .siblings
+                .iter()
+                .map(|f| File {
+                    name: f.rfilename.clone(),
+                    size: f.size.max(1),
+                    sha256: "0".repeat(64),
+                })
+                .collect(),
         };
-        tokio::time::timeout(Duration::from_secs(120), work)
-            .await
-            .map_err(|_| failure("model resolution timed out"))?
+        inventory.validate()?;
+        let mut manifest = Manifest {
+            repository: repository.into(),
+            revision: revision.into(),
+            files: Vec::new(),
+        };
+        for entry in info.siblings {
+            let name = &entry.rfilename;
+            // Native safetensors and tokenizer/config data only; never execute repo code.
+            let selected = !name.contains('/')
+                && (name.ends_with(".safetensors")
+                    || name.ends_with(".json")
+                    || name.ends_with(".txt")
+                    || name.ends_with(".model")
+                    || name.ends_with(".jinja")
+                    || name.starts_with("LICENSE")
+                    || name.starts_with("NOTICE"));
+            if !selected {
+                continue;
+            }
+            if entry.size == 0 {
+                continue;
+            }
+            let digest = if let Some(lfs) = entry.lfs {
+                if lfs.size != entry.size {
+                    return Err(failure("model LFS size conflicts with inventory"));
+                }
+                lfs.sha256
+            } else {
+                if entry.size > 32 << 20 {
+                    return Err(failure("non-LFS model file exceeds metadata limit"));
+                }
+                let mut url = reqwest::Url::parse(&self.base_url)
+                    .map_err(|_| failure("invalid model origin"))?;
+                url.path_segments_mut()
+                    .map_err(|_| failure("invalid model origin"))?
+                    .extend(repository.split('/'))
+                    .extend(["resolve", revision, name]);
+                let bytes = self
+                    .bounded(
+                        url,
+                        32 << 20,
+                        Document::File(safe(name)),
+                        repository,
+                        revision,
+                        deadline,
+                    )
+                    .await?;
+                let mut git = sha1::Sha1::new();
+                git.update(format!("blob {}\0", bytes.len()).as_bytes());
+                git.update(&bytes);
+                if bytes.len() as u64 != entry.size || hex(git.finalize()) != entry.blob {
+                    return Err(failure("model metadata does not match its Git blob"));
+                }
+                hex(Sha256::digest(bytes))
+            };
+            manifest.files.push(File {
+                name: entry.rfilename,
+                size: entry.size,
+                sha256: digest,
+            });
+        }
+        manifest.files.sort_by(|a, b| a.name.cmp(&b.name));
+        manifest.validate()?;
+        if !manifest.files.iter().any(|f| f.name == "config.json")
+            || !manifest
+                .files
+                .iter()
+                .any(|f| f.name.ends_with(".safetensors"))
+        {
+            return Err(failure(
+                "backend requires config.json and safetensors weights",
+            ));
+        }
+        Ok(manifest)
     }
 }
 
@@ -372,6 +419,24 @@ mod tests {
             {"rfilename":"model.safetensors","blobId":"b".repeat(40),"size":3,"lfs":{"sha256":hex(Sha256::digest(b"abc")),"size":3}},
             {"rfilename":"config.json","blobId":hex(git.finalize()),"size":2}
         ]})
+    }
+    #[tokio::test]
+    async fn resolves_the_pinned_snapshot_after_a_temporary_inventory_error() {
+        let (fixture, requests, task) = super::super::tests::server(vec![
+            response("503 Service Unavailable", ""),
+            response("200 OK", &info().to_string()),
+            response("200 OK", "{}"),
+        ])
+        .await;
+        let client = Client::at(&fixture.base_url).unwrap();
+        let revision = "a".repeat(40);
+        let result = client.resolve("another/model", &revision).await;
+        task.abort();
+        let manifest = result.expect("the next inventory request can resolve the pinned snapshot");
+        assert_eq!(manifest.revision, revision);
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3, "two inventory reads and one config read");
+        assert_eq!(requests[0], requests[1], "retry the same pinned inventory");
     }
     #[tokio::test]
     async fn selected_commit_resolves_without_weights_then_downloads_and_reuses_exact_snapshot() {
@@ -440,7 +505,7 @@ mod tests {
             );
             task.await.unwrap();
         }
-        for status in ["401 Unauthorized", "404 Not Found", "503 Unavailable"] {
+        for status in ["401 Unauthorized", "403 Forbidden", "404 Not Found"] {
             let (client, _, task) =
                 super::super::tests::server(vec![response(status, "secret")]).await;
             let error = client
@@ -466,7 +531,7 @@ mod tests {
     // Every upstream field a rejection can carry holds "secret".
     fn rejected(status: u16, request_id: &str) -> String {
         format!(
-            "HTTP/1.1 {status} secret\r\nx-request-id: {request_id}\r\nset-cookie: session=secret\r\nwww-authenticate: Bearer secret\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret"
+            "HTTP/1.1 {status} secret\r\nx-request-id: {request_id}\r\nRetry-After: 120\r\nset-cookie: session=secret\r\nwww-authenticate: Bearer secret\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret"
         )
     }
     async fn resolution_error(client: &Client) -> String {
@@ -552,7 +617,8 @@ mod tests {
         assert_pinned_and_safe(&message);
 
         let (client, _, task) = super::super::tests::server(vec![
-            "HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"sha\":".into(),
+            "HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"sha\":".into();
+            3
         ])
         .await;
         let message = resolution_error(&client).await;
@@ -608,6 +674,7 @@ mod tests {
                 Document::Inventory,
                 "another/model",
                 &"a".repeat(40),
+                Instant::now() + Duration::from_secs(120),
             )
             .await
             .unwrap_err()
