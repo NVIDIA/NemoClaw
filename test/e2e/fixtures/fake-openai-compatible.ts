@@ -33,6 +33,8 @@ export interface FakeOpenAiCompatibleRequest {
   readonly forbiddenMarkerMatches?: number;
   /** Presence only; the configured non-secret canary is never persisted. */
   readonly requestCanaryPresent?: boolean;
+  /** Non-secret correlation ID from the latest user message in a hosted Hermes probe. */
+  readonly hermesTurnId?: string;
   readonly toolResultPresent?: boolean;
 }
 
@@ -168,6 +170,10 @@ const receiptSchema = z.strictObject({
   stream: z.boolean().optional(),
   forbiddenMarkerMatches: z.int().nonnegative().optional(),
   requestCanaryPresent: z.boolean().optional(),
+  hermesTurnId: z
+    .string()
+    .regex(/^[a-f0-9]{32}$/u)
+    .optional(),
   toolResultPresent: z.boolean().optional(),
 });
 

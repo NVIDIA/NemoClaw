@@ -52,6 +52,10 @@ const authenticatedRequest = {
   forbiddenMarkerMatches: 0,
 };
 
+function probePayload(script: string): string {
+  return script.match(/ -d '([^']+)'$/u)![1]!;
+}
+
 function postHistoryRow(row: FakeOpenAiCompatibleRequest, index: number): string {
   const sequence = index + 1;
   return (
@@ -93,7 +97,7 @@ function harness(
   );
   const execShell = vi
     .fn<SandboxClient["execShell"]>()
-    .mockImplementationOnce(async () => {
+    .mockImplementationOnce(async (_name, script) => {
       operations.push("baseline");
       // The CLI route probe can authenticate without refreshing the running
       // entrypoint. Only onboarding starts this fixture with its custom key.
@@ -103,6 +107,7 @@ function harness(
 
       requests.push(...(options.beforeBaselineChat ?? []), {
         ...authenticatedRequest,
+        hermesTurnId: script.match(/hermes-turn-([a-f0-9]{32})/u)?.[1],
         hostHeader: options.baselineHost ?? authenticatedRequest.hostHeader,
         auth: startupHasCustomCredential ? "ok" : "missing",
       });
@@ -122,9 +127,12 @@ function harness(
             }),
           );
     })
-    .mockImplementationOnce(async () => {
+    .mockImplementationOnce(async (_name, script) => {
       operations.push("post");
-      requests.push(...(options.requests ?? [authenticatedRequest]));
+      const hermesTurnId = script.match(/hermes-turn-([a-f0-9]{32})/u)?.[1];
+      requests.push(
+        ...(options.requests ?? [authenticatedRequest]).map((row) => ({ ...row, hermesTurnId })),
+      );
       return options.post ?? result();
     });
   const writeJson = vi.fn().mockResolvedValue("receipt.json");
@@ -306,6 +314,69 @@ describe("Hermes custom hosted rebuild evidence", () => {
     }
   });
 
+  it("distinguishes an explicit hosted turn from an authenticated background POST", async () => {
+    const progress = startTestProgress(
+      "Hermes probe identity",
+      ["serve endpoint", "read receipts"],
+      {
+        logLine: () => {},
+      },
+    );
+    const fixture = await startFakeOpenAiCompatibleServer({
+      progress,
+      apiKey: "fixture-key",
+      requireAuth: true,
+      model: "custom-model",
+      chatContent: "PONG",
+    });
+    try {
+      const hostedUrl = new URL(fixture.baseUrl + "/chat/completions");
+      const post = async (body: string) => {
+        const response = await fetch(hostedUrl, {
+          method: "POST",
+          headers: { authorization: "Bearer fixture-key" },
+          body,
+        });
+        expect(response.status).toBe(200);
+        return result(0, await response.text());
+      };
+      const background = JSON.stringify({
+        model: "custom-model",
+        messages: [{ role: "user", content: "background startup" }],
+      });
+      let previousProbe = "";
+      const execShell = vi
+        .fn<SandboxClient["execShell"]>()
+        .mockImplementationOnce(async (_sandbox, script) => {
+          await post(background);
+          previousProbe = probePayload(script);
+          return post(previousProbe);
+        })
+        .mockImplementationOnce(async () => {
+          // Background traffic can even replay the preceding turn's prompt.
+          await post(previousProbe);
+          // Model the explicit turn returning PONG on a different route.
+          return result();
+        });
+      const turn = () =>
+        expectHermesEndpointTurn({
+          endpoint: fixture,
+          sandbox: { execShell } as unknown as SandboxClient,
+          hostedUrl,
+          requireFirstChat: true,
+          model: "custom-model",
+          artifactName: "hosted-turn",
+          redactionValues: [],
+          onEvidence: vi.fn(),
+        });
+      await turn();
+      await expect(turn()).rejects.toThrow("hosted-turn");
+    } finally {
+      await fixture.close();
+      progress.stop();
+    }
+  });
+
   it("rejects a noncanonical wire path before a successful hosted POST", async () => {
     const progress = startTestProgress("Hermes chat path", ["serve endpoint", "read receipts"], {
       logLine: () => {},
@@ -318,8 +389,8 @@ describe("Hermes custom hosted rebuild evidence", () => {
     try {
       const url = new URL(fixture.baseUrl + "/chat/completions");
       const headers = { authorization: "Bearer fixture-key", "content-type": "application/json" };
-      const body = JSON.stringify({ model: "custom-model" });
-      const execShell = vi.fn(async () => {
+      const execShell = vi.fn<SandboxClient["execShell"]>(async (_name, script) => {
+        const body = probePayload(script);
         // Pass the wire target separately so the client does not normalize its path.
         const request = http.request(url, {
           method: "POST",
@@ -374,14 +445,14 @@ describe("Hermes custom hosted rebuild evidence", () => {
       headers: { ...headers, expect: "100-continue" },
     });
     const response = once(first, "response");
-    const execShell = vi.fn(async () => {
+    const execShell = vi.fn<SandboxClient["execShell"]>(async (_name, script) => {
       const continued = once(first, "continue");
       first.flushHeaders();
       await continued;
       const second = await fetch(url, {
         method: "POST",
         headers,
-        body: JSON.stringify({ model: "custom-model" }),
+        body: probePayload(script),
       });
       await second.text();
       expect(second.status).toBe(200);
@@ -464,9 +535,9 @@ describe("Hermes custom hosted rebuild evidence", () => {
       const read = vi
         .fn((rows: FakeOpenAiCompatibleRequest[]) => rows)
         .mockReturnValueOnce([])
-        .mockReturnValueOnce([authenticatedRequest])
-        .mockReturnValueOnce([authenticatedRequest]) // before rebuild
-        .mockReturnValueOnce([authenticatedRequest]) // before the explicit replacement probe
+        .mockImplementationOnce((rows) => rows)
+        .mockImplementationOnce((rows) => rows) // before rebuild
+        .mockImplementationOnce((rows) => rows) // before the explicit replacement probe
         .mockImplementationOnce((rows) => {
           fs.writeFileSync(
             fixture.requestsFile,

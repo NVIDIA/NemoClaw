@@ -184,6 +184,11 @@ function latestUserPrompt(payload: JsonObject): string | null {
     const message = entry as JsonObject;
     if (message.role !== "user") continue;
     if (typeof message.content === "string") return message.content;
+    if (!Array.isArray(message.content)) return null;
+    return message.content
+      .filter((part) => part?.type === "text" && typeof part.text === "string")
+      .map((part) => part.text)
+      .join("\n");
   }
   return null;
 }
@@ -363,6 +368,9 @@ const server = createServer(async (req, res) => {
     model: payload.model,
     stream: Boolean(payload.stream),
     forbiddenMarkerMatches: forbiddenMarkerMatches(req, raw),
+    hermesTurnId: chat
+      ? latestUserPrompt(payload)?.match(/\bhermes-turn-([a-f0-9]{32})\b/u)?.[1]
+      : undefined,
     requestCanaryPresent: requestCanaryPresent(req, raw),
     toolResultPresent: toolResultPresent(payload),
   });

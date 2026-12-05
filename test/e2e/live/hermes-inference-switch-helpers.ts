@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -498,9 +499,13 @@ export async function expectHermesEndpointTurn(
   const offset = options.requireFirstChat
     ? options.endpoint.postArrivals().length
     : options.endpoint.requests().length;
+  const turnId = options.requireFirstChat ? randomBytes(16).toString("hex") : undefined;
+  const instruction = "Reply with exactly one word: PONG";
   const payload = JSON.stringify({
     model: options.model,
-    messages: [{ role: "user", content: "Reply with exactly one word: PONG" }],
+    messages: [
+      { role: "user", content: turnId ? `hermes-turn-${turnId}\n${instruction}` : instruction },
+    ],
     max_tokens: 100,
   });
   await runHermesPongWithRetry({
@@ -537,10 +542,13 @@ export async function expectHermesEndpointTurn(
   let reachedEndpoint: boolean;
   if (options.requireFirstChat) {
     const arrivals = options.endpoint.postArrivals();
-    // Startup may send its own POST. It cannot supply the explicit probe's receipt.
+    const fresh = arrivals.slice(offset);
+    const probe = fresh.findIndex((request) => request?.hermesTurnId === turnId);
+    // Startup may overlap the probe. Every arrival through the probe's receipt must qualify.
     reachedEndpoint =
       (options.rebuildPostOffset === undefined || matches(arrivals[options.rebuildPostOffset])) &&
-      matches(arrivals[offset]);
+      probe >= 0 &&
+      fresh.slice(0, probe + 1).every(matches);
   } else {
     reachedEndpoint = options.endpoint.requests().slice(offset).some(matches);
   }

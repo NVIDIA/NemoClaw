@@ -7,10 +7,7 @@ import { applyHermesManagedRoute } from "./hermes-managed-route";
 import { BEDROCK_RUNTIME_ADAPTER_OPENAI_BASE_URL } from "./inference/bedrock-runtime";
 import { resolveManagedStartupInferenceRoute } from "./inference/gateway/route-contract";
 import { hostedNativeProvider } from "./inference/native-provider/hosted";
-import {
-  customNativeProvider,
-  customNativeProviderForSelection,
-} from "./inference/native-provider/custom";
+import { customNativeProvider } from "./inference/native-provider/custom";
 
 const routes = [
   ["compatible-endpoint", "openai-completions", "/team/v1", "/team/v1"],
@@ -274,7 +271,7 @@ describe("Hermes archive route authority", () => {
     "validates %s %s archives against the agent endpoint (#14300)",
     (provider, api, logicalPath, agentPath) => {
       const selection = selectionFor(provider, api, `https://host.example.test${logicalPath}`);
-      const definition = customNativeProviderForSelection(selection)!;
+      const definition = customNativeProvider(selection.nativeHostedProviderAttachment.custom);
       const agentEndpointUrl = `https://host.example.test${agentPath}`;
       expect(definition.custom.endpointUrl).toBe(selection.endpointUrl);
       expect(definition.endpointUrl).toBe(agentEndpointUrl);

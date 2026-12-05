@@ -9,6 +9,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { nativeLocalSetupReceipt } from "../support/native-local-setup-harness.ts";
 import type { BackupResult } from "../../src/lib/state/sandbox.ts";
 import {
   applyHermesManagedRoute,
@@ -21,7 +22,12 @@ import {
 } from "../../src/lib/inference/config.ts";
 import { customNativeProvider } from "../../src/lib/inference/native-provider/custom.ts";
 import { hostedNativeProvider } from "../../src/lib/inference/native-provider/hosted.ts";
-import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "../../src/lib/inference/native-nvidia/contract.ts";
+import {
+  NVIDIA_HOSTED_NATIVE_ENDPOINT,
+  NVIDIA_HOSTED_NATIVE_PROFILE_ID,
+  NVIDIA_HOSTED_NATIVE_PROVIDER,
+  type NativeNvidiaProviderAttachment,
+} from "../../src/lib/inference/native-nvidia/contract.ts";
 import {
   useOrderedNativeCapture,
   writeExecutable,
@@ -50,6 +56,8 @@ function writeSandboxRegistry(
   route: {
     provider: string;
     endpointUrl?: string;
+    nativeNvidiaProviderAttachment?: NativeNvidiaProviderAttachment;
+    nativeLocalProviderAttachment?: ReturnType<typeof nativeLocalSetupReceipt>;
     fixedAttachment?: ReturnType<typeof hostedNativeProvider>;
     attachmentEndpointUrl?: string;
     preferredInferenceApi?: string | null;
@@ -84,6 +92,9 @@ function writeSandboxRegistry(
           name: sandboxName,
           model: "m",
           provider: route.provider,
+          nativeNvidiaProviderAttachment: route.nativeNvidiaProviderAttachment,
+          nativeLocalProviderAttachment: route.nativeLocalProviderAttachment,
+          gatewayName: route.nativeLocalProviderAttachment?.gatewayName,
           ...(route.endpointUrl ? { endpointUrl: route.endpointUrl } : {}),
           ...(route.preferredInferenceApi
             ? { preferredInferenceApi: route.preferredInferenceApi }
@@ -115,6 +126,7 @@ function writeSandboxRegistry(
   );
 }
 
+const REGISTRY_SANDBOX = "hermes-registry";
 const CUSTOM_ENDPOINTS = {
   "compatible-endpoint": "http://203.0.113.10:11541/v1",
   "compatible-anthropic-endpoint": "https://llm.example.test/anthropic",
@@ -501,6 +513,40 @@ describe("complete native-home machine authority", () => {
       expected: "[STRIPPED_BY_MIGRATION]",
     },
     {
+      provider: "compatible-endpoint",
+      baseUrl: CUSTOM_ENDPOINTS["compatible-endpoint"],
+      registration: {
+        endpointUrl: CUSTOM_ENDPOINTS["compatible-endpoint"],
+        attachmentEndpointUrl: CUSTOM_ENDPOINTS["compatible-endpoint"],
+        nativeNvidiaProviderAttachment: {
+          schemaVersion: 1,
+          profileId: NVIDIA_HOSTED_NATIVE_PROFILE_ID,
+          providerName: NVIDIA_HOSTED_NATIVE_PROVIDER,
+          providerId: "nvidia-provider-id",
+        } satisfies NativeNvidiaProviderAttachment,
+      },
+      reason: "conflicting NVIDIA and hosted attachments",
+      expected: "[STRIPPED_BY_MIGRATION]",
+    },
+    {
+      provider: "compatible-endpoint",
+      baseUrl: CUSTOM_ENDPOINTS["compatible-endpoint"],
+      registration: {
+        endpointUrl: CUSTOM_ENDPOINTS["compatible-endpoint"],
+        attachmentEndpointUrl: CUSTOM_ENDPOINTS["compatible-endpoint"],
+        nativeLocalProviderAttachment: nativeLocalSetupReceipt({
+          provider: "compatible-endpoint",
+          agent: "hermes",
+          endpointUrl: "http://host.openshell.internal:11434/v1",
+          authMode: "authenticated",
+          gatewayName: "nemoclaw",
+          sandboxName: REGISTRY_SANDBOX,
+        }),
+      },
+      reason: "conflicting local and hosted attachments",
+      expected: "[STRIPPED_BY_MIGRATION]",
+    },
+    {
       provider: "openai-api",
       baseUrl: hostedNativeProvider("openai-api")!.endpoint,
       registration: {},
@@ -522,12 +568,12 @@ describe("complete native-home machine authority", () => {
           inferenceApi: "openai-completions",
         });
         fs.writeFileSync(path.join(nativeRoot, ".hermes/config.yaml"), JSON.stringify(config));
-        writeSandboxRegistry("hermes-custom-registry", "hermes", {
+        writeSandboxRegistry(REGISTRY_SANDBOX, "hermes", {
           provider,
           ...registration,
         });
 
-        const backup = sandboxState.backupSandboxState("hermes-custom-registry", {
+        const backup = sandboxState.backupSandboxState(REGISTRY_SANDBOX, {
           nativeStateSource: { root: "/sandbox", directory: nativeRoot, assertCurrent: vi.fn() },
         });
 

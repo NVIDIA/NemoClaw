@@ -10,12 +10,12 @@ import {
   resolveAgentInferenceApi,
   resolveCustomAgentEndpoint,
 } from "./inference/anthropic/openai-surface.ts";
-import { customNativeProviderForSelection } from "./inference/native-provider/custom.ts";
+import { recordedNativeProviderAttachment } from "./inference/native-provider/recorded-attachment.ts";
 import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "./inference/native-nvidia/contract.ts";
 import { NVIDIA_INFERENCE_PLACEHOLDER } from "./inference-credential.ts";
 import { unsafeEndpointUrlViolation } from "./core/endpoint-url-safety.ts";
 import { nativeLocalCredentialReference } from "./inference/native-local/agent-config.ts";
-import { fixedNativeProviderForAttachment } from "./inference/native-provider/fixed.ts";
+import type { NativeProviderAttachment } from "./inference/native-provider/contract.ts";
 
 /** Registered provider and authorized agent endpoint used by archive sanitation. */
 export type HermesRegisteredRoute = Readonly<{
@@ -39,30 +39,29 @@ function hermesArchiveEndpoint(value: string): string {
 
 /** Reconcile logical registration with its validated sandbox-facing binding. */
 export function hermesRegisteredRoute(
-  selection: Parameters<typeof customNativeProviderForSelection>[0],
+  selection: Parameters<typeof recordedNativeProviderAttachment>[0] & {
+    nativeHostedProviderAttachment?: NativeProviderAttachment;
+    nativeLocalProviderAttachment?: unknown;
+  },
 ): HermesRegisteredRoute {
   const { provider, endpointUrl: logicalEndpointUrl } = selection;
-  if (!provider) return null;
+  if (!provider || selection.nativeLocalProviderAttachment !== undefined) return null;
   try {
     // Check the original spelling before a provider projects it to the agent endpoint.
     if (logicalEndpointUrl != null) hermesArchiveEndpoint(logicalEndpointUrl);
-    const customDefinition = customNativeProviderForSelection(selection);
-    const attachment = selection.nativeHostedProviderAttachment;
-    if (customDefinition) {
-      // The binding checks the logical endpoint, API and credential name, and
-      // supplies the agent projection (for example /team -> /team/v1).
-      if (logicalEndpointUrl && !nativeHostedAgentConfig(provider, logicalEndpointUrl)) return null;
-      return { provider, endpointUrl: hermesArchiveEndpoint(customDefinition.endpoint) };
+    const attachment = recordedNativeProviderAttachment(selection);
+    if (attachment?.custom) {
+      if (
+        !attachment.endpointUrl ||
+        (logicalEndpointUrl && !nativeHostedAgentConfig(provider, logicalEndpointUrl))
+      )
+        return null;
+      return { provider, endpointUrl: hermesArchiveEndpoint(attachment.endpointUrl) };
     }
-    const attached =
-      attachment === undefined ? undefined : fixedNativeProviderForAttachment(attachment);
-    // NVIDIA uses its own registration field, separate from hosted attachments.
-    if (attached && (attached.logicalProvider !== provider || provider === "nvidia-prod"))
-      return null;
     const fixedEndpoint =
       provider === "nvidia-prod"
         ? NVIDIA_HOSTED_NATIVE_ENDPOINT
-        : (attached?.endpointUrl ?? hostedNativeProvider(provider)?.endpoint);
+        : (attachment?.endpointUrl ?? hostedNativeProvider(provider)?.endpoint);
     const legacyAgentEndpointUrl =
       !attachment && logicalEndpointUrl
         ? resolveCustomAgentEndpoint(
@@ -71,7 +70,11 @@ export function hermesRegisteredRoute(
             resolveAgentInferenceApi("hermes", provider, selection.preferredInferenceApi ?? null),
           )
         : logicalEndpointUrl;
-    const agentEndpoints = [legacyAgentEndpointUrl, attachment?.endpointUrl, fixedEndpoint]
+    const agentEndpoints = [
+      legacyAgentEndpointUrl,
+      selection.nativeHostedProviderAttachment?.endpointUrl,
+      fixedEndpoint,
+    ]
       .filter((endpoint): endpoint is string => endpoint !== null && endpoint !== undefined)
       .map(hermesArchiveEndpoint);
     const agentEndpointUrl = agentEndpoints[0];

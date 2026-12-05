@@ -12,11 +12,7 @@ import {
   unsafeEndpointUrlViolation,
 } from "../../core/endpoint-url-safety";
 import { normalizeProviderBaseUrl } from "../../core/provider-endpoint";
-import {
-  normalizeNativeProviderAttachment,
-  type NativeProviderAttachment,
-  type NativeProviderDefinition,
-} from "./contract";
+import type { NativeProviderDefinition } from "./contract";
 import { nativeHostedAgentConfig } from "./agent-config";
 import { isPrivateIp, isLoopbackHostname } from "../../private-networks";
 import {
@@ -165,18 +161,6 @@ export function requireMatchingCustomNativeSelection(
     throw new Error(
       "Recorded custom native selection does not match its endpoint, API or credential authority",
     );
-}
-
-/** Resolve the agent endpoint only from a matching logical selection and receipt. */
-export function customNativeProviderForSelection(
-  selection: CustomNativeSelection & { nativeHostedProviderAttachment?: NativeProviderAttachment },
-) {
-  const attachment = selection.nativeHostedProviderAttachment;
-  if (!attachment?.custom) return undefined;
-  const definition = customNativeProvider(attachment.custom);
-  const receipt = normalizeNativeProviderAttachment(attachment, definition);
-  requireMatchingCustomNativeSelection(selection, receipt?.custom);
-  return definition;
 }
 
 /** Bind the existing executable and credential boundary to one selected API. */
