@@ -58,7 +58,11 @@ pub async fn run(
             }
             loop {
                 let group_alive = group.alive()?;
-                let orphaned = descendants.alive(Some(Signal::SIGINT))?;
+                // The original group signal may already have reached this
+                // worker, directly or through its CLI parent. Another SIGINT
+                // could force OpenTofu to abandon its state save. Adopt and
+                // wait without guessing its interrupt history.
+                let orphaned = descendants.alive(None)?;
                 if !group_alive && !orphaned {
                     break;
                 }
@@ -102,7 +106,6 @@ pub async fn run(
 #[cfg(target_os = "linux")]
 struct Descendants {
     excluded: std::collections::BTreeSet<i32>,
-    interrupted: std::collections::BTreeSet<i32>,
 }
 #[cfg(target_os = "linux")]
 impl Descendants {
@@ -124,10 +127,7 @@ impl Descendants {
     fn new() -> io::Result<Self> {
         let excluded = Self::children()?;
         nix::sys::prctl::set_child_subreaper(true).map_err(io::Error::other)?;
-        Ok(Self {
-            excluded,
-            interrupted: Default::default(),
-        })
+        Ok(Self { excluded })
     }
     fn exclude(&mut self, pid: Pid) {
         self.excluded.insert(pid.as_raw());
@@ -140,11 +140,7 @@ impl Descendants {
             match waitpid(child, Some(WaitPidFlag::WNOHANG)) {
                 Ok(WaitStatus::StillAlive) => {
                     alive = true;
-                    if let Some(signal) = signal
-                        && (signal == Signal::SIGKILL || self.interrupted.insert(*pid))
-                    {
-                        // Interrupt the adopted worker itself. OpenTofu owns
-                        // its providers' shutdown and state persistence.
+                    if let Some(signal) = signal {
                         match nix::sys::signal::kill(child, signal) {
                             Ok(()) | Err(Errno::ESRCH) => {}
                             Err(error) => return Err(io::Error::other(error)),
@@ -279,6 +275,15 @@ mod tests {
             .unwrap()
             .try_lock()
             .expect("cleanup must acquire the worker's released lock");
+        let worker: i32 = fs::read_to_string(root.join("worker"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            nix::sys::signal::kill(Pid::from_raw(worker), None),
+            Err(Errno::ESRCH),
+            "cleanup must wait for descendant termination, not just its state-save marker"
+        );
     }
 
     async fn ready(path: &Path) {
@@ -349,6 +354,47 @@ mod tests {
             .unwrap()
             .try_lock()
             .expect("destroy must be able to acquire the deployment lock");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_orphan_that_cannot_finish_keeps_cleanup_disabled() {
+        if isolated("an_orphan_that_cannot_finish_keeps_cleanup_disabled") {
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "ci::supervised::tests::command_fixture",
+                "--nocapture",
+            ])
+            .env("NEMOCLAW_STOP_FIXTURE", "escaped-stubborn-parent")
+            .env("NEMOCLAW_STOP_ROOT", root);
+        let outcome = run(
+            &mut command,
+            Duration::from_secs(5),
+            Duration::from_millis(50),
+            std::future::pending(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !outcome.stopped,
+            "forced orphan shutdown cannot establish a saved deployment state"
+        );
+        assert!(outcome.interrupted);
+        let worker: i32 = fs::read_to_string(root.join("worker"))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert_eq!(
+            nix::sys::signal::kill(Pid::from_raw(worker), None),
+            Err(Errno::ESRCH),
+            "the forced orphan must exit before the supervisor returns"
+        );
     }
 
     #[tokio::test]
@@ -463,7 +509,7 @@ mod tests {
         if mode == "stubborn" {
             fs::write(root.join("ready"), "").unwrap();
             std::future::pending::<()>().await;
-        } else if mode == "parent" || mode == "escaped-parent" {
+        } else if mode == "parent" || mode.starts_with("escaped-") {
             fs::write(root.join("parent"), std::process::id().to_string()).unwrap();
             let mut command = Command::new(std::env::current_exe().unwrap());
             command
@@ -472,12 +518,21 @@ mod tests {
                     "ci::supervised::tests::command_fixture",
                     "--nocapture",
                 ])
-                .env("NEMOCLAW_STOP_FIXTURE", "worker");
-            if mode == "escaped-parent" {
+                .env(
+                    "NEMOCLAW_STOP_FIXTURE",
+                    if mode == "escaped-stubborn-parent" {
+                        "stubborn"
+                    } else if mode == "escaped-parent" {
+                        "finishing-worker"
+                    } else {
+                        "worker"
+                    },
+                );
+            if mode.starts_with("escaped-") {
                 command.process_group(0);
             }
             let mut child = command.spawn().unwrap();
-            if mode == "escaped-parent" {
+            if mode.starts_with("escaped-") {
                 fs::write(root.join("worker"), child.id().unwrap().to_string()).unwrap();
                 ready(&root.join("ready")).await;
                 return;
@@ -487,8 +542,14 @@ mod tests {
             let lock = fs::File::create(root.join("lock")).unwrap();
             lock.lock().unwrap();
             fs::write(root.join("ready"), "").unwrap();
-            interrupt.recv().await;
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            if mode != "finishing-worker" {
+                interrupt.recv().await;
+            }
+            // Like OpenTofu, a second interrupt abandons the graceful save.
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_millis(50)) => {},
+                _ = interrupt.recv() => return,
+            }
             fs::write(root.join("saved"), "state saved").unwrap();
             drop(lock);
         }

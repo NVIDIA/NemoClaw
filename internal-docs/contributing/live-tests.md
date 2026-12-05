@@ -223,8 +223,9 @@ supervisor refuses to start the scenario after that window expires; otherwise,
 it interrupts the scenario's process group at the deadline and allows up to two
 minutes for commands to finish saving state. The dedicated Linux supervisor
 adopts and waits for orphaned workers, including those in separate process
-groups. It interrupts an adopted worker directly so OpenTofu can stop its own
-providers and save state. Destroy runs only after the
+groups. It waits without sending another interrupt: the worker may already
+have received one through its original group or CLI parent, and a second can
+force OpenTofu to abandon its state save. Destroy runs only after the
 supervisor confirms shutdown in `reports/processes.json`. A forced stop or
 missing receipt leaves shutdown unconfirmed and preserves the run. GitHub can
 forcibly terminate a manually cancelled supervisor before it confirms shutdown;
