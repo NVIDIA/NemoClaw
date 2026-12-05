@@ -176,6 +176,7 @@ export const HERMES_PORTABLE_BUILD_CONTEXT_FILES = [
   { path: "src/lib/messaging/applier/conflict-detection-overlap.test.ts", mode: "100644" },
   { path: "src/lib/messaging/applier/conflict-detection-plan.test.ts", mode: "100644" },
   { path: "src/lib/messaging/applier/conflict-detection-slack-gateway.test.ts", mode: "100644" },
+  { path: "src/lib/messaging/applier/conflict-detection/accepted-conflicts.ts", mode: "100644" },
   { path: "src/lib/messaging/applier/conflict-detection/entries.ts", mode: "100644" },
   { path: "src/lib/messaging/applier/conflict-detection/index.ts", mode: "100644" },
   { path: "src/lib/messaging/applier/conflict-detection/manifest-metadata.ts", mode: "100644" },

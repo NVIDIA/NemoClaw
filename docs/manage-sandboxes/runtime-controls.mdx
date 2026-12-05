@@ -27,7 +27,7 @@ Some changes apply at runtime, while image and filesystem changes require a rebu
 | Agent and workspace layout configured during NemoClaw onboarding | Re-onboard to replace the initial layout; native agent roster changes follow the `agents.list` row below | `$$nemoclaw onboard --recreate-sandbox` |
 | Network policy preset | Runtime on the next request; rebuild only if the preset adds bind-mounted secrets | `$$nemoclaw <name> policy add <preset>` or `policy remove <preset>` |
 | Network allowlist | Runtime on the next request | `openshell policy set` or the interactive approval prompt at the gateway |
-| Channel tokens | Rebuild required because the channel configuration and credential attachment are created during onboarding or rebuild | `$$nemoclaw <name> channels add <channel>`, then accept the rebuild prompt |
+| Channel tokens | Rebuild required because the channel configuration and credential attachment are created during onboarding or rebuild | Run `$$nemoclaw <name> channels add <channel>` and follow [Apply Policy and Rebuild](../messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild) |
 | Channel enable or disable | Rebuild required because `openclaw.json` is the runtime source of truth | `$$nemoclaw <name> channels stop <channel>`, then rebuild |
 | Dashboard forward port | Runtime; the port is re-resolved on the next `connect` | `NEMOCLAW_DASHBOARD_PORT=<port> $$nemoclaw <name> connect` |
 | Dashboard bind address | Build and runtime; an existing local-only sandbox must be recreated with the remote-bind opt-in | `NEMOCLAW_DASHBOARD_BIND=0.0.0.0 $$nemoclaw onboard --recreate-sandbox`, then use the same variable with `connect` |
@@ -102,7 +102,7 @@ After the native restart, NemoClaw requires OpenClaw `/readyz` to return HTTP `2
 | Agent runtime | Re-onboard required because the agent and state layout are baked at onboard | `$$nemoclaw onboard --recreate-sandbox` or `nemoclaw onboard --agent openclaw --recreate-sandbox` |
 | Network policy preset | Runtime on the next request; rebuild only if the preset adds bind-mounted secrets | `$$nemoclaw <name> policy add <preset>` or `policy remove <preset>` |
 | Network allowlist | Runtime on the next request | `openshell policy set` or the interactive approval prompt at the gateway |
-| Channel tokens | Rebuild required because the channel configuration and credential attachment are created during onboarding or rebuild | `$$nemoclaw <name> channels add <channel>`, then accept the rebuild prompt |
+| Channel tokens | Rebuild required because the channel configuration and credential attachment are created during onboarding or rebuild | Run `$$nemoclaw <name> channels add <channel>` and follow [Apply Policy and Rebuild](../messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild) |
 | Channel enable or disable | Rebuild required because `/sandbox/.hermes/.env` and Hermes config are baked at image build time | `$$nemoclaw <name> channels stop <channel>`, then rebuild |
 | API or dashboard forward port | Runtime; the host-side forward is re-resolved on the next `connect` | `$$nemoclaw <name> connect` or `$$nemoclaw <name> recover` |
 | Hermes plugin code, Langfuse settings, or other startup-only runtime config | Runtime after Hermes or the sandbox user changes valid mutable config and the gateway restarts | Change Hermes-owned config in the sandbox; use a supported host config command for settings owned by NemoClaw, then run `$$nemoclaw <name> gateway restart` |

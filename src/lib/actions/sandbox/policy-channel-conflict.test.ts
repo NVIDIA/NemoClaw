@@ -350,7 +350,7 @@ beforeEach(() => {
     (name: string) => {
       const entry = registry.getSandbox(name);
       return entry
-        ? { entry, gatewayPort: entry.gatewayPort ?? null, registryFile: "/test/sandboxes.json" }
+        ? { entry, gatewayPort: entry.gatewayPort ?? null, registryFile: registry.REGISTRY_FILE }
         : null;
     },
   );
@@ -912,6 +912,8 @@ describe("addSandboxChannel cross-sandbox conflict check (#4305)", () => {
 
     const text = loggedText();
     expect(text).toContain("proceeding without a completed messaging channel conflict check");
+    expect(text).toContain("Correct the registry read error");
+    expect(rebuildSandboxMock).not.toHaveBeenCalled();
     expect(exitMock).not.toHaveBeenCalled();
     expect(upsertMock).toHaveBeenCalledTimes(1);
   });
@@ -1306,38 +1308,39 @@ describe("Teams host-forward lifecycle (PRA-2)", () => {
     return plan?.channels?.find((channel) => channel.channelId === "teams")?.hostForward;
   }
 
-  it("rejects an occupied host port before persisting any channel state", async () => {
-    setTeamsEnv();
-    arrangeRegistry({ current: makeEmptyEntry("alpha") });
-    const preEnableHookRegistry = createBuiltInMessagingHookRegistry({
-      teams: {
-        hostForwardPortConflict: {
-          checkPortAvailable: async () => ({ ok: false, process: "nc", pid: 4321 }),
-          isCurrentSandboxForward: () => false,
-        },
-      },
-    });
+  it.each(["teams", "telegram"])(
+    "rejects an occupied Teams port during %s add before persisting channel state",
+    async (channel) => {
+      setTeamsEnv();
+      arrangeRegistry({
+        current: channel === "teams" ? makeEmptyEntry("alpha") : makeTeamsEntry("alpha", {}),
+      });
+      getCredentialMock.mockReturnValue(TELEGRAM_TOKEN);
+      const createRegistry = vi.mocked(
+        policyChannelDependencies.createMessagingHostForwardPreEnableHookRegistry,
+      );
+      const hostForwardPortConflict = {
+        checkPortAvailable: async () => ({ ok: false, process: "nc", pid: 4321 }),
+        isCurrentSandboxForward: () => false,
+      };
+      createRegistry.mockReturnValue(
+        createBuiltInMessagingHookRegistry({ teams: { hostForwardPortConflict } }),
+      );
+      await expect(addSandboxChannel("alpha", { channel })).rejects.toThrow("process.exit(1)");
 
-    vi.mocked(
-      policyChannelDependencies.createMessagingHostForwardPreEnableHookRegistry,
-    ).mockReturnValue(preEnableHookRegistry);
-    await expect(addSandboxChannel("alpha", { channel: "teams" })).rejects.toThrow(
-      "process.exit(1)",
-    );
-
-    expect(
-      policyChannelDependencies.createMessagingHostForwardPreEnableHookRegistry,
-    ).toHaveBeenCalledOnce();
-    expect(loggedText()).toContain(
-      "Microsoft Teams webhook port 3978 is already in use by nc (PID 4321)",
-    );
-    expect(loggedText()).toContain("MSTEAMS_PORT");
-    expect(upsertMock).not.toHaveBeenCalled();
-    expect(saveCredentialMock).not.toHaveBeenCalled();
-    expect(applyPresetMock).not.toHaveBeenCalled();
-    expect(updateSandboxMock).not.toHaveBeenCalled();
-    expect(rebuildSandboxMock).not.toHaveBeenCalled();
-  });
+      expect(createRegistry).toHaveBeenCalledOnce();
+      expect(loggedText()).toContain(
+        "Microsoft Teams webhook port 3978 is already in use by nc (PID 4321)",
+      );
+      expect(loggedText()).toContain("MSTEAMS_PORT");
+      expect(loggedText()).not.toContain("channels remove");
+      expect(upsertMock).not.toHaveBeenCalled();
+      expect(saveCredentialMock).not.toHaveBeenCalled();
+      expect(applyPresetMock).not.toHaveBeenCalled();
+      expect(updateSandboxMock).not.toHaveBeenCalled();
+      expect(rebuildSandboxMock).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["add", "start", "add QR"])(
     "reports incomplete channel %s when the host forward fails (#11648)",

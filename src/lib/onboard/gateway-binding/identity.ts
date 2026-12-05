@@ -16,6 +16,10 @@ export function isDefaultGatewayPort(port: number): boolean {
   return port === DEFAULT_GATEWAY_PORT;
 }
 
+export function gatewayRegistryCommand(command: string, port = GATEWAY_PORT): string {
+  return `NEMOCLAW_GATEWAY_PORT=${port} ${command}`;
+}
+
 export function resolveGatewayName(port: number): string {
   return isDefaultGatewayPort(port) ? BASE_GATEWAY_NAME : `${BASE_GATEWAY_NAME}-${port}`;
 }

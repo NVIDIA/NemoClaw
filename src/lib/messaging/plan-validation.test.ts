@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { SandboxMessagingPlan } from "./manifest";
 import { compactSandboxMessagingPlanForPersistence } from "./persistence";
@@ -65,6 +65,33 @@ describe("parseSandboxMessagingPlan", () => {
 
     expect(parsed).toEqual(source);
     expect(parsed).not.toBe(source);
+  });
+
+  it("preserves a missing registry hash when the caller supplies its own Telegram token", () => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "test-caller-telegram-token");
+    try {
+      const compact = compactSandboxMessagingPlanForPersistence(makePlan());
+      const parsed = parseSandboxMessagingPlan({
+        ...compact,
+        channels: [
+          { ...compact.channels[0], inputs: [{ inputId: "botToken", credentialAvailable: true }] },
+        ],
+        credentialBindings: [
+          {
+            channelId: "telegram",
+            providerEnvKey: "TELEGRAM_BOT_TOKEN",
+            credentialAvailable: true,
+          },
+        ],
+      });
+      expect(parsed?.credentialBindings[0]).toMatchObject({ credentialAvailable: true });
+      expect(parsed?.credentialBindings[0]).not.toHaveProperty("credentialHash");
+      expect(
+        compactSandboxMessagingPlanForPersistence(parsed!).credentialBindings?.[0],
+      ).not.toHaveProperty("credentialHash");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("accepts compact persisted plans without manifest-derived sections", () => {

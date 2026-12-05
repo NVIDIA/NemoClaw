@@ -7,6 +7,7 @@ import { resultText } from "../fixtures/clients/index.ts";
 import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import { hermesApiCommand } from "../fixtures/hermes-api-command.ts";
 import { DEFAULT_HOSTED_INFERENCE_BASE_URL } from "../fixtures/hosted-inference.ts";
 import {
   apiKeyShape,
@@ -21,7 +22,6 @@ import {
   expectOpenAiProvider,
   hasAuthenticatedProxyResolutionRequest,
   hashCheck,
-  hermesApiCommand,
   hermesGatewayPid,
   hostedInstallModel,
   sandboxInferenceCommand,

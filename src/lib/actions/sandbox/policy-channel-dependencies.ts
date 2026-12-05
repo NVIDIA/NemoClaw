@@ -8,6 +8,10 @@ import { namedOpenShellGateway } from "../../adapters/openshell/sandbox-observer
 import { REPOSITORY_ROOT } from "../../core/repository-root";
 import { getCredential, normalizeCredentialValue } from "../../credentials/store";
 import {
+  type AcceptedMessagingConflict,
+  withAcceptedMessagingConflicts,
+} from "../../messaging/applier/conflict-detection/accepted-conflicts";
+import {
   isMessagingProviderBindingConflict as isTypedMessagingProviderBindingConflict,
   isMessagingProviderMutationFailure as isTypedMessagingProviderMutationFailure,
 } from "../../messaging/applier/openshell-provider";
@@ -167,6 +171,15 @@ export const policyChannelDependencies = {
   ): ReturnType<RebuildModule["rebuildSandbox"]> {
     const rebuild = require("./rebuild") as RebuildModule;
     return rebuild.rebuildSandbox(sandboxName, args);
+  },
+  /** Run the rebuild `channels add --force` offers; only the conflicts --force accepted may pass. */
+  rebuildSandboxAcceptingConflicts(
+    sandboxName: string,
+    accepted: readonly AcceptedMessagingConflict[],
+  ): ReturnType<RebuildModule["rebuildSandbox"]> {
+    return withAcceptedMessagingConflicts(sandboxName, accepted, () =>
+      policyChannelDependencies.rebuildSandbox(sandboxName, ["--yes"]),
+    );
   },
   stopGooglechatWebhookTunnel(sandboxName: string): void {
     const lifecycle =

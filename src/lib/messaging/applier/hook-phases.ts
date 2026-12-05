@@ -83,6 +83,7 @@ export async function applyMessagingHooksForPhase(
       }
       if (isMessagingHookConflictError(error)) {
         throw new MessagingHookConflictError(error.message, {
+          conflictingSandboxes: error.conflictingSandboxes,
           channelId: requestWithInputs.channelId,
           onFailure: requestWithInputs.onFailure ?? "abort",
         });

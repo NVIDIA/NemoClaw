@@ -16,6 +16,7 @@ import { NATIVE_NVIDIA_AUTH_HEADER_SCRIPT } from "../../../src/lib/inference/nat
 import { execTimeout } from "../../helpers/timeouts.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { withDiscordEnrollmentFixture } from "../fixtures/discord-enrollment-env.ts";
+import { hermesApiCommand } from "../fixtures/hermes-api-command.ts";
 import { hermesNvidiaRecoveryProbe } from "../fixtures/hermes-nvidia-recovery.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import { assertExitZero as expectExitZero, resultText } from "../fixtures/clients/index.ts";
@@ -912,10 +913,6 @@ export function sandboxInferenceCommand(payload: string): string {
   return RUNTIME_SWITCH_API === "anthropic-messages"
     ? `curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 90 https://inference.local/v1/messages -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' -d '${quotePayload(payload)}'`
     : `curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 90 https://inference.local/v1/chat/completions -H 'Content-Type: application/json' -d '${quotePayload(payload)}'`;
-}
-
-export function hermesApiCommand(payload: string): string {
-  return `set -a; [ ! -f /sandbox/.hermes/.env ] || . /sandbox/.hermes/.env; set +a; curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -H "Authorization: Bearer \${API_SERVER_KEY:-}" -d '${quotePayload(payload)}'`;
 }
 
 /** Prove that a native NVIDIA rebuild retains Discord settings and agent inference. */

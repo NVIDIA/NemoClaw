@@ -154,7 +154,7 @@ describe("channels stop/start readiness failure evidence", () => {
   };
   const redactions = ["test-channel-secret"];
 
-  it("does not collect failure evidence for a ready gateway", async () => {
+  it.each([undefined, "hermes-replacement"])("records native readiness for %s", async (context) => {
     const fixtures = cleanupFixtures();
     const execShell = vi.fn(async () => ({
       exitCode: 0,
@@ -168,6 +168,7 @@ describe("channels stop/start readiness failure evidence", () => {
         { execShell } as unknown as E2ETargetFixtures["sandbox"],
         env,
         redactions,
+        context,
       ),
     ).resolves.toBeUndefined();
     expect(fixtures.hostMock.command).not.toHaveBeenCalled();
@@ -175,7 +176,13 @@ describe("channels stop/start readiness failure evidence", () => {
     expect(execShell.mock.calls[0]).toEqual([
       expect.stringMatching(/^e2e-(oc|hm)-ch-/),
       expect.anything(),
-      expect.objectContaining({ timeoutMs: 180_000, redactionValues: redactions }),
+      expect.objectContaining({
+        artifactName: context
+          ? `native-agent-ready-${context}`
+          : expect.stringMatching(/^native-agent-ready-(hermes|openclaw)$/),
+        timeoutMs: 180_000,
+        redactionValues: redactions,
+      }),
     ]);
   });
 

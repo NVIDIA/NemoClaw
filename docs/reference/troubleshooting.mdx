@@ -2467,8 +2467,16 @@ $$nemoclaw <sandbox> channels remove <channel>
 ```
 
 For channels with OpenShell gateway credentials, `channels add` registers those credentials and `channels remove` removes them.
-When a channel change requires rebuilding, the command prompts to rebuild the sandbox.
-In non-interactive mode (`NEMOCLAW_NON_INTERACTIVE=1`, or any run without a terminal on stdin), it queues that required rebuild for `$$nemoclaw <sandbox> rebuild`.
+If the change requires a rebuild and the conflict checks pass, accept the rebuild offered in the terminal.
+With `NEMOCLAW_NON_INTERACTIVE=1` or no terminal on stdin, apply a queued change with `$$nemoclaw <sandbox> rebuild` after resolving any conflicts.
+
+Only the rebuild offered by `channels add --force` can keep a confirmed shared credential.
+If you deferred that rebuild or ran the add non-interactively, repeat the forced add in a terminal and accept its rebuild to keep the match.
+If a required conflict check is incomplete or a shared resource is in use, a forced add can register the channel and save the plan without offering a rebuild.
+Follow the recovery instructions when the command reports a queued change.
+If a registry error prevents planning or saving, restore registry access and repeat the add.
+For recovery steps, refer to [Apply Policy and Rebuild](../manage-sandboxes/messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild).
+
 For absent WhatsApp removal and session-cleanup prerequisites, refer to [Manage Messaging Channels](../manage-sandboxes/messaging-channels/manage-messaging-channels#remove-a-channel).
 Review [Choose Messaging Channels](../manage-sandboxes/messaging-channels/choose-messaging-channels) for the supported channel IDs, prerequisites, and experimental status before enabling a channel.
 
@@ -2622,7 +2630,20 @@ A repeating line like the following confirms the conflict:
 [telegram] getUpdates conflict: 409: Conflict: terminated by other getUpdates request; retrying in 30s.
 ```
 
-To fix, run `$$nemoclaw <other-sandbox> destroy` on whichever sandbox should stop polling, or rerun onboarding on it with the channel disabled. NemoClaw checks only the sandboxes in the selected OpenShell gateway's sandbox registry. It cannot detect or prevent Slack credential reuse across independent OpenShell gateways. Run only one active Slack sandbox on each OpenShell gateway. Use distinct Slack bot and app tokens for Slack sandboxes on different OpenShell gateways. Within the selected registry, onboarding, rebuild, and `channels add` abort on a conflict or an incomplete required check, including unavailable credential hashes. Only `channels add <channel> --force` can accept the duplicate-consumer or shared-resource risk. Sandboxes created before these checks were added, or managed by independent gateways, may still have a conflict without a NemoClaw warning.
+On the sandbox that should stop polling, run `$$nemoclaw <other-sandbox> channels stop telegram` and accept the offered rebuild.
+If you declined the rebuild or ran the stop without a terminal, run `$$nemoclaw <other-sandbox> rebuild` to apply the stop.
+To keep both Telegram bridges running, give each sandbox its own bot token and rebuild the sandbox whose token changed.
+Check that the gateway log on the sandbox you kept polling no longer repeats the 409 error.
+
+NemoClaw compares credentials across all sandboxes in the local registry, including peers on other gateways.
+Run only one active Slack sandbox per gateway, and use distinct bot and app tokens across gateways.
+
+Onboarding, a standalone rebuild, and an ordinary channel add stop on a conflict or an incomplete required check.
+If all required checks complete and you intend to keep a confirmed credential match, run `$$nemoclaw <name> channels add <channel> --force` in a terminal and accept the rebuild it offers.
+If you deferred that rebuild, repeat the forced add interactively.
+Sharing a credential can still interrupt message delivery.
+For an incomplete check or a shared-resource conflict, follow [Apply Policy and Rebuild](../manage-sandboxes/messaging-channels/add-channels-after-onboarding#apply-policy-and-rebuild).
+If the other consumer is absent from the local registry, NemoClaw cannot warn you about its credential.
 
 </AgentOnly>
 

@@ -7,6 +7,12 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  makePlan,
+  slackBindings,
+  slackChannel,
+} from "../../../test/helpers/messaging-conflict-fixtures";
+import { getCredentialHashesFromPlan } from "../messaging/applier/conflict-detection";
 import { CLI_NAME } from "../cli/branding";
 
 const originalHome = process.env.HOME;
@@ -39,6 +45,39 @@ afterEach(() => {
 });
 
 describe("sandbox registry normalization", () => {
+  it("keeps an unavailable Slack app token out of credential comparisons after a registry round trip", async () => {
+    const { home, registry } = await loadRegistryDocument({ sandboxes: {}, defaultSandbox: null });
+    const [bot, app] = slackBindings("bot-hash", "retained-app-hash", "alpha");
+    const plan = makePlan("alpha", {
+      channels: [slackChannel()],
+      credentialBindings: [bot, { ...app, credentialAvailable: false }],
+    });
+    registry.registerSandbox({
+      name: "alpha",
+      agent: "openclaw",
+      messaging: { schemaVersion: 1, plan },
+    });
+
+    const file = path.join(home, ".nemoclaw", "sandboxes.json");
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")).sandboxes.alpha.messaging.plan;
+    expect(saved).toMatchObject({ schemaVersion: 1, agent: "openclaw", sandboxName: "alpha" });
+    expect(saved).not.toHaveProperty("agentRender");
+    expect(saved).not.toHaveProperty("networkPolicy");
+    expect(saved.channels[0]).not.toHaveProperty("hooks");
+    expect(saved.credentialBindings).toContainEqual(
+      expect.objectContaining({
+        providerEnvKey: "SLACK_APP_TOKEN",
+        credentialAvailable: false,
+        credentialHash: "retained-app-hash",
+      }),
+    );
+    const restored = registry.getHydratedMessagingPlanFromEntry(registry.getSandbox("alpha"));
+    expect(restored?.channels[0].active).toBe(true);
+    expect(getCredentialHashesFromPlan(restored!, "slack")).toEqual({
+      SLACK_BOT_TOKEN: "bot-hash",
+    });
+  });
+
   it("persists only valid gateway-scoped native NVIDIA provider authorities", async () => {
     const receipt = {
       schemaVersion: 1 as const,

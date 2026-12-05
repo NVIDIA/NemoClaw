@@ -451,6 +451,15 @@ async function rebuildSandboxUnlocked(
           onAuthorityRefusal: (lines) => bail(lines.join("\n")),
         });
       };
+      const printCleanupRetry = (backupManifest: NonNullable<RebuildBackupManifest>): void => {
+        console.error(`  Backup is preserved at: ${backupManifest.backupPath}`);
+        console.error(
+          "  If another sandbox uses the same channel credential, resolve the shared credential conflict before retrying.",
+        );
+        console.error(
+          `  Retry \`nemoclaw ${sandboxName} rebuild --yes\`; the accepted replacement will not be restored again.`,
+        );
+      };
       const clearRecoveryMarker = (
         transactionId: string,
         backupManifest: NonNullable<RebuildBackupManifest>,
@@ -468,10 +477,7 @@ async function rebuildSandboxUnlocked(
           console.error(
             `  The restored replacement's recovery marker could not be removed: ${rebuildFailureDetail(error)}`,
           );
-          console.error(`  Backup is preserved at: ${backupManifest.backupPath}`);
-          console.error(
-            `  Retry \`nemoclaw ${sandboxName} rebuild --yes\`; the accepted replacement will not be restored again.`,
-          );
+          printCleanupRetry(backupManifest);
           bail(
             "Recovered replacement cleanup is incomplete; the replacement journal was retained.",
           );
@@ -485,10 +491,7 @@ async function rebuildSandboxUnlocked(
       ): boolean => {
         console.error("");
         console.error(`  ${detail}`);
-        console.error(`  Backup is preserved at: ${backupManifest.backupPath}`);
-        console.error(
-          `  Retry \`nemoclaw ${sandboxName} rebuild --yes\`; the accepted replacement will not be restored again.`,
-        );
+        printCleanupRetry(backupManifest);
         bail("Recovered replacement cleanup is incomplete; the recovery marker was retained.");
         return false;
       };

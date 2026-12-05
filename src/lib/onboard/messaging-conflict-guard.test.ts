@@ -11,6 +11,12 @@ import {
   tgBinding,
   tgChannel,
 } from "../../../test/helpers/messaging-conflict-fixtures";
+import { findChannelConflictsFromPlan } from "../messaging/applier";
+import {
+  hasVerifiedCredentialMatch,
+  verifiedCredentialConflict,
+  withAcceptedMessagingConflicts,
+} from "../messaging/applier/conflict-detection/accepted-conflicts";
 import { SLACK_SOCKET_MODE_GATEWAY_CONFLICT_HOOK_HANDLER_ID } from "../messaging/channels/slack/hooks";
 import { TEAMS_HOST_FORWARD_PORT_CONFLICT_HOOK_HANDLER_ID } from "../messaging/channels/teams/hooks";
 import type { SandboxMessagingPlan } from "../messaging/manifest";
@@ -223,9 +229,7 @@ describe("enforceMessagingChannelConflicts — Slack Socket Mode gateway axis (#
       expect(error).toHaveBeenCalledWith(
         expect.stringContaining("credential hashes are unavailable for telegram"),
       );
-      expect(error).toHaveBeenCalledWith(
-        expect.stringContaining("Onboarding and rebuild do not support a conflict override"),
-      );
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("rerun onboarding"));
       expect(listSandboxes).not.toHaveBeenCalled();
       expect(promptContinue).not.toHaveBeenCalled();
       expect(exit).toHaveBeenCalledWith(1);
@@ -252,7 +256,9 @@ describe("enforceMessagingChannelConflicts — Slack Socket Mode gateway axis (#
       "  Could not verify messaging channel conflicts: registry unavailable",
     );
     expect(error).toHaveBeenCalledWith(
-      expect.stringContaining("Onboarding and rebuild do not support a conflict override"),
+      expect.stringContaining(
+        "An incomplete check must succeed before onboarding or rebuild can continue",
+      ),
     );
     expect(promptContinue).not.toHaveBeenCalled();
     expect(exit).toHaveBeenCalledWith(1);
@@ -282,7 +288,9 @@ describe("enforceMessagingChannelConflicts — Slack Socket Mode gateway axis (#
       "  Could not verify messaging pre-enable checks: registry unavailable",
     );
     expect(error).toHaveBeenCalledWith(
-      expect.stringContaining("Onboarding and rebuild do not support a conflict override"),
+      expect.stringContaining(
+        "An incomplete check must succeed before onboarding or rebuild can continue",
+      ),
     );
     expect(promptContinue).not.toHaveBeenCalled();
     expect(exit).toHaveBeenCalledWith(1);
@@ -360,7 +368,217 @@ describe("enforceMessagingChannelConflicts — Microsoft Teams host port axis", 
         "Microsoft Teams webhook port 3978 is already in use by nc (PID 4321)",
       ),
     );
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining("on the other sandbox"));
     expect(checkPortAvailable).toHaveBeenCalledWith(3978);
     expect(promptContinue).not.toHaveBeenCalled();
+  });
+});
+
+describe("enforceMessagingChannelConflicts — conflicts accepted by channels add --force (#14072)", () => {
+  const telegramMatch = (sandbox: string, channel = "telegram") =>
+    verifiedCredentialConflict(channel, sandbox, new Map([["TELEGRAM_BOT_TOKEN", "shared"]]));
+  const telegramPlan = (sandboxName: string) =>
+    makePlan(sandboxName, { channels: [tgChannel()], credentialBindings: [tgBinding("shared")] });
+  const sharedTelegramDeps = (others: readonly string[]) =>
+    makeDeps({
+      currentPlan: telegramPlan("bob"),
+      registry: {
+        listSandboxes: () => ({
+          sandboxes: others.map((name) => planEntry(name, telegramPlan(name))),
+        }),
+        updateSandbox: vi.fn(() => true),
+      },
+    });
+
+  const { deps: matchingPeer } = sharedTelegramDeps(["alice"]);
+  const [aliceTelegram] = findChannelConflictsFromPlan(
+    "bob",
+    matchingPeer.currentPlan,
+    matchingPeer.registry,
+  ).filter(hasVerifiedCredentialMatch);
+
+  it("passes the shared telegram credential that --force accepted for this sandbox", async () => {
+    const { deps, error, exit } = sharedTelegramDeps(["alice"]);
+
+    await withAcceptedMessagingConflicts("bob", [aliceTelegram], () =>
+      enforceMessagingChannelConflicts(deps as never),
+    );
+
+    expect(error).not.toHaveBeenCalled();
+    expect(exit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { scope: "outside the offered rebuild", run: (check: () => Promise<void>) => check() },
+    {
+      scope: "with a copy of the detector result",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("bob", [{ ...aliceTelegram }], check),
+    },
+    {
+      scope: "for another sandbox",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("carol", [aliceTelegram], check),
+    },
+    {
+      scope: "for another sandbox's conflict",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("bob", [telegramMatch("carol")], check),
+    },
+    {
+      scope: "for another channel",
+      run: (check: () => Promise<void>) =>
+        withAcceptedMessagingConflicts("bob", [telegramMatch("alice", "discord")], check),
+    },
+  ])("still aborts the shared telegram credential accepted $scope", async ({ run }) => {
+    const { deps, error, exit } = sharedTelegramDeps(["alice"]);
+
+    await expect(run(() => enforceMessagingChannelConflicts(deps as never))).rejects.toBeInstanceOf(
+      AbortError,
+    );
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Sandbox 'alice' uses the same telegram credential"),
+    );
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it.each([
+    {
+      initial: ["bot", "other"],
+      later: ["rotated", "app"],
+      currentBot: "bot",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "other"],
+      later: ["bot", "app"],
+      currentBot: "bot",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "other"],
+      later: ["rotated", "other"],
+      currentBot: "rotated",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "other"],
+      later: ["bot", undefined],
+      currentBot: "bot",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "app"],
+      later: ["rotated", "app"],
+      currentBot: "bot",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "app"],
+      later: ["bot", "rotated-app"],
+      currentBot: "bot",
+      expected: { status: "rejected", reason: expect.any(AbortError) },
+    },
+    {
+      initial: ["bot", "app"],
+      later: ["bot", "app"],
+      currentBot: "bot",
+      expected: { status: "fulfilled" },
+    },
+  ])(
+    "rechecks every Slack credential identity for the same peer: $initial -> $later",
+    async ({ initial, later, currentBot, expected }) => {
+      const plan = (name: string, bot?: string, app?: string) =>
+        makePlan(name, {
+          channels: [slackChannel()],
+          credentialBindings: slackBindings(bot, app, name),
+        });
+      const currentPlan = plan("bob", "bot", "app");
+      const peer = (bot?: string, app?: string) => ({
+        ...planEntry("alice", plan("alice", bot, app)),
+        gatewayName: "another-gateway",
+      });
+      const listSandboxes = vi
+        .fn()
+        .mockReturnValue({ sandboxes: [peer(later[0], later[1])] })
+        .mockReturnValueOnce({ sandboxes: [peer(initial[0], initial[1])] });
+      const registry = { listSandboxes };
+      const accepted = findChannelConflictsFromPlan("bob", currentPlan, registry).filter(
+        hasVerifiedCredentialMatch,
+      );
+      const { deps } = makeDeps({ currentPlan: plan("bob", currentBot, "app"), registry });
+      const check = withAcceptedMessagingConflicts("bob", accepted, () =>
+        enforceMessagingChannelConflicts(deps as never),
+      );
+      const [outcome] = await Promise.allSettled([check]);
+      expect(outcome).toMatchObject(expected);
+    },
+  );
+
+  it("aborts when the peer loses its credential hash after the matching token was accepted", async () => {
+    const peer = planEntry(
+      "alice",
+      makePlan("alice", {
+        channels: [tgChannel()],
+        credentialBindings: [tgBinding()],
+      }),
+    );
+    const { deps, error } = makeDeps({
+      currentPlan: telegramPlan("bob"),
+      registry: { listSandboxes: () => ({ sandboxes: [peer] }) },
+    });
+
+    await expect(
+      withAcceptedMessagingConflicts("bob", [aliceTelegram], () =>
+        enforceMessagingChannelConflicts(deps as never),
+      ),
+    ).rejects.toBeInstanceOf(AbortError);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("its credential hash is unavailable"),
+    );
+  });
+
+  it("still aborts a conflict with a sandbox that --force did not accept", async () => {
+    const { deps, error, exit } = sharedTelegramDeps(["alice", "carol"]);
+
+    await expect(
+      withAcceptedMessagingConflicts("bob", [aliceTelegram], () =>
+        enforceMessagingChannelConflicts(deps as never),
+      ),
+    ).rejects.toBeInstanceOf(AbortError);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Sandbox 'carol' uses the same telegram credential"),
+    );
+    expect(error).not.toHaveBeenCalledWith(expect.stringContaining("Sandbox 'alice'"));
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("rejects a shared Slack gateway after accepting the shared bot credential", async () => {
+    const sharedBotPlan = (name: string) => ({
+      ...slackPlan(name),
+      credentialBindings: slackBindings("shared-bot", `${name}-app`, name),
+    });
+    const peer = { ...planEntry("alice", sharedBotPlan("alice")), gatewayName: "nemoclaw" };
+    const { deps, error } = makeDeps({
+      currentPlan: sharedBotPlan("bob"),
+      registry: { listSandboxes: () => ({ sandboxes: [peer] }) },
+    });
+    const check = () => enforceMessagingChannelConflicts(deps);
+    const accepted = findChannelConflictsFromPlan("bob", deps.currentPlan, deps.registry).filter(
+      hasVerifiedCredentialMatch,
+    );
+    expect(accepted).toHaveLength(1);
+    await expect(check()).rejects.toBeInstanceOf(AbortError);
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Sandbox 'alice' uses the same slack credential"),
+    );
+
+    error.mockClear();
+    await expect(withAcceptedMessagingConflicts("bob", accepted, check)).rejects.toBeInstanceOf(
+      AbortError,
+    );
+    expect(error).toHaveBeenCalledWith(
+      expect.stringContaining("Slack Socket Mode is already enabled for sandbox 'alice'"),
+    );
   });
 });

@@ -2150,9 +2150,10 @@ The line is omitted when the session probe is unavailable.
 The Policy section displays the live enforced policy (fetched via `openshell policy get --full`), which reflects presets added or removed after sandbox creation. When OpenShell reports an active policy version, the displayed YAML `version` line uses that active version instead of the static schema version. If the sandbox is running an outdated agent version, the output includes an `Update` line with the available version and a `$$nemoclaw <name> rebuild` hint.
 
 <AgentOnly variant="openclaw,hermes">
-  When NemoClaw detects a messaging overlap between sandboxes in the selected OpenShell gateway's
-  sandbox registry, the output includes a cross-sandbox overlap warning. The command cannot report
-  overlaps in an independent OpenShell gateway's registry. The command also tails `/tmp/gateway.log`
+  NemoClaw warns about overlapping credentials among sandboxes in the same local registry, including
+  peers on other gateways.
+  It cannot compare credentials with a sandbox absent from that registry.
+  The command also tails `/tmp/gateway.log`
   inside the default sandbox and flags Telegram `409 Conflict` errors that indicate a duplicate
   consumer for the bot token.
 </AgentOnly>
@@ -2856,9 +2857,26 @@ Discord token verification must succeed before enrollment.
 Rejected, rate-limited, unreachable, or timed-out verification skips Discord without changing its provider, registry entry, or rebuild state.
 Correct the token or host access, then retry `$$nemoclaw <name> channels add discord`.
 
-After registering the channel, NemoClaw asks whether to rebuild immediately.
+An ordinary `channels add` compares the credentials it acquired for the requested channel.
+After registration, it can offer an interactive rebuild even if another active channel has an incomplete credential binding.
+If you accept, the rebuild checks every active channel and stops if a required credential is unavailable or its hash is missing.
+If `--force` accepted a confirmed credential match with another sandbox, the offered rebuild keeps that match when it runs in the current gateway registry.
+If another gateway registry owns the sandbox, the forced add stops before collecting credentials or registering the bridge.
+Repeat the command with `NEMOCLAW_GATEWAY_PORT` set to the port shown.
+In the owning registry, if you decline the offer or ran headlessly, repeat the forced add interactively and accept the rebuild to keep the match.
+Before offering a rebuild, `channels add --force` checks credentials for every active channel.
+It can carry verified matches only for the channel being added.
+A missing credential hash, a failed conflict lookup, or a shared-resource conflict prevents the forced add from offering a rebuild.
+The command queues the change once it registers the channel and saves the plan.
+If a registry error prevents planning or saving, restore registry access and repeat the add.
+For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
+If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
+If the peer offers a rebuild, decline it.
+If it queues the change, follow its recovery instructions for any missing hashes, registry read errors, or shared resources before retrying on the original sandbox.
+Resolve all reported conflicts before running a standalone rebuild.
 Running `add` for an already-configured channel overwrites the stored credentials where applicable.
-Repeating a successful add with identical inputs is idempotent.
+Repeating a successful add with identical inputs leaves the saved channel settings unchanged.
+If you accept another rebuild, NemoClaw replaces the sandbox again.
 A failed re-add can leave residual gateway-provider state when prior refresh material cannot be restored.
 Static channel credentials use a validated endpointless OpenShell provider profile so the gateway can replace their sandbox placeholders.
 NemoClaw validates the complete checked-in profile contract, provider type, and credential keys before it reuses a provider.
@@ -2901,7 +2919,20 @@ $$nemoclaw my-assistant channels add telegram
 | `--dry-run` | Validate the channel name and matching policy preset without prompting for credentials, contacting the gateway, or rebuilding                                                                                                |
 | `--force`   | Add the channel despite a credential conflict, shared-resource conflict, or another forceable check. This flag does not bypass missing or partial credentials or authorize replacing a provider attached to another sandbox. |
 
-Slack requires both `SLACK_BOT_TOKEN` (bot user OAuth) and `SLACK_APP_TOKEN` (app-level Socket Mode token); the command prompts for each in turn. The conflict check compares only sandboxes in the selected OpenShell gateway's sandbox registry. It cannot detect Slack token reuse across independent OpenShell gateways. Run only one active Slack sandbox on each OpenShell gateway, and use distinct Slack bot and app tokens across gateways. Optional Slack allowlists come from `SLACK_ALLOWED_USERS` and `SLACK_ALLOWED_CHANNELS` at rebuild time. Telegram and Discord mention mode default to `1` when no environment, session, or saved state value exists for that setting. Discord applies that default only when a server ID is configured. A run with `NEMOCLAW_NON_INTERACTIVE=1`, or a run without a terminal on stdin, fails fast on any missing token and shows no rebuild prompt. Instead, the change is queued and you are told to run `$$nemoclaw <name> rebuild` manually. An SSH command without `-t`, a service unit, or a CI job has no terminal on stdin, so it does not need `NEMOCLAW_NON_INTERACTIVE=1` to reach this path. If you omit the required `<channel>` argument, the CLI prints the `channels add <channel>` usage with the supported channel list instead of falling back to top-level help.
+Slack requires both `SLACK_BOT_TOKEN` (bot user OAuth) and `SLACK_APP_TOKEN` (app-level Socket Mode token).
+The command prompts for each in turn.
+NemoClaw compares Slack tokens across all sandboxes in the local registry, even on different gateways.
+It cannot check tokens for a sandbox absent from that registry.
+The separate Socket Mode check looks for another active Slack sandbox on the same gateway.
+Run only one active Slack sandbox on each OpenShell gateway, and use distinct Slack bot and app tokens across gateways.
+Optional Slack allowlists come from `SLACK_ALLOWED_USERS` and `SLACK_ALLOWED_CHANNELS` at rebuild time.
+Telegram and Discord mention mode default to `1` when no environment, session, or saved state value exists for that setting.
+Discord applies that default only when a server ID is configured.
+A run with `NEMOCLAW_NON_INTERACTIVE=1`, or a run without a terminal on stdin, fails fast on any missing token and shows no rebuild prompt.
+A successful add queues the change.
+Run `$$nemoclaw <name> rebuild` after resolving any reported conflicts.
+An SSH command without `-t`, a service unit, or a CI job has no terminal on stdin, so it does not need `NEMOCLAW_NON_INTERACTIVE=1` to reach this path.
+If you omit the required `<channel>` argument, the CLI prints the `channels add <channel>` usage with the supported channel list instead of falling back to top-level help.
 
 ### `$$nemoclaw <name> channels remove <channel>`
 
@@ -3628,6 +3659,10 @@ The worker uses the sandbox's recorded gateway state and credentials; you do not
 
 <AgentOnly variant="openclaw,hermes">
 
+A delegated rebuild checks messaging credential conflicts before backup.
+If a rebuild started by `channels add --force` is interrupted after deletion, keep the backup and resolve the shared credential conflict before retrying recovery.
+Your confirmation applies only to the rebuild started by that add in the same registry.
+
 Prepared backup recovery for a legacy upgrade reuses the digest-verified pre-upgrade policy handoff instead.
 It stops before deletion if that handoff is missing or changed.
 
@@ -3698,9 +3733,19 @@ Explicit absence continues the rebuild.
 Confirmed intact state triggers an attempt to restore prepared MCP state.
 NemoClaw reports any MCP restoration failure and does not present the operation as a successful rollback.
 Ambiguous state preserves the bounded MCP handoff and recovery metadata without attempting to stop NIM or claiming the original sandbox remains intact.
-Before backup or deletion, rebuild checks the staged messaging configuration against other sandboxes in the selected OpenShell gateway's sandbox registry.
-A rebuild cannot detect messaging conflicts in an independent OpenShell gateway's registry.
-A conflict aborts with the original sandbox registered and intact so you can resolve the conflict before retrying.
+
+<AgentOnly variant="openclaw,hermes">
+
+Before backup or deletion, rebuild checks the staged messaging configuration against other sandboxes in the local registry.
+Credential comparisons include peers on other gateways in that registry.
+Sandboxes absent from it are outside the check.
+If these checks find an unaccepted conflict or cannot complete, the rebuild stops before deletion and leaves the original sandbox registered and intact.
+
+Only the rebuild you accept during `channels add <channel> --force` can reuse a verified credential match with another sandbox.
+It checks the match again before deleting the original sandbox and when creating its replacement.
+
+</AgentOnly>
+
 After OpenShell accepts the sandbox deletion, `rebuild` waits until OpenShell explicitly reports that the old sandbox is absent.
 Only then can NemoClaw perform any required local registry removal and begin creating the replacement.
 If OpenShell does not confirm absence within the bounded wait, including when gateway transport errors block the probes, `rebuild` exits nonzero before registry removal or replacement creation and preserves both the local registry entry and the state backup.
@@ -3982,7 +4027,7 @@ Show the sandbox inventory for the gateway port that `NEMOCLAW_GATEWAY_PORT` sel
 It reads the selected port's registry, live inference route, and gateway health; it does not scan registries for other gateway ports.
 
 <AgentOnly variant="openclaw,hermes">
-For gateway-based messaging agents, it also reports messaging overlap warnings within the selected OpenShell gateway's sandbox registry.
+For gateway-based messaging agents, it also reports messaging overlaps among sandboxes in that local registry.
 </AgentOnly>
 Use `$$nemoclaw <name> status` when you need one sandbox's live health and recovery guidance.
 Pass `--json` for machine-readable output with registered sandboxes, service state, inference routes, and health details.

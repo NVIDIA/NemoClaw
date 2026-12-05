@@ -26,7 +26,7 @@ function teamsPlan(
     schemaVersion: 1,
     sandboxName,
     agent: "openclaw",
-    workflow: "onboard",
+    workflow: "rebuild",
     channels: [
       {
         channelId: "teams",
@@ -124,7 +124,7 @@ describe("preflightRebuildMessagingConflicts (#5954)", () => {
     expect(enforce).not.toHaveBeenCalled();
   });
 
-  it("runs the guard with abort-on-conflict (non-interactive) semantics", async () => {
+  it("runs the guard without offering an interactive override", async () => {
     let captured: MessagingConflictGuardDeps | undefined;
     const enforce = vi.fn(async (guardDeps: MessagingConflictGuardDeps) => {
       captured = guardDeps;

@@ -48,15 +48,21 @@ This uses the existing Slack credentials and does not require additional scopes 
 ## Avoid Duplicate Socket Mode Sessions
 
 <Warning title="Conflict Detection Scope">
-NemoClaw checks for another active Slack sandbox only in the selected OpenShell gateway's sandbox registry.
-It cannot detect or prevent Slack credential reuse across independent OpenShell gateways.
+NemoClaw checks whether another sandbox in the local registry has Slack enabled on the same gateway.
+It compares bot and app tokens across all sandboxes in the local registry, including those on other gateways.
+It cannot compare tokens with a sandbox absent from that registry.
 </Warning>
 
 Run only one active Slack sandbox on each OpenShell gateway.
 Use distinct bot and app tokens for Slack sandboxes on different OpenShell gateways.
-Onboarding, rebuild, and `channels add slack` abort when they detect a conflict in the selected OpenShell gateway's sandbox registry.
-Onboarding and rebuild have no override.
-For `channels add slack` only, pass `--force` to accept the conflict risk.
+Onboarding and standalone rebuilds have no override for a detected Slack conflict.
+By default, `channels add slack` also stops on that conflict.
+If another sandbox on the same gateway has Slack enabled, `channels add slack --force` queues the change without offering a rebuild.
+Resolve the Socket Mode conflict before retrying.
+
+Sharing a Slack token can interrupt message delivery.
+If NemoClaw compares both tokens and a shared credential is the only conflict, you can keep that match by running `channels add slack --force` in a terminal and accepting the rebuild it offers.
+For missing credential hashes or a deferred rebuild, refer to [Avoid Cross-Sandbox Conflicts](manage-messaging-channels#avoid-cross-sandbox-conflicts).
 
 <AgentOnly variant="openclaw">
 ## Wait for Slack Readiness
