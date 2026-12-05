@@ -162,8 +162,14 @@ describe("Hermes Discord rebuild evidence", () => {
     // The workflow provisions cloudflared before the test. Three tunnel attempts,
     // including readiness probes, retry delays and graceful shutdown, fit three minutes.
     const customFixtureSetupTimeout = 3 * 60_000;
+    // Reserve two extra 150-second calls and two 5-second delays at each native-local probe.
+    const nativeLocalRetryAllowance = 2 * (2 * 150_000 + 2 * 5_000);
     expect(timeout).toBeGreaterThanOrEqual(
-      45 * 60_000 + damagedTimeout + customFixtureSetupTimeout + customRebuildTimeout,
+      45 * 60_000 +
+        damagedTimeout +
+        customFixtureSetupTimeout +
+        customRebuildTimeout +
+        nativeLocalRetryAllowance,
     );
     expect(target.timeoutMinutes * 60_000 - timeout).toBeGreaterThanOrEqual(10 * 60_000);
   });

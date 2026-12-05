@@ -204,7 +204,6 @@ test(
         sandbox,
         endpoint: mockBaseline,
         model: MOCK_BASELINE_MODEL,
-        attempts: publicApiKey ? 1 : undefined,
         artifactName: "hermes-native-local-startup",
         redactionValues,
         onEvidence: async (evidence) => {
@@ -240,7 +239,6 @@ test(
       (await expectHermesEndpointTurn({
         sandbox,
         endpoint: mockBaseline,
-        attempts: publicApiKey ? 1 : undefined,
         model: localModel,
         artifactName: "hermes-native-local-after-model-switch",
         redactionValues,

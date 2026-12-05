@@ -1019,8 +1019,8 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       NEMOCLAW_SWITCH_PROVIDER: "nvidia-prod",
       NEMOCLAW_SWITCH_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
       NEMOCLAW_SWITCH_INFERENCE_API: "openai-completions",
-      // Retain 75 minutes for the existing flow, add 28 for the verified custom
-      // fixture and rebuild, and keep ten more minutes for workflow finalization.
+      // The test budget covers native-local retries, Discord recovery and the hosted rebuild.
+      // The workflow has ten more minutes for setup and cleanup.
       NEMOCLAW_TEST_TIMEOUT: String(103 * 60_000),
       OPENSHELL_GATEWAY: "nemoclaw",
     },

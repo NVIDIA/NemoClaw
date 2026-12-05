@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { once } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
 import { describe, expect, it, vi } from "vitest";
 
 import { usesCustomNativeOnboarding } from "../../../src/lib/inference/native-provider/custom-setup.ts";
@@ -16,6 +18,7 @@ import { startTestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
   CLI,
+  expectHermesEndpointTurn,
   rebuildHermesCustomBaseline,
   SANDBOX_NAME,
 } from "../live/hermes-inference-switch-helpers.ts";
@@ -46,7 +49,18 @@ const authenticatedRequest = {
   hostHeader: "custom-fixture.example",
   model: "custom-model",
   bodyBytes: 1,
+  forbiddenMarkerMatches: 0,
 };
+
+function postHistoryRow(row: FakeOpenAiCompatibleRequest, index: number): string {
+  const sequence = index + 1;
+  return (
+    JSON.stringify({ postArrival: sequence }) +
+    "\n" +
+    JSON.stringify({ ...row, postSequence: sequence }) +
+    "\n"
+  );
+}
 
 function harness(
   options: {
@@ -124,7 +138,7 @@ function harness(
         endpointUrl: options.endpointUrl ?? "https://custom-fixture.example/v1",
         endpoint: {
           baseUrl: "http://host.openshell.internal:11434/v1",
-          requests: () => readRequests(requests),
+          postArrivals: () => readRequests(requests).filter((row) => row.method === "POST"),
         },
         apiKey: "fixture-key",
         model: "custom-model",
@@ -233,10 +247,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     const h = harness({ requests: [] });
     try {
       const readHistory = (rows: FakeOpenAiCompatibleRequest[]) => {
-        fs.writeFileSync(
-          fixture.requestsFile,
-          rows.map((row) => JSON.stringify(row) + "\n").join(""),
-        );
+        fs.writeFileSync(fixture.requestsFile, rows.map(postHistoryRow).join(""));
         return [...fixture.requests()];
       };
       const readRequests = vi
@@ -249,6 +260,102 @@ describe("Hermes custom hosted rebuild evidence", () => {
         });
       await expect(h.run(readRequests)).rejects.toThrow("Cannot read fixture request history");
       expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild"]);
+    } finally {
+      await fixture.close();
+      progress.stop();
+    }
+  });
+
+  it("uses the first arrival when two hosted POSTs finish in reverse order", async () => {
+    const progress = startTestProgress(
+      "Hermes arrival order",
+      ["serve endpoint", "read receipts"],
+      { logLine: () => {} },
+    );
+    const fixture = await startFakeOpenAiCompatibleServer({
+      progress,
+      apiKey: "fixture-key",
+      requireAuth: true,
+    });
+    const url = new URL(fixture.baseUrl + "/chat/completions");
+    const headers = { authorization: "Bearer fixture-key", "content-type": "application/json" };
+    const first = http.request(url, {
+      method: "POST",
+      headers: { ...headers, expect: "100-continue" },
+    });
+    const response = once(first, "response");
+    const execShell = vi.fn(async () => {
+      const continued = once(first, "continue");
+      first.flushHeaders();
+      await continued;
+      const second = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ model: "custom-model" }),
+      });
+      await second.text();
+      expect(second.status).toBe(200);
+      return result();
+    });
+    try {
+      // Return the visible PONG while the earlier request's body is still pending.
+      const accepted = await expectHermesEndpointTurn({
+        endpoint: fixture,
+        sandbox: { execShell } as unknown as SandboxClient,
+        hostedUrl: url,
+        requireFirstChat: true,
+        model: "custom-model",
+        artifactName: "replacement",
+        redactionValues: [],
+        onEvidence: vi.fn(),
+      }).then(
+        () => true,
+        () => false,
+      );
+      first.end(JSON.stringify({ model: "earlier-model" }));
+      const [reply] = await response;
+      reply.resume();
+      expect(reply.statusCode).toBe(200);
+      expect(
+        fixture
+          .requests()
+          .filter((row) => row.method === "POST")
+          .map((row) => row.model),
+      ).toEqual(["custom-model", "earlier-model"]);
+      expect(accepted).toBe(false);
+      expect(fixture.postArrivals().map((row) => row?.model)).toEqual([
+        "earlier-model",
+        "custom-model",
+      ]);
+    } finally {
+      first.destroy();
+      await fixture.close();
+      progress.stop();
+    }
+  });
+
+  it("rejects a POST receipt missing only the forbidden-marker count", async () => {
+    const progress = startTestProgress(
+      "Hermes marker inspection",
+      ["serve endpoint", "read receipts"],
+      { logLine: () => {} },
+    );
+    const fixture = await startFakeOpenAiCompatibleServer({ progress });
+    try {
+      const response = await fetch(fixture.baseUrl + "/chat/completions", {
+        method: "POST",
+        body: JSON.stringify({ model: "custom-model" }),
+      });
+      await response.text();
+      expect(fixture.requests().at(-1)).toMatchObject({
+        method: "POST",
+        forbiddenMarkerMatches: 0,
+      });
+      const lines = fs.readFileSync(fixture.requestsFile, "utf8").trimEnd().split("\n");
+      const receipt = JSON.parse(lines.pop()!);
+      delete receipt.forbiddenMarkerMatches;
+      fs.writeFileSync(fixture.requestsFile, [...lines, JSON.stringify(receipt), ""].join("\n"));
+      expect(() => fixture.requests()).toThrow("Cannot read fixture request history");
     } finally {
       await fixture.close();
       progress.stop();
@@ -272,7 +379,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
         .mockImplementationOnce((rows) => {
           fs.writeFileSync(
             fixture.requestsFile,
-            [rows[0], {}, rows[1]].map((row) => JSON.stringify(row)).join("\n") + "\n",
+            postHistoryRow(rows[0]!, 0) + "{}\n" + postHistoryRow(rows[1]!, 1),
           );
           return [...fixture.requests()];
         });
@@ -295,10 +402,10 @@ describe("Hermes custom hosted rebuild evidence", () => {
       const fixture = await startFakeOpenAiCompatibleServer({ progress });
       try {
         const budget = 1024 * 1024;
-        const firstPost = JSON.stringify(authenticatedRequest);
+        const firstPost = postHistoryRow(authenticatedRequest, 0).trimEnd();
         fs.writeFileSync(fixture.requestsFile, firstPost + "\n");
         fs.writeFileSync(fixture[file], firstPost.padEnd(budget - 1, " ") + "\n");
-        expect(fixture.requests()[0]).toEqual(authenticatedRequest);
+        expect(fixture.requests()[0]).toMatchObject(authenticatedRequest);
         const sizes = () => [
           fs.statSync(fixture.requestsFile).size,
           fs.statSync(fixture.logFile).size,

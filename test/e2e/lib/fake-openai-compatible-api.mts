@@ -244,7 +244,10 @@ function requestedCanaryToolCall(payload: JsonObject, raw: Buffer): JsonObject |
   };
 }
 
+let postArrivals = 0;
 const server = createServer(async (req, res) => {
+  const postSequence = req.method === "POST" ? ++postArrivals : undefined;
+  if (postSequence !== undefined) recordRequest({ postArrival: postSequence });
   const path = requestPath(req);
 
   if (
@@ -323,6 +326,7 @@ const server = createServer(async (req, res) => {
   const authorized = isAuthOk(req);
   const receipt = {
     method: req.method,
+    postSequence,
     path: supported ? path : "(unsupported)",
     hostHeader: req.headers.host,
     auth: authorized ? "ok" : "missing",

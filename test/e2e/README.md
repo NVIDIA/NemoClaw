@@ -537,12 +537,12 @@ This live check owns the replacement process's use of the archived custom refere
 The workflow installs the reviewed Cloudflare Tunnel binary before this target starts.
 The custom fixture uses `/usr/bin/cloudflared` without downloading another package during the test.
 The existing `hermes-inference-switch` selector runs it when the archive sanitizer or managed route writer changes; no new target or matrix entry is added.
-In the native NVIDIA branch, each of the two native-local probes and two custom hosted probes makes one attempt.
+The two native-local probes each allow three attempts for transient gateway or transport failures, with five seconds between attempts. Authentication and policy errors end the probe immediately. Each custom hosted turn makes one attempt.
 After verified tunnel setup, the custom sequence permits 30 seconds for deletion, 150 seconds for onboarding, five minutes for rebuild, and 150 seconds per turn.
 Those command limits total 13 minutes, checked by `support/hermes-custom-rebuild-contract.test.ts`.
 Three minutes cover the existing bounded tunnel attempts; binary installation belongs to workflow setup.
 The native NVIDIA target retains its 103-minute test and 113-minute workflow reservations.
-`support/hermes-discord-rebuild-contract.test.ts` checks that the original 45-minute reservation, 25.5-minute damaged-state allowance and complete custom fixture allowance fit, with ten minutes outside the test for workflow setup, diagnostics, cleanup and artifact upload.
+`support/hermes-discord-rebuild-contract.test.ts` reserves 45 minutes for the original flow, 25 minutes 30 seconds for damaged-state recovery, and 16 minutes for tunnel setup and the custom rebuild. It also budgets 10 minutes 20 seconds for four additional 150-second native-local calls and four five-second delays. The total is 96 minutes 50 seconds. Ten minutes outside the test cover workflow setup, diagnostics, cleanup and artifact upload.
 Manual PR runs build their matrix from the trusted workflow revision, including its catalogue job timeout.
 That revision must contain the 113-minute reservation and the Cloudflare Tunnel prerequisite before it can qualify this expanded scenario; changing the candidate catalogue alone is insufficient.
 The expanded candidate still requires its own passing phase, cleanup and workflow receipts after publication.

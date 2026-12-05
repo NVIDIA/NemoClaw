@@ -141,10 +141,10 @@ export function expectAuthenticatedProxyResolutionRequests(
   if (!baseline) return;
   const attemptRequests = baseline.requests().slice(requestOffset);
   expect(
-    attemptRequests.filter(
-      (request) =>
-        (request.forbiddenMarkerMatches ?? 0) > 0 ||
-        (request.method === "POST" && request.rejectedStatus !== undefined),
+    attemptRequests.filter((request) =>
+      request.method === "POST"
+        ? request.forbiddenMarkerMatches !== 0 || request.rejectedStatus !== undefined
+        : (request.forbiddenMarkerMatches ?? 0) > 0,
     ),
   ).toEqual([]);
   const proxyRequests = attemptRequests.filter(
@@ -178,7 +178,8 @@ export function hasAuthenticatedProxyResolutionRequest(
         request.auth === "ok" &&
         request.authorizationSent === true &&
         request.model === expectedModel &&
-        (request.forbiddenMarkerMatches ?? 0) === 0,
+        request.forbiddenMarkerMatches === 0 &&
+        request.rejectedStatus === undefined,
     );
 }
 
@@ -470,18 +471,29 @@ export async function runHermesPongWithRetry(
 }
 
 /** Real Hermes gateway requests must reach the authenticated configured endpoint. */
-export async function expectHermesEndpointTurn(options: {
-  sandbox: SandboxClient;
-  endpoint: Pick<FakeOpenAiCompatibleServer, "requests">;
-  model: string;
-  artifactName: string;
-  redactionValues: string[];
-  onEvidence: NonNullable<HermesProbeRetryOptions["onEvidence"]>;
-  attempts?: number;
-  requireFirstChat?: boolean;
-  hostedUrl?: URL;
-}): Promise<void> {
-  const offset = options.endpoint.requests().length;
+export async function expectHermesEndpointTurn(
+  options: {
+    sandbox: SandboxClient;
+    model: string;
+    artifactName: string;
+    redactionValues: string[];
+    onEvidence: NonNullable<HermesProbeRetryOptions["onEvidence"]>;
+  } & (
+    | {
+        requireFirstChat: true;
+        hostedUrl: URL;
+        endpoint: Pick<FakeOpenAiCompatibleServer, "postArrivals">;
+      }
+    | {
+        requireFirstChat?: false;
+        hostedUrl?: undefined;
+        endpoint: Pick<FakeOpenAiCompatibleServer, "requests">;
+      }
+  ),
+): Promise<void> {
+  const offset = options.requireFirstChat
+    ? options.endpoint.postArrivals().length
+    : options.endpoint.requests().length;
   const payload = JSON.stringify({
     model: options.model,
     messages: [{ role: "user", content: "Reply with exactly one word: PONG" }],
@@ -490,7 +502,7 @@ export async function expectHermesEndpointTurn(options: {
   await runHermesPongWithRetry({
     expectedModel: options.model,
     requireVisiblePong: options.requireFirstChat,
-    attempts: options.attempts,
+    attempts: options.requireFirstChat ? 1 : undefined,
     onEvidence: options.onEvidence,
     run: (attempt) =>
       options.sandbox.execShell(
@@ -504,22 +516,25 @@ export async function expectHermesEndpointTurn(options: {
         },
       ),
   });
-  const posts = options.endpoint
-    .requests()
-    .slice(offset)
-    .filter(({ method }) => method === "POST");
-  const candidates = options.requireFirstChat ? posts.slice(0, 1) : posts;
+  const candidates = options.requireFirstChat
+    ? options.endpoint.postArrivals().slice(offset, offset + 1)
+    : options.endpoint
+        .requests()
+        .slice(offset)
+        .filter(({ method }) => method === "POST");
   const hosted = options.hostedUrl;
   expect(
     candidates.some(
-      ({ path, hostHeader, auth, model, authorizationSent }) =>
-        path === "/v1/chat/completions" &&
+      (request) =>
+        request !== undefined &&
+        request.path === "/v1/chat/completions" &&
         (!hosted ||
-          hostHeader?.toLowerCase() === hosted.host ||
-          (!hosted.port && hostHeader?.toLowerCase() === `${hosted.hostname}:443`)) &&
-        auth === "ok" &&
-        model === options.model &&
-        (!options.requireFirstChat || authorizationSent === true),
+          request.hostHeader?.toLowerCase() === hosted.host ||
+          (!hosted.port && request.hostHeader?.toLowerCase() === `${hosted.hostname}:443`)) &&
+        request.rejectedStatus === undefined &&
+        request.auth === "ok" &&
+        request.model === options.model &&
+        (!options.requireFirstChat || request.authorizationSent === true),
     ),
   ).toBe(true);
 }
@@ -967,7 +982,7 @@ export async function rebuildHermesCustomBaseline({
   host: Pick<HostCliClient, "command">;
   sandbox: SandboxClient;
   endpointUrl: string;
-  endpoint: Pick<FakeOpenAiCompatibleServer, "baseUrl" | "requests">;
+  endpoint: Pick<FakeOpenAiCompatibleServer, "baseUrl" | "postArrivals">;
   apiKey: string;
   model: string;
   redactionValues: string[];
@@ -1018,7 +1033,6 @@ export async function rebuildHermesCustomBaseline({
     hostedUrl,
     model,
     redactionValues,
-    attempts: 1,
     requireFirstChat: true,
     artifactName: "hermes-custom-before-rebuild",
     onEvidence: async (evidence) => {
@@ -1039,7 +1053,6 @@ export async function rebuildHermesCustomBaseline({
     hostedUrl,
     model,
     redactionValues,
-    attempts: 1,
     requireFirstChat: true,
     artifactName: "hermes-custom-after-rebuild",
     onEvidence: async (evidence) => {

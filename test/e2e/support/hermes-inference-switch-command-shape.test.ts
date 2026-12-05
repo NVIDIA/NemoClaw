@@ -386,46 +386,29 @@ describe("Hermes inference switch command shape", () => {
     ).toThrow();
   });
 
-  it("accepts only authenticated proxy-resolution chat requests without secret markers", () => {
-    expect(() =>
-      expectAuthenticatedProxyResolutionRequests(
+  it.each([
+    { count: 0, accepted: true },
+    { count: 1, accepted: false },
+    { count: undefined, accepted: false },
+  ])("requires a clean marker inspection on proxy chat receipts: $count", ({ count, accepted }) => {
+    const model = "nvidia/nemotron";
+    const baseline = {
+      requests: () => [
         {
-          requests: () => [
-            {
-              auth: "ok",
-              authorizationSent: true,
-              bodyBytes: 64,
-              forbiddenMarkerMatches: 0,
-              method: "POST",
-              model: "nvidia/nemotron",
-              path: "/v1/chat/completions",
-            },
-          ],
+          auth: "ok",
+          authorizationSent: true,
+          bodyBytes: 64,
+          forbiddenMarkerMatches: count,
+          method: "POST",
+          model,
+          path: "/v1/chat/completions",
         },
-        0,
-        "nvidia/nemotron",
-      ),
-    ).not.toThrow();
-
-    expect(() =>
-      expectAuthenticatedProxyResolutionRequests(
-        {
-          requests: () => [
-            {
-              auth: "ok",
-              authorizationSent: true,
-              bodyBytes: 64,
-              forbiddenMarkerMatches: 1,
-              method: "POST",
-              model: "nvidia/nemotron",
-              path: "/v1/chat/completions",
-            },
-          ],
-        },
-        0,
-        "nvidia/nemotron",
-      ),
-    ).toThrow();
+      ],
+    };
+    expect(hasAuthenticatedProxyResolutionRequest(baseline, 0, model)).toBe(accepted);
+    const verify = () => expectAuthenticatedProxyResolutionRequests(baseline, 0, model);
+    const assertion = accepted ? expect(verify).not : expect(verify);
+    assertion.toThrow();
   });
 
   it("rejects a proxy attempt with an uninspected POST before successful chat", () => {

@@ -19,6 +19,8 @@ const SERVER_SCRIPT = path.join(REPO_ROOT, "test/e2e/lib/fake-openai-compatible-
 
 export interface FakeOpenAiCompatibleRequest {
   readonly method: string;
+  /** One-based ingress order on completed POST receipts. */
+  readonly postSequence?: number;
   readonly path: string;
   readonly hostHeader?: string;
   readonly bodyBytes: number;
@@ -40,6 +42,8 @@ export interface FakeOpenAiCompatibleServer {
   readonly requestsFile: string;
   environmentKeys(): readonly string[];
   requests(): readonly FakeOpenAiCompatibleRequest[];
+  /** One slot per POST at ingress. A pending body has no completed receipt. */
+  postArrivals(): readonly (FakeOpenAiCompatibleRequest | undefined)[];
   close(): Promise<void>;
 }
 
@@ -151,7 +155,8 @@ async function waitForReady(portFile: string, child: ChildProcess, host: string)
   throw new Error("fake OpenAI-compatible endpoint did not become ready");
 }
 
-const receiptSchema = z.object({
+const receiptSchema = z.strictObject({
+  postSequence: z.int().positive().optional(),
   method: z.string().refine((method) => http.METHODS.includes(method)),
   path: z.string().min(1),
   bodyBytes: z.int().nonnegative(),
@@ -166,13 +171,39 @@ const receiptSchema = z.object({
   toolResultPresent: z.boolean().optional(),
 });
 
-function parseRequests(requestsFile: string): FakeOpenAiCompatibleRequest[] {
+const historyEvent = z.union([z.strictObject({ postArrival: z.int().positive() }), receiptSchema]);
+
+function readRequestHistory(requestsFile: string) {
   try {
     if (fs.statSync(requestsFile).size > MAX_FIXTURE_EVIDENCE_BYTES) throw new Error();
     const lines = fs.readFileSync(requestsFile, "utf8").split("\n");
     fs.accessSync(historyMarker(requestsFile));
     if (lines.pop() !== "") throw new Error();
-    return lines.map((line) => receiptSchema.parse(JSON.parse(line)));
+    const requests: FakeOpenAiCompatibleRequest[] = [];
+    const posts: Array<FakeOpenAiCompatibleRequest | undefined> = [];
+    for (const line of lines) {
+      const event = historyEvent.parse(JSON.parse(line));
+      if ("postArrival" in event) {
+        if (event.postArrival !== posts.length + 1) throw new Error();
+        posts.push(undefined);
+        continue;
+      }
+      if (event.method === "POST") {
+        const sequence = event.postSequence;
+        if (
+          sequence === undefined ||
+          sequence > posts.length ||
+          posts[sequence - 1] !== undefined ||
+          event.forbiddenMarkerMatches === undefined
+        )
+          throw new Error();
+        posts[sequence - 1] = event;
+      } else if (event.postSequence !== undefined) {
+        throw new Error();
+      }
+      requests.push(event);
+    }
+    return { requests, posts };
   } catch {
     throw new Error("Cannot read fixture request history");
   }
@@ -304,7 +335,8 @@ export async function startFakeOpenAiCompatibleServer(
     logFile,
     requestsFile,
     environmentKeys: () => parseEnvironmentKeys(environmentFile),
-    requests: () => parseRequests(requestsFile),
+    requests: () => readRequestHistory(requestsFile).requests,
+    postArrivals: () => readRequestHistory(requestsFile).posts,
     close,
   };
 }
