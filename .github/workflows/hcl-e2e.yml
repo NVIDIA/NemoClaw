@@ -369,11 +369,20 @@ jobs:
         env:
           # Only the cases that read the key receive it.
           NVIDIA_INFERENCE_API_KEY: ${{ contains(fromJSON(needs.cases.outputs.cases).nvidia_key, matrix.case) && secrets.NVIDIA_API_KEY || '' }}
-        run: '"$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture'
+        # GitHub signals only this shell when it cancels the job. End the test's
+        # whole session with it: `nemoclaw` starts OpenTofu in another process
+        # group, and Destroy cannot clean up under a running apply.
+        run: |
+          set -m
+          setsid --wait "$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture &
+          trap 'pkill -KILL --session "$(pgrep --parent $!)"' INT TERM
+          wait $!
       # A cancelled or timed-out job still runs this step; the test's process does not survive.
       - name: Destroy
         id: destroy
         if: always()
+        env:
+          CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
           state="$NEMOCLAW_HCL_RUN/deployment"
@@ -384,6 +393,12 @@ jobs:
             jq -e '.outcome == "destroyed"' "$NEMOCLAW_HCL_RUN/reports/destroy.json"; then destroyed=true; fi
           executable="$GITHUB_WORKSPACE/.build/e2e"
           if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          # Destroy refuses an apply that a cancellation ended. A persistent runner
+          # then removes the attempt's objects by label, running containers included.
+          if [[ $destroyed != true && $CANCELLED == true && ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
+            NEMOCLAW_HCL_FORCE=true "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture; then
+            destroyed=true
+          fi
           "$executable" hcl_live::docker_cleanup --exact --ignored --nocapture
           test "$destroyed" = true
       - name: Release this run's cached model mount

@@ -18,23 +18,26 @@ pub fn docker_lines(command: &mut std::process::Command) -> Option<Vec<String>> 
     })
 }
 
-/// Remove one completed test deployment's retained objects without forcing containers.
+/// Remove the test deployment objects that `filter` selects. Only `force`, for
+/// a deployment whose apply was cancelled, removes a running container.
 pub fn remove_retained(
     docker: impl Fn() -> std::process::Command,
-    uid: &str,
+    filter: &str,
+    force: bool,
 ) -> Result<(), String> {
-    let filter = format!("label=nemoclaw.nvidia.com/uid={uid}");
     for kind in ["container", "volume", "network"] {
         let mut list = docker();
         list.args([kind, "ls", "--quiet"]);
         if kind == "container" {
             list.arg("--all");
         }
-        list.args(["--filter", &filter]);
+        list.args(["--filter", filter]);
         let ids = docker_lines(&mut list).ok_or_else(|| format!("cannot list {kind}s"))?;
         for id in ids {
             let removed = docker()
-                .args([kind, "rm", &id])
+                .args([kind, "rm"])
+                .args((force && kind == "container").then_some("--force"))
+                .arg(&id)
                 .status()
                 .map_err(|error| error.to_string())?;
             if !removed.success() {

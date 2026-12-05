@@ -214,8 +214,11 @@ Each attempt retains its bundle, executable, configuration and private state und
 After successful destroy and Docker verification, Station and Spark jobs remove
 that attempt's UID-labeled initializer containers, volumes, and networks.
 Both targets release any model-cache mount first; shared host model files remain.
-Failed teardown leaves resources for recovery. Later attempts use fresh UIDs and
-volumes; do not reapply an old attempt's state after cleanup.
+Failed teardown leaves resources for recovery, except after a cancellation: the
+scenario's processes end with their step, and if destroy then fails, the job
+removes that attempt's UID-labeled objects and its gateway's sandbox objects,
+running containers included. Later attempts use fresh UIDs and volumes; do not
+reapply an old attempt's state after cleanup.
 
 For persistent Nemotron vLLM cases, host provisioning can install the root-owned
 `/usr/local/libexec/colorunner-model-cache` helper. A successful cold run publishes
