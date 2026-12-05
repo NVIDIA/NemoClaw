@@ -28,6 +28,7 @@ import {
   type MessagingHookRegistry,
 } from "../messaging/hooks";
 import type { SandboxMessagingPlan } from "../messaging/manifest";
+import { gatewayRegistryCommand } from "./gateway-binding/identity";
 import { createMessagingHostForwardPreEnableHookRegistry } from "./messaging-host-forward";
 
 export interface MessagingConflictGuardDeps {
@@ -111,9 +112,15 @@ export async function enforceMessagingChannelConflicts(
       deps.error(
         `  Could not verify messaging channel conflicts: credential hashes are unavailable for ${incompleteChannels.join(", ")}`,
       );
-      deps.error(
-        "  Aborting: provide the intended channel credentials and rerun. An incomplete check must succeed before onboarding or rebuild can continue.",
-      );
+      if (currentPlan.workflow === "rebuild") {
+        const target = `${gatewayRegistryCommand(deps.cliName())} ${sandboxName}`;
+        for (const channel of incompleteChannels) {
+          deps.error(`  Run '${target} channels add ${channel}' with its intended credentials.`);
+        }
+        deps.error(`  Decline any rebuild offer during the refresh, then run '${target} rebuild'.`);
+      } else {
+        deps.error("  Provide the intended channel credentials and rerun onboarding.");
+      }
       abort(deps);
     }
 

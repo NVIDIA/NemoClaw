@@ -26,7 +26,7 @@ function teamsPlan(
     schemaVersion: 1,
     sandboxName,
     agent: "openclaw",
-    workflow: "onboard",
+    workflow: "rebuild",
     channels: [
       {
         channelId: "teams",

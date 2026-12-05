@@ -229,11 +229,7 @@ describe("enforceMessagingChannelConflicts — Slack Socket Mode gateway axis (#
       expect(error).toHaveBeenCalledWith(
         expect.stringContaining("credential hashes are unavailable for telegram"),
       );
-      expect(error).toHaveBeenCalledWith(
-        expect.stringContaining(
-          "An incomplete check must succeed before onboarding or rebuild can continue",
-        ),
-      );
+      expect(error).toHaveBeenCalledWith(expect.stringContaining("rerun onboarding"));
       expect(listSandboxes).not.toHaveBeenCalled();
       expect(promptContinue).not.toHaveBeenCalled();
       expect(exit).toHaveBeenCalledWith(1);

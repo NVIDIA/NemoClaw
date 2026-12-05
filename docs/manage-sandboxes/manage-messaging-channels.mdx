@@ -169,12 +169,20 @@ Use distinct credentials and resources for each active messaging sandbox. Follow
 - Use distinct bot and Socket Mode app tokens across OpenShell gateways.
 - Use a local webhook port that no unrelated process or active Microsoft Teams sandbox uses.
 
-Onboarding, standalone rebuilds, and ordinary channel adds stop on conflicts or incomplete required checks.
-A peer on another gateway in the same local registry can still have a matching credential.
-A credential check is incomplete if a required credential is unavailable, its hash is missing, or the conflict lookup fails.
+An ordinary `channels add` compares the credentials it acquired for the requested channel with those of other sandboxes in the local registry.
+It stops if it finds a conflict for those credentials or the lookup fails.
+It can register the requested channel even if another active channel on the same sandbox has an incomplete credential binding.
+Channel-specific checks also run against the proposed plan, including the Slack gateway and Microsoft Teams port checks above.
+
+Onboarding and standalone rebuilds check credentials for every active channel in the plan.
+They stop on a credential conflict, an unavailable required credential, a missing required hash, or a failed registry lookup.
+During onboarding, supply the intended credentials and retry.
+For a standalone rebuild, refresh each incomplete channel with the printed `channels add` command in the owning registry.
+Decline any rebuild offer during the refresh, then retry the rebuild once all conflicts are resolved.
 
 Use `channels add --force` only when you accept the risk of duplicate consumers or a shared resource.
-After all required checks complete, the interactive rebuild can proceed with the specific credential match you accepted.
+Before offering an interactive rebuild, the forced add checks credentials for every active channel in the proposed plan.
+The offer can carry a verified match only for the channel you are adding.
 For Slack, NemoClaw compares both the bot token and the app token.
 If either hash is missing, the add queues the change even when the other token matches.
 If another gateway registry owns the sandbox, the forced add stops before collecting credentials or registering the bridge.
@@ -183,8 +191,7 @@ If a rebuild is interrupted, resolve the peer conflict before retrying recovery.
 If a required conflict check is incomplete or you override a shared-resource check, the add can still register the channel and save its plan.
 When both succeed, it queues the change.
 If a registry error prevents planning or saving, restore registry access and repeat the add.
-The rebuild offer checks every active channel.
-A confirmed match on a channel other than the one being added also queues the change.
+A confirmed match on another active channel also queues the change.
 For a missing hash, run the printed `channels add` command on the named sandbox with that channel's intended credential.
 If the peer confirms a match you intend to share, repeat the peer add with `--force` to save its credential hash.
 If the peer offers a rebuild, decline it.

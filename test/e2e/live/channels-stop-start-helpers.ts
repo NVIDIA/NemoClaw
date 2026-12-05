@@ -5,7 +5,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { containsAnswer } from "../../helpers/e2e-answer-assertions.ts";
 import type { AddSandboxChannelDependencies } from "../../../src/lib/actions/sandbox/policy-channel.ts";
 import * as policyChannelModule from "../../../src/lib/actions/sandbox/policy-channel.ts";
 import {
@@ -802,21 +801,12 @@ export async function runChannelsStopStartTarget({
 }): Promise<void> {
   const apiKey = secrets.required("NVIDIA_INFERENCE_API_KEY");
   const tokens = phase6Tokens(AGENT);
-  const baseEnv = phase6Env({
+  const env = phase6Env({
     sandboxName: SANDBOX_NAME,
     agent: AGENT,
     apiKey,
-    extra: AGENT === "hermes" ? { NEMOCLAW_DASHBOARD_PORT: "18795" } : undefined,
+    extra: AGENT === "hermes" ? { NEMOCLAW_DASHBOARD_PORT: "18795" } : phase6TokenEnv(tokens),
   });
-  const env =
-    AGENT === "hermes"
-      ? baseEnv
-      : phase6Env({
-          sandboxName: SANDBOX_NAME,
-          agent: AGENT,
-          apiKey,
-          extra: phase6TokenEnv(tokens),
-        });
   const redactions = redactionValues(apiKey, tokens);
 
   await artifacts.target.declare({
@@ -1018,9 +1008,9 @@ export async function runChannelsStopStartTarget({
     expectExitZero(turn, "run a turn through the replacement Hermes API");
     const answer: unknown = JSON.parse(turn.stdout).choices?.[0]?.message?.content;
     expect(
-      containsAnswer(typeof answer === "string" ? answer : "", "42"),
+      typeof answer === "string" ? answer.trim() : undefined,
       "replacement Hermes answer",
-    ).toBe(true);
+    ).toBe("42");
 
     progress.phase("verify running sandbox channel configuration");
     const telegramState = await sandbox.exec(

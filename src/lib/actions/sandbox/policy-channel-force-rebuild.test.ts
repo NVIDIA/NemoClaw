@@ -44,6 +44,7 @@ import * as crossPortRegistry from "../../state/registry/cross-port";
 import { addSandboxChannel } from "./policy-channel";
 import { policyChannelDependencies } from "./policy-channel-dependencies";
 import { preflightRebuildMessagingConflicts } from "./rebuild-messaging-conflict-preflight";
+import { stageMessagingManifestPlanForRebuild } from "./rebuild-messaging-stage";
 
 vi.mock("../../state/mcp-lifecycle-lock", () => ({
   withSandboxMutationLock: async (_name: string, operation: () => Promise<void>) => operation(),
@@ -95,9 +96,12 @@ function arrangeSandboxes(other: SandboxEntry, messaging?: SandboxEntry["messagi
 }
 
 function rebuildRunsMessagingPreflight(): void {
-  vi.mocked(policyChannelDependencies.rebuildSandbox).mockImplementation(async (sandboxName) =>
-    preflightRebuildMessagingConflicts(alpha.messaging?.plan ?? null, {
-      sandboxName: String(sandboxName),
+  vi.stubEnv("NEMOCLAW_MESSAGING_PLAN_B64", undefined);
+  vi.mocked(policyChannelDependencies.rebuildSandbox).mockImplementation(async (sandboxName) => {
+    const name = String(sandboxName);
+    const plan = await stageMessagingManifestPlanForRebuild(name, alpha, "openclaw", console.log);
+    await preflightRebuildMessagingConflicts(plan, {
+      sandboxName: name,
       gatewayName: "nemoclaw",
       registry,
       cliName: () => "nemoclaw",
@@ -107,8 +111,8 @@ function rebuildRunsMessagingPreflight(): void {
       bail: (message) => {
         throw new Error(message);
       },
-    }),
-  );
+    });
+  });
 }
 
 function output(): string {
@@ -402,6 +406,8 @@ describe("channels add --force rebuild offer (#14072)", () => {
   });
 
   it("refuses a standalone rebuild when an unavailable Discord token retains its hash", async () => {
+    vi.spyOn(ports, "GATEWAY_PORT", "get").mockReturnValue(9000);
+    vi.stubEnv("DISCORD_BOT_TOKEN", "intended-discord-token");
     const plan = makePlan("alpha", {
       channels: [discordChannel()],
       credentialBindings: [{ ...discordBinding("local"), credentialAvailable: false }],
@@ -413,6 +419,9 @@ describe("channels add --force rebuild offer (#14072)", () => {
       "Rebuild aborted: messaging channel conflict.",
     );
     expect(output()).toContain("credential hashes are unavailable for discord");
+    expect(output()).toMatch(
+      /NEMOCLAW_GATEWAY_PORT=9000 nemoclaw alpha channels add discord.*NEMOCLAW_GATEWAY_PORT=9000 nemoclaw alpha rebuild/su,
+    );
   });
 
   it("offers the Telegram rebuild when a stopped Discord channel lacks a hash", async () => {
