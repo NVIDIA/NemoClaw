@@ -352,13 +352,55 @@ fn assert_each_change_selects(workflow: &str, paths: &[&str], contents: &str) {
 }
 
 #[test]
-fn documentation_runtimes_and_other_workflows_do_not_rebuild_images() {
-    let decision = images(&[
-        ("docs/guide.md", Some("# Changed\n")),
-        ("image/vllm/Dockerfile", Some("FROM changed\n")),
-        (".github/workflows/rust.yml", Some("name: changed\n")),
-    ]);
-    assert_eq!(decision, "images=false");
+fn documentation_and_runtime_changes_select_only_affected_image_scans() {
+    let repo = Repo::new();
+    // Each plan compares one edit with the same committed fixture.
+    for (path, build, targets) in [
+        ("docs/guide.md", false, vec![]),
+        (".github/workflows/rust.yml", false, vec![]),
+        ("image/supervisor/Dockerfile", false, vec!["runtimes"]),
+        ("image/vllm/Dockerfile", false, vec!["vllm"]),
+        // The fixture proxy links the supervisor crate.
+        (
+            "crates/nemoclaw-runtime/src/lib.rs",
+            true,
+            vec!["ollama-proxy", "runtimes"],
+        ),
+        ("image/fabric/Dockerfile", true, vec!["release-agents"]),
+        (
+            "image/SOURCES.md",
+            true,
+            vec!["release-agents", "ollama-proxy"],
+        ),
+    ] {
+        let file = repo.0.path().join(path);
+        let previous = fs::read(&file).ok();
+        write(repo.0.path(), path, "# changed\n");
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["images"]["run"], build, "{path}");
+        assert_eq!(plan["scan_images"], serde_json::json!(targets), "{path}");
+        if let Some(previous) = previous {
+            fs::write(file, previous).unwrap();
+        } else {
+            fs::remove_file(file).unwrap();
+        }
+    }
+    for (source, target) in [
+        ("fabric", "release-agents"),
+        ("llama-cpp", "llama-cpp"),
+        ("ollama", "ollama"),
+        ("vllm", "vllm"),
+    ] {
+        let pins = serde_json::json!({"imageSources": {source: {"revision": "new"}}});
+        write(repo.0.path(), "versions.json", &pins.to_string());
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["scan_images"], serde_json::json!([target]), "{source}");
+    }
+    write(repo.0.path(), "versions.json", "{");
+    assert_eq!(
+        repo.plan("HEAD", true)["scan_images"],
+        serde_json::json!(["release-agents", "ollama-proxy", "runtimes"])
+    );
 }
 
 #[test]
@@ -883,6 +925,8 @@ fn lockfile_content_changes_rebuild_the_retained_source_even_without_dependency_
     no_fallback(&plan);
     assert_eq!(plan["bundle"]["run"], true, "{plan}");
     assert_eq!(plan["lifecycle"]["run"], false, "{plan}");
+    // The packaged proxy and supervisor get Cargo-generated, per-package lockfiles.
+    assert_eq!(plan["scan_images"], serde_json::json!([]));
 }
 
 #[test]
