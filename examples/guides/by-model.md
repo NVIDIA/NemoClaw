@@ -143,6 +143,8 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## qwen3:4b
 
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
 - [fabric-openclaw.yaml](../agents/fabric-openclaw.yaml)
 - [fabric-opencode.yaml](../agents/fabric-opencode.yaml)
 - [fabric-pi.yaml](../agents/fabric-pi.yaml)
