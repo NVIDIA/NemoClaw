@@ -27,8 +27,6 @@ mod docker_engine;
 mod docker_fixture;
 #[path = "rust/export_observations.rs"]
 mod export_observations;
-#[path = "fabric_bridge.rs"]
-mod fabric_bridge;
 #[path = "rust/fabric_deployment.rs"]
 mod fabric_deployment;
 // Scenarios with a managed gateway name the Docker alias of the Unix fixture
@@ -49,6 +47,8 @@ mod openshell_contract_fixtures;
 mod remote_service;
 #[path = "rust/signed_bundle.rs"]
 mod signed_bundle;
+// The bundled OpenShell CLI runs on Linux and on Apple silicon.
+#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 #[path = "tls.rs"]
 mod tls;
 #[path = "../../../test-support/http.rs"]

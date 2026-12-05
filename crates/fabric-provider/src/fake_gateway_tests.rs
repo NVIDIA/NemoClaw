@@ -680,3 +680,200 @@ async fn refusals_over_kept_state_or_a_busy_runtime_report_fabrics_code() {
             .contains_key(&runtime_id)
     );
 }
+
+/// A Fabric runtime binding for `adapter_id`: the image's runtime manifest
+/// with the fixture's interpreter.
+fn runtime_binding(adapter_id: &str) -> nemoclaw_openshell::runtime::RuntimeBinding {
+    let mut runtime: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/fabric/runtime.json")).unwrap();
+    runtime["binaries"] = serde_json::json!({adapter_id: ["/usr/local/bin/python3.99"]});
+    nemoclaw_openshell::runtime::RuntimeBinding::from_json(
+        &serde_json::json!({"runtime": runtime, "adapter_id": adapter_id}).to_string(),
+    )
+    .unwrap()
+}
+
+/// The fabric-openclaw example's sandbox in a new fake gateway, launching `runtime`
+/// when one is given, and the agent binding the provider reads from the
+/// sandbox's launch.
+async fn bridge_sandbox(
+    runtime: Option<&nemoclaw_openshell::runtime::RuntimeBinding>,
+) -> (Fixture, OpenShell, Row) {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture);
+    let mut sandbox = None;
+    for (kind, mut row) in contract_rows("fabric-openclaw") {
+        if kind == "sandbox"
+            && let Some(runtime) = runtime
+        {
+            let launch =
+                nemoclaw_openshell::runtime::Launch::from_json(&row["launch_json"]).unwrap();
+            let agent = &launch.metadata[nemoclaw_openshell::runtime::LAUNCH_AGENT];
+            row.insert(
+                "launch_json".into(),
+                serde_json::to_string(&runtime.launch(agent)).unwrap(),
+            );
+        }
+        let result = client.ensure(kind, &row).await;
+        assert!(result.error().is_none(), "{kind}: {:?}", result.error());
+        if kind == "sandbox" {
+            sandbox = result.into_parts().0;
+        }
+    }
+    let binding = crate::fabric_binding(sandbox.unwrap()).unwrap();
+    (fixture, client, binding)
+}
+
+/// The smallest agent document: the binding's agent name.
+fn named(binding: &Row) -> serde_json::Value {
+    serde_json::json!({"metadata": {"name": binding["agent_name"]}})
+}
+
+#[tokio::test]
+async fn explicit_invocation_sends_input_on_stdin_and_never_replays_uncertain_work() {
+    let (fixture, client, binding) = bridge_sandbox(None).await;
+    let runtime_id = client
+        .start_agent(&binding, &named(&binding))
+        .await
+        .unwrap();
+    let input = serde_json::json!({"prompt":"PRIVATE_REQUEST_SENTINEL"});
+    for response in [
+        b"truncated".to_vec(),
+        // A reply for another operation is not this invocation's outcome.
+        serde_json::to_vec(&serde_json::json!({"operation":"stop","status":"succeeded","changed":true,"result":null,"error":null})).unwrap().into_iter().chain(*b"\n").collect(),
+    ] {
+        fixture.state.lock().unwrap().exec_response = Some(response);
+        let before = fixture.state.lock().unwrap().exec_calls.len();
+        let error = client
+            .invoke_agent(&binding, &runtime_id, &input)
+            .await
+            .unwrap_err();
+        assert!(!error.to_string().contains("PRIVATE_REQUEST_SENTINEL"));
+        let state = fixture.state.lock().unwrap();
+        // One exec carries the request on stdin; nothing stages or removes a file.
+        assert_eq!(state.exec_calls.len(), before + 1);
+        assert_eq!(
+            state.exec_calls[before][1..],
+            [
+                "invoke",
+                "--agent",
+                binding["agent_name"].as_str(),
+                "--runtime-id",
+                runtime_id.as_str(),
+                "--input",
+                "-"
+            ]
+        );
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&state.exec_stdin[before]).unwrap(),
+            input
+        );
+        assert!(!state.exec_calls[before].iter().any(|arg| arg.contains("PRIVATE_REQUEST_SENTINEL")));
+    }
+    fixture.state.lock().unwrap().exec_response = None;
+    fixture.state.lock().unwrap().exec_exit = 1;
+    let before = fixture.state.lock().unwrap().exec_calls.len();
+    assert!(
+        client
+            .invoke_agent(&binding, &runtime_id, &input)
+            .await
+            .is_err()
+    );
+    // A failed invocation is reported once and never retried.
+    assert_eq!(fixture.state.lock().unwrap().exec_calls.len(), before + 1);
+}
+
+#[tokio::test]
+async fn a_relocated_image_owns_its_bridge_command_and_environment() {
+    let mut runtime = runtime_binding("fixture");
+    runtime.runtime.command = vec!["/srv/fabric-agent-ctl".into()];
+    for (key, value) in [
+        ("ADAPTER_PYTHON", "/srv/python3.99"),
+        ("HOME", "/work"),
+        ("TMPDIR", "/work/tmp"),
+        ("PATH", "/srv"),
+    ] {
+        runtime.runtime.environment.insert(key.into(), value.into());
+    }
+    runtime
+        .runtime
+        .policy
+        .filesystem_policy
+        .as_mut()
+        .unwrap()
+        .read_write = Some(vec!["/work".into()]);
+    let (fixture, client, binding) = bridge_sandbox(Some(&runtime)).await;
+    let name = binding["agent_name"].clone();
+    let runtime_id = client
+        .start_agent(&binding, &named(&binding))
+        .await
+        .unwrap();
+    let calls = fixture.state.lock().unwrap().exec_calls.clone();
+    assert_eq!(
+        calls,
+        [runtime.command("start", &["--agent", &name, "--config", "-"])]
+    );
+    {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&state.exec_stdin[0]).unwrap(),
+            named(&binding)
+        );
+        assert_eq!(
+            state.exec_environments[0],
+            runtime.environment().into_iter().collect()
+        );
+    }
+    // A substituted or missing runtime binding never runs anything.
+    let mut substituted = runtime.clone();
+    substituted.runtime.command = vec!["/srv/substituted".into()];
+    for encoded in [
+        None,
+        Some("{}".into()),
+        Some(serde_json::to_string(&substituted).unwrap()),
+    ] {
+        let mut invalid = binding.clone();
+        invalid.remove("runtime_json");
+        if let Some(encoded) = encoded {
+            invalid.insert("runtime_json".into(), encoded);
+        }
+        assert!(
+            client
+                .invoke_agent(&invalid, &runtime_id, &serde_json::json!("hello"))
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(fixture.state.lock().unwrap().exec_calls.len(), calls.len());
+}
+
+#[tokio::test]
+async fn input_needs_no_writable_directory_and_oversized_input_never_executes() {
+    // Stdin delivery replaces staged files, so a read-only home and temporary
+    // directory do not prevent starting or invoking an agent.
+    let mut runtime = runtime_binding("fixture");
+    for key in ["HOME", "TMPDIR"] {
+        runtime
+            .runtime
+            .environment
+            .insert(key.into(), "/read-only".into());
+    }
+    let filesystem = runtime.runtime.policy.filesystem_policy.as_mut().unwrap();
+    filesystem
+        .read_only
+        .get_or_insert_default()
+        .push("/read-only".into());
+    filesystem.read_write = Some(Vec::new());
+    let (fixture, client, binding) = bridge_sandbox(Some(&runtime)).await;
+    let runtime_id = client
+        .start_agent(&binding, &named(&binding))
+        .await
+        .unwrap();
+    let calls = fixture.state.lock().unwrap().exec_calls.len();
+    let oversized = serde_json::json!({"prompt": "x".repeat(512 * 1024)});
+    assert!(matches!(
+        client.invoke_agent(&binding, &runtime_id, &oversized).await,
+        Err(nemoclaw_backend::Error::Conflict(_))
+    ));
+    assert_eq!(fixture.state.lock().unwrap().exec_calls.len(), calls);
+}
