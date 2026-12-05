@@ -41,19 +41,39 @@ release_commit="$(git rev-parse "${RELEASE_TAG}^{commit}")"
 main_ref="refs/remotes/${REMOTE_NAME}/main"
 main_commit="$(git rev-parse "$main_ref")"
 
-if ! git merge-base --is-ancestor "$release_commit" "$main_ref"; then
+if ! git merge-base --is-ancestor "$release_commit" "$main_commit"; then
   fail "Refusing to promote $RELEASE_TAG: $release_commit is not reachable from $main_ref ($main_commit)"
 fi
 
-latest_remote_semver="$(
+if ! main_remote_semver_tags="$(
   git ls-remote --tags "$REMOTE_NAME" 'v*' \
-    | awk '{print $2}' \
-    | sed 's#refs/tags/##; s#\^{}##' \
-    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-    | sort -Vr \
-    | head -1 \
-    || true
-)"
+    | node -e '
+        const { execFileSync } = require("node:child_process");
+        const mainCommits = new Set(execFileSync("git", ["rev-list", process.argv[1]], {
+          encoding: "utf8",
+        }).trim().split("\n"));
+        let refs = "";
+        process.stdin.setEncoding("utf8");
+        process.stdin.on("data", (chunk) => { refs += chunk; });
+        process.stdin.on("end", () => {
+          const tags = new Set();
+          for (const line of refs.trim().split("\n")) {
+            const [commit, ref = ""] = line.trim().split(/\s+/);
+            const match = /^refs\/tags\/(v[0-9]+\.[0-9]+\.[0-9]+)(\^\{\})?$/.exec(ref);
+            if (match && mainCommits.has(commit)) tags.add(match[1]);
+          }
+          process.stdout.write([...tags].join("\n"));
+        });
+      ' "$main_commit" \
+    | sort -Vr
+)"; then
+  fail "Could not read remote semver tags in main history"
+fi
+remote_main="$(git ls-remote --heads "$REMOTE_NAME" refs/heads/main)" \
+  || fail "Could not recheck remote main"
+[[ "$remote_main" == "$main_commit"$'\trefs/heads/main' ]] \
+  || fail "Remote main changed while reading release tags; retry with a fresh snapshot"
+IFS= read -r latest_remote_semver <<<"$main_remote_semver_tags"
 
 if [[ -z "$latest_remote_semver" ]]; then
   fail "No remote semver tags found"
@@ -69,13 +89,7 @@ if [[ -n "$latest_commit" ]] && ! git merge-base --is-ancestor "$latest_commit" 
   fail "Refusing to move latest backward: current latest $latest_commit is not an ancestor of $RELEASE_TAG ($release_commit)"
 fi
 
-previous_remote_semver="$({
-  git tag -l 'v[0-9]*.[0-9]*.[0-9]*' \
-    | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
-    | grep -Fvx "$RELEASE_TAG" \
-    | sort -Vr \
-    | head -1
-} || true)"
+previous_remote_semver="$(awk -v current="$RELEASE_TAG" '$0 != current { print; exit }' <<<"$main_remote_semver_tags")"
 previous_semver_commit=""
 if [[ -n "$previous_remote_semver" ]]; then
   previous_semver_commit="$(git rev-parse "${previous_remote_semver}^{commit}")"
