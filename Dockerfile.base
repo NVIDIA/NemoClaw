@@ -528,7 +528,7 @@ RUN --mount=type=bind,source=nemoclaw-blueprint/blueprint.yaml,target=/tmp/bluep
     mkdir -p /usr/local/lib/node_modules; \
     ln -s /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/openclaw /usr/local/lib/node_modules/openclaw; \
     ln -s /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/.bin/openclaw /usr/local/bin/openclaw; \
-    OPENCLAW_RECIPE='locked-ci+reviewed-lifecycle-v2'; \
+    OPENCLAW_RECIPE='locked-ci+reviewed-lifecycle-v3'; \
     node /scripts/lib/patch-openclaw-archive-ingress.mts /usr/local/lib/node_modules/openclaw/dist "$OPENCLAW_VERSION"; \
     OPENCLAW_INSTALLED_VERSION="$(openclaw --version 2>/dev/null | awk '{print $2}')" \
     && if [ "$OPENCLAW_INSTALLED_VERSION" != "$OPENCLAW_VERSION" ]; then \

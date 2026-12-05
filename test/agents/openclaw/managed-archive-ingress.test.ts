@@ -5,6 +5,7 @@ import fs from "node:fs/promises";
 import fsSync, { constants } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createHash } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 import { gzipSync } from "node:zlib";
@@ -94,6 +95,43 @@ describe.skipIf(process.platform === "win32")("managed package archive ingress",
     expect(snapshot).toEqual(valid);
     expect(await fs.readdir(scratch)).toEqual([]);
   });
+
+  it("checks reviewed bytes before archive validation and cleans up every rejected input", async () => {
+    vi.stubEnv(
+      "NEMOCLAW_REVIEWED_NPM_INTEGRITY",
+      `sha512-${createHash("sha512").update(valid).digest("base64")}`,
+    );
+    const substituted = Buffer.from("unreviewed bytes that must never reach an archive parser");
+    expect(() => validateArchiveBuffer(substituted)).toThrow(
+      "Reviewed npm archive integrity mismatch",
+    );
+    await expect(stageArchiveStream(Readable.from([substituted]))).rejects.toThrow(
+      "Reviewed npm archive integrity mismatch",
+    );
+    const filename = path.join(scratch, "substituted.tgz");
+    await fs.writeFile(filename, substituted);
+    await expect(stageBackupArchive(filename, "package")).rejects.toThrow(
+      "Reviewed npm archive integrity mismatch",
+    );
+    await fs.unlink(filename);
+    expect(await fs.readdir(scratch)).toEqual([]);
+    expect(validateArchiveBuffer(valid)).toEqual(valid);
+    const staged = await stageArchiveStream(Readable.from([valid]));
+    await staged.dispose();
+    expect(await fs.readdir(scratch)).toEqual([]);
+  });
+
+  it.each(["", "sha512-invalid", "sha256-" + "a".repeat(64)])(
+    "rejects an invalid reviewed integrity pin %j",
+    async (pin) => {
+      vi.stubEnv("NEMOCLAW_REVIEWED_NPM_INTEGRITY", pin);
+      expect(() => validateArchiveBuffer(valid)).toThrow("Invalid reviewed npm archive integrity");
+      await expect(stageArchiveStream(Readable.from([valid]))).rejects.toThrow(
+        "Invalid reviewed npm archive integrity",
+      );
+      expect(await fs.readdir(scratch)).toEqual([]);
+    },
+  );
 
   it("bounds native file reads after validating the staged archive", async () => {
     const filename = path.join(scratch, "input.tgz");
