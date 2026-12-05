@@ -349,6 +349,69 @@ cargo run -q --locked -p nemoclaw-build --no-default-features -- suite-timing in
 ```
 
 CI keeps each step's JUnit report, with per-test durations, for 14 days in the `test-PLATFORM-SHARD-ATTEMPT`, `contract-PLATFORM-SHARD-ATTEMPT`, `integration-PLATFORM-SHARD-ATTEMPT`, `live-docker-PLATFORM-ATTEMPT`, and `live-kind-PLATFORM-ATTEMPT` artifacts; the `live-docker` report joins its nextest commands.
+
+### Safe Fabric Startup Reports
+
+After a failed live HCL case, the Docker and kind runners collect a safe Fabric
+report before removing the case's temporary directory or cluster. The log names
+`target/diagnostics/SUITE/run-ID/CASE.json` locally. Each invocation owns a fresh
+directory and leaves earlier or overlapping runs' reports intact. Remove your
+invocation's directory when finished inspecting it. If preparation fails,
+collection is disabled with a fixed warning, while tests and cleanup continue.
+In CI, the directories are under `target/diagnostics/SUITE/ci-RUN_ID-ATTEMPT/`;
+the upload accepts only that Actions run and attempt, excluding older output.
+The always-run upload step retains these
+files in `fabric-startup-SUITE-PLATFORM-ATTEMPT` for 14 days. GitHub Actions
+artifact access follows repository access and requires sign-in to download;
+these reports must be suitable for public sharing, not treated as secret storage.
+Download them from the failed run's **Artifacts**, or with:
+
+```sh
+gh run download RUN_ID --repo NVIDIA/NemoClaw \
+  --pattern 'fabric-startup-*' --dir safe-fabric-reports
+```
+
+Each version 1 report identifies the tested revision (`GITHUB_SHA`, the merge
+revision for a pull request), case, sandbox, operation, upstream stage, code,
+effects, and an allowlisted cause identifier when available. Local runs use
+`git rev-parse HEAD`; uncommitted changes are not identified by that revision.
+The collector reads only the case document's sandbox names and their diagnostic
+files, bounded to 64 sandboxes and 1 MiB per file. It refuses file and directory
+symlinks in the deployment and diagnostics directories and diagnostic files.
+Unknown fields are omitted; unavailable fields say `unavailable`;
+missing or unreadable files say `diagnostic_unavailable`. A missing document says
+`document_unavailable`, and `truncated` identifies omitted sandbox entries.
+Collection errors produce a fixed warning and preserve the test's original
+result and cleanup.
+
+Fabric documents the final ` Cause: CODE.` suffix in its pinned runtime server
+protocol. The collector retains only the known OpenClaw startup identifiers
+listed in `crates/nemoclaw-build/src/ci/diagnostics.rs`; it does not interpret
+native errors or infer a cause from the failure stage. Other adapter causes,
+including syntactically valid unknown identifiers, remain `unavailable`. Fabric
+does not expose a dedicated structured cause field on this bridge path. Extending
+the safe cause vocabulary requires reviewing the upstream contract and adding
+behavioral coverage, not copying native output into CI.
+
+Raw messages always say `withheld`. Raw diagnostic JSON, native stderr,
+environment, credentials, deployment state, and unrelated files are never copied
+by this collector or its upload step. Raw messages remain in the deployment's
+private `diagnostics/fabric-SANDBOX.OPERATION.json` files (directory mode 0700,
+file mode 0600 on Unix), and disappear with an ephemeral run. A stop failure
+cannot replace the start file; a later failed start in the same run replaces the
+earlier start. The collector reads the operation-specific format produced by the
+same candidate's provider and requires its `operation: start` marker; older
+single-file diagnostics and mismatched operations are unavailable.
+
+A separate Linux AMD64 qualification job drives the live Docker runner with a controlled
+failure from a fixture command, verifies that the runner deletes its private run
+and calls owned-image cleanup, checks the surviving report and secret exclusion, and uploads
+only that verified JSON as `fabric-retention-qualification-linux_amd64-ATTEMPT`.
+Download that artifact after the job to check the Actions retention boundary.
+The injected failure is expected, so this qualification does not fail a live
+scenario. Docker and nextest are stand-ins in this test. It proves runner wiring,
+collection, and transfer, not the cause of a real Kubernetes startup failure or
+successful cluster teardown; the live kind suite covers the cluster lifecycle.
 The live reports hold outcomes and times only, so they can be shared as a run's result; failing tests' output stays in the job log.
 Each [HCL E2E scenario](live-tests.md#hcl-e2e-scenarios) also prints the time of each of its run blocks and, in GitHub Actions, adds them to the job summary.
 The rest of what a live run used is on its GitHub run: the commit and runner, and the `bundle-PLATFORM-COMMIT-ATTEMPT` and `live-images-PLATFORM-COMMIT-ATTEMPT` artifacts it downloaded, each with its digest, or the `v1` commit whose images it pulled, which the plan's summary names.

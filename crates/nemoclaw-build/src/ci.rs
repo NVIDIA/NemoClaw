@@ -11,6 +11,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub mod diagnostics;
 pub mod model_cache;
 #[cfg(unix)]
 pub mod supervised;
