@@ -1,5 +1,5 @@
 {
-  "archiveCount": 85,
+  "archiveCount": 80,
   "archives": [
     {
       "archive": "assertion-error-2.0.1.tgz",
@@ -38,22 +38,16 @@
       "size": 30154
     },
     {
-      "archive": "chownr-3.0.0.tgz",
-      "integrity": "sha512-+IxzY9BZOQd/XuYPRmrvEVjF/nqj5kgT4kEq7VofrDoM1MxoRjEWkrCC3EtLi59TVawxTAn+orJwFQcrqEN1+g==",
-      "resolved": "https://registry.npmjs.org/chownr/-/chownr-3.0.0.tgz",
-      "size": 4405
-    },
-    {
       "archive": "convert-source-map-2.0.0.tgz",
       "integrity": "sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==",
       "resolved": "https://registry.npmjs.org/convert-source-map/-/convert-source-map-2.0.0.tgz",
       "size": 4952
     },
     {
-      "archive": "cross-spawn-7.1.0.tgz",
-      "integrity": "sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
-      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz",
-      "size": 8198
+      "archive": "cross-spawn-7.1.1.tgz",
+      "integrity": "sha512-5C1f5EJPk6MZcJQRmWrfv8T5Vo+9H/OIZTOJdrTAZlmQDeMdmZxMQD6IHJMkvmF253SajbDvJ8UHJy3xjj9tyA==",
+      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.1.tgz",
+      "size": 8647
     },
     {
       "archive": "deep-eql-4.0.2.tgz",
@@ -114,12 +108,6 @@
       "integrity": "sha512-d+l3qxjSesT4V7v2fh+QnmFnUWv9lSpjarhShNTgBOfA0ttejbQUAlHLitbjkoRiDulW0OPoQPYIGhIC8ohejg==",
       "resolved": "https://registry.npmjs.org/figures/-/figures-6.1.0.tgz",
       "size": 7236
-    },
-    {
-      "archive": "fs-minipass-4.0.1.tgz",
-      "integrity": "sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==",
-      "resolved": "https://registry.npmjs.org/@isaacs/fs-minipass/-/fs-minipass-4.0.1.tgz",
-      "size": 12383
     },
     {
       "archive": "get-stream-9.0.1.tgz",
@@ -192,18 +180,6 @@
       "integrity": "sha512-tlqY9xq5ukxTUZBmoOp+m61cqwQD5pHJtFY3Mn8CA8ps6yghLH/Hw8UPdqg4OLmFW3IFlcXnQNmo/dh8HzXYIQ==",
       "resolved": "https://registry.npmjs.org/@sindresorhus/merge-streams/-/merge-streams-4.0.0.tgz",
       "size": 3756
-    },
-    {
-      "archive": "minipass-7.1.3.tgz",
-      "integrity": "sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==",
-      "resolved": "https://registry.npmjs.org/minipass/-/minipass-7.1.3.tgz",
-      "size": 83605
-    },
-    {
-      "archive": "minizlib-3.1.0.tgz",
-      "integrity": "sha512-KZxYo1BUkWD2TVFLr0MQoM8vUUigWD3LlD83a/75BqC+4qE0Hb1Vo5v1FgcfaNXvfXzr+5EhQ6ing/CaBijTlw==",
-      "resolved": "https://registry.npmjs.org/minizlib/-/minizlib-3.1.0.tgz",
-      "size": 18461
     },
     {
       "archive": "mocker-4.1.9.tgz",
@@ -404,10 +380,10 @@
       "size": 2176
     },
     {
-      "archive": "tar-7.5.21.tgz",
-      "integrity": "sha512-XdhtCvlMywwxpCW8YEq3lOXBJpUPTR2OHHcwLPO3HwsJqOHa2Ok/oJ7ruGzp+JrKoRPVCzJwAdEjqLW/vNRPHA==",
-      "resolved": "https://registry.npmjs.org/tar/-/tar-7.5.21.tgz",
-      "size": 470965
+      "archive": "tar-8.1.0.tgz",
+      "integrity": "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==",
+      "resolved": "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz",
+      "size": 722954
     },
     {
       "archive": "tinybench-2.9.0.tgz",
@@ -494,12 +470,6 @@
       "size": 3205
     },
     {
-      "archive": "yallist-5.0.0.tgz",
-      "integrity": "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==",
-      "resolved": "https://registry.npmjs.org/yallist/-/yallist-5.0.0.tgz",
-      "size": 9821
-    },
-    {
       "archive": "yaml-2.8.3.tgz",
       "integrity": "sha512-AvbaCLOO2Otw/lW5bmh9d/WEdcDFdQp2Z2ZUH3pX9U2ihyUY0nvLv7J6TrWowklRGPYbB/IuIMfYgxaCPg5Bpg==",
       "resolved": "https://registry.npmjs.org/yaml/-/yaml-2.8.3.tgz",
@@ -513,7 +483,7 @@
     }
   ],
   "kind": "nemoclaw-locked-npm-cache-seed-v1",
-  "lockSha256": "1046f64dc7dfc37f1a01d26f131896d217db51be6e483624ad32b1a3a31dcdea",
+  "lockSha256": "6f18a54af4d00ec9b12f570e20f0bea3795d849dfc6ff468acf2c90699755e9e",
   "target": {
     "cpu": "x64",
     "libc": "glibc",

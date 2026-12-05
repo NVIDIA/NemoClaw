@@ -415,7 +415,26 @@ function stageOptimizedSandboxBuildContext(
     path.join(rootDir, "scripts", "lib", "patch-openclaw-worker-proxy.mts"),
     path.join(stagedScriptsDir, "lib", "patch-openclaw-worker-proxy.mts"),
   );
+  fs.cpSync(
+    path.join(rootDir, "scripts", "lib", "openclaw-backup"),
+    path.join(stagedScriptsDir, "lib", "openclaw-backup"),
+    { recursive: true },
+  );
   for (const name of [
+    "patch-openclaw-backup-archive.mts",
+    "managed-archive.mts",
+    "patch-npm-archive-ingress.mts",
+    "managed-tar8.mts",
+    "npm-tar8-migration.mts",
+    "openclaw-tar8-backup-reader.mts",
+    "openclaw-tar8-bootstrap.mts",
+    "openclaw-tar8-library.mts",
+    "openclaw-tar8-migration.mts",
+    "openclaw-tar8-worker-reader.mts",
+    "managed-worker-archive.mts",
+    "managed-backup-archive.mts",
+    "patch-openclaw-archive-ingress.mts",
+    "validate-managed-archive.py",
     "patch-openclaw-node-compile-cache.mts",
     "patch-openclaw-plugin-source-root.mts",
     "patch-openclaw-worker-archive.py",

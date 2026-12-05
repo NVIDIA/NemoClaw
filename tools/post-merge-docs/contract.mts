@@ -3,16 +3,24 @@
 
 import fs from "node:fs";
 
-export function allowedDocumentationPath(file: string): boolean {
+// Rejects traversal, Git metadata, dependency directories, and unsafe file names for every
+// documentation target. Each target adds its own allowlist.
+export function safeDocumentationPath(file: string): boolean {
   return (
     /^[A-Za-z0-9._/-]+$/u.test(file) &&
     Buffer.byteLength(file) <= 512 &&
-    file !== "docs/_build" &&
-    !file.startsWith("docs/_build/") &&
-    /^(?:docs\/|fern\/(?:docs[.]yml$|assets\/))/u.test(file) &&
     !file.includes("//") &&
     !/(?:^|\/)(?:\.{1,2}|\.git|\.gitattributes|\.gitmodules|node_modules)(?:\/|$)/u.test(file) &&
     !file.endsWith("/")
+  );
+}
+
+export function allowedDocumentationPath(file: string): boolean {
+  return (
+    safeDocumentationPath(file) &&
+    file !== "docs/_build" &&
+    !file.startsWith("docs/_build/") &&
+    /^(?:docs\/|fern\/(?:docs[.]yml$|assets\/))/u.test(file)
   );
 }
 

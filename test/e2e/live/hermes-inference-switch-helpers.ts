@@ -349,6 +349,24 @@ export function chatContent(raw: string): string {
   );
 }
 
+function hasHermesPong(raw: string, requireVisiblePong = false): boolean {
+  if (!requireVisiblePong) return /PONG/iu.test(chatContent(raw));
+
+  const response = JSON.parse(raw) as {
+    choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }>;
+    hermes?: { completed?: boolean; failed?: boolean };
+  };
+  const choice = response.choices?.[0];
+  const content = choice?.message?.content;
+  return (
+    typeof content === "string" &&
+    content.trim() === "PONG" &&
+    choice?.finish_reason !== "error" &&
+    response.hermes?.failed !== true &&
+    response.hermes?.completed !== false
+  );
+}
+
 const TERMINAL_HERMES_PROBE_RE =
   /authentication failed|authorization failed|unauthorized|forbidden|HTTP 40[13]\b|\b40[13]\b|denied by network policy|network policy denied|policy (?:update |validation )?failed|malformed|invalid (?:credential|api[_ -]?key|request|json)/iu;
 const TRANSIENT_HERMES_PROBE_RE =
@@ -403,6 +421,7 @@ interface HermesProbeRetryOptions {
 export async function runHermesPongWithRetry(
   options: HermesProbeRetryOptions & {
     expectedModel: string;
+    requireVisiblePong?: boolean;
     run: (attempt: number) => Promise<ShellProbeResult>;
   },
 ): Promise<ShellProbeResult> {
@@ -422,7 +441,7 @@ export async function runHermesPongWithRetry(
           passed =
             acceptedSwitchResponseModels(options.expectedModel).includes(
               inferenceResponseModel(result.stdout),
-            ) && /PONG/iu.test(chatContent(result.stdout));
+            ) && hasHermesPong(result.stdout, options.requireVisiblePong);
         } catch {}
       }
       return { passed, result };
@@ -466,6 +485,7 @@ export async function expectHermesEndpointTurn(options: {
   });
   await runHermesPongWithRetry({
     expectedModel: options.model,
+    requireVisiblePong: options.requireFirstChat,
     attempts: options.attempts,
     onEvidence: options.onEvidence,
     run: (attempt) =>

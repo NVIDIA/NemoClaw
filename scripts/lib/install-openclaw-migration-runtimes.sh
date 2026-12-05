@@ -10,11 +10,11 @@ case "${1:-}" in
       migration_root="/usr/local/lib/nemoclaw/openclaw-migrations/$migration_version"
       case "$migration_version" in
         2026.9.5)
-          migration_lock=0c6f29dbc797f0ff67a1303a2e738e3749dd04c869a75a0416890d9006e995d0
+          migration_lock=5fb32d7ca8d34934602b15b3276d8a90d2191ff32b78f7d3c5a422137ee11d1a
           migration_integrity='sha512-TCO/ImVLh5HkF4tdfo7iriIa7kT6iYkIr/jR5ZOkePGFGhUx5Oe7DE716Y1DzzG2teRAVDdCjgJDu1A24Yta7w=='
           ;;
         2026.9.7)
-          migration_lock=a6f07654c7133168b022fbc7c08039fba95a1bdc5a77ee49c671065c30986c69
+          migration_lock=f0675109e1d480ac122acdc4eb82edf4471c82cb1a7db96a726b8e89c171262a
           migration_integrity='sha512-/8N2LnfTFQPvnZizi8qKSFfnLQaPvSG3Cb4xo1YV7b4JhYiUc43ZNRpXJ01bWghLK0Ezk3HVeo/DGHcIRQwRWA=='
           ;;
       esac
@@ -27,6 +27,9 @@ case "${1:-}" in
       npm --prefix "$migration_root" ci --ignore-scripts --omit=dev --no-audit --no-fund --no-progress \
         --userconfig /dev/null --registry https://registry.npmjs.org/
       node /scripts/lib/remediate-openclaw-runtime-dependencies.mts --prefix "$migration_root"
+      if [ -d "$migration_root/node_modules/npm" ]; then
+        node /scripts/lib/patch-npm-archive-ingress.mts "$migration_root/node_modules/npm"
+      fi
     done
     ;;
   materialize)
@@ -34,8 +37,8 @@ case "${1:-}" in
     for migration_version in 2026.9.5 2026.9.7; do
       migration_root="/usr/local/lib/nemoclaw/openclaw-migrations/$migration_version"
       case "$migration_version" in
-        2026.9.5) migration_lock=0c6f29dbc797f0ff67a1303a2e738e3749dd04c869a75a0416890d9006e995d0 ;;
-        2026.9.7) migration_lock=a6f07654c7133168b022fbc7c08039fba95a1bdc5a77ee49c671065c30986c69 ;;
+        2026.9.5) migration_lock=5fb32d7ca8d34934602b15b3276d8a90d2191ff32b78f7d3c5a422137ee11d1a ;;
+        2026.9.7) migration_lock=f0675109e1d480ac122acdc4eb82edf4471c82cb1a7db96a726b8e89c171262a ;;
       esac
       NPM_CONFIG_OFFLINE=true npm_config_offline=true \
         NPM_CONFIG_IGNORE_SCRIPTS=true npm_config_ignore_scripts=true \
@@ -44,6 +47,7 @@ case "${1:-}" in
         --lock-sha256 "$migration_lock" --lockfile "$migration_root/package-lock.json" \
         --install-root "$migration_root" --label "OpenClaw migration $migration_version"
       node /scripts/lib/patch-openclaw-plugin-source-root.mts "$migration_root/node_modules/openclaw/dist"
+      node /scripts/lib/patch-openclaw-archive-ingress.mts "$migration_root/node_modules/openclaw/dist" "$migration_version"
       chown -R root:root "$migration_root"
       chmod -R a+rX,go-w "$migration_root"
     done

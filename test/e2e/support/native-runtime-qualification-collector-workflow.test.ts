@@ -117,6 +117,13 @@ describe("native runtime qualification collector workflow", () => {
         "ci/reviewed-npm-audit.json",
         "scripts/lib/npm-diagnostics.sh",
         "scripts/lib/reviewed-npm-audit.mts",
+        "scripts/patch-bundled-npm-tar.mts",
+        "scripts/lib/bundled-npm-package.mts",
+        "scripts/lib/patch-npm-archive-ingress.mts",
+        "scripts/lib/managed-archive.mts",
+        "scripts/lib/managed-tar8.mts",
+        "scripts/lib/npm-tar8-migration.mts",
+        "scripts/lib/validate-managed-archive.py",
         ...localImportClosure(COLLECTOR_ENTRYPOINT),
       ].sort(),
     );

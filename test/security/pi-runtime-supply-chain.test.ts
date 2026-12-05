@@ -16,9 +16,19 @@ const reviewedLock: FixtureLock = JSON.parse(
 
 it.each([
   {
-    version: "7.1.0",
+    version: "7.1.1",
     code: 0,
     replacement: {},
+  },
+  {
+    version: "7.1.0",
+    code: 1,
+    replacement: {
+      version: "7.1.0",
+      resolved: "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz",
+      integrity:
+        "sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
+    },
   },
   {
     version: "7.0.6",
@@ -57,7 +67,7 @@ it.each([
       );
       expect(result.code, result.stderr).toBe(code);
       expect(result.stderr.includes("EUSAGE")).toBe(code !== 0);
-      expect(/(?:Missing|Invalid):.*cross-spawn@7\.1\.0/u.test(result.stderr)).toBe(code !== 0);
+      expect(/(?:Missing|Invalid):.*cross-spawn@7\.1\.1/u.test(result.stderr)).toBe(code !== 0);
     } finally {
       await fixture.close();
     }

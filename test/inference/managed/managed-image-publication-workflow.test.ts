@@ -71,6 +71,19 @@ function managedPrPodmanActivation(workflow: Workflow): Job {
 }
 
 describe("complete managed-image publication workflow", () => {
+  it.each([
+    "test/helpers/archive-proof-npm.mts",
+    "test/helpers/backup-archive-fixture.ts",
+    ...["bootstrap", "embedded", "file", "npm", "worker"].map(
+      (caller) => `test/helpers/managed-${caller}-archive-proof.mts`,
+    ),
+    "test/helpers/openclaw-real-worker-directory.ts",
+    "test/support/openclaw-backup-archive-proof.mts",
+  ])("qualifies managed images when only %s changes", (file) => {
+    const paths = readWorkflow("managed-images.yaml").on?.pull_request?.paths ?? [];
+    expect(paths.some((pattern) => path.posix.matchesGlob(file, pattern))).toBe(true);
+  });
+
   it("restricts npm audit cache publication to trusted callers (#11028)", () => {
     const action = readAction("ci-reviewed-npm-audit") as ReturnType<typeof readAction> & {
       inputs: Record<string, { default?: string; required?: boolean }>;

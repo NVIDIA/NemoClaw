@@ -49,6 +49,7 @@ function harness(
     destroy?: ShellProbeResult;
     configure?: ShellProbeResult;
     baselineHost?: string;
+    baseline?: ShellProbeResult;
     beforeBaselineChat?: FakeOpenAiCompatibleRequest[];
     rebuild?: ShellProbeResult;
     requests?: FakeOpenAiCompatibleRequest[];
@@ -85,7 +86,7 @@ function harness(
         auth: startupHasCustomCredential ? "ok" : "missing",
       });
       return startupHasCustomCredential
-        ? result()
+        ? (options.baseline ?? result())
         : result(
             0,
             JSON.stringify({
@@ -277,6 +278,31 @@ describe("Hermes custom hosted rebuild evidence", () => {
   it("accepts the hosted HTTPS authority with an explicit default port", async () => {
     const h = harness({ baselineHost: "CUSTOM-FIXTURE.EXAMPLE:443" });
     await expect(h.run()).resolves.toBeUndefined();
+  });
+
+  it.each([
+    { message: { content: "", reasoning_content: "PONG" } },
+    { message: { content: "No PONG available" } },
+    { message: { content: "PONG" }, finish_reason: "error" },
+    { message: { content: "PONG" }, hermes: { failed: true } },
+    { message: { content: "PONG" }, hermes: { completed: false } },
+  ])("rejects a replacement turn without a successful visible PONG: %j", async (reply) => {
+    const { hermes, ...choice } = reply;
+    const post = result(0, JSON.stringify({ model: "custom-model", choices: [choice], hermes }));
+    await expect(harness({ post }).run()).rejects.toThrow("Hermes PONG probe");
+  });
+
+  it("stops before rebuild when the baseline PONG is only in the reasoning", async () => {
+    const baseline = result(
+      0,
+      JSON.stringify({
+        model: "custom-model",
+        choices: [{ message: { reasoning: "PONG" } }],
+      }),
+    );
+    const h = harness({ baseline });
+    await expect(h.run()).rejects.toThrow("Hermes PONG probe");
+    expect(h.operations).toEqual(["destroy", "configure", "baseline"]);
   });
 
   it("does not retry a failed first replacement request", async () => {
