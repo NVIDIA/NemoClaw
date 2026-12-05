@@ -296,7 +296,7 @@ executables:
 
 ```bash
 "$run/bundle/bin/nemoclaw" destroy --output json --progress off --state-dir "$run/deployment" && \
-NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
+NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
   "$run/e2e" hcl_live::docker_cleanup --exact --ignored --nocapture
 ```
 
@@ -321,7 +321,7 @@ to its original bound configuration and E2E executable. DGX retains them at
 WSL guest once that lane is available:
 
 ```bash
-NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
+NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
   "$executable" hcl_live::model_cache_cleanup --exact --ignored --nocapture
 ```
 
@@ -336,7 +336,7 @@ its outcome:
 
 ```bash
 printf '%s\n' '{"succeeded":false}' > "$run/reports/retained-cleanup.json" && \
-NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
+NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
   "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture && \
   printf '%s\n' '{"succeeded":true}' > "$run/reports/retained-cleanup.json"
 ```
