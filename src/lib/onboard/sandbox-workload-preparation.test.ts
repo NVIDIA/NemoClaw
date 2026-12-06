@@ -908,6 +908,41 @@ describe("sandbox workload preparation", () => {
     ).rejects.toThrow(SandboxWorkloadPreparationError);
   });
 
+  it("refuses Dockerfile fallback when the selected cohort is unavailable", async () => {
+    const resolveCatalog = vi.fn(async () => {
+      throw new ManagedImageCatalogUnavailableError("selected cohort alias is unavailable");
+    });
+
+    await expect(
+      prepareSandboxWorkloadSource(
+        {
+          ...input("openclaw"),
+          policy: "prefer-managed",
+          catalogRevision: REVISION,
+          environment: {
+            GITHUB_ACTIONS: "true",
+            NEMOCLAW_RUN_LIVE_E2E: "1",
+            E2E_MANAGED_IMAGE_REVISION: REVISION,
+            E2E_MANAGED_IMAGE_COHORT_RECEIPT: JSON.stringify({
+              kind: "nemoclaw-managed-image-cohort-receipt-v1",
+              revision: REVISION,
+              cohort: COHORT,
+              runId: 7744,
+              runAttempt: 2,
+            }),
+          },
+        },
+        { resolveCatalog },
+      ),
+    ).rejects.toThrow(SandboxWorkloadPreparationError);
+    expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+      release: RELEASE,
+      platform: MANAGED_IMAGE_PLATFORM,
+      revision: REVISION,
+      cohort: COHORT,
+    });
+  });
+
   it("rejects catalog integrity failures under the preferred policy (#7744)", async () => {
     const resolveCatalog = vi.fn(async () => {
       throw new ManagedImageCatalogError("manifest bytes do not match the selected digest");

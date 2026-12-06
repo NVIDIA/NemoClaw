@@ -588,6 +588,7 @@ export async function prepareSandboxWorkloadSource(
   }
 
   let catalog: ManagedImageContractCatalog;
+  let cohort: ManagedImagePublicationCohort | null = null;
   const platform = managedImageRuntimePlatform(input.runtime);
   if (platform === null) {
     throw new SandboxWorkloadPreparationError(
@@ -595,7 +596,7 @@ export async function prepareSandboxWorkloadSource(
     );
   }
   try {
-    const cohort =
+    cohort =
       input.catalog || input.catalogPath
         ? null
         : liveE2eManagedImageCohort(
@@ -633,8 +634,9 @@ export async function prepareSandboxWorkloadSource(
         { cause: error },
       );
     }
+    // A selected publication must not fall back to a Dockerfile on registry unavailability.
     return unavailableResult(
-      input,
+      cohort !== null ? { ...input, policy: "require-managed" } : input,
       `managed image catalog '${release}' is unavailable: ${diagnostic(error)}`,
     );
   }
