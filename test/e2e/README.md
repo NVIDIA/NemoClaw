@@ -1313,7 +1313,14 @@ This separate request cannot establish the original `web_fetch` response and nev
 Diagnostic write errors after a failed turn preserve the original retry classification.
 Required evidence for a successful turn must still be saved.
 The Personal live assertions require `web_fetch` for one fixed public reference, reject `web_search` and Brave Search or Tavily Search use, permit public access from curl, and deny loopback and link-local targets.
-C2 retains its expected-reply and parsed-result checks; its tool-result diagnostics do not add the Personal validation contract.
+C2 and Personal require the same paired fetch proof in addition to their expected replies.
+Both prompts inspect exposed tools.
+When `web_fetch` is unexposed, they use `tool_search` and `tool_describe` before invoking it through `tool_call`.
+Both paths limit `maxChars` to 8000.
+For native `tool_call` results, the reducer binds the original transcript arguments to the wrapper result's OpenClaw core `web_fetch` identity and a successful target execution receipt.
+It reads the nested structured fetch result, checks the requested and final URLs, HTTP status, and expected content, and retains only the existing bounded projection.
+Depth-truncated snapshot arguments cannot replace original transcript arguments.
+Direct fetches and progressive `tool_search_code` projections retain their existing validation paths.
 
 The `concurrent-gateway-ports` target records the original dashboard listener before and after its raw, unscoped OpenShell restart.
 A separate observed forward uses an ephemeral localhost port and records readiness, exit status, signal, and allowlisted sandbox-state or bind-failure flags.
