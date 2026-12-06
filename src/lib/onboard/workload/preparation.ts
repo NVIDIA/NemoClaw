@@ -30,6 +30,7 @@ import {
   type ManagedImageContractCatalog,
   type ManagedImageContractV1,
   type ManagedImagePlatform,
+  type ManagedImagePublicationCohort,
   type ShippedManagedImageAgent,
   parseManagedImageContractV1,
   SHIPPED_MANAGED_IMAGE_AGENTS,
@@ -78,6 +79,7 @@ type ResolveManagedImageCatalog = (options: {
   readonly release: string;
   readonly platform: ManagedImagePlatform;
   readonly revision?: string;
+  readonly cohort?: ManagedImagePublicationCohort;
 }) => Promise<ManagedImageContractCatalog>;
 
 const EXACT_SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/u;
@@ -105,6 +107,40 @@ export function liveE2eManagedImageRevision(environment: NodeJS.ProcessEnv): str
   if (environment.GITHUB_ACTIONS !== "true") return null;
   const revision = environment.E2E_MANAGED_IMAGE_REVISION?.trim();
   return revision ? revision : null;
+}
+
+/** Keep onboarding and rebuild on the publication selected by the trusted E2E workflow. */
+function liveE2eManagedImageCohort(
+  environment: NodeJS.ProcessEnv,
+  revision: string | null,
+): ManagedImagePublicationCohort | null {
+  const raw = environment.E2E_MANAGED_IMAGE_COHORT_RECEIPT?.trim();
+  if (environment.GITHUB_ACTIONS !== "true" || environment.NEMOCLAW_RUN_LIVE_E2E !== "1" || !raw) {
+    return null;
+  }
+  try {
+    if (Buffer.byteLength(raw) > 8 * 1024) throw new Error();
+    const receipt = JSON.parse(raw) as Record<string, unknown>;
+    if (
+      !receipt ||
+      Array.isArray(receipt) ||
+      receipt.kind !== "nemoclaw-managed-image-cohort-receipt-v1" ||
+      revision === null ||
+      receipt.revision !== revision ||
+      environment.E2E_MANAGED_IMAGE_REVISION?.trim() !== revision ||
+      !Number.isSafeInteger(receipt.runId) ||
+      Number(receipt.runId) < 1 ||
+      !Number.isSafeInteger(receipt.runAttempt) ||
+      Number(receipt.runAttempt) < 1 ||
+      receipt.cohort !== `ghrun-${String(receipt.runId)}-${String(receipt.runAttempt)}`
+    )
+      throw new Error();
+    return receipt.cohort as ManagedImagePublicationCohort;
+  } catch {
+    throw new SandboxWorkloadPreparationError(
+      "the selected live E2E managed-image cohort receipt is invalid",
+    );
+  }
 }
 
 function hasMatchingReleaseStamp(rootDir: string, version: string): boolean {
@@ -558,6 +594,13 @@ export async function prepareSandboxWorkloadSource(
     );
   }
   try {
+    const cohort =
+      input.catalog || input.catalogPath
+        ? null
+        : liveE2eManagedImageCohort(
+            input.environment ?? process.env,
+            input.catalogRevision ?? null,
+          );
     catalog = input.catalog
       ? input.catalog
       : input.catalogPath
@@ -573,6 +616,7 @@ export async function prepareSandboxWorkloadSource(
             release,
             platform,
             ...(input.catalogRevision ? { revision: input.catalogRevision } : {}),
+            ...(cohort ? { cohort } : {}),
           });
   } catch (error) {
     const corporateCaError = rejectedCorporateCa(error);

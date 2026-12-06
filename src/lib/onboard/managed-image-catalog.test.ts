@@ -457,6 +457,93 @@ describe("managed image GHCR catalog", () => {
     );
   });
 
+  it.each(MANAGED_IMAGE_PLATFORMS)(
+    "keeps qualification on its selected publication when the revision alias moves on %s",
+    async (platform) => {
+      const fixture = catalogFixture(
+        Object.fromEntries(
+          SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) => [
+            agent,
+            { platform, rootReference: `cohort-${COHORT}` },
+          ]),
+        ),
+      );
+      const movedCohort = "ghrun-54321-1";
+      const moved = catalogFixture(
+        Object.fromEntries(
+          SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) => [
+            agent,
+            {
+              platform,
+              rootReference: agent === "openclaw" ? REVISION : `cohort-${movedCohort}`,
+              labels: { "io.nvidia.nemoclaw.managed-image.cohort": movedCohort },
+            },
+          ]),
+        ),
+      );
+      const fetchImpl = vi.fn((url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const pathname = new URL(String(url)).pathname;
+        const fromMoved =
+          pathname.endsWith(`/${REVISION}`) ||
+          pathname.endsWith(`/cohort-${movedCohort}`) ||
+          Object.values(moved.fixtures).some((image) =>
+            [image.configDigest, image.platformDigest].some((digest) => pathname.includes(digest)),
+          );
+        return (fromMoved ? moved : fixture).fetchImpl(url, init);
+      });
+      const catalog = await resolveManagedImageCatalogFromGhcr({
+        release: RELEASE,
+        revision: REVISION,
+        cohort: COHORT,
+        platform,
+        fetchImpl: fetchImpl as typeof fetch,
+      });
+      expect(SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) => catalog[agent])).toEqual(
+        SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) =>
+          expect.objectContaining({
+            reference: `${MANAGED_IMAGE_REPOSITORIES[agent]}@${fixture.fixtures[agent].platformDigest}`,
+            source: expect.objectContaining({ cohort: COHORT, revision: REVISION }),
+            platform,
+          }),
+        ),
+      );
+      const requests = fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname);
+      expect(requests.some((url) => url.endsWith(`/manifests/${REVISION}`))).toBe(false);
+    },
+  );
+
+  it("rejects substitution of the selected OpenClaw publication", async () => {
+    const selected = "ghrun-999-1";
+    const fixture = catalogFixture({ openclaw: { rootReference: `cohort-${selected}` } });
+    await expect(
+      resolveManagedImageCatalogFromGhcr({
+        release: RELEASE,
+        revision: REVISION,
+        cohort: selected,
+        fetchImpl: fixture.fetchImpl,
+      }),
+    ).rejects.toThrow(/publication cohort does not match/);
+  });
+
+  it.each([
+    { revision: undefined, cohort: COHORT },
+    { revision: REVISION, cohort: "invalid" },
+  ])(
+    "rejects an invalid cohort selection before registry access (%j)",
+    async ({ revision, cohort }) => {
+      const fetchImpl = vi.fn();
+      await expect(
+        resolveManagedImageCatalogFromGhcr({
+          release: RELEASE,
+          revision,
+          cohort: cohort as typeof COHORT,
+          fetchImpl: fetchImpl as typeof fetch,
+        }),
+      ).rejects.toThrow(/cohort requires an exact revision and supported identity/);
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects a malformed qualification revision before registry access (#9385)", async () => {
     const fetchImpl = vi.fn();
 
