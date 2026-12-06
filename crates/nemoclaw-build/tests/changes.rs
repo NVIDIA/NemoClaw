@@ -26,6 +26,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> std::process::Output {
         .env("GIT_COMMITTER_EMAIL", "test@example.com")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", dir)
+        .env("CARGO_HOME", cargo_home())
         .output()
         .unwrap()
 }
@@ -42,6 +43,13 @@ fn succeed(dir: &Path, program: &str, args: &[&str]) -> String {
 
 fn cargo() -> String {
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+}
+
+/// Cargo's home for commands that set `HOME` to a fixture. Without
+/// `CARGO_HOME`, Cargo would keep its caches in the fixture, the template
+/// would commit them, and a later fetch would leave the checkout dirty.
+fn cargo_home() -> std::path::PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("changes-cargo-home")
 }
 
 /// A committed workspace shaped like this repository's image build: the build tool
@@ -304,6 +312,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -519,6 +528,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap();
         assert!(
@@ -741,8 +751,6 @@ fn lockfile_only_git_dependency_updates_select_their_consumers() {
     succeed(dependency.path(), "git", &["add", "-A"]);
     succeed(dependency.path(), "git", &["commit", "-q", "-m", "first"]);
     let repo = Repo::new();
-    // Cargo fetches only this local file URL. Keep its cache outside Git inputs.
-    write(repo.0.path(), ".gitignore", ".cargo/\n");
     write(
         repo.0.path(),
         "crates/nemoclaw-sdk/Cargo.toml",
@@ -784,6 +792,11 @@ fn lockfile_only_git_dependency_updates_select_their_consumers() {
         )
         .trim(),
         "Cargo.lock"
+    );
+    assert_eq!(
+        succeed(repo.0.path(), "git", &["status", "--porcelain"]),
+        "",
+        "the lockfile update must leave a clean checkout"
     );
     let plan = repo.plan(&base, false);
     no_fallback(&plan);
@@ -1185,6 +1198,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .env("PATH", path)
             .env("PUSHED", &list)
             .output()
@@ -1249,6 +1263,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap()
     }
