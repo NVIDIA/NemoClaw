@@ -46,7 +46,7 @@ export function telegramArtifactContainsCredential(content: string, token: strin
 export function registerTelegramPeer(cleanup: CleanupRegistry, token: string): string {
   // The peer needs an active registry plan for the comparison, but no polling
   // process. Only the target sandbox is created and rebuilt on this gateway.
-  const peer = `e2e-telegram-peer-${randomUUID().slice(0, 8)}`;
+  const peer = `e2e-peer-${randomUUID().slice(0, 8)}`;
   const plan = makePlan(peer, {
     channels: [tgChannel()],
     credentialBindings: [
