@@ -64,6 +64,7 @@ The [NemoClaw user-guide skill](../../.agents/skills/nemoclaw-user-guide/SKILL.m
 It fetches public documentation from the bundle's source revision, so recipients do not need a NemoClaw checkout.
 An existing matching checkout can also supply the guides.
 The assistant needs file-writing access to install the skill and network access to download it and read public documentation.
+If the client protects skill directories, grant access to write the project-local destination before continuing.
 Installation writes one project-local file; it does not install NemoClaw or change deployments.
 
 Start Codex or Claude Code in the project where you want the skill, then use this prompt, replacing `[client]` with `Codex` or `Claude Code`:
