@@ -72,7 +72,7 @@ describe("Jetson nvmap GPU E2E workflow boundary", () => {
         if?: string;
       };
       job.if =
-        "${{ inputs.allow_jetson_dispatch && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.checkout_repository == '' || inputs.checkout_repository == github.repository) && ((inputs.jobs == '' && inputs.targets == '') || contains(format(',{0},', inputs.jobs), ',jetson-nvmap-gpu,') || contains(format(',{0},', inputs.targets), ',jetson-nvmap-gpu,')) }}";
+        "${{ inputs.allow_jetson_dispatch && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && (inputs.checkout_repository == '' || inputs.checkout_repository == github.repository) && ((inputs.jobs == '' && inputs.targets == '') || contains(format(',{0},', inputs.jobs), ',jetson-nvmap-gpu,') || contains(format(',{0},', inputs.targets), ',jetson-nvmap-gpu,')) }}";
     });
 
     expect(errors).toContain(

@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const REPOSITORY = "NVIDIA/NemoClaw";
 const MAIN_BRANCH = "main";
+// The Classic line accepts main until its rename to v0, then reads both histories.
+export type PublicationBranch = "main" | "v0";
 const WORKFLOW_PATH = ".github/workflows/base-image.yaml";
 const WORKFLOW_FILE = "base-image.yaml";
 const WORKFLOW_NAMES = new Set([
@@ -147,6 +149,7 @@ export type PublicationSelection =
 
 export interface PublicationWaitOptions {
   history: FirstParentHistory;
+  branches?: readonly PublicationBranch[];
   request: (path: string, budgetMs?: number) => Promise<unknown>;
   requireWorkflowSuccess?: boolean;
   selectNearestSuccessfulRun?: boolean;
@@ -333,7 +336,8 @@ export function parseBaseImagePushPaths(source: string): string[] {
     if (!inPush) continue;
 
     if (indent === 4) {
-      if (trimmed === "branches: [main]") sawMainBranch = true;
+      if (trimmed === "branches: [main]" || trimmed === "branches: [main, v0]")
+        sawMainBranch = true;
       inPaths = trimmed === "paths:";
       if (inPaths) {
         if (sawPaths)
@@ -491,7 +495,11 @@ function validateRun(
       `workflow run ${index} event must be push${allowWorkflowDispatch ? " or workflow_dispatch" : ""}`,
     );
   }
-  exactString(run.head_branch, MAIN_BRANCH, `workflow run ${index} branch`);
+  exactString(
+    run.head_branch,
+    run.head_branch === "v0" ? "v0" : MAIN_BRANCH,
+    `workflow run ${index} branch`,
+  );
   exactString(run.path, WORKFLOW_PATH, `workflow run ${index} path`);
   trustedWorkflowName(run.name, `workflow run ${index} name`);
   exactString(asRecord(run.repository).full_name, REPOSITORY, `workflow run ${index} repository`);
@@ -866,9 +874,24 @@ export async function waitForBaseImagePublication(
   const workflowId = validateWorkflow(
     await request(`/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}`),
   );
-  const runsPath = `/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}/runs?branch=${MAIN_BRANCH}&per_page=100`;
+  const branches = options.branches ?? [MAIN_BRANCH];
+  if (branches.length === 0 || new Set(branches).size !== branches.length) {
+    throw new Error("base-image publication branches must be distinct and non-empty");
+  }
   while (true) {
-    const runs = await collectPublicationRuns(request, runsPath, options.history);
+    const workflowRuns: unknown[] = [];
+    for (const branch of branches) {
+      const runsPath = `/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}/runs?branch=${branch}&per_page=100`;
+      const listing = await collectPublicationRuns(request, runsPath, options.history);
+      if (
+        !Array.isArray(listing.workflow_runs) ||
+        Number(listing.total_count) !== listing.workflow_runs.length
+      ) {
+        throw new Error("workflow run listing is incomplete");
+      }
+      workflowRuns.push(...listing.workflow_runs);
+    }
+    const runs = { total_count: workflowRuns.length, workflow_runs: workflowRuns };
     const excludedRunIds = new Set<number>();
     const select = () =>
       selectPublicationRun(runs, options.history, workflowId, {
@@ -1125,9 +1148,11 @@ export async function main(argv = process.argv.slice(2), env = process.env): Pro
   if (env.GITHUB_REPOSITORY !== REPOSITORY) {
     throw new Error(`GITHUB_REPOSITORY must be ${REPOSITORY}`);
   }
-  if (env.GITHUB_REF !== "refs/heads/main") {
-    throw new Error("GITHUB_REF must be refs/heads/main");
+  if (env.GITHUB_REF !== "refs/heads/main" && env.GITHUB_REF !== "refs/heads/v0") {
+    throw new Error("GITHUB_REF must be refs/heads/main or refs/heads/v0");
   }
+  const branches: readonly PublicationBranch[] =
+    env.GITHUB_REF === "refs/heads/v0" ? ["v0", MAIN_BRANCH] : [MAIN_BRANCH];
   if (!isBaseImagePublicationEvent(env.GITHUB_EVENT_NAME)) {
     throw new Error("GITHUB_EVENT_NAME must be push or workflow_dispatch");
   }
@@ -1154,6 +1179,7 @@ export async function main(argv = process.argv.slice(2), env = process.env): Pro
   });
   const run = await waitForBaseImagePublication({
     history,
+    branches,
     request: (path, budgetMs) => githubRequest(path, token, { budgetMs }),
     requireWorkflowSuccess: requireManagedImagePublication === "1",
     selectNearestSuccessfulRun: selectNearestSuccessfulRun === "1",

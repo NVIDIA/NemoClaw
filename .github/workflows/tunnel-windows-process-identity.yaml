@@ -18,6 +18,7 @@ on:
   push:
     branches:
       - main
+      - v0
     paths:
       - ".github/workflows/tunnel-windows-process-identity.yaml"
       - ".github/actions/setup-reviewed-npm/**"

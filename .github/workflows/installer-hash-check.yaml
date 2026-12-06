@@ -22,7 +22,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
   push:
-    branches: [main]
+    branches: [main, v0]
   schedule:
     # Weekly fallback in case upstream changes between PRs
     - cron: "30 9 * * 1"

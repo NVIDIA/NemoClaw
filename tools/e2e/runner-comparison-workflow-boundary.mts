@@ -11,7 +11,7 @@ export const RUNNER_COMPARISON_FINALIZE_STEP = "Finalize runner comparison telem
 export const RUNNER_COMPARISON_COMMAND = "npx tsx tools/e2e/runner-comparison.mts";
 
 const TRUSTED_MAIN_GUARD =
-  "github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.checkout_sha == ''";
+  "github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.checkout_sha == ''";
 const MCP_AGENT_GUARD = "(matrix.agent == 'hermes' || matrix.agent == 'deepagents')";
 const ORDINARY_INITIALIZE_GUARD = `\${{ ${TRUSTED_MAIN_GUARD} }}`;
 const ORDINARY_FINALIZE_GUARD = `\${{ always() && ${TRUSTED_MAIN_GUARD} }}`;

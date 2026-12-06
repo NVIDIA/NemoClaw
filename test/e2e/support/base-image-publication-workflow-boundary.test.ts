@@ -131,6 +131,7 @@ describe("base-image publication workflow boundary (#7372)", () => {
       env: {
         EXPECTED_SHA: mode.expected_sha,
         PUBLICATION_HISTORY_ALLOW_NON_HEAD: mode.allow_non_head,
+        PUBLICATION_REF: "refs/heads/main",
         SELECT_NEAREST_SUCCESSFUL_PUBLICATION: mode.select_nearest_successful,
       },
     });
@@ -153,7 +154,9 @@ describe("base-image publication workflow boundary (#7372)", () => {
 
   it.each([
     ["push to main", "push", "", "refs/heads/main", "0", "c".repeat(40), "0"],
+    ["push to v0", "push", "", "refs/heads/v0", "0", "c".repeat(40), "0"],
     ["manual main", "workflow_dispatch", "", "refs/heads/main", "0", "c".repeat(40), "1"],
+    ["manual v0", "workflow_dispatch", "", "refs/heads/v0", "0", "c".repeat(40), "1"],
     [
       "controller-selected PR",
       "workflow_dispatch",
