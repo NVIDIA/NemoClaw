@@ -56,6 +56,7 @@ import * as registry from "../../state/registry";
 import {
   assertSandboxDestroyCommandAvailable,
   confirmSandboxDestroy,
+  printRetainedBackupLocation,
 } from "./destroy-confirmation";
 import {
   executeSandboxDestroy,
@@ -880,6 +881,11 @@ async function destroySandboxUnlocked(
     console.error(
       `  Diagnostic reference: retained recovery record ID${diagnosticRecordIds.includes(",") ? "s" : ""} ${diagnosticRecordIds}.`,
     );
+    // The user's files may exist only in the pre-upgrade backup (#14323), so name it here.
+    printRetainedBackupLocation(
+      sandboxName,
+      registeredSandbox ? registryAuthority.gatewayPort : null,
+    );
     requestSandboxDestroyExit(1);
   }
   const retainedSandboxIdentityFingerprint =
@@ -1441,7 +1447,7 @@ async function destroySandboxUnlocked(
       const detail = error instanceof Error ? error.message : String(error);
       defaultDestroyWarn(
         `Sandbox deletion succeeded, but the Model Router teardown did not complete: ${detail}. ` +
-          `Inspect the listener before the next Model Router onboarding and stop only a process ` +
+          `Inspect the listener before retrying cleanup and stop only a process ` +
           `that still owns the matching port and model-router command line.`,
       );
     }

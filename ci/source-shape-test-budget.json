@@ -2,6 +2,21 @@
   "maxSourceShapeCases": 0,
   "sourceShapeContractExceptions": [
     {
+      "file": "test/generation/post-merge-docs-v1.test.ts",
+      "test": "validates the candidate before review and publishes only the reviewed patch",
+      "category": "security"
+    },
+    {
+      "file": "test/generation/post-merge-docs-v1.test.ts",
+      "test": "runs v1 code only in the job without the inference credential",
+      "category": "security"
+    },
+    {
+      "file": "test/repository/colossus-connectivity-registration.test.ts",
+      "test": "keeps default-branch SSH registration non-executing",
+      "category": "security"
+    },
+    {
       "file": "test/repository/dockerignore-security-contract.test.ts",
       "test": "excludes secret-bearing names at every directory depth",
       "category": "security"
@@ -313,7 +328,7 @@
     },
     {
       "file": "test/automation/pull-requests/pr-workflow-contract.test.ts",
-      "test": "verifies changed Hugging Face catalog references without credentials",
+      "test": "routes security guidance and model references through credential-free checks",
       "category": "security"
     },
     {
@@ -505,6 +520,16 @@
       "file": "test/automation/e2e/platform-vitest-main-workflow.test.ts",
       "test": "budgets WSL shard 1 for serial live tests, cleanup and evidence upload",
       "category": "compatibility"
+    },
+    {
+      "file": "test/repository/code-scanning-workflow.test.ts",
+      "test": "preserves complete JavaScript coverage across disjoint query partitions",
+      "category": "security"
+    },
+    {
+      "file": "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+      "test": "refreshes admission through the configured %s review handoff after %s",
+      "category": "security"
     }
   ]
 }

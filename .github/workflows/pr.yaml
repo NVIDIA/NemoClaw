@@ -31,7 +31,7 @@ jobs:
     permissions:
       pull-requests: read
     outputs:
-      code: ${{ steps.filter.outputs.code }}
+      code: ${{ steps.filter.outputs.code == 'true' || steps.filter.outputs.security_review == 'true' }}
       hugging_face_models: ${{ steps.filter.outputs.hugging_face_models }}
     steps:
       - name: Checkout
@@ -51,6 +51,8 @@ jobs:
               - '!docs/**'
               - '!fern/docs.yml'
               - '!fern/assets/**'
+            security_review:
+              - '.agents/skills/nemoclaw-maintainer-security-code-review/SKILL.md'
             hugging_face_models:
               - '{managed-inference/models/**,src/lib/inference/serving/catalog-loader.ts,src/lib/inference/serving/generate-catalog.ts,src/lib/inference/serving/hugging-face-model-verification.ts,tools/managed-inference/verify-hugging-face-models.ts,package.json,package-lock.json}'
 
@@ -139,13 +141,28 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
@@ -176,11 +193,16 @@ jobs:
           cache: false
           rustflags: ""
 
-      - name: Verify exported defaults with the pinned v1 consumer
+      - name: Set up the pinned v1 protoc
+        uses: ./.github/actions/setup-v1-protoc
+
+      - name: Verify config exports with the pinned v1 consumer
         env:
           NEMOCLAW_RUN_V1_CONFIG_COMPATIBILITY: "1"
+          # One v1 extraction and Cargo build shared by every test file in this step.
+          NEMOCLAW_V1_CONSUMER_CACHE_DIR: ${{ runner.temp }}/v1-consumer
           RUSTUP_TOOLCHAIN: 1.98.1
-        run: ./node_modules/.bin/vitest run --project cli src/lib/domain/config/verify-export-defaults.test.ts src/lib/domain/config/verify-export-observability.test.ts
+        run: ./node_modules/.bin/vitest run --project cli src/lib/domain/config/verify-export-defaults.test.ts src/lib/domain/config/verify-export-observability.test.ts src/lib/domain/config/export-v1-current.test.ts src/lib/domain/config/verify-export-policy.test.ts src/lib/adapters/config/live-export-source-vllm.test.ts src/lib/adapters/config/live-export-source-ollama.test.ts
 
   hugging-face-models:
     needs: changes
@@ -243,13 +265,28 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/npm-diagnostics.sh
             scripts/lib/openclaw-npm-remediation.mts
@@ -304,7 +341,7 @@ jobs:
               and .status == "completed" and .conclusion == "success"
               and ((.event == "pull_request_target" and .head_sha == $sha
                 and any(.pull_requests[]?; .number == $pr and .head.sha == $sha and .base.sha == $base))
-                or (.event == "issue_comment" and .head_branch == "main"))
+                or (.event == "workflow_run" and .head_branch == "main"))
             else
               (.path | split("@")[0]) == ".github/workflows/main.yaml" and .head_branch == "main"
               and (.event == "push" or .event == "workflow_dispatch")
@@ -390,7 +427,21 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/check-dist-sourcemaps.mts
@@ -398,6 +449,7 @@ jobs:
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
@@ -471,13 +523,28 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
@@ -510,7 +577,7 @@ jobs:
             nemoclaw/package-lock.json
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Install dependencies
         run: bash .trusted-ci-actions/.github/actions/ci-install-dependencies.sh
@@ -548,13 +615,28 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
@@ -579,17 +661,33 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
+      - name: Checkout trusted npm audit controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .trusted-npm-audit
+          persist-credentials: false
+
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
           persist-credentials: false
 
       - name: Audit reviewed production npm graphs
-        uses: ./.github/actions/ci-reviewed-npm-audit
+        uses: ./.trusted-npm-audit/.github/actions/ci-reviewed-npm-audit
         with:
-          target-root: ${{ github.workspace }}
+          sdk-admission-token: ${{ github.token }}
+          sdk-admission-pr-number: ${{ github.event.pull_request.number }}
+          sdk-admission-candidate-sha: ${{ github.event.pull_request.head.sha }}
+          sdk-admission-base-sha: ${{ github.event.pull_request.base.sha }}
+          target-root: ${{ github.workspace }}/candidate
           report-dir: artifacts/reviewed-npm-audit
           cache-directory: ${{ runner.temp }}/reviewed-npm-audit-cache
 
@@ -618,6 +716,14 @@ jobs:
 
       - name: Install reviewed npm
         uses: ./.github/actions/setup-reviewed-npm
+
+      - name: Prove runner npm archive handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm_root="$(npm root --global)/npm"
+          node test/helpers/ci-npm-archive-proof.mts "$npm_root"
+          node test/helpers/managed-npm-archive-proof.mts "$npm_root"
 
       - name: Install test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
@@ -686,13 +792,28 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
@@ -828,13 +949,28 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts
@@ -890,13 +1026,28 @@ jobs:
             scripts/audit-reviewed-npm-graph.mts
             scripts/lib/bundled-npm-package.mts
             scripts/lib/patch-bundled-npm-undici.mts
+            scripts/lib/patch-npm-archive-ingress.mts
+            scripts/lib/managed-tar8.mts
+            scripts/lib/npm-tar8-migration.mts
+            scripts/lib/openclaw-tar8-backup-reader.mts
+            scripts/lib/openclaw-tar8-bootstrap.mts
+            scripts/lib/openclaw-tar8-library.mts
+            scripts/lib/openclaw-tar8-migration.mts
+            scripts/lib/openclaw-tar8-worker-reader.mts
+            scripts/lib/managed-archive.mts
+            scripts/lib/validate-managed-archive.py
+            scripts/lib/managed-worker-archive.mts
+            scripts/lib/managed-backup-archive.mts
+            scripts/lib/patch-openclaw-archive-ingress.mts
             scripts/lib/remediate-openclaw-runtime-dependencies.mts
+            scripts/patch-bundled-npm-tar.mts
             scripts/lib/patch-openclaw-dependency-overrides.mts
             scripts/lib/reviewed-npm-identity.mts
             scripts/checks/prepare-ci-npm-install.mts
             scripts/lib/reviewed-ci-npm-install.mts
             scripts/checks/candidate-openshell-sdk.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
             scripts/lib/openclaw-npm-remediation.mts
             scripts/lib/reviewed-npm-archive.mts

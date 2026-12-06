@@ -126,12 +126,49 @@ Endpoint-shape and shared-gateway compatibility checks still apply.
 
 ## Recreate a Deep Agents Sandbox
 
-Deep Agents uses fresh sandbox recreation for provider changes.
-The recreation validates the provider and rewrites `/sandbox/.deepagents/config.toml` with the OpenShell route.
+Named recreation replaces the sandbox after backing up its native home.
+For a managed image, when NemoClaw can verify that the requested provider or model differs from the recorded selection, it restores saved state while keeping the replacement's generated `/sandbox/.deepagents/config.toml`.
+This prevents saved model and endpoint preferences from overriding the new selection.
+The backup retains the previous configuration for manual recovery of custom settings.
+Review [shared-gateway effects](#account-for-shared-gateways) before selecting a shared route.
+
+Record your existing default sandbox's name before starting.
+Onboarding selects the requested sandbox as the default before final verification.
+A later verification failure can leave that default changed.
+Recreate the named sandbox and choose the requested provider and model:
 
 ```bash
 $$nemoclaw onboard --fresh --name <sandbox-name> --recreate-sandbox
 ```
+
+NemoClaw refuses this configuration preservation before deleting the source if the archived `.deepagents` directory is a symbolic link.
+Resolve the reported error before retrying.
+For unchanged or unverifiable selections, or custom images, recreation restores the saved configuration.
+If restored preferences conflict with the requested selection, validation stops before NemoClaw updates the registry.
+The replacement still exists, but its live route is unverified.
+Keep the backup and follow the printed recovery instructions.
+Do not rebuild that replacement without verified registry metadata.
+
+## Validate a Different Deep Agents Selection
+
+After the onboarding attempt, restore your previous default if it changed:
+
+```bash
+$$nemoclaw use <previous-default-sandbox-name>
+```
+
+After successful onboarding, inspect the recreated sandbox's route:
+
+```bash
+$$nemoclaw <sandbox-name> status
+$$nemoclaw <sandbox-name> inference get
+```
+
+Require the output to report the requested provider and model.
+Complete [Verify the Sandbox Inference Route](../validate-inference/verify-inference-route) using the recreated sandbox name for each command.
+Use the named `inference get` command above instead of the default-sandbox form.
+After validation succeeds, follow [Choose the Default Sandbox](../../manage-sandboxes/operate-sandboxes/run-deep-agents-code#choose-the-default-sandbox) to select it.
+If validation fails, keep the backup and follow the reported recovery instructions.
 
 </AgentOnly>
 

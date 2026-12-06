@@ -163,7 +163,7 @@ const EXCEPTION_KEYS = new Set([
 ]);
 const NEMOCLAW_TRACKING_URL = /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/(?:issues|pull)\/\d+$/u;
 const ADVISORY_ID = /^(?:GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4}|CVE-\d{4}-\d+|NPM-\d+)$/u;
-const GRAPH_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+const GRAPH_ID = /^[a-z0-9]+(?:-(?:[a-z0-9]+|[0-9]+\.[0-9]+\.[0-9]+))*$/u;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const MAX_EXCEPTION_LIFETIME_DAYS = 30;
 const GHSA_ID_IN_URL = /GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}/gi;
@@ -917,6 +917,48 @@ function vulnerabilityEntries(
   );
 }
 
+function affectedInstalledVersion(version: string, range: unknown): boolean {
+  const release = "(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)";
+  const versionPattern = new RegExp(`^${release}$`, "u");
+  const comparatorPattern = new RegExp(`^(<=|>=|<|>|=)?${release}$`, "u");
+  const installed = versionPattern.exec(version)?.slice(1).map(Number);
+  if (!installed || installed.some((part) => !Number.isSafeInteger(part))) {
+    throw new Error("npm audit installed version is not a supported release version");
+  }
+  if (typeof range !== "string" || range.trim() === "") {
+    throw new Error("npm audit advisory has a missing or invalid affected range");
+  }
+  // Validate the complete range before excluding a finding. Unknown syntax must fail closed.
+  const comparators = range
+    .trim()
+    .split(/\s+/u)
+    .map((value) => {
+      const match = comparatorPattern.exec(value);
+      const bound = match?.slice(2).map(Number);
+      if (!match || !bound || bound.some((part) => !Number.isSafeInteger(part))) {
+        throw new Error("npm audit advisory has an unsupported affected range");
+      }
+      return { operator: match[1] ?? "=", bound };
+    });
+  return comparators.every(({ operator, bound }) => {
+    const difference =
+      installed.map((part, index) => Math.sign(part - bound[index])).find((part) => part !== 0) ??
+      0;
+    switch (operator) {
+      case "<":
+        return difference < 0;
+      case "<=":
+        return difference <= 0;
+      case ">":
+        return difference > 0;
+      case ">=":
+        return difference >= 0;
+      default:
+        return difference === 0;
+    }
+  });
+}
+
 function directBlockingFindings(
   report: Record<string, unknown>,
   directory: string,
@@ -943,13 +985,14 @@ function directBlockingFindings(
       }
       if (SEVERITIES.indexOf(severity as Severity) < thresholdIndex) continue;
       const id = advisoryId(advisory);
-      const ids = directIdsByPackage.get(packageName) ?? new Set<string>();
-      ids.add(id);
-      directIdsByPackage.set(packageName, ids);
       for (const node of entry.nodes) {
         if (typeof node !== "string")
           throw new Error(`npm audit finding ${packageName} has an invalid node`);
         const version = installedVersion(directory, node, packageName);
+        if (!affectedInstalledVersion(version, advisory.range)) continue;
+        const ids = directIdsByPackage.get(packageName) ?? new Set<string>();
+        ids.add(id);
+        directIdsByPackage.set(packageName, ids);
         direct.set(`${id}:${packageName}:${version}`, {
           advisory: id,
           installedVersion: version,

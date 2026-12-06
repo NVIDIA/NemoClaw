@@ -6,7 +6,7 @@
 # Layers PR-specific code (plugin, config, startup script) on top of the
 # pre-built Hermes base image. Mirrors the OpenClaw Dockerfile structure.
 
-ARG BASE_IMAGE=ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@sha256:4574777698fa65e270f53ee4c6fca90640cc89867e7dcc726c2ca03429d4ed8b
+ARG BASE_IMAGE=ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@sha256:fd4c0fafa288b6e29911e928a75487fd3c821b7ab2e4bc0eed92fb275f392e3d
 ARG NEMOCLAW_CORPORATE_CA_B64=
 ARG NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION=0
 # BuildKit supplies this automatic platform argument. The Portable staged
@@ -45,16 +45,17 @@ COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery
 COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/mcp-tool-discovery.bundle /opt/mcp-tool-discovery-runtime/dist/mcp-tool-discovery.mjs
 
 FROM scratch AS managed-startup-runtime-builder
-COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-direct-image-runtime.bundle /out/managed-startup-image-runtime.cjs
+COPY agents/hermes/managed-startup-image-runtime.bundle /out/managed-startup-image-runtime.cjs
 
 FROM scratch AS hermes-npm-patch-payload
 
 COPY --from=reviewed-npm-archive /npm-12.0.2.tgz /scripts/npm-12.0.2.tgz
-COPY tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-7.5.21.tgz /scripts/nemoclaw-bundled-npm-tar.tgz
+ADD --checksum=sha256:025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba https://registry.npmjs.org/tar/-/tar-8.1.0.tgz /scripts/nemoclaw-bundled-npm-tar.tgz
 COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts
 COPY scripts/lib/bundled-npm-package.mts /scripts/lib/bundled-npm-package.mts
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts
 COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts /scripts/lib/
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/npm-tar8-migration.mts scripts/lib/managed-tar8.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/patch-bundled-npm-tar.mts /scripts/patch-bundled-npm-tar.mts
 COPY scripts/lib/reviewed-npm-audit.mts /scripts/lib/reviewed-npm-audit.mts
 COPY scripts/lib/reviewed-npm-identity.mts /scripts/lib/reviewed-npm-identity.mts
@@ -71,13 +72,15 @@ COPY --from=switchyard-verified /opt/nemo-relay/plugins/switchyard/ /opt/nemo-re
 # Copying a scratch /tmp would replace the runtime's sticky writable mode.
 COPY scripts/security/standalone-security-package-inventory.mts /opt/nemoclaw-security/scripts/security/security-package-inventory.mts
 
-COPY agents/hermes/plugin/__init__.py agents/hermes/plugin/plugin.yaml /opt/nemoclaw-hermes-plugin/
+COPY agents/hermes/plugin/__init__.py agents/hermes/plugin/plugin.yaml agents/hermes/plugin/switchyard_events.py /opt/nemoclaw-hermes-plugin/
 # Channel-owned Google Chat runtime asset, loaded by the plugin beside its own
 # __init__.py.
 COPY src/lib/messaging/channels/googlechat/runtime/hermes-adapter.py /opt/nemoclaw-hermes-plugin/googlechat_adapter.py
 COPY agents/hermes/generate-config.ts agents/hermes/check-native-credentials.ts /opt/nemoclaw-hermes-config/
 COPY agents/hermes/config/ /opt/nemoclaw-hermes-config/config/
 COPY agents/hermes/image-build-probes.py agents/hermes/finalize-image-layout.sh /opt/nemoclaw-hermes-config/
+COPY agents/hermes/qualify-switchyard-judge.py /opt/nemoclaw-hermes-config/qualify-switchyard-judge.py
+COPY agents/hermes/switchyard-preflight.py agents/hermes/install-switchyard.py /opt/nemoclaw-hermes-config/
 COPY agents/hermes/a2a-neutral.patch agents/hermes/patch-gateway-runtime-metadata.py /opt/nemoclaw-hermes-config/
 COPY agents/hermes/patch-gateway-process-identity.py /opt/nemoclaw-hermes-config/patch-gateway-process-identity.py
 COPY agents/hermes/patch-mcp-http-proxy.py /opt/nemoclaw-hermes-config/patch-mcp-http-proxy.py
@@ -99,12 +102,14 @@ COPY src/lib/inference/native-local/agent-config.ts /src/lib/inference/native-lo
 COPY src/lib/core/endpoint-url-safety.ts /src/lib/core/
 COPY src/lib/messaging/ /src/lib/messaging/
 COPY scripts/lib/openclaw-npm-remediation.mts /scripts/lib/openclaw-npm-remediation.mts
+COPY scripts/lib/verify-openclaw-official-plugin.mts /scripts/lib/verify-openclaw-official-plugin.mts
 
 FROM scratch AS hermes-runtime-payload
 
 # The base uses temporary mounts for these probes. The final image also runs
 # them after materializing its dependencies; Portable requires copied inputs.
 COPY agents/hermes/dependency-security-probes.py /usr/local/libexec/nemoclaw-hermes-dependency-security.py
+COPY agents/hermes/messaging-constraints.py /usr/local/libexec/nemoclaw-hermes-messaging-constraints.py
 COPY agents/hermes/sharp-security-probes.mts /usr/local/libexec/nemoclaw-hermes-sharp-security.mts
 
 COPY --from=mcp-tool-discovery-runtime /opt/mcp-tool-discovery-runtime/dist/ /usr/local/lib/nemoclaw/mcp-tool-discovery-runtime/
@@ -134,7 +139,6 @@ FROM scratch AS hermes-wrapper-payload
 COPY agents/hermes/hermes-wrapper.py /usr/local/lib/nemoclaw/hermes-wrapper.py
 COPY agents/hermes/validate-cli-adapter.py /usr/local/lib/nemoclaw/validate-hermes-cli-adapter.py
 COPY agents/hermes/hermes-cli-adapter-v1.json /usr/local/share/nemoclaw/hermes-cli-adapter-v1.json
-
 
 # Fetch the managed capability wheels outside RUN instructions so
 # both the standard build and the protected --network none rebuild install the
@@ -286,7 +290,7 @@ RUN rm /scripts/npm-12.0.2.tgz \
 # base freshness. Reassert the idempotent npm-private node-tar fix from the
 # locked cache seed so protected rebuilds remain network-disabled.
 RUN node /scripts/patch-bundled-npm-tar.mts \
-      --npm-root /usr/local/lib/node_modules/npm \
+      --npm-root /usr/local/lib/node_modules/npm --managed \
       --archive /scripts/nemoclaw-bundled-npm-tar.tgz
 
 # Reassert the npm-private brace-expansion fix for the final filesystem.
@@ -316,6 +320,8 @@ RUN if [ -f /usr/local/share/nemoclaw/corporate-ca.pem ]; then \
     fi; \
     node /scripts/lib/patch-bundled-npm-undici.mts \
       --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 
 # Published base images can lag Dockerfile.base while local feature branches
 # still layer this final image on top. Invalid state: the selected base has
@@ -426,6 +432,7 @@ RUN find /opt/nemoclaw-hermes-config -type d -exec chmod 755 {} + \
     && chmod 444 /src/lib/hermes-managed-route.ts /src/lib/hermes-switchyard-routing.ts /src/lib/tool-disclosure.ts /src/lib/providerless-inference.ts /src/lib/inference-credential.ts \
     && chmod 444 /scripts/lib/reviewed-npm-archive.mts /scripts/lib/bundled-npm-package.mts \
         /scripts/lib/openclaw-npm-remediation.mts /scripts/lib/reviewed-npm-audit.mts \
+        /scripts/lib/verify-openclaw-official-plugin.mts \
         /scripts/lib/reviewed-npm-identity.mts \
         /scripts/patch-bundled-npm-brace-expansion.mts /scripts/lib/patch-bundled-npm-ip-address.mts \
         /scripts/patch-bundled-npm-tar.mts /scripts/upgrade-bundled-npm.mts \
@@ -857,7 +864,8 @@ COPY --from=hermes-wrapper-payload / /
 RUN test -x /usr/bin/python3 \
     || { echo "ERROR: /usr/bin/python3 missing or not executable; hermes-wrapper shebang would ENOEXEC" >&2; exit 1; }; \
     /opt/hermes/.venv/bin/python -I \
-        /opt/nemoclaw-hermes-config/image-build-probes.py compatibility-retirement
+        /opt/nemoclaw-hermes-config/image-build-probes.py compatibility-retirement \
+    && install -o root -g root -m 0444 /dev/null /usr/local/share/nemoclaw/hermes-switchyard.lock
 # hadolint ignore=DL4006
 RUN printf '%s  %s\n' \
         "$NEMOCLAW_HERMES_WRAPPER_SHA256" /usr/local/lib/nemoclaw/hermes-wrapper.py \
@@ -964,7 +972,9 @@ RUN unset SSL_CERT_FILE REQUESTS_CA_BUNDLE; \
       export SSL_CERT_FILE=/usr/local/share/nemoclaw/corporate-ca.pem; \
       export REQUESTS_CA_BUNDLE=/usr/local/share/nemoclaw/corporate-ca.pem; \
     fi; \
-    node /src/lib/messaging/applier/build/messaging-build-applier.mts --agent hermes --phase agent-install
+    /opt/hermes/.venv/bin/python -I /usr/local/libexec/nemoclaw-hermes-messaging-constraints.py \
+        > /usr/local/share/nemoclaw/hermes-messaging-constraints.txt \
+    && node /src/lib/messaging/applier/build/messaging-build-applier.mts --agent hermes --phase agent-install
 
 # Managed images have no serialized messaging plan. Install their complete
 # reviewed package union from the selected wheel stage. Portable Podman uses the

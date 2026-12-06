@@ -9,8 +9,8 @@ keywords: ["switch nemoclaw model", "change inference model", "nemoclaw inferenc
 content:
   type: "how_to"
 ---
-Change the model on an existing provider route with a runtime update or a fresh sandbox recreation.
-The command requires both the provider and model even when the provider does not change.
+Change the model with the runtime update or recreation workflow for your agent.
+Runtime updates require both the provider and model even when the provider does not change.
 
 ## Check the Current Route
 
@@ -72,21 +72,18 @@ When it cannot resolve a value, NemoClaw omits the field so Hermes can discover 
 
 <AgentOnly variant="deepagents">
 
-Deep Agents uses the fresh recreation path for model changes.
-This path keeps the OpenShell route and `/sandbox/.deepagents/config.toml` aligned.
-
-```bash
-$$nemoclaw onboard --fresh --name <sandbox-name> --recreate-sandbox
-```
-
-To validate a new model before replacing the current sandbox, onboard it under a new name and make it the default after validation.
+Deep Agents has no runtime `inference set` path.
+For a managed image, named recreation keeps the replacement's generated configuration when NemoClaw can verify a provider or model change from the recorded selection.
+It restores the remaining saved state and retains the previous `/sandbox/.deepagents/config.toml` in the backup for manual recovery of custom settings.
+Follow [Recreate a Deep Agents Sandbox](switch-providers#recreate-a-deep-agents-sandbox) to change the selection under the same sandbox name.
+Then follow [Validate a Different Deep Agents Selection](switch-providers#validate-a-different-deep-agents-selection) to verify the route and restore the previous default if onboarding changed it.
 
 </AgentOnly>
 
 ## Account for Shared Gateways
 
 Shared-route sandboxes on one gateway use one live route, even when NemoClaw records different intended routes for them.
-This applies to retained legacy, custom, local, and Model Router shared routes.
+This applies to retained legacy, custom, and local shared routes.
 Review [Use Shared Gateway Routes](use-shared-gateway-routes) before changing a model that another registered sandbox shares.
 For shared-route selections, runtime `inference set` stops when provider identity conflicts or required route metadata is incomplete.
 Native model changes affect only the selected sandbox and do not change the shared gateway route.

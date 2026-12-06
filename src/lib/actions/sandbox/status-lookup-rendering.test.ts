@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import * as rebuildRecreateJournal from "./rebuild-recreate-journal";
 import { printSandboxGatewayLookupStatus } from "./status-lookup-rendering";
 
 function captureConsoleLog(): { lines: () => string; restore: () => void } {
@@ -345,5 +346,68 @@ describe("printNonReadySandboxPhaseGuidance (#7222)", () => {
     expect(text).not.toContain("is stuck");
     expect(text).not.toContain("nemoclaw beta start");
     expect(text).not.toContain("nemoclaw beta rebuild");
+  });
+});
+
+describe("missing sandbox guidance (#14323)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  async function printMissing(): Promise<string> {
+    const cap = captureConsoleLog();
+    try {
+      const printing = printSandboxGatewayLookupStatus({
+        sandboxName: "upg-old",
+        registered: true,
+        lookup: { state: "missing" },
+        phase: null,
+        openshellDriver: "docker",
+        dockerRuntime: null,
+        dockerRuntimeDown: false,
+        effectivePreflight: {
+          failure: null,
+          failureLayer: null,
+          suppressInferenceProbe: false,
+          exitCode: 0,
+        },
+      } as Parameters<typeof printSandboxGatewayLookupStatus>[0]);
+      await expect(printing).rejects.toThrow("requested exit 1");
+      return cap.lines();
+    } finally {
+      cap.restore();
+    }
+  }
+
+  it("names rebuild --yes when an interrupted rebuild kept its backup", async () => {
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockReturnValue({
+      kind: "resumable",
+    });
+
+    expect(await printMissing()).toContain(
+      "Run `nemoclaw upg-old rebuild --yes` to recreate it from that backup.",
+    );
+  });
+
+  it("keeps the generic guidance when no interrupted rebuild backup exists", async () => {
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockReturnValue({
+      kind: "none",
+    });
+
+    const output = await printMissing();
+    expect(output).not.toContain("rebuild --yes");
+    expect(output).toContain("nemoclaw upg-old destroy --yes");
+  });
+
+  it("shows marker repair guidance instead of destroy for unverified recovery", async () => {
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockReturnValue({
+      kind: "unverified",
+      detail:
+        "Rebuild recovery marker at '/b/m' is invalid or unreadable. Recovery remains at '/b'.",
+    });
+
+    const output = await printMissing();
+    expect(output).toContain("Recovery remains at '/b'.");
+    expect(output).toContain("Do not run `nemoclaw upg-old destroy` until it is resolved.");
+    expect(output).not.toContain("destroy --yes");
+    expect(output).not.toContain("rebuild --yes");
   });
 });

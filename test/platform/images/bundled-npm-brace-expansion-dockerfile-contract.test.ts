@@ -34,15 +34,16 @@ const copySource = "scripts/patch-bundled-npm-brace-expansion.mts";
 const copyDestination = "/scripts/patch-bundled-npm-brace-expansion.mts";
 const patchInstruction = "node /scripts/patch-bundled-npm-brace-expansion.mts";
 const npmRootArguments = ["--npm-root", "/usr/local/lib/node_modules/npm"] as const;
+const managedTarArguments = [...npmRootArguments, "--managed"] as const;
 const hermesTarCacheSeedArguments = [
-  ...npmRootArguments,
+  ...managedTarArguments,
   "--archive",
   "/scripts/nemoclaw-bundled-npm-tar.tgz",
 ] as const;
 const tarPatchArgumentsByDockerfile = {
-  Dockerfile: npmRootArguments,
+  Dockerfile: managedTarArguments,
   "agents/hermes/Dockerfile": hermesTarCacheSeedArguments,
-  "agents/langchain-deepagents-code/Dockerfile": npmRootArguments,
+  "agents/langchain-deepagents-code/Dockerfile": managedTarArguments,
 } as const;
 const tarPatchCountByDockerfile = {
   Dockerfile: 2,

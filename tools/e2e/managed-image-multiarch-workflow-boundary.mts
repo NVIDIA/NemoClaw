@@ -65,7 +65,7 @@ const REVIEWED_EXECUTION_STEP_NAMES = [
   "Run every exact managed-image contract directly",
 ] as const;
 const REVIEWED_EXECUTION_SURFACE_SHA256 =
-  "8f86d0831c96495bd5b22905298198e5b4952929221c0d3efaae16dfba37fbcf";
+  "8f77fa13c8d37402a5d31bf4e396ff87045bb1fa9fc274cd637cf9f8d469149e";
 const CANDIDATE_CLI_BUILD_RUN = [
   "set -euo pipefail",
   "[[ ! -e dist && ! -L dist && ! -e nemoclaw/dist && ! -L nemoclaw/dist ]] || {",

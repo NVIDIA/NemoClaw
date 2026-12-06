@@ -10,6 +10,7 @@ const dockerMocks = vi.hoisted(() => ({
 vi.mock("../adapters/docker", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../adapters/docker")>()),
   dockerCapture: dockerMocks.capture,
+  dockerRun: (...args: unknown[]) => ({ status: 0, stdout: dockerMocks.capture(...args) }),
 }));
 
 import { openClawBaseImageHasSecurityInventory } from "./base-image";
@@ -49,7 +50,12 @@ describe("OpenClaw sandbox base image validation", () => {
     expect(probe).toContain('"perl-base=5.44.0-1nemoclaw1"');
     expect(probe).toContain('"perl=5.44.0-1nemoclaw1"');
     expect(probe).toContain('"libevent-core-2.1-7t64=2.1.13-stable-1"');
-    expect(options).toEqual({ ignoreError: true, timeout: 20_000 });
+    expect(options).toEqual({
+      ignoreError: true,
+      suppressOutput: true,
+      timeout: 20_000,
+      encoding: "utf-8",
+    });
   });
 
   it("rejects a base that predates the security inventory", () => {
