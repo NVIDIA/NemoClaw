@@ -51,6 +51,8 @@ mod macos_signatures;
 mod release_bundles;
 #[cfg(unix)]
 mod release_gate;
+#[path = "release_notes.rs"]
+mod release_notes;
 #[path = "release_pins.rs"]
 mod release_pins;
 #[path = "schema.rs"]

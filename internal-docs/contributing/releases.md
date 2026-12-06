@@ -39,7 +39,7 @@ The [staging workflow](../../.github/workflows/release.yml):
 1. Finds the latest commit in the tag's `v1` history with per-commit images, and checks with `nemoclaw-build changes images` that nothing since could change them; otherwise it builds and checks the images at the tag.
 2. Builds the vLLM, Ollama, and llama.cpp runtime images on each native platform; their builds are reproducible.
 3. Joins each image's ARM64 and AMD64 images into one index at `ghcr.io/nvidia/nemoclaw/v1/<image>:<tag>`, without rebuilding.
-4. Creates a draft release listing every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Rerunning the workflow updates the draft; a published release is never changed.
+4. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Rerunning the workflow updates the draft; a published release is never changed.
 
 Only users with push access see a draft release, and the `v1` packages stay internal.
 
@@ -186,6 +186,24 @@ On Windows, SmartScreen doesn't check programs that another program starts, so O
 
 [`signing-inventory.sh`](../../.github/scripts/signing-inventory.sh) holds this decision: both signing jobs and the evidence record select programs through it, and it fails on a program it doesn't classify, so a new program needs a decision before it can ship.
 
+## Support Matrix and Known Issues
+
+Each release's notes open with a support matrix and a link to its known issues in [Current Limits](../../docs/resources/limits.md), from [`.github/RELEASE_SUPPORT.md`](../../.github/RELEASE_SUPPORT.md) at the tag.
+`nemoclaw-build release-notes --tag <tag>` renders the file: it drops the comments and points each repository link at the tag.
+It fails when a link's file or anchor is missing at the tag, or when the file has no table or no link to Current Limits; staging then fails before it drafts the release.
+Preview the section from a checkout of the commit you plan to tag:
+
+```sh
+cargo run --locked -q -p nemoclaw-build -- release-notes --tag v0.1.1
+```
+
+Before tagging a release, update the file to describe that release: what it ships, the runs recorded with its artifacts, such as a first reply from its archive and images, and what the [live tests in CI](release-candidates.md#support-matrix) cover.
+Keep each claim within that evidence.
+Record a release candidate's results in the file before pushing the final tag, and check the rendered table and its links in the draft.
+
+Before it publishes a final release, the workflow renders the section again with the trusted controller, from the tag's files, and fails when the draft's notes don't contain it, such as after a hand edit changed it.
+Rerunning the staging workflow restores the notes.
+
 ## Version Pins
 
 Staging attaches `version-pins.json`, which `nemoclaw-build release-pins` writes from the tag's `versions.json` and the images staging pushed, in the format that [compatibility](../../docs/reference/compatibility.md#using-one-release-together) describes.
@@ -205,7 +223,7 @@ Docker deployments pull private images through `spec.registries`; Kubernetes dep
 ## Publishing
 
 Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and packages stay private.
-The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and the [provenance](#verifying-provenance) of every image, CLI archive, and `SHA256SUMS` is attested.
+The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, its notes carry the tag's [support matrix](#support-matrix-and-known-issues), the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and the [provenance](#verifying-provenance) of every image, CLI archive, and `SHA256SUMS` is attested.
 Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag.
 Publishing a draft by hand and package-administrator privileges bypass the workflow.
 An administrator handles package visibility changes; making a package public cannot be undone.
