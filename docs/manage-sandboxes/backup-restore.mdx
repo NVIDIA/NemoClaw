@@ -59,7 +59,7 @@ For Hermes hosted routes, NemoClaw preserves one non-secret credential reference
 When creating the backup, NemoClaw checks the source sandbox registration. It preserves the reference when the provider and endpoint match the registered route under the following rules.
 
 - NVIDIA Endpoints, OpenAI, Anthropic, Gemini, and OpenRouter use their fixed endpoint and credential variable. For NVIDIA Endpoints the reference is `${NVIDIA_INFERENCE_API_KEY}` and the endpoint is `https://integrate.api.nvidia.com/v1`.
-- Hermes Provider uses `${OPENAI_API_KEY}`. The endpoint is its default endpoint, or the endpoint returned by authenticated login when that is the endpoint registered for the sandbox.
+- Hermes Provider uses `${OPENAI_API_KEY}` at its default endpoint. If authenticated login returns a different endpoint, the backup keeps the reference only when a validated hosted provider attachment matches that endpoint. If the registration records only the nondefault endpoint, the backup strips the reference.
 - Other OpenAI-compatible and Anthropic-compatible endpoints use `${COMPATIBLE_API_KEY}` or `${COMPATIBLE_ANTHROPIC_API_KEY}`.
   The archived endpoint must match the agent endpoint generated from the registered route and API, or its validated provider binding.
   For example, if you register `https://host.example/team` for an Anthropic-compatible provider, managed Hermes uses `openai-completions`. The binding keeps `/team` as the registered endpoint, and Hermes uses `/team/v1` for chat.

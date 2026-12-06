@@ -17,6 +17,7 @@ import {
 } from "../fixtures/fake-openai-compatible.ts";
 import { evidenceDigest, MAX_FIXTURE_EVIDENCE_BYTES } from "../lib/fake-openai-evidence.mts";
 import { startTestProgress } from "../fixtures/progress.ts";
+import { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { CLI_ENTRYPOINT as CLI } from "../fixtures/paths.ts";
 import { ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS } from "../../../tools/e2e/onboard-timeout-contract.mts";
@@ -73,6 +74,7 @@ function harness(
     endpointUrl?: string;
     configure?: ShellProbeResult;
     baselineHost?: string;
+    replacementId?: string;
     baseline?: ShellProbeResult;
     beforeBaselineChat?: FakeOpenAiCompatibleRequest[];
     rebuild?: ShellProbeResult;
@@ -136,9 +138,17 @@ function harness(
       );
       return options.post ?? result();
     });
+  const runtimeCommand = vi
+    .fn<HostCliClient["command"]>()
+    .mockResolvedValueOnce(result(0, "a".repeat(64)))
+    .mockResolvedValueOnce(result(0, options.replacementId ?? "b".repeat(64)));
+  const runtimeProvider = new RuntimeProviderPrerequisite({ command: runtimeCommand }, undefined, {
+    NEMOCLAW_GATEWAY_RUNTIME: "docker",
+  });
   const writeJson = vi.fn().mockResolvedValue("receipt.json");
   return {
     command,
+    runtimeCommand,
     execShell,
     operations,
     writeJson,
@@ -146,6 +156,7 @@ function harness(
       rebuildHermesCustomBaseline({
         sandboxName: CUSTOM_SANDBOX,
         host: { command },
+        runtimeProvider,
         sandbox: { exec, execShell } as unknown as SandboxClient,
         endpointUrl: options.endpointUrl ?? "https://custom-fixture.example/v1",
         endpoint: {
@@ -230,9 +241,46 @@ describe("Hermes custom hosted rebuild evidence", () => {
       "retry/hermes-custom-before-rebuild.json",
       "retry/hermes-custom-after-rebuild.json",
     ]);
+    const [before, after] = h.runtimeCommand.mock.calls;
+    expect([before, after].map((call) => call?.[1])).toEqual(
+      Array(2).fill([
+        "container",
+        "ps",
+        "--all",
+        "--no-trunc",
+        "--filter",
+        `label=openshell.ai/sandbox-name=${CUSTOM_SANDBOX}`,
+        "--format",
+        "{{.ID}}",
+      ]),
+    );
+    expect([before?.[2]?.artifactName, after?.[2]?.artifactName]).toEqual([
+      "hermes-custom-before-rebuild-container",
+      "hermes-custom-after-rebuild-container",
+    ]);
+    expect(h.runtimeCommand.mock.invocationCallOrder[0]).toBeLessThan(
+      h.execShell.mock.invocationCallOrder[0]!,
+    );
+    expect(h.command.mock.invocationCallOrder[1]).toBeLessThan(
+      h.runtimeCommand.mock.invocationCallOrder[1]!,
+    );
+    expect(h.runtimeCommand.mock.invocationCallOrder[1]).toBeLessThan(
+      h.execShell.mock.invocationCallOrder[1]!,
+    );
     expect(setup!.timeoutMs).toBe(ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS);
     expect(h.command.mock.calls[1]![2]!.timeoutMs).toBe(20 * 60_000);
     expect(h.execShell.mock.calls.map((call) => call[2]!.timeoutMs)).toEqual([150_000, 150_000]);
+  });
+
+  it("rejects a successful rebuild that keeps the authenticated baseline container", async () => {
+    const h = harness({
+      replacementId: "a".repeat(64),
+      rebuildPosts: [authenticatedRequest],
+      requests: [authenticatedRequest],
+    });
+    await expect(h.run()).rejects.toThrow("rebuild retained the baseline container");
+    expect(h.operations).toEqual(["configure", "baseline", "rebuild"]);
+    expect(h.execShell).toHaveBeenCalledTimes(1);
   });
 
   it("stops before rebuild when the first baseline POST is rejected even if the next returns PONG", async () => {

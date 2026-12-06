@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
   HERMES_HOSTED_REBUILD_COMMAND_TIMEOUT_MS,
@@ -80,6 +81,7 @@ export async function exerciseHermesHostedRebuild({
   await rebuildHermesCustomBaseline({
     sandboxName,
     host,
+    runtimeProvider,
     sandbox,
     endpointUrl: `${tunnel.origin}/v1`,
     endpoint,
@@ -96,6 +98,7 @@ export async function rebuildHermesCustomBaseline({
   endpointUrl,
   sandboxName,
   host,
+  runtimeProvider,
   sandbox,
   endpoint,
   apiKey,
@@ -105,6 +108,7 @@ export async function rebuildHermesCustomBaseline({
   artifacts,
 }: {
   host: Pick<HostCliClient, "command">;
+  runtimeProvider: Pick<E2ETargetFixtures["runtimeProvider"], "resolveSandboxResourceHandle">;
   sandbox: SandboxClient;
   endpointUrl: string;
   sandboxName: string;
@@ -144,6 +148,10 @@ export async function rebuildHermesCustomBaseline({
     },
   );
   expectExitZero(configured, "onboard the custom hosted route before rebuild");
+  const baselineId = await runtimeProvider.resolveSandboxResourceHandle(sandboxName, {
+    artifactName: "hermes-custom-before-rebuild-container",
+    timeoutMs: 10_000,
+  });
   await expectHermesEndpointTurn({
     sandbox,
     sandboxName,
@@ -166,6 +174,11 @@ export async function rebuildHermesCustomBaseline({
     timeoutMs: HERMES_HOSTED_REBUILD_COMMAND_TIMEOUT_MS,
   });
   expectExitZero(rebuilt, "rebuild Hermes custom route without a host credential");
+  const replacementId = await runtimeProvider.resolveSandboxResourceHandle(sandboxName, {
+    artifactName: "hermes-custom-after-rebuild-container",
+    timeoutMs: 10_000,
+  });
+  assert.notEqual(replacementId, baselineId, "Hermes rebuild retained the baseline container");
   await expectHermesEndpointTurn({
     sandbox,
     sandboxName,
