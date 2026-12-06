@@ -1,0 +1,195 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Automation / Sync Installer-Only main Branch
+
+# Keeps the orphan `main` branch in sync with `v0`'s standalone install and
+# uninstall scripts after #14794 renames `main` to `v0` and makes `v1` the
+# default branch. This keeps https://www.nvidia.com/nemoclaw.sh (which
+# redirects to refs/heads/main/install.sh) and legacy raw script URLs working
+# without changing external redirects.
+#
+# Commits are created through GitHub's Git Data API so GitHub signs them,
+# satisfying the repository's Require signed commits ruleset.
+on:
+  push:
+    branches: [v0]
+    paths:
+      - install.sh
+      - uninstall.sh
+      - scripts/bootstrap-windows.ps1
+      - .github/workflows/sync-installer-main.yaml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: sync-installer-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync v0 installer scripts to orphan main
+    if: github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/v0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout v0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Sync installer scripts and verify orphan main
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('node:fs');
+            const crypto = require('node:crypto');
+            const { owner, repo } = context.repo;
+            const sourceSha = context.sha;
+
+            const readme = [
+              '# NemoClaw Legacy Installer Branch (`main`)',
+              '',
+              'NemoClaw `v1` (Agent Configs) is now the default branch of this repository, and NemoClaw Classic (`v0`) lives on the [`v0` branch](https://github.com/NVIDIA/NemoClaw/tree/v0).',
+              '',
+              'This orphan `main` branch holds only the standalone Classic installer and uninstaller scripts synced from `v0` so that `https://www.nvidia.com/nemoclaw.sh` and existing raw GitHub script URLs keep working.',
+              '',
+              'Do not open pull requests against `main`. Make Classic changes on `v0`, and make `v1` changes on `v1`.',
+              '',
+            ].join('\n');
+
+            const files = [
+              { path: 'README.md', mode: '100644', content: Buffer.from(readme, 'utf8') },
+              { path: 'install.sh', mode: '100755', content: fs.readFileSync('install.sh') },
+              { path: 'uninstall.sh', mode: '100755', content: fs.readFileSync('uninstall.sh') },
+              {
+                path: 'scripts/bootstrap-windows.ps1',
+                mode: '100644',
+                content: fs.readFileSync('scripts/bootstrap-windows.ps1'),
+              },
+            ];
+
+            function gitBlobSha(buf) {
+              const header = Buffer.from(`blob ${buf.length}\0`, 'utf8');
+              return crypto.createHash('sha1').update(header).update(buf).digest('hex');
+            }
+
+            const expected = new Map(
+              files.map((f) => [f.path, { mode: f.mode, sha: gitBlobSha(f.content), content: f.content }])
+            );
+
+            let currentMainSha = null;
+            try {
+              const ref = await github.rest.git.getRef({ owner, repo, ref: 'heads/main' });
+              currentMainSha = ref.data.object.sha;
+            } catch (err) {
+              if (err.status !== 404) throw err;
+            }
+
+            if (currentMainSha) {
+              const commit = await github.rest.git.getCommit({ owner, repo, commit_sha: currentMainSha });
+              const tree = await github.rest.git.getTree({
+                owner,
+                repo,
+                tree_sha: commit.data.tree.sha,
+                recursive: 'true',
+              });
+              const blobs = tree.data.tree.filter((entry) => entry.type === 'blob');
+              if (blobs.some((entry) => entry.path === 'package.json' || entry.path.startsWith('src/'))) {
+                core.setFailed(
+                  'refs/heads/main still holds the Classic repository; refusing to sync before the main -> v0 rename.'
+                );
+                return;
+              }
+              const matches =
+                blobs.length === expected.size &&
+                blobs.every((entry) => {
+                  const want = expected.get(entry.path);
+                  return want && want.sha === entry.sha && want.mode === entry.mode;
+                });
+              if (matches) {
+                core.info(`Orphan main (${currentMainSha.slice(0, 10)}) already matches v0 (${sourceSha.slice(0, 10)}).`);
+                return;
+              }
+            }
+
+            const treeEntries = [];
+            for (const file of files) {
+              const blob = await github.rest.git.createBlob({
+                owner,
+                repo,
+                content: file.content.toString('base64'),
+                encoding: 'base64',
+              });
+              treeEntries.push({
+                path: file.path,
+                mode: file.mode,
+                type: 'blob',
+                sha: blob.data.sha,
+              });
+            }
+
+            const newTree = await github.rest.git.createTree({
+              owner,
+              repo,
+              tree: treeEntries,
+            });
+
+            const message = currentMainSha
+              ? `chore(installer): sync Classic scripts from v0@${sourceSha.slice(0, 10)}`
+              : `chore(installer): initialize orphan main from v0@${sourceSha.slice(0, 10)}`;
+
+            // Omit author/committer so GitHub signs the commit with its verified key.
+            const newCommit = await github.rest.git.createCommit({
+              owner,
+              repo,
+              message,
+              tree: newTree.data.sha,
+              parents: currentMainSha ? [currentMainSha] : [],
+            });
+
+            if (currentMainSha) {
+              await github.rest.git.updateRef({
+                owner,
+                repo,
+                ref: 'heads/main',
+                sha: newCommit.data.sha,
+                force: false,
+              });
+            } else {
+              await github.rest.git.createRef({
+                owner,
+                repo,
+                ref: 'refs/heads/main',
+                sha: newCommit.data.sha,
+              });
+            }
+
+            // Verify every synced blob on refs/heads/main matches v0.
+            const verifiedRef = await github.rest.git.getRef({ owner, repo, ref: 'heads/main' });
+            const verifiedCommit = await github.rest.git.getCommit({
+              owner,
+              repo,
+              commit_sha: verifiedRef.data.object.sha,
+            });
+            const verifiedTree = await github.rest.git.getTree({
+              owner,
+              repo,
+              tree_sha: verifiedCommit.data.tree.sha,
+              recursive: 'true',
+            });
+            const verifiedBlobs = verifiedTree.data.tree.filter((entry) => entry.type === 'blob');
+            const verifiedOk =
+              verifiedBlobs.length === expected.size &&
+              verifiedBlobs.every((entry) => {
+                const want = expected.get(entry.path);
+                return want && want.sha === entry.sha && want.mode === entry.mode;
+              });
+            if (!verifiedOk) {
+              core.setFailed('Post-sync verification failed: orphan main tree does not match v0 installer scripts.');
+              return;
+            }
+            core.info(`Synced and verified orphan main at ${verifiedRef.data.object.sha.slice(0, 10)}.`);
