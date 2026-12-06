@@ -24,15 +24,7 @@ FROM ${UV_IMAGE} AS uv
 FROM ${OPENCLAW_IMAGE} AS openclaw-upstream
 FROM ${HERMES_IMAGE} AS hermes-upstream
 FROM ${BUN_IMAGE} AS bun
-FROM ${NODE_IMAGE} AS node
-# Only harnesses that run JavaScript copy this tree; the shared base has no Node.js.
-# Node.js's license carries the notices of the libraries its executable bundles.
-RUN mkdir -p /node/usr/local/bin /node/usr/local/lib /node/usr/local/share/doc/node \
-    && cp -a /usr/local/bin/node /node/usr/local/bin/ \
-    && cp /usr/local/LICENSE /node/usr/local/share/doc/node/LICENSE \
-    && cp -a /usr/local/lib/node_modules /node/usr/local/lib/ \
-    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /node/usr/local/bin/npm \
-    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /node/usr/local/bin/npx
+FROM ${NODE_IMAGE} AS node-upstream
 
 FROM ${PYTHON_IMAGE} AS base
 USER root
@@ -48,6 +40,34 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 liba
     && install -d -m 0755 -o 10001 -g 10001 /sandbox
 ENV PYTHONDONTWRITEBYTECODE=1
 HEALTHCHECK NONE
+
+# Reuse Classic's reviewed npm tar 8 migration and archive regression from
+# #15038, pinned by source revision and checksum in versions.json. npm 12.2.1
+# matches that recipe's caller identities; Undici stays at the patched 6.29.1.
+# Only JavaScript harnesses copy /node; the shared base has no Node.js.
+FROM base AS node
+COPY --from=node-upstream /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-upstream /usr/local/LICENSE /node/usr/local/share/doc/node/LICENSE
+COPY --from=sources /npm-12.2.1.tgz /tar-8.1.0.tgz /undici-6.29.1.tgz /sources/
+COPY --from=sources /managed-tar8.mts /managed-archive.mts /npm-tar8-migration.mts /patch-npm-archive-ingress.mts /validate-managed-archive.py /managed-npm-archive-proof.mts /backup-archive-fixture.ts /npm-security/
+RUN --network=none mkdir -p /node/usr/local/bin /node/usr/local/lib/node_modules/npm /node/usr/bin \
+    && cp /usr/local/bin/node /node/usr/local/bin/ \
+    && tar -xzf /sources/npm-12.2.1.tgz -C /node/usr/local/lib/node_modules/npm --strip-components=1 \
+    && rm -r /node/usr/local/lib/node_modules/npm/node_modules/tar /node/usr/local/lib/node_modules/npm/node_modules/undici \
+    && mkdir /node/usr/local/lib/node_modules/npm/node_modules/tar /node/usr/local/lib/node_modules/npm/node_modules/undici \
+    && tar -xzf /sources/tar-8.1.0.tgz -C /node/usr/local/lib/node_modules/npm/node_modules/tar --strip-components=1 \
+    && tar -xzf /sources/undici-6.29.1.tgz -C /node/usr/local/lib/node_modules/npm/node_modules/undici --strip-components=1 \
+    && node --input-type=module -e "import { verifyManagedTar8Package } from '/npm-security/managed-tar8.mts'; verifyManagedTar8Package('/node/usr/local/lib/node_modules/npm/node_modules/tar')" \
+    && node /npm-security/patch-npm-archive-ingress.mts /node/usr/local/lib/node_modules/npm \
+    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /node/usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /node/usr/local/bin/npx \
+    # Classic's validator uses this absolute interpreter path. These images
+    # carry their supported Python at /usr/local/bin/python3 instead.
+    && ln -s /usr/local/bin/python3 /usr/bin/python3 \
+    && cp -a /usr/bin/python3 /node/usr/bin/python3 \
+    && node /npm-security/managed-npm-archive-proof.mts /node/usr/local/lib/node_modules/npm \
+    && /node/usr/local/bin/npm --version \
+    && /node/usr/local/bin/npx --version
 
 # All toolchains and native compilation stay in builder stages.
 FROM base AS common-wheels
