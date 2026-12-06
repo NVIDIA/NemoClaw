@@ -729,12 +729,7 @@ esac
 
     #[test]
     fn hardware_cleanup_is_scoped_repeatable_and_refuses_running_or_unobservable_containers() {
-        for (running, force, unlistable) in [
-            (false, false, ""),
-            (true, false, ""),
-            (true, true, ""),
-            (false, false, "container\n"),
-        ] {
+        for (running, unlistable) in [(false, ""), (true, ""), (false, "container\n")] {
             let directory = tempfile::tempdir().unwrap();
             let kept = format!("network other {UID_LABEL}=b\nvolume host-cache owner=host\n");
             let resources = format!(
@@ -742,9 +737,8 @@ esac
                 if running { " running" } else { "" }
             );
             let docker = fake_docker(directory.path(), &resources, "", unlistable);
-            let filter = format!("label={UID_LABEL}=a");
-            let result = live::remove_retained(&docker, &filter, force);
-            if (running && !force) || !unlistable.is_empty() {
+            let result = live::remove_retained(&docker, "a");
+            if running || !unlistable.is_empty() {
                 assert!(result.is_err());
                 assert_eq!(
                     fs::read_to_string(directory.path().join("resources")).unwrap(),
@@ -752,7 +746,7 @@ esac
                 );
             } else {
                 result.unwrap();
-                live::remove_retained(&docker, &filter, force).unwrap();
+                live::remove_retained(&docker, "a").unwrap();
                 assert_eq!(
                     fs::read_to_string(directory.path().join("resources")).unwrap(),
                     kept

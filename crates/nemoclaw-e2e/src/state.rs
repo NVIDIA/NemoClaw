@@ -15,19 +15,37 @@ fn resources(directory: &Path) -> Vec<Value> {
     state["resources"].as_array().unwrap().clone()
 }
 
-/// Docker volumes retained in state, without reproducing each runtime's naming rules.
-/// None without a state file, or with the empty one that an interrupted first
-/// apply leaves.
-pub fn docker_volumes(directory: &Path) -> Vec<String> {
-    let mut names = Vec::new();
-    if fs::read(directory.join("terraform.tfstate")).map_or(true, |state| state.is_empty()) {
-        return names;
+#[test]
+fn interrupted_state_can_be_reported_without_crashing_cleanup() {
+    let directory = tempfile::tempdir().unwrap();
+    for state in [
+        "",
+        "{",
+        "null",
+        r#"{"resources":[{"mode":"managed","instances":null}]}"#,
+    ] {
+        fs::write(directory.path().join("terraform.tfstate"), state).unwrap();
+        let result = std::panic::catch_unwind(|| docker_volumes(directory.path()));
+        assert!(
+            result.is_ok(),
+            "cleanup must report unavailable state instead of panicking"
+        );
+        assert!(
+            result.unwrap().is_err(),
+            "invalid state cannot establish cleanup"
+        );
     }
-    for resource in resources(directory)
-        .iter()
-        .filter(|r| r["mode"] == "managed")
-    {
-        for instance in resource["instances"].as_array().unwrap() {
+}
+
+/// Docker volumes retained in state, without reproducing each runtime's naming rules.
+pub fn docker_volumes(directory: &Path) -> Result<Vec<String>, &'static str> {
+    let unavailable = "deployment state unavailable or invalid; preserve this run";
+    let bytes = fs::read(directory.join("terraform.tfstate")).map_err(|_| unavailable)?;
+    let state: Value = serde_json::from_slice(&bytes).map_err(|_| unavailable)?;
+    let resources = state["resources"].as_array().ok_or(unavailable)?;
+    let mut names = Vec::new();
+    for resource in resources.iter().filter(|r| r["mode"] == "managed") {
+        for instance in resource["instances"].as_array().ok_or(unavailable)? {
             let Some(name) = instance["attributes"]["name"].as_str() else {
                 continue;
             };
@@ -38,7 +56,7 @@ pub fn docker_volumes(directory: &Path) -> Vec<String> {
             }
         }
     }
-    names
+    Ok(names)
 }
 
 /// The managed resource of `kind` named `name`, from the deployment's
@@ -267,14 +285,6 @@ fn successful_fabric_results_allow_adapter_owned_output_shapes() {
 }
 
 #[test]
-fn an_empty_or_missing_state_retains_no_docker_volumes() {
-    let directory = tempfile::tempdir().unwrap();
-    assert!(docker_volumes(directory.path()).is_empty(), "missing state");
-    fs::write(directory.path().join("terraform.tfstate"), "").unwrap();
-    assert!(docker_volumes(directory.path()).is_empty(), "empty state");
-}
-
-#[test]
 fn retained_docker_volumes_use_recorded_names_and_ignore_data_sources() {
     let directory = tempfile::tempdir().unwrap();
     let resources: Vec<Value> = [
@@ -297,7 +307,7 @@ fn retained_docker_volumes_use_recorded_names_and_ignore_data_sources() {
     )
     .unwrap();
     assert_eq!(
-        docker_volumes(directory.path()),
+        docker_volumes(directory.path()).unwrap(),
         ["ollama-model-data", "vllm-model-auth", "gateway-data"]
     );
 }

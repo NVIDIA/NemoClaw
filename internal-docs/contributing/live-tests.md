@@ -146,7 +146,7 @@ Every scenario checks the same successful path:
 Failure, recovery, drift, export, and reapply behavior belong to the [HCL integration tests](integration-tests.md), which run against fixtures.
 The hosted cases make real hosted inference requests, which may incur charges.
 
-The workflows destroy each deployment in a separate step after success, failure, or cancellation and upload outcome reports with the destroy receipt.
+The workflows destroy each deployment in a separate step after success, failure, or cancellation only when `reports/processes.json` confirms shutdown with `stopped == true`. They upload outcome reports with the destroy receipt.
 Requests, replies, command output, and credentials stay in the run's private `work` directory.
 CI / Bundle runs the selected hosted cases from Linux AMD64's test archive, bundle, and live images, except on a fork's pull request, and adds the GPU cases through Live / HCL, from the same artifacts, on `v1` pushes and manual runs; each case's document decides [where it runs](testing.md#live-suites), and the plan [selects the cases](testing.md#live-suites) a pull request affects. To run either set alone against a candidate, such as an OpenShell, Fabric, or agent image upgrade, run CI / Bundle by hand with `suite=hcl`, as [below](#dgx-station-and-spark-on-colossus), which builds the Linux bundle, test executables, and images and runs only the HCL cases, or run a case by hand as below.
 
@@ -214,11 +214,28 @@ Each attempt retains its bundle, executable, configuration and private state und
 After successful destroy and Docker verification, Station and Spark jobs remove
 that attempt's UID-labeled initializer containers, volumes, and networks.
 Both targets release any model-cache mount first; shared host model files remain.
-Failed teardown leaves resources for recovery, except after a cancellation: the
-scenario's processes end with their step, and if destroy then fails, the job
-removes that attempt's UID-labeled objects and its gateway's sandbox objects,
-running containers included. Later attempts use fresh UIDs and volumes; do not
-reapply an old attempt's state after cleanup.
+Failed teardown leaves resources for recovery. Later attempts use fresh UIDs and
+volumes; do not reapply an old attempt's state after cleanup.
+
+The HCL job keeps its 60-minute limit. Its first step starts a 45-minute
+execution window that includes artifact downloads and image preparation. A
+supervisor refuses to start the scenario after that window expires; otherwise,
+it interrupts the scenario's process group at the deadline and allows up to two
+minutes for commands to finish saving state. The dedicated Linux supervisor
+adopts and waits for orphaned workers, including those in separate process
+groups. It waits without sending another interrupt: the worker may already
+have received one through its original group or CLI parent, and a second can
+force OpenTofu to abandon its state save. Destroy runs only after the
+supervisor confirms shutdown in `reports/processes.json`. A forced stop or
+missing receipt leaves shutdown unconfirmed and preserves the run. GitHub can
+forcibly terminate a manually cancelled supervisor before it confirms shutdown;
+that also requires recovery rather than an automatic destroy.
+
+Destroy, model-cache recovery, and retained-resource removal have limits of
+five, two, and one minute, respectively. Missing or invalid deployment state
+produces a failed `reports/cleanup.json` with `state: unavailable`; it cannot
+establish successful cleanup. These checks preserve the original scenario
+failure and never remove another run's deployment to make a host available.
 
 For persistent Nemotron vLLM cases, host provisioning can install the root-owned
 `/usr/local/libexec/colorunner-model-cache` helper. A successful cold run publishes
@@ -246,8 +263,9 @@ The case records cache availability and publication or release outcomes in
 `reports/model-cache.json`. Invalid entries fall back to acquisition before
 mounting; uncertain mount state fails the case. Cache-enabled attempts require a
 fresh reports directory so retries cannot overwrite pending recovery records.
-A separate always-run cleanup attempts mount recovery after SDK destroy and
-independent Docker cleanup have been attempted. Its
+A separate always-run cleanup attempts mount recovery only after SDK destroy
+and independent Docker cleanup succeed. A failed, cancelled, or timed-out
+Destroy step preserves the mount for recovery. Its
 `reports/model-cache-cleanup.json` must confirm success. Recovery preserves live
 holders, container references, and mounts whose identity cannot be established.
 Retained mount claims remain recoverable even if their model is no longer
@@ -260,26 +278,71 @@ Qualify the coordinated controller and NemoClaw revisions on each owned target,
 including cancellation recovery, before unattended use; see
 [#13994](https://github.com/NVIDIA/NemoClaw/issues/13994).
 
-The [Spark case's scenario](../../crates/nemoclaw-e2e/tests/e2e/hcl/scenarios/lifecycle-model.tftest.hcl), including model download and load, must fit the existing 60-minute job budget with the downloads and cleanup; the model startup timeout does not extend that job budget. Do not reuse an existing deployment as evidence of a fresh run.
+The [Spark case's scenario](../../crates/nemoclaw-e2e/tests/e2e/hcl/scenarios/lifecycle-model.tftest.hcl), including model download and load, must fit the 45-minute execution window shared with artifact downloads and image preparation. The model startup timeout does not extend that window. Do not reuse an existing deployment as evidence of a fresh run.
 To recover a failed DGX run, set `run` to its retained directory and `case_id` to
-its selected case ID. Use the original executables:
+its selected case ID. Before any recovery attempt, confirm that the original
+runner job and supervisor have stopped. Always inspect the owned host's process
+tree and command working directories to establish that this run's scenario,
+CLI, OpenTofu, provider, and cleanup command processes have exited, including
+workers in other process groups and workers from earlier destroy, cache
+recovery, or retained-resource removal attempts.
+The scenario's `reports/processes.json` receipt covers only the scenario; even
+`stopped == true` cannot confirm a subsequent destroy attempt has stopped. A
+missing parent or an available deployment lock alone does not establish this.
+If ownership or process completion is uncertain, preserve the run and ask the
+host owner to recover it; do not start destroy or bypass locks. Once shutdown
+is established, if this run has an existing deployment record, use the original
+executables:
 
 ```bash
-"$run/bundle/bin/nemoclaw" destroy --output json --progress off --state-dir "$run/deployment"
-NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
+"$run/bundle/bin/nemoclaw" destroy --output json --progress off --state-dir "$run/deployment" && \
+NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$run/case.yaml" \
   "$run/e2e" hcl_live::docker_cleanup --exact --ignored --nocapture
 ```
 
+Without a deployment record, a missing directory alone does not prove that
+deployment never began. Automatic cleanup of a persistent run stops unless the
+supervisor confirms the scenario was never started. For a cache claim created
+before deployment, the host owner may use the cache-only recovery command below
+after establishing from the original failure output and complete command
+history that no deployment command has run, and completing the worker checks
+above. For example, cache preparation or `tofu init` may have failed before
+`tofu test` started. Skip SDK destroy and state-based Docker verification only
+for that verified history; the cache helper recovers this run's UID claims
+without a deployment record and still protects live references. If deployment
+activity cannot be ruled out, preserve the state, resources, and cache journals
+for the host owner to recover; do not treat missing state as a fresh run.
+
 For a retained run with the host cache installed, release its mount after SDK
-destroy and independent Docker cleanup succeed. Set `document` and `executable`
+destroy and independent Docker cleanup succeed, or through the verified
+pre-deployment recovery path above. Set `document` and `executable`
 to its original bound configuration and E2E executable. DGX retains them at
 `$run/case.yaml` and `$run/e2e`. RTX Spark recovery must run inside the same owned
 WSL guest once that lane is available:
 
 ```bash
-NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
+NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
   "$executable" hcl_live::model_cache_cleanup --exact --ignored --nocapture
 ```
+
+For attempts that created run-owned Docker resources, finish recovery by
+verifying the UID-scoped purge. `reports/retained-cleanup.json` reports
+`succeeded: true` only after the purge command completes. A missing, invalid, or
+false receipt requires verification and recovery even when destroy and cache
+recovery succeeded; the one-minute cutoff can leave a partial purge. Repeat the
+worker checks above before retrying. With the original document and executable,
+remove the remaining resources through the same UID-scoped cleanup and record
+its outcome:
+
+```bash
+printf '%s\n' '{"succeeded":false}' > "$run/reports/retained-cleanup.json" && \
+NEMOCLAW_HCL_PERSISTENT=true NEMOCLAW_HCL_CASE="$case_id" NEMOCLAW_HCL_RUN="$run" NEMOCLAW_HCL_DOCUMENT="$document" \
+  "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture && \
+  printf '%s\n' '{"succeeded":true}' > "$run/reports/retained-cleanup.json"
+```
+
+Docker refuses removal of running containers or volumes still in use. A failed
+purge preserves its incomplete result for the host owner to investigate.
 
 ## Spark and Fabric
 
