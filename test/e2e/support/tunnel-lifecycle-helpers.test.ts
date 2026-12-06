@@ -150,6 +150,21 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
     expect(deps.events.at(-1)).toBe("stop");
   });
 
+  it.each([
+    { exitCode: null },
+    { exitCode: 1, timedOut: true },
+    { exitCode: 1, signal: "SIGTERM" as const },
+  ])("keeps an interrupted or unknown launch as a failure: %j", async (launch) => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    const deps = fixture();
+    const result = await outcome(
+      waitForTunnelLifecycleReady(deps, shellResult(launch), stage, stateRoot),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
+    expect(deps.events.at(-1)).toBe("stop");
+  });
+
   it("rejects a live wrong target even when the log reports a Cloudflare error", async () => {
     fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
     const deps = fixture({ alive: true, port: "18789", statusUrl: tunnelUrl });

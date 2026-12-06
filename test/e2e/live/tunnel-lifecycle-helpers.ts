@@ -377,6 +377,9 @@ export async function waitForTunnelLifecycleReady(
     }),
   );
   if (
+    start.exitCode !== null &&
+    !start.timedOut &&
+    start.signal === null &&
     validPid &&
     !wrongTarget &&
     processExited &&

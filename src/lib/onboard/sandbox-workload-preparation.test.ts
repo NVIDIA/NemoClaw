@@ -397,6 +397,9 @@ describe("sandbox workload preparation", () => {
   });
 
   it.each([
+    undefined,
+    "",
+    " \n ",
     "{",
     "null",
     "[]",
@@ -451,6 +454,23 @@ describe("sandbox workload preparation", () => {
       });
     },
   );
+
+  it("retains installed revision lookup when the live workflow selects no cohort", async () => {
+    const resolveCatalog = vi.fn(async () => CATALOG);
+    await prepareSandboxWorkloadSource(
+      {
+        ...input("openclaw"),
+        catalogRevision: REVISION,
+        environment: { GITHUB_ACTIONS: "true", NEMOCLAW_RUN_LIVE_E2E: "1" },
+      },
+      { resolveCatalog },
+    );
+    expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+      release: RELEASE,
+      platform: MANAGED_IMAGE_PLATFORM,
+      revision: REVISION,
+    });
+  });
 
   it("uses a resolver-fetched exact-revision catalog when local release labels differ", async () => {
     const resolveCatalog = vi.fn(async () => CATALOG);

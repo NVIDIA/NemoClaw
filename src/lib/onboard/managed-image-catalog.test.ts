@@ -25,6 +25,8 @@ import {
   SHIPPED_MANAGED_IMAGE_AGENTS,
   type ShippedManagedImageAgent,
 } from "./managed-image/contract";
+import * as registryTransport from "./managed-image/registry-fetch";
+import { prepareSandboxWorkloadSource } from "./workload/preparation";
 
 const RELEASE = "v0.0.97";
 const REVISION = "2f03907c3a7ec151d7f5d4bb2a73abafc2849f83";
@@ -457,9 +459,13 @@ describe("managed image GHCR catalog", () => {
     );
   });
 
-  it.each(MANAGED_IMAGE_PLATFORMS)(
-    "keeps qualification on its selected publication when the revision alias moves on %s",
-    async (platform) => {
+  it.each(
+    MANAGED_IMAGE_PLATFORMS.flatMap((platform) =>
+      SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) => ({ platform, agent })),
+    ),
+  )(
+    "keeps $agent qualification on its selected publication when the revision alias moves on $platform",
+    async ({ platform, agent }) => {
       const fixture = catalogFixture(
         Object.fromEntries(
           SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) => [
@@ -491,22 +497,50 @@ describe("managed image GHCR catalog", () => {
           );
         return (fromMoved ? moved : fixture).fetchImpl(url, init);
       });
-      const catalog = await resolveManagedImageCatalogFromGhcr({
-        release: RELEASE,
-        revision: REVISION,
-        cohort: COHORT,
-        platform,
-        fetchImpl: fetchImpl as typeof fetch,
-      });
-      expect(SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) => catalog[agent])).toEqual(
-        SHIPPED_MANAGED_IMAGE_AGENTS.map((agent) =>
-          expect.objectContaining({
-            reference: `${MANAGED_IMAGE_REPOSITORIES[agent]}@${fixture.fixtures[agent].platformDigest}`,
-            source: expect.objectContaining({ cohort: COHORT, revision: REVISION }),
+      const transport = vi
+        .spyOn(registryTransport, "createManagedImageRegistryFetchSession")
+        .mockReturnValue({ fetchImpl: fetchImpl as typeof fetch, close: async () => {} });
+      try {
+        const prepared = await prepareSandboxWorkloadSource({
+          agentName: agent,
+          legacyDockerfilePath: `agents/${agent}/Dockerfile`,
+          version: RELEASE.slice(1),
+          catalogRevision: REVISION,
+          runtime: {
+            driverName: "docker",
+            managedImageSelectionPolicy: "require-managed",
+            legacyDockerfileBuilds: true,
+            managedImages: {
+              exactDigestReferences: true,
+              platforms: [platform],
+              startupProfileContractVersions: [MANAGED_IMAGE_STARTUP_PROFILE_CONTRACT_VERSION],
+              capabilityContractVersions: [MANAGED_IMAGE_CAPABILITY_CONTRACT_VERSION],
+            },
+          },
+          environment: {
+            GITHUB_ACTIONS: "true",
+            NEMOCLAW_RUN_LIVE_E2E: "1",
+            E2E_MANAGED_IMAGE_REVISION: REVISION,
+            E2E_MANAGED_IMAGE_COHORT_RECEIPT: JSON.stringify({
+              kind: "nemoclaw-managed-image-cohort-receipt-v1",
+              revision: REVISION,
+              cohort: COHORT,
+              runId: 12345,
+              runAttempt: 1,
+            }),
+          },
+        });
+        expect(prepared.source).toMatchObject({
+          kind: "managed-image",
+          reference: `${MANAGED_IMAGE_REPOSITORIES[agent]}@${fixture.fixtures[agent].platformDigest}`,
+          contract: {
+            source: { cohort: COHORT, revision: REVISION },
             platform,
-          }),
-        ),
-      );
+          },
+        });
+      } finally {
+        transport.mockRestore();
+      }
       const requests = fetchImpl.mock.calls.map(([url]) => new URL(String(url)).pathname);
       expect(requests.some((url) => url.endsWith(`/manifests/${REVISION}`))).toBe(false);
     },
