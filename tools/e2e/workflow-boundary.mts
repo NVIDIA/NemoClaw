@@ -206,7 +206,6 @@ const FREE_STANDING_SELECTOR_SPECIAL_CASES = new Set([
   "dgx-station-express",
   "hermes-e2e",
   "hermes-gpu-startup",
-  "jetson-nvmap-gpu",
   "managed-image-multiarch-startup",
   "managed-image-protected-runtime",
   "openshell-credential-generation-window",
@@ -1963,139 +1962,6 @@ function validateHermesTimeoutHeadroom(errors: string[], jobs: WorkflowRecord): 
   }
 }
 
-function validateAllowJetsonDispatchInput(errors: string[], dispatchInputs: WorkflowRecord): void {
-  const input = requireInput(errors, dispatchInputs, "allow_jetson_dispatch");
-  if (input.type !== "boolean") {
-    errors.push("workflow_dispatch allow_jetson_dispatch input must be boolean");
-  }
-  if (input.default !== false) {
-    errors.push("workflow_dispatch allow_jetson_dispatch input must default to false");
-  }
-  const description = stringValue(input.description);
-  if (
-    !description.includes("operator-owned dispatch backend") ||
-    !description.includes("JETSON_DISPATCH_URL") ||
-    !description.includes("test/e2e/docs/jetson-dispatch.md")
-  ) {
-    errors.push(
-      "workflow_dispatch allow_jetson_dispatch input must require the operator-owned backend, repository URL variable, and controller documentation",
-    );
-  }
-}
-
-function validateJetsonControllerBoundary(errors: string[], jobs: WorkflowRecord): void {
-  const publication = asRecord(jobs["base-image-publication"]);
-  if (
-    asRecord(publication.outputs).managed_image_revision !==
-    "${{ steps.validate_managed_cohort.outputs.revision }}"
-  ) {
-    errors.push("base-image-publication must expose the managed-image revision to Jetson dispatch");
-  }
-  const job = asRecord(jobs["jetson-nvmap-gpu"]);
-  if (!isDeepStrictEqual(job.needs, ["base-image-publication", "generate-matrix"])) {
-    errors.push("jetson-nvmap-gpu job must depend on managed publication and generate-matrix");
-  }
-  const trustedPushOrManualSelector =
-    "${{ always() && needs['base-image-publication'].result == 'success' && needs['base-image-publication'].outputs.managed_image_revision != '' && needs['generate-matrix'].result == 'success' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.allow_jetson_dispatch && (inputs.checkout_repository == '' || inputs.checkout_repository == github.repository) && ((inputs.jobs == '' && inputs.targets == '') || contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'jetson-nvmap-gpu')))) }}";
-  if (job.if !== trustedPushOrManualSelector) {
-    errors.push(
-      "jetson-nvmap-gpu job must run on trusted main pushes and require opt-in for same-repository manual selections",
-    );
-  }
-  if (job["runs-on"] !== "ubuntu-latest") {
-    errors.push("jetson-nvmap-gpu controller must use a GitHub-hosted runner");
-  }
-  if (job["timeout-minutes"] !== 60)
-    errors.push("jetson-nvmap-gpu controller timeout must be 60 minutes");
-  if (
-    !isDeepStrictEqual(asRecord(job.concurrency), {
-      group: "jetson-nvmap-gpu-dispatch",
-      "cancel-in-progress": false,
-    })
-  ) {
-    errors.push(
-      "jetson-nvmap-gpu concurrency must preserve its operator-backend group without cancellation",
-    );
-  }
-  if (!isDeepStrictEqual(asRecord(job.permissions), { contents: "read", "id-token": "write" })) {
-    errors.push("jetson-nvmap-gpu controller must grant only contents:read and id-token:write");
-  }
-  if (Object.keys(asRecord(job.env)).length !== 0) {
-    errors.push("jetson-nvmap-gpu controller must not define a job-level environment");
-  }
-
-  const steps = asSteps(job.steps);
-  const checkout = namedStep(steps, "Check out trusted Jetson controller");
-  if (!checkout || !stringValue(checkout.uses).startsWith("actions/checkout@")) {
-    errors.push("jetson-nvmap-gpu controller must check out the trusted workflow source");
-  } else {
-    requireFullShaAction(errors, checkout, "jetson-nvmap-gpu trusted checkout");
-    if (
-      !isDeepStrictEqual(asRecord(checkout.with), {
-        repository: "NVIDIA/NemoClaw",
-        ref: "${{ github.workflow_sha }}",
-        "persist-credentials": false,
-      })
-    ) {
-      errors.push(
-        "jetson-nvmap-gpu checkout must use the trusted workflow SHA without credentials",
-      );
-    }
-  }
-  const setupNode = namedStep(steps, "Set up Node for Jetson controller");
-  if (!setupNode || !stringValue(setupNode.uses).startsWith("actions/setup-node@")) {
-    errors.push("jetson-nvmap-gpu controller must set up Node.js");
-  } else {
-    requireFullShaAction(errors, setupNode, "jetson-nvmap-gpu Node setup");
-  }
-  const setupNpm = namedStep(steps, "Install reviewed npm");
-  if (setupNpm?.uses !== E2E_ACTION_PROVENANCE.reviewedNpmSetup.reference) {
-    errors.push("jetson-nvmap-gpu controller must install reviewed npm immutably");
-  }
-  const dispatch = namedStep(steps, "Dispatch exact commit to Jetson through operator backend");
-  if (
-    dispatch?.run !== "node --no-warnings tools/e2e/jetson-dispatch-client.mts" ||
-    !isDeepStrictEqual(asRecord(dispatch?.env), {
-      E2E_ARTIFACT_DIR: "${{ runner.temp }}/e2e-artifacts/live/jetson-nvmap-gpu",
-      JETSON_DISPATCH_CANDIDATE_SHA: "${{ inputs.checkout_sha || github.sha }}",
-      JETSON_DISPATCH_MANAGED_IMAGE_REVISION:
-        "${{ needs.base-image-publication.outputs.managed_image_revision }}",
-      JETSON_DISPATCH_URL: "${{ vars.JETSON_DISPATCH_URL }}",
-    })
-  ) {
-    errors.push(
-      "jetson-nvmap-gpu controller must dispatch the exact candidate, managed-image revision, and configured URL",
-    );
-  }
-  const upload = namedStep(steps, "Upload Jetson nvmap GPU artifacts");
-  if (
-    upload?.if !== "always()" ||
-    upload.uses !== UPLOAD_E2E_ARTIFACTS_ACTION ||
-    !isDeepStrictEqual(asRecord(upload.with), {
-      name: "e2e-jetson-nvmap-gpu",
-      path: "${{ runner.temp }}/e2e-artifacts/live/jetson-nvmap-gpu/",
-    })
-  ) {
-    errors.push("jetson-nvmap-gpu controller must upload its bounded dispatch artifact");
-  }
-  if (steps.length !== 5 || steps.indexOf(setupNpm ?? {}) !== steps.indexOf(setupNode ?? {}) + 1) {
-    errors.push(
-      "jetson-nvmap-gpu controller must contain only checkout, Node/npm setup, dispatch, and upload",
-    );
-  }
-}
-
-export function validateJetsonDispatchBoundary(workflow: unknown): string[] {
-  const workflowRecord = asRecord(workflow);
-  const triggers = asRecord(workflowRecord.on ?? workflowRecord[true as unknown as string]);
-  const workflowDispatch = asRecord(triggers.workflow_dispatch);
-  const errors: string[] = [];
-
-  validateAllowJetsonDispatchInput(errors, asRecord(workflowDispatch.inputs));
-  validateJetsonControllerBoundary(errors, asRecord(workflowRecord.jobs));
-  return errors;
-}
-
 function validateInferenceModeInput(
   errors: string[],
   workflow: WorkflowRecord,
@@ -2128,16 +1994,14 @@ function validateInferenceModeGeneration(
 function validateFullE2eConcurrency(errors: string[], workflow: WorkflowRecord): void {
   const concurrency = asRecord(workflow.concurrency);
   const expectedGroup =
-    "e2e-${{ github.ref }}-${{ inputs.jobs == 'llama-cpp-dgx-spark-qualification' && format('spark-{0}', github.run_id) || (inputs.jobs == 'staging-brev-launchable' || inputs.jobs == 'staging-brev-launchable-identity' || inputs.include_staging_brev_launchable) && format('launchable-{0}', github.run_id) || inputs.checkout_sha != '' && (inputs.checkout_sha == inputs.base_sha && format('pr-{0}-base-{1}-jobs-{2}-targets-{3}', inputs.pr_number, inputs.base_sha, toJSON(inputs.jobs), toJSON(inputs.targets)) || format('pr-{0}-candidate', inputs.pr_number)) || inputs.targets || 'supported' }}-${{ inputs.checkout_sha != '' && 'manual-pr' || inputs.jobs || 'all-jobs' }}";
+    "e2e-${{ github.ref }}-${{ inputs.jobs == 'llama-cpp-dgx-spark-qualification' && format('spark-{0}', github.run_id) || (inputs.jobs == 'staging-brev-launchable' || inputs.jobs == 'staging-brev-launchable-identity' || inputs.include_staging_brev_launchable) && format('launchable-{0}', github.run_id) || inputs.checkout_sha != '' && (inputs.checkout_sha == inputs.base_sha && format('pr-{0}-base-{1}-jobs-{2}-targets-{3}', inputs.pr_number, inputs.base_sha, toJSON(inputs.jobs), toJSON(inputs.targets)) || format('pr-{0}-candidate', inputs.pr_number)) || inputs.targets || 'supported' }}-${{ inputs.checkout_sha != '' && 'manual-pr' || inputs.jobs || 'all-jobs' }}${{ inputs.native_hermes_gpu_diagnostic && '-native-hermes-gpu-diagnostic' || '' }}";
   if (concurrency.group !== expectedGroup) {
     errors.push(
-      "workflow concurrency must isolate baseline comparisons and each Launchable dispatch",
+      "workflow concurrency must isolate baseline comparisons, Launchable dispatches, and native Hermes GPU diagnostics",
     );
   }
   if (concurrency["cancel-in-progress"] !== MANUAL_PR_CANCEL_IN_PROGRESS) {
-    errors.push(
-      "workflow concurrency must not cancel an active baseline, Jetson, or Launchable dispatch",
-    );
+    errors.push("workflow concurrency must not cancel an active baseline or Launchable dispatch");
   }
 }
 
@@ -2616,9 +2480,9 @@ function validateTrustedE2eDispatchReceipt(
     "jobs: $jobs",
     "targets: $targets",
     "allowDgxSparkRunnerQueue: $allowDgxSparkRunnerQueue",
-    "allowJetsonDispatch: $allowJetsonDispatch",
-    "allowJetsonRunnerQueue: $allowJetsonRunnerQueue",
     "includeStagingBrevLaunchable: $includeStagingBrevLaunchable",
+    "--argjson nativeHermesGpuDiagnostic",
+    "if $nativeHermesGpuDiagnostic then {nativeHermesGpuDiagnostic: true} else {} end",
     "triggeringActor: $triggeringActor",
     'emptySelectors: ($jobs == "" and $targets == "")',
     '>"$DISPATCH_RECEIPT_DIR/dispatch.json"',
@@ -2674,12 +2538,12 @@ function validateTrustedE2eDispatchReceipt(
 // Substring checks cannot exclude extra commands before immutable toolchain staging.
 const PRE_CANDIDATE_RUN_SHA256: Readonly<Record<string, string>> = {
   "Authenticate manual PR dispatch":
-    "25c1a828bd0034722e9f01a1da7c76b26f069120929a7d820fd0873ed1d98d5f",
+    "331b7fe3ef11a40bd9627cec8763303f4966c049e8e0857abc602791a57ddc0e",
   "Record trusted E2E dispatch receipt":
-    "a18d190cda0c9dd348b42811a532eb83792218f2927a1a98e32c8fa9424b2931",
+    "a4a2411c1a7b0618d92853af32058ca25c69d6247915842b24fb55fc12423529",
   "Authorize Launchable E2E maintainer dispatch":
     "bbf442a006b47016eda56133eb400a48c6931c55364c1220b84327b5ffd6f171",
-  "Generate E2E target matrix": "5081ec27df9f26cc0a8767881bffdaaa5d4142932714805df4acf0bb53b45eb7",
+  "Generate E2E target matrix": "79b86ef51dbb0c98b1d0682037f79310336a9e15bd38aeb72d7aefdf1755274b",
 };
 
 function requirePreCandidateEnvironment(
@@ -3141,6 +3005,14 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
   requireInput(errors, dispatchInputs, "targets");
   validateFullE2eConcurrency(errors, workflow);
   validateStagingBrevLaunchableInput(errors, dispatchInputs);
+  const nativeDiagnosticInput = requireInput(
+    errors,
+    dispatchInputs,
+    "native_hermes_gpu_diagnostic",
+  );
+  if (nativeDiagnosticInput.type !== "boolean" || nativeDiagnosticInput.default !== false) {
+    errors.push("native_hermes_gpu_diagnostic must be boolean and default to false");
+  }
   validateInferenceModeInput(errors, workflow, dispatchInputs);
   const jobsInput = requireInput(errors, dispatchInputs, "jobs");
   const jobsDescription = stringValue(jobsInput.description);
@@ -3162,6 +3034,12 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
   if (permissions.contents !== "read") errors.push("workflow permissions.contents must be read");
 
   const jobs = asRecord(workflow.jobs);
+  if (
+    asRecord(asRecord(jobs["generate-matrix"]).outputs).hermes_gpu_native_diagnostic_matrix !==
+    "${{ steps.matrix.outputs.hermes_gpu_native_diagnostic_matrix }}"
+  ) {
+    errors.push("native Hermes GPU diagnostics must use the trusted planner matrix output");
+  }
   if (Object.hasOwn(jobs, "staging-brev-launchable-readiness")) {
     errors.push("workflow must not define superseded staging-brev-launchable-readiness job");
   }
@@ -3169,11 +3047,10 @@ export function validateE2eWorkflow(workflowValue: unknown): string[] {
     errors.push("workflow must not define superseded openshell-gateway-upgrade job");
   }
   const expectedRunName =
-    "${{ inputs.checkout_sha != '' && format('E2E PR #{0} ({1})', inputs.pr_number, inputs.correlation_id) || inputs.correlation_id != '' && inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '' && !inputs.allow_jetson_dispatch && format('E2E full {0} ({1})', github.ref_name, inputs.correlation_id) || inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '' && !inputs.allow_jetson_dispatch && format('E2E full {0}', github.ref_name) || inputs.correlation_id != '' && format('E2E {0} ({1})', github.ref_name, inputs.correlation_id) || format('E2E {0}', github.ref_name) }}";
+    "${{ inputs.checkout_sha != '' && format('E2E PR #{0} ({1})', inputs.pr_number, inputs.correlation_id) || inputs.correlation_id != '' && inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '' && format('E2E full {0} ({1})', github.ref_name, inputs.correlation_id) || inputs.include_staging_brev_launchable && inputs.jobs == '' && inputs.targets == '' && format('E2E full {0}', github.ref_name) || inputs.correlation_id != '' && format('E2E {0} ({1})', github.ref_name, inputs.correlation_id) || format('E2E {0}', github.ref_name) }}";
   if (workflow["run-name"] !== expectedRunName) {
     errors.push("workflow run-name must expose the unique manual-dispatch correlation ID");
   }
-  errors.push(...validateJetsonDispatchBoundary(workflow));
   errors.push(...validateDgxStationDispatchBoundary(workflow));
   const { errors: inventoryErrors, inventory: freeStandingInventory } =
     deriveFreeStandingJobsInventoryFromJobs(jobs);

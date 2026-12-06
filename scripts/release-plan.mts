@@ -183,9 +183,21 @@ function main(): void {
 
   run("git", ["fetch", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
 
-  const semverTags = readRemoteSemverTags();
+  const originMainCommit = run("git", ["rev-parse", "origin/main"]).trim();
+  const remoteTags = readRemoteSemverTags();
+  if (remoteTags.some(({ name }) => name === options.version)) {
+    throw new Error(`Remote tag already exists: ${options.version}`);
+  }
+  const remoteMain = run("git", ["ls-remote", "--heads", "origin", "refs/heads/main"]).trim();
+  if (remoteMain !== `${originMainCommit}\trefs/heads/main`) {
+    throw new Error("Remote main changed while reading release tags; retry with a fresh snapshot");
+  }
+  const mainCommits = new Set(run("git", ["rev-list", originMainCommit]).trim().split("\n"));
+  const semverTags = remoteTags.filter(({ object, commit }) =>
+    mainCommits.has(commit ?? object ?? ""),
+  );
   if (semverTags.length === 0) {
-    throw new Error("No remote semver tags found");
+    throw new Error("No remote semver tags found in origin/main history");
   }
 
   const previousTag = semverTags[0].name;
@@ -194,15 +206,11 @@ function main(): void {
   if (!previousTagObject || !previousTagCommit) {
     throw new Error(`Latest remote release tag must be annotated: ${previousTag}`);
   }
-  if (semverTags.some(({ name }) => name === options.version)) {
-    throw new Error(`Remote tag already exists: ${options.version}`);
-  }
   if (compareSemverDescending(options.version, previousTag) >= 0) {
     throw new Error(`Release tag ${options.version} must be newer than ${previousTag}`);
   }
 
-  const originMainCommit = run("git", ["rev-parse", "origin/main"]).trim();
-  const originMainHeadline = run("git", ["log", "--oneline", "-1", "origin/main"]).trim();
+  const originMainHeadline = run("git", ["log", "--oneline", "-1", originMainCommit]).trim();
   const candidateCommit = options.candidate
     ? run("git", ["rev-parse", "--verify", `${options.candidate}^{commit}`]).trim()
     : originMainCommit;

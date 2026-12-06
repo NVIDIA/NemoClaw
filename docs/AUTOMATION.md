@@ -96,6 +96,46 @@ At release cutoff, follow the canonical maintainer
 [release-train policy](https://github.com/NVIDIA/NemoClaw/blob/main/.agents/skills/nemoclaw-maintainer-policies/references/release-train.md#release-prep-docs).
 That policy owns the documentation coverage evidence, maintainer decision, and tag procedure.
 
+## v1 Post-Merge Documentation Catch-Up
+
+`Docs / Author v1 Post-Merge Catch-Up` runs the same author, independent review, and publisher
+for the `v1` branch. It runs separately from the v0 workflow and never reads or updates the v0
+draft. Its draft PRs target `v1` from `automation/post-merge-docs-v1-<sha>` branches. Their titles
+start with `docs(v1):`.
+
+The workflow lives on `main` because GitHub runs `workflow_run` workflows only from the default
+branch. It starts after v1's `CD / Documentation` workflow succeeds for a push to `v1`. A push whose
+commits change only `docs/**` or `fern/pages.json` does not start authoring. A renamed file counts at
+both its old and new paths. The workflow reads the
+push range from GitHub's push activity. It authors when that range is missing, creates the branch,
+rewrites history, or changes 300 or more files, because GitHub lists at most 300 changed files.
+
+The v1 writer differs from the v0 writer in these ways:
+
+- The range starts at the newest `v0.<minor>.<patch>` or `v0.<minor>.<patch>-rc.<N>` tag on `v1`.
+  A release candidate's target is its final release, such as `v0.1.0` for `v0.1.0-rc.8`. A final
+  tag's target is its next patch.
+- The author follows v1's `AGENTS.md`, `WRITING.md`, and `internal-docs/contributing/documentation.md`.
+  It may change only `docs/**` and `fern/pages.json`, and never the generated
+  `docs/reference/configuration.md`.
+- The candidate must pass `cargo run --locked -p nemoclaw-build -- fern check` before review.
+  A separate job runs this check without the inference credential, because it builds v1 code.
+  The author and review jobs run only main's tools.
+- The publisher continues when `v1` moved after review and still contains the reviewed commit.
+  The run for a later push that changes code extends the draft from there. When runs finish out
+  of order, the gate skips a commit that the draft already covers. Each publication records its
+  reviewed `v1` commit on the draft branch, even when the documentation is unchanged.
+- When a new tag changes the range, the publisher replaces the draft's title and body only if
+  they still match the workflow metadata for their recorded range. A new release candidate keeps
+  the target. A new final tag moves the target to the next patch. Edited metadata still stops the
+  publisher. If a run updates the branch but stops before the metadata update, the next qualifying
+  push retries it while the draft keeps its workflow metadata.
+- A rerun does not reopen a managed draft that a maintainer closed. Delete the closed draft's branch
+  to let a later run create a new draft.
+
+The v0 sections above, including draft ownership, conflict resolution, and orphaned-branch recovery,
+apply to the v1 draft. Substitute `v1` for `main` and the v1 workflow name.
+
 ## Local Fern Tooling
 
 Repository npm scripts use the Fern CLI version pinned in `fern/fern.config.json`. Run

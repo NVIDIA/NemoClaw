@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   captureRecordedSandboxBasePolicy: vi.fn(),
+  describeRebuildPolicyConflicts: vi.fn(),
   observeMcpStateForRebuild: vi.fn(),
   markRebuildBackupIncomplete: vi.fn(),
   markRebuildBackupComplete: vi.fn(),
@@ -15,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../../../policy", () => ({
   captureRecordedSandboxBasePolicy: mocks.captureRecordedSandboxBasePolicy,
+  describeRebuildPolicyConflicts: mocks.describeRebuildPolicyConflicts,
 }));
 vi.mock("../../../state/sandbox", () => ({
   markRebuildBackupIncomplete: mocks.markRebuildBackupIncomplete,
@@ -40,6 +42,7 @@ describe("strict pre-upgrade recovery retention", () => {
     vi.clearAllMocks();
     mocks.removeSandboxStateBackup.mockReturnValue(true);
     mocks.captureRecordedSandboxBasePolicy.mockResolvedValue("version: 1\n");
+    mocks.describeRebuildPolicyConflicts.mockReturnValue(null);
     mocks.observeMcpStateForRebuild.mockResolvedValue({ entries: [] });
     mocks.markRebuildBackupIncomplete.mockImplementation((manifest) => ({
       ...manifest,
@@ -313,6 +316,29 @@ describe("strict pre-upgrade recovery retention", () => {
       now: expect.any(Function),
     });
     expect(mocks.removeSandboxStateBackup).not.toHaveBeenCalled();
+  });
+
+  it("refuses before the upgrade when the policy conflicts under current OpenShell (#14323)", async () => {
+    mocks.describeRebuildPolicyConflicts.mockReturnValue(
+      "Sandbox 'alpha' was not upgraded: its network policy routes the same host and port with different TLS settings.",
+    );
+    const result = {
+      success: true,
+      backedUpDirs: ["workspace"],
+      failedDirs: [],
+      backedUpFiles: [],
+      failedFiles: [],
+      manifest: { backupPath: "/backups/alpha/timestamp" },
+    };
+
+    await expect(
+      retainStrictPreUpgradeRecoveryState(sandbox as never, result as never, runtimeSelection),
+    ).resolves.toMatchObject({
+      success: false,
+      error: expect.stringContaining("was not upgraded"),
+    });
+    expect(mocks.writeRebuildPolicyHandoff).not.toHaveBeenCalled();
+    expect(mocks.observeMcpStateForRebuild).not.toHaveBeenCalled();
   });
 
   it("returns a failed result without publishing either handoff when MCP observation fails", async () => {

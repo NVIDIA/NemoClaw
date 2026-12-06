@@ -130,7 +130,7 @@ describe("deterministic PR risk plan", () => {
     },
   );
 
-  it.each(["security-posture", "network-policy", "jetson-nvmap-gpu"])(
+  it.each(["security-posture", "network-policy"])(
     "classifies %s as manual-only when the controller rejects the job",
     (jobId) => {
       expect(isPrE2eManualControllerJob(jobId)).toBe(false);
@@ -580,6 +580,7 @@ describe("deterministic PR risk plan", () => {
     "Dockerfile",
     "agents/hermes/Dockerfile",
     "ci/npm-audit-exceptions.json",
+    "ci/npm-audit-exceptions-tar8.json",
     "nemoclaw/src/index.ts",
     "nemoclaw-blueprint/blueprint.yaml",
     "scripts/checks/build-protected-managed-images.sh",
