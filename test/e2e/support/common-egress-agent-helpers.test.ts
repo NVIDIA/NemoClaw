@@ -29,10 +29,9 @@ import {
   validateOpenClawAgentAttemptEvidence,
 } from "../live/common-egress-agent-helpers.ts";
 
-const PUBLIC_FETCH_URL =
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json&test=must-not-remain";
+const PUBLIC_FETCH_URL = "https://public.example/success?test=must-not-remain";
 const PUBLIC_FETCH_EXPECTATION = {
-  content: "United States",
+  content: "NEMOCLAW_KEYLESS_FETCH_FIXTURE",
   url: PUBLIC_FETCH_URL,
 } satisfies OpenClawPublicFetchExpectation;
 const REDUCER_SECRET_SENTINEL = "nvidia-api-key-must-not-remain";
@@ -46,7 +45,7 @@ function publicFetchPayload(overrides: Record<string, unknown> = {}): Record<str
     extractor: "json",
     externalContent: { untrusted: true, source: "web_fetch", wrapped: true },
     fetchedAt: "2026-08-17T16:00:00Z",
-    text: '{"entities":{"Q30":{"labels":{"en":{"value":"United States"}}}}}',
+    text: '{"marker":"NEMOCLAW_KEYLESS_FETCH_FIXTURE"}',
     ...overrides,
   };
 }
@@ -277,12 +276,12 @@ async function expectAggregatePublicFetchFailure(
     expect(JSON.stringify(artifact)).not.toContain(sensitiveValue);
     expect(result.failure).not.toContain(sensitiveValue);
   }
-  expect(result.failure).not.toContain("www.wikidata.org");
+  expect(result.failure).not.toContain("public.example");
 }
 
 describe("common-egress agent parsing and classification helpers", () => {
   it("reduces OpenClaw public-fetch traces without retaining fetched content or URL queries", () => {
-    const source = "www.wikidata.org";
+    const source = "public.example";
     const evidence = reduceOpenClawToolEvidence(
       publicFetchSessionJsonLines(),
       publicFetchTrajectory(),
@@ -317,8 +316,8 @@ describe("common-egress agent parsing and classification helpers", () => {
       ],
     });
     expect(JSON.stringify(evidence)).not.toContain("must-not-remain");
-    expect(JSON.stringify(evidence)).not.toContain("United States");
-    expect(JSON.stringify(evidence)).not.toContain("/w/api.php");
+    expect(JSON.stringify(evidence)).not.toContain("NEMOCLAW_KEYLESS_FETCH_FIXTURE");
+    expect(JSON.stringify(evidence)).not.toContain("/success");
     expect(assessPersonalPublicFetchToolEvidence(evidence)).toMatchObject({
       forbiddenProviderMentions: [],
       forbiddenToolNames: [],
@@ -382,9 +381,9 @@ describe("common-egress agent parsing and classification helpers", () => {
       expect(parseOpenClawToolEvidence(result.stdout)).toMatchObject({
         errors: [],
         finalStatuses: ["success"],
-        toolCalls: [{ name: "web_fetch", target: { hostname: "www.wikidata.org" } }],
-        toolExecutions: [{ name: "web_fetch", target: { hostname: "www.wikidata.org" } }],
-        toolResults: [{ name: "web_fetch", target: { hostname: "www.wikidata.org" } }],
+        toolCalls: [{ name: "web_fetch", target: { hostname: "public.example" } }],
+        toolExecutions: [{ name: "web_fetch", target: { hostname: "public.example" } }],
+        toolResults: [{ name: "web_fetch", target: { hostname: "public.example" } }],
         webFetchResults: [
           expect.objectContaining({
             expectedContentMatches: true,
@@ -395,7 +394,7 @@ describe("common-egress agent parsing and classification helpers", () => {
         ],
       });
       expect(result.stdout).not.toContain("must-not-remain");
-      expect(result.stdout).not.toContain("United States");
+      expect(result.stdout).not.toContain("NEMOCLAW_KEYLESS_FETCH_FIXTURE");
     } finally {
       rmSync(directory, { force: true, recursive: true });
     }
@@ -527,7 +526,7 @@ describe("common-egress agent parsing and classification helpers", () => {
       webFetchExecutions: 1,
     });
     expect(JSON.stringify(evidence)).not.toContain("must-not-remain");
-    expect(JSON.stringify(evidence)).not.toContain("United States");
+    expect(JSON.stringify(evidence)).not.toContain("NEMOCLAW_KEYLESS_FETCH_FIXTURE");
   });
 
   it("rejects progressive controls without a projected target call and result", () => {
@@ -697,7 +696,7 @@ describe("common-egress agent parsing and classification helpers", () => {
       forbiddenProviderMentionCount: 1,
       forbiddenToolCount: 1,
       matches: false,
-      publicHttpsTargets: [{ hostname: "www.wikidata.org", protocol: "https:" }],
+      publicHttpsTargets: [{ hostname: "public.example", protocol: "https:" }],
       unexpectedWebFetchCalls: 0,
       unexpectedWebFetchExecutions: 0,
       unexpectedWebFetchResults: 0,
@@ -715,7 +714,7 @@ describe("common-egress agent parsing and classification helpers", () => {
     expect(serialized).not.toContain(providerSentinel);
     expect(serialized).not.toContain(toolSentinel);
     expect(serialized).not.toContain("must-not-remain");
-    expect(serialized).not.toContain("United States");
+    expect(serialized).not.toContain("NEMOCLAW_KEYLESS_FETCH_FIXTURE");
 
     const result = await validateOpenClawAgentAttemptEvidence(
       publicFetchAttemptValidationOptions({
@@ -1037,9 +1036,9 @@ describe("common-egress agent parsing and classification helpers", () => {
       trajectory: publicFetchTrajectory(),
     },
     {
-      name: "content without the fixed reference label",
+      name: "content without the expected fixture marker",
       session: publicFetchSessionJsonLines({
-        payload: publicFetchPayload({ text: '{"entities":{"Q30":{"labels":{}}}}' }),
+        payload: publicFetchPayload({ text: '{"marker":""}' }),
       }),
       trajectory: publicFetchTrajectory(),
     },
@@ -1070,7 +1069,7 @@ describe("common-egress agent parsing and classification helpers", () => {
     {
       name: "a result from a different URL",
       session: publicFetchSessionJsonLines({
-        payload: publicFetchPayload({ url: "https://www.wikidata.org/wiki/Q30" }),
+        payload: publicFetchPayload({ url: "https://public.example/other-record" }),
       }),
       trajectory: publicFetchTrajectory(),
     },

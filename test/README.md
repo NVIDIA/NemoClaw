@@ -133,6 +133,28 @@ authentication rejection, connected recovery, dead-writer uncertainty and native
 It does not contact Discord or prove message delivery. Ordinary package-contract runs skip the test;
 the qualification command supplies `NEMOCLAW_HERMES_RUNTIME_TEST=1` inside the image.
 
+### Native OpenClaw keyless fetch
+
+The real patched-distribution harness exercises native `web_fetch` with generated no-search
+configuration and no Brave Search or Tavily Search credentials. Its embedded and split workers
+receive success, HTTP 403 and HTTP 429 responses from a loopback HTTP fixture. Only the final
+transport is redirected; native hostname checks, proxy selection and response parsing remain active.
+The fixture verifies one request per invocation and contacts no external website or inference endpoint.
+The required PR real-distribution job runs this proof with the reviewed runtime it materializes.
+
+To run only this proof against an installed pinned distribution:
+
+```bash
+NEMOCLAW_REAL_OPENCLAW_FETCH_DIST='<absolute path to the pinned openclaw/dist>' \
+NEMOCLAW_REAL_OPENCLAW_NODE='<absolute path to the reviewed Node executable>' \
+npx vitest run --project integration test/agents/openclaw/openclaw-keyless-fetch.test.ts \
+  -t 'pinned native web_fetch handles keyless'
+```
+
+The test verifies the installed OpenClaw version and reviewed Node version before execution.
+It removes its staged worker modules, state and fixture server after execution.
+The controlled-server `network-policy` live target separately owns actual OpenShell enforcement.
+
 ## Test contracts
 
 Do not read shipped YAML, JSON, manifests, workflows, or E2E runtime files only to assert literal
