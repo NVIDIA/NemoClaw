@@ -56,19 +56,57 @@ My task: [describe the task and environment]
 This prompt routes documentation.
 It does not supply missing installers, native-data migration, or gateway provisioning.
 
-### Using the Documentation Skill From a Checkout
+<a name="using-the-documentation-skill-from-a-checkout"></a>
 
-The repository includes a [NemoClaw user-guide skill](../../.agents/skills/nemoclaw-user-guide/SKILL.md) for version selection and task routing.
-For an assistant with access to this checkout, ask it to read `.agents/skills/nemoclaw-user-guide/SKILL.md` before answering your NemoClaw task.
-Keep the skill in the checkout so its relative links resolve to the same revision's guides.
-It checks the intended product version and available commands and options before choosing commands. If it can't find a matching NemoClaw Agent Configs source, it doesn't substitute NemoClaw v0 guidance.
-Review the cited version and task guide in its answer before operational work.
+### Installing the Documentation Skill
 
-The skill only routes documentation.
-Reading it does not install software or change deployment resources.
-To use exported settings in an Agent Configs evaluation, ask the assistant to read [Preparing a Separate Deployment From a NemoClaw v0 Export](../../.agents/skills/nemoclaw-v0-migration/SKILL.md).
-See how to [start a separate deployment from a NemoClaw v0 export](../get-started/migration.md#starting-from-the-earlier-export).
-Automatic discovery, packaged installation across assistant clients and a rehearsed installation prompt are tracked in [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644).
+The [NemoClaw user-guide skill](../../.agents/skills/nemoclaw-user-guide/SKILL.md) is a standalone `SKILL.md` file for version selection and task routing.
+It fetches public documentation from the bundle's source revision, so recipients do not need a NemoClaw checkout.
+An existing matching checkout can also supply the guides.
+The assistant needs file-writing access to install the skill and network access to download it and read public documentation.
+Installation writes one project-local file; it does not install NemoClaw or change deployments.
+
+Start Codex or Claude Code in the project where you want the skill, then use this prompt, replacing `[client]` with `Codex` or `Claude Code`:
+
+```text
+Install the NemoClaw documentation skill in this project for [client].
+Resolve the v1 branch of NVIDIA/NemoClaw on GitHub to a full commit SHA.
+Download https://raw.githubusercontent.com/NVIDIA/NemoClaw/<SHA>/.agents/skills/nemoclaw-user-guide/SKILL.md using that SHA.
+For Codex, save it as .agents/skills/nemoclaw-user-guide/SKILL.md.
+For Claude Code, save it as .claude/skills/nemoclaw-user-guide/SKILL.md.
+Do not overwrite an existing skill or install anything outside this project.
+Check that the download succeeded and the file has name: nemoclaw-user-guide in its YAML frontmatter.
+Report the source URL, resolved SHA, destination, and SHA-256 checksum.
+Do not install NemoClaw, run deployment commands, or change other files.
+```
+
+The full SHA pins the downloaded skill; save the assistant's report to reproduce that installation.
+To install a previously recorded revision, replace the resolution instruction with that SHA.
+The skill revision is independent of your bundle's revision: the skill selects guides matching the bundle when answering a task.
+If installation fails, remove only the incomplete `SKILL.md` created by that attempt before retrying.
+Review an existing installation before replacing it to update.
+
+### Using and Removing the Installed Skill
+
+Start a new session in the same project.
+Use `$nemoclaw-user-guide` in Codex or `/nemoclaw-user-guide` in Claude Code, followed by your question.
+For example:
+
+```text
+Use the nemoclaw-user-guide skill. I use the NemoClaw Agent Configs v0.1.0 release.
+How do onboard, plan, and apply differ? Explain without running deployment commands.
+Cite the matching revision and guides. Do not use NemoClaw v0 instructions.
+```
+
+Verify that the answer cites Agent Configs guides at the requested release or source revision and keeps NemoClaw v0 procedures separate.
+If the client does not list the skill, confirm its project directory and destination, then restart it.
+In Claude Code, a personal skill with the same name takes precedence; check for a conflicting personal installation.
+For client discovery details, refer to [Codex skills](https://developers.openai.com/codex/skills) and [Claude Code skills](https://code.claude.com/docs/en/skills).
+Other assistant clients can read the file explicitly; their automatic discovery is not covered here.
+
+To remove the installation, delete only the project's `nemoclaw-user-guide/SKILL.md` at the destination reported during installation, then start a new session.
+The skill only routes documentation; review its cited guides before operational work.
+For an Agent Configs evaluation using a NemoClaw v0 export, refer to [starting a separate deployment from a NemoClaw v0 export](../get-started/migration.md#starting-from-the-earlier-export).
 
 ## Getting Help
 
