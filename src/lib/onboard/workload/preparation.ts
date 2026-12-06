@@ -115,15 +115,12 @@ function liveE2eManagedImageCohort(
   revision: string | null,
 ): ManagedImagePublicationCohort | null {
   const raw = environment.E2E_MANAGED_IMAGE_COHORT_RECEIPT?.trim();
-  if (
-    environment.GITHUB_ACTIONS !== "true" ||
-    environment.NEMOCLAW_RUN_LIVE_E2E !== "1" ||
-    (!raw && !environment.E2E_MANAGED_IMAGE_REVISION?.trim())
-  ) {
+  // Self-hosted llama.cpp qualification selects a revision without a cohort receipt.
+  if (environment.GITHUB_ACTIONS !== "true" || environment.NEMOCLAW_RUN_LIVE_E2E !== "1" || !raw) {
     return null;
   }
   try {
-    if (!raw || Buffer.byteLength(raw) > 8 * 1024) throw new Error();
+    if (Buffer.byteLength(raw) > 8 * 1024) throw new Error();
     const receipt = JSON.parse(raw) as Record<string, unknown>;
     if (
       !receipt ||

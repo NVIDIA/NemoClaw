@@ -365,7 +365,7 @@ describe("sandbox workload preparation", () => {
     },
   );
 
-  it("retains the selected cohort when rebuild uses the process environment", async () => {
+  it("reads the selected cohort from the process environment", async () => {
     const resolveCatalog = vi.fn(async () => CATALOG);
     vi.stubEnv("GITHUB_ACTIONS", "true");
     vi.stubEnv("NEMOCLAW_RUN_LIVE_E2E", "1");
@@ -397,9 +397,6 @@ describe("sandbox workload preparation", () => {
   });
 
   it.each([
-    undefined,
-    "",
-    " \n ",
     "{",
     "null",
     "[]",
@@ -431,6 +428,31 @@ describe("sandbox workload preparation", () => {
     ).rejects.toThrow(/failed validation/);
     expect(resolveCatalog).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, "", " \n "])(
+    "preserves revision-only live qualification without a selected receipt (%#)",
+    async (receipt) => {
+      const resolveCatalog = vi.fn(async () => CATALOG);
+      await prepareSandboxWorkloadSource(
+        {
+          ...input("openclaw"),
+          catalogRevision: REVISION,
+          environment: {
+            GITHUB_ACTIONS: "true",
+            NEMOCLAW_RUN_LIVE_E2E: "1",
+            E2E_MANAGED_IMAGE_REVISION: REVISION,
+            E2E_MANAGED_IMAGE_COHORT_RECEIPT: receipt,
+          },
+        },
+        { resolveCatalog },
+      );
+      expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+        release: RELEASE,
+        platform: MANAGED_IMAGE_PLATFORM,
+        revision: REVISION,
+      });
+    },
+  );
 
   it.each([
     { GITHUB_ACTIONS: "false", NEMOCLAW_RUN_LIVE_E2E: "1" },
