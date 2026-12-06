@@ -197,26 +197,10 @@ A missing or unverifiable receipt fails the selected release's scan.
 The gate verifies the saved SPDX files against the mapping and the platform digests against the inventory.
 The monitor requires public GHCR packages and anonymous access to their image indexes before scanning.
 
-### Default-Branch Dispatcher
+### Scheduled Monitor
 
-GitHub runs schedules from the default branch.
-While `main` is the default, its scheduled job can call the reviewed controller with:
-
-```yaml
-jobs:
-  monitor:
-    permissions:
-      attestations: read
-      contents: read
-      packages: read
-      security-events: write
-    uses: NVIDIA/NemoClaw/.github/workflows/v1-vulnerability-monitor.yml@<reviewed-full-commit-SHA>
-```
-
-Set the repository variable `V1_SECURITY_CONTROLLER_REVISION` to the same full commit.
-The caller supplies no inputs or secrets.
-Use a distinct concurrency group if the caller defines one.
-When the branch containing the controller becomes the default, its own schedule and manual dispatch use the same repository variable.
+`v1` is the default branch, so `.github/workflows/v1-vulnerability-monitor.yml` runs directly on its schedule and on manual dispatch.
+Set the repository variable `V1_SECURITY_CONTROLLER_REVISION` to the reviewed full commit SHA on `v1`.
 
 The pinned commit supplies the controller and reviewed exception policy.
 To rotate policy, review the exceptions, update the pin and caller together, and dispatch the monitor.
