@@ -278,7 +278,14 @@ Qualify the coordinated controller and NemoClaw revisions on each owned target,
 including cancellation recovery, before unattended use; see
 [#13994](https://github.com/NVIDIA/NemoClaw/issues/13994).
 
-The [Spark case's scenario](../../crates/nemoclaw-e2e/tests/e2e/hcl/scenarios/lifecycle-model.tftest.hcl), including model download and load, must fit the 45-minute execution window shared with artifact downloads and image preparation. The model startup timeout does not extend that window. Do not reuse an existing deployment as evidence of a fresh run.
+Each artifact download step in the case job has a five-minute limit, including
+extraction and retries. A slow transfer fails preparation before deployment.
+These step limits do not bound total preparation time, which also includes image
+building and loading.
+The [Spark case's scenario](../../crates/nemoclaw-e2e/tests/e2e/hcl/scenarios/lifecycle-model.tftest.hcl),
+including model download and load, must fit the 45-minute execution window shared
+with artifact downloads and image preparation. The model startup timeout does
+not extend that window. Do not reuse an existing deployment as evidence of a fresh run.
 To recover a failed DGX run, set `run` to its retained directory and `case_id` to
 its selected case ID. Before any recovery attempt, confirm that the original
 runner job and supervisor have stopped. Always inspect the owned host's process

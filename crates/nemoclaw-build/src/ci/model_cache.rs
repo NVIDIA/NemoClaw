@@ -151,6 +151,26 @@ pub fn record_unused(uid: &str, reports: &Path) -> Result<(), String> {
     )
 }
 
+/// Reserve a fresh receipt before checks that can refuse this hardware run.
+pub fn prepare<B: Backend>(
+    backend: B,
+    document: &mut Value,
+    reports: &Path,
+    preflight: impl FnOnce(&mut Value),
+) -> Result<Option<Session<B>>, String> {
+    let uid = field(document, "/metadata/uid")?;
+    record_unused(&uid, reports)?;
+    preflight(document);
+    if field(document, "/metadata/uid")? != uid {
+        return Err("Hardware preflight changed the deployment identity".into());
+    }
+    if supports(document) {
+        Session::start_reserved(backend, document, reports).map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
 fn ready(backend: &impl Backend) -> Result<bool, String> {
     if !backend.available()? {
         return Ok(false);
@@ -164,6 +184,13 @@ fn ready(backend: &impl Backend) -> Result<bool, String> {
 impl<B: Backend> Session<B> {
     /// The caller supplies an eligible, already-bound document before apply.
     pub fn start(backend: B, document: &Value, reports: &Path) -> Result<Self, String> {
+        record_unused(&field(document, "/metadata/uid")?, reports)?;
+        Self::start_reserved(backend, document, reports)
+    }
+
+    // Only a newly reserved receipt may advance toward attachment. Public
+    // entrypoints reserve atomically so retries cannot erase recovery intent.
+    fn start_reserved(backend: B, document: &Value, reports: &Path) -> Result<Self, String> {
         let uid = field(document, "/metadata/uid")?;
         if !supports(document) {
             return Err(
@@ -182,7 +209,7 @@ impl<B: Backend> Session<B> {
             field(document, "/spec/services/super/model/revision")?,
         ];
         let report = json!({"version":1,"uid":uid,"state":"unavailable","recovery_required":false});
-        create_report(reports, &report)?;
+        write_report(reports, &report)?;
         let mut session = Self {
             backend,
             reports: reports.into(),
@@ -330,6 +357,7 @@ mod tests {
         publication_fails: bool,
         recovery_active: bool,
         attach_fails: bool,
+        observed: Rc<Cell<bool>>,
     }
 
     impl Host {
@@ -343,12 +371,14 @@ mod tests {
                 publication_fails: false,
                 recovery_active: false,
                 attach_fails: false,
+                observed: Rc::new(Cell::new(false)),
             }
         }
     }
 
     impl Backend for Host {
         fn available(&self) -> Result<bool, String> {
+            self.observed.set(true);
             Ok(self.available)
         }
         fn call(&self, operation: &str, _arguments: &[String]) -> Result<Value, String> {
@@ -393,10 +423,41 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_preflight_needs_no_cache_recovery_without_the_helper() {
+        for repository in [
+            "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4",
+            "Qwen/Qwen3-4B",
+        ] {
+            let reports = tempfile::tempdir().unwrap();
+            let mut host = Host::new("hit");
+            host.available = false;
+            let mut config = document();
+            config["spec"]["services"]["super"]["model"]["repository"] = json!(repository);
+            let rejected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                prepare(host.clone(), &mut config, reports.path(), |_| {
+                    panic!("another deployment is still running");
+                })
+            }));
+            assert!(rejected.is_err(), "preserve the preflight failure");
+            assert!(!host.observed.get(), "preflight precedes cache host access");
+            cleanup(
+                host,
+                config["metadata"]["uid"].as_str().unwrap(),
+                reports.path(),
+            )
+            .expect("a rejected preflight never attempted a cache attachment");
+        }
+    }
+
+    #[test]
     fn a_hit_is_released_after_the_scenario() {
         let reports = tempfile::tempdir().unwrap();
         let host = Host::new("hit");
-        let mut session = Session::start(host.clone(), &document(), reports.path()).unwrap();
+        let mut session = prepare(host.clone(), &mut document(), reports.path(), |_| {
+            assert!(!host.observed.get(), "preflight precedes cache host access");
+        })
+        .unwrap()
+        .expect("the configured host prepares the eligible cache");
         assert_eq!(report(reports.path())["state"], "hit");
         assert!(host.mounted.get());
         session.finish(true).unwrap();
@@ -598,7 +659,7 @@ mod tests {
 
     #[test]
     fn restarting_a_run_cannot_erase_its_pending_recovery() {
-        for retry_as_unused in [false, true] {
+        for retry_as in ["unused", "start", "prepare"] {
             let reports = tempfile::tempdir().unwrap();
             let mut host = Host::new("hit");
             host.attach_fails = true;
@@ -606,10 +667,13 @@ mod tests {
             let pending = report(reports.path());
             host.available = false;
             let uid = document()["metadata"]["uid"].as_str().unwrap().to_owned();
-            let retried = if retry_as_unused {
-                record_unused(&uid, reports.path())
-            } else {
-                Session::start(host.clone(), &document(), reports.path()).map(|_| ())
+            let retried = match retry_as {
+                "unused" => record_unused(&uid, reports.path()),
+                "start" => Session::start(host.clone(), &document(), reports.path()).map(|_| ()),
+                _ => prepare(host.clone(), &mut document(), reports.path(), |_| {
+                    panic!("an existing receipt must refuse preflight")
+                })
+                .map(|_| ()),
             };
             assert!(retried.is_err(), "retry must use a fresh run directory");
             assert_eq!(report(reports.path()), pending);

@@ -137,61 +137,53 @@ async fn case() {
             fs::canonicalize(&run).unwrap(),
             "bind a private copy inside this run"
         );
-        for label in ["nemoclaw.nvidia.com/uid", "openshell.ai/sandbox-namespace"] {
-            assert!(
-                docker_list(
-                    &["container", "ls", "--quiet", "--filter"],
-                    &format!("label={label}")
-                )
-                .is_empty(),
-                "another deployment is still running"
-            );
-        }
-        let mut document: Value =
-            serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
-        let ids = docker(&["network", "ls", "--quiet"]);
-        let mut occupied = Vec::new();
-        for id in ids.lines() {
-            occupied.extend(
-                docker(&[
-                    "network",
-                    "inspect",
-                    "--format",
-                    "{{range .IPAM.Config}}{{.Subnet}} {{end}}",
-                    id,
-                ])
-                .split_whitespace()
-                .map(str::to_owned),
-            );
-        }
-        let target = document["spec"]["gateway"]["target"]
-            .as_object_mut()
-            .and_then(|target| target.values_mut().next())
-            .expect("a local case names its gateway target");
-        target["networkCIDR"] = nemoclaw_build::ci::live::free_subnet(&occupied, &[])
-            .unwrap()
-            .into();
-        fs::write(&config, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
-        fs::write(reports.join("identity.json"), json!({"candidate":var("GITHUB_SHA").unwrap(),"uid":document["metadata"]["uid"],"case":case}).to_string()).unwrap();
     }
-    let document: Value = serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
-    let mut model_cache = if persistent && nemoclaw_build::ci::model_cache::supports(&document) {
-        Some(
-            nemoclaw_build::ci::model_cache::Session::start(
-                nemoclaw_build::ci::model_cache::Installed,
-                &document,
-                &reports,
-            )
-            .expect("host model cache preparation failed; preserve this run for recovery"),
+    let mut document: Value =
+        serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let mut model_cache = if persistent {
+        nemoclaw_build::ci::model_cache::prepare(
+            nemoclaw_build::ci::model_cache::Installed,
+            &mut document,
+            &reports,
+            |document| {
+                for label in ["nemoclaw.nvidia.com/uid", "openshell.ai/sandbox-namespace"] {
+                    assert!(
+                        docker_list(
+                            &["container", "ls", "--quiet", "--filter"],
+                            &format!("label={label}")
+                        )
+                        .is_empty(),
+                        "another deployment is still running"
+                    );
+                }
+                let ids = docker(&["network", "ls", "--quiet"]);
+                let mut occupied = Vec::new();
+                for id in ids.lines() {
+                    occupied.extend(
+                        docker(&[
+                            "network",
+                            "inspect",
+                            "--format",
+                            "{{range .IPAM.Config}}{{.Subnet}} {{end}}",
+                            id,
+                        ])
+                        .split_whitespace()
+                        .map(str::to_owned),
+                    );
+                }
+                let target = document["spec"]["gateway"]["target"]
+                    .as_object_mut()
+                    .and_then(|target| target.values_mut().next())
+                    .expect("a local case names its gateway target");
+                target["networkCIDR"] = nemoclaw_build::ci::live::free_subnet(&occupied, &[])
+                    .unwrap()
+                    .into();
+                fs::write(&config, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
+                fs::write(reports.join("identity.json"), json!({"candidate":var("GITHUB_SHA").unwrap(),"uid":document["metadata"]["uid"],"case":case}).to_string()).unwrap();
+            },
         )
+        .expect("host model cache preparation failed; preserve this run for recovery")
     } else {
-        if persistent {
-            nemoclaw_build::ci::model_cache::record_unused(
-                document["metadata"]["uid"].as_str().unwrap(),
-                &reports,
-            )
-            .expect("cannot record that this run did not use the host model cache");
-        }
         None
     };
     // The dummy case's middleware and effect recorder listen on the ports its
