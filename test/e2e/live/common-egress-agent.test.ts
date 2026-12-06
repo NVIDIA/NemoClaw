@@ -29,6 +29,8 @@ import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import type { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.ts";
 import {
   assessPersonalPublicFetchToolEvidence,
+  buildPublicFetchPrompt,
+  publicFetchToolSurface,
   isUnavailableSearchReply,
   hasUnavailableSearchToolEvidence,
   projectUnavailableSearchReplyArtifact,
@@ -42,7 +44,7 @@ import {
   type OpenClawPublicFetchExpectation,
 } from "./common-egress-agent-helpers.ts";
 import { runOpenClawAgentAssertion } from "./openclaw-agent-assertion.ts";
-import { stripAnsi } from "./json-envelope.ts";
+import { parseJsonFromText, stripAnsi } from "./json-envelope.ts";
 
 //
 // Preserve the legacy live boundary: real NemoClaw onboard, real OpenShell
@@ -61,15 +63,27 @@ const PERSONAL_PUBLIC_FETCH_EXPECTATION = {
   content: "United States",
   url: "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json",
 } satisfies OpenClawPublicFetchExpectation;
-function publicFetchPrompt(expectedReply: string): string {
-  return `First inspect the exposed tools. If web_fetch is not exposed, use tool_search and tool_describe to discover openclaw:core:web_fetch, then invoke it through tool_call with that id and args containing url and maxChars. Never call an unexposed tool directly.
-Fetch exactly this public HTTPS URL with web_fetch:
-${PERSONAL_PUBLIC_FETCH_EXPECTATION.url}
-Do not invoke any other target tool. Do not use web_search, Brave Search, or Tavily Search.
-Set web_fetch maxChars to no more than 8000.
-After web_fetch returns, reply exactly ${expectedReply} if the fetched response says entity Q30 has the English label United States. Do not fetch any other URL.`;
+async function publicFetchPrompt(
+  sandbox: SandboxClient,
+  sandboxName: string,
+  expectedReply: string,
+): Promise<string> {
+  const configuredSurface = await sandbox.exec(
+    sandboxName,
+    [
+      "node",
+      "-e",
+      `const fs = require("node:fs");
+const config = JSON.parse(fs.readFileSync("/sandbox/.openclaw/openclaw.json", "utf8"));
+console.log(JSON.stringify({ surface: (${publicFetchToolSurface.toString()})(config.tools?.toolSearch) }));`,
+    ],
+    { env: commandEnv(), persistArtifacts: false, timeoutMs: 30_000 },
+  );
+  const { surface } = parseJsonFromText(configuredSurface.stdout) as {
+    surface: "direct" | "progressive";
+  };
+  return buildPublicFetchPrompt(expectedReply, PERSONAL_PUBLIC_FETCH_EXPECTATION, surface);
 }
-const PERSONAL_PUBLIC_FETCH_PROMPT = publicFetchPrompt("PERSONAL_PUBLIC_FETCH_OK");
 const CHAT_MODEL = process.env.NEMOCLAW_MODEL ?? "nvidia/nemotron-3-super-120b-a12b";
 const ONBOARD_TIMEOUT_MS = execTimeout(25 * 60_000);
 const HERMES_AGENT_TIMEOUT_MS = 150_000;
@@ -849,7 +863,7 @@ Reply with only one JSON object, and no other text, with searchStatus (available
           validate: (evidence) => assessPersonalPublicFetchToolEvidence(evidence).matches,
           project: projectPersonalPublicFetchToolEvidenceArtifact,
         },
-        prompt: publicFetchPrompt("REFERENCE_AGENT_OK"),
+        prompt: await publicFetchPrompt(sandbox, OPENCLAW_OPEN_SANDBOX, "REFERENCE_AGENT_OK"),
       });
       await artifacts.target.complete({
         id: "common-egress-agent",
@@ -993,7 +1007,11 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         expected: "PERSONAL_PUBLIC_FETCH_OK",
         label: "c4-agent-personal-public-fetch",
         persistCommandArtifacts: false,
-        prompt: PERSONAL_PUBLIC_FETCH_PROMPT,
+        prompt: await publicFetchPrompt(
+          sandbox,
+          OPENCLAW_PERSONAL_SANDBOX,
+          "PERSONAL_PUBLIC_FETCH_OK",
+        ),
         publicFetchExpectation: PERSONAL_PUBLIC_FETCH_EXPECTATION,
         redactOutputInFailure: true,
         sandboxName: OPENCLAW_PERSONAL_SANDBOX,

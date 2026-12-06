@@ -13,6 +13,8 @@ import {
   agentReplyContainsToken,
   assessPersonalPublicFetchToolEvidence,
   buildOpenClawToolEvidenceReducerScript,
+  buildPublicFetchPrompt,
+  publicFetchToolSurface,
   classifyHermesAgentAssertion,
   classifyOpenClawAgentAssertion,
   classifyPreContractProviderValidationSkip,
@@ -39,6 +41,7 @@ import {
   progressivePublicFetchSessionJsonLines,
   progressivePublicFetchTrajectory,
   nativePublicFetchFixture,
+  nativePublicFetchTrace,
 } from "./common-egress-agent-fixtures.ts";
 
 function publicFetchAttemptValidationOptions(
@@ -315,6 +318,35 @@ describe("common-egress agent parsing and classification helpers", () => {
     });
   });
 
+  it.each([
+    { setting: false, surface: "direct", first: "Call the exposed web_fetch tool directly." },
+    {
+      setting: { mode: "tools" },
+      surface: "progressive",
+      first: "Your first tool call must be tool_search",
+    },
+  ])(
+    "selects the $surface fetch prompt from the effective sandbox setting",
+    ({ setting, surface, first }) => {
+      const probe = spawnSync(
+        process.execPath,
+        ["-e", `console.log((${publicFetchToolSurface.toString()})(${JSON.stringify(setting)}))`],
+        { encoding: "utf8" },
+      );
+      expect(probe.status, probe.stderr).toBe(0);
+      expect(probe.stdout.trim()).toBe(surface);
+      const prompt = buildPublicFetchPrompt(
+        "FETCH_OK",
+        PUBLIC_FETCH_EXPECTATION,
+        publicFetchToolSurface(setting),
+      );
+      expect(prompt.startsWith(first)).toBe(true);
+      expect(prompt).toContain(PUBLIC_FETCH_URL);
+      expect(prompt).toContain("JSON number 8000");
+      expect(prompt).toContain("reply exactly FETCH_OK");
+    },
+  );
+
   it("binds native tool_call structured results to original arguments and an execution receipt", () => {
     const fixture = nativePublicFetchFixture();
     const evidence = reduceOpenClawToolEvidence(
@@ -460,25 +492,33 @@ describe("common-egress agent parsing and classification helpers", () => {
       const first = nativePublicFetchFixture("call-wrapper-first");
       const second = nativePublicFetchFixture("call-wrapper-second");
       first.receipt.toolCallId = firstReceiptId;
-      const session = [first.session(), second.session()].join("\n");
-      const trajectory = [
-        JSON.stringify({
-          type: "model.completed",
-          data: { messagesSnapshot: [...first.messagesSnapshot(), ...second.messagesSnapshot()] },
-        }),
-        JSON.stringify({
-          type: "trace.artifacts",
-          data: {
-            finalStatus: "success",
-            toolMetas: [...first.toolMetas(), ...second.toolMetas()],
-          },
-        }),
-      ].join("\n");
+      const { session, trajectory } = nativePublicFetchTrace([first, second]);
       const evidence = reduceOpenClawToolEvidence(session, trajectory, PUBLIC_FETCH_EXPECTATION);
       expect(assessPersonalPublicFetchToolEvidence(evidence)).toMatchObject({
         matches,
         qualifyingWebFetchResults: results,
       });
+    },
+  );
+
+  it.each([
+    { name: "replaced punctuation", firstId: "call/a", secondId: "call_a", receiptPart: "call_a" },
+    {
+      name: "truncated suffix",
+      firstId: `${"a".repeat(120)}-first`,
+      secondId: `${"a".repeat(120)}-second`,
+      receiptPart: "a".repeat(120),
+    },
+  ])(
+    "rejects wrappers with colliding receipt ids after $name",
+    ({ firstId, secondId, receiptPart }) => {
+      const first = nativePublicFetchFixture(firstId);
+      const second = nativePublicFetchFixture(secondId);
+      first.receipt.toolCallId = `tool_call:${receiptPart}:web_fetch:1`;
+      const { session, trajectory } = nativePublicFetchTrace([first, second], [first]);
+      const evidence = reduceOpenClawToolEvidence(session, trajectory, PUBLIC_FETCH_EXPECTATION);
+      expect(evidence.errors).toContain("session wrapper ids share a sanitized receipt id");
+      expect(assessPersonalPublicFetchToolEvidence(evidence).matches).toBe(false);
     },
   );
 

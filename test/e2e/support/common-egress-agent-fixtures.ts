@@ -262,3 +262,25 @@ export function nativePublicFetchFixture(callId = "call-wrapper-1") {
   };
   return fixture;
 }
+
+export function nativePublicFetchTrace(
+  fixtures: ReturnType<typeof nativePublicFetchFixture>[],
+  receiptFixtures = fixtures,
+): { session: string; trajectory: string } {
+  return {
+    session: fixtures.map((fixture) => fixture.session()).join("\n"),
+    trajectory: [
+      JSON.stringify({
+        type: "model.completed",
+        data: { messagesSnapshot: fixtures.flatMap((fixture) => fixture.messagesSnapshot()) },
+      }),
+      JSON.stringify({
+        type: "trace.artifacts",
+        data: {
+          finalStatus: "success",
+          toolMetas: receiptFixtures.flatMap((fixture) => fixture.toolMetas()),
+        },
+      }),
+    ].join("\n"),
+  };
+}

@@ -64,6 +64,27 @@ export interface OpenClawPublicFetchExpectation {
   url: string;
 }
 
+export function publicFetchToolSurface(toolSearch: unknown): "direct" | "progressive" {
+  return toolSearch === false ? "direct" : "progressive";
+}
+
+export function buildPublicFetchPrompt(
+  expectedReply: string,
+  expectedFetch: OpenClawPublicFetchExpectation,
+  surface: "direct" | "progressive",
+): string {
+  const invocation =
+    surface === "direct"
+      ? "Call the exposed web_fetch tool directly."
+      : 'Your first tool call must be tool_search with query "web_fetch" and limit 1. Then invoke tool_call with id "openclaw:core:web_fetch" and args containing url and maxChars. Do not call web_fetch directly; it is not exposed.';
+  return `${invocation}
+Fetch exactly this public HTTPS URL:
+${expectedFetch.url}
+Do not invoke any other target tool. Do not use web_search, Brave Search, or Tavily Search.
+Set the fetch argument maxChars to the JSON number 8000, not a string.
+After the fetch returns, reply exactly ${expectedReply} if the fetched response contains ${expectedFetch.content}. Do not fetch any other URL.`;
+}
+
 export interface OpenClawToolEvidence {
   schemaVersion: 1;
   controlTargetViolations: number;
@@ -520,8 +541,20 @@ export function reduceOpenClawToolEvidence(
   const sessionDocuments = parseJsonLines(sessionJsonLines, "session");
   const allowedWrapperIdParts = new Set<string>();
   const sessionCalls = new Map<string, Record<string, unknown>>();
+  const wrapperIdsByReceiptPart = new Map<string, string>();
   const recordSessionCall = (id: string, block: Record<string, unknown>): void => {
     const argumentsValue = block.arguments ?? block.input ?? block.args;
+    if (normalizedName(block.name ?? block.toolName ?? block.tool_name) === "tool_call") {
+      const part = sanitizeToolCallIdPart(id);
+      const owner = wrapperIdsByReceiptPart.get(part);
+      if (owner !== undefined && owner !== id) {
+        addError("session wrapper ids share a sanitized receipt id");
+      } else if (wrapperIdsByReceiptPart.size < MAX_RECORDS) {
+        wrapperIdsByReceiptPart.set(part, id);
+      } else {
+        addError("session wrapper receipt id limit exceeded");
+      }
+    }
     if (
       normalizedName(block.name ?? block.toolName ?? block.tool_name) === "tool_call" &&
       isAllowedWebFetchControlTarget(argumentsValue) &&

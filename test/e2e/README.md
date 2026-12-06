@@ -1314,8 +1314,9 @@ Diagnostic write errors after a failed turn preserve the original retry classifi
 Required evidence for a successful turn must still be saved.
 The Personal live assertions require `web_fetch` for one fixed public reference, reject `web_search` and Brave Search or Tavily Search use, permit public access from curl, and deny loopback and link-local targets.
 C2 and Personal require the same paired fetch proof in addition to their expected replies.
-Both prompts inspect exposed tools.
-When `web_fetch` is unexposed, they use `tool_search` and `tool_describe` before invoking it through `tool_call`.
+Before each turn, the test reads the sandbox's effective `tools.toolSearch` setting and selects matching prompt instructions.
+The direct prompt calls `web_fetch`; the structured Tool Search prompt requests one result from `tool_search`, then invokes `tool_call`.
+The read retains no raw configuration; the existing agent-turn and paired-fetch assertions still determine success.
 Both paths limit `maxChars` to 8000.
 For native `tool_call` results, the reducer binds the original transcript arguments to the wrapper result's OpenClaw core `web_fetch` identity and a successful target execution receipt.
 It reads the nested structured fetch result, checks the requested and final URLs, HTTP status, and expected content, and retains only the existing bounded projection.
