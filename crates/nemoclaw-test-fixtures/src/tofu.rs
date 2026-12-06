@@ -79,7 +79,7 @@ impl TofuWorkspace {
         if let Some(fixture) = fixture {
             providers.push(("nemoclaw", fixture));
         }
-        Self::with_providers(bundle.tofu(), &providers)
+        Self::with_providers(bundle.test_engine(), &providers)
     }
 
     /// A workspace whose OpenTofu uses only the given `(name, executable)`
