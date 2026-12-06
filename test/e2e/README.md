@@ -1316,7 +1316,9 @@ The Personal live assertions require `web_fetch` for one fixed public reference,
 C2 and Personal require the same paired fetch proof in addition to their expected replies.
 Before each turn, the test reads the sandbox's effective `tools.toolSearch` setting and selects matching prompt instructions.
 The direct prompt calls `web_fetch`; the structured Tool Search prompt requests one result from `tool_search`, then invokes `tool_call`.
-The read retains no raw configuration; the existing agent-turn and paired-fetch assertions still determine success.
+The probe selects direct instructions for `false` and structured instructions for `{ mode: "tools" }`.
+Failed reads and unsupported settings, including code-mode `true`, stop before the agent turn with only the sandbox name and exit status in the diagnostic.
+The read retains no raw configuration; the existing agent-turn and paired-fetch assertions still determine fetch success.
 Both paths limit `maxChars` to 8000.
 For native `tool_call` results, the reducer binds the original transcript arguments to the wrapper result's OpenClaw core `web_fetch` identity and a successful target execution receipt.
 It reads the nested structured fetch result, checks the requested and final URLs, HTTP status, and expected content, and retains only the existing bounded projection.

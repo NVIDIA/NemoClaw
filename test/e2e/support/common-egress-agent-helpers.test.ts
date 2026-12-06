@@ -14,7 +14,7 @@ import {
   assessPersonalPublicFetchToolEvidence,
   buildOpenClawToolEvidenceReducerScript,
   buildPublicFetchPrompt,
-  publicFetchToolSurface,
+  parsePublicFetchToolSurface,
   classifyHermesAgentAssertion,
   classifyOpenClawAgentAssertion,
   classifyPreContractProviderValidationSkip,
@@ -319,33 +319,37 @@ describe("common-egress agent parsing and classification helpers", () => {
   });
 
   it.each([
-    { setting: false, surface: "direct", first: "Call the exposed web_fetch tool directly." },
+    { surface: "direct", first: "Call the exposed web_fetch tool directly." },
     {
-      setting: { mode: "tools" },
       surface: "progressive",
       first: "Your first tool call must be tool_search",
     },
-  ])(
-    "selects the $surface fetch prompt from the effective sandbox setting",
-    ({ setting, surface, first }) => {
-      const probe = spawnSync(
-        process.execPath,
-        ["-e", `console.log((${publicFetchToolSurface.toString()})(${JSON.stringify(setting)}))`],
-        { encoding: "utf8" },
-      );
-      expect(probe.status, probe.stderr).toBe(0);
-      expect(probe.stdout.trim()).toBe(surface);
-      const prompt = buildPublicFetchPrompt(
-        "FETCH_OK",
-        PUBLIC_FETCH_EXPECTATION,
-        publicFetchToolSurface(setting),
-      );
-      expect(prompt.startsWith(first)).toBe(true);
-      expect(prompt).toContain(PUBLIC_FETCH_URL);
-      expect(prompt).toContain("JSON number 8000");
-      expect(prompt).toContain("reply exactly FETCH_OK");
-    },
-  );
+  ])("builds the $surface fetch prompt from the effective sandbox result", ({ surface, first }) => {
+    const prompt = buildPublicFetchPrompt(
+      "FETCH_OK",
+      PUBLIC_FETCH_EXPECTATION,
+      parsePublicFetchToolSurface("e2e-oc-open", {
+        exitCode: 0,
+        stdout: JSON.stringify({ surface }),
+      }),
+    );
+    expect(prompt.startsWith(first)).toBe(true);
+    expect(prompt).toContain(PUBLIC_FETCH_URL);
+    expect(prompt).toContain("JSON number 8000");
+    expect(prompt).toContain("reply exactly FETCH_OK");
+  });
+
+  it.each([
+    { exitCode: 2, stdout: '{"surface":"direct"}' },
+    { exitCode: null, stdout: "secret must-not-remain" },
+    { exitCode: 0, stdout: "secret must-not-remain" },
+    { exitCode: 0, stdout: '{"surface":null}' },
+    { exitCode: 0, stdout: '{"surface":"invalid must-not-remain"}' },
+  ])("rejects an unusable configuration result with exit=$exitCode", (result) => {
+    expect(() => parsePublicFetchToolSurface("e2e-oc-open", result)).toThrow(
+      `OpenClaw configuration read failed for e2e-oc-open: exit=${String(result.exitCode)}`,
+    );
+  });
 
   it("binds native tool_call structured results to original arguments and an execution receipt", () => {
     const fixture = nativePublicFetchFixture();

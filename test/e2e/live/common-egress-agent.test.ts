@@ -30,7 +30,7 @@ import type { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.t
 import {
   assessPersonalPublicFetchToolEvidence,
   buildPublicFetchPrompt,
-  publicFetchToolSurface,
+  parsePublicFetchToolSurface,
   isUnavailableSearchReply,
   hasUnavailableSearchToolEvidence,
   projectUnavailableSearchReplyArtifact,
@@ -44,7 +44,7 @@ import {
   type OpenClawPublicFetchExpectation,
 } from "./common-egress-agent-helpers.ts";
 import { runOpenClawAgentAssertion } from "./openclaw-agent-assertion.ts";
-import { parseJsonFromText, stripAnsi } from "./json-envelope.ts";
+import { stripAnsi } from "./json-envelope.ts";
 
 //
 // Preserve the legacy live boundary: real NemoClaw onboard, real OpenShell
@@ -75,13 +75,12 @@ async function publicFetchPrompt(
       "-e",
       `const fs = require("node:fs");
 const config = JSON.parse(fs.readFileSync("/sandbox/.openclaw/openclaw.json", "utf8"));
-console.log(JSON.stringify({ surface: (${publicFetchToolSurface.toString()})(config.tools?.toolSearch) }));`,
+const toolSearch = config.tools?.toolSearch;
+console.log(JSON.stringify({ surface: toolSearch === false ? "direct" : toolSearch?.mode === "tools" ? "progressive" : null }));`,
     ],
     { env: commandEnv(), persistArtifacts: false, timeoutMs: 30_000 },
   );
-  const { surface } = parseJsonFromText(configuredSurface.stdout) as {
-    surface: "direct" | "progressive";
-  };
+  const surface = parsePublicFetchToolSurface(sandboxName, configuredSurface);
   return buildPublicFetchPrompt(expectedReply, PERSONAL_PUBLIC_FETCH_EXPECTATION, surface);
 }
 const CHAT_MODEL = process.env.NEMOCLAW_MODEL ?? "nvidia/nemotron-3-super-120b-a12b";

@@ -64,8 +64,21 @@ export interface OpenClawPublicFetchExpectation {
   url: string;
 }
 
-export function publicFetchToolSurface(toolSearch: unknown): "direct" | "progressive" {
-  return toolSearch === false ? "direct" : "progressive";
+export function parsePublicFetchToolSurface(
+  sandboxName: string,
+  result: Pick<ShellProbeResult, "exitCode" | "stdout">,
+): "direct" | "progressive" {
+  try {
+    if (result.exitCode === 0) {
+      const { surface } = parseJsonFromText(result.stdout) as { surface?: unknown };
+      if (surface === "direct" || surface === "progressive") return surface;
+    }
+  } catch {
+    // Replace parser details with a bounded diagnostic that omits command output.
+  }
+  throw new Error(
+    `OpenClaw configuration read failed for ${sandboxName}: exit=${String(result.exitCode)}`,
+  );
 }
 
 export function buildPublicFetchPrompt(
