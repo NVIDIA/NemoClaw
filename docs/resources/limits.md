@@ -175,7 +175,7 @@ The following SDK and provider limits apply:
 ## Documentation Site
 
 Select the NemoClaw Agent Configs guide explicitly and match its source revision to the bundle before using hosted instructions.
-For project-local documentation skill installation in Codex and Claude Code, refer to [Installing the Documentation Skill](resources.md#installing-the-documentation-skill).
+For project-local documentation skill installation in coding assistants, refer to [Installing the Documentation Skill](resources.md#installing-the-documentation-skill).
 The following documentation site limits apply:
 
 | Limit | Issue | Last Verified |

@@ -67,7 +67,17 @@ The assistant needs file-writing access to install the skill and network access 
 If the client protects skill directories, grant access to write the project-local destination before continuing.
 Installation writes one project-local file; it does not install NemoClaw or change deployments.
 
-Start Codex or Claude Code in the project where you want the skill, then use this prompt, replacing `[client]` with `Codex` or `Claude Code`:
+Choose the client and project-local destination from this table.
+Use a client version with Agent Skills support; for GitHub Copilot in VS Code, use agent mode.
+
+| Client | Destination | Invoking the Skill |
+|---|---|---|
+| [Codex](https://developers.openai.com/codex/skills) | `.agents/skills/nemoclaw-user-guide/SKILL.md` | Use `$nemoclaw-user-guide` followed by your question. |
+| [Claude Code](https://code.claude.com/docs/en/skills) | `.claude/skills/nemoclaw-user-guide/SKILL.md` | Use `/nemoclaw-user-guide` followed by your question. |
+| [Cursor](https://cursor.com/docs/context/skills) | `.cursor/skills/nemoclaw-user-guide/SKILL.md` | Type `/` in Agent chat and select `nemoclaw-user-guide`. |
+| [GitHub Copilot in VS Code](https://code.visualstudio.com/docs/agent-customization/agent-skills) | `.github/skills/nemoclaw-user-guide/SKILL.md` | Type `/` in agent-mode chat and select `nemoclaw-user-guide`. |
+
+Start your assistant in the project where you want the skill, then use this prompt, replacing `[client]` with a client from the table:
 
 ```text
 Install the NemoClaw documentation skill in this project for [client].
@@ -75,6 +85,8 @@ Resolve the v1 branch of NVIDIA/NemoClaw on GitHub to a full commit SHA.
 Download https://raw.githubusercontent.com/NVIDIA/NemoClaw/<SHA>/.agents/skills/nemoclaw-user-guide/SKILL.md using that SHA.
 For Codex, save it as .agents/skills/nemoclaw-user-guide/SKILL.md.
 For Claude Code, save it as .claude/skills/nemoclaw-user-guide/SKILL.md.
+For Cursor, save it as .cursor/skills/nemoclaw-user-guide/SKILL.md.
+For GitHub Copilot in VS Code, save it as .github/skills/nemoclaw-user-guide/SKILL.md.
 Do not overwrite an existing skill or install anything outside this project.
 Check that the download succeeded and the file has name: nemoclaw-user-guide in its YAML frontmatter.
 Report the source URL, resolved SHA, destination, and SHA-256 checksum.
@@ -90,7 +102,7 @@ Review an existing installation before replacing it to update.
 ### Using and Removing the Installed Skill
 
 Start a new session in the same project.
-Use `$nemoclaw-user-guide` in Codex or `/nemoclaw-user-guide` in Claude Code, followed by your question.
+Invoke the skill using the client-specific method in the table, followed by your question.
 For example:
 
 ```text
@@ -102,8 +114,9 @@ Cite the matching revision and guides. Do not use NemoClaw v0 instructions.
 Verify that the answer cites Agent Configs guides at the requested release or source revision and keeps NemoClaw v0 procedures separate.
 If the client does not list the skill, confirm its project directory and destination, then restart it.
 In Claude Code, a personal skill with the same name takes precedence; check for a conflicting personal installation.
-For client discovery details, refer to [Codex skills](https://developers.openai.com/codex/skills) and [Claude Code skills](https://code.claude.com/docs/en/skills).
-Other assistant clients can read the file explicitly; their automatic discovery is not covered here.
+For discovery details, refer to the client documentation linked in the table.
+For another assistant with project file access, download the same file to `.agents/skills/nemoclaw-user-guide/SKILL.md` and ask it to read that file before answering your question.
+This explicit-read path does not require automatic skill discovery.
 
 To remove the installation, delete only the project's `nemoclaw-user-guide/SKILL.md` at the destination reported during installation, then start a new session.
 The skill only routes documentation; review its cited guides before operational work.
