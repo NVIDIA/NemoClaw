@@ -8,7 +8,6 @@ import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { resultText } from "../fixtures/clients/index.ts";
 import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
 import {
   saveRequestsAndClose,
   startFakeOpenAiCompatibleServer,
@@ -45,7 +44,6 @@ import {
   registryState,
   runHermesCliPongWithRetry,
   runHermesNvidiaDiscordRebuild,
-  rebuildHermesCustomBaseline,
   runHermesInferenceSetWithRetry,
   runHermesPongWithRetry,
   SANDBOX_NAME,
@@ -90,12 +88,6 @@ test(
           ? ["verify NVIDIA inference after Discord state rebuild"]
           : []),
         "prove split provider/model credential resolution",
-        ...(SWITCH_PROVIDER === PUBLIC_NVIDIA_SWITCH_PROVIDER
-          ? [
-              "onboard and exercise the custom Hermes hosted route",
-              "rebuild the custom Hermes route without a host credential",
-            ]
-          : []),
       ],
     },
   },
@@ -204,6 +196,7 @@ test(
     progress.phase("prove native local Hermes startup and model switch");
     mockBaseline &&
       (await expectHermesEndpointTurn({
+        sandboxName: SANDBOX_NAME,
         sandbox,
         endpoint: mockBaseline,
         model: MOCK_BASELINE_MODEL,
@@ -239,6 +232,7 @@ test(
     localSwitch && expect(localSwitch.exitCode, resultText(localSwitch)).toBe(0);
     mockBaseline &&
       (await expectHermesEndpointTurn({
+        sandboxName: SANDBOX_NAME,
         sandbox,
         endpoint: mockBaseline,
         model: localModel,
@@ -594,35 +588,5 @@ test(
     expect(proxyResolutionCli.stdout).toMatch(/\bPONG\b/iu);
 
     expectAuthenticatedProxyResolutionRequests(mockBaseline, requestOffset, proxyResolutionModel);
-
-    const customTunnel =
-      mockBaseline &&
-      publicApiKey &&
-      (await startPublicMcpHttpsTunnel({
-        cleanup,
-        cloudflaredBin: "/usr/bin/cloudflared",
-        label: "Hermes custom hosted rebuild",
-        progress,
-        server: {
-          port: Number(new URL(mockBaseline.baseUrl).port),
-          close: () => mockBaseline.close(),
-        },
-        originProtocol: "http",
-        readinessPath: "/v1/models",
-        readinessStatus: 401,
-      }));
-    mockBaseline &&
-      customTunnel &&
-      (await rebuildHermesCustomBaseline({
-        endpointUrl: `${customTunnel.origin}/v1`,
-        host,
-        sandbox,
-        endpoint: mockBaseline,
-        apiKey,
-        model: localModel,
-        redactionValues,
-        progress,
-        artifacts,
-      }));
   },
 );

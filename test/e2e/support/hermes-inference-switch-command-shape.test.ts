@@ -37,7 +37,6 @@ import {
   installHermes,
   mockAnthropicSwitchEnabled,
   useLocalHermesInferenceBaseline,
-  openAiSurfaceEndpointUrl,
   openshellGatewayName,
   parseInferenceRoute,
   prepareProxyResolutionRoute,
@@ -228,22 +227,35 @@ describe("Hermes inference switch command shape", () => {
     );
   });
 
-  it("omits the conflicting Anthropic frontend flag from Hermes switch metadata (#6289)", () => {
-    expect(compatibleAnthropicMetadataArgs("http://host.openshell.internal:18766")).toEqual([
+  it.each([
+    ["http://host.openshell.internal:18766", "http://host.openshell.internal:18766/v1"],
+    ["https://inference-api.nvidia.com/team/", "https://inference-api.nvidia.com/team/v1"],
+    ["https://inference-api.nvidia.com/team/v1", "https://inference-api.nvidia.com/team/v1"],
+    [
+      "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "https://bedrock-runtime.us-east-1.amazonaws.com",
+    ],
+  ])("passes the Hermes switch CLI endpoint for %s (#6289)", async (source, expected) => {
+    vi.stubEnv("NEMOCLAW_SWITCH_PROVIDER", "compatible-anthropic-endpoint");
+    vi.stubEnv("NEMOCLAW_SWITCH_INFERENCE_API", "anthropic-messages");
+    vi.stubEnv("NEMOCLAW_SWITCH_MOCK_ANTHROPIC", "0");
+    vi.stubEnv("NEMOCLAW_SWITCH_ENDPOINT_URL", source);
+    const { prepareCompatibleAnthropicSwitchBinding } = await nativeSwitchHelpers();
+    const command = vi.fn().mockResolvedValue({
+      exitCode: 1,
+      stdout: "",
+      stderr: "provider not found",
+    });
+    const binding = await prepareCompatibleAnthropicSwitchBinding(
+      { command } as unknown as HostCliClient,
+      { add: vi.fn() },
+    );
+    expect(compatibleAnthropicMetadataArgs(binding?.endpointUrl ?? null)).toEqual([
       "--endpoint-url",
-      "http://host.openshell.internal:18766",
+      expected,
       "--credential-env",
       "COMPATIBLE_ANTHROPIC_API_KEY",
     ]);
-  });
-
-  it("normalizes the verified OpenAI surface URL for Hermes custom Anthropic routes (#6289)", () => {
-    expect(openAiSurfaceEndpointUrl("https://inference-api.nvidia.com/")).toBe(
-      "https://inference-api.nvidia.com/v1",
-    );
-    expect(openAiSurfaceEndpointUrl("https://inference-api.nvidia.com/v1")).toBe(
-      "https://inference-api.nvidia.com/v1",
-    );
   });
 
   it("uses direct single-line argv for the in-sandbox API-key probe", () => {

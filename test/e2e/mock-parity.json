@@ -209,6 +209,8 @@
       "live": "test/e2e/live/inference-routing.test.ts",
       "liveSources": [
         "test/e2e/live/inference-routing-helpers.ts",
+        "test/e2e/live/hermes-hosted-rebuild.ts",
+        "test/e2e/live/hermes-endpoint-turn.ts",
         "test/e2e/live/openclaw-admin-scope.ts",
         "test/e2e/fixtures/admin-approval-connect.ts",
         "test/e2e/fixtures/admin-approval-connect.sh"
@@ -226,6 +228,8 @@
         "src/lib/onboard/inference-providers/compatible-endpoint-gateway-route.test.ts",
         "test/onboarding/blueprint-runtime-identity-lifecycle.test.ts",
         "test/e2e/support/hosted-inference.test.ts",
+        "test/e2e/support/hermes-custom-rebuild-contract.test.ts",
+        "test/e2e/support/inference-switch-workflow-boundary.test.ts",
         "test/e2e/support/onboard-timeout-contract.test.ts",
         "test/onboarding/onboard-inference-gateway-scope.test.ts",
         "test/e2e/support/managed-image-activation-diagnostics.test.ts",
@@ -775,6 +779,7 @@
       "liveSources": [
         "test/e2e/fixtures/hermes-nvidia-recovery.ts",
         "test/e2e/live/hermes-inference-switch-helpers.ts",
+        "test/e2e/live/hermes-endpoint-turn.ts",
         "test/e2e/live/public-nvidia-switch-provider.ts"
       ],
       "fast": [

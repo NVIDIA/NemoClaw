@@ -520,41 +520,15 @@ selecting a shipped-agent catalog does not qualify Pi.
 
 ### Hermes Custom-Route Rebuild
 
-The native NVIDIA branch of `live/hermes-inference-switch.test.ts` retains its native-local startup and model-switch probes.
-After the NVIDIA switch, both Discord-state rebuild checks and the proxy-resolution check, it exposes the same authenticated fixture through a verified Cloudflare HTTPS tunnel.
-It destroys the preceding owned sandbox and onboards Hermes with that custom endpoint, so OpenShell supplies the hosted credential when the entrypoint starts.
-That endpoint uses the hosted `${COMPATIBLE_API_KEY}` reference.
-OpenShell resolves it at the HTTPS interception boundary; a plaintext fixture would receive the unresolved placeholder.
-Onboarding retains the endpoint admission and DNS pinning checks.
-After a baseline Hermes turn, the test rebuilds without a host `COMPATIBLE_API_KEY` and makes one native Hermes API request.
-Both turns must return `PONG`. Each prompt carries a fresh non-secret turn ID. The fixture must observe that ID in the latest user message on an authenticated POST to the canonical chat path for the selected model.
-Every POST received from the start of the probe through its matching receipt must pass the same host, path, model, credential and forbidden-marker checks.
-For the replacement, the fixture also checks the first POST received since the rebuild command began. If startup sends a POST, both that request and the explicit probe must satisfy these checks.
-A later successful retry does not count. Readiness and model-inventory GETs are not chat requests.
-No route or credential rewrite occurs between rebuild and the first replacement request.
+The Docker and Podman variants of `inference-routing` run the Hermes custom rebuild with the workflow's verified Cloudflare Tunnel binary. Each run starts an authenticated endpoint on loopback and exposes it over HTTPS. The test onboards a dedicated Hermes sandbox with the custom endpoint, then rebuilds it without a host `COMPATIBLE_API_KEY`. OpenShell must supply the archived credential reference when the replacement sends its first chat request.
 
-The endpoint fixture owns the synthetic credential; OpenShell retains the provider binding across replacement.
-The test does not contact an additional hosted provider.
-Archive and route source tests own reference preservation and rejection.
-This live check owns the replacement process's use of the archived custom reference.
-The workflow installs the reviewed Cloudflare Tunnel binary before this target starts.
-The custom fixture uses `/usr/bin/cloudflared` without downloading another package during the test.
-The existing `hermes-inference-switch` selector runs it when the archive sanitizer or managed route writer changes; no new target or matrix entry is added.
-The two native-local probes each allow three attempts for transient gateway or transport failures, with five seconds between attempts. Authentication and policy errors end the probe immediately. Each custom hosted turn makes one attempt.
-After verified tunnel setup, the custom sequence permits 30 seconds for deletion, 150 seconds for onboarding, five minutes for rebuild, and 150 seconds per turn.
-Those command limits total 13 minutes, checked by `support/hermes-custom-rebuild-contract.test.ts`.
-Three minutes cover the existing bounded tunnel attempts; binary installation belongs to workflow setup.
-The native NVIDIA target retains its 103-minute test and 113-minute workflow reservations.
-`support/hermes-discord-rebuild-contract.test.ts` reserves 45 minutes for the original flow, 25 minutes 30 seconds for damaged-state recovery, and 16 minutes for tunnel setup and the custom rebuild. It also budgets 10 minutes 20 seconds for four additional 150-second native-local calls and four five-second delays. The total is 96 minutes 50 seconds. Ten minutes outside the test cover workflow setup, diagnostics, cleanup and artifact upload.
-Manual PR runs build their matrix from the trusted workflow revision, including its catalogue job timeout.
-That revision must contain the 113-minute reservation and the Cloudflare Tunnel prerequisite before it can qualify this expanded scenario; changing the candidate catalogue alone is insufficient.
-The expanded candidate still requires its own passing phase, cleanup and workflow receipts after publication.
+Both the baseline and replacement turns must return a visible `PONG`. A fresh, non-secret ID in each prompt ties the turn to a POST at the expected host and chat path. Every POST from the start of that probe through the matching receipt must authenticate for the selected model and contain no unresolved credential marker. The test also checks the first POST received since the rebuild began, including any startup request. An inventory GET or a later successful retry cannot satisfy the check. Teardown saves the request receipts, closes the tunnel and fixture, and verifies that the sandbox is gone.
 
 ### Hermes NVIDIA Stripped-State Recovery
 
 The native NVIDIA branch of `live/hermes-inference-switch.test.ts` owns the real registered rebuild boundary for #14094.
-Its catalogue entry provides a 103-minute test budget and a 113-minute workflow budget, including the custom-route proof described above.
-The damaged-state rebuild retains its existing allowance; ten minutes remain outside the test for workflow setup, diagnostics, cleanup and artifact upload.
+Its catalogue entry provides a 75-minute test budget and an 85-minute workflow budget.
+The extra test time covers the second rebuild and its probes; ten minutes remain for workflow setup, diagnostics, and cleanup.
 It keeps the healthy Discord-state rebuild, then tests a separate damaged-state rebuild in the same disposable sandbox.
 The missing coverage dimension is recovery when all three managed NVIDIA credential fields already contain `[STRIPPED_BY_MIGRATION]`.
 

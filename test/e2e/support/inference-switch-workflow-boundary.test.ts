@@ -101,29 +101,28 @@ describe("inference-switch catalogue boundary", () => {
     },
   );
 
-  it.each([
-    ["hermes-inference-switch", "rebuild the custom Hermes route without a host credential"],
-    [
-      "hermes-compatible-anthropic-inference-switch",
-      "prove split provider/model credential resolution",
-    ],
-  ] as const)("ends %s at its last executed phase", async (targetId, finalPhase) => {
-    const register = vi.fn();
-    vi.resetModules();
-    vi.stubEnv(
-      "NEMOCLAW_SWITCH_PROVIDER",
-      catalogueTarget(targetId).environment.NEMOCLAW_SWITCH_PROVIDER,
-    );
-    vi.doMock("../fixtures/e2e-test.ts", () => ({ expect, test: register }));
-    try {
-      await import("../live/hermes-inference-switch.test.ts");
-      expect(register.mock.calls[0]![1].meta.e2ePhases.at(-1)).toBe(finalPhase);
-    } finally {
-      vi.doUnmock("../fixtures/e2e-test.ts");
-      vi.unstubAllEnvs();
+  it.each(["hermes-inference-switch", "hermes-compatible-anthropic-inference-switch"] as const)(
+    "ends %s at its last executed phase",
+    async (targetId) => {
+      const register = vi.fn();
       vi.resetModules();
-    }
-  });
+      vi.stubEnv(
+        "NEMOCLAW_SWITCH_PROVIDER",
+        catalogueTarget(targetId).environment.NEMOCLAW_SWITCH_PROVIDER,
+      );
+      vi.doMock("../fixtures/e2e-test.ts", () => ({ expect, test: register }));
+      try {
+        await import("../live/hermes-inference-switch.test.ts");
+        expect(register.mock.calls[0]![1].meta.e2ePhases.at(-1)).toBe(
+          "prove split provider/model credential resolution",
+        );
+      } finally {
+        vi.doUnmock("../fixtures/e2e-test.ts");
+        vi.unstubAllEnvs();
+        vi.resetModules();
+      }
+    },
+  );
 
   it.each([
     "src/lib/state/sandbox.ts",
@@ -133,7 +132,7 @@ describe("inference-switch catalogue boundary", () => {
     "src/lib/inference/native-provider/custom.ts",
   ])("selects the hosted Hermes rebuild owner when %s changes (#14300)", (changedFile) => {
     expect(catalogueTargetsForChangedFiles([changedFile]).map((target) => target.id)).toContain(
-      "hermes-inference-switch",
+      "inference-routing",
     );
     const plan = buildE2eWorkflowPlan(
       {},
@@ -145,12 +144,12 @@ describe("inference-switch catalogue boundary", () => {
     expect(
       Object.values(plan.catalogueMatrices)
         .flat()
-        .filter((row) => row.id === "hermes-inference-switch")
+        .filter((row) => row.id === "inference-routing")
         .map((row) => ({ executionId: row.execution_id, cloudflared: row.cloudflared }))
         .sort((left, right) => left.executionId.localeCompare(right.executionId)),
     ).toEqual([
-      { executionId: "hermes-inference-switch-native-nvidia-docker", cloudflared: true },
-      { executionId: "hermes-inference-switch-native-nvidia-podman", cloudflared: true },
+      { executionId: "inference-routing-default-docker", cloudflared: true },
+      { executionId: "inference-routing-default-podman", cloudflared: true },
     ]);
   });
 
@@ -231,14 +230,16 @@ describe("inference-switch catalogue boundary", () => {
       expect(openclaw.environment).not.toHaveProperty("NEMOCLAW_SWITCH_MOCK_ANTHROPIC");
 
       const hermes = catalogueTarget("hermes-inference-switch");
+      expect(hermes.cloudflared ?? false).toBe(false);
       expect(hermes).toMatchObject({
         profile: "nvidia-api",
-        cloudflared: true,
+        timeoutMinutes: 85,
         testFile: "test/e2e/live/hermes-inference-switch.test.ts",
         hostPreparation: "hermes-swap",
         runnerComparison: true,
         shard: "native-nvidia",
         environment: {
+          NEMOCLAW_TEST_TIMEOUT: String(75 * 60_000),
           NEMOCLAW_AGENT: "hermes",
           NEMOCLAW_SWITCH_PROVIDER: "nvidia-prod",
           NEMOCLAW_SWITCH_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",

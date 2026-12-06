@@ -37,6 +37,7 @@ function evidenceFixture(
     execShell,
     onEvidence,
     options: {
+      sandboxName: "native-local-turn",
       sandbox: { execShell } as unknown as SandboxClient,
       endpoint: { requests },
       model: "selected-model",

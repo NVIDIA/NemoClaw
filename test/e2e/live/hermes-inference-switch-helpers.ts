@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -9,13 +8,14 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  DEFAULT_CLOUD_MODEL,
   resolveAgentInferenceApi,
-} from "../../../src/lib/inference/config.ts";
+  resolveCustomAgentEndpoint,
+} from "../../../src/lib/inference/anthropic/openai-surface.ts";
+import { isBedrockRuntimeEndpoint } from "../../../src/lib/inference/bedrock-runtime.ts";
+import { DEFAULT_CLOUD_MODEL } from "../../../src/lib/inference/config.ts";
 import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "../../../src/lib/inference/native-nvidia/index.ts";
 import { NATIVE_NVIDIA_AUTH_HEADER_SCRIPT } from "../../../src/lib/inference/native-nvidia/contract.ts";
 import { execTimeout } from "../../helpers/timeouts.ts";
-import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { withDiscordEnrollmentFixture } from "../fixtures/discord-enrollment-env.ts";
 import { hermesNvidiaRecoveryProbe } from "../fixtures/hermes-nvidia-recovery.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
@@ -33,11 +33,7 @@ import {
   requireCompatibleAnthropicProviderAbsent,
 } from "../fixtures/compatible-anthropic-switch.ts";
 import { expect } from "../fixtures/e2e-test.ts";
-import { evidenceDigest } from "../lib/fake-openai-evidence.mts";
-import type {
-  FakeOpenAiCompatibleRequest,
-  FakeOpenAiCompatibleServer,
-} from "../fixtures/fake-openai-compatible.ts";
+import type { FakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
 import {
   DEFAULT_HOSTED_INFERENCE_BASE_URL,
   DEFAULT_HOSTED_INFERENCE_MODEL,
@@ -48,29 +44,37 @@ import {
   writeSseEvents,
 } from "../fixtures/http-protocol.ts";
 import {
-  inferenceResponseModel,
   inferenceSetAttemptCount,
   type InferenceSwitchRetryArtifactSink,
   runInferenceSetWithRetry,
   writeInferenceSwitchRetryEvidence,
 } from "../fixtures/inference-switch-retry.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
-import {
-  runBoundedRetry,
-  type RetryEvidence,
-  type RetryFailureClass,
-} from "../../../tools/e2e/retry-evidence.mts";
+import { runBoundedRetry } from "../../../tools/e2e/retry-evidence.mts";
 import type { TestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { stripAnsi } from "./json-envelope.ts";
 import { isTransientProviderValidationFailure } from "./network-policy-transient-provider.ts";
 import {
-  acceptedSwitchResponseModels,
   PUBLIC_NVIDIA_SWITCH_MODEL,
   PUBLIC_NVIDIA_SWITCH_PROVIDER,
 } from "./public-nvidia-switch-provider.ts";
 
+import {
+  hermesProbeFailureClass,
+  hermesSandboxEnv,
+  type HermesProbeRetryOptions,
+} from "./hermes-endpoint-turn.ts";
+
 export { REPO_ROOT };
+export {
+  chatContent,
+  expectHermesEndpointTurn,
+  hermesApiCommand,
+  openshellGatewayName,
+  PROXY_FORBIDDEN_MARKERS,
+  runHermesPongWithRetry,
+} from "./hermes-endpoint-turn.ts";
 
 export const CLI = CLI_ENTRYPOINT;
 export const SANDBOX_NAME = process.env.NEMOCLAW_SANDBOX_NAME ?? "e2e-hm-inf-switch";
@@ -86,11 +90,6 @@ const SWITCH_MOCK_PORT = Number.parseInt(process.env.NEMOCLAW_SWITCH_MOCK_PORT ?
 const INSTALL_ATTEMPTS = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true" ? 3 : 1;
 export const PROXY_RESOLUTION_PROVIDER = "hermes-proxy-resolution-e2e";
 export const PROXY_RESOLUTION_MODEL = "nvidia/nemotron-proxy-resolution-e2e";
-export const PROXY_FORBIDDEN_MARKERS = [
-  "openshell:resolve:env:",
-  "sk-OPENSHELL-PROXY-REWRITE",
-] as const;
-
 interface MockCompatibleAnthropicProvider {
   endpointUrl: string;
   close(): Promise<void>;
@@ -100,11 +99,6 @@ export function compatibleAnthropicMetadataArgs(endpointUrl: string | null): str
   return endpointUrl
     ? ["--endpoint-url", endpointUrl, "--credential-env", "COMPATIBLE_ANTHROPIC_API_KEY"]
     : [];
-}
-
-export function openAiSurfaceEndpointUrl(endpointUrl: string): string {
-  const trimmed = endpointUrl.replace(/\/+$/u, "");
-  return trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`;
 }
 
 export function mockAnthropicSwitchEnabled(runtimeEnv: NodeJS.ProcessEnv = process.env): boolean {
@@ -201,20 +195,8 @@ export function hostedInstallModel(runtimeEnv: NodeJS.ProcessEnv = process.env):
   );
 }
 
-export function openshellGatewayName(runtimeEnv: NodeJS.ProcessEnv = process.env): string {
-  return runtimeEnv.OPENSHELL_GATEWAY ?? "nemoclaw";
-}
-
 export function env(apiKey?: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {
-    ...buildAvailabilityProbeEnv(),
-    NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1",
-    NEMOCLAW_AGENT: "hermes",
-    NEMOCLAW_NON_INTERACTIVE: "1",
-    NEMOCLAW_RECREATE_SANDBOX: "1",
-    NEMOCLAW_SANDBOX_NAME: SANDBOX_NAME,
-    OPENSHELL_GATEWAY: openshellGatewayName(),
-  };
+  const out = hermesSandboxEnv(SANDBOX_NAME);
   apiKey &&
     Object.assign(out, {
       NVIDIA_INFERENCE_API_KEY: apiKey,
@@ -353,219 +335,6 @@ export function parseInferenceRoute(text: string): { provider: string; model: st
   const provider = plain.match(/^\s*Provider:\s*(.*?)\s*$/mu)?.[1]?.trim() ?? "";
   const model = plain.match(/^\s*Model:\s*(.*?)\s*$/mu)?.[1]?.trim() ?? "";
   return { provider, model };
-}
-
-export function chatContent(raw: string): string {
-  const parsed = JSON.parse(raw) as {
-    choices?: Array<{ message?: Record<string, unknown> }>;
-    content?: Array<{ text?: unknown }>;
-  };
-  const anthropicText = parsed.content?.find((part) => typeof part.text === "string")?.text;
-  const message = parsed.choices?.[0]?.message ?? {};
-  const values = [anthropicText, message.content, message.reasoning_content, message.reasoning];
-  return (
-    values
-      .find((value): value is string => typeof value === "string" && value.trim().length > 0)
-      ?.trim() ?? ""
-  );
-}
-
-function hasHermesPong(raw: string, requireVisiblePong = false): boolean {
-  if (!requireVisiblePong) return /PONG/iu.test(chatContent(raw));
-
-  const response = JSON.parse(raw) as {
-    choices?: Array<{ message?: { content?: unknown }; finish_reason?: string }>;
-    hermes?: { completed?: boolean; failed?: boolean };
-  };
-  const choice = response.choices?.[0];
-  const content = choice?.message?.content;
-  return (
-    typeof content === "string" &&
-    content.trim() === "PONG" &&
-    choice?.finish_reason !== "error" &&
-    response.hermes?.failed !== true &&
-    response.hermes?.completed !== false
-  );
-}
-
-const TERMINAL_HERMES_PROBE_RE =
-  /authentication failed|authorization failed|unauthorized|forbidden|HTTP 40[13]\b|\b40[13]\b|denied by network policy|network policy denied|policy (?:update |validation )?failed|malformed|invalid (?:credential|api[_ -]?key|request|json)/iu;
-const TRANSIENT_HERMES_PROBE_RE =
-  /ECONNREFUSED|EAI_AGAIN|ECONNRESET|ETIMEDOUT|timed? out|gateway unavailable|network connection error|DNS error|fetch failed|inference service unavailable|rawError=503/iu;
-
-function hermesProbeHttpStatus(result: ShellProbeResult): string | undefined {
-  return result.stderr.match(/(?:^|\n)__NEMOCLAW_HTTP_STATUS__=(\d{3})\s*$/u)?.[1];
-}
-
-function hermesProbeFailureClass(result: ShellProbeResult): RetryFailureClass {
-  const output = resultText(result);
-  if (
-    /authentication failed|unauthorized|HTTP 401\b|\b401\b|invalid (?:credential|api[_ -]?key)/iu.test(
-      output,
-    )
-  ) {
-    return "authentication";
-  }
-  if (/authorization failed|forbidden|HTTP 403\b|\b403\b/iu.test(output)) {
-    return "authorization";
-  }
-  if (
-    /denied by network policy|network policy denied|policy (?:update |validation )?failed/iu.test(
-      output,
-    )
-  ) {
-    return "policy-denial";
-  }
-  if (/malformed|invalid (?:request|json)/iu.test(output)) return "malformed-input";
-  // curl writes the final status to stderr separately from the untrusted response body.
-  const httpStatus = hermesProbeHttpStatus(result);
-  if (result.exitCode === 22 && httpStatus && /^(408|429|5[0-9]{2})$/u.test(httpStatus)) {
-    return "transient-external";
-  }
-  if (
-    result.exitCode !== 0 &&
-    (!httpStatus || httpStatus === "000" || (httpStatus === "200" && result.exitCode === 28)) &&
-    !TERMINAL_HERMES_PROBE_RE.test(output) &&
-    TRANSIENT_HERMES_PROBE_RE.test(output)
-  ) {
-    return "transient-external";
-  }
-  return "deterministic";
-}
-
-interface HermesProbeRetryOptions {
-  attempts?: number;
-  delay?: (milliseconds: number) => Promise<void>;
-  onEvidence?: (evidence: RetryEvidence) => Promise<void> | void;
-}
-
-export async function runHermesPongWithRetry(
-  options: HermesProbeRetryOptions & {
-    expectedModel: string;
-    requireVisiblePong?: boolean;
-    run: (attempt: number) => Promise<ShellProbeResult>;
-  },
-): Promise<ShellProbeResult> {
-  const execution = await runBoundedRetry({
-    operation: "hermes-inference-switch.pong",
-    owner: "inference-provider",
-    idempotence: "read-only",
-    maxAttempts: options.attempts ?? 3,
-    delayMs: 5_000,
-    onEvidence: options.onEvidence,
-    run: async (attempt) => {
-      const result = await options.run(attempt);
-      let passed = false;
-      const httpStatus = hermesProbeHttpStatus(result);
-      if (result.exitCode === 0 && (!httpStatus || httpStatus === "200")) {
-        try {
-          passed =
-            acceptedSwitchResponseModels(options.expectedModel).includes(
-              inferenceResponseModel(result.stdout),
-            ) && hasHermesPong(result.stdout, options.requireVisiblePong);
-        } catch {}
-      }
-      return { passed, result };
-    },
-    sleep: options.delay,
-    classify: (value, error) => {
-      if (error !== undefined || !value) {
-        return { outcome: "failed", failureClass: "deterministic" };
-      }
-      if (value.passed) return { outcome: "passed" };
-      return { outcome: "failed", failureClass: hermesProbeFailureClass(value.result) };
-    },
-  });
-  if (execution.outcome === "failed") {
-    const diagnostic = execution.value && resultText(execution.value.result).trim();
-    throw new Error(
-      `Hermes PONG probe did not return a successful response from the selected model.${diagnostic ? `\n${diagnostic}` : ""}`,
-    );
-  }
-  if (execution.value) return execution.value.result;
-  throw new Error("Hermes live probe completed without an attempt result.");
-}
-
-/** Real Hermes gateway requests must reach the authenticated configured endpoint. */
-export async function expectHermesEndpointTurn(
-  options: {
-    sandbox: SandboxClient;
-    model: string;
-    artifactName: string;
-    redactionValues: string[];
-    onEvidence: NonNullable<HermesProbeRetryOptions["onEvidence"]>;
-  } & (
-    | {
-        requireFirstChat: true;
-        rebuildPostOffset?: number;
-        hostedUrl: URL;
-        endpoint: Pick<FakeOpenAiCompatibleServer, "postArrivals">;
-      }
-    | {
-        requireFirstChat?: false;
-        hostedUrl?: undefined;
-        endpoint: Pick<FakeOpenAiCompatibleServer, "requests">;
-      }
-  ),
-): Promise<void> {
-  const offset = options.requireFirstChat
-    ? options.endpoint.postArrivals().length
-    : options.endpoint.requests().length;
-  const turnId = options.requireFirstChat ? randomBytes(16).toString("hex") : undefined;
-  const instruction = "Reply with exactly one word: PONG";
-  const payload = JSON.stringify({
-    model: options.model,
-    messages: [
-      { role: "user", content: turnId ? `hermes-turn-${turnId}\n${instruction}` : instruction },
-    ],
-    max_tokens: 100,
-  });
-  await runHermesPongWithRetry({
-    expectedModel: options.model,
-    requireVisiblePong: options.requireFirstChat,
-    attempts: options.requireFirstChat ? 1 : undefined,
-    onEvidence: options.onEvidence,
-    run: (attempt) =>
-      options.sandbox.execShell(
-        SANDBOX_NAME,
-        trustedSandboxShellScript(hermesApiCommand(payload)),
-        {
-          artifactName: `${options.artifactName}-${attempt}`,
-          env: env(),
-          redactionValues: options.redactionValues,
-          timeoutMs: 150_000,
-        },
-      ),
-  });
-  const hosted = options.hostedUrl;
-  const matches = (request: FakeOpenAiCompatibleRequest | undefined) =>
-    request !== undefined &&
-    request.method === "POST" &&
-    request.path === "/v1/chat/completions" &&
-    request.rejectedStatus === undefined &&
-    request.auth === "ok" &&
-    request.model === options.model &&
-    (!hosted ||
-      (request.authorizationSent === true &&
-        request.forbiddenMarkerMatches === 0 &&
-        (request.hostDigest === evidenceDigest(hosted.host) ||
-          (!hosted.port && request.hostDigest === evidenceDigest(`${hosted.hostname}:443`)))));
-
-  let reachedEndpoint: boolean;
-  if (options.requireFirstChat) {
-    const arrivals = options.endpoint.postArrivals();
-    const fresh = arrivals.slice(offset);
-    const turnDigest = evidenceDigest(turnId);
-    const probe = fresh.findIndex((request) => request?.hermesTurnDigest === turnDigest);
-    // Startup may overlap the probe. Every arrival through the probe's receipt must qualify.
-    reachedEndpoint =
-      (options.rebuildPostOffset === undefined || matches(arrivals[options.rebuildPostOffset])) &&
-      probe >= 0 &&
-      fresh.slice(0, probe + 1).every(matches);
-  } else {
-    reachedEndpoint = options.endpoint.requests().slice(offset).some(matches);
-  }
-  expect(reachedEndpoint, options.artifactName).toBe(true);
 }
 
 export async function runHermesCliPongWithRetry(
@@ -784,7 +553,16 @@ export async function prepareCompatibleAnthropicSwitchBinding(
     artifactName: "compatible-anthropic-provider-absent-before-switch",
     env: env(),
   });
-  return { ...binding, endpointUrl: openAiSurfaceEndpointUrl(binding.endpointUrl) };
+  // The CLI needs the AWS origin to provision the Bedrock adapter.
+  if (isBedrockRuntimeEndpoint(binding.endpointUrl)) return binding;
+  return {
+    ...binding,
+    endpointUrl: resolveCustomAgentEndpoint(
+      SWITCH_PROVIDER,
+      binding.endpointUrl,
+      RUNTIME_SWITCH_API,
+    ),
+  };
 }
 
 export async function installHermes(
@@ -990,106 +768,6 @@ export function sandboxInferenceCommand(payload: string): string {
   return RUNTIME_SWITCH_API === "anthropic-messages"
     ? `curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 90 https://inference.local/v1/messages -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' -d '${quotePayload(payload)}'`
     : `curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 90 https://inference.local/v1/chat/completions -H 'Content-Type: application/json' -d '${quotePayload(payload)}'`;
-}
-
-export function hermesApiCommand(payload: string): string {
-  return `set -a; [ ! -f /sandbox/.hermes/.env ] || . /sandbox/.hermes/.env; set +a; curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -H "Authorization: Bearer \${API_SERVER_KEY:-}" -d '${quotePayload(payload)}'`;
-}
-
-/** Prove the archived hosted reference authenticates the first replacement turn. */
-export async function rebuildHermesCustomBaseline({
-  endpointUrl,
-  host,
-  sandbox,
-  endpoint,
-  apiKey,
-  model,
-  redactionValues,
-  progress,
-  artifacts,
-}: {
-  host: Pick<HostCliClient, "command">;
-  sandbox: SandboxClient;
-  endpointUrl: string;
-  endpoint: Pick<FakeOpenAiCompatibleServer, "baseUrl" | "postArrivals">;
-  apiKey: string;
-  model: string;
-  redactionValues: string[];
-  progress: Pick<TestProgress, "phase">;
-  artifacts: InferenceSwitchRetryArtifactSink;
-}): Promise<void> {
-  const hostedUrl = new URL(endpointUrl);
-  progress.phase("onboard and exercise the custom Hermes hosted route");
-  // Match the archive regression: start with a custom hosted route. Child
-  // gateway restarts after inference set retain the entrypoint's old provider
-  // environment, so switching the preceding NVIDIA sandbox tests another path.
-  const destroyed = await host.command("node", [CLI, SANDBOX_NAME, "destroy", "--yes"], {
-    artifactName: "hermes-custom-previous-sandbox-destroy",
-    env: env(),
-    redactionValues,
-    timeoutMs: 30_000,
-  });
-  expectExitZero(destroyed, "remove the preceding NVIDIA sandbox before custom onboarding");
-  const configured = await host.command(
-    "node",
-    [
-      CLI,
-      "onboard",
-      "--fresh",
-      "--non-interactive",
-      "--yes",
-      "--yes-i-accept-third-party-software",
-    ],
-    {
-      artifactName: "hermes-custom-hosted-route",
-      env: env(undefined, {
-        COMPATIBLE_API_KEY: apiKey,
-        NEMOCLAW_PROVIDER: "custom",
-        NEMOCLAW_MODEL: model,
-        NEMOCLAW_COMPAT_MODEL: model,
-        NEMOCLAW_ENDPOINT_URL: endpointUrl,
-        NEMOCLAW_PREFERRED_API: "openai-completions",
-        NEMOCLAW_POLICY_TIER: "balanced",
-      }),
-      redactionValues,
-      timeoutMs: 150_000,
-    },
-  );
-  expectExitZero(configured, "onboard the custom hosted route before rebuild");
-  await expectHermesEndpointTurn({
-    sandbox,
-    endpoint,
-    hostedUrl,
-    model,
-    redactionValues,
-    requireFirstChat: true,
-    artifactName: "hermes-custom-before-rebuild",
-    onEvidence: async (evidence) => {
-      await artifacts.writeJson("retry/hermes-custom-before-rebuild.json", evidence);
-    },
-  });
-  progress.phase("rebuild the custom Hermes route without a host credential");
-  const rebuildPostOffset = endpoint.postArrivals().length;
-  const rebuilt = await host.command("node", [CLI, SANDBOX_NAME, "rebuild", "--yes"], {
-    artifactName: "hermes-custom-baseline-rebuild",
-    env: env(),
-    redactionValues,
-    timeoutMs: 5 * 60_000,
-  });
-  expectExitZero(rebuilt, "rebuild Hermes custom route without a host credential");
-  await expectHermesEndpointTurn({
-    sandbox,
-    endpoint,
-    hostedUrl,
-    model,
-    redactionValues,
-    requireFirstChat: true,
-    rebuildPostOffset,
-    artifactName: "hermes-custom-after-rebuild",
-    onEvidence: async (evidence) => {
-      await artifacts.writeJson("retry/hermes-custom-after-rebuild.json", evidence);
-    },
-  });
 }
 
 /** Prove that a native NVIDIA rebuild retains Discord settings and agent inference. */

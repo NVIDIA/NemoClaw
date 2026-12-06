@@ -139,7 +139,7 @@ describe("Hermes Discord rebuild evidence", () => {
     expect(exec.mock.calls[1]![1]).toContain("-z");
   });
 
-  it("reserves the NVIDIA, custom rebuild, and workflow cleanup budgets", async () => {
+  it("reserves the native NVIDIA rebuild budget and workflow cleanup time", async () => {
     const { command, exec } = await runPhase();
     const target = catalogueTarget("hermes-inference-switch");
     vi.stubEnv("NEMOCLAW_TEST_TIMEOUT", target.environment.NEMOCLAW_TEST_TIMEOUT ?? "");
@@ -156,21 +156,7 @@ describe("Hermes Discord rebuild evidence", () => {
     ]);
     expect(damagedTimeout).toBe(25.5 * 60_000);
     expect(phaseTimeout).toBe(53 * 60_000);
-    // The inherited reservation includes the healthy rebuild and original phases.
-    // The custom helper's command sum is checked by hermes-custom-rebuild-contract.
-    const customRebuildTimeout = 13 * 60_000;
-    // The workflow provisions cloudflared before the test. Three tunnel attempts,
-    // including readiness probes, retry delays and graceful shutdown, fit three minutes.
-    const customFixtureSetupTimeout = 3 * 60_000;
-    // Reserve two extra 150-second calls and two 5-second delays at each native-local probe.
-    const nativeLocalRetryAllowance = 2 * (2 * 150_000 + 2 * 5_000);
-    expect(timeout).toBeGreaterThanOrEqual(
-      45 * 60_000 +
-        damagedTimeout +
-        customFixtureSetupTimeout +
-        customRebuildTimeout +
-        nativeLocalRetryAllowance,
-    );
+    expect(timeout).toBeGreaterThanOrEqual(45 * 60_000 + damagedTimeout);
     expect(target.timeoutMinutes * 60_000 - timeout).toBeGreaterThanOrEqual(10 * 60_000);
   });
 

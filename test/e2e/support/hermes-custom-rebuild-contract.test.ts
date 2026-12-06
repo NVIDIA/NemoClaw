@@ -17,12 +17,11 @@ import {
 import { evidenceDigest, MAX_FIXTURE_EVIDENCE_BYTES } from "../lib/fake-openai-evidence.mts";
 import { startTestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
-import {
-  CLI,
-  expectHermesEndpointTurn,
-  rebuildHermesCustomBaseline,
-  SANDBOX_NAME,
-} from "../live/hermes-inference-switch-helpers.ts";
+import { CLI_ENTRYPOINT as CLI } from "../fixtures/paths.ts";
+import { expectHermesEndpointTurn } from "../live/hermes-endpoint-turn.ts";
+import { rebuildHermesCustomBaseline } from "../live/hermes-hosted-rebuild.ts";
+
+const CUSTOM_SANDBOX = "e2e-hm-custom-test";
 
 function result(
   exitCode = 0,
@@ -70,7 +69,6 @@ function postHistoryRow(row: FakeOpenAiCompatibleRequest, index: number): string
 function harness(
   options: {
     endpointUrl?: string;
-    destroy?: ShellProbeResult;
     configure?: ShellProbeResult;
     baselineHost?: string;
     baseline?: ShellProbeResult;
@@ -84,11 +82,7 @@ function harness(
   const requests: FakeOpenAiCompatibleRequest[] = [];
   const operations: string[] = [];
   const command = vi.fn<HostCliClient["command"]>(async (_binary, args = []) => {
-    const operation = args.includes("destroy")
-      ? "destroy"
-      : args.includes("rebuild")
-        ? "rebuild"
-        : "configure";
+    const operation = args.includes("rebuild") ? "rebuild" : "configure";
     operations.push(operation);
     requests.push(...(operation === "rebuild" ? (options.rebuildPosts ?? []) : []));
     return options[operation] ?? result();
@@ -148,11 +142,11 @@ function harness(
     writeJson,
     run: (readRequests = (rows: FakeOpenAiCompatibleRequest[]) => rows) =>
       rebuildHermesCustomBaseline({
+        sandboxName: CUSTOM_SANDBOX,
         host: { command },
         sandbox: { exec, execShell } as unknown as SandboxClient,
         endpointUrl: options.endpointUrl ?? "https://custom-fixture.example/v1",
         endpoint: {
-          baseUrl: "http://host.openshell.internal:11434/v1",
           postArrivals: () => readRequests(requests).filter((row) => row.method === "POST"),
         },
         apiKey: "fixture-key",
@@ -179,12 +173,8 @@ describe("Hermes custom hosted rebuild evidence", () => {
       requests: [inventory, authenticatedRequest],
     });
     await h.run();
-    expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild", "post"]);
-    expect(h.command.mock.calls[0]!.slice(0, 2)).toEqual([
-      "node",
-      [CLI, SANDBOX_NAME, "destroy", "--yes"],
-    ]);
-    const [binary, args, setup] = h.command.mock.calls[1]!;
+    expect(h.operations).toEqual(["configure", "baseline", "rebuild", "post"]);
+    const [binary, args, setup] = h.command.mock.calls[0]!;
     expect(binary).toBe("node");
     expect(args).toEqual([
       CLI,
@@ -196,7 +186,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     ]);
     expect(setup!.env).toMatchObject({
       COMPATIBLE_API_KEY: "fixture-key",
-      NEMOCLAW_SANDBOX_NAME: SANDBOX_NAME,
+      NEMOCLAW_SANDBOX_NAME: CUSTOM_SANDBOX,
       NEMOCLAW_PROVIDER: "custom",
       NEMOCLAW_MODEL: "custom-model",
       NEMOCLAW_COMPAT_MODEL: "custom-model",
@@ -209,7 +199,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
       usesCustomNativeOnboarding(
         "compatible-endpoint",
         endpointUrl,
-        SANDBOX_NAME,
+        CUSTOM_SANDBOX,
         null,
         setup!.env!.NEMOCLAW_POLICY_TIER,
       ),
@@ -226,12 +216,12 @@ describe("Hermes custom hosted rebuild evidence", () => {
       config.providers["compatible-endpoint"].api_key,
       config.custom_providers[0]!.api_key,
     ]).toEqual(Array(3).fill("${COMPATIBLE_API_KEY}"));
-    expect(h.command.mock.calls[2]!.slice(0, 2)).toEqual([
+    expect(h.command.mock.calls[1]!.slice(0, 2)).toEqual([
       "node",
-      [CLI, SANDBOX_NAME, "rebuild", "--yes"],
+      [CLI, CUSTOM_SANDBOX, "rebuild", "--yes"],
     ]);
-    expect(h.command.mock.calls[2]![2]!.env).not.toHaveProperty("COMPATIBLE_API_KEY");
-    expect(h.execShell.mock.calls).toHaveLength(2);
+    expect(h.command.mock.calls[1]![2]!.env).not.toHaveProperty("COMPATIBLE_API_KEY");
+    expect(h.execShell.mock.calls.map(([name]) => name)).toEqual([CUSTOM_SANDBOX, CUSTOM_SANDBOX]);
     expect(h.execShell.mock.calls[0]![2]!.env).not.toHaveProperty("COMPATIBLE_API_KEY");
     expect(h.execShell.mock.calls[1]![2]!.env).not.toHaveProperty("COMPATIBLE_API_KEY");
     expect(h.writeJson.mock.calls.map(([name]) => name)).toEqual([
@@ -241,13 +231,13 @@ describe("Hermes custom hosted rebuild evidence", () => {
     const addedBudget =
       h.command.mock.calls.reduce((sum, call) => sum + call[2]!.timeoutMs!, 0) +
       h.execShell.mock.calls.reduce((sum, call) => sum + call[2]!.timeoutMs!, 0);
-    expect(addedBudget).toBe(780_000);
+    expect(addedBudget).toBe(750_000);
   });
 
   it("stops before rebuild when the first baseline POST is rejected even if the next returns PONG", async () => {
     const h = harness({ beforeBaselineChat: [{ ...authenticatedRequest, auth: "rejected" }] });
     await expect(h.run()).rejects.toThrow();
-    expect(h.operations).toEqual(["destroy", "configure", "baseline"]);
+    expect(h.operations).toEqual(["configure", "baseline"]);
   });
 
   const markedPost = { ...authenticatedRequest, forbiddenMarkerMatches: 1 };
@@ -278,13 +268,13 @@ describe("Hermes custom hosted rebuild evidence", () => {
       rebuildPosts: [{ ...authenticatedRequest, auth: "missing", rejectedStatus: 401 }],
     });
     await expect(h.run()).rejects.toThrow("hermes-custom-after-rebuild");
-    expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild", "post"]);
+    expect(h.operations).toEqual(["configure", "baseline", "rebuild", "post"]);
   });
 
   it("requires a fresh probe POST after an authenticated first POST during rebuild", async () => {
     const h = harness({ rebuildPosts: [authenticatedRequest], requests: [] });
     await expect(h.run()).rejects.toThrow("hermes-custom-after-rebuild");
-    expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild", "post"]);
+    expect(h.operations).toEqual(["configure", "baseline", "rebuild", "post"]);
   });
 
   it.each([
@@ -316,7 +306,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
           return [...fixture.requests()];
         });
       await expect(h.run(readRequests)).rejects.toThrow("Cannot read fixture request history");
-      expect(h.operations).toEqual(["destroy", "configure", "baseline"]);
+      expect(h.operations).toEqual(["configure", "baseline"]);
     } finally {
       await fixture.close();
       progress.stop();
@@ -369,6 +359,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
         });
       const turn = () =>
         expectHermesEndpointTurn({
+          sandboxName: CUSTOM_SANDBOX,
           endpoint: fixture,
           sandbox: { execShell } as unknown as SandboxClient,
           hostedUrl,
@@ -417,6 +408,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
       });
       await expect(
         expectHermesEndpointTurn({
+          sandboxName: CUSTOM_SANDBOX,
           endpoint: fixture,
           sandbox: { execShell } as unknown as SandboxClient,
           hostedUrl: url,
@@ -473,6 +465,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     try {
       // Return the visible PONG while the earlier request's body is still pending.
       const accepted = await expectHermesEndpointTurn({
+        sandboxName: CUSTOM_SANDBOX,
         endpoint: fixture,
         sandbox: { execShell } as unknown as SandboxClient,
         hostedUrl: url,
@@ -601,7 +594,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     },
   );
 
-  it.each([{ destroy: result(1) }, { configure: result(1) }, { rebuild: result(1) }])(
+  it.each([{ configure: result(1) }, { rebuild: result(1) }])(
     "rejects unsuccessful setup or replacement before a post-rebuild turn: %j",
     async (options) => {
       const h = harness(options);
@@ -643,7 +636,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     async ({ requests }) => {
       const h = harness({ requests });
       await expect(h.run()).rejects.toThrow();
-      expect(h.operations).toEqual(["destroy", "configure", "baseline", "rebuild", "post"]);
+      expect(h.operations).toEqual(["configure", "baseline", "rebuild", "post"]);
     },
   );
 
@@ -659,8 +652,8 @@ describe("Hermes custom hosted rebuild evidence", () => {
       await expect(h.run()).rejects.toThrow();
       expect(h.operations).toEqual(
         phase === "baseline"
-          ? ["destroy", "configure", "baseline"]
-          : ["destroy", "configure", "baseline", "rebuild", "post"],
+          ? ["configure", "baseline"]
+          : ["configure", "baseline", "rebuild", "post"],
       );
     },
   );
@@ -692,7 +685,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     );
     const h = harness({ baseline });
     await expect(h.run()).rejects.toThrow("Hermes PONG probe");
-    expect(h.operations).toEqual(["destroy", "configure", "baseline"]);
+    expect(h.operations).toEqual(["configure", "baseline"]);
   });
 
   it("does not retry a failed first replacement request", async () => {
