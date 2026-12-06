@@ -28,6 +28,11 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
 
+## MCP Servers and Plugins
+
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
+
 ## Policies and Multiple Sandboxes
 
 - [explicit-policy.yaml](../features/explicit-policy.yaml)
