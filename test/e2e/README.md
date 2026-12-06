@@ -197,7 +197,6 @@ The install refuses package removals, preserving the runner's Docker and contain
   It selects targets and jobs that own changed files, then publishes the `Relevant E2E` check.
   It also supports trusted manual dispatches for the latest PR commit.
   Full manual runs dispatched against `main` publish the `Release qualification` check for the candidate commit SHA.
-  Each trusted push to `main` selects the CPU-only `jetson-nvmap-gpu` proof.
 - `.github/workflows/hosted-runner-recovery.yaml` evaluates first-attempt
   failures from approved `main` workflows and requests one full rerun only when
   every non-passing job has authenticated GitHub-hosted runner-loss evidence.
@@ -636,7 +635,7 @@ If CI starts before the approved artifact exists, wait for the admission workflo
 SDK job, then rerun CI. Changed or revoked approval cannot reuse the older artifact.
 
 The protected runtime controller uses candidate approval for source projection as described under [Push and Manual PR E2E](#push-and-manual-pr-e2e).
-Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to the Jetson operator.
+Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to an external operator.
 Those boundaries require their own supported implementation and validation.
 Passing the hash check is not full E2E qualification.
 
@@ -644,8 +643,7 @@ Unchanged runs pass the selected base revision and complete cohort receipt to ev
 Changed-input runs pass the authenticated candidate catalog separately to those consumers.
 The candidate CLI artifact cannot contain the catalog.
 The GitHub token remains available only to the trusted planner and is not included in the candidate CLI artifact.
-The manual E2E planner still selects the AMD64 candidate catalog and does not dispatch changed-input PR runs to Jetson.
-The trusted publication job reports this exclusion before the Jetson job is skipped.
+The manual E2E planner selects the AMD64 candidate catalog.
 
 The same-repository `Images / Build, Test, and Publish Managed Images` PR workflow also runs the
 OpenClaw managed-image MCP discovery and lifecycle scope in two independent matrix jobs. Each job
@@ -2243,18 +2241,6 @@ declaration path, loopback endpoint parsing, port checks, and conflict checks.
 An unavailable resolver or rejected declaration leaves that probe failed;
 it does not substitute port 8080 or prevent workspace cleanup.
 
-Manual ordinary and full runs exclude the Jetson nvmap job unless `allow_jetson_dispatch` is `true`.
-Set `allow_jetson_dispatch=true` to select `jetson-nvmap-gpu` after the
-operator-owned dispatch service is available at the repository variable
-`JETSON_DISPATCH_URL`. Refer to the
-[Jetson dispatch controller](docs/jetson-dispatch.md) for the trusted workflow,
-HTTP contract, and evidence boundary that NemoClaw owns.
-Each trusted push to `main` selects `jetson-nvmap-gpu` without changing the
-manual input default.
-Full manual `main` dispatches require `allow_jetson_dispatch=false`.
-Jetson push results and opt-in hardware results do not enter the strict full-run
-qualification set.
-
 ### Hosted-Runner Recovery
 
 `Automation / Recover Platform CI Runner` can request one full rerun for an eligible `CI / Platform Compatibility` push.
@@ -2553,10 +2539,8 @@ E2E does not run automatically for pull requests.
 Pull requests retain deterministic CI, including the `e2e-support` Vitest project.
 Each push to `main` compares `github.event.before` with `github.sha`.
 The planner selects catalogue targets, tagged credential-free tests, registry targets, and retained workflow jobs that own changed files.
-The planner also selects the CPU-only `jetson-nvmap-gpu` proof for every trusted push.
 Changes to the central workflow, planner, or shared execution helpers select the complete default E2E set.
-If no other E2E target owns a changed file, `Relevant E2E` requires only the Jetson proof.
-Otherwise, `Relevant E2E` requires every selected workflow job to pass.
+`Relevant E2E` requires every selected workflow job to pass.
 For trusted manual PR runs, the same check also records selected results and references the existing dispatch receipt.
 The [review queue evidence contract](../../tools/pr-review-advisor/REVIEW-QUEUE.md#results) defines artifact validation and incomplete results.
 The central workflow has no scheduled trigger.
@@ -2645,8 +2629,7 @@ Unreviewed releases, inconsistent pins, and modified installer templates fail ad
 Adding release trust remains a reviewed change; selecting an already trusted version needs no
 version-specific workflow change. A focused pass is not full release qualification.
 PRs from forks, including other NVIDIA repositories, are rejected before candidate execution.
-The run skips `jetson-nvmap-gpu` unless `allow_jetson_dispatch` is `true`.
-Jetson and Launchable retain their operator and image-producer requirements.
+Launchable retains its image-producer requirements.
 The trusted workflow definition remains on `main` and binds the latest PR commit to the current PR base SHA.
 It does not run GitHub's synthetic merge commit.
 Before candidate execution, the workflow uploads a `nemoclaw-e2e-dispatch-v2` receipt for the trusted manual run.
@@ -2786,7 +2769,6 @@ recorded base SHA and `checkout_repository` to `NVIDIA/NemoClaw`, while leaving 
 or automatically replay the base.
 
 For the default same-repository PR revision selection, leave `jobs` and `targets` empty and keep `include_staging_brev_launchable=false`.
-Keep `allow_jetson_dispatch=false` for the default PR revision selection.
 To select the protected managed-image runtime qualification, set `jobs=managed-image-protected-runtime`.
 The 90-minute job records its start before checkout. Setup and provider qualification share the first
 60 minutes; rollback and final inventory share the next 15 minutes. Commands retain their individual

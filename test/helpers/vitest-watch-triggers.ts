@@ -23,7 +23,6 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/e2e/support/hermes-workflow-boundary.test.ts",
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
-  "test/e2e/support/jetson-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
@@ -443,8 +442,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/scripts/backup-workspace.test.ts"),
   },
   {
-    pattern: /(?:^|\/)tools\/e2e\/contracts\/v1\/jetson-dispatch\.json$/,
-    testsToRun: runTests("test/e2e/support/jetson-dispatch-client.test.ts"),
+    pattern: /(?:^|\/)tools\/e2e\/contracts\/v3\/dgx-station-dispatch\.json$/,
+    testsToRun: runTests(
+      "test/e2e/support/dispatch-client.test.ts",
+      "test/e2e/support/dgx-station-dispatch.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/base-image\.yaml$/,
