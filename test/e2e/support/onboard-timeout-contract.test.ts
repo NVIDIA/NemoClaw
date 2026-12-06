@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createVitest } from "vitest/node";
 
 import { getDockerGpuSupervisorReconnectTimeoutSecs } from "../../../src/lib/onboard/docker-gpu-supervisor-reconnect.ts";
 import {
@@ -14,6 +15,7 @@ import {
   DCODE_TYPED_TARGET_TIMEOUT_MINUTES,
   LIVE_TARGET_BASE_TEST_TIMEOUT_MS,
   INFERENCE_ROUTING_TARGET_TIMEOUT_MINUTES,
+  HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS,
   OPENCLAW_NATIVE_LOCAL_TEST_TIMEOUT_MS,
   OPENCLAW_NATIVE_LOCAL_TARGET_TIMEOUT_MINUTES,
   liveTargetTimeoutContract,
@@ -36,9 +38,13 @@ import {
   catalogueTarget,
   catalogueTargetsForChangedFiles,
 } from "../../../tools/e2e/target-catalogue.mts";
-import { validateE2eWorkflow } from "../../../tools/e2e/workflow-boundary.mts";
+import {
+  readFreeStandingJobsInventory,
+  validateE2eWorkflow,
+} from "../../../tools/e2e/workflow-boundary.mts";
 import { buildE2eWorkflowPlan } from "../../../tools/e2e/workflow-plan.mts";
 import { readWorkflow } from "../../helpers/e2e-workflow-contract.ts";
+import { testTimeoutOptions } from "../../helpers/timeouts.ts";
 import { DEFAULT_CLEANUP_TIMEOUT_MS } from "../fixtures/cleanup.ts";
 import { listTargets } from "../registry/registry.ts";
 import { CONFIG_EXPORT_EXPECTATIONS, type ConfigExportExpectation } from "../registry/types.ts";
@@ -64,6 +70,9 @@ const dcodeExpectedRefusalTimeout = liveTargetTimeoutContract(
   "dcode-rebuild-invalid-credential",
   "expected-refusal",
 );
+
+// Parse the workflow during collection so the tests measure the contracts.
+readFreeStandingJobsInventory();
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -141,6 +150,49 @@ describe("onboard final-handoff timeout contract", () => {
     );
   });
 
+  it(
+    "adds the serial hosted Hermes rebuild to the existing routing reservation",
+    testTimeoutOptions(120_000),
+    async () => {
+      vi.stubEnv("NEMOCLAW_RUN_LIVE_E2E", "1");
+      vi.stubEnv("NEMOCLAW_E2E_PHASE_COLLECTION", "1");
+      const live = await createVitest("test", {
+        project: ["e2e-live"],
+        watch: false,
+        maxWorkers: 1,
+        reporters: [],
+      });
+      try {
+        const { testModules, unhandledErrors } = await live.collect([
+          "test/e2e/live/inference-routing.test.ts",
+        ]);
+        expect(unhandledErrors).toEqual([]);
+        expect(testModules).toHaveLength(1);
+        const hosted = [...testModules[0]!.children.allTests()].find(
+          (scenario) =>
+            scenario.name ===
+            "Hermes authenticates its first hosted chat after a custom-route rebuild",
+        );
+        expect(hosted?.options.timeout).toBe(HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS);
+      } finally {
+        await live.close();
+      }
+      // Three tunnel attempts, a fresh onboard, two single-attempt turns and a rebuild.
+      const hostedOperations =
+        3 * MINUTE_MS + ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS + 2 * 150_000 + 20 * MINUTE_MS;
+      const previousRoutingBudget =
+        75 * MINUTE_MS +
+        DCODE_NATIVE_LOCAL_TEST_TIMEOUT_MS +
+        ONBOARD_SINGLE_FINAL_HANDOFF_TEST_TIMEOUT_MS;
+      expect(HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS).toBeGreaterThanOrEqual(
+        hostedOperations + testHeadroomMs,
+      );
+      expect(
+        catalogueTarget("inference-routing").timeoutMinutes * MINUTE_MS,
+      ).toBeGreaterThanOrEqual(previousRoutingBudget + HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS);
+    },
+  );
+
   it("contains both serial OpenClaw native-local scenarios and their finalization", () => {
     expect(OPENCLAW_NATIVE_LOCAL_TEST_TIMEOUT_MS).toBeGreaterThanOrEqual(
       DCODE_NATIVE_LOCAL_TEST_TIMEOUT_MS + 5 * MINUTE_MS,
@@ -182,7 +234,7 @@ describe("onboard final-handoff timeout contract", () => {
       singleFinalHandoffTestMinutes: 50,
       singleFinalHandoffTargetMinutes: 75,
       dcodeNativeLocalTestMinutes: 117.5,
-      inferenceRoutingTargetMinutes: 243,
+      inferenceRoutingTargetMinutes: 321,
       openClawNativeLocalTestMinutes: 122.5,
       openClawNativeLocalTargetMinutes: 193,
       noRecreateCommandMinutes: 15,

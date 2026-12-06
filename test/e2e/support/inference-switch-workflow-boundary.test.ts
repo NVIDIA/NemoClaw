@@ -127,6 +127,10 @@ describe("inference-switch catalogue boundary", () => {
   it.each([
     "src/lib/state/sandbox.ts",
     "src/lib/hermes-managed-route.ts",
+    "test/e2e/live/hermes-hosted-rebuild.ts",
+    "test/e2e/live/hermes-endpoint-turn.ts",
+    "test/e2e/lib/fake-openai-compatible-api.mts",
+    "test/e2e/lib/fake-openai-evidence.mts",
     "src/lib/hermes-archive-route.ts",
     "src/lib/inference/native-provider/recorded-attachment.ts",
     "src/lib/inference/native-provider/custom.ts",

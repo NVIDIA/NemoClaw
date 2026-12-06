@@ -11,6 +11,7 @@ import path from "node:path";
 
 import {
   DCODE_NATIVE_LOCAL_TEST_TIMEOUT_MS,
+  HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS,
   ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
   ONBOARD_SINGLE_FINAL_HANDOFF_TEST_TIMEOUT_MS,
 } from "../../../tools/e2e/onboard-timeout-contract.mts";
@@ -1448,7 +1449,7 @@ test(
 test(
   "Hermes authenticates its first hosted chat after a custom-route rebuild",
   {
-    timeout: 25 * 60_000,
+    timeout: HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS,
     meta: {
       e2ePhases: [
         "prepare the hosted Hermes endpoint",

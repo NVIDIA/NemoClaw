@@ -4,6 +4,7 @@
 import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
+import { text } from "node:stream/consumers";
 import { describe, expect, it, vi } from "vitest";
 
 import { usesCustomNativeOnboarding } from "../../../src/lib/inference/native-provider/custom-setup.ts";
@@ -18,7 +19,8 @@ import { evidenceDigest, MAX_FIXTURE_EVIDENCE_BYTES } from "../lib/fake-openai-e
 import { startTestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { CLI_ENTRYPOINT as CLI } from "../fixtures/paths.ts";
-import { expectHermesEndpointTurn } from "../live/hermes-endpoint-turn.ts";
+import { ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS } from "../../../tools/e2e/onboard-timeout-contract.mts";
+import { PROXY_FORBIDDEN_MARKERS, expectHermesEndpointTurn } from "../live/hermes-endpoint-turn.ts";
 import { rebuildHermesCustomBaseline } from "../live/hermes-hosted-rebuild.ts";
 
 const CUSTOM_SANDBOX = "e2e-hm-custom-test";
@@ -228,10 +230,9 @@ describe("Hermes custom hosted rebuild evidence", () => {
       "retry/hermes-custom-before-rebuild.json",
       "retry/hermes-custom-after-rebuild.json",
     ]);
-    const addedBudget =
-      h.command.mock.calls.reduce((sum, call) => sum + call[2]!.timeoutMs!, 0) +
-      h.execShell.mock.calls.reduce((sum, call) => sum + call[2]!.timeoutMs!, 0);
-    expect(addedBudget).toBe(750_000);
+    expect(setup!.timeoutMs).toBe(ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS);
+    expect(h.command.mock.calls[1]![2]!.timeoutMs).toBe(20 * 60_000);
+    expect(h.execShell.mock.calls.map((call) => call[2]!.timeoutMs)).toEqual([150_000, 150_000]);
   });
 
   it("stops before rebuild when the first baseline POST is rejected even if the next returns PONG", async () => {
@@ -376,6 +377,86 @@ describe("Hermes custom hosted rebuild evidence", () => {
       progress.stop();
     }
   });
+
+  const archivedReference = "${COMPATIBLE_API_KEY}";
+  it.each([
+    { location: "header", headers: ["x-archived-reference", archivedReference], suffix: "" },
+    {
+      location: "repeated header",
+      headers: ["user-agent", "fixture", "user-agent", archivedReference],
+      suffix: "",
+    },
+    { location: "body", headers: [], suffix: "\n" + archivedReference },
+  ])(
+    "rejects an authenticated hosted turn with the archived reference in its $location",
+    async ({ headers, suffix }) => {
+      const progress = startTestProgress(
+        "Hermes archived reference",
+        ["serve endpoint", "read receipt"],
+        {
+          logLine: () => {},
+        },
+      );
+      const fixture = await startFakeOpenAiCompatibleServer({
+        progress,
+        apiKey: "fixture-key",
+        model: "custom-model",
+        chatContent: "PONG",
+        requireAuth: true,
+        forbiddenMarkers: PROXY_FORBIDDEN_MARKERS,
+      });
+      try {
+        const url = new URL(fixture.baseUrl + "/chat/completions");
+        const execShell = vi.fn<SandboxClient["execShell"]>(async (_name, script) => {
+          const payload = JSON.parse(probePayload(script));
+          payload.messages[0].content += suffix;
+          const request = http.request(url, {
+            method: "POST",
+            headers: [
+              "Host",
+              url.host,
+              "Authorization",
+              "Bearer fixture-key",
+              "Content-Type",
+              "application/json",
+              ...headers,
+            ],
+          });
+          const response = once(request, "response");
+          request.end(JSON.stringify(payload));
+          const [reply] = (await response) as [http.IncomingMessage];
+          expect(reply.statusCode).toBe(200);
+          return result(0, await text(reply));
+        });
+        await expect(
+          expectHermesEndpointTurn({
+            sandboxName: CUSTOM_SANDBOX,
+            endpoint: fixture,
+            sandbox: { execShell } as unknown as SandboxClient,
+            hostedUrl: url,
+            requireFirstChat: true,
+            model: "custom-model",
+            artifactName: "archived-reference",
+            redactionValues: ["fixture-key"],
+            onEvidence: vi.fn(),
+          }),
+        ).rejects.toThrow("archived-reference");
+        expect(fixture.postArrivals()).toMatchObject([
+          {
+            method: "POST",
+            path: "/v1/chat/completions",
+            auth: "ok",
+            model: "custom-model",
+            authorizationSent: true,
+            forbiddenMarkerMatches: 1,
+          },
+        ]);
+      } finally {
+        await fixture.close();
+        progress.stop();
+      }
+    },
+  );
 
   it("rejects a noncanonical wire path before a successful hosted POST", async () => {
     const progress = startTestProgress("Hermes chat path", ["serve endpoint", "read receipts"], {

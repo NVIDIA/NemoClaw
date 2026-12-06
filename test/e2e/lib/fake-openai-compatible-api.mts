@@ -185,7 +185,8 @@ function parseJsonBody(raw: Buffer): JsonObject {
 }
 
 function forbiddenMarkerMatches(req: IncomingMessage, raw: Buffer): number {
-  const headerValues = Object.values(req.headers).flatMap((value) => value ?? []);
+  // Normalized headers discard later values of some repeated fields.
+  const headerValues = Object.values(req.headersDistinct).flat();
   const requestMaterial = [req.url ?? "", ...headerValues, raw.toString("utf8")].join("\n");
   return forbiddenMarkers.filter((marker) => requestMaterial.includes(marker)).length;
 }

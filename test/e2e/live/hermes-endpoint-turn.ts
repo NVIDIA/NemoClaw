@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomBytes } from "node:crypto";
+import { HERMES_ENDPOINT_TURN_COMMAND_TIMEOUT_MS } from "../../../tools/e2e/onboard-timeout-contract.mts";
 import {
   runBoundedRetry,
   type RetryEvidence,
@@ -22,6 +23,7 @@ import { evidenceDigest } from "../lib/fake-openai-evidence.mts";
 import { acceptedSwitchResponseModels } from "./public-nvidia-switch-provider.ts";
 
 export const PROXY_FORBIDDEN_MARKERS = [
+  "${COMPATIBLE_API_KEY}",
   "openshell:resolve:env:",
   "sk-OPENSHELL-PROXY-REWRITE",
 ] as const;
@@ -221,7 +223,7 @@ export async function expectHermesEndpointTurn(
           artifactName: `${options.artifactName}-${attempt}`,
           env: hermesSandboxEnv(options.sandboxName),
           redactionValues: options.redactionValues,
-          timeoutMs: 150_000,
+          timeoutMs: HERMES_ENDPOINT_TURN_COMMAND_TIMEOUT_MS,
         },
       ),
   });

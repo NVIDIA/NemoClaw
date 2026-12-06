@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { randomUUID } from "node:crypto";
+import {
+  HERMES_HOSTED_REBUILD_COMMAND_TIMEOUT_MS,
+  ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
+} from "../../../tools/e2e/onboard-timeout-contract.mts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import { assertExitZero as expectExitZero } from "../fixtures/clients/index.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
@@ -136,7 +140,7 @@ export async function rebuildHermesCustomBaseline({
         NEMOCLAW_POLICY_TIER: "balanced",
       },
       redactionValues,
-      timeoutMs: 150_000,
+      timeoutMs: ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
     },
   );
   expectExitZero(configured, "onboard the custom hosted route before rebuild");
@@ -159,7 +163,7 @@ export async function rebuildHermesCustomBaseline({
     artifactName: "hermes-custom-baseline-rebuild",
     env: hermesSandboxEnv(sandboxName),
     redactionValues,
-    timeoutMs: 5 * 60_000,
+    timeoutMs: HERMES_HOSTED_REBUILD_COMMAND_TIMEOUT_MS,
   });
   expectExitZero(rebuilt, "rebuild Hermes custom route without a host credential");
   await expectHermesEndpointTurn({
