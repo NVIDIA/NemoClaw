@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,26 +8,22 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createGitHubOidcTokenProvider,
-  createJetsonCancellation,
+  createDispatchCancellation,
   dispatcherBaseUrl,
   dispatcherRequest,
-  jetsonDispatchRequestFromEnvironment,
-  pollJetsonDispatch,
-  submitJetsonDispatch,
-} from "../../../tools/e2e/jetson-dispatch-client.mts";
+  pollDispatch,
+  submitDispatch,
+} from "../../../tools/e2e/dispatch-client.mts";
 import {
-  JETSON_DISPATCH_AUDIENCE,
-  JETSON_DISPATCH_CONTRACT_VERSION,
-  JETSON_DISPATCH_V1_SHA256,
-  JETSON_DISPATCH_V2_SHA256,
-  type JetsonDispatchArtifact,
-  type JetsonDispatchRequest,
-  type JetsonDispatchStatus,
-  parseJetsonDispatchArtifact,
-  parseJetsonDispatchRequest,
-  parseJetsonDispatchStatus,
-  parseJetsonDispatchStatusResponse,
-} from "../../../tools/e2e/jetson-dispatch-contract.mts";
+  DGX_STATION_DISPATCH_AUDIENCE,
+  type DispatchArtifact,
+  type DispatchRequest,
+  type DispatchStatus,
+  parseDispatchArtifact,
+  parseDispatchRequest,
+  parseDispatchStatus,
+  parseDispatchStatusResponse,
+} from "../../../tools/e2e/dispatch-contract.mts";
 
 interface CompatibilityVectors {
   artifact: unknown;
@@ -39,38 +34,21 @@ interface CompatibilityVectors {
   queuedResponse: unknown;
 }
 
-const vectorBytes = fs.readFileSync(
-  path.join(process.cwd(), "tools/e2e/contracts/v1/jetson-dispatch.json"),
-);
-const vectors = JSON.parse(vectorBytes.toString("utf8")) as CompatibilityVectors;
-const vectorV2Bytes = fs.readFileSync(
-  path.join(process.cwd(), "tools/e2e/contracts/v2/jetson-dispatch.json"),
-);
-const vectorsV2 = JSON.parse(vectorV2Bytes.toString("utf8")) as CompatibilityVectors;
-const request = parseJetsonDispatchRequest(vectors.request);
-const requestV2 = parseJetsonDispatchRequest(vectorsV2.request);
-const queuedStatus = parseJetsonDispatchStatusResponse(vectors.queuedResponse);
-const queuedStatusV2 = parseJetsonDispatchStatusResponse(vectorsV2.queuedResponse);
-const completedStatus = parseJetsonDispatchStatus(vectors.completedStatus);
-const completedStatusV2 = parseJetsonDispatchStatus(vectorsV2.completedStatus);
-const invalidRequestErrors: Record<string, string> = {
-  "extra request field": "dispatch request fields do not match Jetson dispatch contract 1.0.0",
-  "noncanonical candidate SHA": "candidateSha must be a lowercase 40-character commit SHA",
-  "wrong target": "dispatch target must be jetson-nvmap-gpu",
-};
-const invalidV2RequestErrors: Record<string, string> = {
-  "extra request field": "dispatch request fields do not match Jetson dispatch contract 2.0.0",
-  "missing managed-image revision":
-    "dispatch request fields do not match Jetson dispatch contract 2.0.0",
-  "noncanonical managed-image revision":
-    "managedImageRevision must be a lowercase 40-character commit SHA",
-};
+const vectors = JSON.parse(
+  fs.readFileSync(
+    path.join(process.cwd(), "tools/e2e/contracts/v3/dgx-station-dispatch.json"),
+    "utf8",
+  ),
+) as CompatibilityVectors;
+const request = parseDispatchRequest(vectors.request);
+const queuedStatus = parseDispatchStatusResponse(vectors.queuedResponse);
+const completedStatus = parseDispatchStatus(vectors.completedStatus);
 const temporaryDirectories: string[] = [];
 
 function temporaryReceiptFile(): string {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-jetson-dispatch-"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-dispatch-dispatch-"));
   temporaryDirectories.push(directory);
-  return path.join(directory, "jetson-dispatch.json");
+  return path.join(directory, "dispatch.json");
 }
 
 function readReceipt(receiptFile: string): Record<string, unknown> {
@@ -84,75 +62,36 @@ afterEach(() => {
   }
 });
 
-describe("Jetson dispatch static HTTP contract", () => {
-  it("keeps the published v1 bytes immutable (#8142)", () => {
-    expect(createHash("sha256").update(vectorBytes).digest("hex")).toBe(JETSON_DISPATCH_V1_SHA256);
-  });
-
-  it("accepts every version 1.0.0 compatibility vector (#8142)", () => {
-    expect(vectors.contractVersion).toBe("1.0.0");
-    expect(request).toEqual(vectors.request);
-    expect({ job: queuedStatus }).toEqual(vectors.queuedResponse);
-    expect(completedStatus).toEqual(vectors.completedStatus);
-    expect(parseJetsonDispatchArtifact(vectors.artifact, completedStatus.jobId)).toEqual(
-      vectors.artifact,
-    );
-  });
-
-  it.each(vectors.invalidRequests)("rejects $name (#8142)", ({ name, value }) => {
-    expect(() => parseJetsonDispatchRequest(value)).toThrow(invalidRequestErrors[name]);
-  });
-
-  it("keeps the published v2 bytes immutable (#8142)", () => {
-    expect(createHash("sha256").update(vectorV2Bytes).digest("hex")).toBe(
-      JETSON_DISPATCH_V2_SHA256,
-    );
-  });
-
-  it("accepts every version 2.0.0 compatibility vector (#8142)", () => {
-    expect(vectorsV2.contractVersion).toBe(JETSON_DISPATCH_CONTRACT_VERSION);
-    expect(requestV2).toEqual(vectorsV2.request);
-    expect({ job: queuedStatusV2 }).toEqual(vectorsV2.queuedResponse);
-    expect(completedStatusV2).toEqual(vectorsV2.completedStatus);
-    expect(parseJetsonDispatchArtifact(vectorsV2.artifact, completedStatusV2.jobId)).toEqual(
-      vectorsV2.artifact,
-    );
-  });
-
-  it.each(vectorsV2.invalidRequests)("rejects v2 $name (#8142)", ({ name, value }) => {
-    expect(() => parseJetsonDispatchRequest(value)).toThrow(invalidV2RequestErrors[name]);
-  });
-
+describe("dispatch static HTTP contract", () => {
   it("rejects a valid status for a different submitted request (#8142)", () => {
     expect(() =>
-      parseJetsonDispatchStatusResponse(vectors.queuedResponse, {
+      parseDispatchStatusResponse(vectors.queuedResponse, {
         ...request,
         workflowRunAttempt: request.workflowRunAttempt + 1,
       }),
-    ).toThrow("Jetson dispatcher response does not match the submitted request");
+    ).toThrow("dispatcher response does not match the submitted request");
   });
 
   it.each([
     {
       name: "an extra status field",
       value: { ...(vectors.queuedResponse as { job: object }).job, command: "untrusted" },
-      expectedError:
-        "queued Jetson dispatch status fields do not match Jetson dispatch contract 1.0.0",
+      expectedError: "queued dispatch status fields do not match dispatch contract 3.0.0",
     },
     {
       name: "a mismatched job ID",
       value: { ...(vectors.queuedResponse as { job: object }).job, jobId: "f".repeat(64) },
-      expectedError: "Jetson dispatch status does not match its request and job ID",
+      expectedError: "dispatch status does not match its request and job ID",
     },
     {
       name: "completed cleanup on a queued job",
       value: { ...(vectors.queuedResponse as { job: object }).job, cleanup: "succeeded" },
-      expectedError: "queued Jetson dispatch cleanup must be pending",
+      expectedError: "queued dispatch cleanup must be pending",
     },
     {
       name: "a successful result without device identity",
       value: { ...(vectors.completedStatus as Record<string, unknown>), device: undefined },
-      expectedError: "successful Jetson dispatch must include device identity",
+      expectedError: "successful dispatch must include device identity",
     },
     {
       name: "a cleanup conclusion mismatch",
@@ -161,7 +100,7 @@ describe("Jetson dispatch static HTTP contract", () => {
         cleanup: "failed",
         conclusion: "failure",
       },
-      expectedError: "completed Jetson dispatch result is invalid",
+      expectedError: "completed dispatch result is invalid",
     },
     {
       name: "a successful result with failed cleanup",
@@ -169,7 +108,7 @@ describe("Jetson dispatch static HTTP contract", () => {
         ...(vectors.completedStatus as Record<string, unknown>),
         cleanup: "failed",
       },
-      expectedError: "completed Jetson dispatch result is invalid",
+      expectedError: "completed dispatch result is invalid",
     },
     {
       name: "a non-string conclusion",
@@ -177,7 +116,7 @@ describe("Jetson dispatch static HTTP contract", () => {
         ...(vectors.completedStatus as Record<string, unknown>),
         conclusion: ["success"],
       },
-      expectedError: "completed Jetson dispatch result is invalid",
+      expectedError: "completed dispatch result is invalid",
     },
     {
       name: "a non-string cleanup state",
@@ -185,7 +124,7 @@ describe("Jetson dispatch static HTTP contract", () => {
         ...(vectors.completedStatus as Record<string, unknown>),
         cleanup: ["succeeded"],
       },
-      expectedError: "completed Jetson dispatch result is invalid",
+      expectedError: "completed dispatch result is invalid",
     },
     {
       name: "an out-of-order completion timestamp",
@@ -193,25 +132,25 @@ describe("Jetson dispatch static HTTP contract", () => {
         ...(vectors.completedStatus as Record<string, unknown>),
         completedAt: "2026-08-11T23:59:59.000Z",
       },
-      expectedError: "completed Jetson dispatch timestamps are invalid",
+      expectedError: "completed dispatch timestamps are invalid",
     },
   ])("rejects $name (#8142)", ({ expectedError, value }) => {
-    expect(() => parseJetsonDispatchStatus(value)).toThrow(expectedError);
+    expect(() => parseDispatchStatus(value)).toThrow(expectedError);
   });
 
   it("accepts cleanup success when later device-lock release fails (#8142)", () => {
     const status = {
       ...(vectors.completedStatus as Record<string, unknown>),
       conclusion: "cleanup-failed",
-      error: "Jetson lock removal failed: fixture failure",
+      error: "Device lock removal failed: fixture failure",
     };
     const artifact = {
       ...(vectors.artifact as Record<string, unknown>),
       status,
     };
 
-    expect(parseJetsonDispatchStatus(status)).toEqual(status);
-    expect(parseJetsonDispatchArtifact(artifact, completedStatus.jobId)).toEqual(artifact);
+    expect(parseDispatchStatus(status)).toEqual(status);
+    expect(parseDispatchArtifact(artifact, completedStatus.jobId)).toEqual(artifact);
   });
 
   it("accepts the backend device-identity bound and rejects larger values (#8142)", () => {
@@ -225,21 +164,21 @@ describe("Jetson dispatch static HTTP contract", () => {
       device: { ...baseDevice, model: "x".repeat(501) },
     };
 
-    expect(parseJetsonDispatchStatus(bounded).device?.model).toHaveLength(500);
-    expect(() => parseJetsonDispatchStatus(oversized)).toThrow("Jetson device model is invalid");
+    expect(parseDispatchStatus(bounded).device?.model).toHaveLength(500);
+    expect(() => parseDispatchStatus(oversized)).toThrow("Station device model is invalid");
   });
 
   it.each([
     {
       name: "an extra artifact field",
       value: { ...(vectors.artifact as Record<string, unknown>), secret: "unexpected" },
-      expectedError: "Jetson dispatch artifact fields do not match Jetson dispatch contract 1.0.0",
+      expectedError: "dispatch artifact fields do not match dispatch contract 3.0.0",
     },
     {
       name: "a mismatched artifact job ID",
       value: vectors.artifact,
       expectedJobId: "f".repeat(64),
-      expectedError: "Jetson dispatch artifact does not match its completed job",
+      expectedError: "dispatch artifact does not match its completed job",
     },
     {
       name: "a noncanonical artifact archive",
@@ -247,7 +186,7 @@ describe("Jetson dispatch static HTTP contract", () => {
         ...(vectors.artifact as Record<string, unknown>),
         artifactArchiveBase64: "not base64",
       },
-      expectedError: "Jetson artifact archive must be bounded canonical base64",
+      expectedError: "dispatch artifact archive must be bounded canonical base64",
     },
     {
       name: "a successful result without its archive",
@@ -255,7 +194,7 @@ describe("Jetson dispatch static HTTP contract", () => {
         status: (vectors.artifact as { status: unknown }).status,
         log: "fixture log\n",
       },
-      expectedError: "successful Jetson dispatch must include its artifact archive",
+      expectedError: "successful dispatch must include its artifact archive",
     },
     {
       name: "a non-string successful conclusion without an archive",
@@ -266,37 +205,16 @@ describe("Jetson dispatch static HTTP contract", () => {
         },
         log: "fixture log\n",
       },
-      expectedError: "completed Jetson dispatch result is invalid",
+      expectedError: "completed dispatch result is invalid",
     },
   ])("rejects $name (#8142)", ({ expectedError, expectedJobId, value }) => {
-    expect(() =>
-      parseJetsonDispatchArtifact(value, expectedJobId ?? completedStatus.jobId),
-    ).toThrow(expectedError);
+    expect(() => parseDispatchArtifact(value, expectedJobId ?? completedStatus.jobId)).toThrow(
+      expectedError,
+    );
   });
 });
 
-describe("Jetson dispatch GitHub controller", () => {
-  it("binds the candidate and managed-image publication commits into a v2 request (#8142)", () => {
-    expect(
-      jetsonDispatchRequestFromEnvironment({
-        GITHUB_RUN_ATTEMPT: "1",
-        GITHUB_RUN_ID: "123456789",
-        JETSON_DISPATCH_CANDIDATE_SHA: "a".repeat(40),
-        JETSON_DISPATCH_MANAGED_IMAGE_REVISION: "b".repeat(40),
-      }),
-    ).toEqual(requestV2);
-  });
-
-  it("rejects a v2 request without the managed-image publication commit (#8142)", () => {
-    expect(() =>
-      jetsonDispatchRequestFromEnvironment({
-        GITHUB_RUN_ATTEMPT: "1",
-        GITHUB_RUN_ID: "123456789",
-        JETSON_DISPATCH_CANDIDATE_SHA: "a".repeat(40),
-      }),
-    ).toThrow("managedImageRevision must be a lowercase 40-character commit SHA");
-  });
-
+describe("dispatch GitHub controller", () => {
   it("requests a GitHub OIDC token for the fixed dispatcher audience (#8142)", async () => {
     const fetchImpl = vi.fn(async (_input: Parameters<typeof fetch>[0], _init?: RequestInit) =>
       Response.json({ value: "oidc-token" }),
@@ -312,7 +230,7 @@ describe("Jetson dispatch GitHub controller", () => {
 
     expect(fetchImpl).toHaveBeenCalledOnce();
     const [input, init] = fetchImpl.mock.calls[0]!;
-    expect(new URL(String(input)).searchParams.get("audience")).toBe(JETSON_DISPATCH_AUDIENCE);
+    expect(new URL(String(input)).searchParams.get("audience")).toBe(DGX_STATION_DISPATCH_AUDIENCE);
     expect(init?.headers).toEqual({ Authorization: "Bearer request-token" });
   });
 
@@ -347,19 +265,19 @@ describe("Jetson dispatch GitHub controller", () => {
 
   it("sends the exact request with a bearer token and validates the response (#8142)", async () => {
     const tokenProvider = vi.fn(async () => "oidc-token");
-    const fetchImpl = vi.fn(async () => Response.json(vectorsV2.queuedResponse, { status: 202 }));
+    const fetchImpl = vi.fn(async () => Response.json(vectors.queuedResponse, { status: 202 }));
 
     const response = await dispatcherRequest({
       baseUrl: new URL("https://dispatch.test/"),
       method: "POST",
       path: "v1/jobs",
-      body: requestV2,
+      body: request,
       maxBytes: 64 * 1024,
       fetchImpl,
       tokenProvider,
     });
 
-    expect(parseJetsonDispatchStatusResponse(response)).toEqual(queuedStatusV2);
+    expect(parseDispatchStatusResponse(response)).toEqual(queuedStatus);
     expect(tokenProvider).toHaveBeenCalledOnce();
     expect(fetchImpl).toHaveBeenCalledWith(
       new URL("https://dispatch.test/v1/jobs"),
@@ -370,7 +288,7 @@ describe("Jetson dispatch GitHub controller", () => {
           Authorization: "Bearer oidc-token",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(requestV2),
+        body: JSON.stringify(request),
       }),
     );
   });
@@ -404,7 +322,7 @@ describe("Jetson dispatch GitHub controller", () => {
         fetchImpl,
         tokenProvider: async () => "oidc-token",
       }),
-    ).rejects.toThrow("Jetson dispatcher response is too large");
+    ).rejects.toThrow("dispatcher response is too large");
   });
 
   it("rejects an oversized streamed response without Content-Length (#8142)", async () => {
@@ -433,7 +351,7 @@ describe("Jetson dispatch GitHub controller", () => {
         fetchImpl,
         tokenProvider: async () => "oidc-token",
       }),
-    ).rejects.toThrow("Jetson dispatcher response is too large");
+    ).rejects.toThrow("dispatcher response is too large");
   });
 
   it("retries status transport failures and validates the completed status (#8142)", async () => {
@@ -445,7 +363,7 @@ describe("Jetson dispatch GitHub controller", () => {
       .mockResolvedValueOnce({ job: completedStatus });
 
     await expect(
-      pollJetsonDispatch({
+      pollDispatch({
         baseUrl: new URL("https://dispatch.test/"),
         deadlineMs: 10_000,
         initialStatus: queuedStatus,
@@ -467,7 +385,7 @@ describe("Jetson dispatch GitHub controller", () => {
     const requestImpl = vi.fn(async () => ({ job: queuedStatus }));
 
     await expect(
-      pollJetsonDispatch({
+      pollDispatch({
         baseUrl: new URL("https://dispatch.test/"),
         deadlineMs: 10_000,
         initialStatus: queuedStatus,
@@ -478,7 +396,7 @@ describe("Jetson dispatch GitHub controller", () => {
         wait: async () => {},
       }),
     ).rejects.toThrow(
-      `Jetson dispatch ${queuedStatus.jobId} cancellation requested; cancellation request succeeded`,
+      `dispatch ${queuedStatus.jobId} cancellation requested; cancellation request succeeded`,
     );
     expect(requestImpl).toHaveBeenCalledOnce();
     expect(requestImpl).toHaveBeenCalledWith(
@@ -490,12 +408,12 @@ describe("Jetson dispatch GitHub controller", () => {
   });
 
   it("cancels an accepted job when the initial receipt cannot be written (#8142)", async () => {
-    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-jetson-dispatch-"));
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-dispatch-dispatch-"));
     temporaryDirectories.push(directory);
     const requestImpl = vi.fn(async () => ({ job: queuedStatus }));
 
     await expect(
-      pollJetsonDispatch({
+      pollDispatch({
         baseUrl: new URL("https://dispatch.test/"),
         deadlineMs: 10_000,
         initialStatus: queuedStatus,
@@ -505,7 +423,7 @@ describe("Jetson dispatch GitHub controller", () => {
         wait: async () => {},
       }),
     ).rejects.toThrow(
-      `Jetson dispatch ${queuedStatus.jobId} was accepted but its recovery receipt could not be written; cancellation request succeeded; recovery receipt update failed`,
+      `dispatch ${queuedStatus.jobId} was accepted but its recovery receipt could not be written; cancellation request succeeded; recovery receipt update failed`,
     );
     expect(requestImpl).toHaveBeenCalledOnce();
     expect(requestImpl).toHaveBeenCalledWith(
@@ -517,7 +435,7 @@ describe("Jetson dispatch GitHub controller", () => {
     const requestImpl = vi.fn(async () => ({ job: queuedStatus }));
 
     await expect(
-      pollJetsonDispatch({
+      pollDispatch({
         baseUrl: new URL("https://dispatch.test/"),
         deadlineMs: 10_000,
         initialStatus: queuedStatus,
@@ -527,7 +445,7 @@ describe("Jetson dispatch GitHub controller", () => {
         wait: async () => {},
       }),
     ).rejects.toThrow(
-      `Jetson dispatch ${queuedStatus.jobId} did not complete before the controller deadline; cancellation request succeeded`,
+      `dispatch ${queuedStatus.jobId} did not complete before the controller deadline; cancellation request succeeded`,
     );
     expect(requestImpl).toHaveBeenCalledWith(
       expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatus.jobId}` }),
@@ -541,7 +459,7 @@ describe("Jetson dispatch GitHub controller", () => {
     });
 
     await expect(
-      pollJetsonDispatch({
+      pollDispatch({
         baseUrl: new URL("https://dispatch.test/"),
         deadlineMs: 10_000,
         initialStatus: queuedStatus,
@@ -551,7 +469,7 @@ describe("Jetson dispatch GitHub controller", () => {
         wait: async () => {},
       }),
     ).rejects.toThrow(
-      `Jetson dispatch ${queuedStatus.jobId} did not complete before the controller deadline; cancellation request failed (transport-error)`,
+      `dispatch ${queuedStatus.jobId} did not complete before the controller deadline; cancellation request failed (transport-error)`,
     );
     expect(readReceipt(receiptFile)).toEqual({
       schemaVersion: 1,
@@ -569,11 +487,11 @@ describe("Jetson dispatch GitHub controller", () => {
   it("classifies a non-object cancellation error as an invalid response (#8142)", async () => {
     const receiptFile = temporaryReceiptFile();
     const requestImpl = vi.fn(async () => {
-      throw new Error("Jetson dispatcher error must be an object");
+      throw new Error("dispatcher error must be an object");
     });
 
     await expect(
-      pollJetsonDispatch({
+      pollDispatch({
         baseUrl: new URL("https://dispatch.test/"),
         deadlineMs: 10_000,
         initialStatus: queuedStatus,
@@ -597,7 +515,7 @@ describe("Jetson dispatch GitHub controller", () => {
         fetchImpl,
         tokenProvider: async () => "oidc-token",
       });
-    const cancel = createJetsonCancellation({
+    const cancel = createDispatchCancellation({
       baseUrl: new URL("https://dispatch.test/"),
       dispatch: queuedStatus,
       receiptFile,
@@ -628,36 +546,36 @@ describe("Jetson dispatch GitHub controller", () => {
       .mockImplementationOnce(async () => {
         expect(readReceipt(receiptFile)).toEqual({
           schemaVersion: 1,
-          jobId: queuedStatusV2.jobId,
-          request: requestV2,
+          jobId: queuedStatus.jobId,
+          request: request,
         });
         throw Object.assign(new Error("submission response timed out"), { name: "TimeoutError" });
       })
       .mockResolvedValueOnce(undefined);
 
     await expect(
-      submitJetsonDispatch({
+      submitDispatch({
         baseUrl: new URL("https://dispatch.test/"),
-        dispatchRequest: requestV2,
+        dispatchRequest: request,
         receiptFile,
         request: requestImpl,
       }),
     ).rejects.toThrow(
-      `Jetson dispatch ${queuedStatusV2.jobId} submission outcome was not confirmed; cancellation request succeeded`,
+      `dispatch ${queuedStatus.jobId} submission outcome was not confirmed; cancellation request succeeded`,
     );
     expect(requestImpl).toHaveBeenCalledTimes(2);
     expect(requestImpl).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ method: "POST", path: "v1/jobs", body: requestV2 }),
+      expect.objectContaining({ method: "POST", path: "v1/jobs", body: request }),
     );
     expect(requestImpl).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatusV2.jobId}` }),
+      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatus.jobId}` }),
     );
     expect(readReceipt(receiptFile)).toEqual({
       schemaVersion: 1,
-      jobId: queuedStatusV2.jobId,
-      request: requestV2,
+      jobId: queuedStatus.jobId,
+      request: request,
       cancellation: { outcome: "succeeded", reason: "submission-outcome-unknown" },
     });
   });
@@ -669,36 +587,36 @@ describe("Jetson dispatch GitHub controller", () => {
       .mockRejectedValueOnce(
         Object.assign(new Error("submission response timed out"), { name: "TimeoutError" }),
       )
-      .mockRejectedValueOnce(new Error("Jetson dispatcher returned HTTP 404: request failed"))
+      .mockRejectedValueOnce(new Error("dispatcher returned HTTP 404: request failed"))
       .mockResolvedValueOnce(undefined);
 
     await expect(
-      submitJetsonDispatch({
+      submitDispatch({
         baseUrl: new URL("https://dispatch.test/"),
-        dispatchRequest: requestV2,
+        dispatchRequest: request,
         receiptFile,
         request: requestImpl,
       }),
     ).rejects.toThrow(
-      `Jetson dispatch ${queuedStatusV2.jobId} submission outcome was not confirmed; cancellation request succeeded`,
+      `dispatch ${queuedStatus.jobId} submission outcome was not confirmed; cancellation request succeeded`,
     );
     expect(requestImpl).toHaveBeenCalledTimes(3);
     expect(requestImpl).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ method: "POST", path: "v1/jobs", body: requestV2 }),
+      expect.objectContaining({ method: "POST", path: "v1/jobs", body: request }),
     );
     expect(requestImpl).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatusV2.jobId}` }),
+      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatus.jobId}` }),
     );
     expect(requestImpl).toHaveBeenNthCalledWith(
       3,
-      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatusV2.jobId}` }),
+      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatus.jobId}` }),
     );
     expect(readReceipt(receiptFile)).toEqual({
       schemaVersion: 1,
-      jobId: queuedStatusV2.jobId,
-      request: requestV2,
+      jobId: queuedStatus.jobId,
+      request: request,
       cancellation: { outcome: "succeeded", reason: "submission-outcome-unknown" },
     });
   });
@@ -719,20 +637,20 @@ describe("Jetson dispatch GitHub controller", () => {
       .mockImplementationOnce(async () => {
         markPostStarted();
         await postRelease;
-        return { job: queuedStatusV2 };
+        return { job: queuedStatus };
       })
       .mockResolvedValueOnce(undefined);
-    const cancel = createJetsonCancellation({
+    const cancel = createDispatchCancellation({
       baseUrl: new URL("https://dispatch.test/"),
-      dispatch: queuedStatusV2,
+      dispatch: queuedStatus,
       receiptFile,
       request: requestImpl,
     });
 
-    const submission = submitJetsonDispatch({
+    const submission = submitDispatch({
       baseUrl: new URL("https://dispatch.test/"),
       cancel,
-      dispatchRequest: requestV2,
+      dispatchRequest: request,
       receiptFile,
       request: requestImpl,
       stopping: () => stopping,
@@ -745,17 +663,17 @@ describe("Jetson dispatch GitHub controller", () => {
     });
     expect(requestImpl).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatusV2.jobId}` }),
+      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatus.jobId}` }),
     );
     releasePost();
 
     await expect(submission).rejects.toThrow(
-      `Jetson dispatch ${queuedStatusV2.jobId} cancellation requested; cancellation request succeeded`,
+      `dispatch ${queuedStatus.jobId} cancellation requested; cancellation request succeeded`,
     );
     expect(requestImpl).toHaveBeenCalledTimes(2);
     expect(requestImpl).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatusV2.jobId}` }),
+      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatus.jobId}` }),
     );
     expect(readReceipt(receiptFile)).toMatchObject({
       cancellation: { outcome: "succeeded", reason: "signal" },
@@ -778,21 +696,21 @@ describe("Jetson dispatch GitHub controller", () => {
       .mockImplementationOnce(async () => {
         markPostStarted();
         await postRelease;
-        return { job: queuedStatusV2 };
+        return { job: queuedStatus };
       })
-      .mockRejectedValueOnce(new Error("Jetson dispatcher returned HTTP 404: request failed"))
+      .mockRejectedValueOnce(new Error("dispatcher returned HTTP 404: request failed"))
       .mockResolvedValueOnce(undefined);
-    const cancel = createJetsonCancellation({
+    const cancel = createDispatchCancellation({
       baseUrl: new URL("https://dispatch.test/"),
-      dispatch: queuedStatusV2,
+      dispatch: queuedStatus,
       receiptFile,
       request: requestImpl,
     });
 
-    const submission = submitJetsonDispatch({
+    const submission = submitDispatch({
       baseUrl: new URL("https://dispatch.test/"),
       cancel,
-      dispatchRequest: requestV2,
+      dispatchRequest: request,
       receiptFile,
       request: requestImpl,
       stopping: () => stopping,
@@ -807,12 +725,12 @@ describe("Jetson dispatch GitHub controller", () => {
     releasePost();
 
     await expect(submission).rejects.toThrow(
-      `Jetson dispatch ${queuedStatusV2.jobId} cancellation requested; cancellation request succeeded`,
+      `dispatch ${queuedStatus.jobId} cancellation requested; cancellation request succeeded`,
     );
     expect(requestImpl).toHaveBeenCalledTimes(3);
     expect(requestImpl).toHaveBeenNthCalledWith(
       3,
-      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatusV2.jobId}` }),
+      expect.objectContaining({ method: "DELETE", path: `v1/jobs/${queuedStatus.jobId}` }),
     );
     expect(readReceipt(receiptFile)).toMatchObject({
       cancellation: { outcome: "succeeded", reason: "signal" },
@@ -826,7 +744,7 @@ describe("Jetson dispatch GitHub controller", () => {
       throw new Error("status transport reset");
     });
 
-    const failure = pollJetsonDispatch({
+    const failure = pollDispatch({
       baseUrl: new URL("https://dispatch.test/"),
       deadlineMs: 10_000,
       initialStatus: queuedStatus,
@@ -836,7 +754,7 @@ describe("Jetson dispatch GitHub controller", () => {
       wait: async () => {},
     });
     await expect(failure).rejects.toThrow(
-      `Jetson dispatch ${queuedStatus.jobId} status failed 3 consecutive times; cancellation request failed (transport-error)`,
+      `dispatch ${queuedStatus.jobId} status failed 3 consecutive times; cancellation request failed (transport-error)`,
     );
     await expect(failure).rejects.not.toHaveProperty("cause");
     expect(requestImpl).toHaveBeenCalledTimes(4);
@@ -853,9 +771,9 @@ describe("Jetson dispatch GitHub controller", () => {
   });
 
   it("keeps the published response types compatible with the controller (#8142)", () => {
-    const typedRequest: JetsonDispatchRequest = request;
-    const typedStatus: JetsonDispatchStatus = completedStatus;
-    const typedArtifact: JetsonDispatchArtifact = parseJetsonDispatchArtifact(
+    const typedRequest: DispatchRequest = request;
+    const typedStatus: DispatchStatus = completedStatus;
+    const typedArtifact: DispatchArtifact = parseDispatchArtifact(
       vectors.artifact,
       completedStatus.jobId,
     );
@@ -864,6 +782,6 @@ describe("Jetson dispatch GitHub controller", () => {
       typedRequest.schemaVersion,
       typedStatus.schemaVersion,
       typedArtifact.status.schemaVersion,
-    ]).toEqual([1, 1, 1]);
+    ]).toEqual([3, 3, 3]);
   });
 });

@@ -68,9 +68,7 @@ HEAD_OWNER_TYPE="$(jq -r .head.repo.owner.type <<<"$PR_JSON")"
 A same-repository PR can use the full candidate plan and credential profiles.
 The controller runs default-enabled jobs for empty selectors. This procedure requires an explicit, authorized job or target selector.
 
-Jetson and Launchable runs require a branch in `NVIDIA/NemoClaw`. Jetson also requires
-`allow_jetson_dispatch=true` and the reviewed service configuration in
-[Jetson Dispatch Controller](../../../../test/e2e/docs/jetson-dispatch.md).
+Launchable runs require a branch in `NVIDIA/NemoClaw`.
 
 Before dispatch, inspect the trusted controller's required image-publication and execution gates.
 Verify those gates against the candidate; unrelated advisory reviews may continue in parallel.
@@ -133,7 +131,7 @@ PY
 }
 
 save_dispatch_intent() {
-  local phase="$1" correlation="$2" budget="$3" checkout="$4" repository="$5" jetson="$6"
+  local phase="$1" correlation="$2" budget="$3" checkout="$4" repository="$5"
   local view revision action next
   view="$(node tools/task-continuation/checkpoint.mts resume "$TASK_RECORD")"
   revision="$(jq -er .revision <<<"$view")"
@@ -143,14 +141,14 @@ save_dispatch_intent() {
     --arg jobs "$E2E_JOBS" --arg targets "$E2E_TARGETS" \
     --arg correlation "$correlation" --arg budget "$budget" \
     --arg owner "$E2E_CLEANUP_OWNER" --arg cleanup "$E2E_CLEANUP_OBLIGATION" \
-    --arg cost "$E2E_COST_BOUNDS" --argjson jetson "$jetson" \
+    --arg cost "$E2E_COST_BOUNDS" \
     --argjson launchable "$INCLUDE_STAGING_BREV_LAUNCHABLE" \
     --argjson nativeDiagnostic "${NATIVE_HERMES_GPU_DIAGNOSTIC:-false}" \
     '{phase:$phase,prNumber:$pr,checkoutSha:$checkout,repository:$repository,
       baseSha:$base,workflowSha:$workflow,jobs:$jobs,targets:$targets,
       correlationId:$correlation,budgetKey:$budget,cleanupOwner:$owner,
       cleanupObligation:$cleanup,costBounds:$cost,inferenceMode:"mock",
-      allowJetsonDispatch:$jetson,includeStagingBrevLaunchable:$launchable}
+      includeStagingBrevLaunchable:$launchable}
       + (if $nativeDiagnostic then {nativeHermesGpuDiagnostic:true} else {} end)')"
   jq -e --arg key "manualE2E.authorization.${budget}" --argjson action "$action" '
     (.identities[$key] | fromjson) == ($action | del(.correlationId))
@@ -249,9 +247,7 @@ E2E_COST_BOUNDS="${E2E_COST_BOUNDS:?Use the recorded cost bounds}"
 E2E_JOBS="${E2E_JOBS?Set the jobs verified against recorded authorization}"
 E2E_TARGETS="${E2E_TARGETS?Set the targets verified against recorded authorization}"
 test -n "${E2E_JOBS//[[:space:]]/}${E2E_TARGETS//[[:space:]]/}"
-ALLOW_JETSON_DISPATCH="${ALLOW_JETSON_DISPATCH:?Set the recorded credential flag}"
 INCLUDE_STAGING_BREV_LAUNCHABLE="${INCLUDE_STAGING_BREV_LAUNCHABLE:?Set the recorded credential flag}"
-[[ "$ALLOW_JETSON_DISPATCH" = true || "$ALLOW_JETSON_DISPATCH" = false ]]
 [[ "$INCLUDE_STAGING_BREV_LAUNCHABLE" = true || "$INCLUDE_STAGING_BREV_LAUNCHABLE" = false ]]
 NATIVE_HERMES_GPU_DIAGNOSTIC="${NATIVE_HERMES_GPU_DIAGNOSTIC:-false}"
 case "$NATIVE_HERMES_GPU_DIAGNOSTIC" in
@@ -274,7 +270,7 @@ fi
 HEAD_CORRELATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 save_dispatch_intent candidate "$HEAD_CORRELATION_ID" \
   "${E2E_CANDIDATE_BUDGET:?Use the authorized candidate budget key}" \
-  "$HEAD_SHA" "$HEAD_REPOSITORY" "$ALLOW_JETSON_DISPATCH"
+  "$HEAD_SHA" "$HEAD_REPOSITORY"
 gh workflow run .github/workflows/e2e.yaml \
   --repo NVIDIA/NemoClaw \
   --ref main \
@@ -283,7 +279,6 @@ gh workflow run .github/workflows/e2e.yaml \
   -f inference_mode=mock \
   -f "include_staging_brev_launchable=${INCLUDE_STAGING_BREV_LAUNCHABLE}" \
   ${NATIVE_DIAGNOSTIC_ARGS[@]+"${NATIVE_DIAGNOSTIC_ARGS[@]}"} \
-  -f "allow_jetson_dispatch=${ALLOW_JETSON_DISPATCH}" \
   -f "pr_number=${PR_NUMBER}" \
   -f "checkout_sha=${HEAD_SHA}" \
   -f "checkout_repository=${HEAD_REPOSITORY}" \
@@ -354,8 +349,8 @@ Before dispatch, prove that the PR still has the head and base captured for the 
 Use the same trusted workflow SHA, eligible jobs and targets, and inference mode. The selected source
 changes from the PR head repository and SHA to the PR base repository and SHA.
 
-Do not use an exact-base replay for Jetson or DGX Spark. Those selectors need dedicated hardware and
-cannot provide a trustworthy base comparison with their opt-in flags disabled.
+Do not use an exact-base replay for DGX Spark. That selector needs dedicated hardware and
+cannot provide a trustworthy base comparison with its opt-in flag disabled.
 
 ```bash
 set -euo pipefail
@@ -372,7 +367,7 @@ test -n "${E2E_JOBS//[[:space:]]/}${E2E_TARGETS//[[:space:]]/}"
 BASE_CORRELATION_ID="$(python3 -c 'import uuid; print(uuid.uuid4())')"
 save_dispatch_intent base "$BASE_CORRELATION_ID" \
   "${E2E_BASE_BUDGET:?Use the separately authorized comparison budget key}" \
-  "$BASE_SHA" "$BASE_REPOSITORY" false
+  "$BASE_SHA" "$BASE_REPOSITORY"
 gh workflow run .github/workflows/e2e.yaml \
   --repo NVIDIA/NemoClaw \
   --ref main \
@@ -381,7 +376,6 @@ gh workflow run .github/workflows/e2e.yaml \
   -f inference_mode=mock \
   -f "include_staging_brev_launchable=${INCLUDE_STAGING_BREV_LAUNCHABLE}" \
   ${NATIVE_DIAGNOSTIC_ARGS[@]+"${NATIVE_DIAGNOSTIC_ARGS[@]}"} \
-  -f allow_jetson_dispatch=false \
   -f "pr_number=${PR_NUMBER}" \
   -f "checkout_sha=${BASE_SHA}" \
   -f "checkout_repository=${BASE_REPOSITORY}" \
