@@ -8,37 +8,49 @@ description: Find revision-matched NemoClaw guidance for deployment, inference, 
 
 # NemoClaw User Guide
 
-## Select the Version
+## Selecting the Version and Sources
 
-Establish which NemoClaw the user runs before suggesting commands: their stated version, the checkout's README and revision, and the executable's `--help` or `--version`.
-A branch name doesn't identify an installed executable.
-The NemoClaw Agent Configs CLI has `onboard`, `plan`, `apply`, `export`, and `destroy`. The `onboard` command writes deployment YAML without applying it. npm onboarding, `launch`, `backup-all`, and `inference get` belong to NemoClaw v0.
+Establish which NemoClaw the user runs before suggesting commands: their stated version, bundle source revision, and the executable's `--help` or `--version`.
+A branch name or this skill's installation revision does not identify an installed executable.
+The NemoClaw Agent Configs CLI has `onboard`, `plan`, `apply`, `export`, and `destroy`.
+The `onboard` command writes deployment YAML without applying it.
+npm onboarding, `launch`, `backup-all`, and `inference get` belong to NemoClaw v0.
 
-Use the documentation in the matching checkout, starting with [the index](../../../docs/README.md).
-Without a checkout, use the [NemoClaw Agent Configs Markdown index](https://docs.nvidia.com/nemoclaw/v1/llms.txt) for NemoClaw Agent Configs tasks or the [parent NemoClaw Markdown index](https://docs.nvidia.com/nemoclaw/llms.txt) for NemoClaw v0 tasks.
-Use the page URLs listed in the index. Confirm that the guide matches the installed version and source revision before suggesting commands.
-The local preview shows the Agent Configs guide as **Latest**.
-If the matching documentation isn't available, say so instead of substituting another version's commands.
-If the executable and the documentation disagree, establish which deployment the user means before changing anything.
+Use one of these sources:
 
-## Route the Task
+- With a matching NemoClaw checkout supplied by the user, read `docs/README.md` from that checkout's root.
+  Do not resolve documentation paths relative to this installed skill.
+- Without a checkout, read public source Markdown from `https://raw.githubusercontent.com/NVIDIA/NemoClaw/<revision>/docs/README.md`, replacing `<revision>` with the bundle's source commit or release tag (for example, `v0.1.0` for the Agent Configs v0.1.0 release).
+  Resolve other `docs/` paths against that same revision.
+  Do not substitute the current default branch for an unavailable revision.
+- To discover hosted guides, use the [Agent Configs Markdown index](https://docs.nvidia.com/nemoclaw/v1/llms.txt) for Agent Configs tasks or the [parent NemoClaw Markdown index](https://docs.nvidia.com/nemoclaw/llms.txt) for NemoClaw v0 tasks.
+  Use page URLs from the selected index and confirm that their source revision matches the bundle before using commands.
 
-| Task | Source in a NemoClaw Agent Configs checkout |
+If the matching documentation cannot be fetched or the installed version is unknown, state what is missing and ask for the version or relevant guide instead of substituting another version's commands.
+If the executable and documentation disagree, establish which deployment the user means before changing anything.
+Cite the selected revision and task guides in the answer.
+
+## Routing the Task
+
+The paths in this table are relative to the selected source revision's repository root, not the skill directory.
+Fetch them from the same public source URL or read them in the matching checkout.
+
+| Task | Guide paths |
 |---|---|
-| Install and verify a first reply | [Install](../../../docs/get-started/install.md), [prerequisites](../../../docs/get-started/prerequisites.md), [first deployment](../../../docs/get-started/first-deployment.md) |
-| Author a new deployment document | [Onboarding](../../../docs/get-started/onboard.md) |
-| Build a custom revision | [Build from source](../../../docs/build-deploy/build.md) |
-| Plan, change, recover, export, or destroy | [Usage](../../../docs/build-deploy/usage.md), [state](../../../docs/build-deploy/state.md), [troubleshooting](../../../docs/observability/troubleshooting.md) |
-| Inference API, models, recipes, or SSH placement | [Inference](../../../docs/agents-inference/inference.md), [models](../../../docs/agents-inference/models.md), [recipes](../../../docs/agents-inference/recipes.md), [remote service](../../../docs/agents-inference/remote-service.md) |
-| Native agents, dashboards, or integrations | [Agents](../../../docs/agents-inference/agents.md), [interfaces](../../../docs/agents-inference/interfaces.md) |
-| SDK, provider, accepted fields, or flags | [SDK](../../../docs/reference/sdk.md), [provider](../../../docs/reference/provider.md), [configuration](../../../docs/reference/configuration.md), [CLI](../../../docs/reference/cli.md) |
-| Evaluate Agent Configs alongside NemoClaw v0 | [Separate deployment guide](../../../docs/get-started/migration.md), [Prepare a separate deployment from a NemoClaw v0 export](../nemoclaw-v0-migration/SKILL.md) |
-| Security or network policy | [Security](../../../docs/security/security.md), [sandbox policy](../../../docs/security/sandbox-network.md) |
+| Install and verify a first reply | `docs/get-started/install.md`, `docs/get-started/prerequisites.md`, `docs/get-started/first-deployment.md` |
+| Author a new deployment document | `docs/get-started/onboard.md` |
+| Build a custom revision | `docs/build-deploy/build.md` |
+| Plan, change, recover, export, or destroy | `docs/build-deploy/usage.md`, `docs/build-deploy/state.md`, `docs/observability/troubleshooting.md` |
+| Inference API, models, recipes, or SSH placement | `docs/agents-inference/inference.md`, `docs/agents-inference/models.md`, `docs/agents-inference/recipes.md`, `docs/agents-inference/remote-service.md` |
+| Native agents, dashboards, or integrations | `docs/agents-inference/agents.md`, `docs/agents-inference/interfaces.md` |
+| SDK, provider, accepted fields, or flags | `docs/reference/sdk.md`, `docs/reference/provider.md`, `docs/reference/configuration.md`, `docs/reference/cli.md` |
+| Evaluate Agent Configs alongside NemoClaw v0 | `docs/get-started/migration.md` |
+| Security or network policy | `docs/security/security.md`, `docs/security/sandbox-network.md` |
 
-Read only the sources for the task, and follow their verification and recovery steps.
-**TBD** marks something not yet verified.
+Read only the sources for the task and `docs/resources/limits.md`, and follow their verification and recovery steps.
 Keep client, sandbox engine, and inference host requirements separate.
+Use the schema and generated configuration reference from the bundle's revision when validating configuration.
 
-Export doesn't back up native files or conversation history, and `destroy` deletes sandbox data without a confirmation prompt.
+Export does not back up native files or conversation history, and `destroy` deletes sandbox data without a confirmation prompt.
 Preserve credential references, image pins, the original bundle, and deployment state.
 This skill grants no permission to deploy, migrate, send messages, revoke credentials, or delete resources.

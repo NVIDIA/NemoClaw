@@ -175,13 +175,13 @@ The following SDK and provider limits apply:
 ## Documentation Site
 
 Select the NemoClaw Agent Configs guide explicitly and match its source revision to the bundle before using hosted instructions.
+For project-local documentation skill installation in Codex and Claude Code, refer to [Installing the Documentation Skill](resources.md#installing-the-documentation-skill).
 The following documentation site limits apply:
 
 | Limit | Issue | Last Verified |
 |---|---|---|
 | Public publication of the combined documentation site, with a check of its legacy routes | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
 | Search and docs MCP scoped to the Agent Configs guides | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Packaged installation of the documentation skill for assistant clients | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
 
 Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
 General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
