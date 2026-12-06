@@ -29,29 +29,41 @@ describe("preinstall node-version guard (#2399)", () => {
     expect(result.stderr).toBe("");
   });
 
-  it("guard exits 1 with an actionable error when a fake Node 18 is simulated", () => {
-    // Run the guard under Node, but trick it by overriding process.versions.node
-    // before requiring the script. We use --require to inject the override
-    // before any user code runs, so the script reads the patched value.
+  function runWithFakeNode(version: string) {
+    // Inject the override with --require so the script reads the patched value.
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "preinstall-guard-"));
     try {
-      const overridePath = path.join(tmpDir, "fake-node-18.js");
+      const overridePath = path.join(tmpDir, "fake-node.js");
       fs.writeFileSync(
         overridePath,
-        "Object.defineProperty(process.versions, 'node', { value: '18.20.0', configurable: true });\n",
+        `Object.defineProperty(process.versions, 'node', { value: '${version}', configurable: true });\n`,
       );
-      const result = spawnSync(process.execPath, ["--require", overridePath, SCRIPT_PATH], {
+      return spawnSync(process.execPath, ["--require", overridePath, SCRIPT_PATH], {
         encoding: "utf-8",
         timeout: 5000,
       });
-      expect(result.status).toBe(1);
-      expect(result.stderr).toMatch(/NemoClaw requires Node \d+\.\d+\.\d+/);
-      expect(result.stderr).toContain("Detected Node 18.20.0");
-      expect(result.stderr).toContain("nvm install");
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  }
+
+  it("guard exits 1 with an actionable error when a fake Node 18 is simulated", () => {
+    const result = runWithFakeNode("18.20.0");
+    expect(result.status).toBe(1);
+    expect(result.stderr).toMatch(/NemoClaw requires Node \d+\.\d+\.\d+/);
+    expect(result.stderr).toContain("Detected Node 18.20.0");
+    expect(result.stderr).toContain("nvm install");
   });
+
+  it.each(["22.19.0-rc.1", "24.0.0-nightly20260101abcdef"])(
+    "guard rejects the prerelease Node %s",
+    (version) => {
+      const result = runWithFakeNode(version);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`Detected Node ${version}`);
+      expect(result.stderr).toContain("Install a stable release");
+    },
+  );
 
   it("guard tolerates package.json without engines.node by exiting 0", () => {
     // Synthesize a package.json fixture without engines and run the script
