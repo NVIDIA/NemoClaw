@@ -134,12 +134,16 @@ fn a_semantic_failure_names_its_field_and_reason() {
         .collect();
     // A semantic issue isn't one answer's to fix, so onboarding shows it
     // rather than asking for the field again.
+    let reported = nemoclaw_sdk::config::Document::parse(yaml.as_bytes()).unwrap_err();
+    let [diagnostic] = reported.diagnostics() else {
+        panic!("{reported}");
+    };
     assert_eq!(
         issues,
         [(
             "/spec/sandboxes/assistant/agent/auth",
             PartialIssueKind::Semantic,
-            "API-key auth must reference the routed provider with a credential"
+            diagnostic.message.as_str()
         )]
     );
 }

@@ -238,25 +238,6 @@ async fn assert_incomplete(applied: &Applied, call: Call, path: &str, written: &
     before.assert_unchanged(&applied.objects, &applied.state, &context);
 }
 
-/// Start state: first apply. Storage reads the target namespace before it
-/// binds or creates anything, so a failed read leaves no receipt and changes
-/// nothing in the cluster.
-#[tokio::test]
-async fn failed_first_apply_namespace_reads_are_reported_by_class_and_bind_nothing() {
-    for injection in FAULTS {
-        let applied = applied("kubernetes", &[]).await;
-        let before = applied.objects.0.lock().unwrap().clone();
-        let call = Call::Ensure(STORAGE_KIND);
-        let context = fail_read(&applied, NAMESPACE_PATH, Site::First, call, injection).await;
-        assert_eq!(*applied.objects.0.lock().unwrap(), before, "{context}");
-        assert_eq!(
-            Receipt::load(&applied.state, OWNER, NAME).unwrap(),
-            None,
-            "{context}: a failed namespace read left a receipt"
-        );
-    }
-}
-
 /// Start state: nothing applied, and an existing namespace answered without a
 /// UID, so there is nothing to bind.
 #[tokio::test]

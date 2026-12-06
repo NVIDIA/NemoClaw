@@ -168,6 +168,7 @@ async fn a_failed_namespace_read_is_reported_by_class() {
     for (fault, error) in [
         (Fault::Status(401), ObservationError::Authentication),
         (Fault::Status(403), ObservationError::Permission),
+        (Fault::Status(500), ObservationError::Query),
         (Fault::Dropped, ObservationError::Transport),
     ] {
         assert_eq!(apply_with_fault(NAMESPACE_PATH, fault).await, Err(error));

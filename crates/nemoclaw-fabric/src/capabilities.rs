@@ -483,3 +483,6 @@ impl FabricObservation {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
