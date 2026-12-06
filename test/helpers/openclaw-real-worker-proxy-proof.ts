@@ -16,30 +16,6 @@ interface ProofOptions {
   tmp: string;
 }
 
-export function resolveKeylessFetchRuntime(): { dist: string; node: string } {
-  const ROOT = path.resolve(import.meta.dirname, "../..");
-  const dist = fs.realpathSync(process.env.NEMOCLAW_REAL_OPENCLAW_FETCH_DIST!);
-  const installed = JSON.parse(fs.readFileSync(path.join(dist, "../package.json"), "utf8"));
-  const pinned = fs
-    .readFileSync(path.join(ROOT, "Dockerfile"), "utf8")
-    .match(/^ARG OPENCLAW_VERSION=([^\s]+)/m)?.[1];
-  if (!pinned || installed.version !== pinned) {
-    throw new Error("The fetch proof requires the pinned OpenClaw distribution");
-  }
-  const reviewed = JSON.parse(
-    fs.readFileSync(path.join(ROOT, "ci/reviewed-npm-audit.json"), "utf8"),
-  );
-  const node = process.env.NEMOCLAW_REAL_OPENCLAW_NODE?.trim() || process.execPath;
-  if (!path.isAbsolute(node) || !fs.statSync(node).isFile()) {
-    throw new Error("The fetch proof requires an absolute Node executable path");
-  }
-  const version = spawnSync(node, ["--version"], { encoding: "utf8", timeout: 10_000 });
-  if (version.status !== 0 || version.stdout.trim() !== `v${reviewed.nodeVersion}`) {
-    throw new Error("The fetch proof requires the reviewed Node version");
-  }
-  return { dist, node };
-}
-
 export function runRealOpenClawWorkerProxyProof(options: ProofOptions): void {
   runWorkerProxyProof(options, false);
   if (options.archivedWorkerDirectory) runWorkerProxyProof(options, true);
