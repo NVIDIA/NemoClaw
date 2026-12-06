@@ -265,6 +265,67 @@ function replyFixture(reply: string, meta: Record<string, unknown> = {}) {
 }
 
 describe("unavailable-search assertion wiring", () => {
+  it.each(["agent-failure", "failed-turn-trajectory"])(
+    "preserves scope recovery when %s diagnostics cannot be written",
+    async (suffix) => {
+      const reply = '{"searchStatus":"unavailable","installationDocumentation":null}';
+      const f = replyFixture(reply);
+      const evidence = reduceOpenClawToolEvidence(
+        "",
+        JSON.stringify({ type: "trace.artifacts", data: { finalStatus: "success" } }),
+      );
+      f.sandbox.exec.mockResolvedValue({
+        ...f.result,
+        stdout: OPENCLAW_TOOL_EVIDENCE_MARKER + JSON.stringify(evidence),
+      });
+      f.host.command
+        .mockResolvedValueOnce({
+          ...f.result,
+          exitCode: 1,
+          stderr: "scope upgrade pending approval",
+        })
+        .mockResolvedValueOnce(f.result);
+      const failedPath = `actions/unavailable-search-attempt-1-${suffix}.json`;
+      const write = vi
+        .spyOn(f.artifacts, "writeJson")
+        .mockImplementation((path) =>
+          path === failedPath
+            ? Promise.reject(new Error(SECRET_SENTINEL))
+            : Promise.resolve("test-artifact"),
+        );
+      vi.useFakeTimers();
+      try {
+        const assertion = runOpenClawAgentAssertion(
+          f.host as unknown as HostCliClient,
+          f.sandbox as unknown as SandboxClient,
+          f.artifacts,
+          {
+            ...f.options,
+            toolEvidence: {
+              validate: hasUnavailableSearchToolEvidence,
+              project: projectUnavailableSearchToolEvidenceArtifact,
+            },
+          },
+        );
+        await Promise.all([
+          expect(assertion).resolves.toEqual({ reply, toolEvidence: evidence }),
+          vi.runAllTimersAsync(),
+        ]);
+        expect(write).toHaveBeenCalledWith(failedPath, expect.any(Object));
+        expect(f.host.command).toHaveBeenCalledTimes(3);
+        expect(f.host.command.mock.calls[1]).toEqual([
+          "node",
+          expect.arrayContaining(["test", "recover"]),
+          expect.any(Object),
+        ]);
+      } finally {
+        vi.useRealTimers();
+        write.mockRestore();
+        rmSync(f.root, { force: true, recursive: true });
+      }
+    },
+  );
+
   it.each([
     {
       kind: "discovery",
