@@ -63,7 +63,7 @@ const PERSONAL_PUBLIC_FETCH_EXPECTATION = {
   content: "United States",
   url: "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json",
 } satisfies OpenClawPublicFetchExpectation;
-async function publicFetchPrompt(
+async function preparePublicFetchPrompt(
   sandbox: SandboxClient,
   sandboxName: string,
   expectedReply: string,
@@ -73,7 +73,8 @@ async function publicFetchPrompt(
     [
       "node",
       "-e",
-      `const fs = require("node:fs");
+      `require("node:child_process").execFileSync("openclaw", ["config", "set", "tools.web.fetch.userAgent", "NemoClawE2E/1.0 (+https://github.com/NVIDIA/NemoClaw)"], { stdio: "ignore", timeout: 20_000 });
+const fs = require("node:fs");
 const config = JSON.parse(fs.readFileSync("/sandbox/.openclaw/openclaw.json", "utf8"));
 const toolSearch = config.tools?.toolSearch;
 console.log(JSON.stringify({ surface: toolSearch === false ? "direct" : toolSearch?.mode === "tools" ? "progressive" : null }));`,
@@ -862,7 +863,11 @@ Reply with only one JSON object, and no other text, with searchStatus (available
           validate: (evidence) => assessPersonalPublicFetchToolEvidence(evidence).matches,
           project: projectPersonalPublicFetchToolEvidenceArtifact,
         },
-        prompt: await publicFetchPrompt(sandbox, OPENCLAW_OPEN_SANDBOX, "REFERENCE_AGENT_OK"),
+        prompt: await preparePublicFetchPrompt(
+          sandbox,
+          OPENCLAW_OPEN_SANDBOX,
+          "REFERENCE_AGENT_OK",
+        ),
       });
       await artifacts.target.complete({
         id: "common-egress-agent",
@@ -1006,7 +1011,7 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         expected: "PERSONAL_PUBLIC_FETCH_OK",
         label: "c4-agent-personal-public-fetch",
         persistCommandArtifacts: false,
-        prompt: await publicFetchPrompt(
+        prompt: await preparePublicFetchPrompt(
           sandbox,
           OPENCLAW_PERSONAL_SANDBOX,
           "PERSONAL_PUBLIC_FETCH_OK",

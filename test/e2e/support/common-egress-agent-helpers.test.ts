@@ -347,7 +347,7 @@ describe("common-egress agent parsing and classification helpers", () => {
     { exitCode: 0, stdout: '{"surface":"invalid must-not-remain"}' },
   ])("rejects an unusable configuration result with exit=$exitCode", (result) => {
     expect(() => parsePublicFetchToolSurface("e2e-oc-open", result)).toThrow(
-      `OpenClaw configuration read failed for e2e-oc-open: exit=${String(result.exitCode)}`,
+      `OpenClaw public-fetch setup failed for e2e-oc-open: exit=${String(result.exitCode)}`,
     );
   });
 

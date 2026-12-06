@@ -77,7 +77,7 @@ export function parsePublicFetchToolSurface(
     // Replace parser details with a bounded diagnostic that omits command output.
   }
   throw new Error(
-    `OpenClaw configuration read failed for ${sandboxName}: exit=${String(result.exitCode)}`,
+    `OpenClaw public-fetch setup failed for ${sandboxName}: exit=${String(result.exitCode)}`,
   );
 }
 
