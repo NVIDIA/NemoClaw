@@ -1290,7 +1290,9 @@ Each scenario supplies its validator and diagnostic projector together. Unavaila
 C2 and C3 verify the policies installed by ordinary OpenClaw and Hermes open onboarding.
 C3 also verifies the Hermes Nous managed-tool policy presets.
 These scenarios do not ask a model to retrieve third-party reference content.
-The Hermes agent execution contract remains in the dedicated Hermes E2E targets.
+Dedicated Hermes E2E targets retain lifecycle and inference coverage.
+C3 retires its Hermes agent terminal-tool reference-fetch assertion; those targets do not replace that fetch proof.
+The OpenClaw integration proof does not establish Hermes terminal-tool egress.
 
 The Personal public-fetch shard exercises ordinary onboarding with an explicit Personal selection; it does not exercise Portable profile selection.
 It runs with `nvidia-inference`, sets web search to `none`, and receives neither a Brave Search nor a Tavily Search API key.
