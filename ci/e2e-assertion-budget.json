@@ -12,31 +12,31 @@
     "epicLiveExpectCalls": 2677
   },
   "limits": {
-    "testFileCount": 76,
-    "liveFileCount": 187,
+    "testFileCount": 75,
+    "liveFileCount": 186,
     "direct": {
-      "expectCalls": 1329,
-      "matcherAssertions": 1314,
+      "expectCalls": 1292,
+      "matcherAssertions": 1278,
       "nodeAssertions": 109,
       "namedAssertionHelpers": 433,
       "failCalls": 0,
       "throwGuards": 50,
-      "objectFieldAssertions": 184,
-      "assertionPoints": 2090,
-      "generatedProbeBlocks": 91,
-      "generatedProbeConditions": 214
+      "objectFieldAssertions": 170,
+      "assertionPoints": 2040,
+      "generatedProbeBlocks": 87,
+      "generatedProbeConditions": 209
     },
     "unique": {
-      "expectCalls": 1757,
-      "matcherAssertions": 1737,
+      "expectCalls": 1720,
+      "matcherAssertions": 1701,
       "nodeAssertions": 132,
       "namedAssertionHelpers": 680,
       "failCalls": 1,
       "throwGuards": 530,
-      "objectFieldAssertions": 267,
-      "assertionPoints": 3347,
-      "generatedProbeBlocks": 220,
-      "generatedProbeConditions": 728
+      "objectFieldAssertions": 253,
+      "assertionPoints": 3297,
+      "generatedProbeBlocks": 216,
+      "generatedProbeConditions": 723
     },
     "fileMetricOrder": [
       "directExpectCalls",
@@ -77,7 +77,6 @@
       "test/e2e/live/issue-4434-tui-unreachable-inference.test.ts": [28,32,28,32,0],
       "test/e2e/live/issue-4462-scope-upgrade-approval.test.ts": [8,18,8,18,0],
       "test/e2e/live/issue-9880-staging-launchable.test.ts": [0,0,0,0,0],
-      "test/e2e/live/jetson-nvmap-gpu.test.ts": [37,50,37,50,4],
       "test/e2e/live/launch-readiness-lease-acceptance.test.ts": [6,6,6,10,6],
       "test/e2e/live/launchable-smoke.test.ts": [14,28,14,28,3],
       "test/e2e/live/llama-cpp-generic-gpu.test.ts": [17,35,33,61,2],
