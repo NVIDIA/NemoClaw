@@ -1,12 +1,17 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
+
 import { testTimeout } from "../../helpers/timeouts.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { resultText } from "../fixtures/clients/index.ts";
 import { trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import { DEFAULT_HOSTED_INFERENCE_BASE_URL } from "../fixtures/hosted-inference.ts";
 import {
   apiKeyShape,
@@ -16,7 +21,7 @@ import {
   env,
   envHash,
   expectAuthenticatedBaselineInventoryRequest,
-  expectNativeLocalHermesTurn,
+  expectHermesEndpointTurn,
   expectAuthenticatedProxyResolutionRequests,
   expectOpenAiProvider,
   hasAuthenticatedProxyResolutionRequest,
@@ -34,6 +39,7 @@ import {
   parseInferenceRoute,
   prepareCompatibleAnthropicSwitchBinding,
   prepareProxyResolutionRoute,
+  PROXY_RESOLUTION_MODEL,
   RUNTIME_SWITCH_API,
   registryState,
   runHermesCliPongWithRetry,
@@ -55,7 +61,7 @@ import {
 } from "./public-nvidia-switch-provider.ts";
 
 const TIMEOUT_MS = testTimeout(45 * 60_000);
-const MOCK_BASELINE_API_KEY = "hermes-inference-switch-baseline-credential";
+const MOCK_BASELINE_API_KEY = randomUUID();
 const MOCK_BASELINE_MODEL = "hermes-inference-switch-baseline-model";
 const HERMES_DASHBOARD_INTERNAL_PORT =
   process.env.NEMOCLAW_HERMES_DASHBOARD_INTERNAL_PORT ?? "19119";
@@ -78,7 +84,9 @@ test(
         "exercise sandbox inference and Hermes API",
         "run Hermes CLI adapter forms against switched provider",
         "reapply Hermes inference after CLI and verify integrity",
-        "verify NVIDIA inference after Discord state rebuild",
+        ...(SWITCH_PROVIDER === PUBLIC_NVIDIA_SWITCH_PROVIDER
+          ? ["verify NVIDIA inference after Discord state rebuild"]
+          : []),
         "prove split provider/model credential resolution",
       ],
     },
@@ -122,6 +130,7 @@ test(
 
     // OpenShell reaches this fixture from its gateway network namespace, where
     // the runner's loopback address is not routable.
+    const localModel = `${MOCK_BASELINE_MODEL}-switched`;
     const mockBaseline = useLocalHermesInferenceBaseline()
       ? await startFakeOpenAiCompatibleServer({
           apiKey: MOCK_BASELINE_API_KEY,
@@ -129,6 +138,7 @@ test(
           forbiddenMarkers: PROXY_FORBIDDEN_MARKERS,
           host: "0.0.0.0",
           model: MOCK_BASELINE_MODEL,
+          receiptModels: [localModel, PROXY_RESOLUTION_MODEL],
           port: 11434,
           publicHost: "host.openshell.internal",
           progress,
@@ -136,13 +146,9 @@ test(
           requireAuthModels: true,
         })
       : undefined;
-    cleanup.trackDisposable("close Hermes inference switch baseline fixture", async () => {
-      await artifacts.writeJson(
-        "baseline-openai-compatible-requests.json",
-        mockBaseline?.requests() ?? [],
-      );
-      await mockBaseline?.close();
-    });
+    cleanup.trackDisposable("close Hermes inference switch baseline fixture", () =>
+      saveRequestsAndClose(mockBaseline, artifacts, "baseline-openai-compatible-requests.json"),
+    );
     const publicApiKey =
       SWITCH_PROVIDER === PUBLIC_NVIDIA_SWITCH_PROVIDER
         ? requirePublicNvidiaSwitchKey(secrets.required("NVIDIA_API_KEY"))
@@ -189,7 +195,8 @@ test(
     });
     progress.phase("prove native local Hermes startup and model switch");
     mockBaseline &&
-      (await expectNativeLocalHermesTurn({
+      (await expectHermesEndpointTurn({
+        sandboxName: SANDBOX_NAME,
         sandbox,
         endpoint: mockBaseline,
         model: MOCK_BASELINE_MODEL,
@@ -199,7 +206,6 @@ test(
           await artifacts.writeJson("retry/hermes-native-local-startup.json", evidence);
         },
       }));
-    const localModel = `${MOCK_BASELINE_MODEL}-switched`;
     const localSwitch =
       mockBaseline &&
       (await host.command(
@@ -225,7 +231,8 @@ test(
       ));
     localSwitch && expect(localSwitch.exitCode, resultText(localSwitch)).toBe(0);
     mockBaseline &&
-      (await expectNativeLocalHermesTurn({
+      (await expectHermesEndpointTurn({
+        sandboxName: SANDBOX_NAME,
         sandbox,
         endpoint: mockBaseline,
         model: localModel,

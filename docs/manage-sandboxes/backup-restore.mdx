@@ -62,18 +62,29 @@ An invalid or uninspectable recognized authority file stops the transfer instead
 
 For OpenClaw NVIDIA Endpoints, NemoClaw preserves `${NVIDIA_INFERENCE_API_KEY}` only in the generated `inference` provider entry for `https://integrate.api.nvidia.com/v1`. This reference is not a raw credential. A different provider, endpoint, or value stops the transfer.
 
-For Hermes NVIDIA Endpoints, NemoClaw preserves `${NVIDIA_INFERENCE_API_KEY}` only in a validated managed `nvidia-prod` route in `.hermes/config.yaml`.
-The route must use `https://integrate.api.nvidia.com/v1` and have matching model and provider metadata.
-The placeholder must appear in all three managed fields:
+For Hermes hosted routes, NemoClaw preserves one non-secret credential reference only in a validated managed route in `.hermes/config.yaml`.
+When creating the backup, NemoClaw checks the source sandbox registration. It preserves the reference when the provider and endpoint match the registered route under the following rules.
+
+- NVIDIA Endpoints, OpenAI, Anthropic, Gemini, and OpenRouter use their fixed endpoint and credential variable. For NVIDIA Endpoints the reference is `${NVIDIA_INFERENCE_API_KEY}` and the endpoint is `https://integrate.api.nvidia.com/v1`.
+- Hermes Provider uses `${OPENAI_API_KEY}` at its default endpoint. If authenticated login returns a different endpoint, the backup keeps the reference only when a validated hosted provider attachment matches that endpoint. If the registration records only the nondefault endpoint, the backup strips the reference.
+- Other OpenAI-compatible and Anthropic-compatible endpoints use `${COMPATIBLE_API_KEY}` or `${COMPATIBLE_ANTHROPIC_API_KEY}`.
+  The archived endpoint must match the agent endpoint generated from the registered route and API, or its validated provider binding.
+  For example, if you register `https://host.example/team` for an Anthropic-compatible provider, managed Hermes uses `openai-completions`. The binding keeps `/team` as the registered endpoint, and Hermes uses `/team/v1` for chat.
+  During backup, NemoClaw also accepts existing `openai-responses` bindings with the `/team/v1` agent endpoint and `anthropic-messages` bindings with `/team` when they match the registration.
+  For a legacy registration with no provider attachment, NemoClaw checks the endpoint Hermes used at startup: `/team/v1` for this example, or the adapter endpoint for Bedrock Runtime.
+  If registration conflicts with the binding's logical endpoint, API, or credential variable, NemoClaw strips the reference.
+  The endpoint must not use `localhost`, `127.0.0.1`, `[::1]`, or `inference.local`.
+
+When inspecting an existing archive, NemoClaw can verify the endpoint shape and the agreement between the archived model, provider metadata, and credential reference. The source registration and its binding are checked at backup creation. Archive inspection checks the reference in all three managed fields.
 
 - `model.api_key`.
-- `providers.nvidia-prod.api_key`.
-- The `api_key` field of the single `nvidia-prod` entry in `custom_providers`.
+- `providers.<provider>.api_key`.
+- The `api_key` field of the single matching entry in `custom_providers`.
 
 These references are not raw credentials.
 If these checks fail, normal credential sanitization applies.
 This exception does not apply to configuration backups or other files.
-After restore, NemoClaw replaces these references with a current OpenShell provider-bound credential handle before restarting Hermes.
+After restore, NemoClaw replaces the NVIDIA Endpoints reference with a current OpenShell provider-bound credential handle before restarting Hermes.
 
 <AgentOnly variant="hermes">
 Rebuild also [repairs an already-stripped route](https://github.com/NVIDIA/NemoClaw/pull/14153) when all three fields contain exactly `[STRIPPED_BY_MIGRATION]`.

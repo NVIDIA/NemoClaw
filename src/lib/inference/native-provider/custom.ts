@@ -23,7 +23,7 @@ import {
   isBedrockRuntimeEndpoint,
   BEDROCK_RUNTIME_ADAPTER_OPENAI_BASE_URL,
 } from "../bedrock-runtime";
-import { getCompatibleAnthropicOpenAiSurfaceBaseUrl } from "../anthropic/openai-surface";
+import { resolveCustomAgentEndpoint } from "../anthropic/openai-surface";
 
 export type CustomNativeBinding = Readonly<{
   provider: "compatible-endpoint" | "compatible-anthropic-endpoint";
@@ -116,11 +116,7 @@ export function customNativeProvider(value: unknown): NativeProviderDefinition &
     ...(adapter ? { adapterEndpointUrl: binding.adapterEndpointUrl } : {}),
   };
   const suffix = createHash("sha256").update(JSON.stringify(custom)).digest("hex").slice(0, 32);
-  const nativeEndpoint =
-    custom.adapterEndpointUrl ??
-    (custom.provider === "compatible-anthropic-endpoint" && custom.api !== "anthropic-messages"
-      ? getCompatibleAnthropicOpenAiSurfaceBaseUrl(canonical)
-      : canonical);
+  const nativeEndpoint = resolveCustomAgentEndpoint(custom.provider, canonical, custom.api);
   return {
     logicalProvider: custom.provider,
     label: "custom hosted",
@@ -133,6 +129,38 @@ export function customNativeProvider(value: unknown): NativeProviderDefinition &
     api: custom.api,
     custom,
   };
+}
+
+type CustomNativeSelection = {
+  provider?: string | null;
+  endpointUrl?: string | null;
+  credentialEnv?: string | null;
+  preferredInferenceApi?: string | null;
+};
+
+/** Check the recorded selection against its validated custom binding. */
+export function requireMatchingCustomNativeSelection(
+  selection: CustomNativeSelection,
+  binding: CustomNativeBinding | undefined,
+): void {
+  const api =
+    selection.preferredInferenceApi === "responses"
+      ? "openai-responses"
+      : selection.preferredInferenceApi;
+  if (
+    !binding ||
+    binding.provider !== selection.provider?.trim() ||
+    (api && api !== binding.api) ||
+    (selection.credentialEnv && selection.credentialEnv !== binding.credentialEnv) ||
+    (selection.endpointUrl &&
+      normalizeProviderBaseUrl(
+        selection.endpointUrl,
+        binding.provider === "compatible-anthropic-endpoint" ? "anthropic" : "openai",
+      ) !== binding.endpointUrl)
+  )
+    throw new Error(
+      "Recorded custom native selection does not match its endpoint, API or credential authority",
+    );
 }
 
 /** Bind the existing executable and credential boundary to one selected API. */

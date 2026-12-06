@@ -13,7 +13,7 @@
   },
   "limits": {
     "testFileCount": 76,
-    "liveFileCount": 187,
+    "liveFileCount": 189,
     "direct": {
       "expectCalls": 1329,
       "matcherAssertions": 1314,
@@ -29,12 +29,12 @@
     "unique": {
       "expectCalls": 1759,
       "matcherAssertions": 1739,
-      "nodeAssertions": 132,
-      "namedAssertionHelpers": 680,
+      "nodeAssertions": 133,
+      "namedAssertionHelpers": 684,
       "failCalls": 1,
       "throwGuards": 531,
       "objectFieldAssertions": 267,
-      "assertionPoints": 3350,
+      "assertionPoints": 3355,
       "generatedProbeBlocks": 220,
       "generatedProbeConditions": 728
     },
@@ -73,7 +73,7 @@
       "test/e2e/live/hermes-sandbox-secret-boundary.test.ts": [16,23,16,23,3],
       "test/e2e/live/hermes-slack-e2e.test.ts": [0,0,29,87,14],
       "test/e2e/live/inference-routing-provider-smoke.test.ts": [31,44,42,63,2],
-      "test/e2e/live/inference-routing.test.ts": [51,73,63,111,16],
+      "test/e2e/live/inference-routing.test.ts": [51,73,64,119,17],
       "test/e2e/live/issue-4434-tui-unreachable-inference.test.ts": [28,32,28,32,0],
       "test/e2e/live/issue-4462-scope-upgrade-approval.test.ts": [8,18,8,18,0],
       "test/e2e/live/issue-9880-staging-launchable.test.ts": [0,0,0,0,0],

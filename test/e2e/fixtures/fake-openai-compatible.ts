@@ -7,6 +7,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 
+import { z } from "zod";
+
+import { historyMarker, readEvidenceFile } from "../lib/fake-openai-evidence.mts";
+import type { ArtifactSink } from "./artifacts.ts";
 import { spawnObservedChild } from "./observed-child-process.ts";
 import type { TestProgress, TestProgressCapability } from "./progress.ts";
 
@@ -15,9 +19,13 @@ const SERVER_SCRIPT = path.join(REPO_ROOT, "test/e2e/lib/fake-openai-compatible-
 
 export interface FakeOpenAiCompatibleRequest {
   readonly method: string;
+  /** One-based ingress order on completed POST receipts. */
+  readonly postSequence?: number;
   readonly path: string;
-  readonly hostHeader?: string;
+  readonly hostDigest?: string;
   readonly bodyBytes: number;
+  /** HTTP rejection before payload inspection. */
+  readonly rejectedStatus?: number;
   readonly auth?: string;
   readonly authorizationSent?: boolean;
   readonly model?: string;
@@ -25,6 +33,8 @@ export interface FakeOpenAiCompatibleRequest {
   readonly forbiddenMarkerMatches?: number;
   /** Presence only; the configured non-secret canary is never persisted. */
   readonly requestCanaryPresent?: boolean;
+  /** Digest of the per-turn marker from the latest user message in a hosted Hermes probe. */
+  readonly hermesTurnDigest?: string;
   readonly toolResultPresent?: boolean;
 }
 
@@ -33,12 +43,21 @@ export interface FakeOpenAiCompatibleServer {
   readonly logFile: string;
   readonly requestsFile: string;
   environmentKeys(): readonly string[];
+  /** Both views come from the same read, including pending POST arrivals. */
+  requestHistory(): {
+    readonly requests: readonly FakeOpenAiCompatibleRequest[];
+    readonly posts: readonly (FakeOpenAiCompatibleRequest | undefined)[];
+  };
   requests(): readonly FakeOpenAiCompatibleRequest[];
+  /** One slot per POST at ingress. A pending body has no completed receipt. */
+  postArrivals(): readonly (FakeOpenAiCompatibleRequest | undefined)[];
   close(): Promise<void>;
 }
 
 export interface FakeOpenAiCompatibleServerOptions {
   readonly additionalModels?: readonly string[];
+  /** Expected model names on the wire that are absent from the discovery response. */
+  readonly receiptModels?: readonly string[];
   readonly apiKey?: string;
   readonly chatContent?: string;
   readonly forbiddenMarkers?: readonly string[];
@@ -145,16 +164,80 @@ async function waitForReady(portFile: string, child: ChildProcess, host: string)
   throw new Error("fake OpenAI-compatible endpoint did not become ready");
 }
 
-function parseRequests(requestsFile: string): FakeOpenAiCompatibleRequest[] {
+const receiptSchema = z.strictObject({
+  postSequence: z.int().positive().optional(),
+  method: z.string().refine((method) => http.METHODS.includes(method)),
+  path: z.string().min(1),
+  bodyBytes: z.int().nonnegative(),
+  auth: z.enum(["ok", "missing"]),
+  authorizationSent: z.boolean(),
+  hostDigest: z.hash("sha256").optional(),
+  rejectedStatus: z.int().min(400).max(599).optional(),
+  model: z.string().optional(),
+  stream: z.boolean().optional(),
+  forbiddenMarkerMatches: z.int().nonnegative().optional(),
+  requestCanaryPresent: z.boolean().optional(),
+  hermesTurnDigest: z.hash("sha256").optional(),
+  toolResultPresent: z.boolean().optional(),
+});
+
+const historyEvent = z.union([z.strictObject({ postArrival: z.int().positive() }), receiptSchema]);
+
+function readRequestHistory(requestsFile: string) {
   try {
-    return fs
-      .readFileSync(requestsFile, "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as FakeOpenAiCompatibleRequest);
+    const lines = readEvidenceFile(requestsFile).split("\n");
+    fs.accessSync(historyMarker(requestsFile));
+    if (lines.pop() !== "") throw new Error();
+    const requests: FakeOpenAiCompatibleRequest[] = [];
+    const posts: Array<FakeOpenAiCompatibleRequest | undefined> = [];
+    for (const line of lines) {
+      const event = historyEvent.parse(JSON.parse(line));
+      if ("postArrival" in event) {
+        if (event.postArrival !== posts.length + 1) throw new Error();
+        posts.push(undefined);
+        continue;
+      }
+      if (event.method === "POST") {
+        const sequence = event.postSequence;
+        if (
+          sequence === undefined ||
+          sequence > posts.length ||
+          posts[sequence - 1] !== undefined ||
+          event.forbiddenMarkerMatches === undefined
+        )
+          throw new Error();
+        posts[sequence - 1] = event;
+      } else if (event.postSequence !== undefined) {
+        throw new Error();
+      }
+      requests.push(event);
+    }
+    return { requests, posts };
   } catch {
-    return [];
+    throw new Error("Cannot read fixture request history");
   }
+}
+
+export async function saveRequestsAndClose(
+  fixture: FakeOpenAiCompatibleServer | undefined,
+  artifacts: Pick<ArtifactSink, "writeJson">,
+  filename: string,
+): Promise<void> {
+  const failures: unknown[] = [];
+  try {
+    await artifacts.writeJson(filename, fixture?.requests() ?? []);
+  } catch (error) {
+    failures.push(error);
+  } finally {
+    try {
+      await fixture?.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1)
+    throw new AggregateError(failures, "Saving fixture requests and cleanup failed");
 }
 
 function parseEnvironmentKeys(environmentFile: string): string[] {
@@ -179,6 +262,7 @@ export async function startFakeOpenAiCompatibleServer(
   const host = options.host ?? "127.0.0.1";
   let child: ChildProcess;
   try {
+    fs.writeFileSync(requestsFile, "", { flag: "wx", mode: 0o600 });
     child = spawnObservedChild(process.execPath, [SERVER_SCRIPT], {
       activityLabel: "command: fake-openai-compatible-server",
       progress: options.progress,
@@ -188,6 +272,7 @@ export async function startFakeOpenAiCompatibleServer(
           HOME: process.env.HOME ?? "",
           NEMOCLAW_FAKE_OPENAI_API_KEY: options.apiKey ?? "",
           NEMOCLAW_FAKE_OPENAI_ADDITIONAL_MODELS: JSON.stringify(options.additionalModels ?? []),
+          NEMOCLAW_FAKE_OPENAI_RECEIPT_MODELS: JSON.stringify(options.receiptModels ?? []),
           NEMOCLAW_FAKE_OPENAI_CHAT_CONTENT: options.chatContent ?? "ok",
           NEMOCLAW_FAKE_OPENAI_ENVIRONMENT_FILE: environmentFile,
           NEMOCLAW_FAKE_OPENAI_FORBIDDEN_MARKERS: JSON.stringify(options.forbiddenMarkers ?? []),
@@ -254,13 +339,16 @@ export async function startFakeOpenAiCompatibleServer(
     }
     throw error;
   }
+  const requestHistory = () => readRequestHistory(requestsFile);
   const publicHost = options.publicHost ?? readinessProbeHost(host);
   return {
     baseUrl: `http://${formatHttpHost(publicHost)}:${port}/v1`,
     logFile,
     requestsFile,
     environmentKeys: () => parseEnvironmentKeys(environmentFile),
-    requests: () => parseRequests(requestsFile),
+    requestHistory,
+    requests: () => requestHistory().requests,
+    postArrivals: () => requestHistory().posts,
     close,
   };
 }

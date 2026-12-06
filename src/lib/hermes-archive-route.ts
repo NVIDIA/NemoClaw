@@ -1,0 +1,127 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import {
+  HOSTED_NATIVE_PROVIDERS,
+  hostedNativeProvider,
+  nativeHostedAgentConfig,
+} from "./inference/native-provider/agent-config.ts";
+import {
+  resolveAgentInferenceApi,
+  resolveCustomAgentEndpoint,
+} from "./inference/anthropic/openai-surface.ts";
+import { recordedNativeProviderAttachment } from "./inference/native-provider/recorded-attachment.ts";
+import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "./inference/native-nvidia/contract.ts";
+import { NVIDIA_INFERENCE_PLACEHOLDER } from "./inference-credential.ts";
+import { unsafeEndpointUrlViolation } from "./core/endpoint-url-safety.ts";
+import { nativeLocalCredentialReference } from "./inference/native-local/agent-config.ts";
+import type { NativeProviderAttachment } from "./inference/native-provider/contract.ts";
+
+/** Registered provider and authorized agent endpoint used by archive sanitation. */
+export type HermesRegisteredRoute = Readonly<{
+  provider: string;
+  endpointUrl: string;
+}> | null;
+
+function hermesArchiveEndpoint(value: string): string {
+  const raw = /^https?:\/\/([^/]+)(\/.*)?$/iu.exec(value);
+  const url = new URL(value);
+  const defaultPort = url.protocol === "https:" ? "443" : "80";
+  if (
+    !raw ||
+    unsafeEndpointUrlViolation(value) ||
+    ![url.host, `${url.hostname}:${defaultPort}`].includes(raw[1]!.toLowerCase()) ||
+    (raw[2] ?? "/") !== url.pathname
+  )
+    throw new Error("Invalid Hermes archive endpoint");
+  return url.href.replace(/\/+$/u, "");
+}
+
+/** Reconcile logical registration with its validated sandbox-facing binding. */
+export function hermesRegisteredRoute(
+  selection: Parameters<typeof recordedNativeProviderAttachment>[0] & {
+    nativeHostedProviderAttachment?: NativeProviderAttachment;
+    nativeLocalProviderAttachment?: unknown;
+  },
+): HermesRegisteredRoute {
+  const { provider, endpointUrl: logicalEndpointUrl } = selection;
+  if (!provider || selection.nativeLocalProviderAttachment !== undefined) return null;
+  try {
+    // Check the original spelling before a provider projects it to the agent endpoint.
+    if (logicalEndpointUrl != null) hermesArchiveEndpoint(logicalEndpointUrl);
+    const attachment = recordedNativeProviderAttachment(selection);
+    if (attachment?.custom) {
+      if (
+        !attachment.endpointUrl ||
+        (logicalEndpointUrl && !nativeHostedAgentConfig(provider, logicalEndpointUrl))
+      )
+        return null;
+      return { provider, endpointUrl: hermesArchiveEndpoint(attachment.endpointUrl) };
+    }
+    const fixedEndpoint =
+      provider === "nvidia-prod"
+        ? NVIDIA_HOSTED_NATIVE_ENDPOINT
+        : (attachment?.endpointUrl ?? hostedNativeProvider(provider)?.endpoint);
+    const legacyAgentEndpointUrl =
+      !attachment && logicalEndpointUrl
+        ? resolveCustomAgentEndpoint(
+            provider,
+            logicalEndpointUrl,
+            resolveAgentInferenceApi("hermes", provider, selection.preferredInferenceApi ?? null),
+          )
+        : logicalEndpointUrl;
+    const agentEndpoints = [
+      legacyAgentEndpointUrl,
+      selection.nativeHostedProviderAttachment?.endpointUrl,
+      fixedEndpoint,
+    ]
+      .filter((endpoint): endpoint is string => endpoint !== null && endpoint !== undefined)
+      .map(hermesArchiveEndpoint);
+    const agentEndpointUrl = agentEndpoints[0];
+    return agentEndpointUrl && agentEndpoints.every((endpoint) => endpoint === agentEndpointUrl)
+      ? { provider, endpointUrl: agentEndpointUrl }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolve the endpoint and environment reference NemoClaw generates for a route.
+ *
+ * A fixed provider has one canonical endpoint, so its reference cannot point at
+ * a different destination. A custom endpoint, or the endpoint an authenticated
+ * Hermes Provider login returned, is chosen outside NemoClaw, so the archived
+ * route must match the authorized agent endpoint. When `registered` is given, the
+ * archived provider must also be the registered one. Pass it when sanitizing an
+ * archive. Omit it only to inspect an archive whose routes sanitation already
+ * verified.
+ */
+export function hermesManagedRouteReference(
+  provider: string,
+  baseUrl: unknown,
+  registered?: HermesRegisteredRoute,
+): { endpoint: string; template: string } | null {
+  if (typeof baseUrl !== "string") return null;
+  try {
+    const endpoint = hermesArchiveEndpoint(baseUrl);
+    if (
+      registered !== undefined &&
+      (registered?.provider !== provider || registered.endpointUrl !== endpoint)
+    )
+      return null;
+    if (provider === "nvidia-prod") {
+      return { endpoint: NVIDIA_HOSTED_NATIVE_ENDPOINT, template: NVIDIA_INFERENCE_PLACEHOLDER };
+    }
+    const fixed = HOSTED_NATIVE_PROVIDERS.find((entry) => entry.logicalProvider === provider);
+    if (fixed && provider !== "hermes-provider") {
+      return { endpoint: fixed.endpoint, template: `\${${fixed.credentialEnv}}` };
+    }
+    if (nativeLocalCredentialReference(provider, baseUrl)) return null;
+    // Reuse the writer's provider and endpoint restrictions.
+    const hosted = nativeHostedAgentConfig(provider, baseUrl);
+    return hosted ? { endpoint: baseUrl, template: `\${${hosted.credentialEnv}}` } : null;
+  } catch {
+    return null;
+  }
+}

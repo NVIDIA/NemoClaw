@@ -39,6 +39,7 @@ import {
 } from "../fixtures/extra-providers-registry.ts";
 import {
   type FakeOpenAiCompatibleServer,
+  saveRequestsAndClose,
   startFakeOpenAiCompatibleServer,
 } from "../fixtures/fake-openai-compatible.ts";
 import {
@@ -254,10 +255,9 @@ test(
       requireAuth: true,
       requireAuthModels: true,
     });
-    cleanup.trackDisposable("close fake OpenAI-compatible endpoint", async () => {
-      await artifacts.writeJson("fake-openai-compatible-requests.json", fake.requests());
-      await fake.close();
-    });
+    cleanup.trackDisposable("close fake OpenAI-compatible endpoint", () =>
+      saveRequestsAndClose(fake, artifacts, "fake-openai-compatible-requests.json"),
+    );
     await artifacts.writeJson("fake-openai-compatible.json", {
       baseUrl: fake.baseUrl,
       model: FAKE_COMPATIBLE_MODEL,

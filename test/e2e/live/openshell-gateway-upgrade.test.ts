@@ -35,6 +35,7 @@ import type { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.t
 import { expect, test } from "../fixtures/e2e-test.ts";
 import {
   type FakeOpenAiCompatibleServer,
+  saveRequestsAndClose,
   startFakeOpenAiCompatibleServer,
 } from "../fixtures/fake-openai-compatible.ts";
 import { registerOpenShellHostMockFirewall } from "../fixtures/host-mock-firewall.ts";
@@ -820,10 +821,9 @@ runOpenShellGatewayUpgrade(
       await fake.close();
       throw error;
     }
-    cleanup.add("close compatible endpoint mock", async () => {
-      await artifacts.writeJson("fake-openai-compatible-requests.json", fake.requests());
-      await fake.close();
-    });
+    cleanup.add("close compatible endpoint mock", () =>
+      saveRequestsAndClose(fake, artifacts, "fake-openai-compatible-requests.json"),
+    );
     await artifacts.writeJson("fake-openai-compatible.json", {
       baseUrl: fake.baseUrl,
     });

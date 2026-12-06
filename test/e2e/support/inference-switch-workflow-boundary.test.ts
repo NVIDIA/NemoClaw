@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   catalogueTarget,
@@ -10,10 +10,153 @@ import {
   validateE2eTargetCatalogue,
 } from "../../../tools/e2e/target-catalogue.mts";
 import { buildE2eWorkflowPlan } from "../../../tools/e2e/workflow-plan.mts";
+import { readFreeStandingJobsInventory } from "../../../tools/e2e/workflow-boundary.mts";
 import { DEFAULT_CLOUD_MODEL } from "../../../src/lib/inference/config.ts";
 import { PUBLIC_NVIDIA_SWITCH_MODEL } from "../live/public-nvidia-switch-provider.ts";
 
+// Parse the shared workflow inventory during collection so each test measures selection.
+readFreeStandingJobsInventory();
+
+async function runNativeBaselineProbes() {
+  const register = vi.fn();
+  const trackDisposable = vi.fn();
+  const fixture = {
+    requests: vi.fn().mockReturnValue([]),
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+  const artifacts = { target: { declare: vi.fn() }, writeJson: vi.fn() };
+  const stop = new Error("both native-local probes reached");
+  const probe = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(stop);
+  const route = {
+    exitCode: 0,
+    stdout: "Provider: compatible-endpoint\nModel: hermes-inference-switch-baseline-model",
+    stderr: "",
+  };
+  vi.resetModules();
+  vi.doMock("../fixtures/e2e-test.ts", () => ({ expect, test: register }));
+  vi.doMock("../fixtures/fake-openai-compatible.ts", async (original) => ({
+    ...(await original<typeof import("../fixtures/fake-openai-compatible.ts")>()),
+    startFakeOpenAiCompatibleServer: () => fixture,
+  }));
+  vi.doMock("../live/hermes-inference-switch-helpers.ts", async (original) => ({
+    ...(await original<typeof import("../live/hermes-inference-switch-helpers.ts")>()),
+    cleanupHermesSwitch: vi.fn(),
+    useLocalHermesInferenceBaseline: () => true,
+    installHermes: () => route,
+    expectAuthenticatedBaselineInventoryRequest: vi.fn(),
+    expectHermesEndpointTurn: probe,
+    SWITCH_PROVIDER: "nvidia-prod",
+  }));
+  try {
+    await import("../live/hermes-inference-switch.test.ts");
+    const scenario = register.mock.calls[0]![2];
+    await expect(
+      scenario({
+        artifacts,
+        cleanup: { trackGateway: vi.fn(), trackSandbox: vi.fn(), trackDisposable },
+        host: { command: () => route, recordSandboxContainerDiscoveryOnFailure: vi.fn() },
+        progress: { phase: vi.fn() },
+        runtimeProvider: { requireAvailable: vi.fn() },
+        secrets: { required: () => "nvapi-fixture" },
+      }),
+    ).rejects.toBe(stop);
+    const cleanup = trackDisposable.mock.calls.find(
+      ([name]) => name === "close Hermes inference switch baseline fixture",
+    )![1];
+    return { probe, cleanup, fixture, artifacts };
+  } finally {
+    vi.doUnmock("../fixtures/e2e-test.ts");
+    vi.doUnmock("../fixtures/fake-openai-compatible.ts");
+    vi.doUnmock("../live/hermes-inference-switch-helpers.ts");
+    vi.resetModules();
+  }
+}
+
 describe("inference-switch catalogue boundary", () => {
+  it("keeps bounded retries for both native-local NVIDIA probes", async () => {
+    const { probe } = await runNativeBaselineProbes();
+    expect(
+      probe.mock.calls.map(([options]) => [options.artifactName, options.attempts ?? 3]),
+    ).toEqual([
+      ["hermes-native-local-startup", 3],
+      ["hermes-native-local-after-model-switch", 3],
+    ]);
+  });
+
+  it.each(["read", "write"] as const)(
+    "closes the Hermes baseline fixture after an evidence %s failure",
+    async (fault) => {
+      const { artifacts, fixture, cleanup } = await runNativeBaselineProbes();
+      const failure = new Error("receipt failure");
+      const injectFault = {
+        read: () =>
+          fixture.requests.mockImplementation(() => {
+            throw failure;
+          }),
+        write: () => artifacts.writeJson.mockRejectedValue(failure),
+      };
+      injectFault[fault]();
+      await expect(cleanup()).rejects.toBe(failure);
+      expect(fixture.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each(["hermes-inference-switch", "hermes-compatible-anthropic-inference-switch"] as const)(
+    "ends %s at its last executed phase",
+    async (targetId) => {
+      const register = vi.fn();
+      vi.resetModules();
+      vi.stubEnv(
+        "NEMOCLAW_SWITCH_PROVIDER",
+        catalogueTarget(targetId).environment.NEMOCLAW_SWITCH_PROVIDER,
+      );
+      vi.doMock("../fixtures/e2e-test.ts", () => ({ expect, test: register }));
+      try {
+        await import("../live/hermes-inference-switch.test.ts");
+        expect(register.mock.calls[0]![1].meta.e2ePhases.at(-1)).toBe(
+          "prove split provider/model credential resolution",
+        );
+      } finally {
+        vi.doUnmock("../fixtures/e2e-test.ts");
+        vi.unstubAllEnvs();
+        vi.resetModules();
+      }
+    },
+  );
+
+  it.each([
+    "src/lib/state/sandbox.ts",
+    "src/lib/hermes-managed-route.ts",
+    "test/e2e/live/hermes-hosted-rebuild.ts",
+    "test/e2e/live/hermes-endpoint-turn.ts",
+    "test/e2e/lib/fake-openai-compatible-api.mts",
+    "test/e2e/lib/fake-openai-evidence.mts",
+    "src/lib/hermes-archive-route.ts",
+    "src/lib/inference/native-provider/recorded-attachment.ts",
+    "src/lib/inference/native-provider/custom.ts",
+  ])("selects the hosted Hermes rebuild owner when %s changes (#14300)", (changedFile) => {
+    expect(catalogueTargetsForChangedFiles([changedFile]).map((target) => target.id)).toContain(
+      "inference-routing",
+    );
+    const plan = buildE2eWorkflowPlan(
+      {},
+      {
+        changedFiles: [changedFile],
+        gatewayRuntimes: ["docker", "podman"],
+      },
+    );
+    expect(
+      Object.values(plan.catalogueMatrices)
+        .flat()
+        .filter((row) => row.id === "inference-routing")
+        .map((row) => ({ executionId: row.execution_id, cloudflared: row.cloudflared }))
+        .sort((left, right) => left.executionId.localeCompare(right.executionId)),
+    ).toEqual([
+      { executionId: "inference-routing-default-docker", cloudflared: true },
+      { executionId: "inference-routing-default-podman", cloudflared: true },
+    ]);
+  });
+
   it("selects native-local enforcement coverage when IPv6 evidence changes (#13544)", () => {
     expect(
       catalogueTargetsForChangedFiles(["test/e2e/fixtures/native-local-ipv6-evidence.ts"]).map(
@@ -91,13 +234,16 @@ describe("inference-switch catalogue boundary", () => {
       expect(openclaw.environment).not.toHaveProperty("NEMOCLAW_SWITCH_MOCK_ANTHROPIC");
 
       const hermes = catalogueTarget("hermes-inference-switch");
+      expect(hermes.cloudflared ?? false).toBe(false);
       expect(hermes).toMatchObject({
         profile: "nvidia-api",
+        timeoutMinutes: 85,
         testFile: "test/e2e/live/hermes-inference-switch.test.ts",
         hostPreparation: "hermes-swap",
         runnerComparison: true,
         shard: "native-nvidia",
         environment: {
+          NEMOCLAW_TEST_TIMEOUT: String(75 * 60_000),
           NEMOCLAW_AGENT: "hermes",
           NEMOCLAW_SWITCH_PROVIDER: "nvidia-prod",
           NEMOCLAW_SWITCH_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",

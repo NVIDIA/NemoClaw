@@ -11,6 +11,7 @@ import path from "node:path";
 
 import {
   DCODE_NATIVE_LOCAL_TEST_TIMEOUT_MS,
+  HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS,
   ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
   ONBOARD_SINGLE_FINAL_HANDOFF_TEST_TIMEOUT_MS,
 } from "../../../tools/e2e/onboard-timeout-contract.mts";
@@ -19,6 +20,7 @@ import { BEARERLESS_VLLM_READINESS_SCRIPT } from "../support/bearerless-vllm-rea
 import { resultText } from "../fixtures/clients/command.ts";
 import { sandboxAccessEnv } from "../fixtures/clients/sandbox.ts";
 import { type E2ETargetFixtures, expect, test } from "../fixtures/e2e-test.ts";
+import { exerciseHermesHostedRebuild } from "./hermes-hosted-rebuild.ts";
 import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
 import { hostedInferenceCredentialReferencePattern } from "../fixtures/hosted-inference.ts";
 import { OPENSHELL_V0116_QUALIFICATION } from "../fixtures/openshell-v0116-qualification.ts";
@@ -1441,5 +1443,29 @@ test(
         .slice(requestOffset)
         .find((request) => request.model === model)?.authorizationSent,
     ).toBe(false);
+  },
+);
+
+test(
+  "Hermes authenticates its first hosted chat after a custom-route rebuild",
+  {
+    timeout: HERMES_HOSTED_REBUILD_TEST_TIMEOUT_MS,
+    meta: {
+      e2ePhases: [
+        "prepare the hosted Hermes endpoint",
+        "onboard and exercise the custom Hermes hosted route",
+        "rebuild the custom Hermes route without a host credential",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox }) => {
+    await exerciseHermesHostedRebuild({
+      artifacts,
+      cleanup,
+      host,
+      progress,
+      runtimeProvider,
+      sandbox,
+    });
   },
 );

@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
-import { createServer } from "node:http";
+import { once } from "node:events";
+import { createServer, request } from "node:http";
 import { promisify } from "node:util";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,11 @@ import { resolveAgentInferenceApi } from "../../../src/lib/inference/config.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
 import { compatibleAnthropicSwitchBinding } from "../fixtures/compatible-anthropic-switch.ts";
+import {
+  type FakeOpenAiCompatibleRequest,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
+import { startTestProgress } from "../fixtures/progress.ts";
 import { DEFAULT_HOSTED_INFERENCE_MODEL } from "../fixtures/hosted-inference.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
@@ -31,11 +37,11 @@ import {
   installHermes,
   mockAnthropicSwitchEnabled,
   useLocalHermesInferenceBaseline,
-  openAiSurfaceEndpointUrl,
   openshellGatewayName,
   parseInferenceRoute,
   prepareProxyResolutionRoute,
   PROXY_RESOLUTION_PROVIDER,
+  PROXY_RESOLUTION_MODEL,
   runHermesInferenceSetWithRetry,
   runHermesCliPongWithRetry,
   runHermesPongWithRetry,
@@ -47,6 +53,17 @@ import {
   PUBLIC_NVIDIA_SWITCH_PROVIDER,
   readPublicNvidiaSwitchAttachmentEvidence,
 } from "../live/public-nvidia-switch-provider.ts";
+
+const phaseStart = { requests: 0, posts: 0 };
+
+function completedProxyHistory(requests: FakeOpenAiCompatibleRequest[]) {
+  return {
+    requestHistory: () => ({
+      requests,
+      posts: requests.filter((request) => request.method === "POST"),
+    }),
+  };
+}
 
 describe("Hermes inference switch command shape", () => {
   afterEach(() => vi.unstubAllEnvs());
@@ -210,22 +227,35 @@ describe("Hermes inference switch command shape", () => {
     );
   });
 
-  it("omits the conflicting Anthropic frontend flag from Hermes switch metadata (#6289)", () => {
-    expect(compatibleAnthropicMetadataArgs("http://host.openshell.internal:18766")).toEqual([
+  it.each([
+    ["http://host.openshell.internal:18766", "http://host.openshell.internal:18766/v1"],
+    ["https://inference-api.nvidia.com/team/", "https://inference-api.nvidia.com/team/v1"],
+    ["https://inference-api.nvidia.com/team/v1", "https://inference-api.nvidia.com/team/v1"],
+    [
+      "https://bedrock-runtime.us-east-1.amazonaws.com",
+      "https://bedrock-runtime.us-east-1.amazonaws.com",
+    ],
+  ])("passes the Hermes switch CLI endpoint for %s (#6289)", async (source, expected) => {
+    vi.stubEnv("NEMOCLAW_SWITCH_PROVIDER", "compatible-anthropic-endpoint");
+    vi.stubEnv("NEMOCLAW_SWITCH_INFERENCE_API", "anthropic-messages");
+    vi.stubEnv("NEMOCLAW_SWITCH_MOCK_ANTHROPIC", "0");
+    vi.stubEnv("NEMOCLAW_SWITCH_ENDPOINT_URL", source);
+    const { prepareCompatibleAnthropicSwitchBinding } = await nativeSwitchHelpers();
+    const command = vi.fn().mockResolvedValue({
+      exitCode: 1,
+      stdout: "",
+      stderr: "provider not found",
+    });
+    const binding = await prepareCompatibleAnthropicSwitchBinding(
+      { command } as unknown as HostCliClient,
+      { add: vi.fn() },
+    );
+    expect(compatibleAnthropicMetadataArgs(binding?.endpointUrl ?? null)).toEqual([
       "--endpoint-url",
-      "http://host.openshell.internal:18766",
+      expected,
       "--credential-env",
       "COMPATIBLE_ANTHROPIC_API_KEY",
     ]);
-  });
-
-  it("normalizes the verified OpenAI surface URL for Hermes custom Anthropic routes (#6289)", () => {
-    expect(openAiSurfaceEndpointUrl("https://inference-api.nvidia.com/")).toBe(
-      "https://inference-api.nvidia.com/v1",
-    );
-    expect(openAiSurfaceEndpointUrl("https://inference-api.nvidia.com/v1")).toBe(
-      "https://inference-api.nvidia.com/v1",
-    );
   });
 
   it("uses direct single-line argv for the in-sandbox API-key probe", () => {
@@ -386,45 +416,115 @@ describe("Hermes inference switch command shape", () => {
     ).toThrow();
   });
 
-  it("accepts only authenticated proxy-resolution chat requests without secret markers", () => {
-    expect(() =>
-      expectAuthenticatedProxyResolutionRequests(
-        {
-          requests: () => [
-            {
-              auth: "ok",
-              authorizationSent: true,
-              bodyBytes: 64,
-              forbiddenMarkerMatches: 0,
-              method: "POST",
-              model: "nvidia/nemotron",
-              path: "/v1/chat/completions",
-            },
-          ],
-        },
-        0,
-        "nvidia/nemotron",
-      ),
-    ).not.toThrow();
+  it.each([
+    { count: 0, accepted: true },
+    { count: 1, accepted: false },
+    { count: undefined, accepted: false },
+  ])("requires a clean marker inspection on proxy chat receipts: $count", ({ count, accepted }) => {
+    const model = "nvidia/nemotron";
+    const baseline = completedProxyHistory([
+      {
+        auth: "ok",
+        authorizationSent: true,
+        bodyBytes: 64,
+        forbiddenMarkerMatches: count,
+        method: "POST",
+        model,
+        path: "/v1/chat/completions",
+      },
+    ]);
+    expect(hasAuthenticatedProxyResolutionRequest(baseline, phaseStart, model)).toBe(accepted);
+    const verify = () => expectAuthenticatedProxyResolutionRequests(baseline, phaseStart, model);
+    const assertion = accepted ? expect(verify).not : expect(verify);
+    assertion.toThrow();
+  });
 
+  it("waits for every proxy POST that arrived during route setup to finish inspection", async () => {
+    const progress = startTestProgress("proxy resolution", ["serve endpoint", "inspect requests"], {
+      logLine: () => {},
+    });
+    const apiKey = "fixture-key";
+    const model = PROXY_RESOLUTION_MODEL;
+    const fixture = await startFakeOpenAiCompatibleServer({
+      progress,
+      apiKey,
+      model,
+      requireAuth: true,
+    });
+    try {
+      const url = new URL(fixture.baseUrl + "/chat/completions");
+      const headers = { authorization: `Bearer ${apiKey}`, "content-type": "application/json" };
+      const body = JSON.stringify({ model });
+      const previous = await fetch(url, { method: "POST", body });
+      await previous.text();
+      expect(previous.status).toBe(401);
+      const first = request(url, {
+        method: "POST",
+        headers: { ...headers, expect: "100-continue" },
+      });
+      const firstReply = once(first, "response");
+      const ok = { exitCode: 0, stderr: "", stdout: "" };
+      const command = vi
+        .fn()
+        .mockResolvedValue(ok)
+        .mockImplementationOnce(async () => {
+          const continued = once(first, "continue");
+          first.flushHeaders();
+          await continued;
+          return ok;
+        });
+      let verify: () => void;
+      try {
+        const phase = await prepareProxyResolutionRoute({
+          apiKey,
+          host: { command } as unknown as HostCliClient,
+          mockBaseline: fixture,
+          redactionValues: [apiKey],
+        });
+        verify = () =>
+          expectAuthenticatedProxyResolutionRequests(fixture, phase.requestOffset, phase.model);
+        const later = await fetch(url, { method: "POST", headers, body });
+        await later.text();
+        expect(later.status).toBe(200);
+        expect(fixture.postArrivals()).toMatchObject([
+          { rejectedStatus: 401 },
+          undefined,
+          { auth: "ok", model },
+        ]);
+        expect(verify).toThrow();
+        expect(
+          hasAuthenticatedProxyResolutionRequest(fixture, phase.requestOffset, phase.model),
+        ).toBe(false);
+      } finally {
+        first.end(body);
+        const [response] = await firstReply;
+        response.resume();
+      }
+      expect(verify).not.toThrow();
+    } finally {
+      await fixture.close();
+      progress.stop();
+    }
+  });
+
+  it.each([
+    { method: "GET", path: "/models", forbiddenMarkerMatches: 1 },
+    { method: "POST", path: "/responses", rejectedStatus: 401 },
+    { method: "POST", path: "/v1/chat/completions", model: "stale-model" },
+  ])("rejects earlier invalid proxy traffic despite a successful chat: %j", (invalid) => {
+    const valid = {
+      method: "POST",
+      path: "/v1/chat/completions",
+      bodyBytes: 64,
+      auth: "ok",
+      authorizationSent: true,
+      model: "selected",
+      forbiddenMarkerMatches: 0,
+    };
+    const baseline = completedProxyHistory([{ ...valid, ...invalid }, valid]);
+    expect(hasAuthenticatedProxyResolutionRequest(baseline, phaseStart, valid.model)).toBe(false);
     expect(() =>
-      expectAuthenticatedProxyResolutionRequests(
-        {
-          requests: () => [
-            {
-              auth: "ok",
-              authorizationSent: true,
-              bodyBytes: 64,
-              forbiddenMarkerMatches: 1,
-              method: "POST",
-              model: "nvidia/nemotron",
-              path: "/v1/chat/completions",
-            },
-          ],
-        },
-        0,
-        "nvidia/nemotron",
-      ),
+      expectAuthenticatedProxyResolutionRequests(baseline, phaseStart, valid.model),
     ).toThrow();
   });
 
@@ -701,50 +801,38 @@ describe("Hermes inference switch command shape", () => {
   });
 
   it("retries a Hermes CLI PONG until the selected route receives it", async () => {
-    const requests: Array<{
-      auth: string;
-      authorizationSent: boolean;
-      bodyBytes: number;
-      forbiddenMarkerMatches: number;
-      method: string;
-      model: string;
-      path: string;
-    }> = [];
-    const baseline = { requests: () => requests };
+    const requests: FakeOpenAiCompatibleRequest[] = [];
+    const baseline = completedProxyHistory(requests);
     const result = { exitCode: 0, stderr: "", stdout: "PONG\n" } as ShellProbeResult;
-    const authenticatedRequest = (model: string) => ({
+    const selectedRequest = {
       auth: "ok",
       authorizationSent: true,
       bodyBytes: 64,
       forbiddenMarkerMatches: 0,
       method: "POST",
-      model,
+      model: "selected-model",
       path: "/v1/chat/completions",
-    });
-    const recordRouteAndReturnPong =
-      (model: string) =>
-      (_attempt: number): Promise<ShellProbeResult> => {
-        requests.push(authenticatedRequest(model));
-        return Promise.resolve(result);
-      };
+    };
+    // An earlier PONG can come from the previous route before the fixture sees a POST.
     const run = vi
-      .fn(recordRouteAndReturnPong("selected-model"))
-      .mockImplementationOnce(recordRouteAndReturnPong("stale-model"));
+      .fn(async (_attempt: number) => {
+        requests.push(selectedRequest);
+        return result;
+      })
+      .mockResolvedValueOnce(result);
     const delay = vi.fn().mockResolvedValue(undefined);
     const onEvidence = vi.fn().mockResolvedValue(undefined);
 
     await expect(
       runHermesCliPongWithRetry({
-        accept: () => hasAuthenticatedProxyResolutionRequest(baseline, 0, "selected-model"),
+        accept: () =>
+          hasAuthenticatedProxyResolutionRequest(baseline, phaseStart, "selected-model"),
         delay,
         onEvidence,
         run,
       }),
     ).resolves.toBe(result);
-    expect(requests).toEqual([
-      authenticatedRequest("stale-model"),
-      authenticatedRequest("selected-model"),
-    ]);
+    expect(requests).toEqual([selectedRequest]);
     expect(run.mock.calls).toEqual([[1], [2]]);
     expect(delay).toHaveBeenCalledOnce();
     expect(delay).toHaveBeenCalledWith(5_000);

@@ -8,7 +8,10 @@ import { isGatewayManagedCompatibleInference } from "../fixtures/ci-compatible-i
 import { resultText } from "../fixtures/clients/command.ts";
 import { trustedSandboxShellScript, validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import { requireHostedInferenceConfig } from "../fixtures/hosted-inference.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import { ubuntuRepoDocker } from "../registry/matrix.ts";
@@ -326,10 +329,11 @@ runIssue4434LiveTest(
     });
     let fakeClosePromise: Promise<void> | undefined;
     const closeFake = (): Promise<void> => {
-      fakeClosePromise ??= (async () => {
-        await artifacts.writeJson("issue4434-fake-openai-requests-cleanup.json", fake.requests());
-        await fake.close();
-      })();
+      fakeClosePromise ??= saveRequestsAndClose(
+        fake,
+        artifacts,
+        "issue4434-fake-openai-requests-cleanup.json",
+      );
       return fakeClosePromise;
     };
     cleanup.add("close issue #4434 fake OpenAI-compatible endpoint", closeFake);

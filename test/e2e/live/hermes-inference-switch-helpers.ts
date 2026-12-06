@@ -8,13 +8,14 @@ import os from "node:os";
 import path from "node:path";
 
 import {
-  DEFAULT_CLOUD_MODEL,
   resolveAgentInferenceApi,
-} from "../../../src/lib/inference/config.ts";
+  resolveCustomAgentEndpoint,
+} from "../../../src/lib/inference/anthropic/openai-surface.ts";
+import { isBedrockRuntimeEndpoint } from "../../../src/lib/inference/bedrock-runtime.ts";
+import { DEFAULT_CLOUD_MODEL } from "../../../src/lib/inference/config.ts";
 import { NVIDIA_HOSTED_NATIVE_ENDPOINT } from "../../../src/lib/inference/native-nvidia/index.ts";
 import { NATIVE_NVIDIA_AUTH_HEADER_SCRIPT } from "../../../src/lib/inference/native-nvidia/contract.ts";
 import { execTimeout } from "../../helpers/timeouts.ts";
-import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { withDiscordEnrollmentFixture } from "../fixtures/discord-enrollment-env.ts";
 import { hermesNvidiaRecoveryProbe } from "../fixtures/hermes-nvidia-recovery.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
@@ -43,29 +44,37 @@ import {
   writeSseEvents,
 } from "../fixtures/http-protocol.ts";
 import {
-  inferenceResponseModel,
   inferenceSetAttemptCount,
   type InferenceSwitchRetryArtifactSink,
   runInferenceSetWithRetry,
   writeInferenceSwitchRetryEvidence,
 } from "../fixtures/inference-switch-retry.ts";
 import { CLI_ENTRYPOINT, REPO_ROOT } from "../fixtures/paths.ts";
-import {
-  runBoundedRetry,
-  type RetryEvidence,
-  type RetryFailureClass,
-} from "../../../tools/e2e/retry-evidence.mts";
+import { runBoundedRetry } from "../../../tools/e2e/retry-evidence.mts";
 import type { TestProgress } from "../fixtures/progress.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { stripAnsi } from "./json-envelope.ts";
 import { isTransientProviderValidationFailure } from "./network-policy-transient-provider.ts";
 import {
-  acceptedSwitchResponseModels,
   PUBLIC_NVIDIA_SWITCH_MODEL,
   PUBLIC_NVIDIA_SWITCH_PROVIDER,
 } from "./public-nvidia-switch-provider.ts";
 
+import {
+  hermesProbeFailureClass,
+  hermesSandboxEnv,
+  type HermesProbeRetryOptions,
+} from "./hermes-endpoint-turn.ts";
+
 export { REPO_ROOT };
+export {
+  chatContent,
+  expectHermesEndpointTurn,
+  hermesApiCommand,
+  openshellGatewayName,
+  PROXY_FORBIDDEN_MARKERS,
+  runHermesPongWithRetry,
+} from "./hermes-endpoint-turn.ts";
 
 export const CLI = CLI_ENTRYPOINT;
 export const SANDBOX_NAME = process.env.NEMOCLAW_SANDBOX_NAME ?? "e2e-hm-inf-switch";
@@ -81,11 +90,6 @@ const SWITCH_MOCK_PORT = Number.parseInt(process.env.NEMOCLAW_SWITCH_MOCK_PORT ?
 const INSTALL_ATTEMPTS = process.env.CI === "true" || process.env.GITHUB_ACTIONS === "true" ? 3 : 1;
 export const PROXY_RESOLUTION_PROVIDER = "hermes-proxy-resolution-e2e";
 export const PROXY_RESOLUTION_MODEL = "nvidia/nemotron-proxy-resolution-e2e";
-export const PROXY_FORBIDDEN_MARKERS = [
-  "openshell:resolve:env:",
-  "sk-OPENSHELL-PROXY-REWRITE",
-] as const;
-
 interface MockCompatibleAnthropicProvider {
   endpointUrl: string;
   close(): Promise<void>;
@@ -95,11 +99,6 @@ export function compatibleAnthropicMetadataArgs(endpointUrl: string | null): str
   return endpointUrl
     ? ["--endpoint-url", endpointUrl, "--credential-env", "COMPATIBLE_ANTHROPIC_API_KEY"]
     : [];
-}
-
-export function openAiSurfaceEndpointUrl(endpointUrl: string): string {
-  const trimmed = endpointUrl.replace(/\/+$/u, "");
-  return trimmed.endsWith("/v1") ? trimmed : `${trimmed}/v1`;
 }
 
 export function mockAnthropicSwitchEnabled(runtimeEnv: NodeJS.ProcessEnv = process.env): boolean {
@@ -133,23 +132,55 @@ export function expectAuthenticatedBaselineInventoryRequest(
   );
 }
 
+type ProxyResolutionOffset = { requests: number; posts: number };
+
+type ProxyResolutionFixture = Pick<FakeOpenAiCompatibleServer, "requestHistory">;
+
+function proxyResolutionPhase(baseline: ProxyResolutionFixture, offset: ProxyResolutionOffset) {
+  const history = baseline.requestHistory();
+  const posts = history.posts.slice(offset.posts);
+  const markedNonPosts = history.requests
+    .slice(offset.requests)
+    .filter((request) => request.method !== "POST" && (request.forbiddenMarkerMatches ?? 0) > 0);
+  const invalidPosts = posts.filter(
+    (request) =>
+      request?.method !== "POST" ||
+      !["/v1/chat/completions", "/chat/completions"].includes(request.path) ||
+      request.rejectedStatus !== undefined ||
+      request.forbiddenMarkerMatches !== 0,
+  );
+  return { posts, invalid: [...markedNonPosts, ...invalidPosts] };
+}
+
+export function hasAuthenticatedProxyResolutionRequest(
+  baseline: ProxyResolutionFixture | undefined,
+  offset: ProxyResolutionOffset,
+  expectedModel: string,
+): boolean {
+  if (!baseline) return true;
+  const { posts, invalid } = proxyResolutionPhase(baseline, offset);
+  return (
+    invalid.length === 0 &&
+    posts.length > 0 &&
+    posts.every(
+      (request) =>
+        request?.auth === "ok" &&
+        request.authorizationSent === true &&
+        request.model === expectedModel,
+    )
+  );
+}
+
 export function expectAuthenticatedProxyResolutionRequests(
-  baseline: Pick<FakeOpenAiCompatibleServer, "requests"> | undefined,
-  requestOffset: number,
+  baseline: ProxyResolutionFixture | undefined,
+  offset: ProxyResolutionOffset,
   expectedModel: string,
 ): void {
   if (!baseline) return;
-  const attemptRequests = baseline.requests().slice(requestOffset);
-  expect(attemptRequests.filter((request) => (request.forbiddenMarkerMatches ?? 0) > 0)).toEqual(
-    [],
-  );
-  const proxyRequests = attemptRequests.filter(
-    (request) =>
-      request.method === "POST" &&
-      ["/v1/chat/completions", "/chat/completions"].includes(request.path),
-  );
-  expect(proxyRequests.length).toBeGreaterThan(0);
-  for (const request of proxyRequests) {
+  const { posts, invalid } = proxyResolutionPhase(baseline, offset);
+  expect(invalid, "Pending, rejected, misrouted or marker-bearing proxy traffic").toEqual([]);
+  expect(posts.length, "Proxy chat POSTs since route setup").toBeGreaterThan(0);
+  for (const request of posts) {
     expect(request).toMatchObject({
       auth: "ok",
       authorizationSent: true,
@@ -158,46 +189,14 @@ export function expectAuthenticatedProxyResolutionRequests(
   }
 }
 
-export function hasAuthenticatedProxyResolutionRequest(
-  baseline: Pick<FakeOpenAiCompatibleServer, "requests"> | undefined,
-  requestOffset: number,
-  expectedModel: string,
-): boolean {
-  if (!baseline) return true;
-  return baseline
-    .requests()
-    .slice(requestOffset)
-    .some(
-      (request) =>
-        request.method === "POST" &&
-        ["/v1/chat/completions", "/chat/completions"].includes(request.path) &&
-        request.auth === "ok" &&
-        request.authorizationSent === true &&
-        request.model === expectedModel &&
-        (request.forbiddenMarkerMatches ?? 0) === 0,
-    );
-}
-
 export function hostedInstallModel(runtimeEnv: NodeJS.ProcessEnv = process.env): string {
   return (
     runtimeEnv.NEMOCLAW_MODEL ?? runtimeEnv.NEMOCLAW_COMPAT_MODEL ?? DEFAULT_HOSTED_INFERENCE_MODEL
   );
 }
 
-export function openshellGatewayName(runtimeEnv: NodeJS.ProcessEnv = process.env): string {
-  return runtimeEnv.OPENSHELL_GATEWAY ?? "nemoclaw";
-}
-
 export function env(apiKey?: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {
-    ...buildAvailabilityProbeEnv(),
-    NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1",
-    NEMOCLAW_AGENT: "hermes",
-    NEMOCLAW_NON_INTERACTIVE: "1",
-    NEMOCLAW_RECREATE_SANDBOX: "1",
-    NEMOCLAW_SANDBOX_NAME: SANDBOX_NAME,
-    OPENSHELL_GATEWAY: openshellGatewayName(),
-  };
+  const out = hermesSandboxEnv(SANDBOX_NAME);
   apiKey &&
     Object.assign(out, {
       NVIDIA_INFERENCE_API_KEY: apiKey,
@@ -250,14 +249,18 @@ export async function prepareProxyResolutionRoute({
   host: HostCliClient;
   mockBaseline: FakeOpenAiCompatibleServer | undefined;
   redactionValues: string[];
-}): Promise<{ model: string; requestOffset: number }> {
+}): Promise<{ model: string; requestOffset: ProxyResolutionOffset }> {
   const endpoint =
     mockBaseline?.baseUrl ??
     (USE_COMPATIBLE_HOSTED
       ? (process.env.NEMOCLAW_ENDPOINT_URL ?? DEFAULT_HOSTED_INFERENCE_BASE_URL)
       : NVIDIA_HOSTED_NATIVE_ENDPOINT);
   const model = mockBaseline ? PROXY_RESOLUTION_MODEL : SWITCH_MODEL;
-  const requestOffset = mockBaseline?.requests().length ?? 0;
+  const history = mockBaseline?.requestHistory();
+  const requestOffset = {
+    requests: history?.requests.length ?? 0,
+    posts: history?.posts.length ?? 0,
+  };
 
   const registered = await host.command(
     "openshell",
@@ -332,162 +335,6 @@ export function parseInferenceRoute(text: string): { provider: string; model: st
   const provider = plain.match(/^\s*Provider:\s*(.*?)\s*$/mu)?.[1]?.trim() ?? "";
   const model = plain.match(/^\s*Model:\s*(.*?)\s*$/mu)?.[1]?.trim() ?? "";
   return { provider, model };
-}
-
-export function chatContent(raw: string): string {
-  const parsed = JSON.parse(raw) as {
-    choices?: Array<{ message?: Record<string, unknown> }>;
-    content?: Array<{ text?: unknown }>;
-  };
-  const anthropicText = parsed.content?.find((part) => typeof part.text === "string")?.text;
-  const message = parsed.choices?.[0]?.message ?? {};
-  const values = [anthropicText, message.content, message.reasoning_content, message.reasoning];
-  return (
-    values
-      .find((value): value is string => typeof value === "string" && value.trim().length > 0)
-      ?.trim() ?? ""
-  );
-}
-
-const TERMINAL_HERMES_PROBE_RE =
-  /authentication failed|authorization failed|unauthorized|forbidden|HTTP 40[13]\b|\b40[13]\b|denied by network policy|network policy denied|policy (?:update |validation )?failed|malformed|invalid (?:credential|api[_ -]?key|request|json)/iu;
-const TRANSIENT_HERMES_PROBE_RE =
-  /ECONNREFUSED|EAI_AGAIN|ECONNRESET|ETIMEDOUT|timed? out|gateway unavailable|network connection error|DNS error|fetch failed|inference service unavailable|rawError=503/iu;
-
-function hermesProbeHttpStatus(result: ShellProbeResult): string | undefined {
-  return result.stderr.match(/(?:^|\n)__NEMOCLAW_HTTP_STATUS__=(\d{3})\s*$/u)?.[1];
-}
-
-function hermesProbeFailureClass(result: ShellProbeResult): RetryFailureClass {
-  const output = resultText(result);
-  if (
-    /authentication failed|unauthorized|HTTP 401\b|\b401\b|invalid (?:credential|api[_ -]?key)/iu.test(
-      output,
-    )
-  ) {
-    return "authentication";
-  }
-  if (/authorization failed|forbidden|HTTP 403\b|\b403\b/iu.test(output)) {
-    return "authorization";
-  }
-  if (
-    /denied by network policy|network policy denied|policy (?:update |validation )?failed/iu.test(
-      output,
-    )
-  ) {
-    return "policy-denial";
-  }
-  if (/malformed|invalid (?:request|json)/iu.test(output)) return "malformed-input";
-  // curl writes the final status to stderr separately from the untrusted response body.
-  const httpStatus = hermesProbeHttpStatus(result);
-  if (result.exitCode === 22 && httpStatus && /^(408|429|5[0-9]{2})$/u.test(httpStatus)) {
-    return "transient-external";
-  }
-  if (
-    result.exitCode !== 0 &&
-    (!httpStatus || httpStatus === "000" || (httpStatus === "200" && result.exitCode === 28)) &&
-    !TERMINAL_HERMES_PROBE_RE.test(output) &&
-    TRANSIENT_HERMES_PROBE_RE.test(output)
-  ) {
-    return "transient-external";
-  }
-  return "deterministic";
-}
-
-interface HermesProbeRetryOptions {
-  attempts?: number;
-  delay?: (milliseconds: number) => Promise<void>;
-  onEvidence?: (evidence: RetryEvidence) => Promise<void> | void;
-}
-
-export async function runHermesPongWithRetry(
-  options: HermesProbeRetryOptions & {
-    expectedModel: string;
-    run: (attempt: number) => Promise<ShellProbeResult>;
-  },
-): Promise<ShellProbeResult> {
-  const execution = await runBoundedRetry({
-    operation: "hermes-inference-switch.pong",
-    owner: "inference-provider",
-    idempotence: "read-only",
-    maxAttempts: options.attempts ?? 3,
-    delayMs: 5_000,
-    onEvidence: options.onEvidence,
-    run: async (attempt) => {
-      const result = await options.run(attempt);
-      let passed = false;
-      const httpStatus = hermesProbeHttpStatus(result);
-      if (result.exitCode === 0 && (!httpStatus || httpStatus === "200")) {
-        try {
-          passed =
-            acceptedSwitchResponseModels(options.expectedModel).includes(
-              inferenceResponseModel(result.stdout),
-            ) && /PONG/iu.test(chatContent(result.stdout));
-        } catch {}
-      }
-      return { passed, result };
-    },
-    sleep: options.delay,
-    classify: (value, error) => {
-      if (error !== undefined || !value) {
-        return { outcome: "failed", failureClass: "deterministic" };
-      }
-      if (value.passed) return { outcome: "passed" };
-      return { outcome: "failed", failureClass: hermesProbeFailureClass(value.result) };
-    },
-  });
-  if (execution.outcome === "failed") {
-    const diagnostic = execution.value && resultText(execution.value.result).trim();
-    throw new Error(
-      `Hermes PONG probe did not return a successful response from the selected model.${diagnostic ? `\n${diagnostic}` : ""}`,
-    );
-  }
-  if (execution.value) return execution.value.result;
-  throw new Error("Hermes live probe completed without an attempt result.");
-}
-
-/** Real Hermes gateway requests must cross the attached local provider boundary. */
-export async function expectNativeLocalHermesTurn(options: {
-  sandbox: SandboxClient;
-  endpoint: FakeOpenAiCompatibleServer;
-  model: string;
-  artifactName: string;
-  redactionValues: string[];
-  onEvidence: NonNullable<HermesProbeRetryOptions["onEvidence"]>;
-}): Promise<void> {
-  const offset = options.endpoint.requests().length;
-  const payload = JSON.stringify({
-    model: options.model,
-    messages: [{ role: "user", content: "Reply with exactly one word: PONG" }],
-    max_tokens: 100,
-  });
-  await runHermesPongWithRetry({
-    expectedModel: options.model,
-    onEvidence: options.onEvidence,
-    run: (attempt) =>
-      options.sandbox.execShell(
-        SANDBOX_NAME,
-        trustedSandboxShellScript(hermesApiCommand(payload)),
-        {
-          artifactName: `${options.artifactName}-${attempt}`,
-          env: env(),
-          redactionValues: options.redactionValues,
-          timeoutMs: 150_000,
-        },
-      ),
-  });
-  expect(
-    options.endpoint
-      .requests()
-      .slice(offset)
-      .some(
-        (request) =>
-          request.auth === "ok" &&
-          request.method === "POST" &&
-          request.path === "/v1/chat/completions" &&
-          request.model === options.model,
-      ),
-  ).toBe(true);
 }
 
 export async function runHermesCliPongWithRetry(
@@ -706,7 +553,16 @@ export async function prepareCompatibleAnthropicSwitchBinding(
     artifactName: "compatible-anthropic-provider-absent-before-switch",
     env: env(),
   });
-  return { ...binding, endpointUrl: openAiSurfaceEndpointUrl(binding.endpointUrl) };
+  // The CLI needs the AWS origin to provision the Bedrock adapter.
+  if (isBedrockRuntimeEndpoint(binding.endpointUrl)) return binding;
+  return {
+    ...binding,
+    endpointUrl: resolveCustomAgentEndpoint(
+      SWITCH_PROVIDER,
+      binding.endpointUrl,
+      RUNTIME_SWITCH_API,
+    ),
+  };
 }
 
 export async function installHermes(
@@ -912,10 +768,6 @@ export function sandboxInferenceCommand(payload: string): string {
   return RUNTIME_SWITCH_API === "anthropic-messages"
     ? `curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 90 https://inference.local/v1/messages -H 'Content-Type: application/json' -H 'anthropic-version: 2023-06-01' -d '${quotePayload(payload)}'`
     : `curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 90 https://inference.local/v1/chat/completions -H 'Content-Type: application/json' -d '${quotePayload(payload)}'`;
-}
-
-export function hermesApiCommand(payload: string): string {
-  return `set -a; [ ! -f /sandbox/.hermes/.env ] || . /sandbox/.hermes/.env; set +a; curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -H "Authorization: Bearer \${API_SERVER_KEY:-}" -d '${quotePayload(payload)}'`;
 }
 
 /** Prove that a native NVIDIA rebuild retains Discord settings and agent inference. */

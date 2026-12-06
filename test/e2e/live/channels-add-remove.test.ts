@@ -16,7 +16,10 @@ import {
 } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
 import { startFakeDockerApi } from "../fixtures/fake-docker-api.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import {
   applyFixtureProviderPolicyEndpoint,
   clearFixtureProviderPolicyEndpoint,
@@ -403,10 +406,9 @@ test(
       publicHost: "host.openshell.internal",
       requireAuth: true,
     });
-    cleanup.add("close channels add/remove baseline fixture", async () => {
-      await artifacts.writeJson("baseline-inference-requests.json", baseline.requests());
-      await baseline.close();
-    });
+    cleanup.add("close channels add/remove baseline fixture", () =>
+      saveRequestsAndClose(baseline, artifacts, "baseline-inference-requests.json"),
+    );
     const apiKey = BASELINE_API_KEY;
     const secretsToRedact = redactionValues(apiKey);
     artifacts.addRedactionValues(secretsToRedact);

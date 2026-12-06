@@ -19,7 +19,10 @@ import {
   validateSandboxName,
 } from "../fixtures/clients/index.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import type { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.ts";
 import {
@@ -363,10 +366,9 @@ test(
       publicHost: hostAddress,
       requireAuth: true,
     });
-    cleanup.trackDisposable("close fake OpenAI-compatible endpoint", async () => {
-      await artifacts.writeJson("fake-openai-compatible-requests.json", fake.requests());
-      await fake.close();
-    });
+    cleanup.trackDisposable("close fake OpenAI-compatible endpoint", () =>
+      saveRequestsAndClose(fake, artifacts, "fake-openai-compatible-requests.json"),
+    );
     let cleanTeardownVerified = false;
     const cleanupEnv = commandEnv();
     const cleanupHost: Pick<HostCliClient, "cleanupGatewayRegistration" | "cleanupSandbox"> = {

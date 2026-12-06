@@ -172,9 +172,10 @@ The DCode Auto-mode check captures bounded, redacted per-thread debug logs befor
 failure recovery. Its cleanup removes those logs from the disposable sandbox.
 The authenticated native-local routing scenario uses a serial timeout contract
 for both onboarding calls, rebuild, restart, consumer, credential scan and sibling
-denial. Its catalogue job adds both DCode scenario budgets to the existing
-75-minute routing allowance, for a total of 243 minutes. This preserves the
-inherited suite's overall limit instead of summing every per-test failure guard.
+denial. Each routing job reserves 321 minutes across the original 75-minute suite,
+both DCode scenarios and the 78-minute hosted Hermes rebuild. The Hermes budget
+includes tunnel setup, 40 minutes for fresh onboarding, 20 minutes for rebuild,
+two 150-second turns, and ten minutes for prerequisites, the two ten-second container ID lookups, and diagnostics.
 Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main`, so
 a candidate's job-timeout change applies only after it reaches that commit.
 The protected managed-image GPU job allows 90 minutes, with 60 minutes for setup and providers,
@@ -517,6 +518,12 @@ records, controller protocols, permissions, and unsupported platforms still need
 their own review. Historical upgrade fixtures keep their historical versions.
 Pi retains its separate candidate contract and qualification receipts below;
 selecting a shipped-agent catalog does not qualify Pi.
+
+### Hermes Custom-Route Rebuild
+
+The Docker and Podman variants of `inference-routing` run the Hermes custom rebuild with the workflow's verified Cloudflare Tunnel binary. Each run starts an authenticated endpoint on loopback and exposes it over HTTPS. The test records the container ID for the named sandbox before its baseline chat, then rebuilds without a host `COMPATIBLE_API_KEY`. Before the replacement chat, the same sandbox name must resolve to a different container ID.
+
+Both the baseline and replacement turns must return a visible `PONG`. A fresh, non-secret ID in each prompt ties the turn to a POST at the expected host and chat path. Every POST from the start of that probe through the matching receipt must authenticate for the selected model and contain none of the fixture's three markers in its request target, header values or body: the literal `${COMPATIBLE_API_KEY}`, the `openshell:resolve:env:` prefix, or the `sk-OPENSHELL-PROXY-REWRITE` sentinel. The test also checks the first POST received since the rebuild began, including any startup request. An inventory GET or a later successful retry cannot satisfy the check. Teardown saves the request receipts, closes the tunnel and fixture, and verifies that the sandbox is gone.
 
 ### Hermes NVIDIA Stripped-State Recovery
 

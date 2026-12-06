@@ -2,10 +2,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { appendFileSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { writeFileSync } from "node:fs";
+import { createServer, METHODS, type IncomingMessage, type ServerResponse } from "node:http";
+
+import { createEvidenceAppender, evidenceDigest } from "./fake-openai-evidence.mts";
 
 type JsonObject = Record<string, unknown>;
+
+const MAX_BODY_BYTES = 1024 * 1024;
 
 const host = process.env.NEMOCLAW_FAKE_OPENAI_HOST || "127.0.0.1";
 const port = Number(process.env.NEMOCLAW_FAKE_OPENAI_PORT || "0");
@@ -14,16 +18,24 @@ const logFile = process.env.NEMOCLAW_FAKE_OPENAI_LOG_FILE || "";
 const requestsFile = process.env.NEMOCLAW_FAKE_OPENAI_REQUESTS_FILE || "";
 const environmentFile = process.env.NEMOCLAW_FAKE_OPENAI_ENVIRONMENT_FILE || "";
 const model = process.env.NEMOCLAW_FAKE_OPENAI_MODEL || "test-model";
-const additionalModels = (() => {
+function configuredNames(raw: string | undefined): string[] {
   try {
-    const value = JSON.parse(process.env.NEMOCLAW_FAKE_OPENAI_ADDITIONAL_MODELS || "[]");
+    const value = JSON.parse(raw || "[]");
     return Array.isArray(value)
       ? value.filter((entry): entry is string => typeof entry === "string")
       : [];
   } catch {
     return [];
   }
-})();
+}
+const servedModels = [
+  model,
+  ...configuredNames(process.env.NEMOCLAW_FAKE_OPENAI_ADDITIONAL_MODELS),
+];
+const receiptModels = [
+  ...servedModels,
+  ...configuredNames(process.env.NEMOCLAW_FAKE_OPENAI_RECEIPT_MODELS),
+];
 // Optional runtime context window advertised on /v1/models, mirroring vLLM's
 // max_model_len so onboarding can probe a real endpoint's context (#6177).
 const maxModelLen = (() => {
@@ -67,17 +79,15 @@ if (environmentFile) {
   writeFileSync(environmentFile, JSON.stringify(Object.keys(process.env).sort()));
 }
 
+const appendEvidence = createEvidenceAppender(requestsFile);
+
 function log(message: string): void {
-  if (logFile) {
-    appendFileSync(logFile, `${message}\n`);
-    return;
-  }
-  console.log(message);
+  appendEvidence(logFile, message);
 }
 
 function recordRequest(entry: JsonObject): void {
   if (!requestsFile) return;
-  appendFileSync(requestsFile, `${JSON.stringify(entry)}\n`);
+  appendEvidence(requestsFile, JSON.stringify(entry));
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -133,16 +143,35 @@ function isAuthOk(req: IncomingMessage): boolean {
   return req.headers.authorization === `Bearer ${apiKey}`;
 }
 
+const supportedPaths = [
+  "/health",
+  "/props",
+  "/metrics",
+  "/v1/models",
+  "/models",
+  "/v1/chat/completions",
+  "/chat/completions",
+  "/v1/responses",
+  "/responses",
+];
+
 function requestPath(req: IncomingMessage): string {
-  return new URL(req.url || "/", "http://fake-openai-compatible.local").pathname;
+  const target = req.url ?? "";
+  // POST receipts attest to the exact request target. Discovery probes may carry a query.
+  const path = req.method === "POST" ? target : target.split("?", 1)[0];
+  return supportedPaths.find((allowed) => allowed === path) ?? "(unsupported)";
 }
 
-function readBody(req: IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-  });
+async function readBody(req: IncomingMessage): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  // Keep the socket open long enough to return 413 for an oversized stream.
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length;
+    if (bytes > MAX_BODY_BYTES) return null;
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks, bytes);
 }
 
 function parseJsonBody(raw: Buffer): JsonObject {
@@ -156,7 +185,8 @@ function parseJsonBody(raw: Buffer): JsonObject {
 }
 
 function forbiddenMarkerMatches(req: IncomingMessage, raw: Buffer): number {
-  const headerValues = Object.values(req.headers).flatMap((value) => value ?? []);
+  // Normalized headers discard later values of some repeated fields.
+  const headerValues = Object.values(req.headersDistinct).flat();
   const requestMaterial = [req.url ?? "", ...headerValues, raw.toString("utf8")].join("\n");
   return forbiddenMarkers.filter((marker) => requestMaterial.includes(marker)).length;
 }
@@ -176,6 +206,11 @@ function latestUserPrompt(payload: JsonObject): string | null {
     const message = entry as JsonObject;
     if (message.role !== "user") continue;
     if (typeof message.content === "string") return message.content;
+    if (!Array.isArray(message.content)) return null;
+    return message.content
+      .filter((part) => part?.type === "text" && typeof part.text === "string")
+      .map((part) => part.text)
+      .join("\n");
   }
   return null;
 }
@@ -238,8 +273,13 @@ function requestedCanaryToolCall(payload: JsonObject, raw: Buffer): JsonObject |
   };
 }
 
+let postArrivals = 0;
 const server = createServer(async (req, res) => {
+  const postSequence = req.method === "POST" ? ++postArrivals : undefined;
+  if (postSequence !== undefined) recordRequest({ postArrival: postSequence });
   const path = requestPath(req);
+  const method = METHODS.find((allowed) => allowed === req.method);
+  const hostDigest = evidenceDigest(req.headers.host?.toLowerCase());
 
   if (
     llamaCppFingerprint &&
@@ -274,13 +314,13 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (["GET", "HEAD"].includes(req.method ?? "") && ["/v1/models", "/models"].includes(path)) {
+  if ((method === "GET" || method === "HEAD") && ["/v1/models", "/models"].includes(path)) {
     const modelsAuthOk = !requireAuthModels || req.headers.authorization === `Bearer ${apiKey}`;
-    log(`${req.method} ${path} auth=${modelsAuthOk ? "ok" : "missing"}`);
+    log(`${method} ${path} auth=${modelsAuthOk ? "ok" : "missing"}`);
     recordRequest({
-      method: req.method!,
+      method,
       path,
-      hostHeader: req.headers.host,
+      hostDigest,
       bodyBytes: 0,
       auth: modelsAuthOk ? "ok" : "missing",
       // Presence only (never the token) so callers can prove a probe sent its
@@ -293,7 +333,7 @@ const server = createServer(async (req, res) => {
       sendJson(res, 401, { error: { message: "missing bearer credential" } });
       return;
     }
-    const entries = [model, ...additionalModels].map((servedModel) => {
+    const entries = servedModels.map((servedModel) => {
       const modelEntry: JsonObject = { id: servedModel, object: "model" };
       if (llamaCppFingerprint) {
         modelEntry.owned_by = "llamacpp";
@@ -311,32 +351,59 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  const raw = await readBody(req);
-  const payload = parseJsonBody(raw);
-  const auth = isAuthOk(req) ? "ok" : "missing";
-  recordRequest({
-    method: req.method || "GET",
-    path,
-    hostHeader: req.headers.host,
-    bodyBytes: raw.length,
-    auth,
-    // Presence only (never the token), matching the models request record.
+  const chat = ["/v1/chat/completions", "/chat/completions"].includes(path);
+  const supported =
+    req.method === "POST" && (chat || ["/v1/responses", "/responses"].includes(path));
+  const authorized = isAuthOk(req);
+  const receipt = {
+    method,
+    postSequence,
+    path: supported ? path : "(unsupported)",
+    hostDigest,
+    auth: authorized ? "ok" : "missing",
     authorizationSent: Boolean(req.headers.authorization),
-    model: payload.model,
+  };
+  function reject(status: number, message: string): void {
+    // Keep denied attempts in the first-POST evidence without reading their payload.
+    recordRequest({
+      ...receipt,
+      bodyBytes: 0,
+      rejectedStatus: status,
+      forbiddenMarkerMatches: forbiddenMarkerMatches(req, Buffer.alloc(0)),
+    });
+    if (res.destroyed) return;
+    res.setHeader("Connection", "close");
+    sendJson(res, status, { error: { message } });
+  }
+  if (!supported) return reject(404, "not found");
+  if (!authorized) return reject(401, "missing bearer credential");
+
+  let raw: Buffer | null;
+  try {
+    raw = await readBody(req);
+  } catch {
+    return reject(400, "incomplete request body");
+  }
+  if (raw === null) return reject(413, "payload too large");
+  const payload = parseJsonBody(raw);
+  const requestedModel = receiptModels.find((expected) => expected === payload.model);
+  recordRequest({
+    ...receipt,
+    bodyBytes: raw.length,
+    model: requestedModel,
     stream: Boolean(payload.stream),
     forbiddenMarkerMatches: forbiddenMarkerMatches(req, raw),
+    hermesTurnDigest: chat
+      ? evidenceDigest(latestUserPrompt(payload)?.match(/\bhermes-turn-([a-f0-9]{32})\b/u)?.[1])
+      : undefined,
     requestCanaryPresent: requestCanaryPresent(req, raw),
     toolResultPresent: toolResultPresent(payload),
   });
 
-  if (req.method === "POST" && ["/v1/chat/completions", "/chat/completions"].includes(path)) {
+  if (chat) {
     log(
-      `POST ${path} auth=${auth} model=${String(payload.model || "")} stream=${Boolean(payload.stream)}`,
+      `POST ${path} auth=ok model=${requestedModel ?? "(unconfigured)"} stream=${Boolean(payload.stream)}`,
     );
-    if (!isAuthOk(req)) {
-      sendJson(res, 401, { error: { message: "missing bearer credential" } });
-      return;
-    }
     const content = requestedPromptReply(payload) ?? chatContent;
     const toolCall = requestedCanaryToolCall(payload, raw);
     if (toolCall && payload.stream) {
@@ -386,32 +453,23 @@ const server = createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "POST" && ["/v1/responses", "/responses"].includes(path)) {
-    log(`POST ${path} auth=${auth} stream=${Boolean(payload.stream)}`);
-    if (!isAuthOk(req)) {
-      sendJson(res, 401, { error: { message: "missing bearer credential" } });
-      return;
-    }
-    const content = requestedPromptReply(payload) ?? responseText;
-    if (payload.stream) {
-      sendResponseSse(res, content);
-      return;
-    }
-    sendJson(res, 200, {
-      id: "resp-fake-openai-compatible",
-      object: "response",
-      output: [
-        {
-          type: "message",
-          role: "assistant",
-          content: [{ type: "output_text", text: content }],
-        },
-      ],
-    });
+  log(`POST ${path} auth=ok stream=${Boolean(payload.stream)}`);
+  const content = requestedPromptReply(payload) ?? responseText;
+  if (payload.stream) {
+    sendResponseSse(res, content);
     return;
   }
-
-  sendJson(res, 404, { error: { message: "not found" } });
+  sendJson(res, 200, {
+    id: "resp-fake-openai-compatible",
+    object: "response",
+    output: [
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: content }],
+      },
+    ],
+  });
 });
 
 server.listen(port, host, () => {

@@ -14,7 +14,10 @@ import type { HostCliClient } from "../fixtures/clients/host.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
 import { validateSandboxName } from "../fixtures/clients/sandbox.ts";
 import { expect, test } from "../fixtures/e2e-test.ts";
-import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compatible.ts";
+import {
+  saveRequestsAndClose,
+  startFakeOpenAiCompatibleServer,
+} from "../fixtures/fake-openai-compatible.ts";
 import { CLI_ENTRYPOINT } from "../fixtures/paths.ts";
 import type { TestProgress } from "../fixtures/progress.ts";
 import type { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.ts";
@@ -364,10 +367,9 @@ test(
       publicHost: "host.openshell.internal",
     });
     await artifacts.writeJson("fake-openai.json", { baseUrl: fake.baseUrl });
-    cleanup.trackDisposable("close fake OpenAI-compatible endpoint", async () => {
-      await artifacts.writeJson("fake-openai-requests.json", fake.requests());
-      await fake.close();
-    });
+    cleanup.trackDisposable("close fake OpenAI-compatible endpoint", () =>
+      saveRequestsAndClose(fake, artifacts, "fake-openai-requests.json"),
+    );
     const siblingInference =
       process.env.NEMOCLAW_AGENT === "hermes"
         ? await startFakeOpenAiCompatibleServer({
@@ -382,10 +384,9 @@ test(
           })
         : null;
     siblingInference &&
-      cleanup.trackDisposable("close sibling OpenAI-compatible endpoint", async () => {
-        await artifacts.writeJson("sibling-openai-requests.json", siblingInference.requests());
-        await siblingInference.close();
-      });
+      cleanup.trackDisposable("close sibling OpenAI-compatible endpoint", () =>
+        saveRequestsAndClose(siblingInference, artifacts, "sibling-openai-requests.json"),
+      );
     cleanup.trackGateway(host, "nemoclaw", {
       artifactName: "cleanup-openshell-gateway-destroy-nemoclaw",
       env: commandEnv(),
