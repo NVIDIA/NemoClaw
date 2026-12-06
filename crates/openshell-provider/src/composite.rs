@@ -100,6 +100,7 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
                         &endpoints,
                         value(desired, "auth_style"),
                         value(desired, "header_name"),
+                        value(desired, "path_template"),
                         Rules::from_fields(value(desired, MCP_POLICY), value(desired, REST_POLICY))?,
                         value(desired, "sandbox_env"),
                     )
@@ -143,6 +144,7 @@ pub(crate) fn validate_api(known: &Row, unknown: &[&str]) -> Result<(), nemoclaw
         "sandbox_env",
         "auth_style",
         "header_name",
+        "path_template",
         "credential_env",
         "binaries_json",
         MCP_POLICY,
@@ -281,6 +283,7 @@ pub(crate) async fn read(
                     for field in [
                         "auth_style",
                         "header_name",
+                        "path_template",
                         "sandbox_env",
                         MCP_POLICY,
                         REST_POLICY,

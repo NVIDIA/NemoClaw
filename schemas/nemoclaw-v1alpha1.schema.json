@@ -163,7 +163,9 @@
       "description": "How an API key is sent.",
       "enum": [
         "bearer",
-        "header"
+        "header",
+        "path",
+        "pathSubtree"
       ],
       "type": "string"
     },
@@ -1521,7 +1523,7 @@
           "properties": {
             "authStyle": {
               "$ref": "#/$defs/ApiAuthStyle",
-              "description": "How the key is sent: bearer, the default, as a bearer token, or header, as the raw value of headerName."
+              "description": "How the key is sent: bearer, the default, as a bearer token; header, as the raw value of headerName; path, in place of {credential} in pathTemplate, which must match the request path exactly; or pathSubtree, the same with any path beneath the template."
             },
             "credential": {
               "$ref": "#/$defs/SecretRef",
@@ -1542,6 +1544,10 @@
             "kind": {
               "const": "api",
               "description": "Integration implementation selected by this definition.",
+              "type": "string"
+            },
+            "pathTemplate": {
+              "description": "The request path that carries the key, such as /bot{credential}: an absolute path with {credential} exactly once. Required for path and pathSubtree.",
               "type": "string"
             },
             "sandboxEnv": {
