@@ -615,6 +615,31 @@ export function reduceOpenClawToolEvidence(
   // Bind the original transcript arguments, result identity, and successful
   // native execution receipt before projecting that target into the same proof
   // path as direct disclosure. Snapshot arguments may be depth-truncated.
+  const nativeExecutionIds = new Map<string, string>();
+  const indexNativeExecutions = (document: unknown): void => {
+    const event = asRecord(document);
+    const data = asRecord(event?.data);
+    if (event?.type !== "trace.artifacts" || !Array.isArray(data?.toolMetas)) return;
+    for (const value of data.toolMetas) {
+      const meta = asRecord(value);
+      const id = normalizedId(meta?.toolCallId);
+      if (
+        !id ||
+        meta?.toolName !== "web_fetch" ||
+        meta.isError !== false ||
+        normalizedUrl(directUrlFrom(meta.meta)) !== expectedUrl
+      )
+        continue;
+      const wrapperIdPart = /^tool_call:(.+):web_fetch:[1-9][0-9]*$/u.exec(id)?.[1];
+      if (!wrapperIdPart || !allowedWrapperIdParts.has(wrapperIdPart)) continue;
+      if (!nativeExecutionIds.has(wrapperIdPart) && nativeExecutionIds.size >= MAX_RECORDS) {
+        addError("native execution receipt limit exceeded");
+        continue;
+      }
+      nativeExecutionIds.set(wrapperIdPart, id);
+    }
+  };
+  trajectoryDocuments.forEach(indexNativeExecutions);
   const projectNativeResult = (document: unknown): void => {
     const root = asRecord(document);
     const message = asRecord(root?.message ?? document);
@@ -627,26 +652,9 @@ export function reduceOpenClawToolEvidence(
     const wrapper = wrapperId ? sessionCalls.get(wrapperId) : undefined;
     const argumentsValue = asRecord(wrapper?.arguments ?? wrapper?.input ?? wrapper?.args);
     const targetArguments = asRecord(argumentsValue?.args);
-    const prefix = wrapperId ? `tool_call:${sanitizeToolCallIdPart(wrapperId)}:web_fetch:` : "";
-    let executionId: string | null = null;
-    for (const trajectory of trajectoryDocuments) {
-      const event = asRecord(trajectory);
-      const data = asRecord(event?.data);
-      if (event?.type !== "trace.artifacts" || !Array.isArray(data?.toolMetas)) continue;
-      for (const value of data.toolMetas) {
-        const meta = asRecord(value);
-        const id = normalizedId(meta?.toolCallId);
-        if (
-          prefix &&
-          id?.startsWith(prefix) &&
-          /^[1-9][0-9]*$/u.test(id.slice(prefix.length)) &&
-          meta?.toolName === "web_fetch" &&
-          meta.isError === false &&
-          normalizedUrl(directUrlFrom(meta.meta)) === expectedUrl
-        )
-          executionId = id;
-      }
-    }
+    const executionId = wrapperId
+      ? nativeExecutionIds.get(sanitizeToolCallIdPart(wrapperId))
+      : undefined;
     if (
       !wrapperId ||
       !wrapper ||

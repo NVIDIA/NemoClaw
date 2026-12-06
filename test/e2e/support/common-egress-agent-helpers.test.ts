@@ -23,207 +23,23 @@ import {
   projectPersonalPublicFetchToolEvidenceArtifact,
   reduceOpenClawToolEvidence,
   type OpenClawAgentAttemptEvidenceOptions,
-  type OpenClawPublicFetchExpectation,
   type OpenClawToolEvidence,
   type PersonalPublicFetchToolEvidenceArtifact,
   validateOpenClawAgentAttemptEvidence,
 } from "../live/common-egress-agent-helpers.ts";
 
-const PUBLIC_FETCH_URL =
-  "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json&test=must-not-remain";
-const PUBLIC_FETCH_EXPECTATION = {
-  content: "United States",
-  url: PUBLIC_FETCH_URL,
-} satisfies OpenClawPublicFetchExpectation;
-const REDUCER_SECRET_SENTINEL = "nvidia-api-key-must-not-remain";
-
-function publicFetchPayload(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    url: PUBLIC_FETCH_URL,
-    finalUrl: PUBLIC_FETCH_URL,
-    status: 200,
-    contentType: "application/json",
-    extractor: "json",
-    externalContent: { untrusted: true, source: "web_fetch", wrapped: true },
-    fetchedAt: "2026-08-17T16:00:00Z",
-    text: '{"entities":{"Q30":{"labels":{"en":{"value":"United States"}}}}}',
-    ...overrides,
-  };
-}
-
-function publicFetchSessionJsonLines(
-  options: {
-    callId?: string;
-    details?: Record<string, unknown>;
-    extraToolArguments?: Record<string, unknown>;
-    extraToolName?: string;
-    isError?: boolean;
-    maxChars?: number | null;
-    payload?: Record<string, unknown>;
-    resultCallId?: string;
-    resultToolName?: string;
-  } = {},
-): string {
-  const callId = options.callId ?? "call-web-fetch-1";
-  const payload = options.payload ?? publicFetchPayload();
-  const maxChars = options.maxChars === undefined ? 8_000 : options.maxChars;
-  const content = [
-    {
-      type: "toolCall",
-      id: callId,
-      name: "web_fetch",
-      arguments: { url: PUBLIC_FETCH_URL, ...(maxChars === null ? {} : { maxChars }) },
-    },
-    ...(options.extraToolName
-      ? [
-          {
-            type: "toolCall",
-            id: "call-extra-1",
-            name: options.extraToolName,
-            arguments: options.extraToolArguments ?? {},
-          },
-        ]
-      : []),
-  ];
-  return [
-    JSON.stringify({ type: "message", message: { role: "assistant", content } }),
-    JSON.stringify({
-      type: "message",
-      message: {
-        role: "toolResult",
-        toolCallId: options.resultCallId ?? callId,
-        toolName: options.resultToolName ?? "web_fetch",
-        content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
-        details: options.details ?? payload,
-        isError: options.isError ?? false,
-      },
-    }),
-  ].join("\n");
-}
-
-function publicFetchTrajectory(extraToolName?: string): string {
-  return JSON.stringify({
-    type: "trace.artifacts",
-    data: {
-      finalStatus: "success",
-      toolMetas: [
-        { toolName: "web_fetch", meta: PUBLIC_FETCH_URL },
-        ...(extraToolName ? [{ toolName: extraToolName, meta: {} }] : []),
-      ],
-    },
-  });
-}
-
-function directPublicFetchTrajectoryWithProjection(): string {
-  const messagesSnapshot = publicFetchSessionJsonLines()
-    .split("\n")
-    .map((line) => (JSON.parse(line) as { message: unknown }).message);
-  return [
-    JSON.stringify({ type: "model.completed", data: { messagesSnapshot } }),
-    publicFetchTrajectory(),
-  ].join("\n");
-}
-
-function progressivePublicFetchSessionJsonLines(
-  options: { maxChars?: number | null; wrapperTargetId?: string } = {},
-): string {
-  const maxChars = options.maxChars === undefined ? 8_000 : options.maxChars;
-  const calls = [
-    { id: "call-search-1", name: "tool_search", arguments: { query: "web fetch" } },
-    {
-      id: "call-describe-1",
-      name: "tool_describe",
-      arguments: { id: "openclaw:core:web_fetch" },
-    },
-    {
-      id: "call-wrapper-1",
-      name: "tool_call",
-      arguments: {
-        id: options.wrapperTargetId ?? "openclaw:core:web_fetch",
-        args: { url: PUBLIC_FETCH_URL, ...(maxChars === null ? {} : { maxChars }) },
-      },
-    },
-  ];
-  return calls
-    .flatMap((call) => [
-      JSON.stringify({
-        type: "message",
-        message: { role: "assistant", content: [{ type: "toolCall", ...call }] },
-      }),
-      JSON.stringify({
-        type: "message",
-        message: {
-          role: "toolResult",
-          toolCallId: call.id,
-          toolName: call.name,
-          content: [{ type: "text", text: "{}" }],
-          isError: false,
-        },
-      }),
-    ])
-    .join("\n");
-}
-
-function progressivePublicFetchTrajectory(
-  options: {
-    maxChars?: number | null;
-    payload?: Record<string, unknown>;
-    projectedParentCallId?: string;
-    projectedTargetName?: string;
-    wrapperTargetId?: string;
-  } = {},
-): string {
-  const payload = options.payload ?? publicFetchPayload();
-  const projectedTargetName = options.projectedTargetName ?? "web_fetch";
-  const maxChars = options.maxChars === undefined ? 8_000 : options.maxChars;
-  const targetArguments = {
-    url: PUBLIC_FETCH_URL,
-    ...(maxChars === null ? {} : { maxChars }),
-  };
-  const sessionMessages = progressivePublicFetchSessionJsonLines(options)
-    .split("\n")
-    .map((line) => (JSON.parse(line) as { message: unknown }).message);
-  const targetCallId = `tool_search_code:${
-    options.projectedParentCallId ?? "call-wrapper-1"
-  }:${projectedTargetName}:1`;
-  const messagesSnapshot = [
-    ...sessionMessages,
-    {
-      role: "assistant",
-      content: [
-        {
-          type: "toolCall",
-          id: targetCallId,
-          name: projectedTargetName,
-          arguments: targetArguments,
-          input: targetArguments,
-        },
-      ],
-    },
-    {
-      role: "toolResult",
-      toolCallId: targetCallId,
-      toolName: projectedTargetName,
-      content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
-      isError: false,
-    },
-  ];
-  return [
-    JSON.stringify({ type: "model.completed", data: { messagesSnapshot } }),
-    JSON.stringify({
-      type: "trace.artifacts",
-      data: {
-        finalStatus: "success",
-        toolMetas: [
-          { toolName: "tool_search", meta: {} },
-          { toolName: "tool_describe", meta: {} },
-          { toolName: projectedTargetName, meta: PUBLIC_FETCH_URL },
-          { toolName: "tool_call", meta: {} },
-        ],
-      },
-    }),
-  ].join("\n");
-}
+import {
+  PUBLIC_FETCH_URL,
+  PUBLIC_FETCH_EXPECTATION,
+  REDUCER_SECRET_SENTINEL,
+  publicFetchPayload,
+  publicFetchSessionJsonLines,
+  publicFetchTrajectory,
+  directPublicFetchTrajectoryWithProjection,
+  progressivePublicFetchSessionJsonLines,
+  progressivePublicFetchTrajectory,
+  nativePublicFetchFixture,
+} from "./common-egress-agent-fixtures.ts";
 
 function publicFetchAttemptValidationOptions(
   overrides: Partial<OpenClawAgentAttemptEvidenceOptions> = {},
@@ -334,12 +150,17 @@ describe("common-egress agent parsing and classification helpers", () => {
     ).toEqual(evidence);
   });
 
-  it("executes the generated reducer script against OpenClaw SQLite session artifacts", () => {
-    const directory = mkdtempSync(join(tmpdir(), "nemoclaw-openclaw-reducer-"));
-    try {
-      const databasePath = join(directory, "openclaw-agent.sqlite");
-      const database = new DatabaseSync(databasePath);
-      database.exec(`
+  it.each(["direct", "native"])(
+    "executes the generated reducer against %s OpenClaw SQLite artifacts",
+    (mode) => {
+      const native = nativePublicFetchFixture();
+      const session = mode === "native" ? native.session() : publicFetchSessionJsonLines();
+      const trajectory = mode === "native" ? native.trajectory() : publicFetchTrajectory();
+      const directory = mkdtempSync(join(tmpdir(), "nemoclaw-openclaw-reducer-"));
+      try {
+        const databasePath = join(directory, "openclaw-agent.sqlite");
+        const database = new DatabaseSync(databasePath);
+        database.exec(`
         CREATE TABLE transcript_events (
           session_id TEXT NOT NULL,
           seq INTEGER NOT NULL,
@@ -353,53 +174,53 @@ describe("common-egress agent parsing and classification helpers", () => {
           PRIMARY KEY (session_id, seq)
         ) STRICT;
       `);
-      const insertTranscript = database.prepare(
-        "INSERT INTO transcript_events (session_id, seq, event_json) VALUES (?, ?, ?)",
-      );
-      const [assistantEvent, toolResultEvent] = publicFetchSessionJsonLines().split("\n");
-      insertTranscript.run("session-under-test", 0, assistantEvent);
-      insertTranscript.run("session-under-test", 1, toolResultEvent);
-      insertTranscript.run("unrelated-session", 0, JSON.stringify({ ignored: true }));
-      database
-        .prepare(
+        const insertTranscript = database.prepare(
+          "INSERT INTO transcript_events (session_id, seq, event_json) VALUES (?, ?, ?)",
+        );
+        session
+          .split("\n")
+          .forEach((event, index) => insertTranscript.run("session-under-test", index, event));
+        insertTranscript.run("unrelated-session", 0, JSON.stringify({ ignored: true }));
+        const insertTrajectory = database.prepare(
           "INSERT INTO trajectory_runtime_events (session_id, seq, event_json) VALUES (?, ?, ?)",
-        )
-        .run("session-under-test", 0, publicFetchTrajectory());
-      database.close();
+        );
+        trajectory
+          .split("\n")
+          .forEach((event, index) => insertTrajectory.run("session-under-test", index, event));
+        database.close();
 
-      const result = spawnSync(
-        process.execPath,
-        [
-          "-e",
-          buildOpenClawToolEvidenceReducerScript(PUBLIC_FETCH_EXPECTATION),
-          databasePath,
-          "session-under-test",
-        ],
-        { encoding: "utf8" },
-      );
+        const result = spawnSync(
+          process.execPath,
+          [
+            "-e",
+            buildOpenClawToolEvidenceReducerScript(PUBLIC_FETCH_EXPECTATION),
+            databasePath,
+            "session-under-test",
+          ],
+          { encoding: "utf8" },
+        );
 
-      expect(result.status, result.stderr).toBe(0);
-      expect(parseOpenClawToolEvidence(result.stdout)).toMatchObject({
-        errors: [],
-        finalStatuses: ["success"],
-        toolCalls: [{ name: "web_fetch", target: { hostname: "www.wikidata.org" } }],
-        toolExecutions: [{ name: "web_fetch", target: { hostname: "www.wikidata.org" } }],
-        toolResults: [{ name: "web_fetch", target: { hostname: "www.wikidata.org" } }],
-        webFetchResults: [
+        expect(result.status, result.stderr).toBe(0);
+        const evidence = parseOpenClawToolEvidence(result.stdout);
+        expect(assessPersonalPublicFetchToolEvidence(evidence)).toMatchObject({
+          matches: true,
+          qualifyingWebFetchResults: 1,
+        });
+        expect(evidence.webFetchResults).toEqual([
           expect.objectContaining({
             expectedContentMatches: true,
             expectedUrlMatches: true,
             paired: true,
             resultSuccess: true,
           }),
-        ],
-      });
-      expect(result.stdout).not.toContain("must-not-remain");
-      expect(result.stdout).not.toContain("United States");
-    } finally {
-      rmSync(directory, { force: true, recursive: true });
-    }
-  });
+        ]);
+        expect(result.stdout).not.toContain("must-not-remain");
+        expect(result.stdout).not.toContain("United States");
+      } finally {
+        rmSync(directory, { force: true, recursive: true });
+      }
+    },
+  );
 
   it("uses a direct-call model snapshot for complete results without granting control tools", () => {
     const evidence = reduceOpenClawToolEvidence(
@@ -493,6 +314,173 @@ describe("common-egress agent parsing and classification helpers", () => {
       unexpectedWebFetchExecutions: 1,
     });
   });
+
+  it("binds native tool_call structured results to original arguments and an execution receipt", () => {
+    const fixture = nativePublicFetchFixture();
+    const evidence = reduceOpenClawToolEvidence(
+      fixture.session(),
+      fixture.trajectory(),
+      PUBLIC_FETCH_EXPECTATION,
+    );
+    expect(assessPersonalPublicFetchToolEvidence(evidence)).toMatchObject({
+      matches: true,
+      qualifyingWebFetchResults: 1,
+      projectedTargetEvidence: true,
+      webFetchCalls: 1,
+      webFetchExecutions: 1,
+    });
+    expect(evidence.errors).toEqual([]);
+    const forbidden = /nvidia-api-key-must-not-remain|must-not-remain|United States|\/w\/api\.php/u;
+    expect(JSON.stringify(evidence)).not.toMatch(forbidden);
+    expect(JSON.stringify(projectPersonalPublicFetchToolEvidenceArtifact(evidence))).not.toMatch(
+      forbidden,
+    );
+  });
+
+  it.each([
+    "wrapper target",
+    "result caller",
+    "result identity",
+    "result source",
+    "result name",
+    "execution caller",
+    "execution error",
+    "execution URL",
+    "wrapper error",
+    "nested error",
+    "request URL",
+    "final URL",
+    "result URL",
+    "HTTP status",
+    "content",
+    "missing maxChars",
+    "oversized maxChars",
+  ])("rejects native tool_call with mismatched %s", (field) => {
+    const fixture = nativePublicFetchFixture();
+    switch (field) {
+      case "wrapper target":
+        fixture.call.arguments.id = "openclaw:core:exec";
+        break;
+      case "result caller":
+        fixture.result.toolCallId = "another-call";
+        break;
+      case "result identity":
+        fixture.result.details.tool.id = "openclaw:core:exec";
+        break;
+      case "result source":
+        fixture.result.details.tool.source = "plugin";
+        break;
+      case "result name":
+        fixture.result.details.tool.name = "exec";
+        break;
+      case "execution caller":
+        fixture.receipt.toolCallId = "tool_call:another-call:web_fetch:1";
+        break;
+      case "execution error":
+        fixture.receipt.isError = true;
+        break;
+      case "execution URL":
+        fixture.receipt.meta = "https://example.com/";
+        break;
+      case "wrapper error":
+        fixture.result.isError = true;
+        break;
+      case "nested error":
+        fixture.result.details.result.isError = true;
+        break;
+      case "request URL":
+        fixture.call.arguments.args.url = "https://example.com/";
+        break;
+      case "final URL":
+        fixture.result.details.result.details.finalUrl = "https://example.com/";
+        break;
+      case "result URL":
+        fixture.result.details.result.details.url = "https://example.com/";
+        break;
+      case "HTTP status":
+        fixture.result.details.result.details.status = 503;
+        break;
+      case "content":
+        fixture.result.details.result.details.text = "wrong content";
+        break;
+      case "missing maxChars":
+        Reflect.deleteProperty(fixture.call.arguments.args, "maxChars");
+        break;
+      case "oversized maxChars":
+        fixture.call.arguments.args.maxChars = 8001;
+        break;
+    }
+    const evidence = reduceOpenClawToolEvidence(
+      fixture.session(),
+      fixture.trajectory(),
+      PUBLIC_FETCH_EXPECTATION,
+    );
+    expect(assessPersonalPublicFetchToolEvidence(evidence).matches).toBe(false);
+  });
+
+  it("rejects another wrapped request when its result is absent from the snapshot", () => {
+    const fixture = nativePublicFetchFixture();
+    const otherCall = {
+      ...fixture.call,
+      id: "another-wrapper",
+      arguments: {
+        id: "openclaw:core:web_fetch",
+        args: { url: "https://example.com/", maxChars: 8000 },
+      },
+    };
+    const session = [
+      fixture.session(),
+      JSON.stringify({ message: { role: "assistant", content: [otherCall] } }),
+    ].join("\n");
+    const evidence = reduceOpenClawToolEvidence(
+      session,
+      fixture.trajectory(),
+      PUBLIC_FETCH_EXPECTATION,
+    );
+    expect(evidence.unexpectedWebFetchCalls).toBe(1);
+    expect(assessPersonalPublicFetchToolEvidence(evidence).matches).toBe(false);
+  });
+
+  it.each([
+    {
+      name: "both receipts present",
+      firstReceiptId: "tool_call:call-wrapper-first:web_fetch:1",
+      matches: true,
+      results: 2,
+    },
+    {
+      name: "one unrelated receipt",
+      firstReceiptId: "tool_call:another-wrapper:web_fetch:1",
+      matches: false,
+      results: 1,
+    },
+  ])(
+    "binds each native wrapper to its own indexed receipt: $name",
+    ({ firstReceiptId, matches, results }) => {
+      const first = nativePublicFetchFixture("call-wrapper-first");
+      const second = nativePublicFetchFixture("call-wrapper-second");
+      first.receipt.toolCallId = firstReceiptId;
+      const session = [first.session(), second.session()].join("\n");
+      const trajectory = [
+        JSON.stringify({
+          type: "model.completed",
+          data: { messagesSnapshot: [...first.messagesSnapshot(), ...second.messagesSnapshot()] },
+        }),
+        JSON.stringify({
+          type: "trace.artifacts",
+          data: {
+            finalStatus: "success",
+            toolMetas: [...first.toolMetas(), ...second.toolMetas()],
+          },
+        }),
+      ].join("\n");
+      const evidence = reduceOpenClawToolEvidence(session, trajectory, PUBLIC_FETCH_EXPECTATION);
+      expect(assessPersonalPublicFetchToolEvidence(evidence)).toMatchObject({
+        matches,
+        qualifyingWebFetchResults: results,
+      });
+    },
+  );
 
   it("accepts a progressive Tool Search wrapper only with projected web_fetch proof", () => {
     const evidence = reduceOpenClawToolEvidence(

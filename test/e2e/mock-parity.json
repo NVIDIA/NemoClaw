@@ -604,7 +604,6 @@
         "test/onboarding/onboard-policy-suggestions.test.ts",
         "test/e2e/support/workflow-plan.test.ts",
         "test/e2e/support/common-egress-agent-helpers.test.ts",
-        "test/e2e/support/common-egress-native-fetch.test.ts",
         "test/e2e/support/common-egress-agent-retry.test.ts",
         "test/e2e/support/unavailable-search-reply.test.ts",
         "test/e2e/support/openclaw-agent-assertion.test.ts",
