@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   HERMES_HOSTED_REBUILD_COMMAND_TIMEOUT_MS,
   ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
@@ -30,6 +30,45 @@ import {
   requireLivePrerequisites,
 } from "./inference-routing-helpers.ts";
 import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
+
+// Pass only the fixture fingerprint into the replacement. Never print config or dotenv values.
+const REPLACEMENT_CREDENTIAL_PROBE = `
+import hashlib, os, stat, sys
+import yaml
+
+LIMIT = 1024 * 1024
+
+def read_checked(directory, name, width, digest):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
+            raise ValueError()
+        data = stream.read(LIMIT + 1)
+    if len(data) != info.st_size or len(data) > LIMIT:
+        raise ValueError()
+    for offset in range(len(data) - width + 1):
+        if hashlib.sha256(data[offset:offset + width]).digest() == digest:
+            raise ValueError()
+    return data
+
+try:
+    digest, width, home = sys.argv[1:]
+    digest, width = bytes.fromhex(digest), int(width)
+    directory = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        config = yaml.safe_load(read_checked(directory, "config.yaml", width, digest))
+        read_checked(directory, ".env", width, digest)
+    finally:
+        os.close(directory)
+    provider = "compatible-endpoint"
+    custom, = [entry for entry in config["custom_providers"] if isinstance(entry, dict) and entry.get("name") == provider]
+    reference = "\${COMPATIBLE_API_KEY}"
+    if any(slot["api_key"] != reference for slot in (config["model"], config["providers"][provider], custom)):
+        raise ValueError()
+except Exception:
+    sys.exit("Unexpected Hermes replacement credential state")
+`;
 
 export async function exerciseHermesHostedRebuild({
   artifacts,
@@ -66,7 +105,12 @@ export async function exerciseHermesHostedRebuild({
     requireAuthModels: true,
   });
   cleanup.add("save hosted Hermes requests and close the endpoint", () =>
-    saveRequestsAndClose(endpoint, artifacts, "hermes-hosted-rebuild-requests.json"),
+    saveRequestsAndClose(
+      endpoint,
+      artifacts,
+      "hermes-hosted-rebuild-requests.json",
+      "post-history",
+    ),
   );
   const tunnel = await startPublicMcpHttpsTunnel({
     cleanup,
@@ -179,6 +223,25 @@ export async function rebuildHermesCustomBaseline({
     timeoutMs: 10_000,
   });
   assert.notEqual(replacementId, baselineId, "Hermes rebuild retained the baseline container");
+  const credentialState = await sandbox.exec(
+    sandboxName,
+    [
+      "/opt/hermes/.venv/bin/python3",
+      "-IB",
+      "-c",
+      REPLACEMENT_CREDENTIAL_PROBE,
+      createHash("sha256").update(apiKey).digest("hex"),
+      String(Buffer.byteLength(apiKey)),
+      "/sandbox/.hermes",
+    ],
+    {
+      artifactName: "hermes-custom-replacement-credentials",
+      env: hermesSandboxEnv(sandboxName),
+      redactionValues,
+      timeoutMs: 30_000,
+    },
+  );
+  expectExitZero(credentialState, "verify restored Hermes hosted credential references");
   await expectHermesEndpointTurn({
     sandbox,
     sandboxName,

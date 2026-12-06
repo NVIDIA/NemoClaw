@@ -33,6 +33,13 @@ For a managed LangChain Deep Agents Code sandbox recreated for a verified provid
 
 <AgentOnly variant="openclaw">
 
+Before OpenClaw parses, verifies, or restores a backup, it creates one bounded, validated archive copy.
+It stages restored files in the destination filesystem and publishes them only after restoration completes.
+If validation or extraction fails before publication, NemoClaw leaves an existing destination unchanged.
+It removes an empty destination it created when staging cleanup succeeds.
+Absolute links within archived OpenClaw state resolve within the restored copy.
+NemoClaw rejects a backup when a hard link is an ancestor or descendant of its regular-file target.
+
 NemoClaw checks restored OpenClaw state before running the pinned `2026.9.5` and `2026.9.7` migration runtimes.
 It runs each runtime only when the database schemas and recorded writer version are compatible with that runtime.
 It skips an intermediate runtime when the restored state is too new for it.

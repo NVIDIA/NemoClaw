@@ -27,6 +27,8 @@ Treat these as separate states:
 
 - Use the requested version. Generate the plan with `--version vX.Y.Z`; never infer a bump.
 - Tag only the candidate captured in the plan.
+- Select previous releases from `main` history. Tags on unrelated histories do not change release order;
+  an existing requested tag name still blocks publication regardless of its history.
 - By default, plan `origin/main` without an exception. For urgent QA qualification, a maintainer may
   select a historical ancestor with `--candidate <full-sha> --exception <reason>`.
 - Require the release entry for a current-main plan. A historical plan records its explicit

@@ -33,7 +33,7 @@ export interface FakeOpenAiCompatibleRequest {
   readonly forbiddenMarkerMatches?: number;
   /** Presence only; the configured non-secret canary is never persisted. */
   readonly requestCanaryPresent?: boolean;
-  /** Digest of the per-turn marker from the latest user message in a hosted Hermes probe. */
+  /** Digest of the per-turn marker from the latest user message in a Hermes probe. */
   readonly hermesTurnDigest?: string;
   readonly toolResultPresent?: boolean;
 }
@@ -222,10 +222,22 @@ export async function saveRequestsAndClose(
   fixture: FakeOpenAiCompatibleServer | undefined,
   artifacts: Pick<ArtifactSink, "writeJson">,
   filename: string,
+  format: "requests" | "post-history" = "requests",
 ): Promise<void> {
   const failures: unknown[] = [];
   try {
-    await artifacts.writeJson(filename, fixture?.requests() ?? []);
+    if (format === "post-history") {
+      const { requests, posts } = fixture?.requestHistory() ?? { requests: [], posts: [] };
+      await artifacts.writeJson(filename, {
+        requests,
+        posts: posts.map((receipt, index) => ({
+          postSequence: index + 1,
+          status: receipt === undefined ? "pending" : "completed",
+        })),
+      });
+    } else {
+      await artifacts.writeJson(filename, fixture?.requests() ?? []);
+    }
   } catch (error) {
     failures.push(error);
   } finally {

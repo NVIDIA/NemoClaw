@@ -12,21 +12,17 @@ import {
 import { buildE2eWorkflowPlan } from "../../../tools/e2e/workflow-plan.mts";
 import { readFreeStandingJobsInventory } from "../../../tools/e2e/workflow-boundary.mts";
 import { DEFAULT_CLOUD_MODEL } from "../../../src/lib/inference/config.ts";
+import type { FakeOpenAiCompatibleRequest } from "../fixtures/fake-openai-compatible.ts";
+import { evidenceDigest } from "../lib/fake-openai-evidence.mts";
 import { PUBLIC_NVIDIA_SWITCH_MODEL } from "../live/public-nvidia-switch-provider.ts";
 
 // Parse the shared workflow inventory during collection so each test measures selection.
 readFreeStandingJobsInventory();
 
-async function runNativeBaselineProbes() {
+async function loadNativeBaselineScenario() {
   const register = vi.fn();
-  const trackDisposable = vi.fn();
-  const fixture = {
-    requests: vi.fn().mockReturnValue([]),
-    close: vi.fn().mockResolvedValue(undefined),
-  };
-  const artifacts = { target: { declare: vi.fn() }, writeJson: vi.fn() };
+  const startFixture = vi.fn();
   const stop = new Error("both native-local probes reached");
-  const probe = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(stop);
   const route = {
     exitCode: 0,
     stdout: "Provider: compatible-endpoint\nModel: hermes-inference-switch-baseline-model",
@@ -36,7 +32,7 @@ async function runNativeBaselineProbes() {
   vi.doMock("../fixtures/e2e-test.ts", () => ({ expect, test: register }));
   vi.doMock("../fixtures/fake-openai-compatible.ts", async (original) => ({
     ...(await original<typeof import("../fixtures/fake-openai-compatible.ts")>()),
-    startFakeOpenAiCompatibleServer: () => fixture,
+    startFakeOpenAiCompatibleServer: startFixture,
   }));
   vi.doMock("../live/hermes-inference-switch-helpers.ts", async (original) => ({
     ...(await original<typeof import("../live/hermes-inference-switch-helpers.ts")>()),
@@ -44,26 +40,14 @@ async function runNativeBaselineProbes() {
     useLocalHermesInferenceBaseline: () => true,
     installHermes: () => route,
     expectAuthenticatedBaselineInventoryRequest: vi.fn(),
-    expectHermesEndpointTurn: probe,
+    registryState: () => {
+      throw stop;
+    },
     SWITCH_PROVIDER: "nvidia-prod",
   }));
   try {
     await import("../live/hermes-inference-switch.test.ts");
-    const scenario = register.mock.calls[0]![2];
-    await expect(
-      scenario({
-        artifacts,
-        cleanup: { trackGateway: vi.fn(), trackSandbox: vi.fn(), trackDisposable },
-        host: { command: () => route, recordSandboxContainerDiscoveryOnFailure: vi.fn() },
-        progress: { phase: vi.fn() },
-        runtimeProvider: { requireAvailable: vi.fn() },
-        secrets: { required: () => "nvapi-fixture" },
-      }),
-    ).rejects.toBe(stop);
-    const cleanup = trackDisposable.mock.calls.find(
-      ([name]) => name === "close Hermes inference switch baseline fixture",
-    )![1];
-    return { probe, cleanup, fixture, artifacts };
+    return { scenario: register.mock.calls[0]![2], startFixture, stop, route };
   } finally {
     vi.doUnmock("../fixtures/e2e-test.ts");
     vi.doUnmock("../fixtures/fake-openai-compatible.ts");
@@ -72,14 +56,80 @@ async function runNativeBaselineProbes() {
   }
 }
 
+// Load the live registration once, outside the time budget for each transport check.
+const { scenario: nativeScenario, startFixture, stop, route } = await loadNativeBaselineScenario();
+
+async function runNativeBaselineProbes() {
+  const trackDisposable = vi.fn();
+  const arrivals: FakeOpenAiCompatibleRequest[] = [];
+  const fixture = {
+    requests: vi.fn(() => arrivals),
+    postArrivals: () => arrivals,
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+  const artifacts = { target: { declare: vi.fn() }, writeJson: vi.fn() };
+  const refused = { exitCode: 7, stdout: "", stderr: "ECONNREFUSED" };
+  const completedTurn = async (_name: string, script: string) => {
+    const body = JSON.parse(script.match(/ -d '([^']+)'$/u)![1]!);
+    const marker = body.messages.at(-1).content.match(/hermes-turn-([a-f0-9]{32})/u)?.[1];
+    arrivals.push({
+      method: "POST",
+      path: "/v1/chat/completions",
+      auth: "ok",
+      model: body.model,
+      bodyBytes: 1,
+      hermesTurnDigest: evidenceDigest(marker),
+    });
+    return {
+      exitCode: 0,
+      stdout: JSON.stringify({ model: body.model, choices: [{ message: { content: "PONG" } }] }),
+      stderr: "",
+    };
+  };
+  const execShell = vi
+    .fn(completedTurn)
+    .mockResolvedValueOnce(refused)
+    .mockImplementationOnce(completedTurn)
+    .mockResolvedValueOnce(refused)
+    .mockImplementationOnce(completedTurn);
+  startFixture.mockReturnValueOnce(fixture);
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    vi.setTimerTickMode("nextTimerAsync");
+    await expect(
+      nativeScenario({
+        artifacts,
+        cleanup: { trackGateway: vi.fn(), trackSandbox: vi.fn(), trackDisposable },
+        host: { command: () => route, recordSandboxContainerDiscoveryOnFailure: vi.fn() },
+        sandbox: { execShell },
+        progress: { phase: vi.fn() },
+        runtimeProvider: { requireAvailable: vi.fn() },
+        secrets: { required: () => "nvapi-fixture" },
+      }),
+    ).rejects.toBe(stop);
+    const cleanup = trackDisposable.mock.calls.find(
+      ([name]) => name === "close Hermes inference switch baseline fixture",
+    )![1];
+    return { cleanup, fixture, artifacts };
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
 describe("inference-switch catalogue boundary", () => {
   it("keeps bounded retries for both native-local NVIDIA probes", async () => {
-    const { probe } = await runNativeBaselineProbes();
-    expect(
-      probe.mock.calls.map(([options]) => [options.artifactName, options.attempts ?? 3]),
-    ).toEqual([
-      ["hermes-native-local-startup", 3],
-      ["hermes-native-local-after-model-switch", 3],
+    const { artifacts } = await runNativeBaselineProbes();
+    const recovered = expect.objectContaining({
+      maxAttempts: 3,
+      outcome: "passed-after-retry",
+      attempts: [
+        { attempt: 1, outcome: "failed", failureClass: "transient-external", retryScheduled: true },
+        { attempt: 2, outcome: "passed", retryScheduled: false },
+      ],
+    });
+    expect(artifacts.writeJson.mock.calls).toEqual([
+      ["retry/hermes-native-local-startup.json", recovered],
+      ["retry/hermes-native-local-after-model-switch.json", recovered],
     ]);
   });
 
@@ -155,6 +205,28 @@ describe("inference-switch catalogue boundary", () => {
       { executionId: "inference-routing-default-docker", cloudflared: true },
       { executionId: "inference-routing-default-podman", cloudflared: true },
     ]);
+  });
+
+  it("selects both hosted routing and native switch targets for an endpoint-turn-only change", () => {
+    const plan = buildE2eWorkflowPlan(
+      {},
+      {
+        changedFiles: ["test/e2e/live/hermes-endpoint-turn.ts"],
+        gatewayRuntimes: ["docker", "podman"],
+      },
+    );
+    expect(
+      Object.values(plan.catalogueMatrices)
+        .flat()
+        .map((row) => row.execution_id),
+    ).toEqual(
+      expect.arrayContaining([
+        "hermes-inference-switch-native-nvidia-docker",
+        "hermes-inference-switch-native-nvidia-podman",
+        "inference-routing-default-docker",
+        "inference-routing-default-podman",
+      ]),
+    );
   });
 
   it("selects native-local enforcement coverage when IPv6 evidence changes (#13544)", () => {

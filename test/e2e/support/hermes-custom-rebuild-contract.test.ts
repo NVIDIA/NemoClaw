@@ -1,17 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { text } from "node:stream/consumers";
 import { describe, expect, it, vi } from "vitest";
 
 import { usesCustomNativeOnboarding } from "../../../src/lib/inference/native-provider/custom-setup.ts";
 import { applyHermesManagedRoute } from "../../../src/lib/hermes-managed-route.ts";
+import { ArtifactSink } from "../fixtures/artifacts.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import type { SandboxClient } from "../fixtures/clients/sandbox.ts";
 import {
+  saveRequestsAndClose,
   startFakeOpenAiCompatibleServer,
   type FakeOpenAiCompatibleRequest,
 } from "../fixtures/fake-openai-compatible.ts";
@@ -91,9 +96,7 @@ function harness(
     requests.push(...(operation === "rebuild" ? (options.rebuildPosts ?? []) : []));
     return options[operation] ?? result();
   });
-  const exec = vi.fn<SandboxClient["exec"]>(async () =>
-    result(0, "172.19.0.1 STREAM host.openshell.internal\n"),
-  );
+  const exec = vi.fn<SandboxClient["exec"]>().mockResolvedValue(result(0, ""));
   const execShell = vi
     .fn<SandboxClient["execShell"]>()
     .mockImplementationOnce(async (_name, script) => {
@@ -148,6 +151,7 @@ function harness(
   const writeJson = vi.fn().mockResolvedValue("receipt.json");
   return {
     command,
+    exec,
     runtimeCommand,
     execShell,
     operations,
@@ -265,12 +269,95 @@ describe("Hermes custom hosted rebuild evidence", () => {
       h.runtimeCommand.mock.invocationCallOrder[1]!,
     );
     expect(h.runtimeCommand.mock.invocationCallOrder[1]).toBeLessThan(
+      h.exec.mock.invocationCallOrder[0]!,
+    );
+    expect(h.exec.mock.invocationCallOrder[0]).toBeLessThan(
       h.execShell.mock.invocationCallOrder[1]!,
     );
+    const [name, probe, inspection] = h.exec.mock.calls[0]!;
+    expect(name).toBe(CUSTOM_SANDBOX);
+    expect(probe.at(-1)).toBe("/sandbox/.hermes");
+    expect(probe.join(" ")).not.toContain("fixture-key");
+    expect(inspection!.env).not.toHaveProperty("COMPATIBLE_API_KEY");
     expect(setup!.timeoutMs).toBe(ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS);
     expect(h.command.mock.calls[1]![2]!.timeoutMs).toBe(20 * 60_000);
     expect(h.execShell.mock.calls.map((call) => call[2]!.timeoutMs)).toEqual([150_000, 150_000]);
   });
+
+  const reference = "${COMPATIBLE_API_KEY}";
+  const configWith = (model = reference, provider = reference, custom = reference) =>
+    JSON.stringify({
+      model: { api_key: model },
+      providers: { "compatible-endpoint": { api_key: provider } },
+      custom_providers: [{ name: "compatible-endpoint", api_key: custom }],
+    });
+
+  it.skipIf(process.platform === "win32").for([
+    { state: "references", config: configWith(), env: "API_SERVER_KEY=synthetic", status: 0 },
+    {
+      state: "plaintext in dotenv",
+      config: configWith(),
+      env: "OTHER=prefix-fixture-key-suffix",
+      status: 1,
+    },
+    {
+      state: "plaintext in YAML comment",
+      config: configWith() + "\n# fixture-key",
+      env: "",
+      status: 1,
+    },
+    { state: "wrong model reference", config: configWith("missing"), env: "", status: 1 },
+    { state: "raw model key", config: configWith("fixture-key"), env: "", status: 1 },
+    {
+      state: "wrong provider reference",
+      config: configWith(reference, "missing"),
+      env: "",
+      status: 1,
+    },
+    {
+      state: "wrong custom reference",
+      config: configWith(reference, reference, "missing"),
+      env: "",
+      status: 1,
+    },
+    { state: "malformed YAML", config: "[private fixture data", env: "", status: 1 },
+    {
+      state: "oversized dotenv",
+      config: configWith(),
+      env: "x".repeat(1024 * 1024 + 1),
+      status: 1,
+    },
+  ])(
+    "checks replacement $state before the first turn without logging file contents",
+    async ({ config, env, status }, { onTestFinished }) => {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-hosted-state-"));
+      onTestFinished(() => fs.rmSync(home, { recursive: true, force: true }));
+      fs.writeFileSync(path.join(home, "config.yaml"), config);
+      fs.writeFileSync(path.join(home, ".env"), env);
+      const h = harness();
+      const inspect = vi.fn((command: string[]) =>
+        spawnSync("python3", [...command.slice(1, -1), home], {
+          encoding: "utf8",
+          timeout: 10_000,
+        }),
+      );
+      h.exec.mockImplementationOnce(async (_name, command) => {
+        const probe = inspect(command);
+        return result(probe.status ?? 2, probe.stdout);
+      });
+      const passed = await h.run().then(
+        () => true,
+        () => false,
+      );
+      expect(inspect).toHaveBeenCalledOnce();
+      const probe = inspect.mock.results[0]!.value;
+      expect(probe.status).toBe(status);
+      expect(probe.stdout).toBe("");
+      expect(["", "Unexpected Hermes replacement credential state\n"]).toContain(probe.stderr);
+      expect(passed).toBe(status === 0);
+      expect(h.operations.includes("post")).toBe(status === 0);
+    },
+  );
 
   it("rejects a successful rebuild that keeps the authenticated baseline container", async () => {
     const h = harness({
@@ -318,6 +405,22 @@ describe("Hermes custom hosted rebuild evidence", () => {
     });
     await expect(h.run()).rejects.toThrow("hermes-custom-after-rebuild");
     expect(h.operations).toEqual(["configure", "baseline", "rebuild", "post"]);
+    expect(h.writeJson).toHaveBeenLastCalledWith(
+      "retry/hermes-custom-after-rebuild.json",
+      expect.objectContaining({
+        outcome: "failed-no-retry",
+        attempts: [
+          { attempt: 1, outcome: "failed", failureClass: "deterministic", retryScheduled: false },
+        ],
+      }),
+    );
+  });
+
+  it("rejects a second rebuild POST that fails before a successful replacement probe", async () => {
+    const h = harness({
+      rebuildPosts: [authenticatedRequest, { ...authenticatedRequest, rejectedStatus: 401 }],
+    });
+    await expect(h.run()).rejects.toThrow("hermes-custom-after-rebuild");
   });
 
   it("requires a fresh probe POST after an authenticated first POST during rebuild", async () => {
@@ -627,6 +730,35 @@ describe("Hermes custom hosted rebuild evidence", () => {
       await fixture.close();
       progress.stop();
     }
+  });
+
+  it("saves an unfinished earlier POST in the hosted teardown artifact", async ({
+    onTestFinished,
+  }) => {
+    const progress = startTestProgress("hosted teardown", ["serve endpoint", "save receipts"], {
+      logLine: () => {},
+    });
+    onTestFinished(() => progress.stop());
+    const artifactRoot = fs.mkdtempSync(path.join(os.tmpdir(), "hermes-hosted-artifacts-"));
+    onTestFinished(() => fs.rmSync(artifactRoot, { recursive: true, force: true }));
+    const fixture = await startFakeOpenAiCompatibleServer({ progress });
+    onTestFinished(() => fixture.close());
+    const chat = { ...authenticatedRequest, hermesTurnDigest: evidenceDigest("replacement") };
+    fs.writeFileSync(
+      fixture.requestsFile,
+      JSON.stringify({ postArrival: 1 }) + "\n" + postHistoryRow(chat, 1),
+    );
+    const artifacts = new ArtifactSink(artifactRoot);
+    const filename = "hermes-hosted-rebuild-requests.json";
+    await saveRequestsAndClose(fixture, artifacts, filename, "post-history");
+    expect(fs.existsSync(fixture.requestsFile)).toBe(false);
+    expect(JSON.parse(fs.readFileSync(artifacts.pathFor(filename), "utf8"))).toMatchObject({
+      requests: [{ postSequence: 2, hermesTurnDigest: chat.hermesTurnDigest }],
+      posts: [
+        { postSequence: 1, status: "pending" },
+        { postSequence: 2, status: "completed" },
+      ],
+    });
   });
 
   it("rejects a POST receipt missing only the forbidden-marker count", async () => {

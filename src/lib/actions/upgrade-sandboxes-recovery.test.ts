@@ -16,6 +16,7 @@ import * as sandboxList from "../openshell-sandbox-list";
 import * as sandboxVersion from "../sandbox/version";
 import * as registry from "../state/registry";
 import * as sandboxState from "../state/sandbox";
+import * as rebuildRecreateJournal from "./sandbox/rebuild-recreate-journal";
 import { upgradeSandboxes, upgradeSandboxesDependencies } from "./upgrade-sandboxes";
 
 type UpgradeSandboxes = typeof upgradeSandboxes;
@@ -899,6 +900,53 @@ exit ${probeStatus}
     );
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("destroy` to clear"));
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("onboard` to rebuild"));
+  });
+
+  it("points an orphan with an interrupted rebuild backup to rebuild, not destroy (#14323)", async () => {
+    const harness = createRecoveryHarness(["upg-old"], {
+      liveOutput: "other-box Ready",
+    });
+    vi.stubEnv("NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE", "0");
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockImplementation(
+      (name) => ({
+        kind: name === "upg-old" ? "resumable" : "none",
+      }),
+    );
+
+    await expect(harness.upgradeSandboxes({ auto: true })).resolves.toBeUndefined();
+
+    expect(harness.rebuildSpy).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("were not found on their recorded gateway: upg-old"),
+    );
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("`nemoclaw upg-old rebuild --yes` to recreate it from that backup"),
+    );
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("destroy` to clear"));
+  });
+
+  it("scopes destroy advice to orphans without an interrupted rebuild backup (#14323)", async () => {
+    const harness = createRecoveryHarness(["upg-old", "gone-box"], {
+      liveOutput: "other-box Ready",
+    });
+    vi.stubEnv("NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE", "0");
+    vi.spyOn(rebuildRecreateJournal, "classifyRetainedRebuildRecovery").mockImplementation(
+      (name) => ({
+        kind: name === "upg-old" ? "resumable" : "none",
+      }),
+    );
+
+    await expect(harness.upgradeSandboxes({ auto: true })).resolves.toBeUndefined();
+
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("`nemoclaw upg-old rebuild --yes` to recreate it from that backup"),
+    );
+    expect(console.log).toHaveBeenCalledWith(
+      expect.stringContaining("For gone-box: their gateway registration"),
+    );
+    expect(console.log).not.toHaveBeenCalledWith(
+      expect.stringMatching(/For [^:]*upg-old[^:]*: their gateway/),
+    );
   });
 
   it("does not double-report an unknown-version orphan under the Unknown version list (#6520)", async () => {

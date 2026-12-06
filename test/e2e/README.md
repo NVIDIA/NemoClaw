@@ -175,7 +175,7 @@ for both onboarding calls, rebuild, restart, consumer, credential scan and sibli
 denial. Each routing job reserves 321 minutes across the original 75-minute suite,
 both DCode scenarios and the 78-minute hosted Hermes rebuild. The Hermes budget
 includes tunnel setup, 40 minutes for fresh onboarding, 20 minutes for rebuild,
-two 150-second turns, and ten minutes for prerequisites, the two ten-second container ID lookups, and diagnostics.
+two 150-second turns, and ten minutes for prerequisites, the two ten-second container ID lookups, the thirty-second credential inspection, and diagnostics.
 Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main`, so
 a candidate's job-timeout change applies only after it reaches that commit.
 The protected managed-image GPU job allows 90 minutes, with 60 minutes for setup and providers,
@@ -198,7 +198,6 @@ The install refuses package removals, preserving the runner's Docker and contain
   It selects targets and jobs that own changed files, then publishes the `Relevant E2E` check.
   It also supports trusted manual dispatches for the latest PR commit.
   Full manual runs dispatched against `main` publish the `Release qualification` check for the candidate commit SHA.
-  Each trusted push to `main` selects the CPU-only `jetson-nvmap-gpu` proof.
 - `.github/workflows/hosted-runner-recovery.yaml` evaluates first-attempt
   failures from approved `main` workflows and requests one full rerun only when
   every non-passing job has authenticated GitHub-hosted runner-loss evidence.
@@ -521,9 +520,9 @@ selecting a shipped-agent catalog does not qualify Pi.
 
 ### Hermes Custom-Route Rebuild
 
-The Docker and Podman variants of `inference-routing` run the Hermes custom rebuild with the workflow's verified Cloudflare Tunnel binary. Each run starts an authenticated endpoint on loopback and exposes it over HTTPS. The test records the container ID for the named sandbox before its baseline chat, then rebuilds without a host `COMPATIBLE_API_KEY`. Before the replacement chat, the same sandbox name must resolve to a different container ID.
+The Docker and Podman variants of `inference-routing` run the Hermes custom rebuild with the workflow's verified Cloudflare Tunnel binary. Each run starts an authenticated endpoint on loopback and exposes it over HTTPS. The test records the container ID for the named sandbox before its baseline chat, then rebuilds without a host `COMPATIBLE_API_KEY`. Before the replacement chat, the same sandbox name must resolve to a different container ID. A read-only probe checks that the model and both compatible provider entries in the replacement still use the literal `${COMPATIBLE_API_KEY}` reference. It scans `config.yaml` and `.env` for the fixture key using its fingerprint. The probe exits with a generic error if it finds the key, cannot read either file, or a file exceeds 1 MiB.
 
-Both the baseline and replacement turns must return a visible `PONG`. A fresh, non-secret ID in each prompt ties the turn to a POST at the expected host and chat path. Every POST from the start of that probe through the matching receipt must authenticate for the selected model and contain none of the fixture's three markers in its request target, header values or body: the literal `${COMPATIBLE_API_KEY}`, the `openshell:resolve:env:` prefix, or the `sk-OPENSHELL-PROXY-REWRITE` sentinel. The test also checks the first POST received since the rebuild began, including any startup request. An inventory GET or a later successful retry cannot satisfy the check. Teardown saves the request receipts, closes the tunnel and fixture, and verifies that the sandbox is gone.
+Both the baseline and replacement turns must return a visible `PONG`. A fresh, non-secret ID in each prompt ties the turn to a POST at the expected host and chat path. For the baseline, the check starts when the probe begins. For the replacement, it starts when the rebuild begins and includes startup traffic. Every POST through the matching receipt must authenticate for the selected model and contain none of the fixture's three markers in its request target, header values or body: the literal `${COMPATIBLE_API_KEY}`, the `openshell:resolve:env:` prefix, or the `sk-OPENSHELL-PROXY-REWRITE` sentinel. The retry artifact records a successful phase only after the matching POST passes these checks. An inventory GET or a later successful retry cannot satisfy the check. The teardown artifact lists completed requests and every POST in arrival order. Each POST has a sequence number and a status, so a request with an unfinished body is still visible after the fixture closes. Teardown also closes the tunnel and verifies that the sandbox is gone.
 
 ### Hermes NVIDIA Stripped-State Recovery
 
@@ -643,7 +642,7 @@ If CI starts before the approved artifact exists, wait for the admission workflo
 SDK job, then rerun CI. Changed or revoked approval cannot reuse the older artifact.
 
 The protected runtime controller uses candidate approval for source projection as described under [Push and Manual PR E2E](#push-and-manual-pr-e2e).
-Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to the Jetson operator.
+Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to an external operator.
 Those boundaries require their own supported implementation and validation.
 Passing the hash check is not full E2E qualification.
 
@@ -651,8 +650,7 @@ Unchanged runs pass the selected base revision and complete cohort receipt to ev
 Changed-input runs pass the authenticated candidate catalog separately to those consumers.
 The candidate CLI artifact cannot contain the catalog.
 The GitHub token remains available only to the trusted planner and is not included in the candidate CLI artifact.
-The manual E2E planner still selects the AMD64 candidate catalog and does not dispatch changed-input PR runs to Jetson.
-The trusted publication job reports this exclusion before the Jetson job is skipped.
+The manual E2E planner selects the AMD64 candidate catalog.
 
 The same-repository `Images / Build, Test, and Publish Managed Images` PR workflow also runs the
 OpenClaw managed-image MCP discovery and lifecycle scope in two independent matrix jobs. Each job
@@ -1235,7 +1233,7 @@ The native NVIDIA variant uses its existing public credential before and after s
 The interactive policy-preset sequencing fixture uses the same public HTTPS transport and retains its Personal shared-route assertions.
 Route assertions use JSON fields so terminal column alignment does not affect the result.
 Hermes inference-switch installation uses an authenticated local fixture before its model-only switch.
-The baseline model expectation comes from the environment passed to installation.
+The baseline model expectation comes from the environment passed to installation. Before and after the model switch, each probe attempt sends a fresh turn ID. The fixture must receive an authenticated POST for the attempt that returns PONG.
 The native NVIDIA variant then switches to the public endpoint with its public credential.
 Its sandbox inference and Hermes API probes retain response bodies and record curl's HTTP status separately in stderr.
 HTTP 408, 429, and 5xx responses can use the existing three-attempt limit with five seconds between attempts.
@@ -2258,18 +2256,6 @@ declaration path, loopback endpoint parsing, port checks, and conflict checks.
 An unavailable resolver or rejected declaration leaves that probe failed;
 it does not substitute port 8080 or prevent workspace cleanup.
 
-Manual ordinary and full runs exclude the Jetson nvmap job unless `allow_jetson_dispatch` is `true`.
-Set `allow_jetson_dispatch=true` to select `jetson-nvmap-gpu` after the
-operator-owned dispatch service is available at the repository variable
-`JETSON_DISPATCH_URL`. Refer to the
-[Jetson dispatch controller](docs/jetson-dispatch.md) for the trusted workflow,
-HTTP contract, and evidence boundary that NemoClaw owns.
-Each trusted push to `main` selects `jetson-nvmap-gpu` without changing the
-manual input default.
-Full manual `main` dispatches require `allow_jetson_dispatch=false`.
-Jetson push results and opt-in hardware results do not enter the strict full-run
-qualification set.
-
 ### Hosted-Runner Recovery
 
 `Automation / Recover Platform CI Runner` can request one full rerun for an eligible `CI / Platform Compatibility` push.
@@ -2568,10 +2554,8 @@ E2E does not run automatically for pull requests.
 Pull requests retain deterministic CI, including the `e2e-support` Vitest project.
 Each push to `main` compares `github.event.before` with `github.sha`.
 The planner selects catalogue targets, tagged credential-free tests, registry targets, and retained workflow jobs that own changed files.
-The planner also selects the CPU-only `jetson-nvmap-gpu` proof for every trusted push.
 Changes to the central workflow, planner, or shared execution helpers select the complete default E2E set.
-If no other E2E target owns a changed file, `Relevant E2E` requires only the Jetson proof.
-Otherwise, `Relevant E2E` requires every selected workflow job to pass.
+`Relevant E2E` requires every selected workflow job to pass.
 For trusted manual PR runs, the same check also records selected results and references the existing dispatch receipt.
 The [review queue evidence contract](../../tools/pr-review-advisor/REVIEW-QUEUE.md#results) defines artifact validation and incomplete results.
 The central workflow has no scheduled trigger.
@@ -2660,8 +2644,7 @@ Unreviewed releases, inconsistent pins, and modified installer templates fail ad
 Adding release trust remains a reviewed change; selecting an already trusted version needs no
 version-specific workflow change. A focused pass is not full release qualification.
 PRs from forks, including other NVIDIA repositories, are rejected before candidate execution.
-The run skips `jetson-nvmap-gpu` unless `allow_jetson_dispatch` is `true`.
-Jetson and Launchable retain their operator and image-producer requirements.
+Launchable retains its image-producer requirements.
 The trusted workflow definition remains on `main` and binds the latest PR commit to the current PR base SHA.
 It does not run GitHub's synthetic merge commit.
 Before candidate execution, the workflow uploads a `nemoclaw-e2e-dispatch-v2` receipt for the trusted manual run.
@@ -2801,7 +2784,6 @@ recorded base SHA and `checkout_repository` to `NVIDIA/NemoClaw`, while leaving 
 or automatically replay the base.
 
 For the default same-repository PR revision selection, leave `jobs` and `targets` empty and keep `include_staging_brev_launchable=false`.
-Keep `allow_jetson_dispatch=false` for the default PR revision selection.
 To select the protected managed-image runtime qualification, set `jobs=managed-image-protected-runtime`.
 The 90-minute job records its start before checkout. Setup and provider qualification share the first
 60 minutes; rollback and final inventory share the next 15 minutes. Commands retain their individual

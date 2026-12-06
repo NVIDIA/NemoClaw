@@ -128,13 +128,14 @@ export interface HermesProbeRetryOptions {
   onEvidence?: (evidence: RetryEvidence) => Promise<void> | void;
 }
 
-export async function runHermesPongWithRetry(
+export async function runHermesPongWithRetry<TResult extends ShellProbeResult>(
   options: HermesProbeRetryOptions & {
     expectedModel: string;
     requireVisiblePong?: boolean;
-    run: (attempt: number) => Promise<ShellProbeResult>;
+    run: (attempt: number) => Promise<TResult>;
+    verifyResponse?: (result: TResult) => void;
   },
-): Promise<ShellProbeResult> {
+): Promise<TResult> {
   const execution = await runBoundedRetry({
     operation: "hermes-inference-switch.pong",
     owner: "inference-provider",
@@ -154,11 +155,18 @@ export async function runHermesPongWithRetry(
             ) && hasHermesPong(result.stdout, options.requireVisiblePong);
         } catch {}
       }
+      if (passed && options.verifyResponse) {
+        try {
+          options.verifyResponse(result);
+        } catch (error) {
+          return { passed: false, result, verificationError: error };
+        }
+      }
       return { passed, result };
     },
     sleep: options.delay,
     classify: (value, error) => {
-      if (error !== undefined || !value) {
+      if (error !== undefined || !value || "verificationError" in value) {
         return { outcome: "failed", failureClass: "deterministic" };
       }
       if (value.passed) return { outcome: "passed" };
@@ -167,8 +175,11 @@ export async function runHermesPongWithRetry(
   });
   if (execution.outcome === "failed") {
     const diagnostic = execution.value && resultText(execution.value.result).trim();
-    throw new Error(
-      `Hermes PONG probe did not return a successful response from the selected model.${diagnostic ? `\n${diagnostic}` : ""}`,
+    throw (
+      execution.value?.verificationError ??
+      new Error(
+        `Hermes PONG probe did not return a successful response from the selected model.${diagnostic ? `\n${diagnostic}` : ""}`,
+      )
     );
   }
   if (execution.value) return execution.value.result;
@@ -179,6 +190,7 @@ export async function runHermesPongWithRetry(
 export async function expectHermesEndpointTurn(
   options: {
     sandbox: SandboxClient;
+    endpoint: Pick<FakeOpenAiCompatibleServer, "postArrivals">;
     sandboxName: string;
     model: string;
     artifactName: string;
@@ -189,34 +201,29 @@ export async function expectHermesEndpointTurn(
         requireFirstChat: true;
         rebuildPostOffset?: number;
         hostedUrl: URL;
-        endpoint: Pick<FakeOpenAiCompatibleServer, "postArrivals">;
       }
     | {
         requireFirstChat?: false;
         hostedUrl?: undefined;
-        endpoint: Pick<FakeOpenAiCompatibleServer, "requests">;
       }
   ),
 ): Promise<void> {
-  const offset = options.requireFirstChat
-    ? options.endpoint.postArrivals().length
-    : options.endpoint.requests().length;
-  const turnId = options.requireFirstChat ? randomBytes(16).toString("hex") : undefined;
-  const instruction = "Reply with exactly one word: PONG";
-  const payload = JSON.stringify({
-    model: options.model,
-    messages: [
-      { role: "user", content: turnId ? `hermes-turn-${turnId}\n${instruction}` : instruction },
-    ],
-    max_tokens: 100,
-  });
   await runHermesPongWithRetry({
     expectedModel: options.model,
     requireVisiblePong: options.requireFirstChat,
     attempts: options.requireFirstChat ? 1 : undefined,
     onEvidence: options.onEvidence,
-    run: (attempt) =>
-      options.sandbox.execShell(
+    run: async (attempt) => {
+      const offset = options.endpoint.postArrivals().length;
+      const turnId = randomBytes(16).toString("hex");
+      const payload = JSON.stringify({
+        model: options.model,
+        messages: [
+          { role: "user", content: `hermes-turn-${turnId}\nReply with exactly one word: PONG` },
+        ],
+        max_tokens: 100,
+      });
+      const result = await options.sandbox.execShell(
         options.sandboxName,
         trustedSandboxShellScript(hermesApiCommand(payload)),
         {
@@ -225,37 +232,39 @@ export async function expectHermesEndpointTurn(
           redactionValues: options.redactionValues,
           timeoutMs: HERMES_ENDPOINT_TURN_COMMAND_TIMEOUT_MS,
         },
-      ),
-  });
-  const hosted = options.hostedUrl;
-  const matches = (request: FakeOpenAiCompatibleRequest | undefined) =>
-    request !== undefined &&
-    request.method === "POST" &&
-    request.path === "/v1/chat/completions" &&
-    request.rejectedStatus === undefined &&
-    request.auth === "ok" &&
-    request.model === options.model &&
-    (!hosted ||
-      (request.authorizationSent === true &&
-        request.forbiddenMarkerMatches === 0 &&
-        (request.hostDigest === evidenceDigest(hosted.host) ||
-          (!hosted.port && request.hostDigest === evidenceDigest(`${hosted.hostname}:443`)))));
+      );
+      return { ...result, offset, turnId };
+    },
+    verifyResponse: ({ offset, turnId }) => {
+      const hosted = options.hostedUrl;
+      const matches = (request: FakeOpenAiCompatibleRequest | undefined) =>
+        request !== undefined &&
+        request.method === "POST" &&
+        request.path === "/v1/chat/completions" &&
+        request.rejectedStatus === undefined &&
+        request.auth === "ok" &&
+        request.model === options.model &&
+        (!hosted ||
+          (request.authorizationSent === true &&
+            request.forbiddenMarkerMatches === 0 &&
+            (request.hostDigest === evidenceDigest(hosted.host) ||
+              (!hosted.port && request.hostDigest === evidenceDigest(`${hosted.hostname}:443`)))));
 
-  let reachedEndpoint: boolean;
-  if (options.requireFirstChat) {
-    const arrivals = options.endpoint.postArrivals();
-    const fresh = arrivals.slice(offset);
-    const turnDigest = evidenceDigest(turnId);
-    const probe = fresh.findIndex((request) => request?.hermesTurnDigest === turnDigest);
-    // Startup may overlap the probe. Every arrival through the probe's receipt must qualify.
-    reachedEndpoint =
-      (options.rebuildPostOffset === undefined || matches(arrivals[options.rebuildPostOffset])) &&
-      probe >= 0 &&
-      fresh.slice(0, probe + 1).every(matches);
-  } else {
-    reachedEndpoint = options.endpoint.requests().slice(offset).some(matches);
-  }
-  expect(reachedEndpoint, options.artifactName).toBe(true);
+      const arrivals = options.endpoint.postArrivals();
+      const turnDigest = evidenceDigest(turnId);
+      const probe = arrivals.findIndex(
+        (request, index) =>
+          index >= offset && request?.hermesTurnDigest === turnDigest && matches(request),
+      );
+      let reachedEndpoint = probe >= 0;
+      if (options.requireFirstChat && reachedEndpoint) {
+        // Count startup traffic from the beginning of the rebuild through the marked turn.
+        const start = options.rebuildPostOffset ?? offset;
+        reachedEndpoint = start <= offset && arrivals.slice(start, probe + 1).every(matches);
+      }
+      expect(reachedEndpoint, options.artifactName).toBe(true);
+    },
+  });
 }
 
 export function hermesApiCommand(payload: string): string {
