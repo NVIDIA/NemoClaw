@@ -585,7 +585,7 @@ cargo deny --locked check advisories
 ```
 
 Advisories use the current advisory database and are a manual check, separate from the required license and source checks.
-The workflow runs the advisory step only on a manual run, such as `gh workflow run dependencies.yml --ref v1`. GitHub's documentation requires a dispatched workflow on the default branch, but GitHub has accepted dispatches of this one from other branches.
+The workflow runs the advisory step only on a manual run, such as `gh workflow run dependencies.yml --ref v1`.
 There is no scheduled advisory run on this branch.
 A denied license or source requires reviewing the dependency and policy; do not add blanket exceptions to make the check pass.
 
@@ -722,7 +722,6 @@ Bundle assembly still verifies every archive checksum and builds a fresh bundle;
 The [shared Rust setup](../../.github/actions/setup-rust/action.yml) runs `cargo ci tools` for native and documentation builds and for `E2E build images`, and exports the installed `PROTOC` to later steps; the `CI / Images` jobs skip it with `tools: "false"`, because `cargo images` needs neither protoc nor nextest.
 On a runner without rustup, such as a leased Colossus machine, it first installs the `rustup-init` that `versions.json` pins, checked against its SHA-256, for the runner user without changing shell profiles, and then the toolchain that `rust-toolchain.toml` names.
 That runner compiles without the SDK in `target/ci-runner`, so it can install the compiler before anything needs it.
-GitHub restricts cache access by branch: temporary Brev branches may start cold because `v1` is not the default branch.
 Parallel VM preparation reduces the build's contribution to elapsed time even on a cold run.
 
 ## Local Coverage
