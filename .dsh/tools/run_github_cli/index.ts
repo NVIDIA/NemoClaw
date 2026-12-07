@@ -20,29 +20,53 @@ export default async function run_github_cli(input: {
     throw new Error("GitHub hostname selection is not allowed");
   const command = input.args[0] ?? "";
   let operation = input.args[1] ?? "";
+  const optionsWithValues = new Set([
+    "--method",
+    "-X",
+    "-f",
+    "-F",
+    "--field",
+    "--raw-field",
+    "--input",
+    "--jq",
+    "-q",
+    "--template",
+    "-t",
+    "--cache",
+    "--hostname",
+    "--header",
+    "-H",
+    "--preview",
+    "-p",
+  ]);
+  const apiOptions = [];
   if (command === "api") {
-    const optionsWithValues = new Set([
-      "--method",
-      "-X",
-      "-f",
-      "-F",
-      "--field",
-      "--raw-field",
-      "--input",
-      "--jq",
-      "--template",
-      "--cache",
-      "--hostname",
-    ]);
+    let endpointFound = false;
     for (let index = 1; index < input.args.length; index += 1) {
       const arg = input.args[index] ?? "";
       if (optionsWithValues.has(arg)) {
-        index += 1;
-        continue;
+        const value = input.args[++index];
+        if (value === undefined) throw new Error("GitHub API option requires a value");
+        apiOptions.push({ flag: arg, value });
+      } else if (arg.startsWith("--")) {
+        const separator = arg.indexOf("=");
+        apiOptions.push(
+          separator < 0
+            ? { flag: arg, value: "" }
+            : { flag: arg.slice(0, separator), value: arg.slice(separator + 1) },
+        );
+      } else if (/^-[fFXqtHp].+/u.test(arg)) {
+        apiOptions.push({ flag: arg.slice(0, 2), value: arg.slice(2) });
+      } else if (arg.startsWith("-")) {
+        // Do not let clustered short flags hide a body field or method.
+        if (arg !== "-i") throw new Error("Use separate GitHub API options");
+        apiOptions.push({ flag: arg, value: "" });
+      } else if (!endpointFound) {
+        operation = arg;
+        endpointFound = true;
+      } else {
+        throw new Error("GitHub API requires a single endpoint");
       }
-      if (arg.startsWith("-")) continue;
-      operation = arg;
-      break;
     }
   }
   const allowed = {
@@ -67,34 +91,21 @@ export default async function run_github_cli(input: {
     (!/^[A-Za-z0-9]/u.test(operation) || /[\s\\#]/u.test(operation) || operation.includes("://"))
   )
     throw new Error("GitHub API endpoint must be a relative GitHub API path");
-  const methods = [];
-  for (let index = 0; index < input.args.length; index += 1) {
-    const arg = input.args[index];
-    if (arg === "--method" || arg === "-X") {
-      const value = input.args[index + 1];
-      if (!value || value.startsWith("-"))
-        throw new Error("GitHub API method option requires a value");
-      methods.push(value);
-      index += 1;
-    } else if (/^--method=/u.test(arg) || /^-X.+/u.test(arg)) {
-      const value = arg.replace(/^(?:--method=|-X)/u, "");
-      if (!value) throw new Error("GitHub API method option requires a value");
-      methods.push(value);
-    }
-  }
+  const methods = apiOptions
+    .filter(({ flag }) => flag === "--method" || flag === "-X")
+    .map(({ value }) => value);
+  if (methods.some((value) => !value || value.startsWith("-")))
+    throw new Error("GitHub API method option requires a value");
   if (methods.length > 1)
     throw new Error("GitHub API method option must not be specified more than once");
   const method = (methods[0] ?? "GET").toUpperCase();
-  const fieldFlags = input.args.some((arg) => /^(?:-[fF]|--(?:raw-)?field(?:=|$))/u.test(arg));
-  const inputFlag = input.args.some((arg) => arg === "--input" || arg.startsWith("--input="));
-  const queryArgument = input.args.find((arg) =>
-    /^(?:query=|--raw-field=query=|--field=query=)/u.test(arg),
+  const fields = apiOptions.filter(({ flag }) =>
+    ["-f", "-F", "--field", "--raw-field"].includes(flag),
   );
-  const queryIndex = input.args.findIndex(
-    (arg, index) =>
-      /^(?:-f|-F|--field|--raw-field)$/u.test(arg) && /^query=/u.test(input.args[index + 1] ?? ""),
-  );
-  const queryDocument = queryArgument ?? (queryIndex >= 0 ? input.args[queryIndex + 1] : undefined);
+  const fieldFlags = fields.length > 0;
+  const inputFlag = apiOptions.some(({ flag }) => flag === "--input");
+  const queries = fields.filter(({ value }) => value.startsWith("query="));
+  const queryDocument = queries.length === 1 && !inputFlag ? queries[0].value : undefined;
   const graphQlOperation = (() => {
     if (command !== "api" || operation !== "graphql" || queryDocument === undefined) return null;
     const document = queryDocument.replace(/^(?:query=|--raw-field=query=|--field=query=)/u, "");

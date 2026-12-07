@@ -552,7 +552,8 @@ describe("sandbox rlimit system hooks (#2173)", () => {
     const rlimitHook = path.join(tmp, "profile.d", "nemoclaw-rlimits.sh");
     const rlimitLib = path.join(tmp, "sandbox-rlimits.sh");
     const bashrc = path.join(tmp, "bash.bashrc");
-    const expectedProxyShim = "[ -f /tmp/nemoclaw-proxy-env.sh ] && . /tmp/nemoclaw-proxy-env.sh";
+    const expectedProxyShim =
+      'if [ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ]; then . /tmp/nemoclaw-proxy-env.sh; fi';
     const expectedRlimitShim = rlimitShim(rlimitLib);
 
     try {

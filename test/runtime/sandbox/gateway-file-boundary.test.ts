@@ -24,7 +24,7 @@ function mirror() {
       JSON.stringify([...fixture.split("/").filter(Boolean), "logs"]),
     )
     .replace("'/tmp/gateway.log'", JSON.stringify(path.join(fixture, "source.log")))
-    .replace("/tmp/nemoclaw-log-mirror", path.join(fixture, "mirror-ready"));
+    .replace("/tmp/nemoclaw-log-mirror.XXXXXX", '"${FIXTURE_READY_TEMPLATE}"');
   return spawnSync(
     "bash",
     [
@@ -38,7 +38,11 @@ function mirror() {
         "sleep 0.2",
       ].join("\n"),
     ],
-    { encoding: "utf8", timeout: 5000 },
+    {
+      encoding: "utf8",
+      timeout: 5000,
+      env: { ...process.env, FIXTURE_READY_TEMPLATE: path.join(fixture, "mirror-ready.XXXXXX") },
+    },
   );
 }
 it("appends ordinary gateway output to a regular persistent log", () => {
@@ -59,20 +63,26 @@ it("refuses a linked persistent log without changing its target", () => {
   expect(fs.readFileSync(target, "utf8")).toBe("preserved");
   expect(fs.statSync(target).mode & 0o777).toBe(0o600);
 });
-it.each(["Dockerfile", "Dockerfile.base"])(
-  "%s sources runtime proxy settings only for sandbox shells",
-  (file) => {
-    const hook = fs
-      .readFileSync(path.join(root, file), "utf8")
-      .split("\n")
-      .find((line) => line.trim().startsWith('\'if [ "$(/usr/bin/id -un)" = sandbox ]'))!
-      .trim()
+it.each([
+  ["Dockerfile", 0, "login"],
+  ["Dockerfile", 1, "interactive"],
+  ["Dockerfile.base", 0, "login"],
+  ["Dockerfile.base", 1, "interactive"],
+] as const)(
+  "%s hook %i (%s) sources runtime proxy settings only for sandbox shells",
+  (file, hookIndex) => {
+    const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n");
+    const hooks = lines.flatMap((line, index) =>
+      line.includes("'# NemoClaw runtime proxy config (#2704)'") ? [lines[index + 1]] : [],
+    );
+    expect(hooks).toHaveLength(2);
+    const hook = hooks[hookIndex]!.trim()
       .replace(/^'|\s*\\$/g, "")
       .replace(/'$/, "");
     const environment = path.join(fixture, "proxy.sh");
     fs.writeFileSync(environment, "export FIXTURE_PROXY=loaded\n");
     const command = hook
-      .replaceAll("/tmp/nemoclaw-proxy-env.sh", environment)
+      .replaceAll("/tmp/nemoclaw-proxy-env.sh", '"${FIXTURE_PROXY_ENV}"')
       .replaceAll("/usr/bin/id -un", "fixture_identity");
     const run = (user: string) =>
       spawnSync(
@@ -82,7 +92,7 @@ it.each(["Dockerfile", "Dockerfile.base"])(
           `set -e
 fixture_identity() { printf '%s' '${user}'; }\n${command}\nprintf '%s' "\${FIXTURE_PROXY:-absent}"`,
         ],
-        { encoding: "utf8" },
+        { encoding: "utf8", env: { ...process.env, FIXTURE_PROXY_ENV: environment } },
       );
     expect(run("root").stdout).toBe("absent");
     expect(run("gateway").stdout).toBe("absent");

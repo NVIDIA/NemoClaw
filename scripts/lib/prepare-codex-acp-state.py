@@ -12,15 +12,17 @@ def prepare(base):
     if not os.path.isabs(base) or any(p in ("", ".", "..") for p in base.split("/")[1:]):
         raise ValueError("ACP home must be a canonical absolute path")
     uid = os.geteuid()
-    parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    # O_PATH pins ancestors without READ_DIR rights outside Landlock grants.
+    directory_flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent = os.open("/", directory_flags)
     try:
         parts = base.split("/")[1:]
         for index, part in enumerate(parts):
             try:
                 os.mkdir(part, 0o700, dir_fd=parent)
             except FileExistsError:
-                pass
-            child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                pass  # Existing directories must pass the no-follow ownership checks below.
+            child = os.open(part, directory_flags, dir_fd=parent)
             os.close(parent)
             parent = child
             info = os.fstat(parent)
@@ -40,8 +42,8 @@ def prepare(base):
             try:
                 os.mkdir(name, 0o700, dir_fd=parent)
             except FileExistsError:
-                pass
-            fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+                pass  # Existing directories must pass the no-follow ownership checks below.
+            fd = os.open(name, directory_flags, dir_fd=parent)
             try:
                 info = os.fstat(fd)
                 if info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700:

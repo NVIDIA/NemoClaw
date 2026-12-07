@@ -387,7 +387,7 @@ describe("OpenShell VM DNS monkeypatch", () => {
     writeRootfsFiles(rootfs, "nameserver 8.8.8.8\n");
     const outside = makeTempDir();
     const victim = path.join(outside, "resolv.conf");
-    fs.writeFileSync(victim, "unchanged\n");
+    fs.writeFileSync(victim, "nameserver 8.8.8.8\n");
     const result = applyOpenShellVmDnsMonkeypatch(
       "demo",
       { openshellDriver: "vm" },
@@ -400,7 +400,7 @@ describe("OpenShell VM DNS monkeypatch", () => {
       },
     );
     expect(result.ok).toBe(false);
-    expect(fs.readFileSync(victim, "utf8")).toBe("unchanged\n");
+    expect(fs.readFileSync(victim, "utf8")).toBe("nameserver 8.8.8.8\n");
   });
 
   it("refuses resolver symlinks that escape the VM rootfs", () => {

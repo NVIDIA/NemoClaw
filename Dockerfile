@@ -2083,7 +2083,7 @@ RUN set -eu; \
         chmod 660 /sandbox/.openclaw/openclaw.json; \
     fi
 
-# Refresh older hooks. Quoted commands run in the login shell.
+# System-wide shell hooks: refresh older hooks. Quoted commands run in the login shell.
 # hadolint ignore=SC2028,SC2016,DL4006
 RUN chmod 444 /usr/local/lib/nemoclaw/sandbox-rlimits.sh \
     && if ! grep -q "sandbox-rlimits.sh" /etc/profile.d/nemoclaw-rlimits.sh 2>/dev/null; then \

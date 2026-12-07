@@ -13,4 +13,4 @@ _base="${NEMOCLAW_CODEX_ACP_HOME:-/tmp/nemoclaw-codex-acp-${_uid}}"
 
 # The helper verifies ownership and every ancestor before exporting state paths.
 # It execs the adapter so stdin, signals, and exit status remain unchanged.
-exec python3 /usr/local/lib/nemoclaw/prepare-codex-acp-state.py "$_base" "$@"
+exec /usr/bin/python3 -I /usr/local/lib/nemoclaw/prepare-codex-acp-state.py "$_base" "$@"

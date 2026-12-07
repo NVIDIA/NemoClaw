@@ -21,6 +21,72 @@ describe("NC-2227-01: legacy migration behavior", () => {
     return extractShellFunctionFromSource(source, "migrate_legacy_layout");
   }
 
+  it.each(["scripts/nemoclaw-start.sh", "agents/hermes/start.sh"])(
+    "%s isolates the migration interpreter from inherited Python configuration",
+    (entrypoint) => {
+      const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-python-")));
+      try {
+        fs.mkdirSync(path.join(fixture, "config"));
+        const marker = path.join(fixture, "imported");
+        fs.writeFileSync(
+          path.join(fixture, "sitecustomize.py"),
+          "import os\nfrom pathlib import Path\nPath(os.environ['MIGRATION_IMPORT_MARKER']).touch()\n",
+        );
+        const result = spawnSync(
+          "bash",
+          [
+            "-c",
+            [
+              "set -euo pipefail",
+              migrationFunctions(fs.readFileSync(path.join(ROOT, entrypoint), "utf8")),
+              'migrate_legacy_layout "$MIGRATION_CONFIG" "$MIGRATION_DATA"',
+            ].join("\n"),
+          ],
+          {
+            encoding: "utf8",
+            timeout: 5000,
+            env: {
+              ...process.env,
+              _SANDBOX_INIT: path.join(APPROVAL_POLICY_DIR, "sandbox-init.sh"),
+              PYTHONPATH: fixture,
+              MIGRATION_IMPORT_MARKER: marker,
+              MIGRATION_CONFIG: path.join(fixture, "config"),
+              MIGRATION_DATA: path.join(fixture, "absent-data"),
+            },
+          },
+        );
+        expect(result.status, result.stderr).toBe(0);
+        expect(fs.existsSync(marker)).toBe(false);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each(["absolute", "relative"])("rejects a dangling %s legacy bridge", (style) => {
+    const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-dangling-")));
+    try {
+      const config = path.join(fixture, "config");
+      const data = path.join(fixture, "absent-data");
+      fs.mkdirSync(config);
+      fs.symlinkSync(
+        style === "relative" ? "../absent-data/workspace" : path.join(data, "workspace"),
+        path.join(config, "workspace"),
+      );
+      const result = spawnSync(
+        "python3",
+        ["-I", path.join(APPROVAL_POLICY_DIR, "migrate-legacy-layout.py"), config, data],
+        { encoding: "utf8", timeout: 5000 },
+      );
+      expect(result.status).not.toBe(0);
+      expect(result.stderr).toContain("legacy link remains");
+      expect(fs.lstatSync(path.join(config, "workspace")).isSymbolicLink()).toBe(true);
+      expect(fs.existsSync(path.join(config, ".migration-complete"))).toBe(false);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   function runMigration(
     configDir: string,
     dataDir: string,
@@ -40,6 +106,8 @@ from unittest.mock import patch
 uid, gid = os.geteuid(), os.getegid()
 pwd.getpwnam = lambda name: types.SimpleNamespace(pw_uid=uid, pw_gid=gid)
 os.geteuid = lambda: 0
+fchown = os.fchown
+os.fchown = lambda fd, user, group: fchown(fd, uid if user == 0 else user, group)
 script = sys.argv.pop(1)
 module = runpy.run_path(script)
 publish = module["publish"]
@@ -56,7 +124,7 @@ except (OSError, ValueError) as error:
       "#!/usr/bin/env bash",
       "set -euo pipefail",
       `_SANDBOX_INIT=${JSON.stringify(path.join(APPROVAL_POLICY_DIR, "sandbox-init.sh"))}`,
-      `python3() { command python3 -c ${"'" + bootstrap.replaceAll("'", "'\"'\"'") + "'"} "$@"; }`,
+      `python3() { [ "$1" = -I ] && shift; command python3 -I -c ${"'" + bootstrap.replaceAll("'", "'\"'\"'") + "'"} "$@"; }`,
       migrationFunctions(
         opts.entrypoint === "hermes"
           ? fs.readFileSync(
@@ -75,13 +143,19 @@ except (OSError, ValueError) as error:
     }
   }
 
-  it.each(["openclaw", "hermes"] as const)(
-    "%s migrates legacy and hidden data and writes a read-only sentinel",
-    (entrypoint) => {
+  it.each([
+    ["openclaw", "absolute"],
+    ["openclaw", "relative"],
+    ["hermes", "absolute"],
+    ["hermes", "relative"],
+  ] as const)(
+    "%s migrates %s legacy links and hidden data and writes a read-only sentinel",
+    (entrypoint, linkStyle) => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-migrate-"));
       const configDir = path.join(tmpDir, ".openclaw");
       const dataDir = path.join(tmpDir, ".openclaw-data");
       fs.mkdirSync(path.join(configDir, "workspace"), { recursive: true });
+      fs.chmodSync(configDir, 0o3770);
       fs.mkdirSync(path.join(dataDir, "workspace"), { recursive: true });
       fs.chmodSync(path.join(dataDir, "workspace"), 0o3770);
       const workspaceMode = fs.statSync(path.join(dataDir, "workspace")).mode & 0o7777;
@@ -92,7 +166,10 @@ except (OSError, ValueError) as error:
         recursive: true,
         force: true,
       });
-      fs.symlinkSync(path.join(dataDir, "workspace"), path.join(configDir, "workspace"));
+      fs.symlinkSync(
+        linkStyle === "relative" ? "../.openclaw-data/workspace" : path.join(dataDir, "workspace"),
+        path.join(configDir, "workspace"),
+      );
 
       try {
         const result = runMigration(configDir, dataDir, { fakeRoot: true, entrypoint });
@@ -170,10 +247,18 @@ except (OSError, ValueError) as error:
       ).toBe(1);
 
       fs.writeFileSync(path.join(dataDir, "evil"), "payload");
+      fs.writeFileSync(path.join(tmpDir, "outside"), "unchanged");
+      fs.mkdirSync(path.join(dataDir, "bridge"));
+      fs.symlinkSync(path.join(dataDir, "bridge"), path.join(configDir, "bridge"));
       fs.symlinkSync(path.join(tmpDir, "outside"), path.join(dataDir, "linked-entry"));
       const linkedEntry = runMigration(configDir, dataDir, { fakeRoot: true });
       expect(linkedEntry.status).toBe(1);
-      expect(linkedEntry.stderr).toContain("cannot safely migrate");
+      expect(linkedEntry.stderr).toContain(
+        "legacy state must contain only directories and single-link regular files",
+      );
+      expect(fs.lstatSync(path.join(dataDir, "linked-entry")).isSymbolicLink()).toBe(true);
+      expect(fs.readFileSync(path.join(tmpDir, "outside"), "utf8")).toBe("unchanged");
+      fs.rmSync(path.join(configDir, "bridge"), { recursive: true, force: true });
 
       fs.rmSync(dataDir, { recursive: true, force: true });
       fs.mkdirSync(dataDir);

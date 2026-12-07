@@ -1978,7 +1978,7 @@ start_persistent_gateway_log_mirror() {
   # The reader runs without root privileges, including when /tmp/gateway.log rotates.
   local ready_dir mirror_ready=0 attempt
   ready_dir="$(mktemp -d /tmp/nemoclaw-log-mirror.XXXXXX)" || return 1
-  python3 - "$ready_dir/ready" <<'PYLOGMIRROR' &
+  python3 -I - "$ready_dir/ready" <<'PYLOGMIRROR' &
 import os
 import pwd
 import stat
@@ -1993,19 +1993,44 @@ try:
                 os.mkdir(name, 0o755, dir_fd=parent)
             except FileExistsError:
                 pass
-        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        try:
+            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        except OSError:
+            sys.exit('refusing unsafe persistent log directory')
         os.close(parent)
         parent = child
-    fd = os.open('gateway-persistent.log', os.O_WRONLY | os.O_APPEND | os.O_CREAT |
-                 os.O_NOFOLLOW | os.O_NONBLOCK, 0o644, dir_fd=parent)
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-        raise ValueError('persistent log must be a single-link regular file')
-    os.fchmod(fd, 0o644)
     if os.geteuid() == 0:
         os.fchown(parent, 0, 0)
         os.fchmod(parent, 0o755)
-        os.fchown(fd, 0, 0)
+    try:
+        pinned = os.open('gateway-persistent.log', getattr(os, 'O_PATH', os.O_RDWR | os.O_APPEND) |
+                         os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    except FileNotFoundError:
+        pinned = os.open('gateway-persistent.log', os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL |
+                         os.O_NOFOLLOW, 0o644, dir_fd=parent)
+    try:
+        info = os.fstat(pinned)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError('persistent log must be a single-link regular file')
+        # /proc resolves this pinned inode, never the sandbox-controlled name.
+        # O_PATH lets root normalize a retained private log without DAC override.
+        if hasattr(os, 'O_PATH'):
+            pinned_path = '/proc/self/fd/' + str(pinned)
+            if os.geteuid() == 0:
+                os.chown(pinned_path, 0, 0)
+            os.chmod(pinned_path, 0o644)
+            fd = os.open(pinned_path, os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK)
+        else:
+            if os.geteuid() == 0:
+                os.fchown(pinned, 0, 0)
+            os.fchmod(pinned, 0o644)
+            fd = os.dup(pinned)
+        opened = os.fstat(fd)
+        if (opened.st_dev, opened.st_ino, opened.st_nlink) != (info.st_dev, info.st_ino, 1):
+            os.close(fd)
+            raise ValueError('persistent log identity changed')
+    finally:
+        os.close(pinned)
     os.dup2(fd, 1)
     os.close(fd)
 finally:
@@ -3852,7 +3877,7 @@ chown_tree_no_symlink_follow() {
 
 migrate_legacy_layout() {
   # Keep both entrypoints on the same descriptor-based migration implementation.
-  python3 "$(dirname "$_SANDBOX_INIT")/migrate-legacy-layout.py" "$1" "$2"
+  python3 -I "$(dirname "$_SANDBOX_INIT")/migrate-legacy-layout.py" "$1" "$2"
 }
 
 # Seed default OpenClaw workspace template files when the workspace is
@@ -5389,7 +5414,7 @@ if [ "$(id -u)" -ne 0 ]; then
   launch_openclaw_gateway_non_root
   # Diagnostic: mirror gateway log to PID 1's stderr — see root-mode block
   # below for rationale (NVIDIA/NemoClaw#2484).
-  { "${STEP_DOWN_PREFIX_SANDBOX[@]}" tail -n +1 -F /tmp/gateway.log 2>/dev/null | sed -u 's/^/[gateway-log:] /' >&2; } &
+  { tail -n +1 -F /tmp/gateway.log 2>/dev/null | sed -u 's/^/[gateway-log:] /' >&2; } &
   GATEWAY_LOG_TAIL_PID=$!
   capture_openclaw_pid_start_identity \
     "$GATEWAY_LOG_TAIL_PID" GATEWAY_LOG_TAIL_PID_START_IDENTITY || exit 1

@@ -2475,7 +2475,7 @@ chown_tree_no_symlink_follow() {
 
 migrate_legacy_layout() {
   # Keep both entrypoints on the same descriptor-based migration implementation.
-  python3 "$(dirname "$_SANDBOX_INIT")/migrate-legacy-layout.py" "$1" "$2"
+  python3 -I "$(dirname "$_SANDBOX_INIT")/migrate-legacy-layout.py" "$1" "$2"
 }
 
 # This entrypoint receives a fresh environment only when OpenShell launches it.

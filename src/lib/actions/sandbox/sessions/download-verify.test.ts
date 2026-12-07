@@ -44,6 +44,7 @@ describe("assertDownloadedFile", () => {
     const victim = path.join(dir, "existing");
     const staged = path.join(dir, "download");
     fs.writeFileSync(victim, "original", { mode: 0o644 });
+    const victimMode = fs.statSync(victim).mode & 0o777;
     fs.symlinkSync(victim, staged);
     expect(() =>
       assertDownloadedFile({ status: 0 }, staged, { remoteLabel: "session", sandboxName: "demo" }),
@@ -52,17 +53,18 @@ describe("assertDownloadedFile", () => {
       /symbolic link/,
     );
     expect(fs.readFileSync(victim, "utf8")).toBe("original");
-    expect(fs.statSync(victim).mode & 0o777).toBe(0o644);
+    expect(fs.statSync(victim).mode & 0o777).toBe(victimMode);
   });
 
   it("publishes owner-only sessions without changing the staged file mode", () => {
     const staged = path.join(dir, "download");
     const output = path.join(dir, "export");
     fs.writeFileSync(staged, "session", { mode: 0o644 });
+    const stagedMode = fs.statSync(staged).mode & 0o777;
     publishDownloadArtifact(staged, output, "file", 0o600);
     expect(fs.readFileSync(output, "utf8")).toBe("session");
     expect(fs.statSync(output).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(staged).mode & 0o777).toBe(0o644);
+    expect(fs.statSync(staged).mode & 0o777).toBe(stagedMode);
   });
 
   it("rejects a non-zero exit status with the exit code in the message", () => {

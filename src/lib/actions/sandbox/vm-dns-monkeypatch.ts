@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
+import { accessVmFile } from "../../adapters/fs/vm-file-access";
 import os from "node:os";
 import path from "node:path";
 
@@ -58,78 +58,6 @@ function dockerDriverGatewayStateDir(
 export function parseSandboxIdFromGetOutput(output: string): string | null {
   const match = stripAnsi(output).match(/^\s*(?:Id|ID):\s*([A-Za-z0-9._-]+)\s*$/m);
   return match?.[1] ?? null;
-}
-
-// Python exposes openat via dir_fd on both macOS and Linux. Every ancestor is
-// opened without following links; reads and writes use the resulting descriptor.
-function accessVmFile(
-  filePath: string,
-  update?: { before: string | null; after: string },
-): string | null {
-  const result = spawnSync(
-    "python3",
-    [
-      "-c",
-      `
-import json, os, stat, sys
-request = json.load(sys.stdin)
-parts = request["path"].split("/")
-if parts[0] != "" or any(p in (".", "..", "") for p in parts[1:]):
-    raise ValueError("expected a canonical absolute VM path")
-parent = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
-try:
-    for part in parts[1:-1]:
-        child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        os.close(parent)
-        parent = child
-    update = request.get("update")
-    flags = os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_RDWR if update else os.O_RDONLY)
-    try:
-        fd = os.open(parts[-1], flags, dir_fd=parent)
-    except FileNotFoundError:
-        if not update:
-            print("null")
-            sys.exit(0)
-        if update["before"] is not None:
-            raise ValueError("VM file disappeared before write")
-        fd = os.open(parts[-1], flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=parent)
-    with os.fdopen(fd, "r+" if update else "r") as stream:
-        info = os.fstat(stream.fileno())
-        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            raise ValueError("VM target must be a regular single-link file")
-        current = stream.read(1024 * 1024 + 1)
-        if len(current) > 1024 * 1024:
-            raise ValueError("VM file exceeds size limit")
-        if update:
-            if current != (update["before"] or ""):
-                raise ValueError("VM file changed before write")
-            stream.seek(0)
-            stream.write(update["after"])
-            stream.truncate()
-            stream.flush()
-            os.fsync(stream.fileno())
-        print(json.dumps(current))
-finally:
-    os.close(parent)
-`,
-    ],
-    {
-      input: JSON.stringify({ path: filePath, update }),
-      encoding: "utf8",
-      timeout: 10_000,
-      maxBuffer: 2 * 1024 * 1024,
-    },
-  );
-  if (result.error || result.status !== 0) {
-    throw new Error(
-      `Cannot safely access VM file: ${result.error?.message ?? result.stderr.trim()}`,
-    );
-  }
-  return JSON.parse(result.stdout) as string | null;
-}
-
-function readTextFileIfPresent(filePath: string): string | null {
-  return accessVmFile(filePath);
 }
 
 function errorMessage(error: unknown): string {
@@ -292,6 +220,7 @@ function buildGvproxyDnsBlock(indent: string): string {
 
 function buildGuestInitPatch(
   initPath: string,
+  accessFile: typeof accessVmFile,
 ):
   | { ok: true; changed: boolean; content?: string; original?: string }
   | { ok: false; reason: string } {
@@ -302,7 +231,7 @@ function buildGuestInitPatch(
     };
   }
 
-  const original = readTextFileIfPresent(initPath);
+  const original = accessFile(initPath);
   if (original === null) {
     return {
       ok: false,
@@ -343,6 +272,7 @@ export function applyOpenShellVmDnsMonkeypatch(
   entry: Pick<SandboxEntry, "gatewayPort" | "openshellDriver"> | null | undefined,
   deps: {
     capture?: CaptureFn;
+    accessFile?: typeof accessVmFile;
     env?: NodeJS.ProcessEnv;
     homeDir?: string;
     platform?: NodeJS.Platform;
@@ -358,6 +288,7 @@ export function applyOpenShellVmDnsMonkeypatch(
   }
 
   const capture = deps.capture ?? captureOpenshell;
+  const accessFile = deps.accessFile ?? accessVmFile;
   const get = capture(["sandbox", "get", sandboxName], {
     ignoreError: true,
     timeout: 10_000,
@@ -428,28 +359,28 @@ export function applyOpenShellVmDnsMonkeypatch(
     const resolvConf = resolveTargetInsideRootfs(rootfsReal, RESOLV_CONF_RELATIVE_PATH);
     if (!resolvConf.ok) return fail(resolvConf.reason, rootfsReal);
 
-    const initPatch = buildGuestInitPatch(initScript.path);
+    const initPatch = buildGuestInitPatch(initScript.path, accessFile);
     if (!initPatch.ok) return fail(initPatch.reason, rootfsReal);
 
-    const resolverBefore = readTextFileIfPresent(resolvConf.path);
+    const resolverBefore = accessFile(resolvConf.path);
     const currentResolver = resolverBefore ?? "";
     const desiredResolver = normalizeResolver(currentResolver);
     if (currentResolver !== desiredResolver) {
       revalidateSandboxIdentity(`write VM resolver for sandbox '${sandboxName}'`);
-      accessVmFile(resolvConf.path, { before: resolverBefore, after: desiredResolver });
+      accessFile(resolvConf.path, { before: resolverBefore, after: desiredResolver });
       changed = true;
     }
 
     if (initPatch.changed && initPatch.content !== undefined) {
       revalidateSandboxIdentity(`write VM init script for sandbox '${sandboxName}'`);
-      accessVmFile(initScript.path, {
+      accessFile(initScript.path, {
         before: initPatch.original ?? null,
         after: initPatch.content,
       });
       changed = true;
     }
 
-    const verifiedInit = readTextFileIfPresent(initScript.path) ?? "";
+    const verifiedInit = accessFile(initScript.path) ?? "";
     if (!verifiedInit.includes(GVPROXY_RESOLVER_LINE)) {
       return fail(
         "OpenShell VM init script patch verification failed: gvproxy resolver line missing",

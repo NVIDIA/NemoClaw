@@ -1050,6 +1050,7 @@ describe("runner", () => {
     });
 
     it("falls back to credential_default when env var is unset", async () => {
+      vi.stubEnv("NIM_API_KEY", undefined);
       const bp = {
         components: {
           inference: {

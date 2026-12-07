@@ -218,7 +218,8 @@ export default async function carry_nemoclaw_cached_review_recommendations(input
     carried: results.filter((entry) =>
       ["CARRIED", "WOULD_CARRY", "ALREADY_CARRIED"].includes(entry.status),
     ).length,
-    notCarried: results.filter((entry) => entry.status === "NOT_CARRIED").length,
+    notCarried: results.filter((entry) => ["NOT_CARRIED", "REVIEW_REQUIRED"].includes(entry.status))
+      .length,
     results,
   };
 }

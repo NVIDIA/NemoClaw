@@ -41,7 +41,7 @@ def publish(parent, name, content, mode, owner=None):
     private = os.open(temporary, DIR_FLAGS, dir_fd=parent)
     try:
         info = os.fstat(private)
-        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o777 != 0o700:
             raise ValueError("migration publication directory is not private")
         fd = os.open("payload", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=private)
         with os.fdopen(fd, "wb") as stream:
@@ -64,7 +64,11 @@ def publish(parent, name, content, mode, owner=None):
             pass  # Do not traverse a replaced cleanup path after a failed publication.
 
 
-def merge(source, target, owner, data_path, depth=0):
+def bridge_target(config, name, config_path):
+    return os.path.realpath(os.path.join(config_path, os.readlink(name, dir_fd=config)))
+
+
+def merge(source, target, owner, data_path, config_path, depth=0):
     if depth > 100:
         raise ValueError("legacy state exceeds directory depth limit")
     for name in os.listdir(source):
@@ -74,7 +78,7 @@ def merge(source, target, owner, data_path, depth=0):
         dst = metadata(target, name)
         if dst and stat.S_ISLNK(dst.st_mode):
             # Only the top-level link bridging to this exact legacy entry is supported.
-            if depth or os.path.realpath(os.readlink(name, dir_fd=target)) != os.path.realpath(os.path.join(data_path, name)):
+            if depth or bridge_target(target, name, config_path) != os.path.realpath(os.path.join(data_path, name)):
                 raise ValueError("refusing a linked migration destination")
             os.unlink(name, dir_fd=target)
             dst = None
@@ -85,7 +89,7 @@ def merge(source, target, owner, data_path, depth=0):
                     os.mkdir(name, 0o700, dir_fd=target)
                 destination = os.open(name, DIR_FLAGS, dir_fd=target)
                 try:
-                    merge(child, destination, owner, data_path, depth + 1)
+                    merge(child, destination, owner, data_path, config_path, depth + 1)
                     os.fchown(destination, *owner)
                     os.fchmod(destination, stat.S_IMODE(src.st_mode) & 0o3777)
                 finally:
@@ -105,7 +109,7 @@ def merge(source, target, owner, data_path, depth=0):
                 current = os.fstat(stream.fileno())
                 if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
                     raise ValueError("unsafe migration source")
-                publish(target, name, stream, current.st_mode, owner if depth else None)
+                publish(target, name, stream, current.st_mode, owner if depth else (current.st_uid, current.st_gid))
         else:
             raise ValueError("legacy state must contain only directories and single-link regular files")
 
@@ -126,35 +130,56 @@ def remove_contents(directory, depth=0):
             os.unlink(name, dir_fd=directory)
 
 
-def assert_no_bridge(config, data_path):
+def assert_no_bridge(config, data_path, config_path):
     for name in os.listdir(config):
         entry = metadata(config, name)
-        if stat.S_ISLNK(entry.st_mode) and os.path.realpath(os.readlink(name, dir_fd=config)).startswith(os.path.realpath(data_path) + "/"):
+        if stat.S_ISLNK(entry.st_mode) and bridge_target(config, name, config_path).startswith(os.path.realpath(data_path) + "/"):
             raise ValueError("legacy link remains without its data entry")
 
 
 def migrate(config_path, data_path):
-    config = open_directory(config_path)
     parent = open_directory(os.path.dirname(data_path))
+    config = None
     try:
         info = metadata(parent, os.path.basename(data_path))
         if info is None:
-            assert_no_bridge(config, data_path)
+            # Root startup has already dropped DAC override. Inspect a native
+            # private config home with its owner's rights in this helper process.
+            config_parent = open_directory(os.path.dirname(config_path))
+            try:
+                config_info = metadata(config_parent, os.path.basename(config_path))
+                if config_info and os.geteuid() == 0 and config_info.st_uid != 0:
+                    account = pwd.getpwnam("sandbox")
+                    if config_info.st_uid != account.pw_uid:
+                        raise ValueError("unexpected native config owner")
+                    os.setgroups([])
+                    os.setgid(account.pw_gid)
+                    os.setuid(account.pw_uid)
+                config = os.open(os.path.basename(config_path), DIR_FLAGS, dir_fd=config_parent)
+            finally:
+                os.close(config_parent)
+            assert_no_bridge(config, data_path, config_path)
             return
+        config = open_directory(config_path)
         if os.geteuid() != 0:
-            raise ValueError("legacy migration requires root")
+            raise ValueError("legacy data requires migration by a root entrypoint before non-root startup")
         account = pwd.getpwnam("sandbox")
         owner = (account.pw_uid, account.pw_gid)
         source = os.open(os.path.basename(data_path), DIR_FLAGS, dir_fd=parent)
         try:
             if os.fstat(source).st_uid == owner[0] and not any(
                 stat.S_ISLNK(os.stat(name, dir_fd=config, follow_symlinks=False).st_mode)
-                and os.path.realpath(os.readlink(name, dir_fd=config)) == os.path.realpath(os.path.join(data_path, name))
+                and bridge_target(config, name, config_path) == os.path.realpath(os.path.join(data_path, name))
                 for name in os.listdir(config)
             ):
                 raise ValueError("sandbox-owned legacy data has no migration bridge")
-            merge(source, config, owner, data_path)
-            assert_no_bridge(config, data_path)
+            # Retain admission if copying fails after consuming the last bridge.
+            # A sandbox process cannot grant itself root ownership. Pin the
+            # admitted source before changing its owner; never chown by path.
+            if os.fstat(source).st_uid == owner[0]:
+                os.fchown(source, 0, -1)
+            merge(source, config, owner, data_path, config_path)
+            assert_no_bridge(config, data_path, config_path)
             remove_contents(source)
         finally:
             os.close(source)
@@ -162,7 +187,8 @@ def migrate(config_path, data_path):
         publish(config, ".migration-complete", ("migrated=" + datetime.datetime.now(datetime.timezone.utc).isoformat() + "\n").encode(), 0o444)
     finally:
         os.close(parent)
-        os.close(config)
+        if config is not None:
+            os.close(config)
 
 
 if __name__ == "__main__":
