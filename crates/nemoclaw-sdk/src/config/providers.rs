@@ -227,11 +227,6 @@ impl Document {
                 }
             }
         }
-        if selected.is_empty() {
-            return Err(ConfigError::new(
-                "a deployment requires at least one selected provider",
-            ));
-        }
         Ok(selected.into_values().collect())
     }
 

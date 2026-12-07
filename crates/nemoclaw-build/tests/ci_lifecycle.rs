@@ -57,6 +57,12 @@ printf '%s\n' "${NEXTEST_TEST_THREADS-unset}" > test-threads-env
 printf '%s\n' "${CARGO_PROFILE_DEV_DEBUG-unset}" > profile-debug-env
 printf '%s\n' "${NEMOCLAW_BUNDLE_VERSION-unset}" > bundle-version-env
 [ -n "${NEMOCLAW_HCL_CASE-}" ] && printf '%s\n' "$NEMOCLAW_HCL_CASE" >> hcl-cases
+if [ -n "$NEMOCLAW_HCL_RUN" ] && [ "$INJECT_FABRIC_START_FAILURE" = 1 ]; then
+    /bin/mkdir -p "$NEMOCLAW_HCL_RUN/deployment/diagnostics"
+    printf '%s\n' '{"operation":"start","stage":"start","code":"start_failed","effects":"unknown","message":"PRIVATE_SENTINEL Cause: openclaw_gateway_start_timeout."}' > "$NEMOCLAW_HCL_RUN/deployment/diagnostics/fabric-assistant.start.json"
+    printf '%s\n' "$NEMOCLAW_HCL_RUN" > failed-run
+    exit 42
+fi
 if [ "$1" = build ]; then
     /bin/mkdir -p target/debug
     printf '#!/bin/sh\nprintf "%%s\\n" "$@" > bundled\n' > target/debug/nemoclaw-build
@@ -407,7 +413,13 @@ fn lifecycle_partition_reaches_nextest_without_changing_the_selected_suite() {
 /// with the first partition.
 #[test]
 fn unit_test_partitions_reach_nextest_and_only_the_first_runs_the_doctests() {
-    for (partition, doctests) in [("slice:1/2", true), ("slice:2/2", false)] {
+    for (partition, doctests) in [
+        ("slice:1/2", true),
+        ("slice:2/2", false),
+        ("slice:1/3", true),
+        ("slice:2/3", false),
+        ("slice:3/3", false),
+    ] {
         let fixture = Fixture::new();
         let output = fixture.run(&["test", "--partition", partition]);
         assert!(
@@ -1340,4 +1352,80 @@ fn only_the_live_suites_take_hcl_cases() {
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(error.contains("--hcl-cases"), "{error}");
+}
+
+#[test]
+fn live_docker_keeps_a_safe_startup_report_after_the_failed_commands_run_is_removed() {
+    let fixture = Fixture::new();
+    fixture.fake_container_tools();
+    fixture.seed_live_inputs();
+    fs::write(fixture.0.path().join("images.tar.zst"), "prebuilt images\n").unwrap();
+    let revision = std::env::var("GITHUB_SHA")
+        .unwrap_or_else(|_| "663233c57177cce11447a9cb8db2fabb76efa5e3".into());
+    let output = fixture
+        .command(&[
+            "live-docker",
+            "--images",
+            "images.tar.zst",
+            "--hcl-cases",
+            "docker-dummy",
+        ])
+        .env("INJECT_FABRIC_START_FAILURE", "1")
+        .env("NEMOCLAW_CI_DIAGNOSTICS_RUN", "qualification")
+        .env("GITHUB_SHA", &revision)
+        .output()
+        .unwrap();
+    assert!(
+        !output.status.success(),
+        "the injected startup failure must still fail the suite"
+    );
+    let removed = fs::read_to_string(fixture.0.path().join("failed-run")).unwrap();
+    assert!(
+        !std::path::Path::new(removed.trim()).exists(),
+        "the runner must delete its private run"
+    );
+    assert!(
+        fixture
+            .docker_log()
+            .lines()
+            .any(|line| line.starts_with("image rm --force nc-live-")),
+        "owned-image cleanup must run on failure"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let reported = stderr
+        .lines()
+        .find_map(|line| line.strip_prefix("Safe Fabric report: "))
+        .expect("the runner must make the retained report discoverable");
+    let report = fixture.0.path().join(reported);
+    assert!(
+        fs::canonicalize(&report).unwrap().starts_with(
+            fs::canonicalize(
+                fixture
+                    .0
+                    .path()
+                    .join("target/diagnostics/live-docker/ci-qualification")
+            )
+            .unwrap()
+        ),
+        "CI must publish only this invocation's Actions namespace"
+    );
+    let encoded =
+        fs::read_to_string(&report).expect("the runner must retain its safe report after teardown");
+    assert!(!encoded.contains("PRIVATE_SENTINEL"));
+    let safe: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(safe["revision"], revision);
+    assert_eq!(
+        safe["sandboxes"][0]["cause"],
+        "openclaw_gateway_start_timeout"
+    );
+    // Export only the verified report, after the command's teardown. External
+    // Docker and nextest are fixtures here; this does not qualify a cluster.
+    if let Some(destination) = std::env::var_os("NEMOCLAW_TEST_DIAGNOSTICS_RECEIPT") {
+        fs::create_dir_all(&destination).unwrap();
+        fs::copy(
+            report,
+            std::path::Path::new(&destination).join("startup.json"),
+        )
+        .unwrap();
+    }
 }

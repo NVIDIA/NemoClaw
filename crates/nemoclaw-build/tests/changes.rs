@@ -26,6 +26,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> std::process::Output {
         .env("GIT_COMMITTER_EMAIL", "test@example.com")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", dir)
+        .env("CARGO_HOME", cargo_home())
         .output()
         .unwrap()
 }
@@ -42,6 +43,13 @@ fn succeed(dir: &Path, program: &str, args: &[&str]) -> String {
 
 fn cargo() -> String {
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+}
+
+/// Cargo's home for commands that set `HOME` to a fixture. Without
+/// `CARGO_HOME`, Cargo would keep its caches in the fixture, the template
+/// would commit them, and a later fetch would leave the checkout dirty.
+fn cargo_home() -> std::path::PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("changes-cargo-home")
 }
 
 /// A committed workspace shaped like this repository's image build: the build tool
@@ -304,6 +312,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -352,13 +361,55 @@ fn assert_each_change_selects(workflow: &str, paths: &[&str], contents: &str) {
 }
 
 #[test]
-fn documentation_runtimes_and_other_workflows_do_not_rebuild_images() {
-    let decision = images(&[
-        ("docs/guide.md", Some("# Changed\n")),
-        ("image/vllm/Dockerfile", Some("FROM changed\n")),
-        (".github/workflows/rust.yml", Some("name: changed\n")),
-    ]);
-    assert_eq!(decision, "images=false");
+fn documentation_and_runtime_changes_select_only_affected_image_scans() {
+    let repo = Repo::new();
+    // Each plan compares one edit with the same committed fixture.
+    for (path, build, targets) in [
+        ("docs/guide.md", false, vec![]),
+        (".github/workflows/rust.yml", false, vec![]),
+        ("image/supervisor/Dockerfile", false, vec!["runtimes"]),
+        ("image/vllm/Dockerfile", false, vec!["vllm"]),
+        // The fixture proxy links the supervisor crate.
+        (
+            "crates/nemoclaw-runtime/src/lib.rs",
+            true,
+            vec!["ollama-proxy", "runtimes"],
+        ),
+        ("image/fabric/Dockerfile", true, vec!["release-agents"]),
+        (
+            "image/SOURCES.md",
+            true,
+            vec!["release-agents", "ollama-proxy"],
+        ),
+    ] {
+        let file = repo.0.path().join(path);
+        let previous = fs::read(&file).ok();
+        write(repo.0.path(), path, "# changed\n");
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["images"]["run"], build, "{path}");
+        assert_eq!(plan["scan_images"], serde_json::json!(targets), "{path}");
+        if let Some(previous) = previous {
+            fs::write(file, previous).unwrap();
+        } else {
+            fs::remove_file(file).unwrap();
+        }
+    }
+    for (source, target) in [
+        ("fabric", "release-agents"),
+        ("llama-cpp", "llama-cpp"),
+        ("ollama", "ollama"),
+        ("vllm", "vllm"),
+    ] {
+        let pins = serde_json::json!({"imageSources": {source: {"revision": "new"}}});
+        write(repo.0.path(), "versions.json", &pins.to_string());
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["scan_images"], serde_json::json!([target]), "{source}");
+    }
+    write(repo.0.path(), "versions.json", "{");
+    assert_eq!(
+        repo.plan("HEAD", true)["scan_images"],
+        serde_json::json!(["release-agents", "ollama-proxy", "runtimes"])
+    );
 }
 
 #[test]
@@ -477,6 +528,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap();
         assert!(
@@ -699,8 +751,6 @@ fn lockfile_only_git_dependency_updates_select_their_consumers() {
     succeed(dependency.path(), "git", &["add", "-A"]);
     succeed(dependency.path(), "git", &["commit", "-q", "-m", "first"]);
     let repo = Repo::new();
-    // Cargo fetches only this local file URL. Keep its cache outside Git inputs.
-    write(repo.0.path(), ".gitignore", ".cargo/\n");
     write(
         repo.0.path(),
         "crates/nemoclaw-sdk/Cargo.toml",
@@ -742,6 +792,11 @@ fn lockfile_only_git_dependency_updates_select_their_consumers() {
         )
         .trim(),
         "Cargo.lock"
+    );
+    assert_eq!(
+        succeed(repo.0.path(), "git", &["status", "--porcelain"]),
+        "",
+        "the lockfile update must leave a clean checkout"
     );
     let plan = repo.plan(&base, false);
     no_fallback(&plan);
@@ -883,6 +938,8 @@ fn lockfile_content_changes_rebuild_the_retained_source_even_without_dependency_
     no_fallback(&plan);
     assert_eq!(plan["bundle"]["run"], true, "{plan}");
     assert_eq!(plan["lifecycle"]["run"], false, "{plan}");
+    // The packaged proxy and supervisor get Cargo-generated, per-package lockfiles.
+    assert_eq!(plan["scan_images"], serde_json::json!([]));
 }
 
 #[test]
@@ -1141,6 +1198,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .env("PATH", path)
             .env("PUSHED", &list)
             .output()
@@ -1205,6 +1263,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap()
     }

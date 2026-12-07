@@ -43,10 +43,10 @@ enum Action {
         #[arg(long)]
         actual: PathBuf,
     },
-    /// Select explicitly supported release tags for a monitoring matrix.
+    /// Select the latest published stable v0.1 patch for monitoring.
     ReleaseMonitorPlan {
         #[arg(long)]
-        supported: PathBuf,
+        releases: PathBuf,
     },
     /// Print the versions and digests that a deployment of the release uses.
     ReleasePins {
@@ -73,7 +73,10 @@ enum Action {
     /// Check public release metadata and immutable monitoring inputs.
     ReleaseMonitorVerify {
         #[arg(long)]
-        supported: PathBuf,
+        release_id: u64,
+        /// Local gate.json after verification of the tag workflow attestation.
+        #[arg(long)]
+        receipt: PathBuf,
         #[arg(long)]
         tag: String,
         #[arg(long)]
@@ -696,8 +699,8 @@ async fn main() -> Result<()> {
         println!("{}", serde_json::to_string(&catalog)?);
         return Ok(());
     }
-    if let Action::ReleaseMonitorPlan { supported } = &cli.command {
-        match assessment_cli::monitor_plan(supported) {
+    if let Action::ReleaseMonitorPlan { releases } = &cli.command {
+        match assessment_cli::monitor_plan(releases) {
             Ok(releases) => println!("{}", serde_json::json!({"include":releases})),
             Err(error) => {
                 eprintln!("{error}");
@@ -707,16 +710,26 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if let Action::ReleaseMonitorVerify {
-        supported,
+        release_id,
+        receipt,
         tag,
         release_metadata,
         inventory,
         sboms,
     } = &cli.command
     {
-        let verified =
-            assessment_cli::monitor_verify(supported, tag, release_metadata, inventory, sboms)
-                .is_ok();
+        let verification = assessment_cli::monitor_verify(
+            *release_id,
+            tag,
+            release_metadata,
+            receipt,
+            inventory,
+            sboms,
+        );
+        if let Err(error) = &verification {
+            eprintln!("{error}");
+        }
+        let verified = verification.is_ok();
         println!(
             "{}",
             serde_json::json!({"verified":verified,"publication_authorized":false})
