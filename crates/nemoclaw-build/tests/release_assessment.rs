@@ -90,6 +90,181 @@ esac
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn pr_assessment_allows_baseline_findings_but_blocks_new_ones() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let scanner = root.join("grype");
+    // Fake Grype returns different matches depending on the SBOM's marker package name:
+    // - "shared-vuln": one High/fixable finding (CVE-2026-0001 on openssl@3.5.9)
+    // - "shared-vuln-plus-new": the baseline finding PLUS a new CVE-2026-9999 on foo@1.0
+    // - "shared-vuln-extra-copy": two copies of the baseline finding
+    fs::write(
+        &scanner,
+        r#"#!/bin/sh
+case "$3" in
+version) echo '{"application":"grype","version":"0.121.3"}' ;;
+db) printf '{"valid":true,"schemaVersion":"v6.1","path":"%s/db/6/vulnerability.db","built":"%s"}' "${2%/*}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+sbom:*)
+  path="${3#sbom:}"
+  if grep -q '"shared-vuln-plus-new"' "$path"; then
+    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}},{"vulnerability":{"id":"CVE-2026-9999","severity":"High","fix":{"versions":["1.0.1"]}},"artifact":{"name":"foo","version":"1.0.0","purl":"pkg:npm/foo@1.0.0"}}]}'
+  elif grep -q '"shared-vuln-extra-copy"' "$path"; then
+    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}},{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}]}'
+  else
+    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}]}'
+  fi
+  ;;
+*) exit 1 ;;
+esac
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
+    let db = root.join("db");
+    fs::create_dir_all(db.join("6")).unwrap();
+    for file in ["vulnerability.db", "import.json"] {
+        fs::write(db.join("6").join(file), b"fixture").unwrap();
+    }
+
+    let make_sbom = |id: &str, marker: &str| {
+        serde_json::to_vec(&json!({
+            "spdxVersion": "SPDX-2.3",
+            "SPDXID": "SPDXRef-DOCUMENT",
+            "dataLicense": "CC0-1.0",
+            "documentNamespace": "https://example.test/sbom",
+            "creationInfo": {"creators": ["Tool: fixture"], "created": "2026-01-01T00:00:00Z"},
+            "relationships": [{"spdxElementId": "SPDXRef-DOCUMENT", "relationshipType": "DESCRIBES", "relatedSpdxElement": "SPDXRef-image"}],
+            "packages": [
+                {"SPDXID": "SPDXRef-image", "primaryPackagePurpose": "CONTAINER", "name": "sha256", "versionInfo": id,
+                 "checksums": [{"algorithm": "SHA256", "checksumValue": id}]},
+                {"SPDXID": "SPDXRef-package", "name": marker, "versionInfo": "1",
+                 "externalRefs": [{"referenceType": "purl", "referenceLocator": format!("pkg:npm/{marker}@1")}]}
+            ]
+        }))
+        .unwrap()
+    };
+
+    // Baseline directory for image "safe" with one pre-existing High/fixable finding.
+    let baseline = root.join("baseline");
+    fs::create_dir_all(&baseline).unwrap();
+    let mut base_manifests = Vec::new();
+    let mut base_sboms = Vec::new();
+    for (arch, digit) in [("amd64", "a"), ("arm64", "b")] {
+        let digest = format!("sha256:{}", digit.repeat(64));
+        let asset = format!("safe-linux-{arch}-{}.spdx.json", digit.repeat(64));
+        let bytes = make_sbom(&digit.repeat(64), "shared-vuln");
+        let sha = nemoclaw_build::hex(&Sha256::digest(&bytes));
+        fs::write(baseline.join(&asset), &bytes).unwrap();
+        base_manifests
+            .push(json!({"digest": digest, "platform": {"os": "linux", "architecture": arch}}));
+        base_sboms.push(json!({
+            "reference": format!("ghcr.io/nvidia/nemoclaw/v1/safe@{digest}"),
+            "platform": format!("linux/{arch}"),
+            "asset": asset,
+            "sha256": sha,
+        }));
+    }
+    fs::write(
+        baseline.join("inventory.json"),
+        serde_json::to_vec(&json!([{
+            "name": "safe",
+            "repository": "ghcr.io/nvidia/nemoclaw/v1/safe",
+            "manifests": {"manifests": base_manifests},
+        }]))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        baseline.join("sboms.json"),
+        serde_json::to_vec(&base_sboms).unwrap(),
+    )
+    .unwrap();
+
+    let write_candidate = |name: &str, marker: &str| {
+        for (arch, digit) in [("amd64", "1"), ("arm64", "2")] {
+            let id = digit.repeat(64);
+            let dir = root.join(format!("pr-sboms/pr-sboms-agents-linux_{arch}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(format!("{name}-{arch}.image-id")),
+                format!("sha256:{id}"),
+            )
+            .unwrap();
+            fs::write(
+                dir.join(format!("{name}-{arch}.spdx.json")),
+                make_sbom(&id, marker),
+            )
+            .unwrap();
+        }
+    };
+
+    let run = |agents: &str, with_baseline: bool| {
+        let mut cmd = Command::new("bash");
+        cmd.current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+            .arg(".github/scripts/assess-pr-images.sh")
+            .arg(&scanner)
+            .arg(&db)
+            .arg(env!("CARGO_BIN_EXE_nemoclaw-build"))
+            .env("AGENTS", agents)
+            .env("RUNTIMES", "[]")
+            .env("RUNNER_TEMP", &root);
+        if with_baseline {
+            cmd.env("BASELINE_SBOMS_DIR", &baseline);
+        }
+        cmd.output().unwrap()
+    };
+
+    // 1. Same pre-existing finding as baseline: blocks without baseline, passes with baseline.
+    write_candidate("safe", "shared-vuln");
+    let strict = run(r#"["safe"]"#, false);
+    assert_eq!(
+        strict.status.code(),
+        Some(2),
+        "strict mode must still block"
+    );
+    let pre_existing = run(r#"["safe"]"#, true);
+    assert!(
+        pre_existing.status.success(),
+        "pre-existing baseline finding must not block PR:
+{}{}",
+        String::from_utf8_lossy(&pre_existing.stdout),
+        String::from_utf8_lossy(&pre_existing.stderr)
+    );
+
+    // 2. Adding a new High/fixable finding blocks even with baseline.
+    write_candidate("safe", "shared-vuln-plus-new");
+    let introduced = run(r#"["safe"]"#, true);
+    assert_eq!(
+        introduced.status.code(),
+        Some(2),
+        "new finding must block PR:
+{}{}",
+        String::from_utf8_lossy(&introduced.stdout),
+        String::from_utf8_lossy(&introduced.stderr)
+    );
+
+    // 3. Adding an extra copy of a baseline finding also blocks.
+    write_candidate("safe", "shared-vuln-extra-copy");
+    let extra_copy = run(r#"["safe"]"#, true);
+    assert_eq!(
+        extra_copy.status.code(),
+        Some(2),
+        "extra copy of baseline finding must block PR"
+    );
+
+    // 4. A brand-new image absent from the baseline is assessed strictly (blocks on findings).
+    write_candidate("brand-new", "shared-vuln");
+    let new_image = run(r#"["brand-new"]"#, true);
+    assert_eq!(
+        new_image.status.code(),
+        Some(2),
+        "new image without baseline must still block on High/fixable findings"
+    );
+}
+
 #[test]
 fn unavailable_inventory_returns_an_incomplete_json_assessment() {
     let root = tempfile::tempdir().unwrap();

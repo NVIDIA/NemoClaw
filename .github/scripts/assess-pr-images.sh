@@ -44,7 +44,31 @@ while read -r name; do
 done < "$dir/expected"
 jq -s . "$dir/images" > "$dir/inventory.json"
 jq -s . "$dir/mapping" > "$dir/sboms.json"
+baseline_args=()
+if [[ -n "${BASELINE_SBOMS_DIR:-}" && -s "$BASELINE_SBOMS_DIR/inventory.json" && -s "$BASELINE_SBOMS_DIR/sboms.json" ]]; then
+  jq --slurpfile expected <(jq -Rn '[inputs]' "$dir/expected") '
+    [.[] | select(.name as $name | $expected[0] | index($name) != null)]
+  ' "$BASELINE_SBOMS_DIR/inventory.json" > "$dir/baseline-inventory.json"
+  if jq -e 'length > 0' "$dir/baseline-inventory.json" > /dev/null; then
+    jq --slurpfile inv "$dir/baseline-inventory.json" '
+      [.[] | select(.reference as $ref | any($inv[0][]; .repository as $repo | $ref | startswith($repo + "@")))]
+    ' "$BASELINE_SBOMS_DIR/sboms.json" > "$dir/baseline-sboms.json"
+    while read -r asset; do
+      if [[ ! -s "$BASELINE_SBOMS_DIR/$asset" ]]; then
+        echo "::error::Missing baseline SBOM asset $asset in $BASELINE_SBOMS_DIR" >&2
+        exit 3
+      fi
+    done < <(jq -r '.[].asset' "$dir/baseline-sboms.json")
+    baseline_args=(
+      --baseline-inventory "$dir/baseline-inventory.json"
+      --baseline-sboms "$dir/baseline-sboms.json"
+      --baseline-sbom-directory "$BASELINE_SBOMS_DIR"
+    )
+  fi
+fi
+
 "$3" release-assess \
   --inventory "$dir/inventory.json" --sboms "$dir/sboms.json" --sbom-directory "$sboms" \
   --grype "$1" --database "$2" --max-db-age-hours 72 \
-  --exception-policy .github/security/v1-vulnerability-exceptions.json
+  --exception-policy .github/security/v1-vulnerability-exceptions.json \
+  "${baseline_args[@]}"

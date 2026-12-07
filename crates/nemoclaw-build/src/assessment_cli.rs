@@ -83,6 +83,15 @@ pub struct Inputs {
     /// Reviewed exception policy for this assessment.
     #[arg(long)]
     exception_policy: Option<PathBuf>,
+    /// Baseline release inventory for differential PR assessment.
+    #[arg(long, requires_all = ["baseline_sboms", "baseline_sbom_directory"])]
+    baseline_inventory: Option<PathBuf>,
+    /// Baseline release SBOM manifest for differential PR assessment.
+    #[arg(long, requires_all = ["baseline_inventory", "baseline_sbom_directory"])]
+    baseline_sboms: Option<PathBuf>,
+    /// Directory containing baseline release SBOMs for differential PR assessment.
+    #[arg(long, requires_all = ["baseline_inventory", "baseline_sboms"])]
+    baseline_sbom_directory: Option<PathBuf>,
 }
 
 impl Inputs {
@@ -99,6 +108,26 @@ impl Inputs {
             )
             .map_err(|error| problem(&error.to_string()))?
             .status;
+        }
+        if assessment.status == Status::Blocked
+            && let (Some(inventory), Some(sboms), Some(sbom_directory)) = (
+                &self.baseline_inventory,
+                &self.baseline_sboms,
+                &self.baseline_sbom_directory,
+            )
+        {
+            let baseline_scan = ScanInputs {
+                inventory: inventory.clone(),
+                sboms: sboms.clone(),
+                sbom_directory: sbom_directory.clone(),
+                grype: self.scan.grype.clone(),
+                database: self.scan.database.clone(),
+                max_db_age_hours: self.scan.max_db_age_hours,
+                timeout_seconds: self.scan.timeout_seconds,
+            };
+            let (_, baseline) = baseline_scan.assess()?;
+            assessment.status =
+                release_assessment::evaluate_against_baseline(&assessment, &baseline);
         }
         Ok((subjects, assessment))
     }
