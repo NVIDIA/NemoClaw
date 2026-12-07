@@ -171,6 +171,7 @@ fn run_step(
     archive_file: Option<&Path>,
     images: live_images::Source<'_>,
     hcl_cases: Option<&[String]>,
+    gateway_tests: bool,
     executables: Option<&[&str]>,
 ) -> Result<()> {
     let protoc = protoc_command(tools.protobuf);
@@ -210,6 +211,7 @@ fn run_step(
                 archive_file,
                 images,
                 hcl_cases,
+                gateway_tests,
             );
         }
         Step::LiveImages => return live_images::build(platform),
@@ -540,6 +542,8 @@ pub(super) struct LiveInputs<'a> {
     pub images_commit: Option<&'a str>,
     /// The HCL E2E cases to run, or every case placed on the suite.
     pub hcl_cases: Option<&'a [String]>,
+    /// Whether live-docker runs the managed gateway tests.
+    pub gateway_tests: bool,
 }
 
 pub(super) async fn run_steps(
@@ -552,6 +556,7 @@ pub(super) async fn run_steps(
     executables: Option<&[&str]>,
 ) -> Result<()> {
     let hcl_cases = live.hcl_cases;
+    let gateway_tests = live.gateway_tests;
     let images = match (live.images, live.images_commit) {
         (Some(archive), _) => live_images::Source::Archive(archive),
         (None, Some(commit)) => live_images::Source::Commit(commit),
@@ -615,6 +620,7 @@ pub(super) async fn run_steps(
                     archive_file,
                     images,
                     hcl_cases,
+                    gateway_tests,
                     executables,
                 ),
                 Err(error) => Err(error),
@@ -628,6 +634,7 @@ pub(super) async fn run_steps(
                 archive_file,
                 images,
                 None,
+                false,
                 executables,
             )
         };

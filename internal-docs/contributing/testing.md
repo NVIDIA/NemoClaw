@@ -166,6 +166,7 @@ A contract test runs the provider built from the checkout, but an integration te
 `cargo ci live-docker` needs Linux with a local Docker engine that uses the [containerd image store](../../docs/build-deploy/build.md).
 It pulls the pinned OpenShell and Ollama images; downloads the pinned OpenShell CLI by checksum into `.tools`; builds the OpenClaw and Hermes agent images, the reference dummy image, and an image derived from the dummy under a fresh `nc-live-` prefix; and writes gateway documents, and binds each selected Docker HCL E2E case, with fresh UUIDs, ports, and subnets in `172.30.200-254.0/24`.
 It runs the `live-docker` profile in one nextest command for the tests that need no gateway document, one for each of the two gateway tests with its own document, then one for each selected HCL E2E case, `docker-dummy` and `docker-openclaw-hermes-interfaces`, with its bound document: five commands when both cases are selected.
+`--skip-gateway-tests` leaves out the two gateway tests.
 `--hcl-cases` names the cases, as CI passes the plan's selection; without it, every case that the suite runs is selected.
 Every test in the profile uses Docker, so all of them run one at a time, in its `docker-engine` test group.
 Afterward it removes every container, volume, and network labelled with the documents' UUIDs, any sandbox objects in their gateways' OpenShell namespaces, and the images it built, whether or not the tests pass; pulled images remain.
@@ -511,7 +512,7 @@ tar -xf .build/ci/lifecycle-inputs.tar
 The checkout must be at the path where the tests were built: they read fixtures through paths that `env!("CARGO_MANIFEST_DIR")` fixed at compile time, which the remap does not change.
 
 The worker compiles nothing and writes JUnit timings under `target/nextest/integration`; repeating the command overwrites the extracted files.
-`--partition` requires the `test`, `contract`, or `integration` step, `--archive-file` requires `contract`, `integration`, `live-docker`, or `live-kind`, and `--images`, `--images-commit`, and `--hcl-cases` require `live-docker` or `live-kind`, so none of them narrows plain `cargo ci`.
+`--partition` requires the `test`, `contract`, or `integration` step, `--archive-file` requires `contract`, `integration`, `live-docker`, or `live-kind`, `--images`, `--images-commit`, and `--hcl-cases` require `live-docker` or `live-kind`, and `--skip-gateway-tests` requires `live-docker`, so none of them narrows plain `cargo ci`.
 
 ### Windows
 
@@ -543,6 +544,7 @@ kind can't stand in for OpenShift: a managed `openshift` gateway gets its `fsGro
 Only the hosted and GPU jobs receive the key, and a GPU case receives it only when it reads it.
 `E2E Docker tests` binds each case to its run with code in `run_ci/live_docker.rs`, and refuses a case without it.
 `E2E Kubernetes (kind) tests` runs only HCL cases, so it is skipped when none is selected; `cargo ci live-docker` and `live-kind` take the selection as `--hcl-cases`, and without it run every case placed on them.
+`E2E Docker tests` runs `nemoclaw-provider`'s two [managed gateway tests](live-tests.md#docker-gateway-isolation) on `v1` pushes and manual runs, but on a pull request only when the pull request changes OpenShell's pins, in `Cargo.toml` or `versions.json`, or the tests; otherwise it passes `--skip-gateway-tests`.
 
 Whenever the plan selects a hosted case, Linux AMD64 runs it as `linux_amd64 / E2E / E2E HCL CASE`, from the same test archive, bundle, and live images as the live suites, except on a fork's pull request, which cannot use the inference secret.
 On `v1` pushes and manual runs, it also calls [Live / HCL](../../.github/workflows/hcl-e2e.yml) as `linux_amd64 / E2E / E2E GPU (rtx-pro-6000)` for the GPU cases; NVIDIA's GPU runners refuse `pull_request` jobs. Separately, CI / Bundle's `hardware` suite runs on bot-admitted copied PR branches and runs the affected qualified hardware cases for open, non-draft v1 PRs. Those runs report no `Test /` checks and remain outside merge requirements; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).

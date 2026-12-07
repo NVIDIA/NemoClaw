@@ -135,13 +135,13 @@ enum Action {
         /// live-docker, and live-kind.
         step: Option<String>,
         /// Override the detected PR base (fallback: origin/v1), including local edits.
-        #[arg(long, conflicts_with_all = ["step", "partition", "archive_file", "images", "images_commit", "hcl_cases"])]
+        #[arg(long, conflicts_with_all = ["step", "partition", "archive_file", "images", "images_commit", "hcl_cases", "skip_gateway_tests"])]
         base: Option<String>,
         /// Run every local check without impact analysis or PR discovery.
-        #[arg(long, conflicts_with_all = ["base", "step", "partition", "archive_file", "images", "images_commit", "hcl_cases"])]
+        #[arg(long, conflicts_with_all = ["base", "step", "partition", "archive_file", "images", "images_commit", "hcl_cases", "skip_gateway_tests"])]
         full: bool,
         /// Print the selected steps and their plan as JSON without running checks.
-        #[arg(long, conflicts_with_all = ["step", "partition", "archive_file", "images", "images_commit", "hcl_cases"])]
+        #[arg(long, conflicts_with_all = ["step", "partition", "archive_file", "images", "images_commit", "hcl_cases", "skip_gateway_tests"])]
         dry_run: bool,
         /// Nextest partition for an explicitly selected test, contract, or integration run (for example slice:1/2).
         #[arg(long)]
@@ -162,6 +162,11 @@ enum Action {
         /// every case placed on it.
         #[arg(long, value_name = "CASES")]
         hcl_cases: Option<String>,
+        /// With `live-docker`, leave out `nemoclaw-provider`'s managed gateway
+        /// tests, as CI does on a pull request that changes neither
+        /// OpenShell's pins nor the tests.
+        #[arg(long)]
+        skip_gateway_tests: bool,
         /// With `bundle`, compile only these comma-separated bundle executables,
         /// without the build tool or assembly, so that CI can compile parts of
         /// a bundle on separate runners for `bundle --prebuilt` to assemble.
@@ -941,6 +946,7 @@ async fn main() -> Result<()> {
         images,
         images_commit,
         hcl_cases,
+        skip_gateway_tests,
         base,
         full,
         dry_run,
@@ -949,6 +955,9 @@ async fn main() -> Result<()> {
     {
         if hcl_cases.is_some() && !matches!(step.as_deref(), Some("live-docker" | "live-kind")) {
             return Err("--hcl-cases requires ci live-docker or live-kind".into());
+        }
+        if *skip_gateway_tests && step.as_deref() != Some("live-docker") {
+            return Err("--skip-gateway-tests requires ci live-docker".into());
         }
         let executables: Option<Vec<&str>> = match executables.as_deref() {
             None => None,
@@ -1054,6 +1063,7 @@ async fn main() -> Result<()> {
                 images: images.as_deref(),
                 images_commit: images_commit.as_deref(),
                 hcl_cases: hcl_cases.as_deref(),
+                gateway_tests: !skip_gateway_tests,
             },
             plan.as_ref(),
             executables.as_deref(),

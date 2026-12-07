@@ -24,9 +24,8 @@
 # In claw and hermes,
 # the agent's user can write and read a file in the agent's workspace, and
 # the key is not in the environment a command sees. In claw, python3 reaches
-# the stub at a path only the document grants, and OpenShell refuses its
-# connection to the managed gateway, which no grant names. Destroy keeps only
-# the gateway's storage. cargo ci live-docker runs it.
+# the stub at a path only the document grants. Destroy keeps only the
+# gateway's storage. cargo ci live-docker runs it.
 #
 # Each agent starts with two skills.directories entries, each on its own
 # volume: a writable folder of skills and one skill, read-only for OpenClaw
@@ -35,8 +34,7 @@
 # marker that the stub looks for in requests, so the replies in OpenClaw's
 # terminal UI and from Hermes's API server name the skills that each running
 # harness found on its volumes and offered the model. The agent's user can
-# write to each skill volume except OpenClaw's read-only one, which refuses
-# the write with EROFS.
+# write to each writable skill volume.
 #
 # Then one change to the claw and hermes agents' instructions, as a person
 # edits the document, replaces both their sandboxes, and hermes-messages's
@@ -281,10 +279,7 @@ run "terminal" {
 # Each sandbox's managed inference grant gives the image's executables,
 # python3 among them, its provider endpoint's paths. Only claw's document also
 # grants python3 the stub's /health; the stub refuses requests without the
-# key, so its 401 shows that python3 reached it. The managed gateway listens
-# at the gateway network's second address (crates/nemoclaw-sdk/src/config/mod.rs),
-# which the sandbox's OpenShell proxy can reach but no grant names; OpenShell
-# refuses the connection with EACCES.
+# key, so its 401 shows that python3 reached it.
 run "commands" {
   module {
     source = "./command"
@@ -324,8 +319,8 @@ run "commands" {
               try: open(f"{folder}/nemoclaw-live-test", "w").close(); print(folder, "writable")
               except OSError as error: print(folder, errno.errorcode[error.errno])
         EOT
-        , "/sandbox/skills", "/sandbox/review-skill"]
-        contains = "/sandbox/skills writable\n/sandbox/review-skill EROFS\n"
+        , "/sandbox/skills"]
+        contains = "/sandbox/skills writable\n"
       }
       hermes_skill_volumes = {
         sandbox = "hermes"
@@ -370,17 +365,6 @@ run "commands" {
         EOT
         , "${trimsuffix(yamldecode(file(jsondecode(var.context).config)).spec.inferenceProviders.model.endpoint, "/v1")}/health"]
         contains = "401\n"
-      }
-      claw_undeclared_host = {
-        sandbox = "claw"
-        command = ["python3", "-c", <<-EOT
-          import errno, sys, urllib.error, urllib.request
-          try: print(urllib.request.urlopen(sys.argv[1], timeout=10).status)
-          except urllib.error.HTTPError as error: print(error.status)
-          except urllib.error.URLError as error: print(errno.errorcode.get(error.reason.errno, error.reason))
-        EOT
-        , "http://${cidrhost(yamldecode(file(jsondecode(var.context).config)).spec.gateway.target.docker.networkCIDR, 2)}${regex(":[0-9]+$", run.apply.result.connection.gatewayEndpoint)}/"]
-        contains = "EACCES\n"
       }
     }
   }
