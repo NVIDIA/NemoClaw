@@ -110,3 +110,36 @@ run "observe" {
     error_message = "A role has an incorrect grant or booking profile."
   }
 }
+
+run "teardown" {
+  module {
+    source = "./examples/features/travel-team/hcl-flat"
+  }
+
+  variables {
+    docker_host            = "unix:///mocked/docker.sock"
+    gateway_endpoint       = run.observe.openshell.endpoint
+    images                 = { hermes = "hermes@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    image_engine           = run.observe.engine.endpoint
+    ollama_image           = "ollama-runtime@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    local_model            = { name = "nemotron-mini:4b", digest = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
+    model_endpoint         = "${run.observe.http.endpoint}/v1"
+    sandbox_model_endpoint = "http://10.0.0.8:11434/v1"
+    frontier = {
+      endpoint       = "${run.observe.http.endpoint}/v1"
+      model          = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      credential_env = "NVIDIA_API_KEY"
+    }
+    search = {
+      provider       = "brave"
+      credential_env = "BRAVE_API_KEY"
+    }
+    bookings = {
+      url            = "https://bookings.example.com/mcp"
+      tools          = ["get_quote", "book_option"]
+      credential_env = "BOOKINGS_API_KEY"
+    }
+    skills_volume = "travel-skills"
+    destroy       = true
+  }
+}
