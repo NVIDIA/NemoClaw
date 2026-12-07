@@ -16,6 +16,23 @@ pub struct MetadataDiagnostic {
     failure: Failure,
     request_id: Option<String>,
 }
+impl MetadataDiagnostic {
+    fn new(
+        document: Document,
+        repository: &str,
+        revision: &str,
+        failure: Failure,
+        request_id: Option<String>,
+    ) -> Self {
+        Self {
+            document,
+            repository: safe(repository),
+            revision: revision.into(),
+            failure,
+            request_id,
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Document {
     Inventory,
@@ -25,12 +42,17 @@ enum Document {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Failure {
     Connect,
+    /// No response arrived in time, while connecting or waiting for its status.
     Timeout,
+    /// The response stopped arriving after its status.
+    ReadTimeout,
     Redirect,
     Request,
     Status(reqwest::StatusCode),
     Partial,
     Oversized(usize),
+    /// Resolution reached its overall limit while this request was unfinished.
+    Deadline(Duration),
 }
 impl Failure {
     fn sending(error: &reqwest::Error) -> Self {
@@ -46,7 +68,7 @@ impl Failure {
     }
     fn reading(error: &reqwest::Error) -> Self {
         if error.is_timeout() {
-            Self::Timeout
+            Self::ReadTimeout
         } else {
             Self::Partial
         }
@@ -55,7 +77,7 @@ impl Failure {
         match self {
             Self::Status(status) => match status.as_u16() {
                 401 => {
-                    "Hugging Face also answers this for a private or gated repository, so absence is not confirmed; check that the pinned repository is public and not gated"
+                    "absence is not confirmed: Hugging Face returns 401 for a missing, private, or gated repository; check that the pinned repository exists, is public, and is not gated"
                 }
                 403 => "check that the pinned repository is public and not gated",
                 404 => {
@@ -65,9 +87,11 @@ impl Failure {
                 500..=599 => "Hugging Face had a server error; retry later",
                 _ => "absence is not confirmed; check the pinned repository and revision",
             },
-            Self::Connect | Self::Request => "check network access to huggingface.co, then retry",
-            Self::Timeout => "the connection stalled; retry later",
-            Self::Partial => "retry later",
+            Self::Connect | Self::Request | Self::Timeout => {
+                "check network access to huggingface.co, then retry"
+            }
+            Self::ReadTimeout => "the response stalled; retry later",
+            Self::Partial | Self::Deadline(_) => "retry later",
             Self::Redirect => "the runtime follows at most 10 HTTPS redirects",
             Self::Oversized(_) => "the runtime refuses larger model metadata",
         }
@@ -95,7 +119,8 @@ impl fmt::Display for MetadataDiagnostic {
         )?;
         match self.failure {
             Failure::Connect => f.write_str("could not connect")?,
-            Failure::Timeout => f.write_str("timed out")?,
+            Failure::Timeout => f.write_str("timed out before a response arrived")?,
+            Failure::ReadTimeout => f.write_str("timed out while reading the response")?,
             Failure::Redirect => f.write_str("was redirected somewhere the runtime refuses")?,
             Failure::Request => f.write_str("failed before a response arrived")?,
             Failure::Status(status) => {
@@ -106,6 +131,11 @@ impl fmt::Display for MetadataDiagnostic {
             }
             Failure::Partial => f.write_str("returned a partial response")?,
             Failure::Oversized(limit) => write!(f, "returned more than {limit} bytes")?,
+            Failure::Deadline(limit) => write!(
+                f,
+                "was unfinished when resolution reached its {}-second limit",
+                limit.as_secs()
+            )?,
         }
         if let Some(request_id) = &self.request_id {
             write!(f, " (request ID {request_id})")?;
@@ -125,6 +155,9 @@ fn safe(text: &str) -> Option<String> {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._:=/-".contains(&byte)))
     .then(|| text.into())
 }
+
+/// The most time resolving one snapshot's metadata may take.
+const RESOLUTION_LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 struct Info {
@@ -202,12 +235,8 @@ impl Client {
         repository: &str,
         revision: &str,
     ) -> Result<Vec<u8>, MetadataDiagnostic> {
-        let failed = |failure, request_id| MetadataDiagnostic {
-            document: document.clone(),
-            repository: safe(repository),
-            revision: revision.into(),
-            failure,
-            request_id,
+        let failed = |failure, request_id| {
+            MetadataDiagnostic::new(document.clone(), repository, revision, failure, request_id)
         };
         let mut response = self
             .http
@@ -239,10 +268,22 @@ impl Client {
     /// Read-only resolution. Mutable branches, incomplete inventories, unsafe paths,
     /// missing safetensors and incorrect Git/LFS identities all fail closed.
     pub async fn resolve(&self, repository: &str, revision: &str) -> Result<Manifest, Error> {
+        self.resolve_until(repository, revision, tokio::time::sleep(RESOLUTION_LIMIT))
+            .await
+    }
+    /// Resolve until `deadline` completes; tests end resolution at a chosen request.
+    async fn resolve_until(
+        &self,
+        repository: &str,
+        revision: &str,
+        deadline: impl Future<Output = ()>,
+    ) -> Result<Manifest, Error> {
         identity(repository, revision)?;
         if revision.len() != 40 {
             return Err(failure("Hugging Face requires a commit revision"));
         }
+        // The request in progress if the deadline ends resolution.
+        let unfinished = std::sync::Mutex::new(Document::Inventory);
         let work = async {
             let mut url =
                 reqwest::Url::parse(&self.base_url).map_err(|_| failure("invalid model origin"))?;
@@ -312,14 +353,10 @@ impl Client {
                         .map_err(|_| failure("invalid model origin"))?
                         .extend(repository.split('/'))
                         .extend(["resolve", revision, name]);
+                    let document = Document::File(safe(name));
+                    *unfinished.lock().unwrap() = document.clone();
                     let bytes = self
-                        .bounded(
-                            url,
-                            32 << 20,
-                            Document::File(safe(name)),
-                            repository,
-                            revision,
-                        )
+                        .bounded(url, 32 << 20, document, repository, revision)
                         .await?;
                     let mut git = sha1::Sha1::new();
                     git.update(format!("blob {}\0", bytes.len()).as_bytes());
@@ -349,9 +386,15 @@ impl Client {
             }
             Ok(manifest)
         };
-        tokio::time::timeout(Duration::from_secs(120), work)
-            .await
-            .map_err(|_| failure("model resolution timed out"))?
+        tokio::select! {
+            biased;
+            result = work => result,
+            () = deadline => {
+                let document = unfinished.lock().unwrap().clone();
+                let failure = Failure::Deadline(RESOLUTION_LIMIT);
+                Err(MetadataDiagnostic::new(document, repository, revision, failure, None).into())
+            }
+        }
     }
 }
 
@@ -523,6 +566,7 @@ mod tests {
     }
     #[tokio::test]
     async fn metadata_transport_failures_name_their_stage() {
+        use tokio::io::AsyncWriteExt;
         let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = Client {
             base_url: format!("http://{}", closed.local_addr().unwrap()),
@@ -548,7 +592,35 @@ mod tests {
         });
         let message = resolution_error(&client).await;
         held.abort();
-        assert!(message.contains("timed out"), "{message}");
+        assert!(
+            message.contains("timed out before a response arrived"),
+            "{message}"
+        );
+        assert_pinned_and_safe(&message);
+
+        // The status and part of the body arrive, then the server stalls.
+        let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client {
+            base_url: format!("http://{}", stalled.local_addr().unwrap()),
+            http: reqwest::Client::builder()
+                .read_timeout(Duration::from_millis(100))
+                .build()
+                .unwrap(),
+        };
+        let held = tokio::spawn(async move {
+            let mut connection = requested(&stalled).await;
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{\"sha\":")
+                .await
+                .unwrap();
+            std::future::pending::<()>().await
+        });
+        let message = resolution_error(&client).await;
+        held.abort();
+        assert!(
+            message.contains("timed out while reading the response"),
+            "{message}"
+        );
         assert_pinned_and_safe(&message);
 
         let (client, _, task) = super::super::tests::server(vec![
@@ -560,6 +632,54 @@ mod tests {
         assert!(message.contains("partial response"), "{message}");
         assert!(message.contains("inventory"), "{message}");
         assert_pinned_and_safe(&message);
+    }
+    /// Accept one connection and read its request head.
+    async fn requested(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+        use tokio::io::AsyncReadExt;
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        stream
+    }
+    #[tokio::test]
+    async fn resolution_ended_by_its_deadline_names_the_unfinished_request() {
+        use tokio::io::AsyncWriteExt;
+        for (inventory_answered, unfinished) in [
+            (false, "model inventory request"),
+            (true, "model file config.json request"),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = Client {
+                base_url: format!("http://{}", listener.local_addr().unwrap()),
+                http: reqwest::Client::new(),
+            };
+            let (arrived, deadline) = tokio::sync::oneshot::channel();
+            let server = tokio::spawn(async move {
+                if inventory_answered {
+                    let mut stream = requested(&listener).await;
+                    let inventory = response("200 OK", &info().to_string());
+                    stream.write_all(inventory.as_bytes()).await.unwrap();
+                    stream.shutdown().await.unwrap();
+                }
+                // The deadline passes while this request waits for its answer.
+                let _unanswered = requested(&listener).await;
+                arrived.send(()).unwrap();
+                std::future::pending::<()>().await
+            });
+            let message = client
+                .resolve_until("another/model", &"a".repeat(40), async {
+                    deadline.await.unwrap()
+                })
+                .await
+                .unwrap_err()
+                .to_string();
+            server.abort();
+            assert!(message.contains(unfinished), "{message}");
+            assert!(message.contains("limit"), "{message}");
+            assert_pinned_and_safe(&message);
+        }
     }
     #[tokio::test]
     async fn a_redirect_the_client_refuses_never_echoes_its_signed_location() {
