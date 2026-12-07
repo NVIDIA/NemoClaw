@@ -36,6 +36,9 @@ pub struct ReleaseSubject {
     pub sbom_sha256: String,
 }
 
+/// Native runtime images included alongside the release agents and proxy.
+pub const RELEASE_RUNTIMES: [&str; 3] = ["vllm", "ollama", "llama-cpp"];
+
 #[derive(Debug, Serialize)]
 pub struct ReleaseCatalog {
     pub candidate_revision: String,
@@ -104,8 +107,8 @@ pub fn catalog(
         .iter()
         .cloned()
         .chain(
-            ["ollama-proxy", "vllm", "ollama", "llama-cpp"]
-                .into_iter()
+            std::iter::once("ollama-proxy")
+                .chain(RELEASE_RUNTIMES)
                 .map(str::to_string),
         )
         .collect();

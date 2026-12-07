@@ -9,8 +9,8 @@
 # answers again.
 # cargo ci live-kind runs it. The CLI runs with an empty PATH, so neither
 # install needs a helm program. The stub's reply shows each request reached
-# it; no model runs. The deployment is left in place after the second reply;
-# the runner deletes the cluster.
+# it; no model runs. Destroy the redeployed workload before removing its
+# cluster fixtures; the runner deletes the cluster afterward.
 
 run "cluster" {
   module {
@@ -104,11 +104,23 @@ run "policy" {
           except urllib.error.HTTPError as error: print(error.status)
           except urllib.error.URLError as error: print(errno.errorcode.get(error.reason.errno, error.reason))
         EOT
-        , one([
-          for endpoint in run.cluster.document.spec.sandboxes.assistant.network.policy.explicit.network_policies["stub-health"].endpoints :
-          "http://${endpoint.host}:${endpoint.port}${endpoint.path}"
+          , one([
+            for endpoint in run.cluster.document.spec.sandboxes.assistant.network.policy.explicit.network_policies["stub-health"].endpoints :
+            "http://${endpoint.host}:${endpoint.port}${endpoint.path}"
         ])]
         contains = "404\n"
+      }
+      retained_files = {
+        sandbox = "assistant"
+        command = ["sh", "-ec", <<-EOT
+          umask 077
+          for directory in /sandbox/artifacts /sandbox/workspace; do
+            printf 'nemoclaw-retained\n' > "$directory/nemoclaw-retention-check"
+          done
+          printf 'written\n'
+        EOT
+        ]
+        contains = "written\n"
       }
       undeclared_host = {
         sandbox = "assistant"
@@ -229,6 +241,29 @@ run "redeploy" {
   }
 }
 
+# The PVC belongs to the platform fixture, so both paths must survive the
+# destroy and replacement of the sandbox, including Fabric's artifact root.
+run "files_after_redeploy" {
+  module {
+    source = "./command"
+  }
+
+  variables {
+    targets = {
+      retained = {
+        sandbox  = "assistant"
+        command  = ["cat", "/sandbox/artifacts/nemoclaw-retention-check", "/sandbox/workspace/nemoclaw-retention-check"]
+        contains = "nemoclaw-retained\nnemoclaw-retained\n"
+      }
+    }
+  }
+
+  assert {
+    condition     = length(output.failed) == 0
+    error_message = "The replacement sandbox did not retain its workspace and artifacts."
+  }
+}
+
 run "reply_after_redeploy" {
   module {
     source = "./verifier"
@@ -248,5 +283,21 @@ run "reply_after_redeploy" {
   assert {
     condition     = length(output.failed) == 0
     error_message = "failed: ${join(", ", output.failed)}"
+  }
+}
+
+run "destroy_after_redeploy" {
+  module {
+    source = "./cli"
+  }
+
+  variables {
+    operation  = "destroy"
+    empty_path = true
+  }
+
+  assert {
+    condition     = output.exit_code == 0 && output.result.outcome == "destroyed"
+    error_message = "Destroy after redeploy failed: ${output.error}"
   }
 }

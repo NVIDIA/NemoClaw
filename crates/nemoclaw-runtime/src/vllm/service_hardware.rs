@@ -43,12 +43,16 @@ impl ServiceHardware {
             )?;
         }
         for gpu in capacity.selected_gpus()? {
-            crate::hardware::on_gpu(gpu, self.check_gpu(gpu))?;
+            crate::hardware::on_gpu(gpu, self.check_gpu(gpu, capacity))?;
         }
         Ok(())
     }
 
-    fn check_gpu(&self, gpu: &crate::hardware::Gpu) -> Result<(), crate::Error> {
+    fn check_gpu(
+        &self,
+        gpu: &crate::hardware::Gpu,
+        capacity: &crate::hardware::Capacity,
+    ) -> Result<(), crate::Error> {
         use crate::hardware::{GIB, HardwareDiagnostic, at_least};
         let (compute, driver, memory) = match self {
             Self::Dedicated(required) => (
@@ -61,7 +65,9 @@ impl ServiceHardware {
                 min_gpu_memory_bytes,
                 ..
             } => {
-                if !profile.matches_gpu(&gpu.name) {
+                if !profile.matches_gpu(&gpu.name)
+                    && !capacity.matches_gpu_name(gpu, profile.gpu_family())
+                {
                     return Err(crate::Error::Hardware(HardwareDiagnostic::Mismatch {
                         field: "hardware.profile",
                         required: profile.gpu_family(),

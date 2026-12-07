@@ -3,17 +3,17 @@
 # SPDX-License-Identifier: Apache-2.0
 # Move bun-LICENSE.md in versions.json to the release's commit with Bun.
 ARG BUN_IMAGE=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
-ARG NODE_IMAGE=node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
+ARG NODE_IMAGE=node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 ARG PYTHON_IMAGE=python:3.14.10-slim-trixie@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b
 ARG RUST_IMAGE=rust:1.100.0-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2
 ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f
 # The remote sources this image copies, such as the Fabric source every harness
 # installs, are pinned under imageSources.fabric in versions.json; Bake passes
 # them as the sources context, which `cargo images fetch` fills.
-# OpenClaw release 2026.9.34, the only version the pinned Fabric's OpenClaw
-# adapter supports; move it with the Fabric revision, not on its own, and move
+# OpenClaw release 2026.11.13, supported by the pinned Fabric's OpenClaw
+# adapter; move it with the Fabric revision, not on its own, and move
 # openclaw-LICENSE in versions.json to the release's commit with it.
-ARG OPENCLAW_IMAGE=ghcr.io/openclaw/openclaw@sha256:70e88573161a9248cfe992c069f638085ac066278e03f11a46bcbd115f38e3fc
+ARG OPENCLAW_IMAGE=ghcr.io/openclaw/openclaw@sha256:b32d439d8814f1390e47aaa2cdae93c1afc1d3f2ccaa6638a3fc852babf635b2
 # Hermes Agent's release image for the pinned Hermes source; only its built
 # dashboard and TUI bundle are copied. Move it with that source, not on its own.
 ARG HERMES_IMAGE=docker.io/nousresearch/hermes-agent:v0.22.7@sha256:e6d81ae52ebf6a43efa529701405509f20054ba818f179ddd748bed4f8af584c
@@ -45,7 +45,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 liba
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 10001 node && useradd --uid 10001 --gid node --create-home node \
     && python3 -m venv --without-pip /opt/fabric \
-    && install -d -m 0755 -o 10001 -g 10001 /sandbox /sandbox/tmp
+    && install -d -m 0755 -o 10001 -g 10001 /sandbox
 ENV PYTHONDONTWRITEBYTECODE=1
 HEALTHCHECK NONE
 
@@ -192,8 +192,10 @@ COPY --from=harness-wheels /provenance.json /opt/nemoclaw/provenance.json
 COPY image/fabric/catalog.py image/fabric/runtime_metadata.py image/fabric/runtime.json /opt/nemoclaw/
 # Commands run in the sandbox, such as through openshell sandbox exec, find
 # Fabric's sandbox host on the default PATH.
+# Local adapters start in this workspace even when no volume is mounted there.
 RUN ln -s /opt/fabric/bin/fabric-agent-ctl /usr/local/bin/fabric-agent-ctl \
-    && install -d -m 0755 /opt/nemoclaw/source/codex /opt/nemoclaw/source/deepagents /opt/nemoclaw/source/hf-xet
+    && install -d -m 0755 /opt/nemoclaw/source/codex /opt/nemoclaw/source/deepagents /opt/nemoclaw/source/hf-xet \
+    && install -d -m 0755 -o 10001 -g 10001 /sandbox/workspace
 # Fabric runs Python adapters with this interpreter.
 ENV ADAPTER_PYTHON=/opt/fabric/bin/python
 
@@ -288,9 +290,9 @@ COPY image/fabric/OPENCLAW-SOURCES.md /sources/README.md
 # Keep the driver subtree, license, and package metadata from the pinned repo.
 RUN mkdir -p /src/cua \
     && tar -xzf /tmp/cua-source.tar.gz -C /src/cua --strip-components=1 \
-        cua-36987990b292537770fe2df3a9e6dee2ef43db2f/LICENSE.md \
-        cua-36987990b292537770fe2df3a9e6dee2ef43db2f/package.json \
-        cua-36987990b292537770fe2df3a9e6dee2ef43db2f/libs/cua-driver \
+        cua-601c55558b5e298b6a11643f2c2efe20f7af48fd/LICENSE.md \
+        cua-601c55558b5e298b6a11643f2c2efe20f7af48fd/package.json \
+        cua-601c55558b5e298b6a11643f2c2efe20f7af48fd/libs/cua-driver \
     && cd /src/cua \
     && tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
         -I 'gzip -n' -cf /sources/cua-driver-source.tar.gz LICENSE.md package.json libs/cua-driver
@@ -356,6 +358,8 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv --mount=type=cache,targe
         --prune discord-py --prune python-telegram-bot --prune slack-bolt --prune slack-sdk --prune qrcode --prune brotlicffi \
         --no-emit-project --format requirements-txt --output-file /opt/nemoclaw/source/hermes-requirements.txt \
     && uv pip install --python /opt/fabric/bin/python --require-hashes --no-deps -r /opt/nemoclaw/source/hermes-requirements.txt \
+    && grep -qx 'version = "0.0.0"' /opt/hermes/pyproject.toml \
+    && sed -i 's/^version = "0.0.0"$/version = "0.22.7"/' /opt/hermes/pyproject.toml \
     && uv pip install --python /opt/fabric/bin/python --no-deps -e /opt/hermes --config-settings editable_mode=compat \
     && if ! uv pip check --python /opt/fabric/bin/python > /tmp/pip-check.txt 2>&1; then \
         PYTHONPATH=/opt/hermes python3 -c 'import sys; from pathlib import Path; from pm.pip_check import unexpected_incompatibilities; sys.exit(unexpected_incompatibilities(sys.stdin.read(), Path("/opt/hermes/uv.lock")) != [])' \

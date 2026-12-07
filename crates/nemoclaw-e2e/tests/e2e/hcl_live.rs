@@ -27,8 +27,76 @@ use nemoclaw_test_fixtures::Bundle;
 use openshell_provider::OpenShell;
 use serde_json::{Value, json};
 use std::{
-    env::var, fs, io::Write as _, path::PathBuf, process::Command, sync::Arc, time::Duration,
+    env::var,
+    fs,
+    io::Write as _,
+    path::{Path, PathBuf},
+    process::Command,
+    sync::Arc,
+    time::Duration,
 };
+
+/// Keep cancellation handling outside the scenario's process. Its local-exec
+/// commands must finish saving state before another step attempts destroy.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "live: supervises one HCL case and records whether cleanup can proceed"]
+async fn supervised_case() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    use tokio::signal::unix::{SignalKind, signal};
+    let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
+    let reports = run.join("reports");
+    fs::create_dir_all(&reports).unwrap();
+    let receipt = |started, stopped| {
+        let mut file = tempfile::NamedTempFile::new_in(&reports).unwrap();
+        serde_json::to_writer(&mut file, &json!({"started":started,"stopped":stopped})).unwrap();
+        file.persist(reports.join("processes.json")).unwrap();
+    };
+    // Fail closed if the supervisor itself is killed before it can confirm
+    // shutdown; never turn missing or partial evidence into permission to clean.
+    receipt(true, false);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let remaining = var("NEMOCLAW_HCL_DEADLINE")
+        .map(|value| {
+            Duration::from_secs(
+                value
+                    .parse::<u64>()
+                    .expect("a Unix deadline")
+                    .saturating_sub(now),
+            )
+        })
+        .unwrap_or(Duration::from_secs(45 * 60));
+    let mut interrupt = signal(SignalKind::interrupt()).unwrap();
+    let mut terminate = signal(SignalKind::terminate()).unwrap();
+    let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+    command.args(["hcl_live::case", "--exact", "--ignored", "--nocapture"]);
+    let outcome = nemoclaw_build::ci::supervised::run(
+        &mut command,
+        remaining,
+        Duration::from_secs(120),
+        async {
+            tokio::select! { _ = interrupt.recv() => {}, _ = terminate.recv() => {} }
+        },
+    )
+    .await
+    .expect("cannot supervise live case; preserve this run");
+    receipt(outcome.started, outcome.stopped);
+    assert!(
+        outcome.stopped,
+        "command shutdown unconfirmed; preserve this run"
+    );
+    assert!(
+        !outcome.interrupted,
+        "live case interrupted or its execution window expired"
+    );
+    assert!(
+        outcome.status.is_some_and(|status| status.success()),
+        "live case failed"
+    );
+}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "live: needs NEMOCLAW_TEST_BUNDLE, NEMOCLAW_HCL_CASE, NEMOCLAW_HCL_RUN, Docker, and the case's images and credentials"]
@@ -41,8 +109,28 @@ async fn case() {
     for directory in [&reports, &work] {
         fs::create_dir_all(directory).unwrap();
     }
-    let config = var("NEMOCLAW_HCL_DOCUMENT").unwrap_or_else(|_| format!("cases/{case}.yaml"));
-    if var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true") {
+    // A registered case's document and scenario come from the case registry;
+    // NEMOCLAW_HCL_TEST_DIRECTORY names a scenario outside it, such as a
+    // manual case's, with NEMOCLAW_HCL_SCENARIO when its name differs.
+    let registered = nemoclaw_build::hcl_cases::files(Path::new("../.."), &case).unwrap();
+    let config =
+        var("NEMOCLAW_HCL_DOCUMENT").unwrap_or_else(|_| format!("../../{}", registered[0]));
+    let (directory, scenario) = match var("NEMOCLAW_HCL_TEST_DIRECTORY") {
+        Ok(directory) => (
+            directory,
+            var("NEMOCLAW_HCL_SCENARIO").unwrap_or_else(|_| case.clone()),
+        ),
+        Err(_) => {
+            let scenario = registered[1]
+                .strip_prefix("crates/nemoclaw-e2e/tests/e2e/hcl/")
+                .and_then(|path| path.strip_suffix(".tftest.hcl"))
+                .and_then(|path| path.split_once('/'))
+                .expect("a registered scenario under tests/e2e/hcl");
+            (scenario.0.to_owned(), scenario.1.to_owned())
+        }
+    };
+    let persistent = var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true");
+    if persistent {
         assert!(!run.join("deployment").exists(), "use a fresh run");
         assert_eq!(
             fs::canonicalize(&config).unwrap().parent().unwrap(),
@@ -86,11 +174,8 @@ async fn case() {
         fs::write(&config, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
         fs::write(reports.join("identity.json"), json!({"candidate":var("GITHUB_SHA").unwrap(),"uid":document["metadata"]["uid"],"case":case}).to_string()).unwrap();
     }
-    let mut model_cache = if nemoclaw_build::hcl_cases::STATION_CASES.contains(&case.as_str())
-        && var("NEMOCLAW_HCL_PERSISTENT").as_deref() == Ok("true")
-    {
-        let document: Value =
-            serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let document: Value = serde_saphyr::from_str(&fs::read_to_string(&config).unwrap()).unwrap();
+    let mut model_cache = if persistent && nemoclaw_build::ci::model_cache::supports(&document) {
         Some(
             nemoclaw_build::ci::model_cache::Session::start(
                 nemoclaw_build::ci::model_cache::Installed,
@@ -100,6 +185,13 @@ async fn case() {
             .expect("host model cache preparation failed; preserve this run for recovery"),
         )
     } else {
+        if persistent {
+            nemoclaw_build::ci::model_cache::record_unused(
+                document["metadata"]["uid"].as_str().unwrap(),
+                &reports,
+            )
+            .expect("cannot record that this run did not use the host model cache");
+        }
         None
     };
     // The dummy case's middleware and effect recorder listen on the ports its
@@ -135,12 +227,11 @@ async fn case() {
         "evidence_dir": reports,
         "versions": fs::canonicalize("../../versions.json").unwrap(),
     });
-    let directory = var("NEMOCLAW_HCL_TEST_DIRECTORY").unwrap_or_else(|_| "tests".into());
     let modules = fs::canonicalize("tests/e2e/hcl").unwrap();
     assert!(
         modules
             .join(&directory)
-            .join(format!("{case}.tftest.hcl"))
+            .join(format!("{scenario}.tftest.hcl"))
             .is_file(),
         "missing HCL case"
     );
@@ -174,7 +265,7 @@ async fn case() {
     assert!(initialized.unwrap().success(), "tofu init failed");
     // The test's core log times its runs.
     let log = CoreLog::create(work.join("tofu-test.log"));
-    let filter = format!("-filter={directory}/{case}.tftest.hcl");
+    let filter = format!("-filter={directory}/{scenario}.tftest.hcl");
     let tested = tofu()
         .args([
             "test",
@@ -184,8 +275,27 @@ async fn case() {
         ])
         .env("TF_LOG_CORE", "debug")
         .env("TF_LOG_PATH", &log.0)
-        .status();
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            // Echo the report as it arrives, and keep it to read each run
+            // block's result.
+            let mut report = String::new();
+            for line in
+                std::io::BufRead::lines(std::io::BufReader::new(child.stdout.take().unwrap()))
+            {
+                let line = line?;
+                println!("{line}");
+                report.push_str(&line);
+                report.push('\n');
+            }
+            Ok((child.wait()?, report))
+        });
     report_timings(&case, &log.run_durations());
+    if let Ok((_, report)) = &tested {
+        write_results(&case, report, &reports);
+    }
+    let tested = tested.map(|(status, _)| status);
     let succeeded = tested.as_ref().is_ok_and(|status| status.success());
     if let Some(cache) = &mut model_cache {
         let finished = cache.finish(succeeded);
@@ -208,21 +318,64 @@ async fn case() {
     );
 }
 
-#[test]
-#[ignore = "live: recover this Station run's cached mount after SDK destroy"]
-fn model_cache_cleanup() {
-    if !var("NEMOCLAW_HCL_CASE")
-        .is_ok_and(|id| nemoclaw_build::hcl_cases::STATION_CASES.contains(&id.as_str()))
-    {
+/// For a case that a row of `examples/scenarios.md` names, writes the QA
+/// team's run records to `results.json` in `reports`: each deployment's run ID
+/// for each QA test, the tested commit, the result, and the workflow run, or
+/// locally the reports directory, as the report.
+fn write_results(case: &str, report: &str, reports: &Path) {
+    let root = Path::new("../..");
+    let Some(row) = nemoclaw_build::scenarios::read(root)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.case_id() == case)
+    else {
         return;
-    }
+    };
+    let commit = var("GITHUB_SHA").unwrap_or_else(|_| {
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_default()
+    });
+    let link = match (
+        var("GITHUB_SERVER_URL"),
+        var("GITHUB_REPOSITORY"),
+        var("GITHUB_RUN_ID"),
+    ) {
+        (Ok(server), Ok(repository), Ok(run)) => format!(
+            "{server}/{repository}/actions/runs/{run}/attempts/{}",
+            var("GITHUB_RUN_ATTEMPT").unwrap_or_else(|_| "1".into())
+        ),
+        _ => reports.display().to_string(),
+    };
+    let outcomes = nemoclaw_build::scenarios::outcomes(report);
+    let results = nemoclaw_build::scenarios::results(&row.ids, &outcomes, &commit, &link);
+    fs::write(
+        reports.join("results.json"),
+        serde_json::to_vec_pretty(&results).unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+#[ignore = "live: recover this run's cached model mount after SDK destroy"]
+fn model_cache_cleanup() {
     let config = var("NEMOCLAW_HCL_DOCUMENT").unwrap();
     let document: Value = serde_saphyr::from_str(&fs::read_to_string(config).unwrap()).unwrap();
+    if !nemoclaw_build::ci::model_cache::supports_cleanup(&document) {
+        return;
+    }
     let uid = document["metadata"]["uid"].as_str().unwrap();
-    let result =
-        nemoclaw_build::ci::model_cache::cleanup(nemoclaw_build::ci::model_cache::Installed, uid);
     let run = PathBuf::from(var("NEMOCLAW_HCL_RUN").unwrap());
     fs::create_dir_all(run.join("reports")).unwrap();
+    let result = nemoclaw_build::ci::model_cache::cleanup(
+        nemoclaw_build::ci::model_cache::Installed,
+        uid,
+        &run.join("reports"),
+    );
     fs::write(
         run.join("reports/model-cache-cleanup.json"),
         json!({"succeeded": result.is_ok()}).to_string(),
@@ -237,8 +390,15 @@ fn retained_cleanup() {
     assert_eq!(var("NEMOCLAW_HCL_PERSISTENT").as_deref(), Ok("true"));
     let document =
         Document::parse(fs::File::open(var("NEMOCLAW_HCL_DOCUMENT").unwrap()).unwrap()).unwrap();
-    nemoclaw_build::ci::live::remove_retained(|| Command::new("docker"), &document.metadata.uid)
-        .expect("retained Docker cleanup failed");
+    // A cancelled run's containers still run, and its gateway can have left sandboxes.
+    let force = var("NEMOCLAW_HCL_FORCE").as_deref() == Ok("true");
+    let (uid, workspace) = (&document.metadata.uid, document.workspace());
+    let owner = format!("label=nemoclaw.nvidia.com/uid={uid}");
+    let sandbox = format!("label=openshell.ai/sandbox-namespace={workspace}-gateway");
+    for filter in [sandbox, owner] {
+        nemoclaw_build::ci::live::remove_retained(|| Command::new("docker"), &filter, force)
+            .expect("retained Docker cleanup failed");
+    }
 }
 
 fn docker(args: &[&str]) -> String {
@@ -276,6 +436,14 @@ fn docker_cleanup() {
             && rows[0]["State"]["ExitCode"] == 0;
     }
     let volumes = nemoclaw_e2e::state::docker_volumes(&run.join("deployment"));
+    if volumes.is_err() {
+        fs::write(
+            run.join("reports/cleanup.json"),
+            json!({"succeeded":false,"state":"unavailable"}).to_string(),
+        )
+        .unwrap();
+    }
+    let volumes = volumes.expect("deployment state unavailable; preserve this run");
     for (kind, expected) in [
         ("volume", volumes),
         ("network", vec![format!("{workspace}-network")]),

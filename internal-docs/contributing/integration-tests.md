@@ -182,7 +182,7 @@ In `deployment`, `cli_terminal_outputs_preserve_lifecycle_and_json_contract` che
 In `multi_agent`:
 
 - `one_failed_agent_is_reported_alone_and_its_retry_replaces_only_it` replaces two sandboxes in an update, and Fabric rejects one agent's start.
-  The CLI's JSON report names only the failed sandbox, says that changes may already have been made, and leaves out Fabric's message, which `diagnostics/fabric-SANDBOX.json` keeps.
+  The CLI's JSON report names only the failed sandbox, says that changes may already have been made, and leaves out Fabric's message, which `diagnostics/fabric-SANDBOX.OPERATION.json` keeps.
   The other replacement finishes, the unchanged agent is neither replaced, stopped, nor restarted, and the retry replaces only the failed agent's sandbox.
 - `a_foreign_owner_on_one_agent_stops_planning_without_touching_the_others` gives one sandbox a different owner label on the gateway.
   Plan, `plan_destroy`, export, apply, and destroy each fail on the ownership change without changing `terraform.tfstate`, `intent.json`, the gateway, or any sandbox.
@@ -387,7 +387,7 @@ The SDK's [compatibility tests](../../crates/nemoclaw-sdk/tests/fabric_compatibi
 
 ### Inference API Fixtures
 
-Native adapter protocol and configuration tests belong to [Fabric](https://github.com/NVIDIA/NeMo-Fabric/tree/76bde16c40747062001bd6ea5f5d13cadab3d706/tests), alongside the implementation.
+Native adapter protocol and configuration tests belong to [Fabric](https://github.com/NVIDIA/NeMo-Fabric/tree/1b200fa125a43168538a234be079c8510d75ccfb/tests), alongside the implementation.
 The [image source checks](testing.md#image-source-checks) cover NemoClaw packaging separately.
 
 

@@ -7,6 +7,8 @@ Teams that keep OpenTofu configuration in their own repositories and apply it fr
 Your repository holds the HCL, and OpenTofu keeps the state in any backend it supports.
 This guide covers installing the providers, keeping state, running from a pipeline, passing credentials, replacing a sandbox with its agent, and tearing the configuration down.
 To start from a YAML configuration with a Docker, Podman, or external gateway, [`nemoclaw compile`](../reference/cli.md#writing-a-configuration-out-as-hcl) writes it out once as such a project.
+For a managed gateway on Docker Desktop, use `nemoclaw compile FILE --output DIR --docker-desktop` so managed model services publish on loopback and sandboxes reach them through `host.openshell.internal`.
+Compilation does not detect the engine; without this option, those services use the bridge address that Docker Desktop cannot publish.
 
 The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and [`examples/features/travel-team/hcl`](../../examples/features/travel-team/hcl/README.md), six agents with their own sandboxes, models, and grants.
 An integration test applies each example unchanged with the bundle's providers, a mocked Docker provider, and a fixture gateway, image engine, and model server.
