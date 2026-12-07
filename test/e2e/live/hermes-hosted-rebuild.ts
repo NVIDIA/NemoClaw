@@ -31,10 +31,11 @@ import {
 } from "./inference-routing-helpers.ts";
 import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
 
+const ARCHIVED_MAX_TURNS = 37;
 const FIXTURE_KEY_PREFIX = "nemoclaw-hermes-rebuild-fixture-";
 
 // Inspect the public prefix without passing the random bearer secret into the replacement.
-const REPLACEMENT_CREDENTIAL_PROBE = `
+const REPLACEMENT_CONFIG_PROBE = `
 import os, stat, sys
 import yaml
 
@@ -61,10 +62,12 @@ try:
     provider = "compatible-endpoint"
     custom, = [entry for entry in config["custom_providers"] if isinstance(entry, dict) and entry.get("name") == provider]
     reference = "\${COMPATIBLE_API_KEY}"
-    if any(slot["api_key"] != reference for slot in (config["model"], config["providers"][provider], custom)):
+    restored_turn_limit = config["agent"]["max_turns"] == ${ARCHIVED_MAX_TURNS}
+    slots = (config["model"], config["providers"][provider], custom)
+    if not (restored_turn_limit and all(slot["api_key"] == reference for slot in slots)):
         raise ValueError()
 except Exception:
-    sys.exit("Unexpected Hermes replacement credential state")
+    sys.exit("Unexpected Hermes replacement configuration")
 `;
 
 export async function exerciseHermesHostedRebuild({
@@ -88,7 +91,9 @@ export async function exerciseHermesHostedRebuild({
   await artifacts.target.declare({
     id: "hermes-custom-hosted-rebuild",
     sandboxName,
-    contract: ["the first replacement chat authenticates without a host credential"],
+    contract: [
+      "the replacement retains the archived Hermes setting and authenticates its first chat without a host credential",
+    ],
   });
   const apiKey = `${FIXTURE_KEY_PREFIX}${randomUUID()}` as const;
   const model = "hermes-hosted-rebuild-model";
@@ -162,20 +167,19 @@ export async function rebuildHermesCustomBaseline({
 }): Promise<void> {
   const hostedUrl = new URL(endpointUrl);
   progress.phase("onboard and exercise the custom Hermes hosted route");
-  const configured = await host.command(
-    "node",
-    [
-      CLI_ENTRYPOINT,
-      "onboard",
-      "--fresh",
-      "--non-interactive",
-      "--yes",
-      "--yes-i-accept-third-party-software",
-    ],
+  const sandboxEnv = hermesSandboxEnv(sandboxName);
+  for (const { args, ...options } of [
     {
+      args: [
+        "onboard",
+        "--fresh",
+        "--non-interactive",
+        "--yes",
+        "--yes-i-accept-third-party-software",
+      ],
       artifactName: "hermes-custom-hosted-route",
       env: {
-        ...hermesSandboxEnv(sandboxName),
+        ...sandboxEnv,
         COMPATIBLE_API_KEY: apiKey,
         NEMOCLAW_PROVIDER: "custom",
         NEMOCLAW_MODEL: model,
@@ -184,11 +188,29 @@ export async function rebuildHermesCustomBaseline({
         NEMOCLAW_PREFERRED_API: "openai-completions",
         NEMOCLAW_POLICY_TIER: "balanced",
       },
-      redactionValues,
       timeoutMs: ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
     },
-  );
-  expectExitZero(configured, "onboard the custom hosted route before rebuild");
+    {
+      args: [
+        sandboxName,
+        "config",
+        "set",
+        "--key",
+        "agent.max_turns",
+        "--value",
+        String(ARCHIVED_MAX_TURNS),
+      ],
+      artifactName: "hermes-custom-archive-setting",
+      env: sandboxEnv,
+      timeoutMs: 30_000,
+    },
+  ]) {
+    const result = await host.command("node", [CLI_ENTRYPOINT, ...args], {
+      ...options,
+      redactionValues,
+    });
+    expectExitZero(result, options.artifactName);
+  }
   const baselineId = await runtimeProvider.resolveSandboxResourceHandle(sandboxName, {
     artifactName: "hermes-custom-before-rebuild-container",
     timeoutMs: 10_000,
@@ -210,7 +232,7 @@ export async function rebuildHermesCustomBaseline({
   const rebuildPostOffset = endpoint.postArrivals().length;
   const rebuilt = await host.command("node", [CLI_ENTRYPOINT, sandboxName, "rebuild", "--yes"], {
     artifactName: "hermes-custom-baseline-rebuild",
-    env: hermesSandboxEnv(sandboxName),
+    env: sandboxEnv,
     redactionValues,
     timeoutMs: HERMES_HOSTED_REBUILD_COMMAND_TIMEOUT_MS,
   });
@@ -220,23 +242,20 @@ export async function rebuildHermesCustomBaseline({
     timeoutMs: 10_000,
   });
   assert.notEqual(replacementId, baselineId, "Hermes rebuild retained the baseline container");
-  const credentialState = await sandbox.exec(
+  const replacementConfig = await sandbox.exec(
     sandboxName,
-    [
-      "/opt/hermes/.venv/bin/python3",
-      "-IB",
-      "-c",
-      REPLACEMENT_CREDENTIAL_PROBE,
-      "/sandbox/.hermes",
-    ],
+    ["/opt/hermes/.venv/bin/python3", "-IB", "-c", REPLACEMENT_CONFIG_PROBE, "/sandbox/.hermes"],
     {
       artifactName: "hermes-custom-replacement-credentials",
-      env: hermesSandboxEnv(sandboxName),
+      env: sandboxEnv,
       redactionValues,
       timeoutMs: 30_000,
     },
   );
-  expectExitZero(credentialState, "verify restored Hermes hosted credential references");
+  expectExitZero(
+    replacementConfig,
+    "verify archived Hermes setting and hosted credential references",
+  );
   await expectHermesEndpointTurn({
     sandbox,
     sandboxName,

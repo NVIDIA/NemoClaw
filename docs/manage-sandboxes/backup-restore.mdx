@@ -63,7 +63,8 @@ An invalid or uninspectable recognized authority file stops the transfer instead
 For OpenClaw NVIDIA Endpoints, NemoClaw preserves `${NVIDIA_INFERENCE_API_KEY}` only in the generated `inference` provider entry for `https://integrate.api.nvidia.com/v1`. This reference is not a raw credential. A different provider, endpoint, or value stops the transfer.
 
 For Hermes hosted routes, NemoClaw preserves one non-secret credential reference only in a validated managed route in `.hermes/config.yaml`.
-When creating the backup, NemoClaw checks the source sandbox registration. It preserves the reference when the provider and endpoint match the registered route under the following rules.
+When sanitizing the backup copy, NemoClaw checks the route against the source sandbox registration.
+It preserves the reference when the provider and endpoint match the registered route under the following rules.
 
 - NVIDIA Endpoints, OpenAI, Anthropic, Gemini, and OpenRouter use their fixed endpoint and credential variable. For NVIDIA Endpoints the reference is `${NVIDIA_INFERENCE_API_KEY}` and the endpoint is `https://integrate.api.nvidia.com/v1`.
 - Hermes Provider uses `${OPENAI_API_KEY}` at its default endpoint. If authenticated login returns a different endpoint, the backup keeps the reference only when a validated hosted provider attachment matches that endpoint. If the registration records only the nondefault endpoint, the backup strips the reference.
@@ -75,15 +76,17 @@ When creating the backup, NemoClaw checks the source sandbox registration. It pr
   If registration conflicts with the binding's logical endpoint, API, or credential variable, NemoClaw strips the reference.
   The endpoint must not use `localhost`, `127.0.0.1`, `[::1]`, or `inference.local`.
 
-When inspecting an existing archive, NemoClaw can verify the endpoint shape and the agreement between the archived model, provider metadata, and credential reference. The source registration and its binding are checked at backup creation. Archive inspection checks the reference in all three managed fields.
+Before publishing the backup, NemoClaw scans the sanitized archive.
+The scan accepts a preserved reference only when the archived endpoint, model, and provider metadata agree and the same reference appears in all three fields.
 
 - `model.api_key`.
 - `providers.<provider>.api_key`.
 - The `api_key` field of the single matching entry in `custom_providers`.
 
-These references are not raw credentials.
-If these checks fail, normal credential sanitization applies.
-This exception does not apply to configuration backups or other files.
+NemoClaw strips credential fields from routes that fail the registration check and from configuration backups.
+If the scan finds credential material after sanitation, it stops the backup.
+When inspecting a published backup, NemoClaw verifies the archive digest against the manifest.
+It checks that archive entries can be extracted safely before it reads the requested content.
 After restore, NemoClaw replaces the NVIDIA Endpoints reference with a current OpenShell provider-bound credential handle before restarting Hermes.
 
 <AgentOnly variant="hermes">

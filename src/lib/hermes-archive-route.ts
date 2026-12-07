@@ -94,8 +94,7 @@ export function hermesRegisteredRoute(
  * Hermes Provider login returned, is chosen outside NemoClaw, so the archived
  * route must match the authorized agent endpoint. When `registered` is given, the
  * archived provider must also be the registered one. Pass it when sanitizing an
- * archive. Omit it only to inspect an archive whose routes sanitation already
- * verified.
+ * archive. The credential scan then checks the sanitized archive before publication.
  */
 export function hermesManagedRouteReference(
   provider: string,
