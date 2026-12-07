@@ -5,7 +5,8 @@
 Staging copies this file into the notes of each release, without comments and
 with repository links at the release tag. Name the version each claim covers,
 and keep it within the evidence recorded for that version, as
-internal-docs/contributing/releases.md describes.
+internal-docs/contributing/releases.md describes. Staging fails until the file
+names the release's version and, as code, each image the release ships.
 -->
 
 ## Support matrix
@@ -27,10 +28,11 @@ A managed gateway needs only the CLI archive, which deploys the OpenShell gatewa
 | Kubernetes gateway | CLI archive | A managed gateway in the kind suite in CI |
 | Podman and OpenShift gateways | CLI archive | None in CI |
 | External inference endpoint | CLI archive | OpenClaw and Hermes on NVIDIA hosted inference in CI |
+| [External Ollama through a managed proxy](../docs/agents-inference/inference.md#using-external-ollama-through-a-managed-proxy) | `ollama-proxy` image | Image checks in CI |
 | Managed vLLM, Ollama, and llama.cpp | `vllm`, `ollama`, and `llama-cpp` images | GPU cases in CI on an RTX PRO 6000 Blackwell host |
 | OpenClaw and Hermes harnesses | `openclaw` and `hermes` images | Live tests in CI |
-| Codex, Deep Agents, Mini SWE Agent, Nooa, Nooa Bench, OpenCode, Pi, and Remote Agent harnesses | Each harness's image | Image checks in CI; no live test deploys them |
-| Claude harness | None; [build its image](../docs/build-deploy/build.md#building-agent-images) | Image checks in CI |
+| Codex, Deep Agents, Mini SWE Agent, Nooa, Nooa Bench, OpenCode, Pi, and Remote Agent harnesses | `codex`, `deepagents`, `mini-swe-agent`, `nooa`, `nooa-bench`, `opencode`, `pi`, and `remote-agent` images | Image checks in CI; no live test deploys them |
+| Claude harness | None; [build the `claude` image](../docs/build-deploy/build.md#building-agent-images) | Image checks in CI |
 
 ## Known issues
 

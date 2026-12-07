@@ -190,7 +190,9 @@ On Windows, SmartScreen doesn't check programs that another program starts, so O
 
 Each release's notes open with a support matrix and a link to its known issues in [Current Limits](../../docs/resources/limits.md), from [`.github/RELEASE_SUPPORT.md`](../../.github/RELEASE_SUPPORT.md) at the tag.
 `nemoclaw-build release-notes --tag <tag>` renders the file: it drops the comments and points each repository link at the tag.
-It fails when a link's file or anchor is missing at the tag, or when the file has no table or no link to Current Limits; staging then fails before it drafts the release.
+It fails when a link's file or anchor is missing at the tag, when the file has no table or no link to Current Limits, when it doesn't name the version it describes, such as v0.1.1 for `v0.1.1` and `v0.1.1-rc.2`, or when it doesn't name, as code, each image that staging pushes.
+Staging then fails before it drafts the release, so a file left over from the previous release stops the first release candidate.
+CI renders the file at every commit with each agent image that `docker-bake.hcl` defines, so a pull request that adds a harness also adds it to the matrix.
 Preview the section from a checkout of the commit you plan to tag:
 
 ```sh

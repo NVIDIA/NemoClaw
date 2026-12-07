@@ -50,6 +50,7 @@ The stage:
 - A row in [the agent state table](../../../docs/build-deploy/state.md) for what the adapter keeps in `/sandbox/artifacts`, from the adapter's source at the pinned revision.
 - The adapter's display name in [the onboarding text](../../../crates/nemoclaw-onboarding/src/tui/text.json), if it isn't there.
 - The image in [the release package list](../../../internal-docs/contributing/releases.md#provisioning-the-packages).
+- The image in [the release support matrix](../../../.github/RELEASE_SUPPORT.md), named as code with what has tested it; the [release notes test](../../../crates/nemoclaw-build/tests/release_notes.rs) fails until it's there.
 
 ## 5. Validate
 

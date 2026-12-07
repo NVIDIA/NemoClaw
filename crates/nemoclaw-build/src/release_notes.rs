@@ -4,7 +4,7 @@
 //! ships, what has run it, and where its known issues are.
 use crate::docs;
 use pulldown_cmark::{Event, LinkType, Tag};
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -16,9 +16,13 @@ const LIMITS: &str = "docs/resources/limits.md";
 /// Render the support section for the release of `tag` from `root`, a
 /// checkout of its tagged revision. Comments are dropped, and each repository
 /// link points at the tag once its file and anchor exist there, so readers
-/// open the guides of the release they install. The section must hold a table
-/// and link Current Limits.
-pub fn support(root: &Path, tag: &str) -> Result<String> {
+/// open the guides of the release they install.
+///
+/// The section must hold a table, link Current Limits, name the version it
+/// describes, and name each of `images`, the images the release ships, as
+/// code. A section left over from an earlier release then fails before its
+/// claims reach a later release's notes.
+pub fn support(root: &Path, tag: &str, images: &[String]) -> Result<String> {
     // The tag becomes a path segment of every repository link.
     if tag.len() < 2
         || !tag.starts_with('v')
@@ -28,6 +32,8 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
     {
         return Err(format!("not a release tag: {tag}").into());
     }
+    // A release candidate describes the release it precedes.
+    let version = tag.split_once('-').map_or(tag, |(version, _)| version);
     let root = root.canonicalize()?;
     let source = docs::local_path(&root, &root.join(SOURCE))?;
     let text = fs::read_to_string(&source)?;
@@ -35,8 +41,19 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
     let mut rendered = String::new();
     let mut cursor = 0;
     let (mut table, mut known_issues) = (false, false);
+    // What readers see, and the code spans in it.
+    let (mut visible, mut code) = (String::new(), BTreeSet::new());
     for (event, range) in docs::parser(&text).into_offset_iter() {
         match event {
+            Event::Text(text) => {
+                visible.push_str(&text);
+                visible.push('\n');
+            }
+            Event::Code(text) => {
+                visible.push_str(&text);
+                visible.push('\n');
+                code.insert(text.to_string());
+            }
             Event::Start(Tag::Table(_)) => table = true,
             Event::Start(Tag::HtmlBlock)
                 if text[range.clone()].trim_start().starts_with("<!--") =>
@@ -82,7 +99,39 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
     if !known_issues {
         return Err(format!("{SOURCE}: link {LIMITS} for the release's known issues").into());
     }
+    if !names(&visible, version) {
+        return Err(format!(
+            "{SOURCE} doesn't name {version}; describe that release, naming the version each claim covers"
+        )
+        .into());
+    }
+    let missing: Vec<_> = images
+        .iter()
+        .filter(|image| !image.is_empty() && !code.contains(image.as_str()))
+        .map(String::as_str)
+        .collect();
+    if let Some(first) = missing.first() {
+        return Err(format!(
+            "{SOURCE} doesn't name these images that {tag} ships: {}; name each as code, such as `{first}`",
+            missing.join(", ")
+        )
+        .into());
+    }
     Ok(format!("{}\n", rendered.trim()))
+}
+
+/// Whether `text` names `version` on its own, rather than within a longer
+/// version such as v0.1.10 or a release candidate such as v0.1.1-rc.1.
+fn names(text: &str, version: &str) -> bool {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+    text.match_indices(version).any(|(start, _)| {
+        let mut after = text[start + version.len()..].chars();
+        !word(text[..start].chars().next_back())
+            && match after.next() {
+                Some('.' | '-') => !word(after.next()),
+                next => !word(next),
+            }
+    })
 }
 
 /// Require a release's notes to carry the section that [`support`] rendered.
