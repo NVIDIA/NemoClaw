@@ -17,7 +17,7 @@ use tokio::time::Instant;
 pub struct MetadataDiagnostic {
     document: Document,
     repository: Option<String>,
-    revision: String,
+    revision: Box<str>,
     failure: Failure,
     request_id: Option<String>,
     attempts: u8,
