@@ -27,14 +27,14 @@
       "generatedProbeConditions": 209
     },
     "unique": {
-      "expectCalls": 1722,
-      "matcherAssertions": 1703,
+      "expectCalls": 1720,
+      "matcherAssertions": 1701,
       "nodeAssertions": 133,
       "namedAssertionHelpers": 685,
       "failCalls": 1,
-      "throwGuards": 531,
+      "throwGuards": 530,
       "objectFieldAssertions": 253,
-      "assertionPoints": 3306,
+      "assertionPoints": 3303,
       "generatedProbeBlocks": 217,
       "generatedProbeConditions": 727
     },
@@ -118,7 +118,7 @@
       "test/e2e/live/state-backup-restore.test.ts": [5,12,5,12,0],
       "test/e2e/live/telegram-injection.test.ts": [19,28,26,67,12],
       "test/e2e/live/token-rotation.test.ts": [28,36,28,36,2],
-      "test/e2e/live/tunnel-lifecycle.test.ts": [0,0,11,21,4],
+      "test/e2e/live/tunnel-lifecycle.test.ts": [0,0,9,18,4],
       "test/e2e/live/whatsapp-qr-compact.test.ts": [29,35,29,35,1],
       "test/e2e/live/windows-mxc-openclaw-process-container.test.ts": [7,11,7,73,4]
     }
