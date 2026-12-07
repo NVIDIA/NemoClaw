@@ -52,6 +52,10 @@
     "/spec/sandboxes/*/agent/inference/routes/*/overrides/maxTokens": {
       "title": "Maximum response tokens"
     },
+    "/spec/sandboxes/*/agent/inference/routes/*/overrides/extensions/context_window": {
+      "title": "Model context window, in tokens",
+      "description": "The most tokens the model accepts in one request. Pi needs it for a model it doesn't ship."
+    },
     "/spec/sandboxes/*/agent/inference/routes/*/overrides/model": {
       "title": "Choose the model",
       "description": "Choose a suggestion or enter another model identifier."

@@ -62,6 +62,7 @@ impl AuthoredValues {
         &mut self,
         position: &JourneyPosition,
         value: Value,
+        starting_values: &BTreeMap<String, Vec<(String, Value)>>,
     ) -> Result<(), Diagnostics> {
         let next = value
             .as_str()
@@ -110,8 +111,47 @@ impl AuthoredValues {
                 harness.insert("settings".into(), settings.clone());
             }
         }
-        harness.insert("kind".into(), Value::String(next));
+        harness.insert("kind".into(), Value::String(next.clone()));
+        if previous.as_deref() == Some(&next) {
+            return Ok(());
+        }
+        // The previous harness's starting values leave with it unless the
+        // person changed them; the next harness's fill what is unset.
+        for (path, value) in previous
+            .and_then(|previous| starting_values.get(&previous))
+            .into_iter()
+            .flatten()
+        {
+            if self.values.pointer(path) == Some(value) {
+                self.remove_pruning_empty(path);
+            }
+        }
+        for (path, value) in starting_values.get(&next).into_iter().flatten() {
+            if self.values.pointer(path).is_none() {
+                self.put_sdk_field(path, Some(value.clone()))?;
+            }
+        }
         Ok(())
+    }
+
+    /// Remove the value at `pointer` and any object it leaves empty.
+    fn remove_pruning_empty(&mut self, pointer: &str) {
+        let mut path = pointer;
+        while let Some((parent, property)) = path.rsplit_once('/') {
+            let property = property.replace("~1", "/").replace("~0", "~");
+            let Some(object) = self
+                .values
+                .pointer_mut(parent)
+                .and_then(Value::as_object_mut)
+            else {
+                return;
+            };
+            object.remove(&property);
+            if !object.is_empty() || parent.is_empty() {
+                return;
+            }
+            path = parent;
+        }
     }
 
     pub(super) fn put_setting(

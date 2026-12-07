@@ -15,6 +15,8 @@ pub struct Capabilities {
     pub(crate) catalog_sha256: Option<String>,
     pub(crate) config_schemas: std::collections::BTreeMap<String, serde_json::Value>,
     pub(crate) model_schemas: std::collections::BTreeMap<String, serde_json::Value>,
+    /// Each adapter's schema for a model's `extensions`, which the SDK leaves open.
+    pub(crate) model_extension_schemas: std::collections::BTreeMap<String, serde_json::Value>,
     pub(crate) targets: Vec<serde_json::Value>,
     pub(crate) schemas: std::collections::BTreeMap<String, Vec<(String, serde_json::Value)>>,
     /// Distinguishes these capabilities from any constructed separately.
@@ -87,6 +89,14 @@ impl Capabilities {
             {
                 capabilities.model_schemas.insert(id.into(), schema.clone());
             }
+            if let Some(schema) = adapter.descriptor["extension_schemas"]
+                .get("model")
+                .filter(|schema| !schema.is_null())
+            {
+                capabilities
+                    .model_extension_schemas
+                    .insert(id.into(), schema.clone());
+            }
             if let Some(schema) = adapter.descriptor["config"].get("schema") {
                 capabilities
                     .config_schemas
@@ -121,6 +131,7 @@ impl Capabilities {
             config_schemas: Default::default(),
             targets: Vec::new(),
             model_schemas: Default::default(),
+            model_extension_schemas: Default::default(),
             identity: next_identity(),
         }
     }

@@ -91,9 +91,11 @@ impl JourneyState {
                 }
             }
             QuestionTarget::Harness => {
-                candidate
-                    .authored
-                    .put_harness(&candidate.position, value.expect("required"))?;
+                candidate.authored.put_harness(
+                    &candidate.position,
+                    value.expect("required"),
+                    &self.definition.harness_values,
+                )?;
             }
             QuestionTarget::StructuralForm { path } => {
                 let selected = value
@@ -206,7 +208,11 @@ impl JourneyState {
                     .definition
                     .ask_scopes
                     .contains(&JourneyScope::DeploymentFields)
-                    && !self.definition.ask.contains(path)
+                    && !self
+                        .definition
+                        .for_harness(harness_kind(&self.authored.values))
+                        .ask
+                        .contains(path)
                     && resolution.question(id).is_some()
                     && PartialDocument::from_value(self.authored.values.clone())
                         .assess()

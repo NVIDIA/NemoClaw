@@ -3127,7 +3127,7 @@ fn review_opens_at_the_top_after_going_back_and_returning() {
 }
 
 #[test]
-fn the_default_harness_menu_offers_openclaw_then_hermes() {
+fn the_default_harness_menu_offers_openclaw_hermes_then_pi() {
     let capabilities = Capabilities::available();
     let state = load_defaults(&capabilities);
     let mut wizard = JourneyWizard::new(capabilities, state);
@@ -3138,7 +3138,8 @@ fn the_default_harness_menu_offers_openclaw_then_hermes() {
         question.choices(),
         [
             serde_json::json!("nvidia.fabric.openclaw"),
-            serde_json::json!("nvidia.fabric.hermes")
+            serde_json::json!("nvidia.fabric.hermes"),
+            serde_json::json!("nvidia.fabric.pi")
         ]
     );
     assert_eq!(

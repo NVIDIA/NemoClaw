@@ -61,7 +61,8 @@ pub(super) struct ResolutionWork {
 /// Pure interpretation of one session snapshot against a catalog snapshot.
 /// It cannot accept answers or mutate authored values.
 pub(super) struct QuestionResolver<'a> {
-    pub(super) definition: &'a JourneyDefinition,
+    /// The journey's definition, with the fields asked for the chosen harness.
+    pub(super) definition: std::borrow::Cow<'a, JourneyDefinition>,
     pub(super) authored: &'a AuthoredValues,
     pub(super) decisions: &'a DecisionRecord,
     pub(super) position: &'a JourneyPosition,
@@ -73,7 +74,9 @@ pub(super) struct QuestionResolver<'a> {
 impl<'a> QuestionResolver<'a> {
     pub(super) fn new(state: &'a JourneyState, capabilities: &'a Capabilities) -> Self {
         Self {
-            definition: &state.definition,
+            definition: state
+                .definition
+                .for_harness(harness_kind(&state.authored.values)),
             authored: &state.authored,
             decisions: &state.decisions,
             position: &state.position,
