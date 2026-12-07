@@ -653,37 +653,61 @@ fn temporary_github_failures_and_a_pending_ci_run_delay_staging_without_failing_
 }
 
 #[test]
-fn staging_stops_at_once_without_blaming_ci_when_github_denies_the_request() {
-    for denial in [
-        "gh: Bad credentials (HTTP 401)",
-        "gh: Resource not accessible by integration (HTTP 403)",
-        "gh: Not Found (HTTP 404)",
-    ] {
+fn a_temporary_github_failure_is_retried_and_any_other_stops_staging_at_once_without_blaming_ci() {
+    let secondary = "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.";
+    // gh's error for the run's status, then Ok with how long staging waits
+    // before reading the run again, or Err with what its error says.
+    let cases: [(String, Result<u64, &str>); 10] = [
+        (BAD_GATEWAY.into(), Ok(10)),
+        (CONNECTION_RESET.into(), Ok(10)),
+        // GitHub asks clients to wait at least a minute after a rate limit.
+        (RATE_LIMITED.into(), Ok(60)),
+        (format!("{secondary} (HTTP 403)"), Ok(60)),
+        (format!("{secondary} (HTTP 429)"), Ok(60)),
+        ("gh: Bad credentials (HTTP 401)".into(), Err("GitHub denied")),
+        ("gh: Resource not accessible by integration (HTTP 403)".into(), Err("GitHub denied")),
+        ("gh: Not Found (HTTP 404)".into(), Err("GitHub denied")),
+        ("gh: Validation Failed (HTTP 422)".into(), Err("Couldn't read")),
+        ("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.".into(), Err("Couldn't read")),
+    ];
+    for (failure, expected) in cases {
         let mut github = Github::new();
-        github.run(13, "push", VERSION, "success", &[]);
-        github.answer("run-13", [denial.into()]);
+        github.run(13, "push", VERSION, "success", &bundles("checked", 1));
+        github.answer("run-13", [failure.clone()]);
 
         let output = github.stage();
         let report = report(&output);
         assert!(
-            !output.status.success(),
-            "{denial}: staging fails: {report}"
-        );
-        assert!(
-            errors(&report).iter().any(|line| line.contains("denied")
-                && line.contains("https://github.com/NVIDIA/NemoClaw/actions/runs/13")
-                && line.contains(denial)),
-            "{denial}: the error says GitHub denied reading the run, with gh's error: {report}"
-        );
-        assert!(
             !report.contains("runs/13 failed"),
-            "{denial}: CI isn't blamed: {report}"
+            "{failure}: CI isn't blamed: {report}"
         );
-        assert_eq!(
-            github.slept(),
-            Vec::<u64>::new(),
-            "{denial}: a denied request isn't retried"
-        );
+        match expected {
+            Ok(wait) => {
+                assert!(
+                    output.status.success(),
+                    "{failure}: staging continues: {report}"
+                );
+                assert_eq!(
+                    github.slept(),
+                    vec![wait],
+                    "{failure}: staging waits {wait} seconds, then reads the run again"
+                );
+            }
+            Err(wording) => {
+                assert!(
+                    !output.status.success()
+                        && errors(&report).iter().any(|line| line.contains(wording)
+                            && line.contains("https://github.com/NVIDIA/NemoClaw/actions/runs/13")
+                            && line.contains(&failure)),
+                    "{failure}: staging stops with an error that says {wording:?}, names the run, and quotes gh's error: {report}"
+                );
+                assert_eq!(
+                    github.slept(),
+                    Vec::<u64>::new(),
+                    "{failure}: the request isn't retried"
+                );
+            }
+        }
     }
 }
 
@@ -713,61 +737,6 @@ fn staging_stops_after_15_minutes_of_temporary_github_failures_without_blaming_c
         slept.len() > 1 && slept.iter().sum::<u64>() <= 15 * 60,
         "it retries, for no more than 15 minutes: {slept:?}"
     );
-}
-
-#[test]
-fn a_rate_limited_request_waits_at_least_a_minute_before_retrying() {
-    for limit in [
-        RATE_LIMITED,
-        "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)",
-        "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 429)",
-    ] {
-        let mut github = Github::new();
-        github.run(13, "push", VERSION, "success", &bundles("checked", 1));
-        github.answer("run-13", [limit.into()]);
-
-        let output = github.stage();
-        assert!(output.status.success(), "{limit}: {}", report(&output));
-        assert_eq!(
-            github.slept(),
-            vec![60],
-            "{limit}: staging waits a minute, then reads the run again"
-        );
-    }
-}
-
-#[test]
-fn staging_stops_at_once_without_blaming_ci_when_a_github_request_fails_unexpectedly() {
-    for failure in [
-        "gh: Validation Failed (HTTP 422)",
-        "gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.",
-    ] {
-        let mut github = Github::new();
-        github.run(13, "push", VERSION, "success", &[]);
-        github.answer("run-13", [failure.into()]);
-
-        let output = github.stage();
-        let report = report(&output);
-        assert!(
-            !output.status.success(),
-            "{failure}: staging fails: {report}"
-        );
-        assert!(
-            errors(&report).iter().any(|line| line
-                .contains("https://github.com/NVIDIA/NemoClaw/actions/runs/13")
-                && line.contains(failure)),
-            "{failure}: the error names the run and quotes gh's error: {report}"
-        );
-        assert!(
-            !report.contains("runs/13 failed"),
-            "{failure}: CI isn't blamed: {report}"
-        );
-        assert_eq!(
-            github.slept(),
-            Vec::<u64>::new(),
-            "{failure}: a failure that isn't known to be temporary isn't retried"
-        );
-    }
 }
 
 #[test]
