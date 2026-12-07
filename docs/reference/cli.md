@@ -48,7 +48,7 @@ OpenShell keeps the deployment's configuration in `<state-dir>/openshell/`, apar
 | mTLS | Keep the files that `spec.gateway.tls` references, and their environment variables, available. NemoClaw links them into OpenShell's configuration. |
 | OIDC | Sign in once, as [Logging In to an OIDC Gateway](#logging-in-to-an-oidc-gateway) describes. |
 
-The gateway must have an endpoint that this host can reach; for a managed Kubernetes or OpenShift gateway, publish it with `expose`.
+The gateway must have an endpoint that this host can reach; for a managed Kubernetes or OpenShift gateway, add `expose` to the YAML before the first plan, as [Publishing the Gateway Outside the Cluster](../build-deploy/kubernetes.md#publishing-the-gateway-outside-the-cluster) describes.
 An external gateway needs sign-in settings (`gateway.oidc`) in the YAML; with only a token (`credential`), or without an endpoint, use a [separately configured OpenShell CLI](../agents-inference/interfaces.md#selecting-a-standalone-cli-for-bearer-token-gateways).
 
 #### Logging In to an OIDC Gateway
@@ -123,6 +123,18 @@ What the project gives up compared with the CLI is listed in [Choosing a Path](.
 
 The command writes projects for Docker, Podman, and external gateways.
 It refuses a managed Kubernetes or OpenShift gateway, whose configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies.
+
+For a managed Docker gateway on Docker Desktop, add `--docker-desktop`:
+
+```sh
+nemoclaw compile deployment.yaml --output deployment-tofu --docker-desktop
+```
+
+This publishes managed model services without an explicit placement on `127.0.0.1` and gives sandboxes the endpoint `http://host.openshell.internal:PORT/v1`.
+Without the flag, those services publish on their Docker network's bridge address, which Docker Desktop cannot bind on the host.
+The flag requires a managed Docker gateway and leaves explicit service placements unchanged.
+Compilation does not query the engine; select the option for the engine where the project will run, including when compiling on another host.
+Loopback service ports must be free across deployments on that engine.
 
 ## Credential Resolution
 
@@ -243,7 +255,7 @@ The CLI preserves the [SDK result fields](../../crates/nemoclaw-sdk/src/deployme
 | `complete` | Whether a planned result has no deferred work. Inspect this alongside the exit code. |
 | `warnings` | Operator-action messages collected during the operation, also reported on failures. They do not change `complete`. Omitted when empty. |
 | `changes` | Resource addresses and planned or applied action lists. An empty list does not mean apply skipped readiness checks. |
-| `connection` | Gateway endpoint and UID-derived workspace selectors from plan or apply. They do not establish access or configure NVIDIA OpenShell CLI credentials. `gatewayEndpoint` is omitted for a managed Kubernetes or OpenShift gateway without `expose`. `openshellCliUnavailable`, when present, explains why this client platform or gateway authentication cannot use the bundled CLI. `openshellRegistration`, for an OIDC gateway with an endpoint, lists the `openshell` arguments that register it and sign in once. |
+| `connection` | Gateway endpoint and UID-derived workspace selectors from plan or apply. They do not establish access or configure NVIDIA OpenShell CLI credentials. `gatewayEndpoint` is omitted for a managed Kubernetes or OpenShift gateway without `expose`. `openshellCliUnavailable`, when present, explains why this client platform or gateway cannot use the bundled CLI. `openshellRegistration`, for an OIDC gateway with an endpoint, lists the `openshell` arguments that register it and sign in once. |
 | `serviceUrls` | Apply-only URLs the gateway reports for sandbox service exposures, by sandbox and service name, with `""` for the unnamed endpoint. The URLs carry no credential, so the service must authenticate its own clients. Omitted when empty. When apply cannot read them, `warnings` says so. |
 | `agents` | Each sandbox's agent, by sandbox name: `agent`, its name, and `runtimeId`, the runtime ID that `fabric-agent-ctl invoke --runtime-id` takes. A plan reports the runtimes the last apply left, and apply reports the runtimes after its changes. `runtimeId` is omitted while state records no runtime. Never contains a credential. Omitted when empty. When apply cannot read state, `warnings` says so. Refer to [invoke an agent](../agents-inference/interfaces.md#invoking-an-agent). |
 | `deferred` | Unresolved planning prerequisites. Omitted when empty. |

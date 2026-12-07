@@ -26,6 +26,7 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> std::process::Output {
         .env("GIT_COMMITTER_EMAIL", "test@example.com")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("HOME", dir)
+        .env("CARGO_HOME", cargo_home())
         .output()
         .unwrap()
 }
@@ -42,6 +43,13 @@ fn succeed(dir: &Path, program: &str, args: &[&str]) -> String {
 
 fn cargo() -> String {
     std::env::var("CARGO").unwrap_or_else(|_| "cargo".into())
+}
+
+/// Cargo's home for commands that set `HOME` to a fixture. Without
+/// `CARGO_HOME`, Cargo would keep its caches in the fixture, the template
+/// would commit them, and a later fetch would leave the checkout dirty.
+fn cargo_home() -> std::path::PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("changes-cargo-home")
 }
 
 /// A committed workspace shaped like this repository's image build: the build tool
@@ -304,6 +312,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -352,13 +361,55 @@ fn assert_each_change_selects(workflow: &str, paths: &[&str], contents: &str) {
 }
 
 #[test]
-fn documentation_runtimes_and_other_workflows_do_not_rebuild_images() {
-    let decision = images(&[
-        ("docs/guide.md", Some("# Changed\n")),
-        ("image/vllm/Dockerfile", Some("FROM changed\n")),
-        (".github/workflows/rust.yml", Some("name: changed\n")),
-    ]);
-    assert_eq!(decision, "images=false");
+fn documentation_and_runtime_changes_select_only_affected_image_scans() {
+    let repo = Repo::new();
+    // Each plan compares one edit with the same committed fixture.
+    for (path, build, targets) in [
+        ("docs/guide.md", false, vec![]),
+        (".github/workflows/rust.yml", false, vec![]),
+        ("image/supervisor/Dockerfile", false, vec!["runtimes"]),
+        ("image/vllm/Dockerfile", false, vec!["vllm"]),
+        // The fixture proxy links the supervisor crate.
+        (
+            "crates/nemoclaw-runtime/src/lib.rs",
+            true,
+            vec!["ollama-proxy", "runtimes"],
+        ),
+        ("image/fabric/Dockerfile", true, vec!["release-agents"]),
+        (
+            "image/SOURCES.md",
+            true,
+            vec!["release-agents", "ollama-proxy"],
+        ),
+    ] {
+        let file = repo.0.path().join(path);
+        let previous = fs::read(&file).ok();
+        write(repo.0.path(), path, "# changed\n");
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["images"]["run"], build, "{path}");
+        assert_eq!(plan["scan_images"], serde_json::json!(targets), "{path}");
+        if let Some(previous) = previous {
+            fs::write(file, previous).unwrap();
+        } else {
+            fs::remove_file(file).unwrap();
+        }
+    }
+    for (source, target) in [
+        ("fabric", "release-agents"),
+        ("llama-cpp", "llama-cpp"),
+        ("ollama", "ollama"),
+        ("vllm", "vllm"),
+    ] {
+        let pins = serde_json::json!({"imageSources": {source: {"revision": "new"}}});
+        write(repo.0.path(), "versions.json", &pins.to_string());
+        let plan = repo.plan("HEAD", true);
+        assert_eq!(plan["scan_images"], serde_json::json!([target]), "{source}");
+    }
+    write(repo.0.path(), "versions.json", "{");
+    assert_eq!(
+        repo.plan("HEAD", true)["scan_images"],
+        serde_json::json!(["release-agents", "ollama-proxy", "runtimes"])
+    );
 }
 
 #[test]
@@ -477,6 +528,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap();
         assert!(
@@ -699,8 +751,6 @@ fn lockfile_only_git_dependency_updates_select_their_consumers() {
     succeed(dependency.path(), "git", &["add", "-A"]);
     succeed(dependency.path(), "git", &["commit", "-q", "-m", "first"]);
     let repo = Repo::new();
-    // Cargo fetches only this local file URL. Keep its cache outside Git inputs.
-    write(repo.0.path(), ".gitignore", ".cargo/\n");
     write(
         repo.0.path(),
         "crates/nemoclaw-sdk/Cargo.toml",
@@ -742,6 +792,11 @@ fn lockfile_only_git_dependency_updates_select_their_consumers() {
         )
         .trim(),
         "Cargo.lock"
+    );
+    assert_eq!(
+        succeed(repo.0.path(), "git", &["status", "--porcelain"]),
+        "",
+        "the lockfile update must leave a clean checkout"
     );
     let plan = repo.plan(&base, false);
     no_fallback(&plan);
@@ -883,6 +938,8 @@ fn lockfile_content_changes_rebuild_the_retained_source_even_without_dependency_
     no_fallback(&plan);
     assert_eq!(plan["bundle"]["run"], true, "{plan}");
     assert_eq!(plan["lifecycle"]["run"], false, "{plan}");
+    // The packaged proxy and supervisor get Cargo-generated, per-package lockfiles.
+    assert_eq!(plan["scan_images"], serde_json::json!([]));
 }
 
 #[test]
@@ -1141,6 +1198,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .env("PATH", path)
             .env("PUSHED", &list)
             .output()
@@ -1205,6 +1263,7 @@ impl Repo {
             .env("CARGO", cargo())
             .env("CARGO_NET_OFFLINE", "true")
             .env("HOME", self.0.path())
+            .env("CARGO_HOME", cargo_home())
             .output()
             .unwrap()
     }
@@ -1300,7 +1359,7 @@ fn the_selection_names_where_each_selected_case_runs() {
     let (_, selection) = repo.selected(&base, &[]);
     assert_eq!(
         selection["runners"],
-        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "hosted": [], "live-docker": [], "live-kind": [], "openshift": []}),
+        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "hosted": [], "live-docker": [], "live-kind": [], "openshift": []}),
         "{selection}"
     );
     assert_eq!(
@@ -1333,7 +1392,7 @@ fn all_selects_every_case_without_analysis() {
     );
     assert_eq!(
         selection["runners"],
-        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "hosted": [], "live-docker": [], "live-kind": ["kind-two"], "openshift": []}),
+        serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "hosted": [], "live-docker": [], "live-kind": ["kind-two"], "openshift": []}),
         "{selection}"
     );
 }
@@ -1469,36 +1528,36 @@ fn live_case_files_are_read_only_by_their_own_case() {
     }
 }
 
-#[test]
-fn changing_the_station_example_selects_only_its_qualified_hardware_case() {
-    let repo = Repo::new();
-    let document = fs::read_to_string(
-        repo.0
-            .path()
-            .join("crates/nemoclaw-e2e/cases/docker-one.yaml"),
-    )
-    .unwrap();
-    let example = "examples/platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml";
-    let base = repo.commit(&[
-        (example, Some(&document)),
-        (
-            "crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-station-openclaw-nemotron.tftest.hcl",
-            Some("\n"),
-        ),
-    ]);
-    repo.commit(&[(example, Some(&format!("{document}\n# changed\n")))]);
-    let (ids, selection) = repo.selected(&base, &[]);
-    assert_eq!(ids, ["dgx-station-openclaw-nemotron"]);
-    assert_eq!(selection["runners"]["dgx-station"], serde_json::json!(ids));
+/// A page with a STATION-OPENCLAW and a STATION-HERMES row that are on, and
+/// their examples, as `(path, text)` pairs to commit, using `document`.
+fn station_page(document: &str) -> Vec<(String, String)> {
+    let mut files = vec![(
+        "examples/scenarios.md".to_owned(),
+        "| On | ID | Scenario | Example | Needs | Model |\n|---|---|---|---|---|---|\n\
+         | ✅ | STATION-OPENCLAW | x | [o](platforms/openclaw-dgx-station.yaml) | docker | vLLM |\n\
+         | ✅ | STATION-HERMES | x | [h](platforms/hermes-dgx-station.yaml) | docker | vLLM |\n"
+            .to_owned(),
+    )];
+    for harness in ["openclaw", "hermes"] {
+        files.push((
+            format!("examples/platforms/{harness}-dgx-station.yaml"),
+            document.to_owned(),
+        ));
+    }
+    files.push((
+        "crates/nemoclaw-e2e/tests/e2e/hcl/scenarios/lifecycle-model.tftest.hcl".to_owned(),
+        "\n".to_owned(),
+    ));
+    files
 }
 
 #[test]
-fn station_harness_inputs_select_independently_and_shared_runtime_selects_both() {
+fn station_rows_select_by_their_own_example_and_together_by_what_they_share() {
     for changed in [
-        "examples/platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml",
-        "examples/platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml",
-        "crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-station-hermes-nemotron.tftest.hcl",
-        "crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-station-openclaw-nemotron.tftest.hcl",
+        "examples/platforms/hermes-dgx-station.yaml",
+        "examples/platforms/openclaw-dgx-station.yaml",
+        "crates/nemoclaw-e2e/tests/e2e/hcl/scenarios/lifecycle-model.tftest.hcl",
+        "examples/scenarios.md",
         "image/vllm/Dockerfile",
         "docs/guide.md",
     ] {
@@ -1509,43 +1568,63 @@ fn station_harness_inputs_select_independently_and_shared_runtime_selects_both()
                 .join("crates/nemoclaw-e2e/cases/docker-one.yaml"),
         )
         .unwrap();
-        let mut files = Vec::new();
-        for harness in ["openclaw", "hermes"] {
-            files.push((
-                format!("examples/platforms/docker/vllm/dgx-station/{harness}-dgx-station.yaml"),
-                document.clone(),
-            ));
-            files.push((format!("crates/nemoclaw-e2e/tests/e2e/hcl/manual/dgx-station-{harness}-nemotron.tftest.hcl"), "\n".into()));
-        }
+        let files = station_page(&document);
         let entries: Vec<_> = files
             .iter()
             .map(|(path, text)| (path.as_str(), Some(text.as_str())))
             .collect();
         let base = repo.commit(&entries);
         let previous = fs::read_to_string(repo.0.path().join(changed)).unwrap();
-        repo.commit(&[(changed, Some(&format!("{previous}\n# changed\n")))]);
-        let (_, selection) = repo.selected(&base, &[]);
-        let expected = if changed.contains("hermes") {
-            vec!["dgx-station-hermes-nemotron"]
-        } else if changed.contains("openclaw") {
-            vec!["dgx-station-openclaw-nemotron"]
-        } else if changed == "image/vllm/Dockerfile" {
-            vec![
-                "dgx-station-hermes-nemotron",
-                "dgx-station-openclaw-nemotron",
-            ]
+        let marker = if changed.ends_with(".md") {
+            "<!-- changed -->"
         } else {
+            "# changed"
+        };
+        repo.commit(&[(changed, Some(&format!("{previous}\n{marker}\n")))]);
+        let (_, selection) = repo.selected(&base, &[]);
+        assert_eq!(
+            selection["documents"]["station-hermes"],
+            "examples/platforms/hermes-dgx-station.yaml"
+        );
+        assert_eq!(
+            selection["documents"]["docker-one"],
+            "crates/nemoclaw-e2e/cases/docker-one.yaml"
+        );
+        assert_eq!(
+            selection["scenarios"]["station-hermes"],
+            serde_json::json!({"title": "x", "example": "examples/platforms/hermes-dgx-station.yaml"})
+        );
+        assert!(
+            selection["scenarios"].get("docker-one").is_none(),
+            "A case without a page row has no catalog metadata"
+        );
+        let expected = if changed.contains("hermes") {
+            vec!["station-hermes"]
+        } else if changed.contains("openclaw") {
+            vec!["station-openclaw"]
+        } else if changed == "docs/guide.md" {
             vec![]
+        } else {
+            vec!["station-hermes", "station-openclaw"]
         };
         assert_eq!(
             selection["runners"]["dgx-station"],
             serde_json::json!(expected),
             "{changed}"
         );
-        let (_, added) = repo.selected(&base, &["dgx-station-hermes-nemotron"]);
+        assert_eq!(
+            selection["runners"]["gpu"],
+            serde_json::json!(if changed == "image/vllm/Dockerfile" {
+                vec!["docker-one"]
+            } else {
+                vec![]
+            }),
+            "{changed}"
+        );
+        let (_, added) = repo.selected(&base, &["station-hermes"]);
         let mut expected = expected;
-        if !expected.contains(&"dgx-station-hermes-nemotron") {
-            expected.insert(0, "dgx-station-hermes-nemotron");
+        if !expected.contains(&"station-hermes") {
+            expected.insert(0, "station-hermes");
         }
         assert_eq!(
             added["runners"]["dgx-station"],

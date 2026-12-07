@@ -76,6 +76,7 @@ NemoClaw keeps these by decision, as its own promises:
 
 NemoClaw works around these upstream gaps until the components it pins close them:
 
+- Hermes Agent v0.22.7 declares Python project version `0.0.0`, so the agent image stamps `0.22.7` before its editable installation. This changes package identification without changing Hermes's dependency lock or runtime source. Remove the stamp when the pinned Hermes source supplies its release version ([#14967](https://github.com/NVIDIA/NemoClaw/issues/14967)).
 - The Helm provider 3.3.0 returns a failed install's error without the release's state, so OpenTofu binds nothing while Helm keeps the release's record and refuses its name. The SDK installs the gateway release atomically, so Helm removes a release whose install fails or times out. A hard stop during the install can still leave the release; plan, apply, and destroy name a release that the cluster records and the state does not bind, and leave it ([#14155](https://github.com/NVIDIA/NemoClaw/issues/14155); upstream [hashicorp/terraform-provider-helm#1886](https://github.com/hashicorp/terraform-provider-helm/issues/1886), removal tracked in [#14227](https://github.com/NVIDIA/NemoClaw/issues/14227)).
 
 ## Ownership and Recovery
@@ -86,6 +87,7 @@ NemoClaw works around these upstream gaps until the components it pins close the
 - Let the Docker provider reconcile disposable containers, service networks, and reproducible caches during explicit apply without requiring stable physical IDs.
 - Let OpenTofu reconcile reconstructible OpenShell profiles, registrations, and Fabric configuration through provider lifecycle contracts.
 - Replace a sandbox with its agent, so each sandbox runs one agent runtime; the plan shows the replacement, and durable data belongs on mounted volumes.
+- Manage only the sandboxes the document declares, which may be none: plan, apply, and export leave out sandboxes that applications create through OpenShell's API, and destroy leaves them, stopping where OpenShell refuses to delete a workspace that still holds them.
 - Only confirmed absence may remove a resource from state; authentication, transport, extension, query, and incomplete-observation failures must stop planning and preserve bindings.
 - Retain storage on destroy by default, and persistent data and provider state after readiness failure; recovery need not reuse the same container.
 - Missing or substituted bound credential storage must stop planning before compute changes; keep credentials in separate durable volumes.

@@ -7,7 +7,7 @@ on:
   # A version tag's run builds bundles that report the tag as their version,
   # which Release / Stage attaches to the tag's release. copy-pr-bot's
   # pull-request/NUMBER pushes run the pull request's affected GPU and DGX
-  # Station cases, and run-brev-v1-e2e/ pushes run Live / Brev.
+  # Station and Spark cases, and run-brev-v1-e2e/ pushes run Live / Brev.
   push:
     branches: [v1, "pull-request/[0-9]+", run-brev-v1-e2e/**]
     tags: ["v0.1.*"]
@@ -39,20 +39,24 @@ on:
 permissions:
   contents: read
   packages: read
-# A new pull request commit cancels the run for the commit it replaces. Each v1
-# push has its own group, so it starts at once and finishes: a group per branch
-# held pushes pending behind the previous run and let a newer push replace a
-# pending one, whose commit then went untested. Only v1 pushes save the shared
-# Rust caches, which a cancelled push would leave unwritten. A push to another
-# branch and each manual run, such as Live / Brev's, which owns a VM until it
-# finishes, have their own groups too.
+# A new pull request commit cancels the run for the commit it replaces, and a
+# newer head that copy-pr-bot pushes to a pull-request/NUMBER branch cancels
+# that branch's earlier run. Without this, the earlier run's hardware jobs wait
+# for a runner only to refuse the replaced commit, or keep the runner testing
+# it. Each v1 push has its own group, so it starts at once and finishes: a
+# group per branch held pushes pending behind the previous run and let a newer
+# push replace a pending one, whose commit then went untested. Only v1 pushes
+# save the shared Rust caches, which a cancelled push would leave unwritten. A
+# push to another branch and each manual run, such as Live / Brev's, which owns
+# a VM until it finishes, have their own groups too.
 concurrency:
   group: >-
     ci-bundle-${{ github.event_name }}-${{
     github.event_name == 'workflow_dispatch' && github.run_id ||
     github.event_name == 'push' && (github.ref == 'refs/heads/v1' || startsWith(github.ref, 'refs/tags/')) && github.sha ||
-    github.event_name == 'push' && format('{0}-{1}', github.ref, github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    github.event_name == 'push' && !startsWith(github.ref, 'refs/heads/pull-request/') && format('{0}-{1}', github.ref, github.sha) ||
+    github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}
 jobs:
   plan:
     uses: ./.github/workflows/validation-plan.yml
@@ -88,7 +92,6 @@ jobs:
       hcl-cases: ${{ needs.plan.outputs.hcl_cases }}
       # The DGX Station and Spark cases, through Live / HCL.
       hcl-gpu: ${{ needs.plan.outputs.suite != 'ci' }}
-      hcl-target: ${{ needs.plan.outputs.arm64_target }}
       hcl-hosted: false
       hcl-jobs: ${{ inputs.hcl-jobs || '' }}
     secrets: inherit
@@ -136,7 +139,8 @@ jobs:
       lifecycle: ${{ needs.plan.outputs.lifecycle == 'true' }}
       installer: ${{ needs.plan.outputs.installer == 'true' }}
       # One 4-vCPU Windows runner takes about 7 minutes to compile the bundle,
-      # longer than the unit job, so three runners compile its parts.
+      # longer than the unit job, so four runners compile its parts and the
+      # build tool.
       split-bundle: true
       # Windows runs its tests longest after its slower bundle build, so its
       # integration tests use a third partition to keep that path closer to
@@ -180,7 +184,12 @@ jobs:
           is_current_pr <<< "$pr" || exit 0
 
           # Raw reasons can contain diagnostics. Only fixed reason text is public.
-          jq -er --arg sha "$GITHUB_SHA" '
+          # A case's catalog metadata comes from the pull request's own
+          # examples/scenarios.md, so the comment shows it only when the title
+          # is short plain text and the example a path under examples/; the
+          # link is built here, at the analyzed commit. Otherwise the case
+          # keeps its bare ID.
+          jq -er --arg sha "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" '
             def public_reason:
               if startswith("could not analyze changes") then "Conservative selection: impact analysis could not narrow the cases."
               elif startswith("every case runs:") then "Shared code or test infrastructure changed."
@@ -189,17 +198,27 @@ jobs:
               elif endswith(", an input of a runtime image this case runs") then "This test’s model runtime image changed."
               elif endswith(" changed") then "This test’s deployment or scenario changed."
               else "Selected by changed-file rules." end;
+            def covers($scenario):
+              if ($scenario | type) == "object" and ($scenario.title | type) == "string" and
+                ($scenario.title | test("^[A-Za-z0-9][A-Za-z0-9 .,()+/-]{0,119}$")) and
+                ($scenario.example | type) == "string" and
+                ($scenario.example | test("^examples/[A-Za-z0-9._/-]+\\.ya?ml$")) and
+                ($scenario.example | contains("..") | not)
+              then ": \($scenario.title) ([example](https://github.com/\($repository)/blob/\($sha)/\($scenario.example)))"
+              else "" end;
             if .commit == $sha and (.cases | type) == "object" and
-              (.runners.gpu | type) == "array" and (.runners["dgx-station"] | type) == "array"
+              (.runners.gpu | type) == "array" and (.runners["dgx-station"] | type) == "array" and
+              (.runners["dgx-spark"] | type) == "array"
             then . else error("Invalid recommendation plan") end |
-            . as $plan | (.runners.gpu + .runners["dgx-station"] | unique | sort) as $ids |
+            . as $plan | (.runners.gpu + .runners["dgx-station"] + .runners["dgx-spark"] | unique | sort) as $ids |
             if all($ids[]; if type == "string" then test("^[a-z0-9-]+$") else false end) and
               all($ids[]; $plan.cases[.].run == true and ($plan.cases[.].reason | type) == "string")
             then ["<!-- nemoclaw-v1-e2e-recommendations -->", "## Selected hardware E2Es", "", "Commit: `\($sha)`", "",
               (if $ids == [] then "No hardware E2Es selected by changed-file rules."
                else "Selected cases run automatically; results do not gate merging.",
-                 ($ids | map({id: ., reason: ($plan.cases[.].reason | public_reason)}) | group_by(.reason)[] |
-                   "", .[0].reason, (.[] | "- `\(.id)`")) end)] | join("\n")
+                 ($ids | map({id: ., reason: ($plan.cases[.].reason | public_reason),
+                     covers: covers(if ($plan.scenarios | type) == "object" then $plan.scenarios[.] else null end)}) | group_by(.reason)[] |
+                   "", .[0].reason, (.[] | "- `\(.id)`\(.covers)")) end)] | join("\n")
             else error("Invalid recommendation cases") end
           ' <<< "$RECOMMENDATIONS" > "$RUNNER_TEMP/recommendations.md"
           jq -n --rawfile body "$RUNNER_TEMP/recommendations.md" '{body: $body}' > "$RUNNER_TEMP/recommendations.json"

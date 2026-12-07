@@ -464,6 +464,7 @@ pub(super) fn run_live_docker(
     images: live_images::Source<'_>,
     hcl_cases: Option<&[String]>,
 ) -> Result<()> {
+    let diagnostics = nemoclaw_build::ci::diagnostics::prepare("live-docker");
     let bundle = std::path::absolute(Path::new("dist").join(platform))?;
     if !bundle.join("manifest.json").is_file() {
         return Err("build the bundle first: cargo ci bundle".into());
@@ -518,6 +519,7 @@ pub(super) fn run_live_docker(
         unreachable!("live-docker writes a JUnit report")
     };
     let junit = Path::new("target").join("nextest").join(profile).join(file);
+    let revision = nemoclaw_build::ci::diagnostics::revision();
     let mut reports = Vec::new();
     let mut nextest = |filter: &str, extra: &[(&str, String)]| -> Result<()> {
         let mut command = match archive {
@@ -558,14 +560,25 @@ pub(super) fn run_live_docker(
         // `hcl_live::case` runs the case its environment names, one per command.
         for (case, document) in &cases {
             let run = Path::new(document).with_file_name(format!("hcl-{case}"));
-            nextest(
+            let mut outcome = nextest(
                 "test(=hcl_live::case)",
                 &[
                     ("NEMOCLAW_HCL_CASE", case.clone()),
                     ("NEMOCLAW_HCL_DOCUMENT", document.clone()),
                     ("NEMOCLAW_HCL_RUN", run.display().to_string()),
                 ],
-            )?;
+            );
+            if let Some(diagnostics) = &diagnostics {
+                outcome = nemoclaw_build::ci::diagnostics::Case {
+                    revision: &revision,
+                    name: case,
+                    document: Path::new(document),
+                    run: &run,
+                    destination: diagnostics,
+                }
+                .finish(outcome);
+            }
+            outcome?;
         }
         Ok(())
     })();
@@ -716,7 +729,12 @@ esac
 
     #[test]
     fn hardware_cleanup_is_scoped_repeatable_and_refuses_running_or_unobservable_containers() {
-        for (running, unlistable) in [(false, ""), (true, ""), (false, "container\n")] {
+        for (running, force, unlistable) in [
+            (false, false, ""),
+            (true, false, ""),
+            (true, true, ""),
+            (false, false, "container\n"),
+        ] {
             let directory = tempfile::tempdir().unwrap();
             let kept = format!("network other {UID_LABEL}=b\nvolume host-cache owner=host\n");
             let resources = format!(
@@ -724,8 +742,9 @@ esac
                 if running { " running" } else { "" }
             );
             let docker = fake_docker(directory.path(), &resources, "", unlistable);
-            let result = live::remove_retained(&docker, "a");
-            if running || !unlistable.is_empty() {
+            let filter = format!("label={UID_LABEL}=a");
+            let result = live::remove_retained(&docker, &filter, force);
+            if (running && !force) || !unlistable.is_empty() {
                 assert!(result.is_err());
                 assert_eq!(
                     fs::read_to_string(directory.path().join("resources")).unwrap(),
@@ -733,10 +752,12 @@ esac
                 );
             } else {
                 result.unwrap();
-                live::remove_retained(&docker, "a").unwrap();
+                live::remove_retained(&docker, &filter, force).unwrap();
+                // A forced removal takes the containers only.
+                let rest = resources.split_once('\n').unwrap().1;
                 assert_eq!(
                     fs::read_to_string(directory.path().join("resources")).unwrap(),
-                    kept
+                    if force { rest } else { &kept }
                 );
             }
         }

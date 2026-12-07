@@ -69,16 +69,23 @@ impl Stage {
     }
 }
 
+/// The deployment's workspace, which only an apply that creates the deployment
+/// creates: a repair, such as after a failed replacement, finds it in place.
+const WORKSPACE: &str = "openshell_workspace.deployment";
+
 /// A command that succeeded, with the `effect` of its changes.
 pub fn succeeded(operation: Operation, changes: &[Change]) -> Ended {
     let actions = || changes.iter().flat_map(|change| change.actions.iter());
+    let creates_workspace = changes.iter().any(|change| change.resource == WORKSPACE);
     let effect = match operation {
         Operation::Onboard => Effect::Authored,
         Operation::Destroy => Effect::Teardown,
         Operation::Apply if actions().all(|action| matches!(action.as_str(), "no-op" | "read")) => {
             Effect::None
         }
-        Operation::Apply if actions().all(|action| action == "create") => Effect::Initial,
+        Operation::Apply if creates_workspace && actions().all(|action| action == "create") => {
+            Effect::Initial
+        }
         Operation::Apply => Effect::Update,
         Operation::Other => Effect::Other,
     };
@@ -159,10 +166,17 @@ mod tests {
     fn effect_follows_the_change_actions() {
         let effect = |operation, changes: &[Change]| succeeded(operation, changes).1;
         let (noop, read, create) = (change(&["no-op"]), change(&["read"]), change(&["create"]));
+        let workspace = Change {
+            resource: WORKSPACE.into(),
+            ..create.clone()
+        };
         for (changes, expected) in [
             (vec![], Effect::None),
             (vec![noop.clone(), read], Effect::None),
-            (vec![create.clone(), create.clone()], Effect::Initial),
+            (vec![workspace, create.clone()], Effect::Initial),
+            // A repair after a failed replacement creates the sandbox again
+            // in a deployment whose workspace is already there.
+            (vec![create.clone(), create.clone()], Effect::Update),
             (vec![create.clone(), noop], Effect::Update),
             (vec![change(&["update"])], Effect::Update),
             (vec![change(&["delete", "create"])], Effect::Update),
