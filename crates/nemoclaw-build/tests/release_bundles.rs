@@ -26,9 +26,10 @@ const PLATFORMS: [&str; 4] = [
     "windows_amd64",
 ];
 
-/// Answers `gh run list` from $FAKE_GITHUB/runs.json, newest first, `gh run
-/// watch` with the run's conclusion, and a run's artifact list from
-/// $FAKE_GITHUB/RUN/artifacts.json.
+/// Answers `gh run list` from $FAKE_GITHUB/runs.json, newest first, a run's
+/// status as completed with its conclusion, and a run's artifact list from
+/// $FAKE_GITHUB/RUN/artifacts.json. Each request first gives the answers
+/// scripted for it in $FAKE_GITHUB/answers, in order.
 const FAKE_GH: &str = r#"#!/bin/sh
 set -eu
 filter=
@@ -40,28 +41,67 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter=$2; shift ;;
     --branch) branch=$2; shift ;;
-    --repo | --workflow | --commit | --json | --interval) shift ;;
+    --repo | --workflow | --commit | --json) shift ;;
     --*) ;;
     *) endpoint="$endpoint $1" ;;
   esac
   shift
 done
+# Give the next answer scripted for request $1, if one is left: a JSON
+# response, or else gh's error for a failed request.
+respond() {
+  answers="$FAKE_GITHUB/answers/$1"
+  [ -s "$answers" ] || return 0
+  answer=$(head -n 1 "$answers")
+  tail -n +2 "$answers" > "$answers.rest"
+  mv "$answers.rest" "$answers"
+  case "$answer" in
+    "{"*) printf '%s\n' "$answer" | jq -r "$filter"; exit 0 ;;
+  esac
+  printf '%s\n' "$answer" >&2
+  exit 1
+}
 case "$command$endpoint" in
   "run list")
+    respond list
     jq --arg branch "$branch" '[.[] | select($branch == "" or .headBranch == $branch)]' \
       "$FAKE_GITHUB/runs.json" | jq -r "$filter"
     exit 0 ;;
-  "run watch "*)
-    jq -e --argjson run "${endpoint##* }" 'any(.[]; .databaseId == $run and .conclusion == "success")' \
-      "$FAKE_GITHUB/runs.json" > /dev/null
-    exit 0 ;;
   api\ repos/NVIDIA/NemoClaw/actions/runs/*/artifacts*)
     run=$(printf '%s\n' "$endpoint" | sed -n 's|.*actions/runs/\([0-9]*\)/artifacts.*|\1|p')
+    respond "artifacts-$run"
     exec jq -r "$filter" "$FAKE_GITHUB/$run/artifacts.json" ;;
+  api\ repos/NVIDIA/NemoClaw/actions/runs/*)
+    run=${endpoint##*/}
+    respond "run-$run"
+    jq --argjson run "$run" '.[] | select(.databaseId == $run) | {status: "completed", conclusion}' \
+      "$FAKE_GITHUB/runs.json" | jq -r "$filter"
+    exit 0 ;;
 esac
 echo "unexpected gh $command$endpoint" >&2
 exit 2
 "#;
+
+/// Sleeps by advancing the clock in $FAKE_GITHUB/clock, and records how long.
+const FAKE_SLEEP: &str = r#"#!/bin/sh
+set -eu
+echo "$1" >> "$FAKE_GITHUB/slept"
+echo $(($(cat "$FAKE_GITHUB/clock") + $1)) > "$FAKE_GITHUB/clock"
+"#;
+
+/// Tells the time from $FAKE_GITHUB/clock.
+const FAKE_DATE: &str = r#"#!/bin/sh
+set -eu
+if [ "$*" = +%s ]; then
+  exec cat "$FAKE_GITHUB/clock"
+fi
+exec /bin/date "$@"
+"#;
+
+/// gh's errors for requests GitHub failed while CI ran normally.
+const BAD_GATEWAY: &str = "gh: Server Error (HTTP 502)";
+const CONNECTION_RESET: &str = "Get \"https://api.github.com/repos/NVIDIA/NemoClaw/actions/runs/13\": read tcp 10.1.0.4:52144->140.82.112.6:443: read: connection reset by peer";
+const RATE_LIMITED: &str = "gh: API rate limit exceeded for installation ID 4242. (HTTP 403)";
 
 struct Github {
     root: tempfile::TempDir,
@@ -73,6 +113,8 @@ struct Github {
     /// Each run's artifacts as GitHub lists them.
     artifacts: BTreeMap<u64, Vec<Value>>,
     next_artifact: u64,
+    /// The answers scripted for each request; see `answer`.
+    answers: BTreeMap<String, Vec<String>>,
 }
 
 impl Github {
@@ -84,7 +126,28 @@ impl Github {
             runs: Vec::new(),
             artifacts: BTreeMap::new(),
             next_artifact: 100,
+            answers: BTreeMap::new(),
         }
+    }
+
+    /// GitHub's next answers to `request`, in order, before it answers from
+    /// the runs: `list` lists the runs, `run-ID` reads a run's status, and
+    /// `artifacts-ID` lists its artifacts. An answer is a JSON response, or
+    /// else gh's error for a failed request.
+    fn answer(&mut self, request: &str, answers: impl IntoIterator<Item = String>) {
+        self.answers
+            .entry(request.into())
+            .or_default()
+            .extend(answers);
+    }
+
+    /// How long staging slept each time, in seconds.
+    fn slept(&self) -> Vec<u64> {
+        fs::read_to_string(self.data().join("slept"))
+            .unwrap_or_default()
+            .lines()
+            .map(|line| line.parse().unwrap())
+            .collect()
     }
 
     fn data(&self) -> PathBuf {
@@ -237,10 +300,18 @@ impl Github {
             )
             .unwrap();
         }
+        fs::create_dir_all(self.data().join("answers")).unwrap();
+        for (request, answers) in &self.answers {
+            let lines: String = answers.iter().map(|answer| format!("{answer}\n")).collect();
+            fs::write(self.data().join("answers").join(request), lines).unwrap();
+        }
+        fs::write(self.data().join("clock"), "1796400000").unwrap();
         let bin = self.root.path().join("bin");
         fs::create_dir_all(&bin).unwrap();
-        fs::write(bin.join("gh"), FAKE_GH).unwrap();
-        fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o700)).unwrap();
+        for (name, script) in [("gh", FAKE_GH), ("sleep", FAKE_SLEEP), ("date", FAKE_DATE)] {
+            fs::write(bin.join(name), script).unwrap();
+            fs::set_permissions(bin.join(name), fs::Permissions::from_mode(0o700)).unwrap();
+        }
         fs::create_dir_all(self.root.path().join("runner-temp")).unwrap();
         let found = self.script("find-cli-bundles.sh", &[]);
         if !found.status.success() {
@@ -359,6 +430,11 @@ fn bundles(label: &str, attempt: u32) -> Vec<(String, String)> {
             )
         })
         .collect()
+}
+
+/// GitHub's answer for the status of a run that hasn't finished.
+fn pending(status: &str) -> String {
+    json!({ "status": status, "conclusion": null }).to_string()
 }
 
 /// Extract a platform's archive of the release `tag` and return its bundle directory.
@@ -535,17 +611,131 @@ fn staging_fails_when_the_ci_run_for_the_tags_push_failed() {
         "success",
         &bundles("manual run", 1),
     );
+    github.answer("run-12", [pending("queued"), pending("in_progress")]);
 
     let output = github.stage();
     let report = report(&output);
     assert!(!output.status.success(), "staging fails: {report}");
     assert!(
-        report.contains("::error::https://github.com/NVIDIA/NemoClaw/actions/runs/12 failed"),
-        "the error names the failed run: {report}"
+        report.contains(
+            "::error::https://github.com/NVIDIA/NemoClaw/actions/runs/12 failed with conclusion failure"
+        ),
+        "the error names the failed run once it finishes: {report}"
     );
     assert!(
         !github.archives().join("SHA256SUMS").exists(),
         "nothing is staged"
+    );
+}
+
+#[test]
+fn temporary_github_failures_and_a_pending_ci_run_delay_staging_without_failing_it() {
+    let mut github = Github::new();
+    github.run(13, "push", VERSION, "success", &bundles("checked", 1));
+    github.answer("list", [CONNECTION_RESET.into()]);
+    github.answer(
+        "run-13",
+        [
+            pending("queued"),
+            BAD_GATEWAY.into(),
+            pending("in_progress"),
+            CONNECTION_RESET.into(),
+            RATE_LIMITED.into(),
+            pending("in_progress"),
+        ],
+    );
+    github.answer("artifacts-13", [BAD_GATEWAY.into()]);
+
+    let output = github.stage();
+    let report = report(&output);
+    assert!(output.status.success(), "{report}");
+    assert_eq!(errors(&report), Vec::<&str>::new(), "no errors: {report}");
+}
+
+#[test]
+fn a_temporary_github_failure_is_retried_and_any_other_stops_staging_at_once_without_blaming_ci() {
+    let secondary = "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again.";
+    // gh's error for the run's status, then Ok with how long staging waits
+    // before reading the run again, or Err with what its error says.
+    let cases: [(String, Result<u64, &str>); 10] = [
+        (BAD_GATEWAY.into(), Ok(10)),
+        (CONNECTION_RESET.into(), Ok(10)),
+        // GitHub asks clients to wait at least a minute after a rate limit.
+        (RATE_LIMITED.into(), Ok(60)),
+        (format!("{secondary} (HTTP 403)"), Ok(60)),
+        (format!("{secondary} (HTTP 429)"), Ok(60)),
+        ("gh: Bad credentials (HTTP 401)".into(), Err("GitHub denied")),
+        ("gh: Resource not accessible by integration (HTTP 403)".into(), Err("GitHub denied")),
+        ("gh: Not Found (HTTP 404)".into(), Err("GitHub denied")),
+        ("gh: Validation Failed (HTTP 422)".into(), Err("Couldn't read")),
+        ("gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.".into(), Err("Couldn't read")),
+    ];
+    for (failure, expected) in cases {
+        let mut github = Github::new();
+        github.run(13, "push", VERSION, "success", &bundles("checked", 1));
+        github.answer("run-13", [failure.clone()]);
+
+        let output = github.stage();
+        let report = report(&output);
+        assert!(
+            !report.contains("runs/13 failed"),
+            "{failure}: CI isn't blamed: {report}"
+        );
+        match expected {
+            Ok(wait) => {
+                assert!(
+                    output.status.success(),
+                    "{failure}: staging continues: {report}"
+                );
+                assert_eq!(
+                    github.slept(),
+                    vec![wait],
+                    "{failure}: staging waits {wait} seconds, then reads the run again"
+                );
+            }
+            Err(wording) => {
+                assert!(
+                    !output.status.success()
+                        && errors(&report).iter().any(|line| line.contains(wording)
+                            && line.contains("https://github.com/NVIDIA/NemoClaw/actions/runs/13")
+                            && line.contains(&failure)),
+                    "{failure}: staging stops with an error that says {wording:?}, names the run, and quotes gh's error: {report}"
+                );
+                assert_eq!(
+                    github.slept(),
+                    Vec::<u64>::new(),
+                    "{failure}: the request isn't retried"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn staging_stops_after_15_minutes_of_temporary_github_failures_without_blaming_ci() {
+    let mut github = Github::new();
+    github.run(13, "push", VERSION, "success", &[]);
+    github.answer("run-13", vec![BAD_GATEWAY.to_owned(); 100]);
+
+    let output = github.stage();
+    let report = report(&output);
+    assert!(!output.status.success(), "staging fails: {report}");
+    assert!(
+        errors(&report)
+            .iter()
+            .any(|line| line.contains("15 minutes")
+                && line.contains("https://github.com/NVIDIA/NemoClaw/actions/runs/13")
+                && line.contains(BAD_GATEWAY)),
+        "the error says the run's status couldn't be read for 15 minutes, with gh's last error: {report}"
+    );
+    assert!(
+        !report.contains("runs/13 failed"),
+        "CI isn't blamed: {report}"
+    );
+    let slept = github.slept();
+    assert!(
+        slept.len() > 1 && slept.iter().sum::<u64>() <= 15 * 60,
+        "it retries, for no more than 15 minutes: {slept:?}"
     );
 }
 

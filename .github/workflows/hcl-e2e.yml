@@ -371,14 +371,32 @@ jobs:
         env:
           # Only the cases that read the key receive it.
           NVIDIA_INFERENCE_API_KEY: ${{ contains(fromJSON(needs.cases.outputs.cases).nvidia_key, matrix.case) && secrets.NVIDIA_API_KEY || '' }}
-        run: '"$GITHUB_WORKSPACE/.build/e2e" hcl_live::supervised_case --exact --ignored --nocapture'
-      # Cleanup requires the supervisor's confirmation, including after cancellation.
+        # GitHub signals only this shell when it cancels the job, and kills it
+        # 10 seconds later. End the supervisor's whole session with it:
+        # `nemoclaw` starts OpenTofu in another process group.
+        run: |
+          set -m
+          setsid --wait "$GITHUB_WORKSPACE/.build/e2e" hcl_live::supervised_case --exact --ignored --nocapture &
+          trap 'pkill -KILL --session "$(pgrep --parent $!)"' INT TERM
+          wait $!
+      # Cleanup requires the supervisor's confirmation. A cancelled scenario gives
+      # none, so a persistent runner removes its containers by their labels.
       - name: Destroy
         id: destroy
         if: always()
         timeout-minutes: 5
+        env:
+          CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
+          executable="$GITHUB_WORKSPACE/.build/e2e"
+          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          if [[ ${CANCELLED:-} == true && ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
+            ! jq -e '.stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null; then
+            NEMOCLAW_HCL_FORCE=true "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture
+            echo "forced=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           state="$NEMOCLAW_HCL_RUN/deployment"
           if [[ ! -d $state ]]; then
             if [[ ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
@@ -395,8 +413,6 @@ jobs:
           if "$NEMOCLAW_TEST_BUNDLE/bin/nemoclaw" destroy --output json --progress off --state-dir "$state" \
             > "$NEMOCLAW_HCL_RUN/reports/destroy.json" &&
             jq -e '.outcome == "destroyed"' "$NEMOCLAW_HCL_RUN/reports/destroy.json"; then destroyed=true; fi
-          executable="$GITHUB_WORKSPACE/.build/e2e"
-          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
           "$executable" hcl_live::docker_cleanup --exact --ignored --nocapture
           test "$destroyed" = true
       - name: Release this run's cached model mount
@@ -405,6 +421,7 @@ jobs:
         timeout-minutes: 2
         env:
           NEMOCLAW_HCL_DESTROY_OUTCOME: ${{ steps.destroy.outcome }}
+          NEMOCLAW_HCL_FORCED: ${{ steps.destroy.outputs.forced }}
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} && -f ${NEMOCLAW_HCL_DOCUMENT:-} ]] || exit 0
           if [[ ${NEMOCLAW_HCL_DESTROY_OUTCOME:-} != success ]]; then
@@ -412,7 +429,7 @@ jobs:
             exit 1
           fi
           receipt="$NEMOCLAW_HCL_RUN/reports/processes.json"
-          jq -e '.stopped == true' "$receipt" > /dev/null
+          [[ ${NEMOCLAW_HCL_FORCED:-} == true ]] || jq -e '.stopped == true' "$receipt" > /dev/null
           if jq -e '.started == false' "$receipt" > /dev/null; then exit 0; fi
           executable="$GITHUB_WORKSPACE/.build/e2e"
           if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
