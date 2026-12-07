@@ -41,17 +41,19 @@ run "verify" {
   }
 
   # Each registration holds its own API's base URL and the credential from its
-  # provider's environment variable.
+  # provider's environment variable: the hosted provider's in one, and NVIDIA's
+  # in one for each harness. OpenShell takes an OpenAI-compatible API's base
+  # URL in OPENAI_BASE_URL.
   assert {
-    condition = alltrue([
-      for binding in [
-        openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a,
-        openshell_inference.inference_nvidia-1242e9116edd45f5aafb2e57,
-        openshell_inference.inference_nvidia-f9b316f8116d8689273b8951,
-      ] :
-      module.observed.registrations[binding.registration].credentials == { (binding.sandbox_env) = "env:${binding.server.credential_env}" }
-      && contains(values(module.observed.registrations[binding.registration].config), binding.server.endpoint)
-    ]) && openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a.api == "openai-completions"
+    condition = (
+      alltrue([
+        for registration in values(module.observed.registrations) :
+        registration.config == { OPENAI_BASE_URL = "${module.observed.http.endpoint}/v1" }
+      ])
+      && sort([for registration in values(module.observed.registrations) : one(values(registration.credentials))]) == tolist([
+        "env:HOSTED_API_KEY", "env:NVIDIA_INFERENCE_API_KEY", "env:NVIDIA_INFERENCE_API_KEY"
+      ])
+    )
     error_message = "A registration's API, base URL, or credential differs from its provider."
   }
 
@@ -59,7 +61,7 @@ run "verify" {
   # the Hermes sandbox names only its own NVIDIA binding.
   assert {
     condition = (
-      contains(module.observed.agents.assistant.providers, openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a.registration)
+      contains([for provider in module.observed.agents.assistant.providers : values(module.observed.registrations[provider].credentials)], ["env:HOSTED_API_KEY"])
       && length(module.observed.agents.assistant.providers) == 2
       && length(module.observed.agents.researcher.providers) == 1
       && length(setintersection(module.observed.agents.assistant.providers, module.observed.agents.researcher.providers)) == 0
@@ -68,11 +70,23 @@ run "verify" {
   }
 
   # OpenClaw starts with both routes, the hosted one by default; Hermes with one.
+  # Each route reads its key from the variable in which a registration that its
+  # sandbox names holds the route's provider's credential.
   assert {
     condition = (
       module.observed.agents.assistant.start.configuration == jsondecode(terraform_data.agent_assistant.input)
       && module.observed.agents.researcher.start.configuration == jsondecode(terraform_data.agent_researcher.input)
-      && module.observed.agents.assistant.start.configuration.models.smart.api_key_env == openshell_inference.inference_hosted-9fc57ad4badfefef2b21406a.sandbox_env
+      && alltrue([
+        for route in [
+          { sandbox = "assistant", name = "smart", credential = "env:HOSTED_API_KEY" },
+          { sandbox = "assistant", name = "fast", credential = "env:NVIDIA_INFERENCE_API_KEY" },
+          { sandbox = "researcher", name = "primary", credential = "env:NVIDIA_INFERENCE_API_KEY" },
+        ] :
+        contains(
+          [for provider in module.observed.agents[route.sandbox].providers : module.observed.registrations[provider].credentials],
+          { (module.observed.agents[route.sandbox].start.configuration.models[route.name].api_key_env) = route.credential }
+        )
+      ])
       && module.observed.agents.assistant.start.configuration.models.default == module.observed.agents.assistant.start.configuration.models.smart
       && module.observed.http.requests == []
     )

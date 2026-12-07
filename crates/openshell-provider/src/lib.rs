@@ -5,6 +5,8 @@
 mod fake_gateway_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tls_tests;
 
 pub mod agent;
 mod client;
