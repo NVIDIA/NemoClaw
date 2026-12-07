@@ -333,6 +333,11 @@ enum ImageAction {
         /// answer the registry's token challenge.
         #[arg(long)]
         registry: bool,
+        /// With --registry, the exact bytes of IMAGE's index when the registry
+        /// holds only the platforms it lists, as `docker buildx imagetools
+        /// create --dry-run` prints it, without the final newline.
+        #[arg(long, requires = "registry")]
+        root: Option<PathBuf>,
         /// Where to write the bundle; refuses an existing file.
         #[arg(long)]
         output: PathBuf,
@@ -873,16 +878,30 @@ async fn main() -> Result<()> {
                 image,
                 registry: false,
                 output,
+                ..
             } => nemoclaw_build::images::export_metadata(&image, &output),
             ImageAction::ExportMetadata {
                 image,
                 registry: true,
+                root,
                 output,
             } => {
                 let credentials = std::env::var("NEMOCLAW_REGISTRY_USERNAME")
                     .ok()
                     .zip(std::env::var("NEMOCLAW_REGISTRY_PASSWORD").ok());
-                let bundle = nemoclaw_build::images::registry_metadata(&image, credentials).await?;
+                let bundle = match root {
+                    Some(root) => {
+                        let root = std::fs::read(&root)
+                            .map_err(|error| format!("cannot read {}: {error}", root.display()))?;
+                        nemoclaw_build::images::unpushed_registry_metadata(
+                            &image,
+                            &root,
+                            credentials,
+                        )
+                        .await?
+                    }
+                    None => nemoclaw_build::images::registry_metadata(&image, credentials).await?,
+                };
                 nemoclaw_build::images::write_bundle(&bundle, &output)
             }
         }

@@ -38,8 +38,9 @@ The [staging workflow](../../.github/workflows/release.yml):
 
 1. Finds the latest commit in the tag's `v1` history with per-commit images, and checks with `nemoclaw-build changes images` that nothing since could change them; otherwise it builds and checks the images at the tag.
 2. Builds the vLLM, Ollama, and llama.cpp runtime images on each native platform; their builds are reproducible.
-3. Joins each image's ARM64 and AMD64 images into one index at `ghcr.io/nvidia/nemoclaw/v1/<image>:<tag>`, without rebuilding.
-4. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Rerunning the workflow updates the draft; a published release is never changed.
+3. Checks the [version pins](#version-pins) the final release needs, before it signs or packages anything.
+4. Joins each image's ARM64 and AMD64 images into one index at `ghcr.io/nvidia/nemoclaw/v1/<image>:<tag>`, without rebuilding.
+5. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Rerunning the workflow updates the draft; a published release is never changed.
 
 Only users with push access see a draft release, and the `v1` packages stay internal.
 
@@ -211,6 +212,12 @@ The command selects the components a deployment uses and leaves out what only bu
 A component added to `versions.json` is listed only after `release-pins` selects it, and the command fails when a selected component is missing or isn't pinned by digest or checksum.
 
 Before it publishes a final release, the workflow writes the pins again with the trusted controller, from the tag's `versions.json` and the `inventory.json` that staging recorded, and fails when the draft's `version-pins.json` differs.
+
+Before anything is signed or packaged, the preflight job runs that command, [`release-pins.sh`](../../.github/scripts/release-pins.sh), with the trusted controller in a fresh checkout.
+It joins the agent and proxy images' platforms as staging will, without pushing them, exports each agent image's metadata, and writes the pins under the final tag, so a release candidate runs the final release's command too.
+It leaves out the runtime images, which are built at the tag while the release is signed and only add pins by digest.
+When the preflight fails, nothing is signed, packaged, or staged; its run summary records the controller, the candidate, the image source, the final tag, and the checksums of what it checked.
+Staging stops before it drafts unless the images and metadata it joins, and its other inputs, are the ones the preflight checked; rerun all of the release's jobs after they change.
 
 ## Testing a Staged Release
 

@@ -174,15 +174,161 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash .github/scripts/find-cli-bundles.sh
+  # Signing and packaging take most of a release's time, so the version pins the
+  # final release needs are checked before them: by the controller that later
+  # assesses the release, in a fresh checkout, with the images staging will
+  # push. A release candidate checks them under its final tag, so the final
+  # release's command runs before that tag exists. Runtime images, built at the
+  # tag meanwhile, aren't waited for; they only add pins by digest.
+  preflight:
+    name: Check the final version pins before signing
+    needs: [select, build, security-controller]
+    # Without !cancelled(), a skipped Build would skip this job too.
+    if: >-
+      !cancelled() && needs.select.result == 'success' && needs.security-controller.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      names: ${{ steps.join.outputs.names }}
+      identity: ${{ steps.pins.outputs.identity }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.security-controller.outputs.revision }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Without the SDK, so protoc isn't installed yet; `cargo ci tools` reuses this build.
+      - name: List the images the release selected
+        id: images
+        env:
+          CANDIDATE_CATALOG: ${{ needs.select.outputs.catalog }}
+          CANDIDATE_REVISION: ${{ github.sha }}
+          SOURCE: ${{ needs.select.outputs.source }}
+        run: |
+          printf '%s\n' "$CANDIDATE_CATALOG" > "$RUNNER_TEMP/candidate-catalog.json"
+          cargo run --locked -q --target-dir target/ci-runner -p nemoclaw-build --no-default-features -- release-catalog \
+            --catalog "$RUNNER_TEMP/candidate-catalog.json" --candidate-revision "$CANDIDATE_REVISION" --source-revision "$SOURCE" \
+            > "$RUNNER_TEMP/validated-catalog.json"
+          agents=$(jq -er '.agents | join(" ")' "$RUNNER_TEMP/validated-catalog.json")
+          names=$(jq -er '.images | join(" ")' "$RUNNER_TEMP/validated-catalog.json")
+          echo "agents=$agents" >> "$GITHUB_OUTPUT"
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+      # The index buildx would push for each image's two platforms, as staging
+      # joins them, and each agent image's metadata bundle. The CI package holds
+      # every platform an index lists; nothing is pushed.
+      - name: Join each selected image's platforms without pushing
+        id: join
+        env:
+          NAMES: ${{ steps.images.outputs.names }}
+          AGENTS: ${{ steps.images.outputs.agents }}
+          GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ needs.select.outputs.source }}
+        run: |
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          dir="$RUNNER_TEMP/preflight"
+          mkdir -p "$dir/metadata"
+          echo '[]' > "$dir/inventory.json"
+          checked=
+          for image in $NAMES; do
+            case "$image" in vllm|ollama|llama-cpp) continue ;; esac
+            index="$dir/$image.index.json"
+            docker buildx imagetools create --dry-run \
+              "$CI_PACKAGE:$image-$SOURCE-arm64" "$CI_PACKAGE:$image-$SOURCE-amd64" > "$dir/printed.json"
+            # buildx prints the bytes it would push, then a newline.
+            printf '%s' "$(cat "$dir/printed.json")" > "$index"
+            digest="sha256:$(sha256sum "$index" | cut -d ' ' -f1)"
+            jq --arg name "$image" --arg repository "$RELEASE_NAMESPACE/$image" --arg index_digest "$digest" \
+              --slurpfile manifests "$index" \
+              '. + [{name: $name, repository: $repository, index_digest: $index_digest, manifests: $manifests[0]}]' \
+              "$dir/inventory.json" > "$dir/inventory.next"
+            mv "$dir/inventory.next" "$dir/inventory.json"
+            case " $AGENTS " in
+              *" $image "*)
+                NEMOCLAW_REGISTRY_USERNAME="$GITHUB_ACTOR" NEMOCLAW_REGISTRY_PASSWORD="$GH_TOKEN" \
+                  cargo run --locked -q --target-dir target/ci-runner -p nemoclaw-build --no-default-features -- \
+                  images export-metadata --registry "$CI_PACKAGE@$digest" --root "$index" \
+                  --output "$dir/metadata/$image.metadata.json"
+                ;;
+            esac
+            checked="$checked $image"
+          done
+          docker logout ghcr.io
+          echo "names=${checked# }" >> "$GITHUB_OUTPUT"
+      # Final assessment's command, under the final tag.
+      - name: Require the final release's version pins
+        id: pins
+        env:
+          CANDIDATE_REVISION: ${{ github.sha }}
+          CONTROLLER: ${{ needs.security-controller.outputs.revision }}
+          SOURCE: ${{ needs.select.outputs.source }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          dir="$RUNNER_TEMP/preflight"
+          final=${TAG%%-*}
+          git show "$CANDIDATE_REVISION:versions.json" > "$dir/versions.json"
+          bash .github/scripts/release-pins.sh "$dir/versions.json" "$dir/inventory.json" "$final" "$dir/metadata" \
+            > "$dir/version-pins.json"
+          # What this checked. Staging computes it again from what it joins and
+          # stops before drafting unless it matches.
+          {
+            jq -cS --arg controller "$CONTROLLER" --arg candidate "$CANDIDATE_REVISION" --arg source "$SOURCE" \
+              --arg tag "$final" '{$controller, $candidate, $source, $tag,
+                images: ([.[] | {name, repository, index_digest}] | sort_by(.name))}' "$dir/inventory.json"
+            sha256sum < "$dir/versions.json"
+            (cd "$dir/metadata" && sha256sum -- *.metadata.json)
+          } > "$dir/identity"
+          identity=$(sha256sum < "$dir/identity" | cut -d ' ' -f1)
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
+      # Revisions and checksums only: a release candidate's digests stay private.
+      - name: Record what the preflight checked
+        if: always()
+        env:
+          CANDIDATE_REVISION: ${{ github.sha }}
+          CONTROLLER: ${{ needs.security-controller.outputs.revision }}
+          SOURCE: ${{ needs.select.outputs.source }}
+          TAG: ${{ github.ref_name }}
+          CHECKED: ${{ steps.join.outputs.names }}
+          IDENTITY: ${{ steps.pins.outputs.identity }}
+          LISTED: ${{ steps.images.outcome }}
+          JOINED: ${{ steps.join.outcome }}
+          PINNED: ${{ steps.pins.outcome }}
+        run: |
+          versions=none
+          if [ -f "$RUNNER_TEMP/preflight/versions.json" ]; then
+            versions=$(sha256sum < "$RUNNER_TEMP/preflight/versions.json" | cut -d ' ' -f1)
+          fi
+          {
+            echo '## Final version pins'
+            echo
+            echo '| Input | Value |'
+            echo '|---|---|'
+            echo "| Controller | \`$CONTROLLER\` |"
+            echo "| Candidate | \`$CANDIDATE_REVISION\` |"
+            echo "| Agent and proxy images from | \`$SOURCE\` |"
+            echo "| Final tag | \`${TAG%%-*}\` |"
+            echo "| \`versions.json\` SHA-256 | \`$versions\` |"
+            echo "| Images checked | ${CHECKED:-none} |"
+            echo "| Checked inputs' SHA-256 | \`${IDENTITY:-none}\` |"
+            echo
+            echo "Listing the images: $LISTED. Joining their platforms: $JOINED. Version pins: $PINNED."
+            echo
+            echo "To reproduce the check, run \`bash .github/scripts/release-pins.sh\` at the controller with the candidate's \`versions.json\`, the final tag, and the inventory and metadata that this job's join step writes."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Signing runs only for the platforms a repository administrator lists in the
   # RELEASE_SIGNING repository variable, such as `windows_amd64`: a job's if:
   # can't see an environment's variables. A listed platform's signing job must
   # pass for staging to continue, and a final release needs both platforms
   # signed unless RELEASE_UNSIGNED_EXCEPTION names it (record-cli-signing.sh).
+  # Nothing is signed until the preflight passes.
   sign-windows:
     name: Sign the Windows CLI
-    needs: [bundles, security-controller]
-    if: contains(vars.RELEASE_SIGNING, 'windows_amd64')
+    needs: [bundles, security-controller, preflight]
+    if: needs.preflight.result == 'success' && contains(vars.RELEASE_SIGNING, 'windows_amd64')
     runs-on: windows-2025
     timeout-minutes: 30
     # Secure Signing's federated credential trusts this environment, whose
@@ -440,8 +586,8 @@ jobs:
   # Dedicated private runner: only the trusted controller executes with SSA access.
   sign-macos-3s:
     name: Sign macOS executables with 3S
-    needs: [bundles, security-controller]
-    if: contains(vars.RELEASE_SIGNING, 'darwin_arm64')
+    needs: [bundles, security-controller, preflight]
+    if: needs.preflight.result == 'success' && contains(vars.RELEASE_SIGNING, 'darwin_arm64')
     runs-on: [self-hosted, linux, x64, nemoclaw-release-signing]
     timeout-minutes: 100
     permissions:
@@ -583,9 +729,9 @@ jobs:
   # it. This job runs the tag's files and has no signing access.
   macos-installer:
     name: Build the macOS installer
-    needs: [bundles, sign-macos]
+    needs: [bundles, sign-macos, preflight]
     if: >-
-      !cancelled() && needs.bundles.result == 'success' &&
+      !cancelled() && needs.bundles.result == 'success' && needs.preflight.result == 'success' &&
       (needs.sign-macos.result == 'success' ||
         (needs.sign-macos.result == 'skipped' && !contains(vars.RELEASE_SIGNING, 'darwin_arm64')))
     runs-on: macos-15
@@ -782,9 +928,9 @@ jobs:
       inventory_sha256: ${{ steps.draft.outputs.inventory_sha256 }}
       sboms_sha256: ${{ steps.draft.outputs.sboms_sha256 }}
       cli_checksums: ${{ steps.pack.outputs.checksums }}
-    needs: [select, build, runtimes, security-controller, bundles, sign-windows, sign-macos, windows-installer, macos-installer, sign-macos-installer-3s, sign-macos-installer]
+    needs: [select, build, runtimes, security-controller, preflight, bundles, sign-windows, sign-macos, windows-installer, macos-installer, sign-macos-installer-3s, sign-macos-installer]
     if: >-
-      !cancelled() && needs.security-controller.result == 'success' &&
+      !cancelled() && needs.security-controller.result == 'success' && needs.preflight.result == 'success' &&
       needs.select.result == 'success' && needs.runtimes.result == 'success' &&
       (needs.build.result == 'success' || needs.build.result == 'skipped') &&
       needs.bundles.result == 'success' &&
@@ -913,8 +1059,7 @@ jobs:
             (cd "$cli" && sha256sum SHA256SUMS)
             echo CHECKSUMS
           } >> "$GITHUB_OUTPUT"
-      - name: Join each image's platforms and draft the release
-        id: draft
+      - name: Join each image's platforms
         env:
           NAMES: ${{ steps.images.outputs.names }}
           AGENTS: ${{ steps.images.outputs.agents }}
@@ -922,8 +1067,6 @@ jobs:
           SOURCE: ${{ needs.select.outputs.source }}
           CLI_SOURCE: ${{ needs.bundles.outputs.source }}
           TAG: ${{ github.ref_name }}
-          PACKAGE: ${{ env.CI_PACKAGE }}
-          SYFT: ${{ steps.syft.outputs.cmd }}
         run: |
           # The notes open with the tag's support matrix and known issues.
           cargo run --locked -q -p nemoclaw-build -- release-notes --tag "$TAG" > "$RUNNER_TEMP/support.md"
@@ -987,6 +1130,46 @@ jobs:
             fi
             echo "| \`$image\` | \`$RELEASE_NAMESPACE/$image@$digest\` | $metadata |" >> "$notes"
           done
+      # The preflight checked the final pins of these images before anything was
+      # signed; staging drafts only what it checked.
+      - name: Require the images the preflight checked
+        env:
+          IDENTITY: ${{ needs.preflight.outputs.identity }}
+          CHECKED: ${{ needs.preflight.outputs.names }}
+          CONTROLLER: ${{ needs.security-controller.outputs.revision }}
+          CANDIDATE_REVISION: ${{ github.sha }}
+          SOURCE: ${{ needs.select.outputs.source }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          dir="$RUNNER_TEMP/checked"
+          mkdir -p "$dir"
+          jq --arg names "$CHECKED" '[.[] | select(.name | IN($names | split(" ")[]))]' \
+            "$RUNNER_TEMP/inventory.json" > "$dir/inventory.json"
+          final=${TAG%%-*}
+          {
+            jq -cS --arg controller "$CONTROLLER" --arg candidate "$CANDIDATE_REVISION" --arg source "$SOURCE" \
+              --arg tag "$final" '{$controller, $candidate, $source, $tag,
+                images: ([.[] | {name, repository, index_digest}] | sort_by(.name))}' "$dir/inventory.json"
+            sha256sum < versions.json
+            (cd "$RUNNER_TEMP/bundles" && sha256sum -- *.metadata.json)
+          } > "$dir/identity"
+          identity=$(sha256sum < "$dir/identity" | cut -d ' ' -f1)
+          if [ "$identity" != "$IDENTITY" ]; then
+            echo "::error::Staging joined other images or metadata, or used other inputs, than the preflight checked. Rerun all of the release's jobs."
+            exit 1
+          fi
+      - name: Draft the release
+        id: draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PACKAGE: ${{ env.CI_PACKAGE }}
+          SYFT: ${{ steps.syft.outputs.cmd }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          bundles="$RUNNER_TEMP/bundles"
+          inventory="$RUNNER_TEMP/inventory.json"
+          cli="$RUNNER_TEMP/cli-bundles"
           pins="$RUNNER_TEMP/version-pins.json"
           cargo run --locked -q -p nemoclaw-build -- release-pins \
             --versions versions.json --inventory "$inventory" --tag "$TAG" \
@@ -1192,14 +1375,12 @@ jobs:
           test "$(sha256sum "$dir/inventory.json" | cut -d ' ' -f1)" = "$INVENTORY_SHA256"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern version-pins.json --output "$dir/staged.json"
           git show "$CANDIDATE_REVISION:versions.json" > "$dir/versions.json"
-          # The onboarding image mapping is derived again from the
-          # digest-verified image metadata, which needs the SDK and its protoc.
-          cargo ci tools
           mkdir -p "$dir/metadata"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.metadata.json' --dir "$dir/metadata"
-          cargo run --locked -q -p nemoclaw-build -- release-pins \
-            --versions "$dir/versions.json" --inventory "$dir/inventory.json" --tag "$TAG" \
-            --agent-metadata "$dir/metadata" > "$dir/expected.json"
+          # The command the preflight ran before signing. It derives the
+          # onboarding image mapping again from the digest-verified metadata.
+          bash .github/scripts/release-pins.sh "$dir/versions.json" "$dir/inventory.json" "$TAG" "$dir/metadata" \
+            > "$dir/expected.json"
           if ! cmp -s "$dir/expected.json" "$dir/staged.json"; then
             echo "::error::The draft's version-pins.json doesn't match the versions.json of $TAG and the images staging recorded."
             exit 1
