@@ -139,10 +139,10 @@ See [Reaching an Agent Interface](#reaching-an-agent-interface).
 
 ## Reaching an Agent Interface
 
-The agent's Fabric runtime serves OpenClaw's Control UI and Hermes's API server and dashboard inside its sandbox, on loopback ports that you choose.
+The agent's Fabric runtime serves OpenClaw's Control UI and Hermes's API server and dashboard inside its sandbox, on loopback ports that you choose, and offers Pi's terminal UI without a port.
 Fabric's adapters start them, generate their tokens, and stop them with the runtime.
 NemoClaw checks the settings while planning and tells you how to reach each interface after apply.
-The [Fabric OpenClaw guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw-dashboard.mdx#serve-the-control-ui) and [Fabric Hermes native interfaces guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx#select-execution-paths) document each interface's behavior.
+The [Fabric OpenClaw guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/openclaw/openclaw-dashboard.mdx#serve-the-control-ui) and [Fabric Hermes native interfaces guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/hermes/hermes.mdx#select-execution-paths) document each interface's behavior.
 
 ### Enabling an Interface
 
@@ -174,6 +174,7 @@ sandboxes:
 | Hermes | `api`, the OpenAI-compatible API server | `port` (required), `enabled` | Yes | `Authorization: Bearer TOKEN` |
 | Hermes | `dashboard`, with browser chat | `port` (required), `enabled` | No | None |
 | Hermes | `terminal`, the terminal UI; experimental in Fabric | `port` (required, the dashboard's port when both are on), `enabled` | No | The `Terminal` command signs in |
+| Pi | `terminal`, Pi's terminal UI; experimental in Fabric | `enabled`; requires `sdk.enabled: false` | No | The `Terminal` command signs in |
 
 An interface is on while it's present, unless it sets `enabled: false`.
 OpenClaw reserves the ports from `port` through `port + 110`, and its `port` can't be combined with `port_range`.
@@ -290,7 +291,7 @@ Hermes's browser chat opens its own pseudo-terminal, so it needs `/dev/pts`, as 
 
 Hermes's `terminal` interface attaches Hermes's terminal UI to the backend that serves browser chat, which the agent's runtime starts.
 Fabric marks this interface experimental: its `terminal` setting, the attachment files, and the attach helper might change between Fabric releases without compatibility.
-See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes-tui.mdx).
+See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/hermes/hermes-tui.mdx).
 Fabric tracks what it takes for the interface to stop being experimental in [NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656).
 Give it the dashboard's port, so that both use one backend process:
 
@@ -328,6 +329,46 @@ Press Ctrl+D to quit.
 Quitting leaves the runtime and the backend running.
 Stopping the runtime stops the backend and removes the attachment files, so open the terminal UI again after the runtime restarts.
 What an open terminal UI does when its runtime stops isn't settled yet ([NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656)).
+
+### Pi's Terminal UI
+
+Pi's `terminal` interface runs Pi's own terminal UI on the agent's configuration, model, and environment.
+Fabric marks this interface experimental: its settings, the launcher, and the attachment files might change between Fabric releases without compatibility.
+A Pi runtime runs either requests or terminal UIs, so turn off the embedded SDK session that serves requests:
+
+```yaml
+sandboxes:
+  coder:
+    harness:
+      kind: nvidia.fabric.pi
+      settings:
+        sdk:
+          enabled: false
+        interfaces:
+          terminal: {}
+```
+
+Planning rejects the terminal interface without `sdk.enabled: false`, and `sdk.enabled: false` without the terminal interface.
+With the SDK session off, a request to the agent fails with `pi_sdk_disabled`.
+Apply prints the command that opens the terminal UI on the interface's `Terminal` line, and JSON results carry the launcher it runs in the sandbox as `terminal`:
+
+```text
+  coder/terminal
+    Sign in:  the Terminal command reads the runtime's credential itself
+    Terminal: nemoclaw osh -- sandbox exec -n coder --tty -- /sandbox/artifacts/.fabric/state/nvidia.fabric.pi/AGENT/interfaces/terminal
+```
+
+Run it from a terminal on the client host with the gateway and workspace selected.
+It needs no forward, no port, and no token.
+The launcher, which the runtime writes in the agent's [kept state](../build-deploy/state.md#agent-files), holds no secrets: it fetches the agent's environment and model key from the running runtime over a socket that only the sandbox's user can open, and refuses to start when the runtime isn't running.
+Anyone who can run commands in the sandbox, including the agent's own tools, can open it.
+
+Each terminal UI is its own Pi process and starts a new conversation, kept in the agent's state folder.
+To continue the most recent conversation, including one from an earlier runtime, add Pi's `--continue` after the launcher; `--resume` chooses one.
+Press Ctrl+D to quit; quitting leaves the runtime running.
+Stopping the runtime closes every open terminal UI within about 5 seconds.
+OpenShell doesn't let the runtime signal a terminal UI's process group, so processes that its tools start in the background can outlive the runtime.
+The [pinned launcher implementation](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/adapters/typescript/pi/src/terminal.ts) defines the rest.
 
 ### Hermes's Browser Chat
 

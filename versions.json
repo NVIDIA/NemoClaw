@@ -157,8 +157,8 @@
   "imageSources": {
     "fabric": {
       "fabric.tar.gz": {
-        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/1b200fa125a43168538a234be079c8510d75ccfb",
-        "sha256": "bc16f2e71a93172951257b5fa5bf2f19aa3d7265321618fa653ab272ee210c9d"
+        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/c4083cbb15b36f4a7b83ebee739daaa841092c29",
+        "sha256": "4b381ee5dbb077b89c56a832b00ea0a7e2c4d5627361efede5481130da20b949"
       },
       "hermes.tar.gz": {
         "url": "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/b200f5bc60e31588ba2cb60e288029c4a54ba5fa",

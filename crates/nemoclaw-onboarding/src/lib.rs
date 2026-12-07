@@ -92,6 +92,34 @@ fn load_journey(
         .as_deref()
         .and_then(|harness| harness.strip_suffix("/harness/kind"))
         .map(|sandbox| format!("{sandbox}/network/tier"));
+    let sandbox = harness
+        .as_deref()
+        .and_then(|harness| harness.strip_suffix("/harness/kind"));
+    let overrides = sandbox.map(|sandbox| format!("{sandbox}/agent/inference/routes/0/overrides"));
+    let pi_values = sandbox
+        .zip(overrides.as_deref())
+        .map(|(sandbox, overrides)| {
+            [
+                (
+                    format!("{sandbox}/harness/settings"),
+                    serde_json::json!({"sdk": {"enabled": false}, "interfaces": {"terminal": {}}}),
+                ),
+                (
+                    format!("{overrides}/extensions/input"),
+                    serde_json::json!(["text"]),
+                ),
+                (
+                    format!("{overrides}/extensions/cost"),
+                    serde_json::json!({"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}),
+                ),
+            ]
+        });
+    let model_limits = overrides.as_deref().map(|overrides| {
+        [
+            format!("{overrides}/maxTokens"),
+            format!("{overrides}/extensions/context_window"),
+        ]
+    });
     definition
         // The agent comes first, so a name the template leaves out can be
         // suggested from it.
@@ -99,7 +127,21 @@ fn load_journey(
         .ask(["/metadata/name"])
         // Only these run as full agents in a deployment today; a template that
         // names another harness keeps it.
-        .offer_harnesses(["nvidia.fabric.openclaw", "nvidia.fabric.hermes"])
+        .offer_harnesses([
+            "nvidia.fabric.openclaw",
+            "nvidia.fabric.hermes",
+            "nvidia.fabric.pi",
+        ])
+        // A person works with Pi through its terminal UI, which runs only
+        // without Pi's embedded SDK session.
+        // A person works with Pi through its terminal UI, which runs only
+        // without Pi's embedded SDK session. For a model Pi doesn't ship, Pi
+        // also needs its input kinds and cost rates; zero rates turn off
+        // Pi's cost tracking.
+        .harness_values("nvidia.fabric.pi", pi_values.into_iter().flatten())
+        // Pi needs a model's token limits unless Pi ships the model, and the
+        // SDK can't tell which models those are.
+        .ask_for_harness("nvidia.fabric.pi", model_limits.into_iter().flatten())
         .ask(["/spec/gateway/target", "inference:preset"])
         .ask([JourneyScope::InferenceApi])
         .ask([JourneyScope::RouteModels])
@@ -177,6 +219,80 @@ mod tests {
         assert_eq!(
             wizard.state().values().pointer("/metadata/name"),
             Some(&serde_json::json!("guided-deployment"))
+        );
+    }
+
+    /// Choosing Pi sets it up for its terminal UI, which needs Pi's embedded
+    /// SDK session off, and for a model Pi doesn't ship.
+    #[test]
+    fn choosing_pi_sets_it_up_for_its_terminal_ui() {
+        let capabilities = Capabilities::available();
+        let mut state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let harness = "/spec/sandboxes/assistant/harness/kind";
+        state
+            .answer(
+                &capabilities,
+                harness,
+                Some(serde_json::json!("nvidia.fabric.pi")),
+            )
+            .unwrap();
+        assert_eq!(
+            state
+                .values()
+                .pointer("/spec/sandboxes/assistant/harness/settings"),
+            Some(&serde_json::json!({"sdk": {"enabled": false}, "interfaces": {"terminal": {}}}))
+        );
+        // Pi needs these for a model it doesn't ship; zero rates turn off its
+        // cost tracking.
+        assert_eq!(
+            state
+                .values()
+                .pointer("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/extensions"),
+            Some(&serde_json::json!({
+                "input": ["text"],
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}
+            }))
+        );
+    }
+
+    /// Pi needs a model's token limits unless Pi ships the model, so choosing
+    /// Pi asks them.
+    #[test]
+    fn choosing_pi_asks_the_models_token_limits() {
+        let capabilities = Capabilities::available();
+        let mut state = load_journey(Source::Defaults, &capabilities).unwrap();
+        let overrides = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides";
+        let limits = [
+            format!("{overrides}/maxTokens"),
+            format!("{overrides}/extensions/context_window"),
+        ];
+        let asked = |state: &nemoclaw_authoring::JourneyState| {
+            let resolution = state.resolve(&capabilities).unwrap();
+            limits
+                .iter()
+                .filter(|id| resolution.question(id).is_some())
+                .count()
+        };
+        assert_eq!(asked(&state), 0);
+        state
+            .answer(
+                &capabilities,
+                "/spec/sandboxes/assistant/harness/kind",
+                Some(serde_json::json!("nvidia.fabric.pi")),
+            )
+            .unwrap();
+        assert_eq!(asked(&state), 2);
+        for (id, value) in limits.iter().zip([4096, 131072]) {
+            state
+                .answer(&capabilities, id, Some(serde_json::json!(value)))
+                .unwrap();
+        }
+        assert_eq!(asked(&state), 0);
+        assert_eq!(
+            state
+                .values()
+                .pointer(&format!("{overrides}/extensions/context_window")),
+            Some(&serde_json::json!(131072))
         );
     }
 

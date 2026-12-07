@@ -426,6 +426,15 @@
               "description": "Codex service tier for the thread.",
               "minLength": 1,
               "type": "string"
+            },
+            "skill_discovery": {
+              "default": "native",
+              "description": "Explicit mode restricts enabled Codex skills to the configured skill paths, including an empty inventory.",
+              "enum": [
+                "native",
+                "explicit"
+              ],
+              "type": "string"
             }
           },
           "required": [],
@@ -2607,7 +2616,8 @@
             "tools.blocked",
             "skills",
             "mcp",
-            "mcp.tool_filters"
+            "mcp.tool_filters",
+            "runtime.keep_state"
           ],
           "system_instruction_modes": [
             "replace"
@@ -2801,6 +2811,93 @@
         },
         "settings_schema": {
           "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "sdk": {
+                    "properties": {
+                      "enabled": {
+                        "const": false
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  }
+                },
+                "required": [
+                  "sdk"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "interfaces": {
+                    "properties": {
+                      "terminal": {
+                        "properties": {
+                          "enabled": {
+                            "const": true
+                          }
+                        }
+                      }
+                    },
+                    "required": [
+                      "terminal"
+                    ]
+                  }
+                },
+                "required": [
+                  "interfaces"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "interfaces": {
+                    "properties": {
+                      "terminal": {
+                        "not": {
+                          "properties": {
+                            "enabled": {
+                              "const": false
+                            }
+                          },
+                          "required": [
+                            "enabled"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "terminal"
+                    ]
+                  }
+                },
+                "required": [
+                  "interfaces"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "sdk": {
+                    "properties": {
+                      "enabled": {
+                        "const": false
+                      }
+                    },
+                    "required": [
+                      "enabled"
+                    ]
+                  }
+                },
+                "required": [
+                  "sdk"
+                ]
+              }
+            }
+          ],
           "properties": {
             "extensions": {
               "items": {
@@ -2829,10 +2926,41 @@
               "type": "array",
               "uniqueItems": true
             },
+            "interfaces": {
+              "additionalProperties": false,
+              "description": "Native interfaces offered by the runtime.",
+              "properties": {
+                "terminal": {
+                  "additionalProperties": false,
+                  "description": "Experimental: Pi's terminal TUI, which runs in its own process and needs no port: the launcher interfaces/terminal in the runtime's Pi directory (<artifact root>/.fabric/pi/runtimes/<runtime-id>, or the agent's state folder with runtime.keep_state) opens it on the runtime's agent directory. Requires sdk.enabled false: a runtime runs either the embedded SDK session or terminal UIs. Writes interfaces/terminal and, once the runtime is ready, interfaces/tui.json. The configuration, the launcher, interfaces/tui.json and interfaces/tui.clients may change as the #579 launcher contract is adopted; compatibility is not guaranteed for these surfaces.",
+                  "properties": {
+                    "enabled": {
+                      "default": true,
+                      "description": "Offer Pi's terminal TUI. A present terminal interface is on unless this is false.",
+                      "type": "boolean"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
             "relay_extension_path": {
               "description": "Absolute path or environment.workspace-relative path to the NeMo Relay Pi extension matching the CLI release",
               "minLength": 1,
               "type": "string"
+            },
+            "sdk": {
+              "additionalProperties": false,
+              "description": "Embedded SDK execution, enabled by default. Runtime management remains available when disabled.",
+              "properties": {
+                "enabled": {
+                  "default": true,
+                  "description": "Initialize the embedded SDK session during startup. Disable for native-only execution, which the terminal interface requires; SDK invocation then fails explicitly.",
+                  "type": "boolean"
+                }
+              },
+              "type": "object"
             }
           },
           "type": "object"
@@ -3013,9 +3141,9 @@
       ]
     }
   ],
-  "fabric_revision": "1b200fa125a43168538a234be079c8510d75ccfb",
+  "fabric_revision": "c4083cbb15b36f4a7b83ebee739daaa841092c29",
   "schema_version": 2,
-  "source_sha256": "bc16f2e71a93172951257b5fa5bf2f19aa3d7265321618fa653ab272ee210c9d",
+  "source_sha256": "4b381ee5dbb077b89c56a832b00ea0a7e2c4d5627361efede5481130da20b949",
   "targets": [
     {
       "descriptor": {

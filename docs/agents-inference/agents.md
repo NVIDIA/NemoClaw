@@ -117,7 +117,7 @@ Do not recreate the whole deployment or run `hermes setup` as the credential-upd
 ### Running One Headless OpenClaw Request
 
 Headless operation follows the same public Fabric invocation boundary.
-The [pinned OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/openclaw/README.md) takes a text prompt and sends it to the native OpenClaw agent selected by `harness.settings.agent_id`, which defaults to `default`.
+The [pinned OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/adapters/python/openclaw/README.md) takes a text prompt and sends it to the native OpenClaw agent selected by `harness.settings.agent_id`, which defaults to `default`.
 A request can incur inference charges and affect retained conversation history.
 
 With the [external gateway OpenClaw example](../get-started/first-deployment.md#using-an-existing-gateway-and-inference-endpoint) applied, use its sandbox key `assistant`, agent name `main`, and state directory.
@@ -341,7 +341,7 @@ Fabric's error names the entry and its path.
 
 Use `directories` or `paths`, not both.
 Each adapter defines what a `paths` entry means: OpenClaw requires each one to hold `SKILL.md`, and Hermes passes it to its `skills.external_dirs` unchecked.
-For other harnesses, the [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/1b200fa125a43168538a234be079c8510d75ccfb/adapters) say which fields they support and what a path must hold.
+For other harnesses, the [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/c4083cbb15b36f4a7b83ebee739daaa841092c29/adapters) say which fields they support and what a path must hold.
 The `bundled` field selects which of the harness's own skills load.
 Leave it out to keep the harness's default.
 
@@ -456,7 +456,7 @@ Each harness finds the skills in a `folder` entry by its own rules:
 `duplicates` doesn't change which copy loads when a skill shares a name with the harness's own skill.
 Fabric doesn't expand `~` or `${VAR}` in a path.
 Use absolute sandbox paths.
-The [pinned Fabric skills guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/skills.mdx) lists every difference Fabric knows of.
+The [pinned Fabric skills guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/skills.mdx) lists every difference Fabric knows of.
 
 ## Configuring MCP Servers
 
@@ -468,7 +468,7 @@ For `stdio`, the executable and its dependencies must already exist in the sandb
 Both adapters accept HTTP `custom_headers`; Hermes also supports OAuth through `authentication`, which OpenClaw rejects.
 For API keys, use a [credential reference](#key-authenticated-apis) and configure the client to send its sandbox placeholder in the required header.
 Keep secret values out of YAML.
-See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
+See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
 
 ## Configuring Plugins
 
@@ -486,7 +486,7 @@ Prepare and label the volumes using [mounted-volume prerequisites](../build-depl
 Use absolute sandbox paths and grant the plugin's required filesystem and network access.
 NemoClaw doesn't install plugin dependencies.
 OpenClaw also supports native agent installation; Hermes requires prepared external folders instead.
-For entry options and native installer behavior, see the pinned Fabric [OpenClaw plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx#plugins) guides.
+For entry options and native installer behavior, see the pinned Fabric [OpenClaw plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/hermes/hermes.mdx#plugins) guides.
 
 ## Web Search
 

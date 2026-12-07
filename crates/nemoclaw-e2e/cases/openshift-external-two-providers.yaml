@@ -48,7 +48,7 @@ spec:
     assistant:
       image:
         metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
-        ref: fixture/agent@sha256:06555a1ca2f045b2e5ee3b0ab52da1027f72cab60a9152981d808c5e59b1ec49
+        ref: fixture/agent@sha256:cfa6c0eaf157d79f7d798bd64ff599d6fd833ec5d2e8097511e0d4b240151c9c
       network:
         tier: isolated
       harness:
@@ -59,7 +59,7 @@ spec:
     researcher:
       image:
         metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
-        ref: fixture/agent@sha256:06555a1ca2f045b2e5ee3b0ab52da1027f72cab60a9152981d808c5e59b1ec49
+        ref: fixture/agent@sha256:cfa6c0eaf157d79f7d798bd64ff599d6fd833ec5d2e8097511e0d4b240151c9c
       network:
         tier: isolated
       harness:
