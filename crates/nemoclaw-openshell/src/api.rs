@@ -438,6 +438,7 @@ mod tests {
             &endpoints,
             "",
             "",
+            "",
             Rules::Subtree,
             "DISCORD_BOT_TOKEN",
         )
@@ -477,7 +478,7 @@ mod tests {
     #[test]
     fn websocket_endpoints_require_tls_and_subtree_access() {
         let subtree =
-            |url: &str| definition("chat", &[url.to_string()], "", "", Rules::Subtree, "");
+            |url: &str| definition("chat", &[url.to_string()], "", "", "", Rules::Subtree, "");
         assert!(subtree("wss://gateway.example.com:8443/socket").is_ok());
         for url in [
             "ws://gateway.example.com",
@@ -489,11 +490,11 @@ mod tests {
         }
         let gateway = ["wss://gateway.example.com".to_string()];
         assert!(
-            definition("chat", &gateway, "", "", Rules::Rest(REST_RULES), "").is_err(),
+            definition("chat", &gateway, "", "", "", Rules::Rest(REST_RULES), "").is_err(),
             "REST rules don't apply to a WebSocket"
         );
         assert!(
-            definition("chat", &gateway, "", "", Rules::Mcp(MCP_RULE), "").is_err(),
+            definition("chat", &gateway, "", "", "", Rules::Mcp(MCP_RULE), "").is_err(),
             "MCP rules don't apply to a WebSocket"
         );
     }
