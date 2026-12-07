@@ -20,6 +20,16 @@ removal. GitHub exposes it only to the author job's `Configure isolated inferenc
 cleanup removes the gateway runtime copy. Sandboxes, artifacts, and the publisher do not receive the
 secret.
 
+The [v1 workflow](../../.github/workflows/post-merge-docs-v1.yaml) runs the same tools with
+`POST_MERGE_DOCS_TARGET=v1`. It exposes the secret only to the `Configure isolated inference`
+steps of its author and review jobs. Its validate job builds v1 code and receives no secret. [`target.mts`](target.mts) defines
+each target's branch, managed PR prefix, allowed paths, writing rules, and release target.
+The v1 workflow keeps these tools in `TRUSTED_CHECKOUT` and the v1 commit in
+`POST_MERGE_DOCS_SOURCE_CHECKOUT`. It passes that commit as `POST_MERGE_DOCS_HEAD_SHA` because
+`GITHUB_SHA` names `main` in a `workflow_run` event.
+[v1 Post-Merge Documentation Catch-Up](../../docs/AUTOMATION.md#v1-post-merge-documentation-catch-up)
+describes its contributor-facing behavior.
+
 The [workflow](../../.github/workflows/post-merge-docs.yaml) enforces where the secret is exposed,
 and [`run.mts`](run.mts) constructs the credential-free sandbox inputs. [`contract.mts`](contract.mts)
 validates approved documentation paths, release metadata, and bounded artifact reads. The

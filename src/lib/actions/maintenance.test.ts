@@ -106,9 +106,7 @@ vi.mock("../adapters/docker", () => ({
   dockerRmi: mocks.dockerRmi,
 }));
 vi.mock("../cli/branding", () => ({ CLI_NAME: "nemoclaw" }));
-vi.mock("../credentials/store", () => ({
-  prompt: mocks.prompt,
-}));
+vi.mock("../credentials/store", () => ({ prompt: mocks.prompt }));
 vi.mock("../onboard/runtime-provider/selection", () => ({
   resolveRegisteredRuntimeProvider: (id: string) => ({
     identity: { id },
@@ -137,6 +135,10 @@ vi.mock("./sandbox/snapshot/strict-pre-upgrade-recovery", () => ({
 }));
 vi.mock("../domain/lifecycle/options", () => ({
   normalizeGarbageCollectImagesOptions: (o: unknown) => o || {},
+}));
+vi.mock("./sandbox/rebuild-recreate-journal", () => ({
+  classifyRetainedRebuildRecovery: (n: string) =>
+    n === "sb-resume" ? { kind: "resumable" } : { kind: "none" },
 }));
 
 import {
@@ -1245,22 +1247,20 @@ describe("backupAll", () => {
     },
   );
 
-  it("skips a stranded orphan sandbox without failing strict backup (#6520)", async () => {
+  it("skips stranded orphans and routes an interrupted rebuild to rebuild (#6520, #14323)", async () => {
     // Uninstall + reinstall strands a sandbox: gateway registration and
     // container removed, sandboxes.json preserved. There is nothing left to
     // back up, so strict backup-all must warn and move on instead of aborting
     // before the installer's recovery phase can surface the orphan.
     mocks.listSandboxes.mockReturnValue({
-      sandboxes: [{ name: "sb-good" }, { name: "sb-stranded" }],
+      sandboxes: [{ name: "sb-good" }, { name: "sb-stranded" }, { name: "sb-resume" }],
       defaultSandbox: null,
     });
     readySandboxNames = new Set(["sb-good"]);
     liveSandboxNames = new Set(["sb-good"]);
-    mocks.isSandboxContainerDefinitivelyAbsent.mockImplementation(
-      (name: string) => name === "sb-stranded",
-    );
+    mocks.isSandboxContainerDefinitivelyAbsent.mockImplementation((name) => name !== "sb-good");
     mocks.withSandboxMutationLock.mockImplementation((name: string, action: () => unknown) =>
-      name === "sb-stranded"
+      name !== "sb-good"
         ? Promise.reject(new Error("Sandbox mutation lock is unavailable"))
         : action(),
     );
@@ -1298,10 +1298,10 @@ describe("backupAll", () => {
     );
     const logOutput = logSpy.mock.calls.flat().join("\n");
     expect(logOutput).toContain(
-      "1 recorded sandbox(es) were not found on their recorded gateway: sb-stranded.",
+      "2 recorded sandbox(es) were not found on their recorded gateway: sb-stranded, sb-resume.",
     );
-    expect(logOutput).toContain("destroy` to clear a stranded record");
-    expect(logOutput).toContain("onboard` to rebuild it");
+    expect(logOutput).toContain("`nemoclaw sb-resume rebuild --yes` to recreate it");
+    expect(logOutput).toContain("For sb-stranded: their gateway registration");
     expect(logOutput).toContain("1 backed up, 0 failed, 0 skipped");
     expect(logOutput).not.toContain("Skipping 'sb-stranded'");
   });

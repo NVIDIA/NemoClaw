@@ -9,7 +9,7 @@ import { formatFailedBackupItems } from "../domain/backup-failure";
 import type { GarbageCollectImagesOptions } from "../domain/lifecycle/options";
 import {
   classifyOrphanedRegistrySandboxes,
-  orphanedRegistryRemediation,
+  orphanedRegistryRemediationLines,
   orphanedRegistrySummary,
 } from "../domain/maintenance/orphan-detection";
 import { resolveGatewayName, resolveSandboxGatewayName } from "../onboard/gateway-binding";
@@ -36,6 +36,7 @@ import {
   type StartedForBackup,
   startStoppedSandboxContainerForBackup,
 } from "./sandbox/stopped-sandbox-backup";
+import { classifyRetainedRebuildRecovery } from "./sandbox/rebuild-recreate-journal";
 import { retainStrictPreUpgradeRecoveryState } from "./sandbox/snapshot/strict-pre-upgrade-recovery";
 
 const useColor = !process.env.NO_COLOR && !!process.stdout.isTTY;
@@ -509,7 +510,13 @@ export async function backupAllUnderPortableHostFence(
   }
   if (confirmedStranded.length > 0) {
     console.log(`  ${YW}${orphanedRegistrySummary(confirmedStranded)}${R}`);
-    console.log(`  ${D}${orphanedRegistryRemediation(CLI_NAME)}${R}`);
+    for (const line of orphanedRegistryRemediationLines(
+      CLI_NAME,
+      confirmedStranded,
+      classifyRetainedRebuildRecovery,
+    )) {
+      console.log(`  ${D}${line}${R}`);
+    }
   }
   if (failed > 0) {
     if (unreachableRunning > 0) {

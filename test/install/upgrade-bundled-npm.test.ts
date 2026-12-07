@@ -26,6 +26,25 @@ import {
 
 const temporaryDirectories: string[] = [];
 
+it.skipIf(!process.env.NEMOCLAW_GUARDED_NPM_ROOT || !process.env.NEMOCLAW_REVIEWED_NPM_ARCHIVE)(
+  "replaces a real guarded npm installation and reinstalls working archive guards",
+  () => {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.resolve("test/helpers/managed-npm-self-upgrade-proof.mts"),
+        process.env.NEMOCLAW_GUARDED_NPM_ROOT!,
+        process.env.NEMOCLAW_REVIEWED_NPM_ARCHIVE!,
+      ],
+      { encoding: "utf8", timeout: 250_000 },
+    );
+    expect(result.error, result.stderr).toBeUndefined();
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain('"selfUpgrade":"pass"');
+  },
+  255_000,
+);
+
 function temporaryDirectory(): string {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-reviewed-npm-"));
   temporaryDirectories.push(directory);

@@ -2,6 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
+import {
+  linkGlobalOpenClawDist,
+  qualifyArchiveCallers,
+  prepareTarExtractionCallers,
+  verifyTarExtractionCallers,
+} from "../../helpers/openclaw-archive-caller-qualification";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -254,6 +260,12 @@ function dockerfilePatchCommand(dist: string): string {
     "# Native OpenClaw restart must reload",
   )
     .replaceAll("/usr/local/lib/node_modules/openclaw/dist", dist)
+
+    .replaceAll(
+      "/scripts/lib/patch-openclaw-archive-ingress.mts",
+      shellQuote(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-archive-ingress.mts")),
+    )
+
     .replaceAll(
       "/usr/local/lib/nemoclaw/patch-openclaw-plugin-source-root.mts",
       shellQuote(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-plugin-source-root.mts")),
@@ -266,6 +278,7 @@ function dockerfilePatchCommand(dist: string): string {
       "/usr/local/lib/nemoclaw/patch-openclaw-worker-proxy.mts",
       JSON.stringify(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-worker-proxy.mts")),
     )
+
     .replaceAll(
       "/usr/local/lib/nemoclaw/patch-openclaw-explicit-proxy.mts",
       shellQuote(path.join(REPO_ROOT, "scripts/lib/patch-openclaw-explicit-proxy.mts")),
@@ -606,6 +619,35 @@ it.skipIf(!process.env.NEMOCLAW_REAL_OPENCLAW_PROOF_DIST)(
 describe.skipIf(process.env.NEMOCLAW_REAL_OPENCLAW_DIST_HARNESS !== "1")(
   "OpenClaw real patched-dist harness",
   () => {
+    it.each(["openclaw-migration-2026.9.5-runtime", "openclaw-migration-2026.9.7-runtime"])(
+      "%s completes archive extraction and rejects a broken hard link before writing",
+      (graph) => {
+        const runtime = fs.mkdtempSync(path.join(os.tmpdir(), "openclaw-tar-migration-"));
+        try {
+          const source = path.join(REPO_ROOT, "agents/openclaw", graph);
+          fs.copyFileSync(path.join(source, "package.json"), path.join(runtime, "package.json"));
+          fs.copyFileSync(
+            path.join(source, "package-lock.json"),
+            path.join(runtime, "package-lock.json"),
+          );
+          requireSpawnSuccess(
+            spawnSync("npm", ["ci", "--ignore-scripts", "--omit=dev", "--no-audit", "--no-fund"], {
+              cwd: runtime,
+              encoding: "utf8",
+              timeout: PATCH_COMMAND_TIMEOUT_MS,
+            }),
+            "install the reviewed migration lock without scripts",
+          );
+          const executable = resolveRealOpenClawNodeRuntime().executable;
+          prepareTarExtractionCallers(executable, runtime);
+          verifyTarExtractionCallers(executable, runtime);
+        } finally {
+          fs.rmSync(runtime, { recursive: true, force: true });
+        }
+      },
+      REAL_DIST_TIMEOUT_MS,
+    );
+
     // source-shape-contract: compatibility -- Exact installed plugin manifest bytes must survive interrupted remediation before retrying the real messaging consumers.
     it.each(["discord", "googlechat", "slack"])(
       "runs npm and messaging consumers after retrying an interrupted %s manifest write",
@@ -863,11 +905,13 @@ try {
             });
           verifyRuntimeGraph();
 
-          const dist = path.join(runtimeRoot, "node_modules", "openclaw", "dist");
+          const dist = linkGlobalOpenClawDist(runtimeRoot, tmp);
           fs.statSync(dist).isDirectory() || runtimeMismatch("not a directory", "directory", dist);
 
           const dockerPatch = runDockerfilePatchBlock(dist, tmp, version);
           requireSpawnSuccess(dockerPatch, "apply Dockerfile OpenClaw patches");
+          verifyTarExtractionCallers(nodeRuntime.executable, runtimeRoot);
+          qualifyArchiveCallers(nodeRuntime.executable, runtimeRoot, dist);
           requireRuntimeIncludes(
             dockerPatch.stdout,
             `Patch 2 applied to OpenClaw ${version}`,
@@ -951,7 +995,7 @@ try {
             "npm 12 pack JSON real parser target count",
           );
           const realParserModule = (await import(
-            `${pathToFileURL(npm12ParserTargets[0] as string).href}?nemoclaw-npm12-proof=1`
+            `${pathToFileURL(fs.realpathSync(npm12ParserTargets[0] as string)).href}?nemoclaw-npm12-proof=1`
           )) as Record<string, unknown>;
           const realMetadataResolvers = Object.values(realParserModule).filter(
             (value): value is ResolveRealNpmPackArchiveMetadata =>
@@ -1431,6 +1475,18 @@ try {
             JSON.stringify(syntaxFailures),
             "[]",
             "all modified worker modules parse",
+          );
+          requireSpawnSuccess(
+            spawnSync(
+              "python3",
+              [
+                path.join(REPO_ROOT, "test/helpers/openclaw-backup-roundtrip.py"),
+                nodeRuntime.executable,
+                dist,
+              ],
+              { encoding: "utf8", timeout: REAL_DIST_TIMEOUT_MS },
+            ),
+            "verify and restore a sample backup",
           );
           verifyRuntimeGraph();
         } finally {

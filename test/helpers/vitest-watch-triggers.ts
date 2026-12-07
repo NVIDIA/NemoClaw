@@ -23,7 +23,6 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/e2e/support/hermes-workflow-boundary.test.ts",
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
-  "test/e2e/support/jetson-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
@@ -46,6 +45,43 @@ function runTests(...tests: string[]): () => string[] {
 }
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
+  {
+    pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/actions\/setup-reviewed-npm\//,
+    testsToRun: runTests(
+      "test/repository/reviewed-npm-runner-setup.test.ts",
+      "test/repository/github-actions-node-npm-invariant.test.ts",
+      "test/automation/releases/reviewed-npm-bootstrap.test.ts",
+      "test/automation/releases/reviewed-npm-audit-handoff.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
+    testsToRun: runTests(
+      "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)test\/helpers\/managed-npm-self-upgrade-proof\.mts$/,
+    testsToRun: runTests("test/install/upgrade-bundled-npm.test.ts"),
+  },
+  {
+    pattern:
+      /(?:^|\/)scripts\/lib\/(?:validate-managed-archive\.py|patch-openclaw-backup-archive\.mts)$/,
+    testsToRun: runTests(
+      "test/agents/openclaw/openclaw-backup-archive.test.ts",
+      "test/agents/openclaw/managed-archive-ingress.test.ts",
+      "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
+    ),
+  },
+  {
+    pattern:
+      /(?:^|\/)test\/(?:support\/openclaw-backup-archive-proof\.mts|helpers\/(?:archive-proof-npm\.mts|managed-(?:npm|worker|bootstrap|file|embedded)-archive-proof\.mts))$/,
+    testsToRun: runTests("test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts"),
+  },
   {
     pattern:
       /(?:^|\/)test\/e2e\/fixtures\/provider-profiles\/nemoclaw-e2e-(?:extra-provider|switchyard-peer)-v1\.yaml$/,
@@ -268,8 +304,26 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/agents/hermes/hermes-switchyard-preflight.test.ts"),
   },
   {
+    pattern: /(?:^|\/)agents\/hermes\/plugin\/(?:switchyard_events\.py|__init__\.py)$/,
+    testsToRun: runTests(
+      "test/agents/hermes/hermes-switchyard-events.test.ts",
+      "test/agents/hermes/hermes-plugin-handlers.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/image-build-probes\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-image-build-probes.test.ts"),
+  },
+  {
+    pattern: /(?:^|\/)agents\/hermes\/messaging-constraints\.py$/,
+    testsToRun: runTests(
+      "src/lib/onboard/experimental/hermes-portable-build-context.test.ts",
+      "test/runtime/messaging/hermes-messaging-package-constraints.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)src\/lib\/messaging\/applier\/build\/messaging-build-applier\.mts$/,
+    testsToRun: runTests("test/runtime/messaging/hermes-messaging-package-constraints.test.ts"),
   },
   {
     pattern: /(?:^|\/)agents\/hermes\/patch-agent-home\.py$/,
@@ -388,8 +442,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/scripts/backup-workspace.test.ts"),
   },
   {
-    pattern: /(?:^|\/)tools\/e2e\/contracts\/v1\/jetson-dispatch\.json$/,
-    testsToRun: runTests("test/e2e/support/jetson-dispatch-client.test.ts"),
+    pattern: /(?:^|\/)tools\/e2e\/contracts\/v3\/dgx-station-dispatch\.json$/,
+    testsToRun: runTests(
+      "test/e2e/support/dispatch-client.test.ts",
+      "test/e2e/support/dgx-station-dispatch.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/base-image\.yaml$/,
@@ -541,8 +598,11 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs\.yaml|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
-    testsToRun: runTests("test/generation/post-merge-docs.test.ts"),
+      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs(?:-v1)?\.yaml|test\/helpers\/post-merge-docs-fixtures\.ts|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
+    testsToRun: runTests(
+      "test/generation/post-merge-docs.test.ts",
+      "test/generation/post-merge-docs-v1.test.ts",
+    ),
   },
   {
     pattern: /(?:^|\/)\.github\/workflows\/pr-review-advisor\.yaml$/,
