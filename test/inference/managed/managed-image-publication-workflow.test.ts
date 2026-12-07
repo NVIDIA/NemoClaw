@@ -209,14 +209,13 @@ describe("complete managed-image publication workflow", () => {
         "build-and-push-openclaw",
         "reviewed-npm-audit",
       ],
-      permissions: {
-        contents: "read",
-        packages: "write",
-      },
+      permissions: { contents: "read", packages: "write" },
       uses: "./.github/workflows/managed-images.yaml",
     });
     expect(publisher.if).toContain("github.repository == 'NVIDIA/NemoClaw'");
-    expect(publisher.if).toContain("github.ref == 'refs/heads/main'");
+    expect(publisher.if).toContain(
+      "(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')",
+    );
     expect(publisher.if).toContain("startsWith(github.ref, 'refs/tags/v')");
     expect(publisher.with).toMatchObject({
       "dcode-base-contract-base64": needsOutput("build-and-push-dcode", "contract-base64"),
