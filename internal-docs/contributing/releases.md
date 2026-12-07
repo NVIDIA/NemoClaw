@@ -198,7 +198,7 @@ cargo run --locked -q -p nemoclaw-build -- release-notes --tag v0.1.1
 ```
 
 Before tagging a release, update the file to describe that release: what it ships, the runs recorded with its artifacts, such as a first reply from its archive and images, and what the [live tests in CI](release-candidates.md#support-matrix) cover.
-Keep each claim within that evidence.
+Keep each claim within that evidence, and name the version it covers, so the matrix stays true when a later release is staged before the file is updated.
 Record a release candidate's results in the file before pushing the final tag, and check the rendered table and its links in the draft.
 
 Before it publishes a final release, the workflow renders the section again with the trusted controller, from the tag's files, and fails when the draft's notes don't contain it, such as after a hand edit changed it.
