@@ -93,6 +93,8 @@ mod inference_references;
 mod inference_settings;
 #[path = "inline_recipe.rs"]
 mod inline_recipe;
+#[path = "intent_backup.rs"]
+mod intent_backup;
 #[path = "interface_access.rs"]
 mod interface_access;
 #[path = "interfaces.rs"]
