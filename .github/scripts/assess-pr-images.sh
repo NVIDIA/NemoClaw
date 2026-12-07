@@ -71,4 +71,4 @@ fi
   --inventory "$dir/inventory.json" --sboms "$dir/sboms.json" --sbom-directory "$sboms" \
   --grype "$1" --database "$2" --max-db-age-hours 72 \
   --exception-policy .github/security/v1-vulnerability-exceptions.json \
-  "${baseline_args[@]}"
+  ${baseline_args[@]+""${baseline_args[@]}""}
