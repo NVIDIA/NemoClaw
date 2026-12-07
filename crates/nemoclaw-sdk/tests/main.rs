@@ -71,8 +71,6 @@ mod engine_endpoint;
 mod error;
 #[path = "explicit_hardware.rs"]
 mod explicit_hardware;
-#[path = "fabric_capabilities.rs"]
-mod fabric_capabilities;
 #[path = "fabric_compatibility.rs"]
 mod fabric_compatibility;
 #[path = "gateway_only.rs"]
