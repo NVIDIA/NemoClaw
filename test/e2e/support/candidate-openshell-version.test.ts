@@ -31,7 +31,7 @@ assert.equal(blueprintVersions.length, 1, "Expected one blueprint OpenShell pin"
 const pinnedVersion = blueprintVersions[0]![1]!;
 // Independent upstream evidence is the oracle; production must not read this test fixture.
 function expectedRuntimeFromEvidence(
-  release: typeof evidence | typeof evidence019 | typeof evidence0110,
+  release: typeof evidence | typeof evidence019 | typeof evidence0110 | typeof evidence0111,
 ) {
   return {
     supervisorImage: release.supervisor.image,
@@ -80,6 +80,7 @@ describe("candidate OpenShell selection", () => {
     },
     { scenario: "reviewed 0.1.7", upgradeVersion: "0.1.7", expectedVersion: "0.1.7" },
     { scenario: "reviewed 0.1.10", upgradeVersion: "0.1.10", expectedVersion: "0.1.10" },
+    { scenario: "reviewed 0.1.11", upgradeVersion: "0.1.11", expectedVersion: "0.1.11" },
     {
       scenario: "already selected release",
       upgradeVersion: pinnedVersion,
@@ -94,7 +95,9 @@ describe("candidate OpenShell selection", () => {
           ? expected017Runtime
           : expectedVersion === "0.1.10"
             ? expectedRuntimeFromEvidence(evidence0110)
-            : reviewedOpenShellMcpRuntime(expectedVersion);
+            : expectedVersion === "0.1.11"
+              ? expectedRuntimeFromEvidence(evidence0111)
+              : reviewedOpenShellMcpRuntime(expectedVersion);
       expect(actual.selected).toBe(expectedVersion);
       expect(actual.status, actual.diagnostic).toBe(0);
       expect(actual.emitted.version).toBe(expectedVersion);
@@ -323,6 +326,12 @@ describe("reviewed candidate MCP runtime evidence", () => {
         "openshell-credential-generation-window",
         "openshell-credential-generation-window",
       ],
+      ["0.1.11", "mcp-bridge", "mcp-bridge-deepagents"],
+      [
+        "0.1.11",
+        "openshell-credential-generation-window",
+        "openshell-credential-generation-window",
+      ],
     ].flatMap(([version, job, artifact]) => [
       [version, job, artifact, "local"],
       [version, job, artifact, "path"],
@@ -374,6 +383,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
       [binary, job, artifact, "0.1.7", role],
       [binary, job, artifact, "0.1.9", role],
       [binary, job, artifact, "0.1.10", role],
+      [binary, job, artifact, "0.1.11", role],
     ]),
   )(
     "rejects an altered %s binary in %s before writing %s provenance for OpenShell %s (%s)",
