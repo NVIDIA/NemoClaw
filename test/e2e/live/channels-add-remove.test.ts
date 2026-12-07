@@ -9,7 +9,11 @@ import { hashCredential } from "../../../src/lib/security/credential-hash.ts";
 import { getSandbox, updateSandbox } from "../../../src/lib/state/registry.ts";
 import { execTimeout, testTimeoutOptions } from "../../helpers/timeouts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
-import { assertExitZero, resultText } from "../fixtures/clients/command.ts";
+import {
+  assertExitZero,
+  outputContainsReadySandbox,
+  resultText,
+} from "../fixtures/clients/command.ts";
 import type { HostCliClient } from "../fixtures/clients/host.ts";
 import {
   type SandboxClient,
@@ -24,7 +28,6 @@ import {
   clearFixtureProviderPolicyEndpoint,
 } from "../fixtures/gateway-providers.ts";
 import { parseOpenClawAgentText } from "../fixtures/openclaw-agent-output.ts";
-import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
   acceptForcedTelegramRebuild,
   readSandboxId,
@@ -238,28 +241,6 @@ function expectQueuedTelegramRemoval(context: string): void {
   ).toBe(false);
 }
 
-async function expectSandboxReady(
-  sandbox: SandboxClient,
-  artifactName: string,
-): Promise<ShellProbeResult> {
-  const result = await sandbox.list({
-    artifactName,
-    env: sandboxAccessEnv(),
-    timeoutMs: COMMAND_TIMEOUT_MS,
-  });
-  assertExitZero(result, "openshell sandbox list");
-  const lines = stripAnsi(resultText(result)).split(/\r?\n/);
-  expect(
-    lines.some((line) => {
-      const trimmed = line.trim();
-      const [name] = trimmed.split(/\s+/);
-      return name === SANDBOX_NAME && /\bReady\b/i.test(trimmed);
-    }),
-    `${SANDBOX_NAME} was not Ready:\n${resultText(result)}`,
-  ).toBe(true);
-  return result;
-}
-
 async function expectProviderAbsent(host: HostCliClient, artifactName: string): Promise<void> {
   const result = await host.command("openshell", ["provider", "get", PROVIDER_NAME], {
     artifactName,
@@ -462,7 +443,13 @@ test(
 
     progress.phase("onboard OpenClaw without Telegram");
     await onboardWithLocalBaseline(host, baseline.baseUrl);
-    await expectSandboxReady(sandbox, "phase-1-sandbox-ready-after-onboard");
+    const sandboxes = await sandbox.list({
+      artifactName: "phase-1-sandbox-ready-after-onboard",
+      env: sandboxAccessEnv(),
+      timeoutMs: COMMAND_TIMEOUT_MS,
+    });
+    assertExitZero(sandboxes, "openshell sandbox list");
+    expect(outputContainsReadySandbox(sandboxes, SANDBOX_NAME), resultText(sandboxes)).toBe(true);
 
     progress.phase("verify baseline channel absence");
     await expectProviderAbsent(host, "phase-2-provider-get-baseline");
@@ -510,6 +497,13 @@ test(
       timeoutMs: COMMAND_TIMEOUT_MS,
     });
     assertExitZero(add, `nemoclaw ${SANDBOX_NAME} channels add telegram`);
+    const provider = await host.command("openshell", ["provider", "get", PROVIDER_NAME], {
+      artifactName: "phase-3-provider-get-after-add",
+      env: baseEnv(),
+      redactionValues: secretsToRedact,
+      timeoutMs: COMMAND_TIMEOUT_MS,
+    });
+    assertExitZero(provider, `openshell provider get ${PROVIDER_NAME} after channels add`);
     expectActiveHostTelegramPlan("after channels add");
 
     // Stage a real sibling provider so the same binding can be refreshed before rebuild.

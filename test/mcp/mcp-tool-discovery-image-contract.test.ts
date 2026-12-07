@@ -334,7 +334,7 @@ describe("MCP tool discovery image contract", () => {
   // source-shape-contract: security -- Exact reviewed runtime digests reject substituted executable and license artifacts before managed image construction.
   it.each([
     {
-      expectedHash: "296a8fbfe2436ed5a2d0874723b6faaa58491b45a693b648015a68a723a49eb1",
+      expectedHash: "8d99e50caf688ec635c13eef42a2b5b483718b0d349d0a5ebfc734203dd010c3",
       relativePath: "managed-startup-direct-image-runtime.bundle",
     },
     {

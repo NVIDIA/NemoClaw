@@ -329,10 +329,6 @@ function normalizePersistedCredentialBindings(
     return normalizeFullPersistedCredentialBindings(persisted);
   }
 
-  const manifests = channels.flatMap((channel) => {
-    const manifest = manifestRegistry.get(channel.channelId);
-    return manifest ? [manifest] : [];
-  });
   const planForBindings: SandboxMessagingPlan = {
     ...plan,
     channels,
@@ -345,11 +341,12 @@ function normalizePersistedCredentialBindings(
     healthChecks: [],
   };
   const context = compilerContext(planForBindings);
-  return manifests.flatMap((manifest) => {
-    const inputs = channels.find((channel) => channel.channelId === manifest.id)?.inputs ?? [];
+  return channels.flatMap((channel) => {
+    const manifest = manifestRegistry.get(channel.channelId);
+    if (!manifest) return [];
     // Loading a registry entry can describe another sandbox. Only enrollment
     // may derive a credential identity from the caller's environment.
-    return planCredentialBindings(manifest, context, inputs, {}).map((binding) =>
+    return planCredentialBindings(manifest, context, channel.inputs, {}).map((binding) =>
       overlayPersistedCredentialBinding(binding, persisted),
     );
   });
