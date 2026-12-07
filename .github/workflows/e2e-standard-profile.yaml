@@ -256,7 +256,7 @@ jobs:
           if [[ "${EVENT_NAME}" != "push" && "${EVENT_NAME}" != "workflow_dispatch" ]]; then
             fail "workflow event must be push or workflow_dispatch"
           fi
-          if [[ "${EVENT_NAME}" == "push" && "${REF}" != "refs/heads/main" ]]; then
+          if [[ "${EVENT_NAME}" == "push" && "${REF}" != "refs/heads/main" && "${REF}" != "refs/heads/v0" ]]; then
             fail "push workflow must run from NVIDIA/NemoClaw main"
           fi
           if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${REF}" != refs/heads/* ]]; then

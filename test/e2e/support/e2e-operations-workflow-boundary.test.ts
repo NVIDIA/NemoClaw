@@ -543,7 +543,7 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
       "Organization",
       "head",
       0,
-      "nvidia_owned=true\n",
+      "base_ref=main\nnvidia_owned=true\n",
     ],
     ["NVIDIA sibling repository", "NVIDIA/Other", "NVIDIA", "Organization", "head", 1, ""],
     ["external organization", "contributor/NemoClaw", "contributor", "Organization", "head", 1, ""],

@@ -51,13 +51,11 @@ const WORKFLOW_SOURCE = `on:
 jobs: {}
 `;
 
+function fail(message: string): never {
+  throw new Error(message);
+}
 function required<T>(value: T | undefined, message: string): T {
-  return (
-    value ??
-    (() => {
-      throw new Error(message);
-    })()
-  );
+  return value ?? fail(message);
 }
 
 function historyGitResponse(args: string[], relevantSha: string, firstParentShas: string): string {
@@ -128,6 +126,7 @@ function selectedRun(overrides: Partial<PublicationRun> = {}): PublicationRun {
     id: RUN_ID,
     attempt: 1,
     event: "push",
+    branch: "main",
     workflowId: WORKFLOW_ID,
     headSha: RELEVANT_SHA,
     status: "completed",
