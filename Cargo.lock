@@ -2956,6 +2956,7 @@ dependencies = [
  "guppy",
  "ipnet",
  "nemoclaw-sdk",
+ "nix 0.29.0",
  "object 0.40.0",
  "pulldown-cmark",
  "pulldown-cmark-to-cmark 23.0.1",

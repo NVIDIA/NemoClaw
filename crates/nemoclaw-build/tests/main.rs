@@ -19,6 +19,7 @@ mod ci;
 mod ci_lifecycle;
 #[cfg(unix)]
 mod dependency_sources;
+mod diagnostics;
 #[path = "docs.rs"]
 mod docs;
 #[path = "fabric_cache.rs"]

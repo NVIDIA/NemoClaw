@@ -75,6 +75,7 @@ pub(super) async fn run_live_kind(
     images: live_images::Source<'_>,
     hcl_cases: Option<&[String]>,
 ) -> Result<()> {
+    let diagnostics = nemoclaw_build::ci::diagnostics::prepare("live-kind");
     if !platform.starts_with("linux_") {
         return Err("the Kubernetes live tests run on Linux only".into());
     }
@@ -226,6 +227,7 @@ pub(super) async fn run_live_kind(
         unreachable!("live-kind writes a JUnit report")
     };
     let junit = Path::new("target").join("nextest").join(profile).join(file);
+    let revision = nemoclaw_build::ci::diagnostics::revision();
     let mut reports = Vec::new();
     let mut result = Ok(());
     pulls.wait()?;
@@ -286,7 +288,17 @@ pub(super) async fn run_live_kind(
         // A command that writes no report must not repeat the previous one.
         let _ = fs::remove_file(&junit);
         // Every case runs; the first failure is the step's.
-        let outcome = run(&mut command);
+        let mut outcome = run(&mut command);
+        if let Some(diagnostics) = &diagnostics {
+            outcome = nemoclaw_build::ci::diagnostics::Case {
+                revision: &revision,
+                name: case_name,
+                document: &case,
+                run: &inputs.path().join("hcl").join(case_name),
+                destination: diagnostics,
+            }
+            .finish(outcome);
+        }
         if let Ok(xml) = fs::read_to_string(&junit) {
             reports.push(xml);
         }
