@@ -549,6 +549,39 @@ function shouldReportServingProcessHealth(agentName: string | null | undefined):
   }
 }
 
+function museToolDisclosureWarning(
+  sandboxName: string,
+  sb: SandboxEntry | null | undefined,
+): DoctorCheck[] {
+  const profile = sb?.servingProfileProvenance;
+  if (
+    sb?.agent !== "openclaw" ||
+    sb.provider !== "vllm-local" ||
+    sb.model !== "muse-glimmer" ||
+    sb.toolDisclosure !== "direct" ||
+    profile?.recipe.backend !== "vllm" ||
+    ![
+      "vllm.dgx-spark-gb10.single.muse-glimmer-30b-nvfp4-w4a4",
+      "vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4",
+    ].includes(profile.preset.id)
+  ) {
+    return [];
+  }
+  return [
+    {
+      group: "Inference",
+      label: "Muse tool disclosure",
+      status: "warn",
+      detail:
+        "Recorded direct tool disclosure can leave too little response budget on this 32K Muse/vLLM profile. " +
+        "Endpoint health does not verify an OpenClaw reply.",
+      hint:
+        `To try progressive disclosure, run \`${CLI_NAME} ${sandboxName} rebuild --tool-disclosure progressive\`. ` +
+        "This recreates the sandbox. Then test a fresh chat. The generation failure remains unresolved.",
+    },
+  ];
+}
+
 async function collectDoctorChecks(
   sandboxName: string,
   sb: SandboxEntry | null | undefined,
@@ -588,6 +621,7 @@ async function collectDoctorChecks(
       gatewayName,
       includeServingProcessCheck: shouldReportServingProcessHealth(sb?.agent),
     })),
+    ...museToolDisclosureWarning(sandboxName, sb),
     ...(await collectRegisteredSandboxChecks(sandboxName, sb, intent.wantsFix, sandbox.reachable)),
     ...(await collectToolScopeChecks(sandboxName, sb, sandbox.reachable, intent.wantsFix)),
     ...collectManagedLlamaCppDoctorChecks(sandboxName, sb?.gatewayPort),
