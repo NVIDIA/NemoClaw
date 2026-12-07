@@ -249,6 +249,24 @@ resource "openshell_api" "booking" {
 
 `auth_style` defaults to `bearer`, using `Authorization` unless `header_name` overrides it.
 For an API key sent without the Bearer prefix, set `auth_style = "header"` and `header_name = "X-API-Key"`.
+For an API that takes the key in the request path, set `path_template` to an absolute path that holds `{credential}` once, without a query or fragment.
+With `auth_style = "path"`, OpenShell replaces the placeholder only in a request path that matches the template exactly.
+With `auth_style = "path_subtree"`, it also replaces the placeholder in paths beneath the template, so one placeholder serves every method of an API such as Telegram's Bot API:
+
+```hcl
+resource "openshell_api" "telegram" {
+  gateway        = data.openshell_gateway.example.ref
+  workspace      = openshell_workspace.example.ref
+  name           = "telegram"
+  endpoints      = ["https://api.telegram.org"]
+  credential_env = "TELEGRAM_BOT_TOKEN"
+  sandbox_env    = "TELEGRAM_BOT_TOKEN"
+  auth_style     = "path_subtree"
+  path_template  = "/bot{credential}"
+  binaries       = ["/usr/bin/curl"]
+}
+```
+
 Query parameters, OAuth and refresh flows are not supported by this resource.
 Endpoints must use HTTP(S) or WSS without embedded credentials, queries, fragments or globs.
 By default, the profile grants full REST access to each endpoint's path subtree.

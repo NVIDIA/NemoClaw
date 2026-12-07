@@ -632,6 +632,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
                 "binaries_json",
                 "auth_style",
                 "header_name",
+                "path_template",
                 "sandbox_env",
                 POLICY_AUTHORITY,
                 MCP_POLICY,
@@ -645,6 +646,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
             "binaries_json",
             "auth_style",
             "header_name",
+            "path_template",
             "sandbox_env",
             POLICY_AUTHORITY,
             MCP_POLICY,
@@ -657,6 +659,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
             "binaries_json",
             "auth_style",
             "header_name",
+            "path_template",
             "sandbox_env",
             POLICY_AUTHORITY,
         ])
