@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -56,6 +58,44 @@ describe("OpenShell VM DNS monkeypatch", () => {
     for (const dir of tempDirs.splice(0)) {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("accesses VM files without importing Python modules from the working directory", () => {
+    const fixture = fs.realpathSync(makeTempDir());
+    const marker = path.join(fixture, "imported");
+    const target = path.join(fixture, "resolver");
+    fs.writeFileSync(target, "before");
+    fs.writeFileSync(
+      path.join(fixture, "json.py"),
+      `from pathlib import Path\nPath(${JSON.stringify(marker)}).touch()\nraise RuntimeError('workspace module imported')\n`,
+    );
+    const control = spawnSync("python3", ["-c", "import json"], {
+      cwd: fixture,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    expect(control.status).not.toBe(0);
+    expect(fs.existsSync(marker)).toBe(true);
+    fs.unlinkSync(marker);
+
+    const adapter = fileURLToPath(new URL("../../adapters/fs/vm-file-access.ts", import.meta.url));
+    const result = spawnSync(
+      process.execPath,
+      [
+        "--require",
+        fileURLToPath(import.meta.resolve("tsx/cjs")),
+        "-e",
+        `const { accessVmFile } = require(${JSON.stringify(adapter)});
+         const target = ${JSON.stringify(target)};
+         const before = accessVmFile(target);
+         accessVmFile(target, { before, after: 'after' });
+         console.log(JSON.stringify({ before, after: accessVmFile(target) }));`,
+      ],
+      { cwd: fixture, encoding: "utf8", timeout: 10000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ before: "before", after: "after" });
+    expect(fs.existsSync(marker)).toBe(false);
   });
 
   it("does not attempt non-VM sandboxes", () => {

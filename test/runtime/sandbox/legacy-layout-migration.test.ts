@@ -144,18 +144,22 @@ except (OSError, ValueError) as error:
   }
 
   it.each([
-    ["openclaw", "absolute"],
-    ["openclaw", "relative"],
-    ["hermes", "absolute"],
-    ["hermes", "relative"],
+    ["openclaw", "absolute", 0o770],
+    ["openclaw", "relative", 0o770],
+    ["hermes", "absolute", 0o770],
+    ["hermes", "relative", 0o770],
+    ["openclaw", "absolute", 0o2770],
+    ["openclaw", "relative", 0o2770],
+    ["hermes", "absolute", 0o3770],
+    ["hermes", "relative", 0o3770],
   ] as const)(
-    "%s migrates %s legacy links and hidden data and writes a read-only sentinel",
-    (entrypoint, linkStyle) => {
+    "%s migrates %s legacy links with parent mode %i and writes a read-only sentinel",
+    (entrypoint, linkStyle, parentMode) => {
       const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-migrate-"));
       const configDir = path.join(tmpDir, ".openclaw");
       const dataDir = path.join(tmpDir, ".openclaw-data");
       fs.mkdirSync(path.join(configDir, "workspace"), { recursive: true });
-      fs.chmodSync(configDir, 0o3770);
+      fs.chmodSync(configDir, parentMode);
       fs.mkdirSync(path.join(dataDir, "workspace"), { recursive: true });
       fs.chmodSync(path.join(dataDir, "workspace"), 0o3770);
       const workspaceMode = fs.statSync(path.join(dataDir, "workspace")).mode & 0o7777;
