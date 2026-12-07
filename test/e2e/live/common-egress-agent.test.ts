@@ -73,10 +73,9 @@ async function preparePublicFetchPrompt(
     [
       "node",
       "-e",
-      `require("node:child_process").execFileSync("openclaw", ["config", "set", "tools.web.fetch.userAgent", "NemoClawE2E/1.0 (+https://github.com/NVIDIA/NemoClaw)"], { stdio: "ignore", timeout: 20_000 });
-const fs = require("node:fs");
-const config = JSON.parse(fs.readFileSync("/sandbox/.openclaw/openclaw.json", "utf8"));
-const toolSearch = config.tools?.toolSearch;
+      `const { execFileSync } = require("node:child_process");
+execFileSync("openclaw", ["config", "set", "tools.web.fetch.userAgent", "NemoClawE2E/1.0 (+https://github.com/NVIDIA/NemoClaw)"], { stdio: "ignore", timeout: 20_000 });
+const toolSearch = JSON.parse(execFileSync("openclaw", ["config", "get", "tools.toolSearch", "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 20_000 }));
 console.log(JSON.stringify({ surface: toolSearch === false ? "direct" : toolSearch?.mode === "tools" ? "progressive" : null }));`,
     ],
     { env: commandEnv(), persistArtifacts: false, timeoutMs: 30_000 },
