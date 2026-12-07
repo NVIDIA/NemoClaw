@@ -539,6 +539,46 @@
       "pi-LICENSE": {
         "url": "https://raw.githubusercontent.com/earendil-works/pi/d78dc83d633229d12f8b79631384c4c2717c399f/LICENSE",
         "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      },
+      "managed-tar8.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/managed-tar8.mts",
+        "sha256": "bd190337064c93a83901e83f4a7fd9ab181198c7062b928f05d21f462da6cc91"
+      },
+      "managed-archive.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/managed-archive.mts",
+        "sha256": "b88bac15bea938940781f62cabbb3996a4508cc469b97944320c7c0ebd747d14"
+      },
+      "npm-tar8-migration.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/npm-tar8-migration.mts",
+        "sha256": "51cd7c61f52612fcc6c27e2441f2d7f7e18cd8be726d01fd78a2bbfefeea6c18"
+      },
+      "patch-npm-archive-ingress.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/patch-npm-archive-ingress.mts",
+        "sha256": "e583c3869017249d3714bd5e42ea7a62525d451112884046d0401d6517b64809"
+      },
+      "validate-managed-archive.py": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/validate-managed-archive.py",
+        "sha256": "80148f60a381c1025882158bd0fa4c761ca16a90adb523967cdaf572a891886b"
+      },
+      "managed-npm-archive-proof.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/test/helpers/managed-npm-archive-proof.mts",
+        "sha256": "91fca19a1c5316188626479aa4c3f302adf722143dc8b5ab26832a47c1c4189a"
+      },
+      "backup-archive-fixture.ts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/test/helpers/backup-archive-fixture.ts",
+        "sha256": "ba84e28df73371541665576ebeeefba06b5b2b82f271aaf4bc2f7dad00b55ac4"
+      },
+      "npm-12.2.1.tgz": {
+        "url": "https://registry.npmjs.org/npm/-/npm-12.2.1.tgz",
+        "sha256": "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67"
+      },
+      "tar-8.1.0.tgz": {
+        "url": "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz",
+        "sha256": "025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba"
+      },
+      "undici-6.29.1.tgz": {
+        "url": "https://registry.npmjs.org/undici/-/undici-6.29.1.tgz",
+        "sha256": "29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f"
       }
     },
     "ollama": {
