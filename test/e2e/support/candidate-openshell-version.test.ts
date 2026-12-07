@@ -12,6 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as installerPins from "../../../scripts/checks/extract-installer-pins.mts";
 import { runCandidateOpenShellCli } from "../../support/candidate-openshell-version-cli";
 import evidence from "../fixtures/openshell-runtime-provenance-v0.1.7.json" with { type: "json" };
+import evidence0111 from "../fixtures/openshell-runtime-provenance-v0.1.11.json" with { type: "json" };
 import evidence0110 from "../fixtures/openshell-runtime-provenance-v0.1.10.json" with { type: "json" };
 import evidence019 from "../fixtures/openshell-runtime-provenance-v0.1.9.json" with { type: "json" };
 import {
@@ -48,6 +49,7 @@ function expectedRuntimeFromEvidence(
   };
 }
 const expected017Runtime = expectedRuntimeFromEvidence(evidence);
+const expected0110Runtime = expectedRuntimeFromEvidence(evidence0110);
 function sourceResponse(url: string) {
   const parsed = new URL(url, "https://api.github.com");
   expect(parsed.searchParams.get("ref")).toBe(sha);
@@ -92,7 +94,7 @@ describe("candidate OpenShell selection", () => {
         expectedVersion === "0.1.7"
           ? expected017Runtime
           : expectedVersion === "0.1.10"
-            ? expectedRuntimeFromEvidence(evidence0110)
+            ? expected0110Runtime
             : reviewedOpenShellMcpRuntime(expectedVersion);
       expect(actual.selected).toBe(expectedVersion);
       expect(actual.status, actual.diagnostic).toBe(0);
@@ -289,6 +291,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
     ["0.1.7", evidence],
     ["0.1.9", evidence019],
     ["0.1.10", evidence0110],
+    ["0.1.11", evidence0111],
   ] as const)(
     "binds OpenShell %s to the reviewed upstream release evidence",
     (version, release) => {

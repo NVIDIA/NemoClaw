@@ -20,7 +20,11 @@ import {
   parseOpenShellTrustRegistry,
   openShellReleaseOrigins,
 } from "../../scripts/checks/openshell-trust-data.mts";
-import { copyTrustedInstallerVerifier } from "./openshell-installer-template";
+import { V017_ASSET_DIGESTS, PINNED_OPEN_SHELL_V0110_SHA256 } from "./openshell-release-fixtures";
+import {
+  copyTrustedInstallerVerifier,
+  installerReleaseTemplate,
+} from "./openshell-installer-template";
 
 export const identity = { prNumber: 123, candidateSha: "a".repeat(40), baseSha: "b".repeat(40) };
 export const version = "9.8.7";
@@ -33,23 +37,37 @@ export function fixture(selectedVersion = version) {
     ]),
   ) as Record<keyof typeof CANDIDATE_OPENSHELL_SOURCES, string>;
   const current = validateInstallerSources(sources);
-  const release = structuredClone(current.installerReleases[0]!);
-  const prior = release.version;
+  const registry = readOpenShellTrustRegistry();
+  const historical = ["0.1.7", "0.1.10"].includes(selectedVersion)
+    ? registry.releases.find((entry) => entry.version === selectedVersion)
+    : undefined;
+  const release = structuredClone(historical ?? current.installerReleases[0]!);
+  // The registry stores revocations globally; resolved releases carry a derived copy.
+  delete release.revokedTemplateSha256;
+  const prior = current.releaseVersion;
   release.version = selectedVersion;
   release.formula.url = `https://github.com/${openShellReleaseOrigins(selectedVersion).repository}/releases/download/v${selectedVersion}/openshell.rb`;
   release.supervisor!.image = openShellReleaseOrigins(selectedVersion).supervisor;
-  release.sandboxBuilds = [{ required: false, sha256: "f".repeat(64) }];
+  if (!historical) release.sandboxBuilds = [{ required: false, sha256: "f".repeat(64) }];
   sources.blueprintSource = sources.blueprintSource.replaceAll(
     `"${prior}"`,
     `"${selectedVersion}"`,
   );
+  if (historical) {
+    sources.installerSource = installerReleaseTemplate(sources.installerSource, "0.1.10").replace(
+      /^    v[0-9.]+:openshell-driver-[^\n]+\)\n      printf [^\n]+\n      ;;\n/gm,
+      "",
+    );
+  }
   sources.installerSource = sources.installerSource
     .replaceAll(`v${prior}:`, `v${selectedVersion}:`)
     .replaceAll(`MIN_VERSION="${prior}"`, `MIN_VERSION="${selectedVersion}"`)
     .replaceAll(`MAX_VERSION="${prior}"`, `MAX_VERSION="${selectedVersion}"`)
     .replace(
       '  case "$digest" in',
-      `  case "$digest" in\n    ${"f".repeat(64)})\n      printf '%s\\n' "${selectedVersion}"\n      ;;`,
+      historical
+        ? '  case "$digest" in'
+        : `  case "$digest" in\n    ${"f".repeat(64)})\n      printf '%s\\n' "${selectedVersion}"\n      ;;`,
     );
   sources.brevInstallerSource = sources.brevInstallerSource
     .replaceAll(`v${prior}:`, `v${selectedVersion}:`)
@@ -59,18 +77,66 @@ export function fixture(selectedVersion = version) {
   sources.supervisorRuntimeSource = sources.supervisorRuntimeSource
     .replace(
       supervisorHeader,
-      `${supervisorHeader}  "${selectedVersion}": "${release.supervisor!.manifestDigest}",\n`,
+      historical
+        ? supervisorHeader
+        : `${supervisorHeader}  "${selectedVersion}": "${release.supervisor!.manifestDigest}",\n`,
     )
     .replace(
       `QUALIFIED_STABLE_OPENSHELL_VERSION = "${prior}"`,
       `QUALIFIED_STABLE_OPENSHELL_VERSION = "${selectedVersion}"`,
     );
+  if (historical) {
+    // Keep immutable historical artifacts; admit only this synthetic source template.
+    const v0110 = PINNED_OPEN_SHELL_V0110_SHA256;
+    const historicalDigests =
+      selectedVersion === "0.1.7"
+        ? V017_ASSET_DIGESTS
+        : new Map([
+            ["openshell-x86_64-unknown-linux-musl.tar.gz", v0110.cliLinuxX64],
+            ["openshell-aarch64-unknown-linux-musl.tar.gz", v0110.cliLinuxArm64],
+            ["openshell-aarch64-apple-darwin.tar.gz", v0110.cliDarwinArm64],
+            ["openshell-gateway-x86_64-unknown-linux-gnu.tar.gz", v0110.gatewayLinuxX64],
+            ["openshell-gateway-aarch64-unknown-linux-gnu.tar.gz", v0110.gatewayLinuxArm64],
+            ["openshell-gateway-aarch64-apple-darwin.tar.gz", v0110.gatewayDarwinArm64],
+            ["openshell-sandbox-x86_64-unknown-linux-musl.tar.gz", v0110.sandboxLinuxX64],
+            ["openshell-sandbox-aarch64-unknown-linux-musl.tar.gz", v0110.sandboxLinuxArm64],
+            ["openshell.rb", v0110.formula],
+            ...release.manifests.map(({ asset, sha256 }) => [asset, sha256] as [string, string]),
+          ]);
+    const currentPins = [...current.pins, ...current.installerReleases[0]!.manifests];
+    for (const pin of currentPins) {
+      if (
+        !sources.installerSource.includes(pin.sha256) &&
+        !sources.brevInstallerSource.includes(pin.sha256)
+      )
+        continue;
+      const digest = historicalDigests.get(pin.asset);
+      if (!digest) throw new Error(`Missing historical fixture digest: ${pin.asset}`);
+      sources.installerSource = sources.installerSource.replaceAll(pin.sha256, digest);
+      sources.brevInstallerSource = sources.brevInstallerSource.replaceAll(pin.sha256, digest);
+    }
+    release.installerTemplateSha256 = [
+      ...new Set([
+        ...release.installerTemplateSha256,
+        ...registry.releases.find((entry) => entry.version === "0.1.10")!.installerTemplateSha256,
+      ]),
+    ];
+    release.brevTemplateSha256 = [
+      ...new Set([
+        ...release.brevTemplateSha256,
+        ...current.installerReleases[0]!.brevTemplateSha256,
+      ]),
+    ];
+  }
   const normalizedSupervisor = sources.supervisorRuntimeSource.replace(
     /(?<=const OPENSHELL_SUPERVISOR_MANIFEST_DIGESTS: Readonly<Record<string, string>> = \{\n)[\s\S]*?(?=\n\};)/u,
     "<normalized-supervisor-manifest-pins>",
   );
   release.supervisor!.runtimeTemplateSha256 = [
-    createHash("sha256").update(normalizedSupervisor).digest("hex"),
+    ...new Set([
+      ...release.supervisor!.runtimeTemplateSha256,
+      createHash("sha256").update(normalizedSupervisor).digest("hex"),
+    ]),
   ];
   const files: Record<string, string> = Object.fromEntries(
     Object.entries(CANDIDATE_OPENSHELL_SOURCES).map(([key, path]) => [
@@ -78,10 +144,12 @@ export function fixture(selectedVersion = version) {
       sources[key as keyof typeof sources],
     ]),
   );
-  const registry = readOpenShellTrustRegistry();
   files[CANDIDATE_OPENSHELL_TRUST_PATH] = JSON.stringify({
     ...registry,
-    releases: [...registry.releases, release],
+    releases: [
+      ...registry.releases.filter((entry) => !historical || entry.version !== selectedVersion),
+      release,
+    ],
   });
   const repository = { full_name: "NVIDIA/NemoClaw" };
   const approvals = [
@@ -171,7 +239,11 @@ export function runCoveredRegistry(
     JSON.stringify({
       ...oldRegistry,
       releases: scenario === "absent-untrusted" ? [] : [...oldRegistry.releases, nextRelease],
-      revokedTemplateSha256: scenario.endsWith("revoked") ? f.release.installerTemplateSha256 : [],
+      revokedTemplateSha256: scenario.endsWith("revoked")
+        ? [...new Set([...oldRegistry.revokedTemplateSha256, ...f.release.installerTemplateSha256])]
+        : scenario === "absent-untrusted"
+          ? []
+          : oldRegistry.revokedTemplateSha256,
     }),
   );
   const candidateRegistry = structuredClone(oldRegistry);

@@ -869,42 +869,42 @@ describe("runSandboxGpuCreateFlow native failure and readiness", () => {
     );
   });
 
-  it("detaches a managed startup hold before post-create setup without waiting for its banner", async () => {
-    const input = createInput();
-    input.sandboxStartupCommand = ["/usr/local/bin/nemoclaw-managed-startup-hold"];
-    input.sandboxEnv = { OPENSHELL_DRIVERS: "docker" };
+  it.each([false, true])(
+    "gates native startup output only outside a managed hold (%s)",
+    async (held) => {
+      const input = createInput();
+      input.sandboxEnv = { OPENSHELL_DRIVERS: "docker" };
+      input.createRequest = {
+        ...input.createRequest,
+        ...(held
+          ? {
+              startupCommand: [
+                "env",
+                "/usr/local/bin/nemoclaw-managed-startup-hold",
+                "--",
+                "nemoclaw-start",
+              ],
+            }
+          : {}),
+      };
+      await expect(runSandboxGpuCreateFlow(input, createDeps())).resolves.toMatchObject({
+        route: "native",
+      });
 
-    await expect(runSandboxGpuCreateFlow(input, createDeps())).resolves.toMatchObject({
-      route: "native",
-    });
-    expect(mocks.streamSandboxCreate.mock.calls[0]?.[3]).toEqual(
-      expect.objectContaining({
-        readyCheckOutputPatterns: [],
-        waitForReadyTermination: true,
-      }),
-    );
-  });
-
-  it("waits for native non-terminal startup output before detaching the create client", async () => {
-    const input = createInput();
-    input.sandboxEnv = { OPENSHELL_DRIVERS: "docker" };
-
-    await expect(runSandboxGpuCreateFlow(input, createDeps())).resolves.toMatchObject({
-      route: "native",
-    });
-
-    const streamOptions = mocks.streamSandboxCreate.mock.calls[0]?.[3];
-    expect(streamOptions).toEqual(
-      expect.objectContaining({
-        readyCheckOutputPatterns: [expect.any(RegExp)],
-      }),
-    );
-    expect(
-      streamOptions?.readyCheckOutputPatterns?.some((pattern: RegExp) =>
-        pattern.test("Setting up NemoClaw (Hermes)..."),
-      ),
-    ).toBe(true);
-  });
+      const streamOptions = mocks.streamSandboxCreate.mock.calls[0]?.[3];
+      expect(streamOptions).toEqual(
+        expect.objectContaining({
+          readyCheckOutputPatterns: held ? [] : [expect.any(RegExp)],
+          waitForReadyTermination: held,
+        }),
+      );
+      expect(
+        streamOptions?.readyCheckOutputPatterns?.some((pattern: RegExp) =>
+          pattern.test("Setting up NemoClaw (Hermes)..."),
+        ),
+      ).toBe(!held);
+    },
+  );
 
   it("applies exact required limits while preserving the native GPU route", async () => {
     const input = createInput();

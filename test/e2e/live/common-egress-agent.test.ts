@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { skipUnavailableCommonEgressProvider } from "./common-egress-onboard-skip.ts";
+
 import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -28,20 +30,27 @@ import type { SecretStore } from "../fixtures/secrets.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import type { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.ts";
 import {
+  assessPersonalPublicFetchToolEvidence,
   isUnavailableSearchReply,
   hasUnavailableSearchToolEvidence,
   projectUnavailableSearchReplyArtifact,
   projectUnavailableSearchToolEvidenceArtifact,
-  classifyPreContractProviderValidationSkip,
+  projectPersonalPublicFetchToolEvidenceArtifact,
+  classifyHermesAgentAssertion,
   COMMON_EGRESS_TEST_TIMEOUT_MS,
+  WEATHER_RESPONSE_VALIDATION_PYTHON,
+  parseChatContent,
+  runHermesAgentAssertionRetry,
+  type OpenClawPublicFetchExpectation,
 } from "./common-egress-agent-helpers.ts";
 import { runOpenClawAgentAssertion } from "./openclaw-agent-assertion.ts";
 import { stripAnsi } from "./json-envelope.ts";
 
 //
-// Keep live evidence for onboarding, installed policy and network enforcement.
-// C1 also owns model compliance with disabled search. Native fetch response
-// handling belongs to the controlled real-distribution integration proof.
+// Preserve the legacy live boundary: real NemoClaw onboard, real OpenShell
+// policy inspection, real OpenClaw SSH agent turns, and the Hermes API-server
+// agent path. Helpers stay local because this test is a focused migration of
+// one bash script, not a new shared e2e framework.
 
 const OPENCLAW_BALANCED_SANDBOX =
   process.env.NEMOCLAW_COMMON_EGRESS_OPENCLAW_BALANCED_SANDBOX ?? "e2e-oc-bal";
@@ -50,7 +59,20 @@ const OPENCLAW_OPEN_SANDBOX =
 const OPENCLAW_PERSONAL_SANDBOX =
   process.env.NEMOCLAW_COMMON_EGRESS_OPENCLAW_PERSONAL_SANDBOX ?? "e2e-oc-personal";
 const HERMES_SANDBOX = process.env.NEMOCLAW_COMMON_EGRESS_HERMES_SANDBOX ?? "e2e-hm-open";
+const PERSONAL_PUBLIC_FETCH_EXPECTATION = {
+  content: "United States",
+  url: "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json",
+} satisfies OpenClawPublicFetchExpectation;
+const PERSONAL_PUBLIC_FETCH_PROMPT = `Use web_fetch to fetch exactly this public HTTPS URL:
+${PERSONAL_PUBLIC_FETCH_EXPECTATION.url}
+If progressive tool disclosure is active, you may use tool_search, tool_describe, and tool_call only to discover and invoke web_fetch.
+Do not invoke any other target tool. Do not use web_search, Brave Search, or Tavily Search.
+Set web_fetch maxChars to no more than 8000.
+After web_fetch returns, reply exactly PERSONAL_PUBLIC_FETCH_OK if the fetched response says entity Q30 has the English label United States. Do not fetch any other URL.`;
+const CHAT_MODEL = process.env.NEMOCLAW_MODEL ?? "nvidia/nemotron-3-super-120b-a12b";
 const ONBOARD_TIMEOUT_MS = execTimeout(25 * 60_000);
+const HERMES_AGENT_TIMEOUT_MS = 150_000;
+const HERMES_AGENT_ATTEMPTS = 3;
 const KEEP_SANDBOX =
   process.env.NEMOCLAW_E2E_KEEP_SANDBOX === "1" ||
   process.env.NEMOCLAW_COMMON_EGRESS_KEEP_SANDBOX === "1";
@@ -136,7 +158,6 @@ async function assertPersonalRuntimeEgress(
     trustedSandboxShellScript(String.raw`
 set -eu
 curl_bin="$(command -v curl)"
-test -n "$curl_bin"
 curl_body="$(mktemp)"
 trap 'rm -f "$curl_body"' EXIT
 "$curl_bin" -fsSL --max-time 30 -o "$curl_body" https://example.com/
@@ -187,6 +208,25 @@ probe_denied link-local http://169.254.169.254/latest/meta-data/
   expect(deniedTargets.exitCode, text(deniedTargets)).toBe(0);
   expect(deniedTargets.stdout).toContain("PERSONAL_DENIAL_OK label=loopback");
   expect(deniedTargets.stdout).toContain("PERSONAL_DENIAL_OK label=link-local");
+}
+
+function httpStatusFromResponse(raw: string): string {
+  return (
+    raw
+      .split("\n")
+      .filter((line) => line.startsWith("__NEMOCLAW_HTTP_STATUS__="))
+      .at(-1)
+      ?.replace("__NEMOCLAW_HTTP_STATUS__=", "")
+      .trim() || "000"
+  );
+}
+
+function httpBodyFromResponse(raw: string): string {
+  return raw
+    .split("\n")
+    .filter((line) => !line.startsWith("__NEMOCLAW_HTTP_STATUS__="))
+    .join("\n")
+    .trim();
 }
 
 function isMissingSandboxOutput(output: string): boolean {
@@ -364,32 +404,7 @@ async function runOnboard(
       timeoutMs: ONBOARD_TIMEOUT_MS,
     },
   );
-  const preContractProviderSkip = classifyPreContractProviderValidationSkip(onboard);
-  if (onboard.exitCode !== 0 && preContractProviderSkip.matches) {
-    // Invalid state: external NVIDIA endpoint validation failed before the
-    // migrated common-egress contract reached sandbox policy or agent checks.
-    // Source boundary: hosted provider availability/rate limiting outside this
-    // repo. Removal condition: endpoint validation becomes stable in CI for a
-    // release cycle or NemoClaw gains a hermetic provider-validation fixture.
-    await args.artifacts.writeJson(`onboard-common-egress-${args.sandboxName}.skip.json`, {
-      id: "common-egress-agent",
-      sandboxName: args.sandboxName,
-      status: "skipped",
-      reason: "provider-validation-unavailable-before-common-egress-contract",
-      sourceBoundary: "external NVIDIA Endpoints validation before sandbox common-egress contract",
-      removalCondition:
-        "remove once CI endpoint validation is stable for a release cycle or covered by a hermetic provider-validation fixture",
-      classifier: preContractProviderSkip,
-      onboardExitCode: onboard.exitCode,
-      onboardSignal: onboard.signal,
-      onboardTimedOut: onboard.timedOut,
-      stdoutTail: tail(onboard.stdout),
-      stderrTail: tail(onboard.stderr),
-    });
-    args.skip(
-      "NVIDIA endpoint validation was unavailable/rate-limited before common-egress assertions",
-    );
-  }
+  await skipUnavailableCommonEgressProvider(onboard, args, tail);
   expect(onboard.exitCode, text(onboard)).toBe(0);
   return onboard;
 }
@@ -467,12 +482,98 @@ async function addPolicyPreset(
   await sleep(2_000);
 }
 
+function buildHermesReferencePrompt(): string {
+  return String.raw`Use your terminal tool to run this Python check exactly once:
+python3 - <<'PY'
+import json
+import urllib.request
+
+url = "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json"
+with urllib.request.urlopen(url, timeout=20) as response:
+    doc = json.load(response)
+ok = doc.get("success") == 1 and doc.get("entities", {}).get("Q30", {}).get("labels", {}).get("en", {}).get("value") == "United States"
+print("HERMES_REFERENCE_AGENT_OK" if ok else "HERMES_REFERENCE_AGENT_BAD")
+PY
+After the command completes, reply exactly HERMES_REFERENCE_AGENT_OK if that exact token appeared. Do not fetch any other URL.`;
+}
+
+async function runHermesAgentAssertion(
+  sandbox: SandboxClient,
+  artifacts: ArtifactSink,
+  args: {
+    expected: string;
+    label: string;
+    prompt: string;
+    sandboxName: string;
+  },
+): Promise<void> {
+  const payload = JSON.stringify({
+    model: CHAT_MODEL,
+    messages: [{ role: "user", content: args.prompt }],
+    max_tokens: 300,
+  });
+  const remote = [
+    "set -a",
+    "[ ! -f /sandbox/.hermes/.env ] || . /sandbox/.hermes/.env",
+    "set +a",
+    "tmp=$(mktemp)",
+    `if [ -n "\${API_SERVER_KEY:-}" ]; then code=$(curl -sS -o "$tmp" -w '%{http_code}' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -H "Authorization: Bearer \${API_SERVER_KEY}" -d ${shellQuote(
+      payload,
+    )}); else code=$(curl -sS -o "$tmp" -w '%{http_code}' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -d ${shellQuote(
+      payload,
+    )}); fi`,
+    "rc=$?",
+    'cat "$tmp"',
+    'rm -f "$tmp"',
+    `printf '\\n__NEMOCLAW_HTTP_STATUS__=%s\\n' "\${code:-000}"`,
+    'exit "$rc"',
+  ].join("; ");
+
+  let lastFailure = "";
+  const execution = await runHermesAgentAssertionRetry({
+    attempts: HERMES_AGENT_ATTEMPTS,
+    delayMs: () => 5_000,
+    onEvidence: async (evidence) => {
+      await artifacts.writeJson(`retry/${args.label}-agent-retry-evidence.json`, evidence);
+    },
+    run: async (attempt) => {
+      const agent = await sandbox.execShell(args.sandboxName, trustedSandboxShellScript(remote), {
+        artifactName: `${args.label}-hermes-agent-attempt-${attempt}`,
+        env: commandEnv(),
+        timeoutMs: HERMES_AGENT_TIMEOUT_MS,
+      });
+      const response = text(agent);
+      const httpStatus = httpStatusFromResponse(response);
+      const body = httpBodyFromResponse(response);
+      let reply = "";
+      try {
+        reply = parseChatContent(body);
+      } catch {
+        reply = "";
+      }
+      lastFailure = `exit=${agent.exitCode} http=${httpStatus} reply='${reply.slice(
+        0,
+        240,
+      )}' body='${body.slice(0, 240)}'`;
+      return classifyHermesAgentAssertion({
+        exitCode: agent.exitCode,
+        expected: args.expected,
+        httpStatus,
+        reply,
+        response,
+      });
+    },
+  });
+  if (execution.outcome === "passed") return;
+  throw new Error(`${args.label}: expected ${args.expected}, got ${lastFailure}`);
+}
+
 const openClawTest = process.env.NEMOCLAW_COMMON_EGRESS_SKIP_OPENCLAW === "1" ? test.skip : test;
 const hermesTest = process.env.NEMOCLAW_COMMON_EGRESS_SKIP_HERMES === "1" ? test.skip : test;
 
 describe.sequential("common-egress agent live targets", () => {
   openClawTest(
-    "C1 OpenClaw balanced excludes weather until explicitly added, then permits a verified wttr.in curl",
+    "C1 OpenClaw balanced excludes weather until explicitly added, then permits a verified Open-Meteo curl",
     {
       timeout: testTimeout(COMMON_EGRESS_TEST_TIMEOUT_MS),
       meta: {
@@ -497,7 +598,7 @@ describe.sequential("common-egress agent live targets", () => {
           "OpenClaw balanced onboarding applies exactly five expected presets without weather",
           "explicit policy-add weather applies the weather common-egress endpoints",
           "balanced scope does not include the broader restcountries public-reference endpoint",
-          "a real OpenClaw agent turn validates one wttr.in response and leaves its body as proof",
+          "a real OpenClaw agent turn validates one Open-Meteo weather response and leaves its body as proof",
           "without a search provider or retrieved content, a fresh OpenClaw turn discloses unavailable search and returns no installation-documentation result",
         ],
       });
@@ -534,7 +635,7 @@ describe.sequential("common-egress agent live targets", () => {
         sandbox,
         OPENCLAW_BALANCED_SANDBOX,
         "c1-weather-before-add",
-        "wttr.in",
+        "api.open-meteo.com",
       );
 
       progress.phase("add weather egress policy");
@@ -560,7 +661,7 @@ describe.sequential("common-egress agent live targets", () => {
         "c1-balanced-scope",
         "restcountries.com",
       );
-      const weatherProofPath = `/tmp/nemoclaw-weather-proof-${Date.now()}-${process.pid}.txt`;
+      const weatherProofPath = `/tmp/nemoclaw-weather-proof-${Date.now()}-${process.pid}.json`;
       const clearWeatherProof = await sandbox.execShell(
         OPENCLAW_BALANCED_SANDBOX,
         trustedSandboxShellScript(`rm -f ${shellQuote(weatherProofPath)}`),
@@ -574,34 +675,38 @@ describe.sequential("common-egress agent live targets", () => {
       progress.phase("run verified weather agent turn");
       // The agent must leave the fetched body behind. The host-side assertion
       // independently validates it, so merely echoing the reply token cannot pass.
+      const validateWeatherResponse = `python3 -c ${shellQuote(WEATHER_RESPONSE_VALIDATION_PYTHON)}`;
       const weatherProofCommand = [
         "set -eu",
         `proof=${shellQuote(weatherProofPath)}`,
-        "if test -s \"$proof\"; then printf 'WEATHER_AGENT_OK\\n'; exit 0; fi",
+        `if test -s "$proof"; then ${validateWeatherResponse} "$proof"; printf 'WEATHER_AGENT_OK\\n'; exit 0; fi`,
         "tmp=$(mktemp)",
         "trap 'rm -f \"$tmp\"' EXIT",
-        "curl -fsS --max-time 30 --output \"$tmp\" 'https://wttr.in/:help'",
+        "curl -fsS --max-time 30 --output \"$tmp\" 'https://api.open-meteo.com/v1/forecast?latitude=37.7749&longitude=-122.4194&current=temperature_2m'",
         'test -s "$tmp"',
-        "grep -Fq 'Usage:' \"$tmp\"",
-        "grep -Fq 'Special URLs:' \"$tmp\"",
+        `${validateWeatherResponse} "$tmp"`,
         'mv "$tmp" "$proof"',
         "trap - EXIT",
         "printf 'WEATHER_AGENT_OK\\n'",
       ].join("; ");
       await runOpenClawAgentAssertion(host, sandbox, artifacts, {
         apiKey,
+        collectToolEvidenceOnFailure: true,
         expected: "WEATHER_AGENT_OK",
+        failureWeatherProofPath: weatherProofPath,
+        finalReplyContract: "exact-token",
         label: "c1-agent-weather",
         sandboxName: OPENCLAW_BALANCED_SANDBOX,
-        prompt: `Run exactly this shell command to verify the weather host curl path:
+        prompt: `Call the exec tool with exactly this shell command to verify the weather host curl path:
 ${weatherProofCommand}
+Use a structured tool call. Do not print the command or tool-call markup as your answer.
 Do not use web_fetch, web_search, or any other weather provider.
 After it returns, reply with only WEATHER_AGENT_OK. Do not fetch any other URL.`,
       });
       const weatherProof = await sandbox.execShell(
         OPENCLAW_BALANCED_SANDBOX,
         trustedSandboxShellScript(
-          `test -s ${shellQuote(weatherProofPath)} && grep -Fq 'Usage:' ${shellQuote(weatherProofPath)} && grep -Fq 'Special URLs:' ${shellQuote(weatherProofPath)} && sha256sum ${shellQuote(weatherProofPath)}`,
+          `${validateWeatherResponse} ${shellQuote(weatherProofPath)} && sha256sum ${shellQuote(weatherProofPath)}`,
         ),
         {
           artifactName: "c1-weather-agent-proof",
@@ -660,7 +765,7 @@ Reply with only one JSON object, and no other text, with searchStatus (available
   );
 
   openClawTest(
-    "C2 OpenClaw open applies public-reference egress policy",
+    "C2 OpenClaw open includes public reference and agent fetches Wikidata",
     {
       timeout: testTimeout(COMMON_EGRESS_TEST_TIMEOUT_MS),
       meta: {
@@ -668,16 +773,21 @@ Reply with only one JSON object, and no other text, with searchStatus (available
           "validate hosted OpenClaw prerequisites",
           "onboard open-policy OpenClaw sandbox",
           "verify public-reference egress policy",
+          "fetch Wikidata with OpenClaw agent",
         ],
       },
     },
     async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox, secrets, skip }) => {
       const hosted = await assertPrerequisites(host, runtimeProvider, secrets);
+      const apiKey = hosted.apiKey;
       await artifacts.target.declare({
         id: "common-egress-agent",
         case: "openclaw-open-public-reference",
         sandboxName: OPENCLAW_OPEN_SANDBOX,
-        contract: ["OpenClaw open onboarding applies public-reference common-egress endpoints"],
+        contract: [
+          "OpenClaw open onboarding applies public-reference common-egress endpoints",
+          "a real OpenClaw agent turn fetches Wikidata through web_fetch",
+        ],
       });
       await registerSandboxCleanup(cleanup, artifacts, host, sandbox, OPENCLAW_OPEN_SANDBOX);
       progress.phase("onboard open-policy OpenClaw sandbox");
@@ -689,12 +799,35 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         skip,
         tier: "open",
       });
+      await approveOpenClawAdminScope(
+        host,
+        sandbox,
+        OPENCLAW_OPEN_SANDBOX,
+        commandEnv(hosted.env),
+        [hosted.apiKey],
+        false,
+      );
       progress.phase("verify public-reference egress policy");
       await assertPolicyContains(sandbox, OPENCLAW_OPEN_SANDBOX, "c2-policy", [
         "www.wikidata.org",
         "nominatim.openstreetmap.org",
         "query.wikidata.org",
       ]);
+      progress.phase("fetch Wikidata with OpenClaw agent");
+      await runOpenClawAgentAssertion(host, sandbox, artifacts, {
+        apiKey,
+        expected: "REFERENCE_AGENT_OK",
+        publicFetchExpectation: PERSONAL_PUBLIC_FETCH_EXPECTATION,
+        persistCommandArtifacts: false,
+        redactOutputInFailure: true,
+        label: "c2-agent-reference",
+        sandboxName: OPENCLAW_OPEN_SANDBOX,
+        prompt: `Use the web_fetch tool to fetch exactly this URL:
+https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json
+If web_fetch is not a directly callable tool, invoke it through tool_call with id openclaw:core:web_fetch and the URL in args.url.
+You may use tool_search and tool_describe only to discover web_fetch. Do not call an unexposed tool directly.
+After web_fetch returns, reply exactly REFERENCE_AGENT_OK if the fetched response says entity Q30 has the English label United States. Do not fetch any other URL.`,
+      });
       await artifacts.target.complete({
         id: "common-egress-agent",
         case: "openclaw-open-public-reference",
@@ -704,7 +837,7 @@ Reply with only one JSON object, and no other text, with searchStatus (available
   );
 
   hermesTest(
-    "C3 Hermes open applies public-reference and Nous egress policies",
+    "C3 Hermes open includes public reference plus Nous presets and agent fetches Wikidata",
     {
       timeout: testTimeout(COMMON_EGRESS_TEST_TIMEOUT_MS),
       meta: {
@@ -712,6 +845,7 @@ Reply with only one JSON object, and no other text, with searchStatus (available
           "validate hosted Hermes prerequisites",
           "onboard open-policy Hermes sandbox",
           "verify public-reference and Nous egress",
+          "fetch Wikidata with Hermes agent",
         ],
       },
     },
@@ -724,6 +858,7 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         contract: [
           "Hermes open onboarding applies public-reference common-egress endpoints",
           "Hermes open onboarding applies all Hermes Nous managed-tool policy presets",
+          "the Hermes API-server agent path fetches Wikidata through its terminal tool",
         ],
       });
       await registerSandboxCleanup(cleanup, artifacts, host, sandbox, HERMES_SANDBOX);
@@ -748,6 +883,13 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         "/browser-use",
         "/modal",
       ]);
+      progress.phase("fetch Wikidata with Hermes agent");
+      await runHermesAgentAssertion(sandbox, artifacts, {
+        expected: "HERMES_REFERENCE_AGENT_OK",
+        label: "c3-agent-reference",
+        prompt: buildHermesReferencePrompt(),
+        sandboxName: HERMES_SANDBOX,
+      });
       await artifacts.target.complete({
         id: "common-egress-agent",
         case: "hermes-open-public-reference",
@@ -767,11 +909,13 @@ Reply with only one JSON object, and no other text, with searchStatus (available
           "verify Personal policy and absent Brave Search or Tavily Search API keys",
           "fetch a public website with curl",
           "deny loopback and link-local targets",
+          "fetch a fixed public reference with OpenClaw",
         ],
       },
     },
     async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox, secrets, skip }) => {
       const hosted = await assertPrerequisites(host, runtimeProvider, secrets);
+      const apiKey = hosted.apiKey;
       await artifacts.target.declare({
         id: "common-egress-agent",
         case: "openclaw-personal-public-fetch",
@@ -780,6 +924,8 @@ Reply with only one JSON object, and no other text, with searchStatus (available
           "Personal onboarding activates its broad public web policy",
           "curl fetches a public website without a Brave Search or Tavily Search API key",
           "the Personal policy does not permit loopback or link-local web targets",
+          "OpenClaw is one representative agent witness that fetches a fixed public reference through web_fetch",
+          "the reduced agent trajectory contains no web_search, Brave Search, or Tavily Search call",
         ],
       });
       await registerSandboxCleanup(cleanup, artifacts, host, sandbox, OPENCLAW_PERSONAL_SANDBOX);
@@ -801,6 +947,14 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         },
       });
 
+      await approveOpenClawAdminScope(
+        host,
+        sandbox,
+        OPENCLAW_PERSONAL_SANDBOX,
+        commandEnv(hosted.env),
+        [hosted.apiKey],
+        false,
+      );
       progress.phase("verify Personal policy and absent Brave Search or Tavily Search API keys");
       expect(
         await listActivePolicyPresets(host, OPENCLAW_PERSONAL_SANDBOX, "c4-personal-initial"),
@@ -810,6 +964,21 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         beforePublicFetch: () => progress.phase("fetch a public website with curl"),
       });
 
+      progress.phase("fetch a fixed public reference with OpenClaw");
+      await runOpenClawAgentAssertion(host, sandbox, artifacts, {
+        apiKey,
+        expected: "PERSONAL_PUBLIC_FETCH_OK",
+        label: "c4-agent-personal-public-fetch",
+        persistCommandArtifacts: false,
+        prompt: PERSONAL_PUBLIC_FETCH_PROMPT,
+        publicFetchExpectation: PERSONAL_PUBLIC_FETCH_EXPECTATION,
+        redactOutputInFailure: true,
+        sandboxName: OPENCLAW_PERSONAL_SANDBOX,
+        toolEvidence: {
+          validate: (evidence) => assessPersonalPublicFetchToolEvidence(evidence).matches,
+          project: projectPersonalPublicFetchToolEvidenceArtifact,
+        },
+      });
       await artifacts.target.complete({
         id: "common-egress-agent",
         case: "openclaw-personal-public-fetch",

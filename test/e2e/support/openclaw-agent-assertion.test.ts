@@ -26,78 +26,318 @@ import {
   reduceOpenClawToolEvidence,
   projectUnavailableSearchReplyArtifact,
   projectOpenClawAgentFailureArtifact,
+  projectPersonalPublicFetchToolEvidenceArtifact,
 } from "../live/common-egress-agent-helpers.ts";
-import { runOpenClawAgentAssertion } from "../live/openclaw-agent-assertion.ts";
+import {
+  capturePublicFetchFailureProbe,
+  runOpenClawAgentAssertion,
+} from "../live/openclaw-agent-assertion.ts";
 
 import { projectOpenClawAgentCompletion } from "../../../src/lib/openclaw/agent-json-provenance.ts";
 
+const PUBLIC_FETCH_EXPECTATION = {
+  url: "https://www.wikidata.org/w/api.php",
+  content: "United States",
+};
+function publicFetchPayload(overrides = {}) {
+  return {
+    status: 200,
+    url: PUBLIC_FETCH_EXPECTATION.url,
+    finalUrl: PUBLIC_FETCH_EXPECTATION.url,
+    text: "United States",
+    ...overrides,
+  };
+}
+function publicFetchSessionJsonLines(options: { isError?: boolean; payload?: object } = {}) {
+  return [
+    {
+      message: {
+        role: "assistant",
+        content: [
+          {
+            type: "toolCall",
+            id: "call1",
+            name: "web_fetch",
+            arguments: { url: PUBLIC_FETCH_EXPECTATION.url, maxChars: 8000 },
+          },
+        ],
+      },
+    },
+    {
+      message: {
+        role: "toolResult",
+        toolCallId: "call1",
+        toolName: "web_fetch",
+        isError: options.isError,
+        content: [{ type: "text", text: JSON.stringify(options.payload ?? publicFetchPayload()) }],
+      },
+    },
+  ]
+    .map((row) => JSON.stringify(row))
+    .join("\n");
+}
 const SECRET_SENTINEL = "nvidia-api-key-must-not-remain";
 
 describe("OpenClaw agent assertion", () => {
-  it("keeps OpenShell SSH configuration outside artifacts and removes its temporary file", async () => {
-    const fixtureRoot = mkdtempSync(join(tmpdir(), "nemoclaw-openclaw-assertion-"));
-    const artifactRoot = join(fixtureRoot, "artifacts");
-    const temporaryRoot = join(fixtureRoot, "tmp");
-    mkdirSync(temporaryRoot);
-    vi.stubEnv("TMPDIR", temporaryRoot);
-    const sshConfigSentinel = `ProxyCommand connect -H bearer=${SECRET_SENTINEL}`;
-    const shellResult = {
+  it.each([
+    { collectToolEvidenceOnFailure: false, expectedReducedArtifacts: [] },
+    {
+      collectToolEvidenceOnFailure: true,
+      expectedReducedArtifacts: [
+        { toolCallCount: 1, toolResultCount: 1, execCalls: 0, execResults: 0 },
+      ],
+    },
+  ])(
+    "keeps failed-turn evidence and SSH cleanup safe with tool collection $collectToolEvidenceOnFailure",
+    async ({ collectToolEvidenceOnFailure, expectedReducedArtifacts }) => {
+      const fixtureRoot = mkdtempSync(join(tmpdir(), "nemoclaw-openclaw-assertion-"));
+      const artifactRoot = join(fixtureRoot, "artifacts");
+      const temporaryRoot = join(fixtureRoot, "tmp");
+      mkdirSync(temporaryRoot);
+      vi.stubEnv("TMPDIR", temporaryRoot);
+      const sshConfigSentinel = `ProxyCommand connect -H bearer=${SECRET_SENTINEL}`;
+      const shellResult = {
+        artifacts: { result: "", stderr: "", stdout: "" },
+        command: [],
+        durationMs: 1,
+        exitCode: 0,
+        signal: null,
+        stderr: "",
+        stdout: sshConfigSentinel,
+        timedOut: false,
+      };
+      const sandbox = {
+        exec: vi.fn().mockResolvedValue({
+          ...shellResult,
+          stdout:
+            "__NEMOCLAW_TOOL_EVIDENCE__=" +
+            JSON.stringify(reduceOpenClawToolEvidence(publicFetchSessionJsonLines(), "")),
+        }),
+        openshell: vi.fn().mockResolvedValue(shellResult),
+      } as unknown as SandboxClient;
+      const host = {
+        command: vi.fn().mockImplementation(async (_command: string, args: string[]) => {
+          const configPath = args[1];
+          expect(readFileSync(configPath!, "utf8")).toBe(sshConfigSentinel);
+          expect(statSync(configPath!).mode & 0o777).toBe(0o600);
+          return {
+            ...shellResult,
+            exitCode: 1,
+            stderr: `credential=${SECRET_SENTINEL}`,
+            stdout: "wrong reply",
+          };
+        }),
+      } as unknown as HostCliClient;
+
+      try {
+        await expect(
+          runOpenClawAgentAssertion(host, sandbox, new ArtifactSink(artifactRoot), {
+            apiKey: SECRET_SENTINEL,
+            collectToolEvidenceOnFailure,
+            expected: "PERSONAL_PUBLIC_FETCH_OK",
+            label: "personal-public-fetch",
+            persistCommandArtifacts: false,
+            prompt: "fetch the fixed public reference",
+            redactOutputInFailure: true,
+            sandboxName: "personal-sandbox",
+          }),
+        ).rejects.toThrow(/agent output omitted; exit=1/u);
+
+        expect(sandbox.openshell).toHaveBeenCalledWith(
+          ["sandbox", "ssh-config", "personal-sandbox"],
+          expect.objectContaining({ persistArtifacts: false }),
+        );
+        expect(readdirSync(temporaryRoot)).toEqual([]);
+        expect(existsSync(join(artifactRoot, "ssh"))).toBe(false);
+        const persistedActions = readdirSync(join(artifactRoot, "actions"))
+          .map((name) => readFileSync(join(artifactRoot, "actions", name), "utf8"))
+          .join("\n");
+        expect(persistedActions).not.toContain(SECRET_SENTINEL);
+        expect(sandbox.exec).toHaveBeenCalledTimes(expectedReducedArtifacts.length);
+        const reducedArtifacts = readdirSync(join(artifactRoot, "actions"))
+          .filter((name) => name.endsWith("-reduced.json"))
+          .map((name) => JSON.parse(readFileSync(join(artifactRoot, "actions", name), "utf8")));
+        expect(reducedArtifacts).toHaveLength(expectedReducedArtifacts.length);
+        expect(reducedArtifacts).toMatchObject(expectedReducedArtifacts);
+        expect(persistedActions).not.toContain(PUBLIC_FETCH_EXPECTATION.url);
+      } finally {
+        vi.unstubAllEnvs();
+        rmSync(fixtureRoot, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it("collects failed-turn records and a separate HTTP probe before preserving the reply failure", async () => {
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "nemoclaw-fetch-diagnostic-"));
+    const result = {
       artifacts: { result: "", stderr: "", stdout: "" },
       command: [],
       durationMs: 1,
       exitCode: 0,
       signal: null,
       stderr: "",
-      stdout: sshConfigSentinel,
+      stdout: "",
       timedOut: false,
     };
-    const sandbox = {
-      exec: vi.fn(),
-      openshell: vi.fn().mockResolvedValue(shellResult),
-    } as unknown as SandboxClient;
-    const host = {
-      command: vi.fn().mockImplementation(async (_command: string, args: string[]) => {
-        const configPath = args[1];
-        expect(readFileSync(configPath!, "utf8")).toBe(sshConfigSentinel);
-        expect(statSync(configPath!).mode & 0o777).toBe(0o600);
-        return {
-          ...shellResult,
-          exitCode: 1,
-          stderr: `credential=${SECRET_SENTINEL}`,
-          stdout: "wrong reply",
-        };
+    const reduced = reduceOpenClawToolEvidence(
+      publicFetchSessionJsonLines({
+        isError: true,
+        payload: {
+          status: "error",
+          tool: "web_fetch",
+          error: `Web fetch failed (503): ${SECRET_SENTINEL}`,
+        },
       }),
-    } as unknown as HostCliClient;
-
+      "",
+      PUBLIC_FETCH_EXPECTATION,
+    );
+    const exec = vi.fn().mockImplementation(async (_sandbox, args) => ({
+      ...result,
+      stdout: args[0] === "node" ? "__NEMOCLAW_TOOL_EVIDENCE__=" + JSON.stringify(reduced) : "503",
+    }));
+    const sandbox = {
+      exec,
+      openshell: vi.fn().mockResolvedValue({ ...result, stdout: "Host openshell-test-sandbox" }),
+    } as unknown as SandboxClient;
+    const command = vi.fn().mockResolvedValue({ ...result, stdout: "wrong reply" });
     try {
       await expect(
-        runOpenClawAgentAssertion(host, sandbox, new ArtifactSink(artifactRoot), {
-          apiKey: SECRET_SENTINEL,
-          expected: "WEATHER_AGENT_OK",
-          label: "weather-agent",
-          persistCommandArtifacts: false,
-          prompt: "verify the weather curl path",
-          redactOutputInFailure: true,
-          sandboxName: "weather-sandbox",
-        }),
-      ).rejects.toThrow(/agent output omitted; exit=1/u);
-
-      expect(sandbox.openshell).toHaveBeenCalledWith(
-        ["sandbox", "ssh-config", "weather-sandbox"],
-        expect.objectContaining({ persistArtifacts: false }),
-      );
-      expect(readdirSync(temporaryRoot)).toEqual([]);
-      expect(existsSync(join(artifactRoot, "ssh"))).toBe(false);
-      const persistedActions = readdirSync(join(artifactRoot, "actions"))
-        .map((name) => readFileSync(join(artifactRoot, "actions", name), "utf8"))
+        runOpenClawAgentAssertion(
+          { command } as unknown as HostCliClient,
+          sandbox,
+          new ArtifactSink(fixtureRoot),
+          {
+            apiKey: SECRET_SENTINEL,
+            expected: "REFERENCE_AGENT_OK",
+            label: "c2",
+            prompt: "fetch",
+            sandboxName: "test-sandbox",
+            publicFetchExpectation: PUBLIC_FETCH_EXPECTATION,
+            persistCommandArtifacts: false,
+            redactOutputInFailure: true,
+          },
+        ),
+      ).rejects.toThrow("expected REFERENCE_AGENT_OK");
+      expect(command).toHaveBeenCalledOnce();
+      expect(exec).toHaveBeenCalledTimes(2);
+      expect(
+        JSON.parse(readFileSync(join(fixtureRoot, "actions/c2-attempt-1-reduced.json"), "utf8")),
+      ).toMatchObject({
+        webFetchDiagnostics: [{ httpStatus: 503, toolError: true, paired: true }],
+      });
+      expect(
+        JSON.parse(readFileSync(join(fixtureRoot, "actions/c2-separate-http-probe.json"), "utf8")),
+      ).toMatchObject({ httpStatus: 503, source: "separate-sandbox-curl-request" });
+      const files = readdirSync(join(fixtureRoot, "actions"))
+        .map((file) => readFileSync(join(fixtureRoot, "actions", file), "utf8"))
         .join("\n");
-      expect(persistedActions).not.toContain(SECRET_SENTINEL);
-      expect(sandbox.exec).not.toHaveBeenCalled();
+      expect(files).not.toContain(SECRET_SENTINEL);
+      expect(files).not.toContain("wrong reply");
     } finally {
-      vi.unstubAllEnvs();
-      rmSync(fixtureRoot, { force: true, recursive: true });
+      rmSync(fixtureRoot, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ["agent-failure", 0, "valid"],
+    ["reduced", 0, "valid"],
+    ["reducer-failure", 1, ""],
+    ["reducer-failure", 0, "invalid"],
+  ])(
+    "preserves recovery when %s persistence fails (exit %s, output %s)",
+    async (suffix, exitCode, output) => {
+      const result = {
+        artifacts: { result: "", stderr: "", stdout: "" },
+        command: [],
+        durationMs: 1,
+        exitCode: 0,
+        signal: null,
+        stderr: "",
+        stdout: "",
+        timedOut: false,
+      };
+      const reduced = reduceOpenClawToolEvidence(
+        publicFetchSessionJsonLines(),
+        "",
+        PUBLIC_FETCH_EXPECTATION,
+      );
+      const writeJson = vi
+        .fn()
+        .mockImplementation((path: string) =>
+          path.endsWith(`-${suffix}.json`)
+            ? Promise.reject(new Error(SECRET_SENTINEL))
+            : Promise.resolve(),
+        );
+      const sandbox = {
+        openshell: vi.fn().mockResolvedValue({ ...result, stdout: "Host openshell-test-sandbox" }),
+        exec: vi.fn().mockResolvedValue({
+          ...result,
+          exitCode,
+          stdout:
+            output === "valid" ? "__NEMOCLAW_TOOL_EVIDENCE__=" + JSON.stringify(reduced) : output,
+        }),
+      } as unknown as SandboxClient;
+      const command = vi
+        .fn()
+        .mockResolvedValueOnce({ ...result, exitCode: 1, stderr: "scope upgrade pending approval" })
+        .mockResolvedValueOnce(result)
+        .mockResolvedValueOnce({
+          ...result,
+          stdout: JSON.stringify({
+            status: "ok",
+            result: { payloads: [{ text: "REFERENCE_AGENT_OK" }], meta: {} },
+          }),
+        });
+      vi.useFakeTimers();
+      try {
+        const assertion = runOpenClawAgentAssertion(
+          { command } as unknown as HostCliClient,
+          sandbox,
+          { writeJson } as unknown as ArtifactSink,
+          {
+            apiKey: SECRET_SENTINEL,
+            expected: "REFERENCE_AGENT_OK",
+            label: "c2",
+            prompt: "fetch",
+            sandboxName: "test-sandbox",
+            publicFetchExpectation: PUBLIC_FETCH_EXPECTATION,
+            persistCommandArtifacts: false,
+            redactOutputInFailure: true,
+          },
+        );
+        await Promise.all([
+          expect(assertion).resolves.toEqual({ reply: "REFERENCE_AGENT_OK" }),
+          vi.runAllTimersAsync(),
+        ]);
+        expect(command).toHaveBeenCalledTimes(3);
+        expect(command.mock.calls[1]?.[1]).toEqual(
+          expect.arrayContaining(["test-sandbox", "recover"]),
+        );
+        expect(writeJson).toHaveBeenCalledWith(
+          `actions/c2-attempt-1-${suffix}.json`,
+          expect.any(Object),
+        );
+        expect(writeJson).toHaveBeenCalledWith(
+          "actions/c2-agent-retry-evidence.json",
+          expect.objectContaining({
+            outcome: "passed-after-retry",
+            attempts: [
+              {
+                attempt: 1,
+                outcome: "failed",
+                failureClass: "transient-external",
+                reconciled: true,
+                retryScheduled: true,
+              },
+              { attempt: 2, outcome: "passed", retryScheduled: false },
+            ],
+          }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("rejects success when required tool evidence cannot be persisted", async () => {
     const result = {
@@ -111,8 +351,9 @@ describe("OpenClaw agent assertion", () => {
       timedOut: false,
     };
     const reduced = reduceOpenClawToolEvidence(
+      publicFetchSessionJsonLines(),
       "",
-      JSON.stringify({ type: "trace.artifacts", data: { finalStatus: "success" } }),
+      PUBLIC_FETCH_EXPECTATION,
     );
     const writeJson = vi
       .fn()
@@ -147,9 +388,10 @@ describe("OpenClaw agent assertion", () => {
           label: "c2",
           prompt: "fetch",
           sandboxName: "test-sandbox",
+          publicFetchExpectation: PUBLIC_FETCH_EXPECTATION,
           toolEvidence: {
             validate: validator,
-            project: projectUnavailableSearchToolEvidenceArtifact,
+            project: projectPersonalPublicFetchToolEvidenceArtifact,
           },
         },
       ),
@@ -174,7 +416,7 @@ describe("OpenClaw agent assertion", () => {
       exitCode: 0,
       signal: null,
       stderr: "",
-      stdout: "Host openshell-weather-sandbox",
+      stdout: "Host openshell-personal-sandbox",
       timedOut: false,
     };
     const sandbox = {
@@ -196,12 +438,12 @@ describe("OpenClaw agent assertion", () => {
       await expect(
         runOpenClawAgentAssertion(host, sandbox, new ArtifactSink(join(fixtureRoot, "artifacts")), {
           apiKey: SECRET_SENTINEL,
-          expected: "WEATHER_AGENT_OK",
-          label: "weather-agent",
+          expected: "PERSONAL_PUBLIC_FETCH_OK",
+          label: "personal-public-fetch",
           persistCommandArtifacts: false,
-          prompt: "verify the weather curl path",
+          prompt: "fetch the fixed public reference",
           redactOutputInFailure: true,
-          sandboxName: "weather-sandbox",
+          sandboxName: "personal-sandbox",
         }),
       ).rejects.toThrow(/failed to remove temporary OpenShell SSH configuration/u);
 
@@ -264,68 +506,84 @@ function replyFixture(reply: string, meta: Record<string, unknown> = {}) {
   };
 }
 
-describe("unavailable-search assertion wiring", () => {
-  it.each(["agent-failure", "failed-turn-trajectory"])(
-    "preserves scope recovery when %s diagnostics cannot be written",
-    async (suffix) => {
-      const reply = '{"searchStatus":"unavailable","installationDocumentation":null}';
+describe("weather reply assertion", () => {
+  it.each(["WEATHER_AGENT_OK", "\nWEATHER_AGENT_OK\n"])(
+    "accepts the exact weather reply with surrounding whitespace: %j",
+    async (reply) => {
       const f = replyFixture(reply);
-      const evidence = reduceOpenClawToolEvidence(
-        "",
-        JSON.stringify({ type: "trace.artifacts", data: { finalStatus: "success" } }),
-      );
-      f.sandbox.exec.mockResolvedValue({
-        ...f.result,
-        stdout: OPENCLAW_TOOL_EVIDENCE_MARKER + JSON.stringify(evidence),
-      });
-      f.host.command
-        .mockResolvedValueOnce({
-          ...f.result,
-          exitCode: 1,
-          stderr: "scope upgrade pending approval",
-        })
-        .mockResolvedValueOnce(f.result);
-      const failedPath = `actions/unavailable-search-attempt-1-${suffix}.json`;
-      const write = vi
-        .spyOn(f.artifacts, "writeJson")
-        .mockImplementation((path) =>
-          path === failedPath
-            ? Promise.reject(new Error(SECRET_SENTINEL))
-            : Promise.resolve("test-artifact"),
-        );
-      vi.useFakeTimers();
       try {
-        const assertion = runOpenClawAgentAssertion(
-          f.host as unknown as HostCliClient,
-          f.sandbox as unknown as SandboxClient,
-          f.artifacts,
-          {
-            ...f.options,
-            toolEvidence: {
-              validate: hasUnavailableSearchToolEvidence,
-              project: projectUnavailableSearchToolEvidenceArtifact,
+        await expect(
+          runOpenClawAgentAssertion(
+            f.host as unknown as HostCliClient,
+            f.sandbox as unknown as SandboxClient,
+            f.artifacts,
+            {
+              ...f.options,
+              expected: "WEATHER_AGENT_OK",
+              label: "weather",
+              finalReplyContract: "exact-token",
+              collectToolEvidenceOnFailure: true,
             },
-          },
-        );
-        await Promise.all([
-          expect(assertion).resolves.toEqual({ reply, toolEvidence: evidence }),
-          vi.runAllTimersAsync(),
-        ]);
-        expect(write).toHaveBeenCalledWith(failedPath, expect.any(Object));
-        expect(f.host.command).toHaveBeenCalledTimes(3);
-        expect(f.host.command.mock.calls[1]).toEqual([
-          "node",
-          expect.arrayContaining(["test", "recover"]),
-          expect.any(Object),
-        ]);
+          ),
+        ).resolves.toMatchObject({ reply: reply.trim() });
+        expect(f.host.command).toHaveBeenCalledTimes(1);
+        expect(f.sandbox.exec).not.toHaveBeenCalled();
       } finally {
-        vi.useRealTimers();
-        write.mockRestore();
         rmSync(f.root, { force: true, recursive: true });
       }
     },
   );
 
+  it.each([
+    {
+      caseName: "tool-call markup instead of execution",
+      reply: '<<<tool_call tool="exec" args={"command":"printf WEATHER_AGENT_OK"}>>>',
+      visible: '<<<tool_call tool="exec" args={"command":"printf WEATHER_AGENT_OK"}>>>',
+    },
+    {
+      caseName: "a printed command with a fabricated final token",
+      reply: "printf WEATHER_AGENT_OK",
+      visible: "WEATHER_AGENT_OK",
+    },
+    {
+      caseName: "a missing final visible reply",
+      reply: "WEATHER_AGENT_OK",
+      visible: undefined,
+    },
+  ])("rejects $caseName and retains tool counts without retrying", async ({ reply, visible }) => {
+    const f = replyFixture(reply, { finalAssistantVisibleText: visible });
+    try {
+      await expect(
+        runOpenClawAgentAssertion(
+          f.host as unknown as HostCliClient,
+          f.sandbox as unknown as SandboxClient,
+          f.artifacts,
+          {
+            ...f.options,
+            expected: "WEATHER_AGENT_OK",
+            label: "weather",
+            finalReplyContract: "exact-token",
+            collectToolEvidenceOnFailure: true,
+          },
+        ),
+      ).rejects.toThrow("payload and final visible reply must contain only the expected token");
+      expect(f.host.command).toHaveBeenCalledTimes(1);
+      expect(f.sandbox.exec).toHaveBeenCalledTimes(1);
+      const reduced = JSON.parse(
+        readFileSync(
+          join(f.root, "artifacts", "actions", "weather-attempt-1-reduced.json"),
+          "utf8",
+        ),
+      );
+      expect(reduced).toMatchObject({ execCalls: 0, execResults: 0, toolCallCount: 0 });
+      expect(JSON.stringify(reduced)).not.toContain(SECRET_SENTINEL);
+    } finally {
+      rmSync(f.root, { force: true, recursive: true });
+    }
+  });
+});
+
+describe("unavailable-search assertion wiring", () => {
   it.each([
     {
       kind: "discovery",
@@ -543,7 +801,7 @@ describe("unavailable-search assertion wiring", () => {
     },
   );
 
-  it("collects reduced negative-path tool evidence", async () => {
+  it("reduces negative-path tool evidence without an expected fetch", async () => {
     const f = replyFixture('{"searchStatus":"unavailable","installationDocumentation":null}');
     const validator = vi.fn().mockReturnValue(true);
     try {
@@ -560,6 +818,7 @@ describe("unavailable-search assertion wiring", () => {
         },
       );
       expect(validator).toHaveBeenCalledWith(f.evidence);
+      expect(f.sandbox.exec.mock.calls[0]?.[1][2]).toContain("const expectedFetch = null");
     } finally {
       rmSync(f.root, { force: true, recursive: true });
     }
@@ -1034,5 +1293,77 @@ describe("reply evidence after replay-risk rejection", () => {
     } finally {
       rmSync(f.root, { force: true, recursive: true });
     }
+  });
+});
+
+describe("public fetch failure probe", () => {
+  it.each([503, 200])(
+    "records a separate HTTP %s without retaining response content",
+    async (httpStatus) => {
+      const writeJson = vi.fn();
+      const exec = vi.fn().mockResolvedValue({
+        exitCode: 0,
+        signal: null,
+        timedOut: false,
+        stdout: String(httpStatus),
+        stderr: SECRET_SENTINEL,
+      });
+      await capturePublicFetchFailureProbe(
+        { exec } as unknown as SandboxClient,
+        { writeJson } as unknown as ArtifactSink,
+        "test-sandbox",
+        "c2",
+        "https://www.wikidata.org/w/api.php?test=private",
+      );
+      expect(exec).toHaveBeenCalledWith(
+        "test-sandbox",
+        expect.arrayContaining(["--proto", "=https", "--output", "/dev/null", "--max-time", "15"]),
+        expect.objectContaining({ persistArtifacts: false, timeoutMs: 20_000 }),
+      );
+      expect(writeJson).toHaveBeenCalledWith(
+        "actions/c2-separate-http-probe.json",
+        expect.objectContaining({ source: "separate-sandbox-curl-request", httpStatus }),
+      );
+      expect(JSON.stringify(writeJson.mock.calls)).not.toContain(SECRET_SENTINEL);
+      expect(JSON.stringify(writeJson.mock.calls)).not.toContain("?test=private");
+    },
+  );
+
+  it.each([false, true])(
+    "preserves the assertion when probe persistence fails (transport failure: %s)",
+    async (transportFailure) => {
+      const writeJson = vi.fn().mockRejectedValue(new Error(SECRET_SENTINEL));
+      const exec = transportFailure
+        ? vi.fn().mockRejectedValue(new Error(SECRET_SENTINEL))
+        : vi.fn().mockResolvedValue({ exitCode: 0, signal: null, timedOut: false, stdout: "503" });
+      await expect(
+        capturePublicFetchFailureProbe(
+          { exec } as unknown as SandboxClient,
+          { writeJson } as unknown as ArtifactSink,
+          "test-sandbox",
+          "c2",
+          "https://www.wikidata.org/",
+        ),
+      ).resolves.toBeUndefined();
+      expect(exec).toHaveBeenCalledOnce();
+      expect(JSON.stringify(writeJson.mock.calls)).not.toContain(SECRET_SENTINEL);
+    },
+  );
+
+  it("records unavailable diagnostics without throwing the transport's sensitive message", async () => {
+    const writeJson = vi.fn();
+    const exec = vi.fn().mockRejectedValue(new Error(SECRET_SENTINEL));
+    await capturePublicFetchFailureProbe(
+      { exec } as unknown as SandboxClient,
+      { writeJson } as unknown as ArtifactSink,
+      "test-sandbox",
+      "c2",
+      "https://www.wikidata.org/",
+    );
+    expect(writeJson).toHaveBeenCalledWith(
+      "actions/c2-separate-http-probe.json",
+      expect.objectContaining({ unavailable: true }),
+    );
+    expect(JSON.stringify(writeJson.mock.calls)).not.toContain(SECRET_SENTINEL);
   });
 });
