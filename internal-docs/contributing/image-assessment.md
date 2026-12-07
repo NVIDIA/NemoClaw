@@ -195,28 +195,15 @@ It does not require or publish the final release's assessment reports, receipt, 
 The gate verifies the saved SPDX files against the mapping and the platform digests against the inventory.
 The monitor requires public GHCR packages and anonymous access to their image indexes before scanning.
 
-### Default-Branch Dispatcher
+### Manual Dispatch Before Cutover
 
-GitHub runs schedules from the default branch.
-While `main` is the default, its scheduled job can call the reviewed controller with:
+GitHub runs schedules from the default branch. Before `v1` becomes default, dispatch its reviewed workflow manually:
 
-```yaml
-jobs:
-  monitor:
-    permissions:
-      attestations: read
-      contents: read
-      packages: read
-      security-events: write
-    uses: NVIDIA/NemoClaw/.github/workflows/v1-vulnerability-monitor.yml@<reviewed-full-commit-SHA>
+```sh
+gh workflow run v1-vulnerability-monitor.yml --repo NVIDIA/NemoClaw --ref v1
 ```
 
-Set the repository variable `V1_SECURITY_CONTROLLER_REVISION` to the same full commit.
-The caller supplies no inputs or secrets.
-Use a distinct concurrency group if the caller defines one.
-When the branch containing the controller becomes the default, its own schedule and manual dispatch use the same repository variable.
+Each run checks out its immutable triggering commit and uses that revision for the controller, exception policy, and evidence metadata. It does not depend on a repository variable or a separately pinned dispatcher.
+Until `v1` becomes the default branch, the cron entry on `v1` is inactive; after cutover, GitHub runs that same workflow daily at 07:13 UTC.
 
-The pinned commit supplies the controller and reviewed exception policy.
-To rotate policy, review the exceptions, update the pin and caller together, and dispatch the monitor.
-Verify that code scanning processes the report for the selected release.
-Publishing the next stable patch requires no pin or policy change.
+The selected stable release advances without a workflow or policy update. Review exception-policy changes normally, then dispatch the merged `v1` revision to verify code scanning processes the report.
