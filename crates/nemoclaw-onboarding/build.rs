@@ -7,14 +7,30 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[path = "../test-support/examples.rs"]
-mod examples;
+fn visit(directory: &Path, files: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            // Rebuild when an example directory gains or loses a file.
+            println!("cargo:rerun-if-changed={}", path.display());
+            visit(&path, files);
+        } else if matches!(
+            path.extension().and_then(|extension| extension.to_str()),
+            Some("yaml" | "yml")
+        ) {
+            files.push(path);
+        }
+    }
+}
 
 fn main() {
     let root = Path::new(&env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../examples");
     println!("cargo:rerun-if-changed={}", root.display());
+    let mut files = Vec::new();
+    visit(&root, &mut files);
+    files.sort();
     let mut tests = String::new();
-    for path in examples::deployment_files(&root, &[]) {
+    for path in files {
         let relative = path
             .strip_prefix(&root)
             .unwrap()

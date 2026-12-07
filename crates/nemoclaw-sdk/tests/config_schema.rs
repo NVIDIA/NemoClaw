@@ -180,7 +180,7 @@ fn input_schema_preserves_defaults_strict_objects_and_opaque_route_settings() {
 fn every_example_is_accepted_and_round_trips_without_changing_intent() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let paths = examples::deployment_files(&directory, &["gtc-dc"]);
+    let paths = examples::yaml_files(&directory);
     assert!(!paths.is_empty());
     for path in paths {
         let text = std::fs::read_to_string(&path).unwrap();
@@ -502,15 +502,11 @@ fn documented_parser_checks_remain_required_after_schema_validation() {
 fn example_discovery_includes_nested_yaml_and_yml_and_excludes_other_files() {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("nested/deeper")).unwrap();
-    let multi_tenancy = root.path().join("platforms/kubernetes/multi-tenancy");
-    std::fs::create_dir_all(&multi_tenancy).unwrap();
     let expected: std::collections::BTreeSet<_> = [
         "top.yaml",
         "top.yml",
         "nested/child.yaml",
         "nested/child.yml",
-        "nested/tenants.yaml",
-        "platforms/kubernetes/multi-tenancy/deployment.yaml",
         "nested/deeper/leaf.yaml",
         "nested/deeper/leaf.yml",
     ]
@@ -521,9 +517,8 @@ fn example_discovery_includes_nested_yaml_and_yml_and_excludes_other_files() {
     }
     std::fs::write(root.path().join("nested/readme.md"), "not a deployment").unwrap();
     std::fs::write(root.path().join("nested/deeper/data.json"), "{}").unwrap();
-    std::fs::write(multi_tenancy.join("tenants.yaml"), "tenants: []").unwrap();
     assert_eq!(
-        examples::deployment_files(root.path(), &[])
+        examples::yaml_files(root.path())
             .into_iter()
             .collect::<std::collections::BTreeSet<_>>(),
         expected

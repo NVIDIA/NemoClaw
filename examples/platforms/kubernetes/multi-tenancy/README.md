@@ -3,7 +3,7 @@
 
 # Managing Tenant Deployments on One Kubernetes Gateway
 
-Manage one Hermes assistant per team with a [tenant inventory](tenants.yaml) and a [shared deployment template](deployment.yaml). The inventory maps each team name to a permanent deployment UID and an OIDC subject. The walkthrough applies a separate NemoClaw deployment for each team. NemoClaw derives the workspace name from the UID. In managed workspace mode, OpenShell assigns each workspace its own Kubernetes namespace and storage.
+Manage one Hermes assistant per team with a [tenant inventory](../../../../docs/build-deploy/multi-tenancy/tenants.yaml) and a [shared deployment template](../../../../docs/build-deploy/multi-tenancy/deployment.yaml). The inventory maps each team name to a permanent deployment UID and an OIDC subject. The walkthrough applies a separate NemoClaw deployment for each team. NemoClaw derives the workspace name from the UID. In managed workspace mode, OpenShell assigns each workspace its own Kubernetes namespace and storage.
 
 ## Prerequisites
 
@@ -28,7 +28,7 @@ For a new installation, copy the inventory and shared template into a new privat
 ```bash
 mkdir -p .local
 mkdir .local/multi-tenancy
-cp examples/platforms/kubernetes/multi-tenancy/{tenants,deployment}.yaml .local/multi-tenancy/
+cp docs/build-deploy/multi-tenancy/{tenants,deployment}.yaml .local/multi-tenancy/
 cd .local/multi-tenancy
 ```
 

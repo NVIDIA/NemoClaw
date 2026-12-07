@@ -240,7 +240,7 @@ fn retarget(example: &Value, management: Management, key: &str) -> Value {
 fn every_example_is_authored_for_every_target_with_only_the_listed_edits() {
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut checked = 0;
-    for path in crate::examples::deployment_files(&directory, &["gtc-dc"]) {
+    for path in crate::examples::yaml_files(&directory) {
         let text = std::fs::read_to_string(&path).unwrap();
         // Onboarding templates are sparse; onboarding completes them.
         if Document::parse(text.as_bytes()).is_err() {

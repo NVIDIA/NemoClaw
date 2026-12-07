@@ -91,7 +91,7 @@ The [first-deployment tutorial](../docs/get-started/first-deployment.md) is a se
 
 ## Verification Status
 
-The SDK tests parse deployment YAML examples, check their schema, round-trip their intent, and compile their declared resources.
+The SDK tests parse YAML examples, check their schema, round-trip their intent, and compile their declared resources.
 Selected examples also have integration scenarios against fixtures; those results do not establish a live deployment or model response.
 Platform READMEs record existing live evidence and its environment limits.
 Unless a README identifies such evidence, treat live deployment and agent responses as unverified for that example.

@@ -9,7 +9,7 @@ mod api_integration;
 mod bundle;
 mod docker_desktop_publication;
 mod documentation_revision;
-#[path = "../../test-support/examples.rs"]
+#[path = "support/examples.rs"]
 mod examples;
 #[cfg(unix)]
 #[path = "../../test-support/executable.rs"]

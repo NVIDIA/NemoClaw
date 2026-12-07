@@ -27,7 +27,7 @@ Choose an example, copy it to your own deployment directory, and replace the val
 
 ## What Is Tested
 
-Unit tests check each NemoClaw deployment YAML here against the schema and compile it. The multi-tenancy walkthrough also uses an operator inventory.
+Unit tests check every YAML file here against the schema and compile it.
 Integration scenarios plan `hosted-nvidia.yaml` and `hosted-nvidia.tf`, and run `external-gateway.yaml` against a fake gateway.
 No CI job deploys these files to a cluster: the live kind suite deploys its own documents in [crates/nemoclaw-e2e/cases](../../../crates/nemoclaw-e2e/cases).
 
