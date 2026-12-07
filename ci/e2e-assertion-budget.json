@@ -20,11 +20,11 @@
       "nodeAssertions": 109,
       "namedAssertionHelpers": 433,
       "failCalls": 0,
-      "throwGuards": 50,
+      "throwGuards": 49,
       "objectFieldAssertions": 170,
-      "assertionPoints": 2040,
-      "generatedProbeBlocks": 87,
-      "generatedProbeConditions": 209
+      "assertionPoints": 2039,
+      "generatedProbeBlocks": 85,
+      "generatedProbeConditions": 207
     },
     "unique": {
       "expectCalls": 1720,
@@ -32,11 +32,11 @@
       "nodeAssertions": 132,
       "namedAssertionHelpers": 680,
       "failCalls": 1,
-      "throwGuards": 530,
+      "throwGuards": 529,
       "objectFieldAssertions": 253,
-      "assertionPoints": 3297,
-      "generatedProbeBlocks": 216,
-      "generatedProbeConditions": 723
+      "assertionPoints": 3296,
+      "generatedProbeBlocks": 214,
+      "generatedProbeConditions": 721
     },
     "fileMetricOrder": [
       "directExpectCalls",
@@ -54,7 +54,7 @@
       "test/e2e/live/channels-add-remove.test.ts": [40,90,40,92,0],
       "test/e2e/live/channels-stop-start.test.ts": [0,0,26,99,9],
       "test/e2e/live/cloud-onboard.test.ts": [22,24,22,24,1],
-      "test/e2e/live/common-egress-agent.test.ts": [27,63,29,71,6],
+      "test/e2e/live/common-egress-agent.test.ts": [27,62,29,70,4],
       "test/e2e/live/concurrent-gateway-ports.test.ts": [29,37,29,37,7],
       "test/e2e/live/cron-preflight-inference-local.test.ts": [3,8,3,8,0],
       "test/e2e/live/dashboard-remote-bind.test.ts": [23,22,23,24,9],
