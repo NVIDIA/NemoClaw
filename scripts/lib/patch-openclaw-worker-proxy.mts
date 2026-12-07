@@ -94,6 +94,19 @@ const ARCHIVE_TOOL_CATALOG_PATCHES = {
   ],
 } as const;
 
+const ARCHIVE_SQLITE_PROXY_PATCHES = [
+  PATCHES[0],
+  [
+    "async function assertExplicitProxyAllowed(Ot,Kt,Zt,_n,Dn){",
+    `async function assertExplicitProxyAllowed(Ot,Kt,Zt,_n,Dn){${OPENCLAW_EXPLICIT_PROXY_GUARD}/* nemoclaw: worker explicit proxy */`,
+  ],
+  [
+    "let ea=Jn===GUARDED_FETCH_MODE.STRICT&&isManagedProxyActive(),",
+    'let ea=Jn===GUARDED_FETCH_MODE.STRICT&&(isManagedProxyActive()||(process.env.OPENSHELL_SANDBOX === "1"&&!Di)),/* nemoclaw: worker strict proxy */',
+  ],
+  PATCHES[3],
+] as const;
+
 const ARCHIVE_PATCHES: Record<string, readonly (readonly [string, string])[]> = {
   "worker-chunk-CcNAmR8X.mjs": SPLIT_BACKUP_VERIFY_GUARDS,
   "worker-chunk-kgC3KwOH.mjs": SPLIT_BACKUP_RESTORE_GUARDS,
@@ -107,16 +120,7 @@ const ARCHIVE_PATCHES: Record<string, readonly (readonly [string, string])[]> = 
     WORKER_MANIFEST_GUARD,
     WORKER_MANIFEST_READ_BOUND,
     WORKER_NPM_EXTRACTION_GUARDS["sqlite-store.worker.mjs"],
-    PATCHES[0],
-    [
-      "async function assertExplicitProxyAllowed(Ot,Kt,Zt,_n,Dn){",
-      `async function assertExplicitProxyAllowed(Ot,Kt,Zt,_n,Dn){${OPENCLAW_EXPLICIT_PROXY_GUARD}/* nemoclaw: worker explicit proxy */`,
-    ],
-    [
-      "let ea=Jn===GUARDED_FETCH_MODE.STRICT&&isManagedProxyActive(),",
-      'let ea=Jn===GUARDED_FETCH_MODE.STRICT&&(isManagedProxyActive()||(process.env.OPENSHELL_SANDBOX === "1"&&!Di)),/* nemoclaw: worker strict proxy */',
-    ],
-    PATCHES[3],
+    ...ARCHIVE_SQLITE_PROXY_PATCHES,
     PATCHES[4],
     WORKER_ARCHIVE_DELETE_PATCHES["sqlite-store.worker.mjs"],
     ...ARCHIVE_TOOL_CATALOG_PATCHES["sqlite-store.worker.mjs"],
@@ -178,11 +182,13 @@ function nativeArchivePatches(moduleName: string): readonly (readonly [string, s
     ],
     "worker-chunk-A05CVh6v.mjs": [web("return l(n?c(i):u(i))", "i")],
   };
-  // The first four sqlite patches and the two omitted modules implement the
-  // retired proxy route. Keep upstream handshake, catalog, and deletion repairs.
+  // Retire only proxy expressions; preserve the archive and backup guards
+  // that precede them, including matched restore try/catch boundaries.
   const retained =
     moduleName === "sqlite-store.worker.mjs"
-      ? ARCHIVE_PATCHES[moduleName]!.slice(4)
+      ? ARCHIVE_PATCHES[moduleName]!.filter(
+          ([upstream]) => !ARCHIVE_SQLITE_PROXY_PATCHES.some(([retired]) => retired === upstream),
+        )
       : ["worker-chunk-CMCl78Z0.mjs", "worker-chunk-BS-ufNRt.mjs"].includes(moduleName)
         ? []
         : (ARCHIVE_PATCHES[moduleName] ?? []);

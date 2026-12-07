@@ -210,7 +210,8 @@ jobs:
         run: |
           env -u GH_TOKEN -u GITHUB_TOKEN NEMOCLAW_NON_INTERACTIVE=1 bash scripts/install-openshell.sh
           authority_dir="/usr/bin"
-          for component in openshell openshell-gateway openshell-sandbox; do
+          for component in openshell openshell-gateway openshell-sandbox \
+            openshell-driver-docker openshell-driver-podman openshell-driver-vm; do
             resolved="$(command -v "$component")"
             sudo install -o root -g root -m 0755 "$resolved" "$authority_dir/$component"
           done

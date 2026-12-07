@@ -6042,7 +6042,8 @@ jobs:
             bash scripts/install-openshell.sh
           openshell_install_root_is_complete() {
             local root="$1" component
-            for component in openshell openshell-gateway openshell-sandbox; do
+            for component in openshell openshell-gateway openshell-sandbox \
+              openshell-driver-docker openshell-driver-podman openshell-driver-vm; do
               [[ -f "$root/$component" && ! -L "$root/$component" && -x "$root/$component" ]] \
                 || return 1
             done
@@ -6055,7 +6056,8 @@ jobs:
             echo "::error::The pinned OpenShell installer did not replace its trusted reinstall sentinel." >&2
             exit 1
           fi
-          for component in openshell openshell-gateway openshell-sandbox; do
+          for component in openshell openshell-gateway openshell-sandbox \
+            openshell-driver-docker openshell-driver-podman openshell-driver-vm; do
             source="$install_root/$component"
             [[ -f "$source" && ! -L "$source" && -x "$source" ]]
             destination="/usr/bin/$component"
