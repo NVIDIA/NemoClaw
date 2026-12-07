@@ -15,6 +15,8 @@ The operator runs NemoClaw plan, apply, and destroy. Each tenant uses their own 
 
 ## Applying Both Deployments
 
+Start a dedicated Bash session in the repository root. Run all steps in that session so the workspace variables stay available.
+
 1. From the repository root, copy the same [deployment template](deployment.yaml) into two private directories.
 
    ```sh
@@ -32,15 +34,13 @@ The operator runs NemoClaw plan, apply, and destroy. Each tenant uses their own 
 4. Plan and apply each deployment with its own state directory. Stop if any command fails.
 
    ```sh
-   (
-     set -e
-     for team in team-a team-b; do
-       nemoclaw plan --non-interactive --state-dir "$team/state" "$team/deployment.yaml"
-       nemoclaw apply --non-interactive --state-dir "$team/state" --output json --progress off \
-         "$team/deployment.yaml" > "$team/apply.json"
-       jq -e '.outcome == "succeeded"' "$team/apply.json"
-     done
-   )
+   set -eo pipefail
+   for team in team-a team-b; do
+     nemoclaw plan --non-interactive --state-dir "$team/state" "$team/deployment.yaml"
+     nemoclaw apply --non-interactive --state-dir "$team/state" --output json --progress off \
+       "$team/deployment.yaml" > "$team/apply.json"
+     jq -e '.outcome == "succeeded"' "$team/apply.json"
+   done
    workspace_a=$(jq -er '.connection.workspace | strings | select(length > 0)' team-a/apply.json)
    workspace_b=$(jq -er '.connection.workspace | strings | select(length > 0)' team-b/apply.json)
    test "$workspace_a" != "$workspace_b"
@@ -105,8 +105,21 @@ jq -e '.status == "succeeded" and .result.status == "succeeded" and
 Keep the tenant profiles fixed and switch the workspace selectors. Both commands must fail with `sandbox not found`. The same sandbox name must remain reachable in each tenant's own workspace. If a cross-tenant command succeeds, check the profiles' OIDC roles and workspace memberships.
 
 ```sh
-openshell --gateway team-a --workspace "$workspace_b" sandbox exec -n assistant --no-tty --no-login-shell -- true
-openshell --gateway team-b --workspace "$workspace_a" sandbox exec -n assistant --no-tty --no-login-shell -- true
+expect_denied() {
+  local profile=$1 workspace=$2 output
+  if output=$(openshell --gateway "$profile" --workspace "$workspace" sandbox exec \
+      -n assistant --no-tty --no-login-shell -- true 2>&1); then
+    printf '%s unexpectedly accessed %s\n' "$profile" "$workspace" >&2
+    return 1
+  fi
+  if [[ $output != *'message: "sandbox not found"'* ]]; then
+    printf '%s\n' "$output" >&2
+    return 1
+  fi
+  printf '%s was denied access to %s\n' "$profile" "$workspace"
+}
+expect_denied team-a "$workspace_b"
+expect_denied team-b "$workspace_a"
 ```
 
 ## Removing the Deployments
@@ -116,9 +129,9 @@ Destroy deletes the selected deployment's workspace, sandbox, and associated wor
 Preview the removals with `nemoclaw plan --destroy --state-dir team-a/state` and `nemoclaw plan --destroy --state-dir team-b/state`. Review both plans before proceeding. Destroy Team A, then confirm Team B can still access its sandbox on the shared gateway. After the check succeeds, destroy Team B.
 
 ```sh
-nemoclaw destroy --state-dir team-a/state
-openshell --gateway team-b --workspace "$workspace_b" sandbox exec -n assistant --no-tty --no-login-shell -- true
-nemoclaw destroy --state-dir team-b/state
+nemoclaw destroy --state-dir team-a/state &&
+  openshell --gateway team-b --workspace "$workspace_b" sandbox exec -n assistant --no-tty --no-login-shell -- true &&
+  nemoclaw destroy --state-dir team-b/state
 ```
 
 The operator owns the external gateway's lifecycle. For retained volumes, follow the [storage cleanup guidance](../../../../docs/build-deploy/kubernetes.md#destroying-an-external-gateway-deployment).

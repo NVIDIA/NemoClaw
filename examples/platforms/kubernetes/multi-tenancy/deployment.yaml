@@ -22,13 +22,6 @@ spec:
       api: openai-completions
       endpoint: https://integrate.api.nvidia.com/v1
       credential: {env: NVIDIA_INFERENCE_API_KEY}
-  inferences:
-    chat:
-      routes:
-        - name: primary
-          providerRef: hosted-nvidia
-          overrides:
-            model: nvidia/nemotron-3.5-super-vl-120b-a12b
   sandboxes:
     assistant:
       image:
@@ -40,4 +33,9 @@ spec:
         kind: nvidia.fabric.hermes
       agent:
         name: main
-        inferenceRef: chat
+        inference:
+          routes:
+            - name: primary
+              providerRef: hosted-nvidia
+              overrides:
+                model: nvidia/nemotron-3.5-super-vl-120b-a12b
