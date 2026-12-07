@@ -117,7 +117,11 @@ export async function enforceMessagingChannelConflicts(
         for (const channel of incompleteChannels) {
           deps.error(`  Run '${target} channels add ${channel}' with its intended credentials.`);
         }
-        deps.error(`  Decline any rebuild offer during the refresh, then run '${target} rebuild'.`);
+        deps.error("  Decline any rebuild offer during the refresh.");
+        deps.error(`  Resolve all remaining peer conflicts before running '${target} rebuild'.`);
+        deps.error(
+          `  To keep a shared credential, resolve any other conflicts, then run '${target} channels add <channel> --force' interactively for that channel and accept the offered rebuild.`,
+        );
       } else {
         deps.error("  Provide the intended channel credentials and rerun onboarding.");
       }

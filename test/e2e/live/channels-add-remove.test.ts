@@ -412,7 +412,7 @@ test(
         "channels add telegram registers the bridge and saves the allowed IDs and mention setting",
         "post-add rebuild reuses the gateway-stored inference credential when COMPATIBLE_API_KEY is absent",
         "an unavailable Slack binding with a saved hash queues the Telegram change and preserves the running sandbox",
-        "standalone rebuild names the Slack refresh and rebuild commands and preserves the original sandbox while the binding is unavailable",
+        "standalone rebuild preserves the original sandbox and explains how to refresh Slack, resolve peer conflicts, or keep the shared Telegram credential through the offered rebuild",
         "the rebuild offered by a forced add replaces the sandbox and enables Telegram with a confirmed peer match",
         "the replacement OpenClaw agent completes a turn through the configured inference provider",
         "a subsequent standalone rebuild refuses that same match before replacing the sandbox",
@@ -586,7 +586,10 @@ test(
     );
     const registryTarget = `NEMOCLAW_GATEWAY_PORT=8080 nemoclaw ${SANDBOX_NAME}`;
     expect(incompleteSlack).toContain(`'${registryTarget} channels add slack'`);
-    expect(incompleteSlack).toContain(`'${registryTarget} rebuild'`);
+    expect(incompleteSlack).toContain(
+      `Resolve all remaining peer conflicts before running '${registryTarget} rebuild'.\n` +
+        `  To keep a shared credential, resolve any other conflicts, then run '${registryTarget} channels add <channel> --force' interactively for that channel and accept the offered rebuild.`,
+    );
     await refreshSlack("phase-3-refresh-slack");
     expectSlackAppBinding(messagingPlan(), true, "after refreshing Slack");
 

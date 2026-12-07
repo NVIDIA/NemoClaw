@@ -405,24 +405,48 @@ describe("channels add --force rebuild offer (#14072)", () => {
     expect(output()).toContain("Sandbox 'bob' uses the same telegram credential");
   });
 
-  it("refuses a standalone rebuild when an unavailable Discord token retains its hash", async () => {
-    vi.spyOn(ports, "GATEWAY_PORT", "get").mockReturnValue(9000);
-    vi.stubEnv("DISCORD_BOT_TOKEN", "intended-discord-token");
-    const plan = makePlan("alpha", {
-      channels: [discordChannel()],
-      credentialBindings: [{ ...discordBinding("local"), credentialAvailable: false }],
-    });
-    arrangeSandboxes(BOB_TELEGRAM, { schemaVersion: 1, plan });
-    rebuildRunsMessagingPreflight();
+  it.each([
+    {
+      channel: discordChannel(),
+      bindings: [{ ...discordBinding("local"), credentialAvailable: false }],
+    },
+    {
+      channel: slackChannel(),
+      bindings: slackBindings("local-bot", "local-app").map((binding) =>
+        binding.providerEnvKey === "SLACK_APP_TOKEN"
+          ? { ...binding, credentialAvailable: false }
+          : binding,
+      ),
+    },
+  ])(
+    "explains rebuild recovery when $channel.channelId is incomplete and Telegram is shared",
+    async ({ channel, bindings }) => {
+      vi.spyOn(ports, "GATEWAY_PORT", "get").mockReturnValue(9000);
+      vi.stubEnv("DISCORD_BOT_TOKEN", "intended-discord-token");
+      const plan = makePlan("alpha", {
+        channels: [channel, tgChannel()],
+        credentialBindings: [...bindings, tgBinding(BOB_TELEGRAM_HASH)],
+      });
+      arrangeSandboxes(BOB_TELEGRAM, { schemaVersion: 1, plan });
+      rebuildRunsMessagingPreflight();
 
-    await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
-      "Rebuild aborted: messaging channel conflict.",
-    );
-    expect(output()).toContain("credential hashes are unavailable for discord");
-    expect(output()).toMatch(
-      /NEMOCLAW_GATEWAY_PORT=9000 nemoclaw alpha channels add discord.*NEMOCLAW_GATEWAY_PORT=9000 nemoclaw alpha rebuild/su,
-    );
-  });
+      await expect(policyChannelDependencies.rebuildSandbox("alpha", ["--yes"])).rejects.toThrow(
+        "Rebuild aborted: messaging channel conflict.",
+      );
+      const target = "NEMOCLAW_GATEWAY_PORT=9000 nemoclaw alpha";
+      const refusal = output();
+      expect(refusal).toContain(`credential hashes are unavailable for ${channel.channelId}`);
+      expect(refusal).toContain(
+        `'${target} channels add ${channel.channelId}' with its intended credentials`,
+      );
+      expect(refusal).toContain(
+        `Resolve all remaining peer conflicts before running '${target} rebuild'`,
+      );
+      expect(refusal).toContain(
+        `run '${target} channels add <channel> --force' interactively for that channel and accept the offered rebuild`,
+      );
+    },
+  );
 
   it("offers the Telegram rebuild when a stopped Discord channel lacks a hash", async () => {
     const other = planEntry(
