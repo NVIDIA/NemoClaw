@@ -390,8 +390,15 @@ fn retained_cleanup() {
     assert_eq!(var("NEMOCLAW_HCL_PERSISTENT").as_deref(), Ok("true"));
     let document =
         Document::parse(fs::File::open(var("NEMOCLAW_HCL_DOCUMENT").unwrap()).unwrap()).unwrap();
-    nemoclaw_build::ci::live::remove_retained(|| Command::new("docker"), &document.metadata.uid)
-        .expect("retained Docker cleanup failed");
+    // A cancelled run's containers still run, and its gateway can have left sandboxes.
+    let force = var("NEMOCLAW_HCL_FORCE").as_deref() == Ok("true");
+    let (uid, workspace) = (&document.metadata.uid, document.workspace());
+    let owner = format!("label=nemoclaw.nvidia.com/uid={uid}");
+    let sandbox = format!("label=openshell.ai/sandbox-namespace={workspace}-gateway");
+    for filter in [sandbox, owner] {
+        nemoclaw_build::ci::live::remove_retained(|| Command::new("docker"), &filter, force)
+            .expect("retained Docker cleanup failed");
+    }
 }
 
 fn docker(args: &[&str]) -> String {

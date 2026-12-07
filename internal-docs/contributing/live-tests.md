@@ -227,9 +227,11 @@ groups. It waits without sending another interrupt: the worker may already
 have received one through its original group or CLI parent, and a second can
 force OpenTofu to abandon its state save. Destroy runs only after the
 supervisor confirms shutdown in `reports/processes.json`. A forced stop or
-missing receipt leaves shutdown unconfirmed and preserves the run. GitHub can
-forcibly terminate a manually cancelled supervisor before it confirms shutdown;
-that also requires recovery rather than an automatic destroy.
+missing receipt leaves shutdown unconfirmed and preserves the run, except after
+a cancellation on Station or Spark. GitHub kills a cancelled step's shell within
+10 seconds, so the step ends the supervisor's whole session, and Destroy removes
+that attempt's UID-labeled containers and its gateway's sandbox containers,
+running ones included, in place of SDK destroy.
 
 Destroy, model-cache recovery, and retained-resource removal have limits of
 five, two, and one minute, respectively. Missing or invalid deployment state
@@ -264,7 +266,8 @@ The case records cache availability and publication or release outcomes in
 mounting; uncertain mount state fails the case. Cache-enabled attempts require a
 fresh reports directory so retries cannot overwrite pending recovery records.
 A separate always-run cleanup attempts mount recovery only after SDK destroy
-and independent Docker cleanup succeed. A failed, cancelled, or timed-out
+and independent Docker cleanup succeed, or after a cancelled attempt's forced
+container removal. A failed, cancelled, or timed-out
 Destroy step preserves the mount for recovery. Its
 `reports/model-cache-cleanup.json` must confirm success. Recovery preserves live
 holders, container references, and mounts whose identity cannot be established.
