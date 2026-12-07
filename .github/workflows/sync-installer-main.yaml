@@ -50,6 +50,16 @@ jobs:
             const { owner, repo } = context.repo;
             const sourceSha = context.sha;
 
+            // Never let a rerun of an older workflow run roll orphan main back
+            // to superseded installer files.
+            const v0Ref = await github.rest.git.getRef({ owner, repo, ref: 'heads/v0' });
+            if (v0Ref.data.object.sha !== sourceSha) {
+              core.info(
+                `Triggering commit ${sourceSha.slice(0, 10)} is no longer the current v0 head (${v0Ref.data.object.sha.slice(0, 10)}); skipping stale sync.`
+              );
+              return;
+            }
+
             const readme = [
               '# NemoClaw Legacy Installer Branch (`main`)',
               '',
