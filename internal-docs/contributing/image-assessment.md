@@ -176,6 +176,8 @@ Repository writers and package administrators can still publish a draft or chang
 Release candidates run the same assessment report-only: the job attaches `assessment.json`, `assessment.sarif`, and `gate.json` to the private draft and warns, instead of failing, when the policy would block publication.
 The tag's Bake `release-agents` group supplies the production agent image names, leaving out `claude` ([image licenses](image-licenses.md#images-releases-dont-publish)); staging validates them and appends the proxy and runtime images.
 New harnesses join vulnerability coverage through that catalog, without a separate scanner allowlist or changes to Fabric's adapter contract.
+Pull-request image assessment (`CI / Images`) scans the candidate SBOMs and, when a published stable release exists, compares blocking findings against that release's saved SBOMs using the same advisory database: pre-existing upstream findings at the same or lower count do not deadlock unrelated pull requests, while any newly introduced blocking finding, extra copy, new image with blocking findings, or incomplete scan still fails the check.
+Final release staging and daily monitoring remain strictly full-fleet against reviewed digest-bound exceptions.
 
 SARIF lists only High and Critical findings: code scanning keeps 5,000 results per run, and a release has thousands of lower-severity findings.
 It identifies the saved SPDX artifact and logical package, without inventing source-code lines.
@@ -195,28 +197,15 @@ It does not require or publish the final release's assessment reports, receipt, 
 The gate verifies the saved SPDX files against the mapping and the platform digests against the inventory.
 The monitor requires public GHCR packages and anonymous access to their image indexes before scanning.
 
-### Default-Branch Dispatcher
+### Manual Dispatch Before Cutover
 
-GitHub runs schedules from the default branch.
-While `main` is the default, its scheduled job can call the reviewed controller with:
+GitHub runs schedules from the default branch. Before `v1` becomes default, dispatch its reviewed workflow manually:
 
-```yaml
-jobs:
-  monitor:
-    permissions:
-      attestations: read
-      contents: read
-      packages: read
-      security-events: write
-    uses: NVIDIA/NemoClaw/.github/workflows/v1-vulnerability-monitor.yml@<reviewed-full-commit-SHA>
+```sh
+gh workflow run v1-vulnerability-monitor.yml --repo NVIDIA/NemoClaw --ref v1
 ```
 
-Set the repository variable `V1_SECURITY_CONTROLLER_REVISION` to the same full commit.
-The caller supplies no inputs or secrets.
-Use a distinct concurrency group if the caller defines one.
-When the branch containing the controller becomes the default, its own schedule and manual dispatch use the same repository variable.
+Each run checks out its immutable triggering commit and uses that revision for the controller, exception policy, and evidence metadata. It does not depend on a repository variable or a separately pinned dispatcher.
+Until `v1` becomes the default branch, the cron entry on `v1` is inactive; after cutover, GitHub runs that same workflow daily at 07:13 UTC.
 
-The pinned commit supplies the controller and reviewed exception policy.
-To rotate policy, review the exceptions, update the pin and caller together, and dispatch the monitor.
-Verify that code scanning processes the report for the selected release.
-Publishing the next stable patch requires no pin or policy change.
+The selected stable release advances without a workflow or policy update. Review exception-policy changes normally, then dispatch the merged `v1` revision to verify code scanning processes the report.

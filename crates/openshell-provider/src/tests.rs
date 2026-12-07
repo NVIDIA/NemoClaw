@@ -107,6 +107,22 @@ fn active_policy_absence_and_drift_never_mean_sandbox_absence() {
     assert!(policy_matches(&reordered));
 }
 
+/// An observed policy matches whatever the order of its write grants, but a
+/// sandbox that runs as root or may reach an undeclared destination does not.
+#[test]
+fn policy_observation_ignores_grant_order_but_rejects_permission_changes() {
+    let mut observed = policy();
+    observed.filesystem.as_mut().unwrap().read_write.reverse();
+    assert!(policy_matches(&observed));
+    let mut root = observed.clone();
+    root.process.as_mut().unwrap().run_as_user = "0".into();
+    assert!(!policy_matches(&root));
+    observed
+        .network_policies
+        .insert("unexpected-egress".into(), Default::default());
+    assert!(!policy_matches(&observed));
+}
+
 #[test]
 fn mutation_identity_checks_reject_foreign_ownership_and_replacements() {
     let row = base(Some(metadata()), "workspace", false).unwrap();

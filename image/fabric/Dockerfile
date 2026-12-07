@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Move bun-LICENSE.md in versions.json to the release's commit with Bun.
+# Update the Bun archive, license and locked relink inputs in versions.json with BUN_IMAGE.
 ARG BUN_IMAGE=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 ARG NODE_IMAGE=node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
 ARG PYTHON_IMAGE=python:3.14.10-slim-trixie@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b
@@ -441,7 +441,67 @@ RUN mkdir -p /opt/opencode/adapters/typescript \
     done
 
 # Fabric's OpenCode adapter runs on Bun, so this image carries Bun instead of Node.js.
+# Bun's WebKit fork disables GitHub source archives. Assemble the JSC build tree
+# from the Git commit pinned by the verified Bun sources, including its CMake tests.
+FROM ${PYTHON_IMAGE} AS bun-relink-sources
+ARG SOURCE_DATE_EPOCH=1789516800
+RUN apt-get update && apt-get install -y --no-install-recommends git xz-utils
+COPY --from=sources --chmod=0644 /bun.tar.gz /bun-rust-src.tar.xz /icu4c-78.3-sources.tgz /out/
+COPY --from=sources --chmod=0644 \
+    /boringssl-4c9de21ff614bd65.tar.gz \
+    /brotli-27f9ec806f9750c6.tar.gz \
+    /cares-8567906d09282a91.tar.gz \
+    /hdrhistogram-89207ecaa5b6a22f.tar.gz \
+    /highway-b2dcc6002e95cc47.tar.gz \
+    /libarchive-1a3a126350c6e47f.tar.gz \
+    /libdeflate-9113bd7317ae5193.tar.gz \
+    /libjpeg-turbo-a7b6d7c73979a459.tar.gz \
+    /libspng-e6aca86c593b51ad.tar.gz \
+    /libwebp-2ced709f169b40bd.tar.gz \
+    /lolhtml-d63099fc6ce4f6e5.tar.gz \
+    /lshpack-57f11d39f91979cb.tar.gz \
+    /lsqpack-24fd48c0f630f603.tar.gz \
+    /lsquic-acb3719353df8d2c.tar.gz \
+    /mimalloc-139477488b3dc239.tar.gz \
+    /picohttpparser-f0abcbe6c6083ef3.tar.gz \
+    /rust-argon2-87c5404c7fc9aa9c.tar.gz \
+    /tinycc-e715321533b32b83.tar.gz \
+    /zlib-655c6ecdb6fc9cd5.tar.gz \
+    /zstd-e010993a24072468.tar.gz \
+    /out/tarballs/
+COPY image/fabric/dependency_sources.py /tools/
+RUN --mount=type=cache,target=/root/.cache/nemoclaw-crates \
+    set -eu; \
+    mkdir /bun; tar -xzf /out/bun.tar.gz -C /bun --strip-components=1; \
+    tar -xOf /out/bun-rust-src.tar.xz rust-src-nightly/rust-src/lib/rustlib/src/rust/library/Cargo.lock > /tmp/rust-library.lock; \
+    python3 /tools/dependency_sources.py --lock /bun/Cargo.lock --lock /tmp/rust-library.lock \
+        --cache /root/.cache/nemoclaw-crates --output /out/cargo-sources.tar.gz
+COPY --from=bun /usr/local/bin/bun /tools/bun
+COPY image/fabric/bun_npm_sources.py /tools/
+RUN cd /bun \
+    && archive_root=$(tar -tzf /out/bun.tar.gz | head -1) \
+    && revision=$(printf '%s' "$archive_root" | sed -n 's/^bun-\([[:xdigit:]]\{9\}\)[[:xdigit:]]\{31\}\/$/\1/p') \
+    && test -n "$revision" \
+    && test "$(/tools/bun --revision)" = "$(/tools/bun -p 'require("./package.json").version')+$revision" \
+    && /tools/bun -e 'console.log(JSON.stringify(process.argv.slice(1).map(p => Bun.JSONC.parse(require("fs").readFileSync(p, "utf8")))))' \
+        bun.lock src/node-fallbacks/bun.lock packages/bun-error/bun.lock > /tmp/npm-locks.json \
+    && python3 /tools/bun_npm_sources.py /out/npm < /tmp/npm-locks.json
+RUN set -eu; \
+    revision=$(sed -n 's/^export const WEBKIT_VERSION = "\([0-9a-f]\{40\}\)";$/\1/p' /bun/scripts/build/deps/webkit.ts); \
+    test "${#revision}" -eq 40; \
+    git init -q /webkit; cd /webkit; git remote add origin https://github.com/oven-sh/WebKit.git; \
+    git fetch --filter=blob:none --depth=1 origin "$revision"; \
+    git sparse-checkout set Source/JavaScriptCore Source/WTF Source/bmalloc Source/cmake Source/ThirdParty \
+        Tools/Scripts Tools/CMakeLibraries Tools/TestWebKitAPI icu .github/scripts; \
+    git checkout --detach FETCH_HEAD; test "$(git rev-parse HEAD)" = "$revision"; \
+    python3 -c 'import json; print(json.load(open("icu/source.json"))["sha256"], "/out/icu4c-78.3-sources.tgz")' | sha256sum --check; \
+    tar --exclude=.git --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 \
+        -I 'gzip -n' -cf /out/webkit.tar.gz .; \
+    printf '%s\n' "$revision" > /out/WEBKIT_REVISION
+
 FROM runtime-base AS opencode
+COPY --from=bun-relink-sources --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/bun/
+COPY image/fabric/BUN-SOURCES.md /opt/nemoclaw/source/bun/README.md
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 # Bun's image omits its license, which names the libraries Bun links statically.
 COPY --from=sources --chmod=0644 /bun-LICENSE.md /opt/nemoclaw/source/bun-LICENSE.md
