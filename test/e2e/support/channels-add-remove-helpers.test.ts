@@ -71,6 +71,7 @@ it("registers an active Telegram peer with the matching credential and removes i
   const token = "test-fake-telegram-peer-token";
   const cleanup = new CleanupRegistry();
   const peer = registerTelegramPeer(cleanup, token);
+  expect(registry.getSandboxAcrossGatewayRoots(peer, home)?.name).toBe(peer);
   expect(
     findChannelConflicts(
       "target",

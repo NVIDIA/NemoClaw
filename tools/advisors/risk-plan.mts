@@ -24,7 +24,6 @@ export const PR_E2E_TYPED_TARGET_IDS = ["ubuntu-repo-cloud-langchain-deepagents-
 const SANDBOX_LIFECYCLE_TARGET_ID = "sandbox-survival";
 
 const PR_E2E_TYPED_TARGET_ID_SET = new Set<string>(PR_E2E_TYPED_TARGET_IDS);
-const PR_E2E_PLANNING_OMITTED_JOB_IDS = new Set(["jetson-nvmap-gpu"]);
 export const PR_E2E_MANUAL_CONTROLLER_JOB_IDS = [
   "inference-routing",
   "managed-image-protected-runtime",
@@ -339,12 +338,6 @@ const FOCUSED_E2E_INVARIANTS = [
 
 export function isPrE2eTypedTargetId(value: string): boolean {
   return PR_E2E_TYPED_TARGET_ID_SET.has(value);
-}
-
-export function isPrE2ePlanningJob(value: string): boolean {
-  // Automatic PR planning cannot attest the operator-owned Jetson backend and hardware path.
-  // Remove this exclusion after that hardware gate produces trusted planning evidence.
-  return !PR_E2E_PLANNING_OMITTED_JOB_IDS.has(value);
 }
 
 export function isPrE2eManualControllerJob(value: string): boolean {
