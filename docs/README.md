@@ -87,11 +87,11 @@ Look up the interface contract of your source revision before adapting a command
 
 | Reader goal | Guide |
 |---|---|
-| Look up commands and options | [CLI](references/cli.md) |
+| Look up commands and options | [CLI](reference/cli.md) |
 | Look up configuration fields | [YAML Configuration Reference](reference/configuration.md) |
-| Compare harness descriptors and examples | [Fabric Harnesses](references/fabric-harnesses.md) |
-| Integrate with the Rust API or OpenTofu | [SDK](references/sdk.md), [Provider](references/provider.md) |
-| Check release guarantees | [Compatibility](references/compatibility.md) |
+| Compare harness descriptors and examples | [Fabric Harnesses](reference/fabric-harnesses.md) |
+| Integrate with the Rust API or OpenTofu | [SDK](reference/sdk.md), [Provider](reference/provider.md) |
+| Check release guarantees | [Compatibility](reference/compatibility.md) |
 
 ## Resources
 
@@ -100,7 +100,7 @@ Use these sources to find help, development status, currently documented limits,
 | Reader goal | Guide |
 |---|---|
 | Find version-matched documentation and reporting channels | [Project Resources](resources/resources.md) |
-| See how NemoClaw v0 builds documentation for coding agents | [Engineer Documentation for AI Agents (NemoClaw v0 Example)](https://github.com/NVIDIA/NemoClaw/blob/4649634639d2ddcb26b84cb34db63b2d4176a8a1/docs/resources/engineer-agentic-documentation.mdx) |
+| See how NemoClaw v0 builds documentation for coding agents | [Engineer Documentation for AI Agents (NemoClaw v0 Example)](https://github.com/NVIDIA/NemoClaw/blob/9e197055938fde927ed5d57ba5e00f200d74b626/docs/resources/engineer-agentic-documentation.mdx) |
 | Find unimplemented or unqualified paths | [Current Limits](resources/limits.md) |
 | Find what Agent Configs leaves to other components by design | [Out of Scope](resources/out-of-scope.md) |
 

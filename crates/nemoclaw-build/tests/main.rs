@@ -19,6 +19,7 @@ mod ci;
 mod ci_lifecycle;
 #[cfg(unix)]
 mod dependency_sources;
+mod diagnostics;
 #[path = "docs.rs"]
 mod docs;
 #[path = "fabric_cache.rs"]
@@ -34,6 +35,9 @@ mod hcl_cases;
 mod image_metadata;
 #[path = "images.rs"]
 mod images;
+#[cfg(unix)]
+mod pinned_rust_toolchain;
+mod protoc_environment;
 #[path = "qualify.rs"]
 mod qualify;
 #[path = "registry_metadata.rs"]
@@ -47,6 +51,8 @@ mod macos_signatures;
 mod release_bundles;
 #[cfg(unix)]
 mod release_gate;
+#[path = "release_notes.rs"]
+mod release_notes;
 #[path = "release_pins.rs"]
 mod release_pins;
 #[path = "schema.rs"]

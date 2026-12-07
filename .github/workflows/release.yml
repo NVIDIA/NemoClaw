@@ -114,7 +114,7 @@ jobs:
           token: ${{ github.token }}
       - name: Install the pinned SBOM generator
         id: syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.1
       # The image builds' pinned sources, as CI / Images saved them.
@@ -809,7 +809,7 @@ jobs:
           persist-credentials: false
       - name: Install the pinned SBOM generator
         id: syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.1
       - name: List the release images
@@ -925,6 +925,8 @@ jobs:
           PACKAGE: ${{ env.CI_PACKAGE }}
           SYFT: ${{ steps.syft.outputs.cmd }}
         run: |
+          # The notes open with the tag's support matrix and known issues.
+          cargo run --locked -q -p nemoclaw-build -- release-notes --tag "$TAG" > "$RUNNER_TEMP/support.md"
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           notes="$RUNNER_TEMP/notes.md"
           bundles="$RUNNER_TEMP/bundles"
@@ -934,6 +936,8 @@ jobs:
           cli="$RUNNER_TEMP/cli-bundles"
           {
             echo "Staged from \`$GITHUB_SHA\`. The agent and proxy images are the ones CI checked at \`$SOURCE\`."
+            echo
+            cat "$RUNNER_TEMP/support.md"
             echo
             echo '## CLI'
             echo
@@ -948,6 +952,8 @@ jobs:
             cat "$RUNNER_TEMP/cli-signing.md"
             echo
             echo '## Images'
+            echo
+            echo "See the [container source guide](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/image/SOURCES.md) for archive paths, build instructions, and base-image sources."
             echo
             echo "A Kubernetes sandbox names its agent image's metadata bundle in \`image.metadata\`; each one is attached to this release."
             echo
@@ -1198,6 +1204,23 @@ jobs:
             echo "::error::The draft's version-pins.json doesn't match the versions.json of $TAG and the images staging recorded."
             exit 1
           fi
+      # The controller renders the section again from the tag's files, as staging
+      # did, so a final release can't publish without its support matrix.
+      - name: Require the tag's support matrix in the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          CANDIDATE_REVISION: ${{ github.sha }}
+        run: |
+          dir="$RUNNER_TEMP/notes"
+          mkdir -p "$dir"
+          git worktree add --detach "$dir/candidate" "$CANDIDATE_REVISION"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$dir/body.md"
+          if ! cargo run --locked -q -p nemoclaw-build -- release-notes \
+            --tag "$TAG" --root "$dir/candidate" --check "$dir/body.md"; then
+            echo "::error::The draft's notes don't carry the support matrix and known issues that .github/RELEASE_SUPPORT.md renders at $TAG."
+            exit 1
+          fi
       - name: Assess the staged release
         id: gate
         uses: ./.github/actions/release-assessment
@@ -1261,14 +1284,6 @@ jobs:
           cargo run --locked -q -p nemoclaw-build --no-default-features -- release-verify-promotion \
             --expected "$inputs/inventory.json" --actual "$RUNNER_TEMP/observed-inventory.json"
           echo "images=$(jq -c '[.[] | {name, repository, digest: .index_digest}]' "$RUNNER_TEMP/observed-inventory.json")" >> "$GITHUB_OUTPUT"
-      - name: Attach the assessment evidence to the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/security-report/gate.json" \
-            "$RUNNER_TEMP/security-report/assessment.json" "$RUNNER_TEMP/security-report/assessment.sarif"
   # Only final releases are attested: Sigstore's log is public, and release
   # candidates and internal packages stay private (#13521).
   attest:
@@ -1327,4 +1342,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          reports=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '[.assets[].name | select(. == "assessment.json" or . == "assessment.sarif" or . == "gate.json")] | join("\n")')
+          if test -n "$reports"; then
+            echo "::error::Refusing to publish security assessment assets: $reports"
+            exit 1
+          fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

@@ -26,7 +26,7 @@ The following table lists what this guide builds and which deployments need each
 
 | Artifact | Build Host | Result | Needed By |
 |---|---|---|---|
-| [Native bundle](#building-a-native-bundle) | The client's platform, or another target with its toolchain | `dist/PLATFORM`, with the CLI in `dist/PLATFORM/bin` | Every deployment, through the CLI or the [Rust SDK](../references/sdk.md) |
+| [Native bundle](#building-a-native-bundle) | The client's platform, or another target with its toolchain | `dist/PLATFORM`, with the CLI in `dist/PLATFORM/bin` | Every deployment, through the CLI or the [Rust SDK](../reference/sdk.md) |
 | [Agent image](#building-agent-images) | Linux ARM64 or AMD64 engine, matching the sandbox host; includes Docker Desktop ARM64 for the macOS Hermes path | A local image such as `nc-fabric:openclaw`, selected by digest in `sandboxes.<name>.image.ref` | Every sandbox |
 | [Runtime image](#building-a-runtime-image) | Native Linux ARM64 or AMD64, matching the model host | A local image such as `nc-prototype-vllm:rust-v1`, selected by digest in `spec.services.<name>.image` | Deployments with a managed vLLM, Ollama, or llama.cpp service |
 
@@ -67,17 +67,9 @@ cargo ci tools
 ```
 
 The command also installs the test runner that `cargo ci` uses.
-`cargo ci` finds the installed compiler.
-Other Cargo commands, including the bundle builder, find only the compiler that `PROTOC` names or a `protoc` on `PATH`.
-If no `protoc` 36.2 is on `PATH`, set `PROTOC` to the installed compiler's absolute path:
-
-```sh
-export PROTOC="$PWD/.tools/protoc-36.2/bin/protoc"
-```
-
-In PowerShell, set `$env:PROTOC = "$PWD\.tools\protoc-36.2\bin\protoc.exe"` instead.
-Cargo runs build scripts in their package directories, so a relative path does not resolve.
-Another `protoc` 36.2 also works.
+Cargo commands run inside this checkout, including the bundle builder, use the installed compiler by default.
+The repository's Cargo configuration resolves its path from the checkout root, including when a build script runs in a package directory.
+To use another `protoc` 36.2, set `PROTOC` to its absolute path (`$env:PROTOC` in PowerShell); the explicit environment value overrides the default.
 
 ### Checking the Docker Image Store
 
@@ -217,7 +209,7 @@ Before you build an agent image, check the following:
 
 To build an agent image and select it, perform the following steps:
 
-1. Choose a harness name from the [harness matrix](../references/fabric-harnesses.md), such as `openclaw`, `hermes`, `pi`, or `deepagents`, or choose `agents` to build every harness.
+1. Choose a harness name from the [harness matrix](../reference/fabric-harnesses.md), such as `openclaw`, `hermes`, `pi`, or `deepagents`, or choose `agents` to build every harness.
 
    Both platforms build every harness in the Bake file's `HARNESSES` map.
    Releases do not include a `claude` image: it bundles Anthropic's proprietary Claude Code CLI, which NVIDIA cannot redistribute.
@@ -330,7 +322,7 @@ For the rest of the cluster procedure, refer to [Kubernetes deployment](kubernet
 ### Agent Image Contents
 
 Agent images share a Python 3.14.10 base without pip.
-Only OpenClaw, Hermes, and Pi add Node.js 26.13.1 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
+Only OpenClaw, Hermes, and Pi add Node.js 26.14.0 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
 Image qualification checks that interpreter against every Python adapter's declared version range in the pinned Fabric source.
 
 [The Bake file](../../docker-bake.hcl) selects the target platform, qualified harnesses, and named stages in the [shared agent Dockerfile](../../image/fabric/Dockerfile).
@@ -371,7 +363,7 @@ The following table lists the build command and local image for each service:
 
 To build a runtime image and select it, perform the following steps:
 
-1. For the Ollama or llama.cpp image, or for all three, place the licenses that those images retain, as `versions.json` pins them:
+1. Place the source files and licenses that the images copy, as `versions.json` pins them:
 
    ```sh
    cargo images fetch
@@ -456,7 +448,7 @@ For invalid input, the runtime reports its expected specification version and th
 
 To replace an image that fails these checks, perform the following steps:
 
-1. Rebuild the selected image from the bundle's source revision with its command from [building a runtime image](#building-a-runtime-image), such as `docker buildx bake vllm`, or `cargo images fetch` and then `docker buildx bake ollama`.
+1. Rebuild the selected image from the bundle's source revision: run `cargo images fetch`, then its command from [building a runtime image](#building-a-runtime-image), such as `docker buildx bake vllm`.
 2. Load the rebuilt image on the execution daemon.
 3. Update `spec.services.<name>.image` to the rebuilt image's digest.
 4. Keep the deployment state, and reapply.

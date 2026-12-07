@@ -49,6 +49,7 @@ spec:
         user_role: nemoclaw-development-user
         scopes_claim: scope
       openshell.drivers.kubernetes:
+        allow_driver_config: true
         image_pull_secrets:
           - agent-registry
   inferenceProviders:
@@ -69,6 +70,29 @@ spec:
         ref: nc-registry:5000/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
         metadata:
           env: NEMOCLAW_TEST_AGENT_METADATA
+      # The platform prepares private subdirectories; never mount the PVC root.
+      driverConfig:
+        kubernetes:
+          volumes:
+            - name: agent-data
+              persistent_volume_claim:
+                claim_name: assistant-data
+                read_only: false
+          containers:
+            agent:
+              volume_mounts:
+                - name: agent-data
+                  mount_path: /sandbox/artifacts
+                  sub_path: artifacts
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/workspace
+                  sub_path: workspace
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/.cache
+                  sub_path: cache
+                  read_only: false
       network:
         tier: isolated
         grants:
@@ -86,6 +110,29 @@ spec:
         ref: nc-registry:5000/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
         metadata:
           env: NEMOCLAW_TEST_AGENT_METADATA
+      # The platform prepares private subdirectories; never mount the PVC root.
+      driverConfig:
+        kubernetes:
+          volumes:
+            - name: agent-data
+              persistent_volume_claim:
+                claim_name: researcher-data
+                read_only: false
+          containers:
+            agent:
+              volume_mounts:
+                - name: agent-data
+                  mount_path: /sandbox/artifacts
+                  sub_path: artifacts
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/workspace
+                  sub_path: workspace
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/.cache
+                  sub_path: cache
+                  read_only: false
       network:
         tier: isolated
         grants:

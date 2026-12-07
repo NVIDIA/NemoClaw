@@ -22,6 +22,8 @@ pub(super) struct ConnectedOpenShellGateway {
     pub(super) client: Arc<OpenShellClient>,
     pub(super) secrets: Arc<dyn Secrets>,
     pub(super) services: Arc<dyn Services>,
+    /// How long a create whose outcome is unknown is sent again.
+    pub(super) retry_window: Duration,
 }
 
 /// Whether a sandbox has finished starting.
@@ -212,6 +214,7 @@ impl ConnectedOpenShellGateway {
             client: Arc::new(nemoclaw_openshell::client(connection, credentials)?),
             secrets,
             services,
+            retry_window: crate::creation::RETRY_WINDOW,
         })
     }
     pub(super) fn request<T>(&self, value: T) -> Request<T> {

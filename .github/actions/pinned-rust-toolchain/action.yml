@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+name: Keep only the pinned Rust toolchain
+description: On a GitHub-hosted runner, install the toolchain that rust-toolchain.toml pins, make it the default, and remove the others before rust-cache computes its keys.
+runs:
+  using: composite
+  steps:
+    # rust-cache keys its caches on the version of every installed toolchain,
+    # and GitHub-hosted images preinstall a stable toolchain that changes
+    # between image releases, so a job on a newer image missed the caches that
+    # the same pinned compiler built. The pinned toolchain also becomes the
+    # default for Cargo calls outside the checkout. Leased and other
+    # self-hosted machines keep their toolchains between jobs.
+    - name: Remove the Rust toolchains that rust-toolchain.toml doesn't pin
+      shell: bash
+      run: |
+        [ "$RUNNER_ENVIRONMENT" = github-hosted ] || exit 0
+        rustup toolchain install --no-self-update
+        pinned=$(rustup show active-toolchain)
+        pinned=${pinned%% *}
+        rustup default "$pinned"
+        toolchains=$(rustup toolchain list --quiet)
+        for toolchain in $toolchains; do
+          if [ "$toolchain" != "$pinned" ]; then
+            rustup toolchain uninstall "$toolchain"
+          fi
+        done

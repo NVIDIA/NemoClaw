@@ -5,8 +5,9 @@
   ],
   "environment": {
     "ADAPTER_PYTHON": "/opt/fabric/bin/python",
+    "FABRIC_HOST_SOCKET": "/tmp/fabric.sock",
     "HOME": "/sandbox",
-    "TMPDIR": "/sandbox/tmp",
+    "TMPDIR": "/tmp",
     "XDG_CACHE_HOME": "/sandbox/.cache",
     "NEMOCLAW_ANONYMOUS_API_KEY": "unused",
     "SSL_CERT_FILE": "/etc/ssl/certs/ca-certificates.crt",

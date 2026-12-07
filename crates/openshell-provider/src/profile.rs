@@ -505,10 +505,8 @@ impl ConnectedOpenShellGateway {
                 serde_json::to_string(&addresses).map_err(|_| ObservationError::Incomplete)?,
             );
         }
-        let response = self
-            .client
-            .raw_grpc()
-            .import_provider_profiles(self.request(proto::ImportProviderProfilesRequest {
+        let response = crate::creation::create(
+            proto::ImportProviderProfilesRequest {
                 workspace_scope: Some(proto::workspace_selector(&want["workspace"])),
                 profiles: vec![proto::ProviderProfileImportItem {
                     profile: Some(if api {
@@ -519,10 +517,15 @@ impl ConnectedOpenShellGateway {
                     source: "NemoClaw".into(),
                 }],
                 ..Default::default()
-            }))
-            .await
-            .map_err(|e| remote_error(&e))?
-            .into_inner();
+            },
+            self.retry_window,
+            remote_error,
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.import_provider_profiles(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         if !response.imported || response.profiles.len() != 1 {
             return Err(ObservationError::Incomplete);
         }

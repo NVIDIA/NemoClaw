@@ -17,7 +17,9 @@
 # its tests. Each binary's override in the contract profile in
 # .config/nextest.toml must use its test_seconds as the slow-timeout period.
 
-# Each of the two unit test partitions. Before the split, the whole suite took
+# Each unit test partition: three on Linux AMD64, two elsewhere. Two AMD64
+# partitions reached 30.4-31.7 s on December 4; three keep the 30 s limit.
+# Before the split, the whole suite took
 # 35 to 47 s on linux_amd64 in v1 runs from November 20 and 21, with the slowest
 # test at 5.3 s; split into two slices, the slowest of those runs would have
 # taken about 24 s per partition.
@@ -75,10 +77,12 @@ live-docker:
 # Its first apply pulled the pinned OpenShell and issuer images, about 12 s on
 # a fast network; the node now pulls them while the cluster is prepared. On
 # an arm64 workstation the case went from 103-126 s to 92-94 s, and from
-# 158.4 s to 128.6 s with 60 busy processes on its 20 cores.
+# 158.4 s to 128.6 s with 60 busy processes on its 20 cores. On November 24,
+# the development case took 147.4 s on linux_amd64 during v0.1.0-rc.10 (failed
+# at 140 s) but passed on retry at 111.6 s and 77.6 s; raised from 140 s.
 live-kind:
   wall_seconds: 240
-  test_seconds: 140
+  test_seconds: 160
 
 # Each provider's contract tests, measured on linux_amd64 and linux_arm64 in
 # two runs after providers and the fake OpenShell gateway set TCP_NODELAY.

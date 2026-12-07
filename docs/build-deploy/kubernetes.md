@@ -77,6 +77,11 @@ The cluster operator installs the following before the first apply, and NemoClaw
 
 [Current limits](../resources/limits.md#platforms-models-and-placement) lists the clusters and configurations that no test covers.
 
+OpenClaw 2026.11.13 refuses retained state beneath a group- or world-writable ancestor without sticky protection.
+If the workspace StorageClass gives `/sandbox` those permissions, prepare private PVC subdirectories and mount them beneath `/sandbox` through `driverConfig`, following [Keeping Agent Files on Mounted Volumes](state.md#keeping-agent-files-on-mounted-volumes).
+The [hosted inference example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.yaml) shows the workspace and artifact mounts; an arbitrary OpenShift UID also needs writable cache storage.
+This explicit layout replaces the default workspace mount, not the data in an existing volume. Plan data retention and any transfer before changing a deployment's mounts.
+
 NemoClaw reaches the cluster with the kubeconfig file and exact context that the target's `kubeconfig` and `context` name, or, when the target omits both, as the service account of [the pod that runs NemoClaw](#running-nemoclaw-in-a-pod).
 NemoClaw never selects a context for you: neither it nor its OpenTofu providers read `KUBECONFIG`, `~/.kube/config`, or their current context.
 If the kubeconfig runs an exec plugin, such as `aws` for EKS, list the variables it needs in the target's `environment`, such as `[AWS_PROFILE, AWS_REGION]`, because OpenTofu and its providers receive only those, the variables that the document's references name, and platform variables such as `PATH` and `HOME`.
@@ -161,7 +166,7 @@ From the directory holding `deployment.yaml`, follow these steps:
 
    Also set the document's other references, such as the example's `NVIDIA_INFERENCE_API_KEY`, and with the `oidc` profile, [a token](#authenticating-through-an-existing-oidc-issuer) in the variable that `token.env` names.
    For managed-oidc.yaml, set `NEMOCLAW_OPENCLAW_IMAGE_METADATA` and `NEMOCLAW_HERMES_IMAGE_METADATA` to the paths of `openclaw.metadata.json` and `hermes.metadata.json` instead of `NEMOCLAW_AGENT_IMAGE_METADATA`.
-   Plan and apply ask for an unset variable that they read, and with `--non-interactive` fail instead ([Credential Resolution](../references/cli.md#credential-resolution)).
+   Plan and apply ask for an unset variable that they read, and with `--non-interactive` fail instead ([Credential Resolution](../reference/cli.md#credential-resolution)).
 
 2. Preview the deployment with `nemoclaw plan --state-dir .local/kubernetes deployment.yaml`, and stop on an error.
 3. Apply it with `nemoclaw apply --state-dir .local/kubernetes deployment.yaml`.
@@ -169,8 +174,7 @@ From the directory holding `deployment.yaml`, follow these steps:
    If apply fails, such as with `Managed Kubernetes reconciliation is incomplete`, correct the cause and apply again with the same YAML, NemoClaw bundle, metadata bundles, and state directory.
 4. Check that apply lists each agent with a runtime under `Agents`.
    With `development`, skip the `openshell` commands printed there, because only NemoClaw can get a token for the gateway.
-   Without `expose`, plan and apply report the gateway as `not published`, and each NemoClaw command forwards its own local port to the gateway pod.
-   With `oidc` and no `expose`, the OpenShell CLI needs a port forward of your own, as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows.
+   Without `expose`, plan and apply report the gateway as `not published` and print no `nemoclaw osh` commands, because `nemoclaw osh` needs the gateway [published](#publishing-the-gateway-outside-the-cluster).
 
 ### Reaching the Gateway From the OpenShell CLI
 
@@ -181,9 +185,9 @@ Before you start, check the following:
 - Your identity provider has a client for the OpenShell CLI that accepts the sign-in redirect to `http://127.0.0.1` on any port, path `/callback`.
 - The host and the browser trust the CA that signed the issuer's certificate. Otherwise, set `SSL_CERT_FILE` to a PEM file holding it.
 
-`nemoclaw osh` needs the gateway [published with `expose`](#publishing-the-gateway-outside-the-cluster). Then:
+`nemoclaw osh` needs the gateway published: add `expose` to the YAML before the first plan, as [Publishing the Gateway Outside the Cluster](#publishing-the-gateway-outside-the-cluster) describes. Then:
 
-1. Run the `Register once:` command that plan and apply print, which signs in, as [Logging In to an OIDC Gateway](../references/cli.md#logging-in-to-an-oidc-gateway) describes.
+1. Run the `Register once:` command that plan and apply print, which signs in, as [Logging In to an OIDC Gateway](../reference/cli.md#logging-in-to-an-oidc-gateway) describes.
    It uses the issuer and audience from `openshell.gateway.oidc`, and OpenShell's default client ID, `openshell-cli`; add `--oidc-client-id` for another client.
 2. Run `nemoclaw osh --state-dir .local/kubernetes -- status`, and confirm that it reports the gateway as connected and authenticated.
    With only the `user_role` role, it reports `authorization denied`, because that check needs admin access.
@@ -360,7 +364,7 @@ Before the first plan, get the following from the gateway operator:
 
 | Item | Requirement |
 |---|---|
-| OpenShell | Exactly the version that your release's [`version-pins.json`](../references/compatibility.md#using-one-release-together) lists as `components.gateway.version`, or for a source build the `openshell` version in [`versions.json`](../../versions.json), with exactly one compute driver, `kubernetes`. |
+| OpenShell | Exactly the version that your release's [`version-pins.json`](../reference/compatibility.md#using-one-release-together) lists as `components.gateway.version`, or for a source build the `openshell` version in [`versions.json`](../../versions.json), with exactly one compute driver, `kubernetes`. |
 | Endpoint | An `https://` address that the host running `nemoclaw` can reach. NemoClaw accepts an `http://` endpoint only on a literal loopback address. |
 | TLS material | The CA certificate that signed the gateway's server certificate, unless a publicly trusted CA signed it, and a client certificate and key only when the gateway receives client certificates itself, not behind an ingress that terminates TLS. |
 | Token | For a gateway that authenticates with OIDC, an access token for its audience, with the role and scopes that [Preparing for Either Gateway](#preparing-for-either-gateway) lists. |
@@ -395,7 +399,7 @@ From the directory holding `deployment.yaml`, follow these steps:
    export INFERENCE_API_KEY="$(REPLACE_WITH_KEY_COMMAND)"
    ```
 
-   Plan and apply ask for an unset variable that they read, and with `--non-interactive` fail instead ([Credential Resolution](../references/cli.md#credential-resolution)).
+   Plan and apply ask for an unset variable that they read, and with `--non-interactive` fail instead ([Credential Resolution](../reference/cli.md#credential-resolution)).
 
 2. Preview the deployment with `nemoclaw plan --state-dir .local/kubernetes deployment.yaml`, and stop on an error.
 3. Apply it with `nemoclaw apply --state-dir .local/kubernetes deployment.yaml`, which prints the gateway's endpoint, the workspace, and the commands that [select them](../agents-inference/interfaces.md#selecting-the-gateway-and-workspace), with `REPLACE_WITH_PROFILE_NAME` in place of your OpenShell CLI profile.
@@ -488,7 +492,7 @@ Before the first agent request, check the following:
 | Port | NemoClaw checks only the endpoint's form, and OpenShell refuses the Kubernetes control-plane ports 2379, 2380, 6443, 10250, and 10255 when sandboxes connect, so serve the model on another port. |
 | Key | `credential` is optional and names the variable that holds the server's key where you run `nemoclaw`. OpenShell stores the key and adds it to sandbox requests, so give the server the same key from a Secret, as [Supplying the Key on Other Platforms](../agents-inference/inference.md#supplying-the-key-on-other-platforms) shows. The key crosses the cluster network over plain HTTP unless your network plugin or a service mesh encrypts Pod traffic. |
 | Model IDs | The host running `nemoclaw` usually cannot resolve cluster names, so onboarding cannot list the server's models: write the route's model ID yourself. |
-| Server | NemoClaw's vLLM and Ollama runtime images can run it, with the launch that `vllm_runtime` and `ollama_runtime` describe ([Direct OpenTofu Usage](../references/provider.md#direct-opentofu-usage)) and the readiness probes that [Supplying the Key on Other Platforms](../agents-inference/inference.md#supplying-the-key-on-other-platforms) gives. The vLLM image needs NVIDIA driver 580 or newer on the GPU nodes, which NemoClaw does not check. Ollama does not pull a model that a request names, so pull the route's model before the first request. |
+| Server | NemoClaw's vLLM and Ollama runtime images can run it, with the launch that `vllm_runtime` and `ollama_runtime` describe ([Direct OpenTofu Usage](../reference/provider.md#direct-opentofu-usage)) and the readiness probes that [Supplying the Key on Other Platforms](../agents-inference/inference.md#supplying-the-key-on-other-platforms) gives. The vLLM image needs NVIDIA driver 580 or newer on the GPU nodes, which NemoClaw does not check. Ollama does not pull a model that a request names, so pull the route's model before the first request. |
 
 [The GPU autoscaling example](../../examples/platforms/kubernetes/gpu-autoscaling/README.md) gives one sandbox per user a shared model Service that Kubernetes scales.
 
@@ -511,4 +515,4 @@ OpenShell deletes a sandbox whose pod has not started within five minutes, so ad
 ## Next Steps
 
 [Invoke an agent](../agents-inference/interfaces.md#invoking-an-agent) through the OpenShell CLI, which needs the `oidc` profile on a managed gateway.
-To declare a managed gateway in your own OpenTofu project instead, refer to [Managed Kubernetes Gateway](../references/provider.md#managed-kubernetes-gateway).
+To declare a managed gateway in your own OpenTofu project instead, refer to [Managed Kubernetes Gateway](../reference/provider.md#managed-kubernetes-gateway).

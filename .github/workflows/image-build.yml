@@ -15,6 +15,21 @@ on:
         description: Whether image inputs changed; otherwise the checks report without work.
         type: boolean
         required: true
+      scan:
+        description: Assess the selected PR images on both architectures.
+        type: boolean
+        default: false
+      scan-targets:
+        description: JSON array of release Bake targets or groups from impact analysis.
+        type: string
+        default: "[]"
+      reviewed-targets:
+        description: Affected release targets selected by the reviewed planner.
+        type: string
+        default: "[]"
+      controller:
+        description: Immutable controller revision for the PR assessment.
+        type: string
       push:
         description: Push the checked images to the per-commit package.
         type: boolean
@@ -23,11 +38,53 @@ on:
         description: The one package holding per-commit images, tagged <image>-<commit>-<arch>.
         type: string
         default: ghcr.io/nvidia/nemoclaw/v1-ci
-permissions:
-  contents: read
+# The caller grants package writes only for publication. The native image job
+# inherits that grant; all other jobs need only source access.
 jobs:
+  selection:
+    permissions:
+      contents: read
+    if: inputs.scan
+    runs-on: ubuntu-24.04
+    outputs:
+      agents: ${{ steps.targets.outputs.agents }}
+      runtimes: ${{ steps.targets.outputs.runtimes }}
+      runtime_builds: ${{ steps.targets.outputs.runtime_builds }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Expand selected release groups
+        id: targets
+        env:
+          PROPOSED: ${{ inputs.scan-targets }}
+          REVIEWED: ${{ inputs.reviewed-targets }}
+          BUILD: ${{ inputs.run }}
+          PLAN: ${{ inputs.plan }}
+        run: |
+          test "$PLAN" = success
+          # The proposed planner can add coverage and the reviewed selection supplies its minimum.
+          TARGETS=$(jq -cne --argjson reviewed "$REVIEWED" --argjson proposed "$PROPOSED" '($reviewed | arrays) + ($proposed | arrays) | unique')
+          jq -ne --argjson targets "$TARGETS" '$targets | type == "array" and all(.[]; test("^[a-z0-9][a-z0-9-]*$"))' > /dev/null
+          agents='[]' runtimes='[]'
+          if [[ $TARGETS != '[]' ]]; then
+            mapfile -t groups < <(jq -r '.[]' <<< "$TARGETS")
+            docker buildx bake --print "${groups[@]}" > selected.json
+            runtime_names=$(docker buildx bake --print runtimes | jq -ce '.group.runtimes.targets')
+            names=$(jq -ce --argjson groups "$TARGETS" '
+              . as $plan | [$groups[] as $g | ($plan.group[$g].targets // [$g])[]] | unique |
+              select(length > 0 and all(.[]; . as $name | ($plan.target[$name].tags | length) > 0))
+            ' selected.json)
+            agents=$(jq -c --argjson runtime "$runtime_names" '. - $runtime' <<< "$names")
+            runtimes=$(jq -c --argjson agents "$agents" '. - $agents' <<< "$names")
+          fi
+          builds=$runtimes
+          if [[ $BUILD == true ]]; then builds=$(jq -c '. + ["llama-cpp"] | unique' <<< "$builds"); fi
+          printf 'agents=%s\nruntimes=%s\nruntime_builds=%s\n' "$agents" "$runtimes" "$builds" >> "$GITHUB_OUTPUT"
   images:
-    name: ${{ matrix.platform }}
+    needs: selection
+    if: ${{ !cancelled() && (!inputs.scan || needs.selection.result == 'success') }}
+    name: Agent and proxy images / ${{ matrix.platform }}
     strategy:
       fail-fast: false
       matrix:
@@ -40,11 +97,10 @@ jobs:
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: write
     env:
       AGENT_PLATFORM: ${{ matrix.docker_platform }}
+      # Like the Rust caches, only v1 saves image layers; pull requests import them.
+      SAVE_GHA_CACHE: ${{ github.ref == 'refs/heads/v1' }}
     steps:
       - name: Require a successful validation plan
         env:
@@ -55,6 +111,14 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/containerd-store
         if: inputs.run
+      # cargo images compiles the build tool without the SDK, which needs
+      # neither protoc nor nextest. This job saves its dependencies on v1.
+      - uses: ./.github/actions/setup-rust
+        if: inputs.run
+        with:
+          platform: ${{ matrix.platform }}
+          cache-prefix: images-v1
+          tools: "false"
       # Image builds copy the remote files versions.json pins, which both
       # platforms download once per pin change.
       - name: Restore and save the verified image sources
@@ -73,26 +137,69 @@ jobs:
         run: |
           cargo test --locked -p nemoclaw-build --no-default-features --target-dir target/ci-runner --test integration bake::
           docker buildx bake --check dummy agents ollama-proxy
-      # cargo images builds the tool without the SDK, so the image job needs no protoc.
+      # Buildx reads the Actions cache service from these variables, which
+      # GitHub passes to actions but not to run steps.
+      - name: Expose the Actions cache to Buildx
+        if: inputs.run
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            for (const name of ["ACTIONS_CACHE_SERVICE_V2", "ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL", "ACTIONS_RUNTIME_TOKEN"]) {
+              if (process.env[name]) core.exportVariable(name, process.env[name]);
+            }
+      # Each image keeps its BuildKit layers in the Actions cache under
+      # images-TARGET-ARCH, which cargo images names for the images it builds.
       - name: Build and qualify the reference contract image
         if: inputs.run
         run: |
-          cargo images build --platform "$AGENT_PLATFORM" dummy
+          cache=(--gha-cache images)
+          if [ "$SAVE_GHA_CACHE" = true ]; then cache+=(--save-gha-cache); fi
+          cargo images build --platform "$AGENT_PLATFORM" "${cache[@]}" dummy
           cargo images qualify nc-fabric:dummy
+      # The checks reuse the stages that the reference and proxy images share
+      # with them; their own test steps aren't saved, so they run every time.
       - name: Check packaging and generic Fabric lifecycle
         if: inputs.run
-        run: docker buildx bake check
+        run: |
+          arch=${AGENT_PLATFORM#linux/}
+          docker buildx bake check \
+            --set "lint.cache-from=type=gha,scope=images-dummy-$arch" \
+            --set "unit-tests.cache-from=type=gha,scope=images-dummy-$arch" \
+            --set "reference-tests.cache-from=type=gha,scope=images-dummy-$arch" \
+            --set "proxy-tests.cache-from=type=gha,scope=images-ollama-proxy-$arch"
       - name: Build local images with installed Fabric metadata
         if: inputs.run
         run: |
-          cargo images build --platform "$AGENT_PLATFORM" agents
-          docker buildx bake ollama-proxy --load
+          cache=(--gha-cache images)
+          proxy="type=gha,scope=images-ollama-proxy-${AGENT_PLATFORM#linux/}"
+          bake=(--set "ollama-proxy.cache-from=$proxy")
+          if [ "$SAVE_GHA_CACHE" = true ]; then
+            cache+=(--save-gha-cache)
+            # mode=max keeps the proxy's Rust build stage, which the proxy tests reuse.
+            bake+=(--set "ollama-proxy.cache-to=$proxy,mode=max,ignore-error=true")
+          fi
+          cargo images build --platform "$AGENT_PLATFORM" "${cache[@]}" agents
+          docker buildx bake ollama-proxy --load "${bake[@]}"
       - name: Qualify the agent images
         if: inputs.run
         run: |
           docker buildx bake --print agents | jq -er '.target | to_entries[] | [.key, .value.tags[0]] | @tsv' > .build-image-list
           test -s .build-image-list
           cut -f2 .build-image-list | xargs cargo images qualify
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.scan && needs.selection.outputs.agents != '[]'
+        with:
+          ref: ${{ inputs.controller }}
+          path: reviewed-catalog
+          sparse-checkout: .github/actions/pr-image-sboms
+          persist-credentials: false
+      - name: Catalog the selected local images
+        if: inputs.scan && needs.selection.outputs.agents != '[]'
+        uses: ./reviewed-catalog/.github/actions/pr-image-sboms
+        with:
+          targets: ${{ needs.selection.outputs.agents }}
+          platform: ${{ matrix.docker_platform }}
+          artifact: pr-sboms-agents-${{ matrix.platform }}
       # Pushing doesn't change a digest: Docker's containerd store pushes the
       # manifest it built. A release promotes these digests. Until an
       # administrator creates the packages as internal, v1 pushes skip this.
@@ -112,7 +219,7 @@ jobs:
       - name: Install the pinned SBOM generator
         id: syft
         if: inputs.run && inputs.push && steps.packages.outputs.ready == 'true'
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.1
       - name: Push the checked images for this commit
@@ -149,21 +256,27 @@ jobs:
           echo >> "$GITHUB_STEP_SUMMARY"
           echo "Pushed $(wc -l < .build-image-list) images in $(( $(date +%s) - total )) s." >> "$GITHUB_STEP_SUMMARY"
           docker logout ghcr.io
-  # The llama.cpp runtime image builds beside the agent images, off their
-  # path, and runs its server's and the supervisor's version commands.
-  llama-cpp:
-    name: llama.cpp runtime / ${{ matrix.platform }}
-    if: inputs.run
+  # Each selected runtime builds beside the agent images on a separate native runner.
+  runtimes:
+    permissions:
+      contents: read
+    needs: selection
+    name: ${{ matrix.target }} runtime / ${{ matrix.platform }}
+    if: >-
+      !cancelled() && ((!inputs.scan && inputs.run) ||
+      (inputs.scan && needs.selection.result == 'success' && needs.selection.outputs.runtime_builds != '[]'))
     strategy:
       fail-fast: false
       matrix:
+        target: ${{ fromJSON(needs.selection.outputs.runtime_builds || '["llama-cpp"]') }}
+        platform: [linux_arm64, linux_amd64]
         include:
           - platform: linux_arm64
             runner: ubuntu-24.04-arm
           - platform: linux_amd64
             runner: ubuntu-24.04
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Require a successful validation plan
         env:
@@ -172,6 +285,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The images job saves the build tool's dependencies, which include its
+      # tests' dependencies.
+      - uses: ./.github/actions/setup-rust
+        with:
+          platform: ${{ matrix.platform }}
+          cache-prefix: images-v1
+          tools: "false"
+          save-cache: "false"
       # The images job saves them.
       - name: Restore the verified image sources
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -182,9 +303,129 @@ jobs:
         run: cargo images fetch
       # The classic image store loads the image; the containerd one's BuildKit
       # rejects rewrite-timestamp with unpack=false.
-      - name: Build the llama.cpp runtime image
-        run: docker buildx bake llama-cpp
+      - name: Build the runtime image
+        env:
+          TARGET: ${{ matrix.target }}
+        run: docker buildx bake "$TARGET"
       - name: Run the server's and the supervisor's version commands
+        if: matrix.target == 'llama-cpp'
         run: |
           docker run --rm --entrypoint /app/llama-server nc-prototype-llama-cpp:rust-v1 --version
           docker run --rm nc-prototype-llama-cpp:rust-v1 --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.scan && contains(fromJSON(needs.selection.outputs.runtimes), matrix.target)
+        with:
+          ref: ${{ inputs.controller }}
+          path: reviewed-catalog
+          sparse-checkout: .github/actions/pr-image-sboms
+          persist-credentials: false
+      - name: Catalog the selected runtime
+        if: inputs.scan && contains(fromJSON(needs.selection.outputs.runtimes), matrix.target)
+        uses: ./reviewed-catalog/.github/actions/pr-image-sboms
+        with:
+          targets: ${{ format('["{0}"]', matrix.target) }}
+          platform: ${{ matrix.platform == 'linux_arm64' && 'linux/arm64' || 'linux/amd64' }}
+          artifact: pr-sboms-${{ matrix.target }}-${{ matrix.platform }}
+  assess:
+    permissions:
+      contents: read
+    needs: [selection, images, runtimes]
+    if: >-
+      !cancelled() && inputs.scan && needs.selection.result == 'success' &&
+      (needs.selection.outputs.agents != '[]' || needs.selection.outputs.runtimes != '[]')
+    # Allow two minutes per release image and platform, plus scanner and database setup.
+    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.controller }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.controller != github.event.pull_request.base.sha
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: reviewed-policy
+          sparse-checkout: .github/security
+          persist-credentials: false
+      - name: Use the base exception policy during controller rollout
+        if: inputs.controller != github.event.pull_request.base.sha
+        run: cp reviewed-policy/.github/security/v1-vulnerability-exceptions.json .github/security/v1-vulnerability-exceptions.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pr-sboms-*
+          path: ${{ runner.temp }}/pr-sboms
+      - uses: ./.github/actions/prepare-grype
+        with:
+          token: ${{ github.token }}
+      - name: Build the assessment controller
+        run: cargo build --locked -q -p nemoclaw-build --no-default-features --target-dir "$RUNNER_TEMP/controller-build"
+      - name: Download latest stable release baseline SBOMs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGENTS: ${{ needs.selection.outputs.agents }}
+          RUNTIMES: ${{ needs.selection.outputs.runtimes }}
+        run: |
+          gh api --paginate 'repos/NVIDIA/NemoClaw/releases?per_page=100' \
+            --jq '.[] | {id,tag_name,draft,prerelease,published_at}' | jq -s . > "$RUNNER_TEMP/releases.json"
+          "$RUNNER_TEMP/controller-build/debug/nemoclaw-build" release-monitor-plan \
+            --releases "$RUNNER_TEMP/releases.json" > "$RUNNER_TEMP/supported.json"
+          tag=$(jq -r '.include[0].tag // empty' "$RUNNER_TEMP/supported.json")
+          if [[ -z "$tag" ]]; then
+            echo "No published stable v0.1 release; PR assessment runs strictly."
+            exit 0
+          fi
+          echo "Using published release $tag as PR assessment baseline."
+          baseline="$RUNNER_TEMP/baseline-sboms"
+          mkdir -p "$baseline"
+          gh release download "$tag" --repo NVIDIA/NemoClaw --dir "$baseline" \
+            --pattern inventory.json --pattern sboms.json
+          jq -r --argjson agents "$AGENTS" --argjson runtimes "$RUNTIMES" \
+            --slurpfile inv "$baseline/inventory.json" '
+            ($agents + $runtimes) as $wanted |
+            [$inv[0][] | select(.name as $n | $wanted | index($n) != null) | .repository] as $repos |
+            .[] | select(.reference as $ref | any($repos[]; . as $repo | $ref | startswith($repo + "@"))) | .asset
+          ' "$baseline/sboms.json" > "$RUNNER_TEMP/baseline-assets.txt"
+          patterns=()
+          while IFS= read -r asset; do
+            [[ -n "$asset" ]] && patterns+=(--pattern "$asset")
+          done < "$RUNNER_TEMP/baseline-assets.txt"
+          if (( ${#patterns[@]} > 0 )); then
+            gh release download "$tag" --repo NVIDIA/NemoClaw --dir "$baseline" "${patterns[@]}"
+          fi
+          echo "BASELINE_SBOMS_DIR=$baseline" >> "$GITHUB_ENV"
+      - name: Assess every planned image on both platforms
+        env:
+          AGENTS: ${{ needs.selection.outputs.agents }}
+          RUNTIMES: ${{ needs.selection.outputs.runtimes }}
+        run: |
+          bash .github/scripts/assess-pr-images.sh "$RUNNER_TEMP/grype-tool/grype" "$RUNNER_TEMP/grype-db" "$RUNNER_TEMP/controller-build/debug/nemoclaw-build"
+  required:
+    permissions:
+      contents: read
+    needs: [selection, images, runtimes, assess]
+    if: ${{ !cancelled() }}
+    name: ${{ matrix.platform }}
+    strategy:
+      matrix:
+        platform: [linux_arm64, linux_amd64]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the expected builds and assessment
+        env:
+          PLAN: ${{ inputs.plan }}
+          IMAGES: ${{ needs.images.result }}
+          SCAN: ${{ inputs.scan }}
+          SELECTION: ${{ needs.selection.result }}
+          EXPECT_SCAN: ${{ needs.selection.outputs.agents != '[]' || needs.selection.outputs.runtimes != '[]' }}
+          ASSESSMENT: ${{ needs.assess.result }}
+          EXPECT_RUNTIMES: ${{ inputs.run || (inputs.scan && needs.selection.outputs.runtimes != '[]') }}
+          RUNTIMES: ${{ needs.runtimes.result }}
+        run: |
+          test "$PLAN" = success
+          test "$IMAGES" = success
+          if [[ $EXPECT_RUNTIMES == true ]]; then test "$RUNTIMES" = success; fi
+          if [[ $SCAN == true ]]; then
+            test "$SELECTION" = success
+            if [[ $EXPECT_SCAN == true ]]; then test "$ASSESSMENT" = success; fi
+          fi

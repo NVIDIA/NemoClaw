@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../schemas/nemoclaw-v1alpha1.schema.json
+
+# Local Docker and an inference endpoint. Replace UID, images, and model.
+# Prepare plugin folders and dependencies before applying; see
+# docs/agents-inference/agents.md#configuring-plugins.
+# Replace my-plugin with each plugin's manifest identity and folder name.
+# Gateway permissions and volume labels: docs/build-deploy/state.md#keeping-agent-files-on-mounted-volumes.
+# For bundled plugins only, remove external settings and driverConfig mounts.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: plugins
+  uid: b8ed0269-c597-4b1a-8446-62d6f9685a15
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+    config:
+      openshell.drivers.docker:
+        allow_driver_config: true
+  inferenceProviders:
+    local:
+      provider: openai
+      endpoint: http://172.20.0.1:11446/v1
+  inferences:
+    chat:
+      routes:
+        - name: primary
+          providerRef: local
+          overrides:
+            model: qwen3:4b
+  sandboxes:
+    openclaw:
+      image:
+        ref: nc-fabric-openclaw@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      driverConfig:
+        docker:
+          mounts:
+            - type: volume
+              source: openclaw-plugins
+              target: /sandbox/plugins
+              read_only: true
+      harness:
+        kind: nvidia.fabric.openclaw
+        settings:
+          plugins:
+            bundled:
+              entries:
+                memory-core: {enabled: true}
+            external:
+              paths: [/sandbox/plugins/my-plugin]
+              entries:
+                my-plugin: {enabled: true, config: {}}
+      agent:
+        name: openclaw
+        inferenceRef: chat
+    hermes:
+      image:
+        ref: nc-fabric-hermes@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      driverConfig:
+        docker:
+          mounts:
+            - type: volume
+              source: hermes-plugins
+              target: /sandbox/plugins
+              read_only: true
+      harness:
+        kind: nvidia.fabric.hermes
+        settings:
+          plugins:
+            bundled:
+              entries:
+                security-guidance: {enabled: true}
+            external:
+              paths: [/sandbox/plugins/my-plugin]
+              entries:
+                my-plugin: {enabled: true, config: {}}
+      agent:
+        name: hermes
+        inferenceRef: chat

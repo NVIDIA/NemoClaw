@@ -125,11 +125,15 @@ The Purpose column names the product question that each field answers.
   | Command | Changes | `effect` |
   |---|---|---|
   | `apply` | Every change is `no-op` or `read` | `none` |
-  | `apply` | Every change is `create` only | `initial` |
+  | `apply` | Every change is `create` only, and one creates the deployment's workspace (`openshell_workspace.deployment`) | `initial` |
   | `apply` | Any other set of changes | `update` |
   | `destroy` | Any | `teardown` |
   | `onboard` | Not read, because `onboard` wrote the configuration | `authored` |
   | `apply` or `destroy` that fails or is cancelled | None returned | `other` |
+
+  Only an apply that creates the deployment sends `initial`.
+  An apply that creates resources again in a deployment whose workspace is already there, such as after a failed replacement removed the sandbox, sends `update`.
+  So does a retry after a first apply that failed once it had created the workspace.
 - For `failureStage`, the sender uses the last progress event that the command emitted before it failed:
 
   | Last event | `failureStage` |

@@ -9,7 +9,7 @@ Their download URLs and SHA-256 values are pinned in `versions.json`.
 | Archive | Source | Installed Component |
 | --- | --- | --- |
 | `ubrn-source.tgz` | The unmodified `uniffi-bindgen-react-native` 0.31.0-3 npm source package, Git revision `dcb5c4ab2350d57f6d26f5fa81a99c77ed86d449` | `@ubjs/node-linux-arm64-gnu` or `@ubjs/node-linux-x64-gnu` 0.31.0-3, including `runtimes/core` and `runtimes/napi` under MPL-2.0 |
-| `cua-driver-source.tar.gz` | `libs/cua-driver`, the repository license, and root package metadata from CUA revision `36987990b292537770fe2df3a9e6dee2ef43db2f` | `@trycua/cua-driver-linux-arm64-gnu` or `@trycua/cua-driver-linux-x64-gnu` 0.28.2, including the Rust SDK and modified MPL runtime |
+| `cua-driver-source.tar.gz` | `libs/cua-driver`, the repository license, and root package metadata from CUA revision `601c55558b5e298b6a11643f2c2efe20f7af48fd` | `@trycua/cua-driver-linux-arm64-gnu` or `@trycua/cua-driver-linux-x64-gnu` 0.37.0, including the Rust SDK and modified MPL runtime |
 
 The UBJS platform packages' npm metadata records the first revision.
 Both CUA platform packages' npm provenance statements identify the second revision.
