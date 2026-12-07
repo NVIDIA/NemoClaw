@@ -5,6 +5,10 @@
 # the sources context from `cargo images fetch`, as versions.json pins them.
 # llama.cpp's server-cuda13-b12679 image: CUDA 13.5, source af5c58347fdbc2cd19e65b278e81c8f528f8a175.
 FROM ghcr.io/ggml-org/llama.cpp@sha256:c848f84e705fd4bc5df770f1dc556314b5da0075d713268dea7ef07b55521c32
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=supervisor /nemoclaw-runtime /usr/local/bin/nemoclaw-runtime
 COPY --from=supervisor /supervisor-source.tar.gz /rust-COPYRIGHT-library.html /opt/nemoclaw/source/
 COPY --from=supervisor /Cargo.lock /opt/nemoclaw/source/supervisor/Cargo.lock

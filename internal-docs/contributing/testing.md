@@ -149,7 +149,7 @@ The default steps are `tools`, `fmt`, `clippy`, `build`, `test`, `schema`, `bund
 | Live | `cargo ci bundle`, then `cargo ci live-docker` or `cargo ci live-kind` | See [live tests](live-tests.md) |
 
 `cargo ci test` runs the tests not marked `#[ignore]` with the `ci` nextest profile, then the doctests, which nextest does not run.
-With `--partition`, such as `cargo ci test --partition slice:2/2`, it runs that nextest partition, and runs the doctests only in the first one; CI runs the unit tests in two partitions.
+With `--partition`, such as `cargo ci test --partition slice:2/2`, it runs that nextest partition, and runs the doctests only in the first one; CI runs the unit tests in three partitions on Linux AMD64 and two elsewhere.
 The `ci` profile runs at most eight tests concurrently, retries nothing, and finishes the remaining tests after a failure.
 
 The contract, integration, and live tests read `NEMOCLAW_TEST_BUNDLE`, the absolute path of a bundle.
@@ -457,7 +457,7 @@ The other jobs run on Ubuntu 24.04: executables built against an older glibc run
 
 Each platform in [CI / Bundle](../../.github/workflows/rust.yml) runs [one workflow](../../.github/workflows/bundle-platform.yml) on its own runners, whose job names start with their test layer:
 
-1. `Unit build and test` runs `cargo ci fmt`, `clippy`, `build`, `test --partition slice:1/2`, and `schema`; it runs `archive` only when contract, integration, or live jobs need the executables. On Linux, it runs `docker buildx version` before the tests, so the Bake tests' first Docker call doesn't spend their time limit reading the Docker CLI and Buildx from disk. At the same time, `Unit tests 2 of 2` builds the test executables on its own runner and runs `cargo ci test --partition slice:2/2`.
+1. `Unit build and test` runs `cargo ci fmt`, `clippy`, `build`, the first unit test partition, and `schema`; it runs `archive` only when contract, integration, or live jobs need the executables. On Linux, it runs `docker buildx version` before the tests, so the Bake tests' first Docker call doesn't spend their time limit reading the Docker CLI and Buildx from disk. At the same time, the other unit partitions build the test executables on separate runners. Linux AMD64 uses `slice:1/3`, `slice:2/3`, and `slice:3/3`; other platforms use `slice:1/2` and `slice:2/2`. Only the first partition runs doctests.
 2. When the plan selects a bundle, `Build bundle` runs `cargo ci bundle` on a separate runner at the same time. On Windows, where one runner compiles the bundle slower than the unit job runs, three `Build bundle` jobs for the CLI, the NemoClaw providers, and the OpenShell and Fabric providers instead compile their release executables in parallel with `cargo ci bundle --executables`, and `Build bundle tool` builds the build tool beside them. `Build bundle` then assembles them with `nemoclaw-build bundle --prebuilt`, which compiles nothing.
 3. When selected and the build and bundle jobs finish, `Contract tests N of M` and `Integration tests N of M` run their layers in partitions. On Linux, `Contract timing report` and `Integration timing report` then report each whole suite and check the binary budgets; `CI / Bundle` reports the macOS and Windows suites in `PLATFORM / Contract timing report` and `PLATFORM / Integration timing report`, on Ubuntu, after the platform's jobs finish.
 4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and `E2E Kubernetes (kind) tests` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU (rtx-pro-6000)` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
@@ -473,7 +473,7 @@ Manual runs are not cancelled; documentation and dependency pushes finish.
 
 ### Partitions
 
-Each platform runs the unit suite in two nextest slice partitions, the contract suite in one, and the integration suite in two, or three on Windows, each on its own runner with four test slots.
+Linux AMD64 runs the unit suite in three nextest slice partitions; other platforms use two. Each platform runs the contract suite in one, and the integration suite in two, or three on Windows, each on its own runner with four test slots.
 A slice partition deals the sorted test list round-robin, which spreads slow tests that sort next to each other across partitions.
 Adding or removing a test moves later tests to other partitions.
 
@@ -698,9 +698,9 @@ This avoids spending PR time saving caches scoped to individual pull requests.
 Dependency caches are keyed by platform and the Rust toolchain, manifests, lockfile, and build environment, rather than each source commit.
 rust-cache adds the version of every installed toolchain to that key, and GitHub-hosted runner images preinstall a stable toolchain that changes between image releases.
 On GitHub-hosted runners, the shared Rust setup and the shared planner therefore first remove every toolchain except the one `rust-toolchain.toml` pins and make that one the default, so a newer runner image restores the caches that the same compiler built; leased and other self-hosted runners keep their toolchains.
-The native build-and-test job, `Unit tests 2 of 2`, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
-Only the native build-and-test job writes that shared cache; `Unit tests 2 of 2` and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
-A key keeps its first save, and `Unit tests 2 of 2` finishes first, without the artifacts that the lint check compiles.
+The native build-and-test job, the other unit partitions, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
+Only the native build-and-test job writes that shared cache; the other unit partitions and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
+A key keeps its first save, and the other unit partitions finish first, without the artifacts that the lint check compiles.
 Both unit jobs set up Python before the shared Rust setup: `actions/setup-python` exports `PKG_CONFIG_PATH`, which `aws-lc-sys` watches, and a Cargo call that sees a different value than the cached build rebuilds `aws-lc-sys` and every crate that depends on it.
 The live suites' Docker, Kind, and HCL jobs compile nothing, so they restore no Rust cache.
 Documentation restores the bundle job's cache without saving one.
