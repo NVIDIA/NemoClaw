@@ -216,7 +216,3 @@ nemoclaw destroy --state-dir team-c/state
 ```
 
 The operator owns the external gateway's lifecycle. For retained volumes, follow the [storage cleanup guidance](../../../../docs/build-deploy/kubernetes.md#destroying-an-external-gateway-deployment).
-
-## Live Verification
-
-On single-node K3s `v1.37.1+k3s1` with OpenShell `0.1.10`, Agent Sandbox `1.0.3`, Keycloak `26.7.0`, and `local-path` storage, all three Hermes agents returned their requested text through NVIDIA Endpoints. Teams A and B retained their original workspace IDs, namespace UIDs, bound claims, volumes, and marker contents after the unchanged reapply and after adding Team C. OpenShell denied cross-tenant sandbox access in all six directions.
