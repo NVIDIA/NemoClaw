@@ -105,7 +105,21 @@ pub struct State {
     pub effects: usize,
     pub expected_bearer: Option<String>,
     pub conditional_updates: usize,
+    /// Lose the reply to the next provider registration or profile create
+    /// after the create is stored and its admission records its reply.
     pub lose_create: bool,
+    /// Lose every create reply, replays included, until cleared: a gateway
+    /// whose replies stop reaching the client.
+    pub lose_create_replies: bool,
+    /// Refuse request IDs on sandbox, provider, and profile creates before any
+    /// work, as a gateway without JWT or TLS key material does.
+    pub refuse_request_ids: bool,
+    /// The request ID each create carried, by method, in order; empty when it
+    /// carried none.
+    pub request_ids: Vec<(&'static str, String)>,
+    /// Creates answered with the reply their request ID's admission recorded.
+    pub replays: usize,
+    admissions: HashMap<(&'static str, String), Admission>,
     pub substitute_sandbox_after_create: Option<(&'static str, String)>,
     pub fail_after_create: Option<(&'static str, tonic::Code)>,
     pub lose_delete: bool,
@@ -695,7 +709,10 @@ impl tower::Service<http::Request<Body>> for Service {
                         }
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                     }
-                    let response = unary(request, state.clone(), create_sandbox).await;
+                    let response = unary(request, state.clone(), |state, request| {
+                        admitted(state, request, create_sandbox)
+                    })
+                    .await;
                     state.lock().unwrap().active_sandbox_creates -= 1;
                     response
                 }
@@ -736,13 +753,19 @@ impl tower::Service<http::Request<Body>> for Service {
                     .await
                 }
                 "/openshell.v1.OpenShell/CreateWorkspace" => {
-                    unary(request, state, create_workspace).await
+                    unary(request, state, |state, request| {
+                        admitted(state, request, create_workspace)
+                    })
+                    .await
                 }
                 "/openshell.v1.OpenShell/GetProviderProfile" => {
                     unary(request, state, get_profile).await
                 }
                 "/openshell.v1.OpenShell/ImportProviderProfiles" => {
-                    unary(request, state, import_profiles).await
+                    unary(request, state, |state, request| {
+                        admitted(state, request, import_profiles)
+                    })
+                    .await
                 }
                 "/openshell.v1.OpenShell/DeleteProviderProfile" => {
                     unary(request, state, delete_profile).await
@@ -754,7 +777,10 @@ impl tower::Service<http::Request<Body>> for Service {
                     .await
                 }
                 "/openshell.v1.OpenShell/CreateProvider" => {
-                    unary(request, state, create_provider).await
+                    unary(request, state, |state, request| {
+                        admitted(state, request, create_provider)
+                    })
+                    .await
                 }
                 "/openshell.v1.OpenShell/UpdateProvider" => {
                     unary(request, state, update_provider).await
@@ -785,6 +811,119 @@ impl tower::Service<http::Request<Body>> for Service {
             Ok(response)
         })
     }
+}
+/// A create's durable admission: its payload without the request ID, and the
+/// reply it recorded once it succeeded.
+struct Admission {
+    payload: Vec<u8>,
+    reply: Option<Vec<u8>>,
+}
+/// A create request that carries a request ID.
+trait Admitted: prost::Message + Default + PartialEq {
+    const METHOD: &'static str;
+    /// Whether the gateway needs key material to admit its request ID.
+    const PROTECTED: bool;
+    fn request_id(&mut self) -> &mut String;
+}
+macro_rules! admitted {
+    ($($request:ty => $method:literal, $protected:literal;)*) => {$(
+        impl Admitted for $request {
+            const METHOD: &'static str = $method;
+            const PROTECTED: bool = $protected;
+            fn request_id(&mut self) -> &mut String {
+                &mut self.request_id
+            }
+        }
+    )*};
+}
+admitted! {
+    p::CreateWorkspaceRequest => "CreateWorkspace", false;
+    p::ImportProviderProfilesRequest => "ImportProviderProfiles", true;
+    p::CreateProviderRequest => "CreateProvider", true;
+    p::CreateSandboxRequest => "CreateSandbox", true;
+}
+/// Whether `id` is a nonzero, hyphenated UUID, as the gateway requires.
+fn valid_request_id(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(index, c)| {
+            if [8, 13, 18, 23].contains(&index) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+        && id.chars().any(|c| c.is_ascii_hexdigit() && c != '0')
+}
+/// Run a create as the pinned gateway admits one (`mutation_replay`, 152c59d).
+/// With a request ID, the first attempt is admitted before it runs; another
+/// with the same ID gets the reply the admitted one recorded, a mismatch when
+/// its payload differs, or an uncertain outcome while the admitted one has no
+/// reply, which a failed one never gets. A lost reply is lost after the
+/// admission records it.
+fn admitted<Q: Admitted, A: prost::Message + Default>(
+    state: &mut State,
+    mut request: Q,
+    create: fn(&mut State, Q) -> Result<A, Status>,
+) -> Result<A, Status> {
+    use openshell_core::rpc_error::failed_precondition;
+    let id = std::mem::take(request.request_id()).to_ascii_lowercase();
+    state.request_ids.push((Q::METHOD, id.clone()));
+    let deliver = |state: &mut State, reply: A| {
+        // Only registration and profile creates take the next lost reply.
+        let lost = matches!(Q::METHOD, "CreateProvider" | "ImportProviderProfiles")
+            && std::mem::take(&mut state.lose_create);
+        if lost || state.lose_create_replies {
+            return Err(Status::unavailable("lost create reply secret"));
+        }
+        Ok(reply)
+    };
+    if id.is_empty() {
+        let reply = create(state, request)?;
+        return deliver(state, reply);
+    }
+    if !valid_request_id(&id) {
+        return Err(Status::invalid_argument(
+            "request_id must be a nonzero UUID",
+        ));
+    }
+    if Q::PROTECTED && state.refuse_request_ids {
+        return Err(failed_precondition(
+            "REQUEST_REPLAY_UNAVAILABLE",
+            "request_id on this method requires readable, stable gateway JWT or TLS private key material; no work was started by this call",
+        ));
+    }
+    let key = (Q::METHOD, id);
+    let payload = request.encode_to_vec();
+    if let Some(admission) = state.admissions.get(&key) {
+        // Like the gateway's fingerprint, the comparison ignores map order.
+        if Q::decode(admission.payload.as_slice()).ok().as_ref() != Some(&request) {
+            return Err(failed_precondition(
+                "REQUEST_ID_PAYLOAD_MISMATCH",
+                "request_id was already used with a different payload",
+            ));
+        }
+        let Some(reply) = &admission.reply else {
+            return Err(failed_precondition(
+                "REQUEST_OUTCOME_UNCERTAIN",
+                "request is admitted but has no confirmed replayable success; reconcile effects before starting a new request",
+            ));
+        };
+        let reply = A::decode(reply.as_slice()).expect("recorded reply");
+        state.replays += 1;
+        return deliver(state, reply);
+    }
+    state.admissions.insert(
+        key.clone(),
+        Admission {
+            payload,
+            reply: None,
+        },
+    );
+    let reply = create(state, request)?;
+    if let Some(admission) = state.admissions.get_mut(&key) {
+        admission.reply = Some(reply.encode_to_vec());
+    }
+    deliver(state, reply)
 }
 fn get_workspace(
     state: &mut State,
@@ -884,9 +1023,6 @@ fn create_provider(
     state.providers.insert(key, provider.clone());
     state.created_providers.push(provider.clone());
     state.created("provider");
-    if std::mem::take(&mut state.lose_create) {
-        return Err(Status::unavailable("lost create reply secret"));
-    }
     // OpenShell reports credential names with their values redacted.
     for value in provider.credentials.values_mut() {
         *value = "REDACTED".into();
@@ -1805,10 +1941,6 @@ fn import_profiles(
         profiles.push(profile);
     }
     state.created("provider_profile");
-    if state.lose_create {
-        state.lose_create = false;
-        return Err(Status::unavailable("lost reply"));
-    }
     Ok(p::ImportProviderProfilesResponse {
         imported: true,
         profiles,
