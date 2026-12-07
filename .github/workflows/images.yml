@@ -19,7 +19,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
-    if: github.event.action != 'edited' || github.event.changes.base.ref.from != ''
     # The shared planner also reads the per-commit image package.
     permissions:
       contents: read
@@ -28,7 +27,7 @@ jobs:
     with:
       full: ${{ github.event_name == 'workflow_dispatch' }}
   reviewed-plan:
-    if: github.event_name == 'pull_request' && github.base_ref == 'v1' && (github.event.action != 'edited' || github.event.changes.base.ref.from != '')
+    if: github.event_name == 'pull_request' && github.base_ref == 'v1'
     runs-on: ubuntu-24.04
     outputs:
       controller: ${{ steps.controller.outputs.revision }}
@@ -73,7 +72,7 @@ jobs:
   images:
     needs: [plan, reviewed-plan]
     # A failed planner must fail the required Build checks, not skip them.
-    if: ${{ !cancelled() && github.event_name != 'push' && (github.event.action != 'edited' || github.event.changes.base.ref.from != '') }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     name: Build
     permissions:
       contents: read
