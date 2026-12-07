@@ -66,6 +66,39 @@ run "reply" {
   }
 }
 
+# Exercise the namespace-assigned identity, not the image's UID 10001.
+run "private_storage" {
+  module {
+    source = "./command"
+  }
+
+  variables {
+    targets = {
+      for name in ["assistant", "researcher"] : name => {
+        sandbox = name
+        command = ["sh", "-ec", <<-EOT
+          test "$(id -u)" = 1000680000
+          umask 077
+          for directory in /sandbox/artifacts /sandbox/workspace /sandbox/.cache; do
+            file="$directory/nemoclaw-write-check"
+            printf 'writable' > "$file"
+            test "$(cat "$file")" = writable
+            rm "$file"
+          done
+          printf 'private-storage-writable\n'
+        EOT
+        ]
+        contains = "private-storage-writable\n"
+      }
+    }
+  }
+
+  assert {
+    condition     = length(output.failed) == 0
+    error_message = "The namespace UID cannot use each sandbox's private storage."
+  }
+}
+
 run "unchanged_plan" {
   module {
     source = "./cli"

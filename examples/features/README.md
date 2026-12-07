@@ -16,6 +16,8 @@ Build the selected harness images, copy the YAML, replace deployment identity an
 | [inline-inference.yaml](inline-inference.yaml) | Define a provider at its consuming route | One endpoint; one agent uses the inline provider without a shared definition. |
 | [inference-tuning.yaml](inference-tuning.yaml) | Select the Responses API and output-token limit | A compatible Responses endpoint and model; the agent receives the declared limit. |
 | [hermes-auth.yaml](hermes-auth.yaml) | Explicit Hermes API-key authentication | A compatible Nous endpoint and `NOUS_API_KEY`; Hermes uses the declared API-key method. |
+| [mcp.yaml](mcp.yaml) | Connect OpenClaw and Hermes to MCP | Local Docker and an existing unauthenticated Streamable HTTP server; creates a managed gateway. Replace the endpoint and allowed tool name. |
+| [plugins.yaml](plugins.yaml) | Configure bundled and external plugins | Local Docker, OpenClaw and Hermes images, and two prepared, approved volumes; creates a managed gateway. Replace the external plugin IDs and folders. |
 | [explicit-policy.yaml](explicit-policy.yaml) | Declare a sandbox network policy | The named endpoint and executable must match your workload; the sandbox receives the explicit policy. |
 | [web-search.yaml](web-search.yaml) | Share Brave web search across agents | Hermes images and `BRAVE_API_KEY`; two agents receive the shared search integration. Ask a search task to verify tool use. |
 | [application-container.yaml](application-container.yaml) | Run an application beside an agent | Managed Docker gateway, hosted inference, and your own application image exposing `/health`; first deploy the agent, copy its sandbox ID into the application settings, then reapply. |

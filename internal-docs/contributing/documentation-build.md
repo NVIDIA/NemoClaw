@@ -22,6 +22,7 @@ Publication does not qualify the procedures or product configurations they descr
 | [Fern CLI pin](../../fern/fern.config.json) | The exact CLI used locally and in CI |
 
 The [Cargo renderer](../../crates/nemoclaw-build/src/docs.rs) preserves code examples and license comments, removes the source H1 because Fern supplies the title, and converts file links to published routes.
+It keeps a link's query, such as `?language=linux` for selecting a tab, and rejects a query-only link because GitHub resolves it to the directory.
 It checks local files and Markdown heading anchors before replacing generated output.
 Links to examples, code, notices, and unpublished design pages point to GitHub at the build's commit.
 External URLs are retained without network validation.
@@ -54,7 +55,7 @@ Use the published release date for each subsequent entry.
 ## Validating Locally
 
 Complete the Rust and `protoc` prerequisites in [build.md](../../docs/build-deploy/build.md).
-Install Node.js 26.13.1 for the documentation tooling.
+Install Node.js 26.14.0 for the documentation tooling.
 Node runs main's imported generators and the pinned Fern CLI through `npx`; the application remains a Cargo workspace with no root npm package.
 The first Fern invocation downloads its npm dependencies.
 CI uses the same Node version and main's pinned reviewed-npm setup action.
@@ -131,8 +132,8 @@ Manual runs perform validation only.
 | Same-repository PR targeting `v1` with `FERN_TOKEN` | Isolated v1 product at `nvidia-preview-nemoclaw-v1-pr-N.docs.buildwithfern.com/nemoclaw/v1/home`, linked in the PR comment |
 | PR targeting another branch, fork PR, Dependabot PR, or PR without the token | Validation only |
 | Push to `v1` | Publish the official v1 staging site, then delete associated merged v1 PR previews |
-| Final `v0.1.<patch>` tag on a commit reachable from `origin/v1` | Publish the tagged guides to the [public v1 home](https://docs.nvidia.com/nemoclaw/v1/home) |
-| `v0.1.*` release candidate | Validate the docs. Publication waits for the final tag. |
+| Final `v0.<minor>.<patch>` tag, with minor 1 or later, on a commit reachable from `origin/v1` | Publish the tagged guides to the [public v1 home](https://docs.nvidia.com/nemoclaw/v1/home) |
+| `v0.*` tag with `-`, `+`, or `rc`, such as a release candidate | Validate the docs. Publication waits for the final tag. |
 | `v0.0.<patch>` tag on the v0 release branch | The v0 release workflow publishes v0. The v1 workflow does not run. |
 
 The [official v1 staging home](https://nvidia-nemoclaw-staging.docs.buildwithfern.com/nemoclaw/v1/home) uses the shared home layout. Its product selector links to NemoClaw v0.
@@ -151,8 +152,20 @@ Unmerged closed-PR previews require explicit deletion with the helper.
 4. Before cutting a final v1 tag, verify the v1 staging pages and the [pinned layout revision](../../fern/main-source.json). The public job builds from the tag and publishes only the v1 product. A v0 release uses its own source, tag, and publisher.
 
 Each v1 release updates the same public path, `https://docs.nvidia.com/nemoclaw/v1/`.
-For a documentation rollback, revert the relevant source/configuration change on `v1`, validate staging, and publish a new release tag through the same ancestry guard.
-Legacy routes on the hosted site have not been checked, and public rollback has not been rehearsed ([#12644](https://github.com/NVIDIA/NemoClaw/issues/12644)).
+To roll back or correct the published v1 documentation, use one of these paths:
+
+- **Republish an earlier release.** Open the `CD / Documentation` run for the last good final tag and choose **Re-run all jobs**. The `Release` job publishes that tag's content again. Do not rerun only `Release`, because the build tool artifact from Validate expires after one day.
+- **Publish a correction.** Revert the source or configuration change on `v1`, validate staging, and publish a new release tag. A new tag also starts the release staging workflow.
+- **Publish urgently from a workstation.** A documentation writer or Fern admin who is logged in to the Fern CLI can publish from a checkout of the final tag:
+
+  ```sh
+  GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.1.0 cargo run --locked -p nemoclaw-build -- fern public
+  ```
+
+  The command applies the same tag and `v1` ancestry checks as the workflow. Fern uses `FERN_TOKEN` when it is set and the CLI login otherwise.
+
+The v0.1.0 tag published through the workflow on 2026-12-04 ([run 47240147326](https://github.com/NVIDIA/NemoClaw/actions/runs/47240147326)), so a separate rollback rehearsal is not planned ([#15071](https://github.com/NVIDIA/NemoClaw/issues/15071)).
+Legacy routes on the hosted site have not been checked.
 Main's separate post-merge documentation-authoring bot is not part of this publishing workflow.
 
 ## Hosted Outputs and Release Verification

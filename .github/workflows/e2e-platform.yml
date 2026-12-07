@@ -47,10 +47,6 @@ on:
         description: Run the Docker and Kubernetes live suites; a run for the hardware cases alone skips them.
         type: boolean
         default: true
-      hcl-target:
-        description: With hcl-gpu, Live / HCL's hardware target, which runs on this platform.
-        type: string
-        default: rtx-pro-6000
       hcl-hosted:
         description: With hcl-gpu, also run the hosted cases in Live / HCL, as a manual run of the HCL cases does.
         type: boolean
@@ -205,10 +201,14 @@ jobs:
   # those runners too. Live / HCL selects the Station and Spark cases itself.
   gpu:
     name: E2E GPU
-    if: inputs.hcl-gpu && (inputs.hcl-target != 'rtx-pro-6000' || fromJSON(inputs.hcl-cases).runners.gpu[0] != null)
+    if: inputs.hcl-gpu && (inputs.platform == 'linux_arm64' || fromJSON(inputs.hcl-cases).runners.gpu[0] != null)
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ inputs.platform == 'linux_arm64' && fromJSON(inputs.hcl-cases).arm64_targets || fromJSON('["rtx-pro-6000"]') }}
     uses: ./.github/workflows/hcl-e2e.yml
     with:
-      target: ${{ inputs.hcl-target }}
+      target: ${{ matrix.target }}
       hosted: ${{ inputs.hcl-hosted }}
       jobs: ${{ inputs.hcl-jobs }}
       cases: ${{ inputs.hcl-cases }}

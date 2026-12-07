@@ -191,7 +191,7 @@ async fn a_failed_start_keeps_fabrics_message_in_a_private_file() {
     let message: Value = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
     assert_eq!(
         message,
-        json!({"stage": "start", "code": "start_failed", "effects": "unknown", "message": "harness said PRIVATE_SENTINEL"})
+        json!({"operation": "start", "stage": "start", "code": "start_failed", "effects": "unknown", "message": "harness said PRIVATE_SENTINEL"})
     );
     #[cfg(unix)]
     {

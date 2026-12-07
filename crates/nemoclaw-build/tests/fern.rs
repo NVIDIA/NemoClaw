@@ -84,12 +84,12 @@ fn successful_preview_opens_its_product_home() {
 }
 
 #[test]
-fn public_docs_accept_only_final_v1_release_tags() {
+fn public_docs_accept_only_final_v0_release_tags_after_v0_0() {
     let release = |kind: &str, tag: &str| Release {
         ref_type: Some(kind.into()),
         ref_name: Some(tag.into()),
     };
-    for tag in ["v0.1.0", "v0.1.12"] {
+    for tag in ["v0.1.0", "v0.1.12", "v0.2.0", "v0.10.3"] {
         assert_eq!(release("tag", tag).tag().unwrap(), tag);
     }
     for tag in [
@@ -98,7 +98,11 @@ fn public_docs_accept_only_final_v1_release_tags() {
         "v0.1.0-rc1",
         "v0.1.0+build",
         "v0.1.01",
-        "v0.2.0",
+        "v0.2.0-rc.1",
+        "v0.2.0+build",
+        "v0.02.0",
+        "v0.2",
+        "v1.0.0",
         "v0.1.",
     ] {
         assert!(release("tag", tag).tag().is_err(), "{tag}");
