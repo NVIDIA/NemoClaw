@@ -142,7 +142,7 @@ See [Reaching an Agent Interface](#reaching-an-agent-interface).
 The agent's Fabric runtime serves OpenClaw's Control UI and Hermes's API server and dashboard inside its sandbox, on loopback ports that you choose, and offers Pi's terminal UI without a port.
 Fabric's adapters start them, generate their tokens, and stop them with the runtime.
 NemoClaw checks the settings while planning and tells you how to reach each interface after apply.
-The [Fabric OpenClaw guide](https://github.com/NVIDIA/NeMo-Fabric/blob/da2b846e3b8421acf074b51fd848958bd71df8b0/docs/integrations/harness/openclaw/openclaw-dashboard.mdx#serve-the-control-ui) and [Fabric Hermes native interfaces guide](https://github.com/NVIDIA/NeMo-Fabric/blob/da2b846e3b8421acf074b51fd848958bd71df8b0/docs/integrations/harness/hermes/hermes.mdx#select-execution-paths) document each interface's behavior.
+The [Fabric OpenClaw guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/openclaw/openclaw-dashboard.mdx#serve-the-control-ui) and [Fabric Hermes native interfaces guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/hermes/hermes.mdx#select-execution-paths) document each interface's behavior.
 
 ### Enabling an Interface
 
@@ -291,7 +291,7 @@ Hermes's browser chat opens its own pseudo-terminal, so it needs `/dev/pts`, as 
 
 Hermes's `terminal` interface attaches Hermes's terminal UI to the backend that serves browser chat, which the agent's runtime starts.
 Fabric marks this interface experimental: its `terminal` setting, the attachment files, and the attach helper might change between Fabric releases without compatibility.
-See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/da2b846e3b8421acf074b51fd848958bd71df8b0/docs/integrations/harness/hermes/hermes-tui.mdx).
+See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/docs/integrations/harness/hermes/hermes-tui.mdx).
 Fabric tracks what it takes for the interface to stop being experimental in [NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656).
 Give it the dashboard's port, so that both use one backend process:
 
@@ -368,7 +368,7 @@ To continue the most recent conversation, including one from an earlier runtime,
 Press Ctrl+D to quit; quitting leaves the runtime running.
 Stopping the runtime closes every open terminal UI within about 5 seconds.
 OpenShell doesn't let the runtime signal a terminal UI's process group, so processes that its tools start in the background can outlive the runtime.
-The [pinned launcher implementation](https://github.com/NVIDIA/NeMo-Fabric/blob/da2b846e3b8421acf074b51fd848958bd71df8b0/adapters/typescript/pi/src/terminal.ts) defines the rest.
+The [pinned launcher implementation](https://github.com/NVIDIA/NeMo-Fabric/blob/c4083cbb15b36f4a7b83ebee739daaa841092c29/adapters/typescript/pi/src/terminal.ts) defines the rest.
 
 ### Hermes's Browser Chat
 
