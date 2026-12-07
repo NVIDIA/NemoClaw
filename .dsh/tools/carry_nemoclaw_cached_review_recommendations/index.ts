@@ -1,5 +1,5 @@
 /**
- * Carry cached APPROVE recommendations only when every pull request file keeps the same Git blob across an exact guarded refresh.
+ * Carry cached APPROVE recommendations only when both commits have the same complete Git tree.
  */
 export default async function carry_nemoclaw_cached_review_recommendations(input: {
   items: { number: Integer; fromHeadSha: string; toHeadSha: string }[];
@@ -90,54 +90,15 @@ export default async function carry_nemoclaw_cached_review_recommendations(input
     if (result.kind !== "foreground") throw new Error("Cache read did not finish");
     return { exists: result.exitCode === 0, text: result.stdout.text };
   };
-  const blobAt = async (file, ref) => {
-    const encodedFile = file.split("/").map(encodeURIComponent).join("/");
+  const treeAt = async (sha: string): Promise<string> => {
     const result = await tools.run_github_cli({
       workdir: input.workdir,
-      args: [
-        "api",
-        `repos/${repo}/contents/${encodedFile}?ref=${encodeURIComponent(ref)}`,
-        "--method",
-        "GET",
-        "--jq",
-        ".sha",
-      ],
-      acceptedExitCodes: [0, 1],
+      args: ["api", `repos/${repo}/git/commits/${sha}`, "--method", "GET", "--jq", ".tree.sha"],
       timeoutMs: 30000,
     });
-    const detail = `${result.stdout}\n${result.stderr}`;
-    if (result.code === 0) return { exists: true, sha: result.stdout.trim() };
-    if (/HTTP 404|Not Found/i.test(detail)) return { exists: false, sha: null };
-    if (accessFailure.test(detail))
-      throw new Error(
-        `GitHub access failed while reading ${file} at ${ref}; stop and restore repository access.\n${detail.trim()}`,
-      );
-    throw new Error(`GitHub did not read ${file} at ${ref}.\n${detail.trim()}`);
-  };
-  const readPrFiles = async (number) => {
-    const files = [];
-    for (let page = 1; page <= 31; page += 1) {
-      const result = await tools.run_github_cli({
-        workdir: input.workdir,
-        args: [
-          "api",
-          `repos/${repo}/pulls/${number}/files?per_page=100&page=${page}`,
-          "--method",
-          "GET",
-          "--jq",
-          ".[].filename",
-        ],
-        timeoutMs: 30000,
-      });
-      const pageFiles = result.stdout.split("\n").filter(Boolean);
-      if (page === 31 && pageFiles.length)
-        throw new Error(
-          `PR #${number} has more than 3000 files; refusing an incomplete cache carry`,
-        );
-      files.push(...pageFiles);
-      if (pageFiles.length < 100) return files;
-    }
-    throw new Error(`PR #${number} file pagination did not complete`);
+    const tree = result.stdout.trim();
+    if (!/^[0-9a-f]{40}$/.test(tree)) throw new Error("GitHub returned an invalid commit tree");
+    return tree;
   };
   const processItem = async (item) => {
     const prResult = await tools.run_github_cli({
@@ -171,31 +132,23 @@ export default async function carry_nemoclaw_cached_review_recommendations(input
     if (
       source.reviewedSha !== item.fromHeadSha ||
       source.recommendation?.expectedCommit !== item.fromHeadSha ||
+      source.recommendation?.observedCommit !== item.fromHeadSha ||
+      source.recommendation?.pr !== item.number ||
       source.recommendation?.result !== "APPROVE"
     )
       throw new Error(`PR #${item.number} source cache is not an exact APPROVE recommendation`);
-    const files = await readPrFiles(item.number);
-    if (files.length !== pr.changedFiles)
-      throw new Error(
-        `PR #${item.number} file list is incomplete: expected ${pr.changedFiles}, read ${files.length}`,
-      );
-    const comparisons = [];
-    for (const file of files) {
-      const [from, to] = await Promise.all([
-        blobAt(file, item.fromHeadSha),
-        blobAt(file, item.toHeadSha),
-      ]);
-      comparisons.push({ file, unchanged: from.exists === to.exists && from.sha === to.sha });
-    }
-    const changedFiles = comparisons.filter((entry) => !entry.unchanged).map((entry) => entry.file);
-    if (changedFiles.length)
+    const [fromTree, toTree] = await Promise.all([
+      treeAt(item.fromHeadSha),
+      treeAt(item.toHeadSha),
+    ]);
+    if (fromTree !== toTree)
       return {
         number: item.number,
         url: pr.url,
         status: "REVIEW_REQUIRED",
         fromHeadSha: item.fromHeadSha,
         toHeadSha: item.toHeadSha,
-        changedFiles,
+        error: "The repository tree changed; obtain a new review recommendation.",
       };
     const existing = await readCache(destinationPath);
     if (existing.exists && !overwrite)
@@ -205,7 +158,7 @@ export default async function carry_nemoclaw_cached_review_recommendations(input
         status: "ALREADY_CARRIED",
         fromHeadSha: item.fromHeadSha,
         toHeadSha: item.toHeadSha,
-        fileCount: files.length,
+        fileCount: pr.changedFiles,
         destinationPath,
       };
     const carried = JSON.parse(JSON.stringify(source));
@@ -215,7 +168,7 @@ export default async function carry_nemoclaw_cached_review_recommendations(input
     carried.recommendation.observedCommit = item.toHeadSha;
     carried.recommendation.validation = [
       ...(carried.recommendation.validation ?? []),
-      `Automated parent verification confirmed identical Git blob identities for all ${files.length} PR files between ${item.fromHeadSha.slice(0, 12)} and ${item.toHeadSha.slice(0, 12)}.`,
+      `Verified identical complete repository tree ${toTree} at both commits.`,
     ];
     if (input.apply) {
       const script =
@@ -236,7 +189,7 @@ export default async function carry_nemoclaw_cached_review_recommendations(input
       status: input.apply ? "CARRIED" : "WOULD_CARRY",
       fromHeadSha: item.fromHeadSha,
       toHeadSha: item.toHeadSha,
-      fileCount: files.length,
+      fileCount: pr.changedFiles,
       destinationPath,
     };
   };

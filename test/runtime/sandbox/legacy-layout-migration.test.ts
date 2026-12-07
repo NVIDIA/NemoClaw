@@ -1,0 +1,237 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { extractShellFunctionFromSource } from "../../helpers/shell-source";
+const ROOT = path.resolve(import.meta.dirname, "../../..");
+const START_SCRIPT = path.join(ROOT, "scripts/nemoclaw-start.sh");
+const APPROVAL_POLICY_DIR = path.join(ROOT, "scripts/lib");
+const JSON5_MODULE = path.join(ROOT, "nemoclaw/node_modules/json5");
+
+// -------------------------------------------------------------------
+// NC-2227-01: Legacy migration behavior
+// -------------------------------------------------------------------
+describe("NC-2227-01: legacy migration behavior", () => {
+  const src = fs.readFileSync(START_SCRIPT, "utf-8");
+
+  function migrationFunctions(source = src): string {
+    return extractShellFunctionFromSource(source, "migrate_legacy_layout");
+  }
+
+  function runMigration(
+    configDir: string,
+    dataDir: string,
+    opts: {
+      fakeRoot?: boolean;
+      fakeSandboxOwner?: boolean;
+      fakeRootConfigOwner?: boolean;
+      entrypoint?: "openclaw" | "hermes";
+    } = {},
+  ) {
+    const script = path.join(path.dirname(configDir), `migration-${Date.now()}.sh`);
+    // Exercise filesystem behavior as the fixture owner; actual root/sandbox
+    // identity transitions are also checked in the Linux runtime fixture.
+    const bootstrap = `
+import os, pwd, runpy, sys, types
+from unittest.mock import patch
+uid, gid = os.geteuid(), os.getegid()
+pwd.getpwnam = lambda name: types.SimpleNamespace(pw_uid=uid, pw_gid=gid)
+os.geteuid = lambda: 0
+script = sys.argv.pop(1)
+module = runpy.run_path(script)
+publish = module["publish"]
+def fixture_publish(*args, **kwargs):
+    with patch("os.geteuid", return_value=uid):
+        return publish(*args, **kwargs)
+module["migrate"].__globals__["publish"] = fixture_publish
+try:
+    module["migrate"](sys.argv[1], sys.argv[2])
+except (OSError, ValueError) as error:
+    sys.exit(f"cannot safely migrate: {error}")
+`;
+    const prelude = [
+      "#!/usr/bin/env bash",
+      "set -euo pipefail",
+      `_SANDBOX_INIT=${JSON.stringify(path.join(APPROVAL_POLICY_DIR, "sandbox-init.sh"))}`,
+      `python3() { command python3 -c ${"'" + bootstrap.replaceAll("'", "'\"'\"'") + "'"} "$@"; }`,
+      migrationFunctions(
+        opts.entrypoint === "hermes"
+          ? fs.readFileSync(
+              path.resolve(APPROVAL_POLICY_DIR, "../../agents/hermes/start.sh"),
+              "utf8",
+            )
+          : src,
+      ),
+      `migrate_legacy_layout ${JSON.stringify(fs.realpathSync(path.dirname(configDir)) + "/" + path.basename(configDir))} ${JSON.stringify(fs.realpathSync(path.dirname(dataDir)) + "/" + path.basename(dataDir))} openclaw`,
+    ];
+    fs.writeFileSync(script, prelude.join("\n"), { mode: 0o700 });
+    try {
+      return spawnSync("bash", [script], { encoding: "utf-8", timeout: 5000 });
+    } finally {
+      fs.rmSync(script, { force: true });
+    }
+  }
+
+  it.each(["openclaw", "hermes"] as const)(
+    "%s migrates legacy and hidden data and writes a read-only sentinel",
+    (entrypoint) => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-migrate-"));
+      const configDir = path.join(tmpDir, ".openclaw");
+      const dataDir = path.join(tmpDir, ".openclaw-data");
+      fs.mkdirSync(path.join(configDir, "workspace"), { recursive: true });
+      fs.mkdirSync(path.join(dataDir, "workspace"), { recursive: true });
+      fs.writeFileSync(path.join(dataDir, "workspace", "note.txt"), "from legacy");
+      fs.mkdirSync(path.join(dataDir, ".hidden"));
+      fs.writeFileSync(path.join(dataDir, ".hidden", "secret.txt"), "secret");
+      fs.rmSync(path.join(configDir, "workspace"), {
+        recursive: true,
+        force: true,
+      });
+      fs.symlinkSync(path.join(dataDir, "workspace"), path.join(configDir, "workspace"));
+
+      try {
+        const result = runMigration(configDir, dataDir, { fakeRoot: true, entrypoint });
+        expect(result.status, result.stderr).toBe(0);
+        expect(fs.existsSync(dataDir)).toBe(false);
+        expect(fs.lstatSync(path.join(configDir, "workspace")).isSymbolicLink()).toBe(false);
+        expect(fs.readFileSync(path.join(configDir, "workspace", "note.txt"), "utf-8")).toBe(
+          "from legacy",
+        );
+        expect(fs.readFileSync(path.join(configDir, ".hidden", "secret.txt"), "utf-8")).toBe(
+          "secret",
+        );
+        const sentinel = path.join(configDir, ".migration-complete");
+        expect(fs.existsSync(sentinel)).toBe(true);
+        expect((fs.statSync(sentinel).mode & 0o777).toString(8)).toBe("444");
+      } finally {
+        spawnSync(
+          "bash",
+          ["-lc", 'chmod -R u+rwx "$1" 2>/dev/null || true; rm -rf "$1"', "bash", tmpDir],
+          {
+            encoding: "utf-8",
+            timeout: 5000,
+          },
+        );
+        try {
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        } catch {
+          /* best-effort cleanup on WSL/overlayfs can fail on chmod-preserved fixtures */
+        }
+      }
+    },
+  );
+
+  it.each(["openclaw", "hermes"] as const)(
+    "%s refuses nested destination links without changing outside state",
+    (entrypoint) => {
+      const tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-links-")));
+      try {
+        const configDir = path.join(tmpDir, "config");
+        const dataDir = path.join(tmpDir, "data");
+        const outside = path.join(tmpDir, "outside");
+        fs.mkdirSync(path.join(configDir, "workspace"), { recursive: true });
+        fs.mkdirSync(path.join(dataDir, "workspace", "nested"), { recursive: true });
+        fs.mkdirSync(path.join(dataDir, "bridge"));
+        fs.symlinkSync(path.join(dataDir, "bridge"), path.join(configDir, "bridge"));
+        fs.mkdirSync(outside);
+        fs.writeFileSync(path.join(outside, "note"), "unchanged");
+        fs.writeFileSync(path.join(dataDir, "workspace", "nested", "note"), "legacy");
+        fs.symlinkSync(outside, path.join(configDir, "workspace", "nested"));
+        const result = runMigration(configDir, dataDir, { entrypoint });
+        expect(result.status).toBe(1);
+        expect(fs.readFileSync(path.join(outside, "note"), "utf8")).toBe("unchanged");
+        expect(fs.existsSync(dataDir)).toBe(true);
+        expect(fs.existsSync(path.join(configDir, ".migration-complete"))).toBe(false);
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("refuses symlink and sandbox-owned untrusted migration inputs", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-migrate-guards-"));
+    try {
+      const configDir = path.join(tmpDir, "config");
+      const dataDir = path.join(tmpDir, "data");
+      fs.mkdirSync(configDir);
+      fs.mkdirSync(dataDir);
+
+      fs.symlinkSync(configDir, path.join(tmpDir, "config-link"));
+      expect(
+        runMigration(path.join(tmpDir, "config-link"), dataDir, {
+          fakeRoot: true,
+        }).status,
+      ).toBe(1);
+
+      fs.writeFileSync(path.join(dataDir, "evil"), "payload");
+      fs.symlinkSync(path.join(tmpDir, "outside"), path.join(dataDir, "linked-entry"));
+      const linkedEntry = runMigration(configDir, dataDir, { fakeRoot: true });
+      expect(linkedEntry.status).toBe(1);
+      expect(linkedEntry.stderr).toContain("cannot safely migrate");
+
+      fs.rmSync(dataDir, { recursive: true, force: true });
+      fs.mkdirSync(dataDir);
+      const sandboxOwned = runMigration(configDir, dataDir, {
+        fakeRoot: true,
+        fakeSandboxOwner: true,
+      });
+      expect(sandboxOwned.status).toBe(1);
+      expect(sandboxOwned.stderr).toContain("no migration bridge");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["workspace-existing", "workspace-main", "workspace-alpha", "workspace-beta"])(
+    "provisions only canonical workspace paths from OpenClaw config [%s]",
+    (name) => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-workspaces-"));
+      const configDir = path.join(tmpDir, ".openclaw");
+      const script = path.join(tmpDir, "provision.sh");
+      fs.mkdirSync(configDir, { recursive: true });
+      fs.mkdirSync(path.join(configDir, "workspace-existing"));
+      fs.symlinkSync(tmpDir, path.join(configDir, "workspace-linked"));
+      fs.writeFileSync(
+        path.join(configDir, "openclaw.json"),
+        `// Native OpenClaw JSON5\n${JSON.stringify({
+          agents: {
+            defaults: { workspace: "main" },
+            entries: {
+              alpha: { workspace: path.join(configDir, "workspace-alpha") },
+              beta: { workspace: "workspace-beta" },
+              invalid: { workspace: "../escape" },
+            },
+          },
+        })}`,
+      );
+      const body = [
+        "#!/usr/bin/env bash",
+        "set -euo pipefail",
+        extractShellFunctionFromSource(src, "chown_tree_no_symlink_follow"),
+        extractShellFunctionFromSource(src, "provision_agent_workspaces")
+          .replaceAll("/sandbox/.openclaw", configDir)
+          .replaceAll("/usr/local/lib/node_modules/openclaw/node_modules/json5", JSON5_MODULE),
+        "provision_agent_workspaces",
+      ].join("\n");
+      fs.writeFileSync(script, body, { mode: 0o700 });
+      try {
+        const result = spawnSync("bash", [script], {
+          encoding: "utf-8",
+          timeout: 5000,
+        });
+        expect(result.status).toBe(0);
+
+        expect(fs.statSync(path.join(configDir, name)).isDirectory()).toBe(true);
+
+        expect(fs.existsSync(path.join(configDir, "workspace-.."))).toBe(false);
+        expect(result.stderr).toContain("refusing symlinked workspace dir");
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+    15_000,
+  );
+});

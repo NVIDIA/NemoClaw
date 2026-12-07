@@ -357,6 +357,52 @@ describe("OpenShell VM DNS monkeypatch", () => {
     expect(fs.readFileSync(resolverPath, "utf-8")).toBe(originalResolver);
   });
 
+  it.each([
+    {
+      kind: "leaf",
+      replace: (rootfs: string, victim: string) => {
+        const resolver = path.join(rootfs, "etc", "resolv.conf");
+        fs.unlinkSync(resolver);
+        fs.symlinkSync(victim, resolver);
+      },
+    },
+    {
+      kind: "hardlink",
+      replace: (rootfs: string, victim: string) => {
+        const resolver = path.join(rootfs, "etc", "resolv.conf");
+        fs.unlinkSync(resolver);
+        fs.linkSync(victim, resolver);
+      },
+    },
+    {
+      kind: "parent",
+      replace: (rootfs: string, victim: string) => {
+        fs.renameSync(path.join(rootfs, "etc"), path.join(rootfs, "etc-old"));
+        fs.symlinkSync(path.dirname(victim), path.join(rootfs, "etc"));
+      },
+    },
+  ])("refuses a changed resolver $kind at the write boundary", ({ replace }) => {
+    const stateDir = makeTempDir();
+    const rootfs = sandboxRootfs(stateDir);
+    writeRootfsFiles(rootfs, "nameserver 8.8.8.8\n");
+    const outside = makeTempDir();
+    const victim = path.join(outside, "resolv.conf");
+    fs.writeFileSync(victim, "unchanged\n");
+    const result = applyOpenShellVmDnsMonkeypatch(
+      "demo",
+      { openshellDriver: "vm" },
+      {
+        capture: () => ({ output: "Id: abc", status: 0 }),
+        env: {},
+        platform: "darwin",
+        stateDir,
+        revalidateSandboxIdentity: () => replace(rootfs, victim),
+      },
+    );
+    expect(result.ok).toBe(false);
+    expect(fs.readFileSync(victim, "utf8")).toBe("unchanged\n");
+  });
+
   it("refuses resolver symlinks that escape the VM rootfs", () => {
     const stateDir = makeTempDir();
     const rootfs = sandboxRootfs(stateDir);

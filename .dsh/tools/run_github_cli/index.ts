@@ -85,7 +85,7 @@ export default async function run_github_cli(input: {
   if (methods.length > 1)
     throw new Error("GitHub API method option must not be specified more than once");
   const method = (methods[0] ?? "GET").toUpperCase();
-  const fieldFlags = input.args.some((arg) => /^(?:-f|-F|--field|--raw-field)(?:=|$)/u.test(arg));
+  const fieldFlags = input.args.some((arg) => /^(?:-[fF]|--(?:raw-)?field(?:=|$))/u.test(arg));
   const inputFlag = input.args.some((arg) => arg === "--input" || arg.startsWith("--input="));
   const queryArgument = input.args.find((arg) =>
     /^(?:query=|--raw-field=query=|--field=query=)/u.test(arg),
