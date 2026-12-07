@@ -8,7 +8,8 @@ Your repository holds the HCL, and OpenTofu keeps the state in any backend it su
 This guide covers installing the providers, keeping state, running from a pipeline, passing credentials, replacing a sandbox with its agent, and tearing the configuration down.
 To start from a YAML configuration with a Docker, Podman, or external gateway, [`nemoclaw compile`](../reference/cli.md#writing-a-configuration-out-as-hcl) writes it out once as such a project.
 
-The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and [`examples/features/travel-team/hcl`](../../examples/features/travel-team/hcl/README.md), six agents with their own sandboxes, models, and grants, in gateway, inference, and agents modules that a root module calls.
+The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and the [travel-team HCL variants](../../examples/features/travel-team/README.md), six agents with their own sandboxes, models, and grants.
+The travel-team overview compares the single-root project with the version split into gateway, inference, and agents modules, and explains when to choose each layout.
 An integration test applies each example unchanged with the bundle's providers, a mocked Docker provider, and a fixture gateway, image engine, and model server.
 As the [provider reference](../reference/provider.md#resource-and-state-ownership) states, no test qualifies a complete deployment from hand-written HCL on live resources.
 The steps use OpenTofu: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and the providers are not tested under Terraform ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).

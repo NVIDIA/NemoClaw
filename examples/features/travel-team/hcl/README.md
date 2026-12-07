@@ -5,6 +5,8 @@
 
 A travel planning team of six agents, each in its own OpenShell sandbox, written as plain OpenTofu HCL against NemoClaw's providers.
 A root module calls a local module for each layer: the gateway, inference, and the agents.
+For the same workflow in one root module, use the [single-root HCL example](../hcl-flat/README.md).
+The [travel-team overview](../README.md#choosing-an-hcl-layout) explains when to choose each layout.
 For a single agent, see [the travel example](../../travel/hcl).
 [`travel-team.yaml`](../travel-team.yaml) describes the same roles with shorter instructions. Use this HCL example for authenticated booking with an enforced MCP tool allowlist.
 
