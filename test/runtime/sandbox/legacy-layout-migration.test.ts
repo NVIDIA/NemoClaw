@@ -116,7 +116,7 @@ def fixture_publish(*args, **kwargs):
         return publish(*args, **kwargs)
 module["migrate"].__globals__["publish"] = fixture_publish
 try:
-    module["migrate"](sys.argv[1], sys.argv[2])
+    module["migrate"](sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "openclaw")
 except (OSError, ValueError) as error:
     sys.exit(f"cannot safely migrate: {error}")
 `;
@@ -235,6 +235,145 @@ except (OSError, ValueError) as error:
     },
   );
 
+  it("preserves a nested migration marker as workspace data", () => {
+    const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-marker-")));
+    try {
+      const config = path.join(fixture, "config");
+      const data = path.join(fixture, "data");
+      fs.mkdirSync(config);
+      fs.mkdirSync(path.join(data, "workspace"), { recursive: true });
+      fs.symlinkSync(path.join(data, "workspace"), path.join(config, "workspace"));
+      fs.writeFileSync(path.join(data, "workspace", ".migration-complete"), "workspace data");
+      const result = runMigration(config, data);
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(path.join(config, "workspace", ".migration-complete"), "utf8")).toBe(
+        "workspace data",
+      );
+      expect(fs.existsSync(data)).toBe(false);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  function runtimeFixture() {
+    const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-runtime-")));
+    const config = path.join(fixture, "config");
+    const data = path.join(fixture, "data");
+    const runtime = path.join(config, "runtime");
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.mkdirSync(path.join(data, "workspace"), { recursive: true });
+    fs.symlinkSync(path.join(data, "workspace"), path.join(config, "workspace"));
+    fs.symlinkSync("runtime/state.db", path.join(config, "state.db"));
+    fs.writeFileSync(path.join(data, "state.db"), "legacy database");
+    const outside = path.join(fixture, "outside");
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, "state.db"), "outside unchanged");
+    return { fixture, config, data, runtime, outside };
+  }
+
+  it.each([
+    { name: "absent", prepare: (_runtime: string) => {} },
+    {
+      name: "identical",
+      prepare: (runtime: string) =>
+        fs.writeFileSync(path.join(runtime, "state.db"), "legacy database"),
+    },
+  ])("preserves Hermes runtime links with $name native data", ({ prepare }) => {
+    const { fixture, config, data, runtime } = runtimeFixture();
+    try {
+      prepare(runtime);
+      const result = runMigration(config, data, { entrypoint: "hermes" });
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readlinkSync(path.join(config, "state.db"))).toBe("runtime/state.db");
+      expect(fs.readFileSync(path.join(runtime, "state.db"), "utf8")).toBe("legacy database");
+      expect(fs.statSync(path.join(runtime, "state.db")).mode & 0o777).toBe(0o660);
+      expect(fs.existsSync(data)).toBe(false);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    {
+      name: "conflicting native data",
+      expected: "native database",
+      prepare: (runtime: string, _outside: string) =>
+        fs.writeFileSync(path.join(runtime, "state.db"), "native database"),
+    },
+    {
+      name: "linked runtime directory",
+      expected: "outside unchanged",
+      prepare: (runtime: string, outside: string) => {
+        fs.rmdirSync(runtime);
+        fs.symlinkSync(outside, runtime);
+      },
+    },
+    {
+      name: "linked database",
+      expected: "outside unchanged",
+      prepare: (runtime: string, outside: string) =>
+        fs.symlinkSync(path.join(outside, "state.db"), path.join(runtime, "state.db")),
+    },
+  ])("retains both database sources when Hermes has $name", ({ prepare, expected }) => {
+    const { fixture, config, data, runtime, outside } = runtimeFixture();
+    try {
+      prepare(runtime, outside);
+      const result = runMigration(config, data, { entrypoint: "hermes" });
+      expect(result.status, result.stderr).toBe(1);
+      expect(fs.readlinkSync(path.join(config, "state.db"))).toBe("runtime/state.db");
+      expect(fs.readFileSync(path.join(outside, "state.db"), "utf8")).toBe("outside unchanged");
+      expect(fs.readFileSync(path.join(data, "state.db"), "utf8")).toBe("legacy database");
+      expect(fs.readFileSync(path.join(runtime, "state.db"), "utf8")).toBe(expected);
+      expect(fs.existsSync(path.join(config, ".migration-complete"))).toBe(false);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it("removes an unpublished payload after a partial copy and permits retry", () => {
+    const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-copy-")));
+    try {
+      const result = spawnSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          `
+import errno, io, os, runpy, sys
+publish = runpy.run_path(sys.argv[1])["publish"]
+class FailedCopy:
+    count = 0
+    def read(self, size):
+        self.count += 1
+        if self.count == 1:
+            return b"x" * size
+        raise OSError(errno.ENOSPC, "fixture full")
+parent = os.open(sys.argv[2], os.O_RDONLY | os.O_DIRECTORY)
+try:
+    try:
+        publish(parent, "result", FailedCopy(), 0o600)
+    except OSError as error:
+        assert error.errno == errno.ENOSPC
+    else:
+        raise AssertionError("copy unexpectedly succeeded")
+    assert os.listdir(parent) == []
+    publish(parent, "result", io.BytesIO(b"complete"), 0o600)
+    assert os.listdir(parent) == ["result"]
+finally:
+    os.close(parent)
+`,
+          path.join(APPROVAL_POLICY_DIR, "migrate-legacy-layout.py"),
+          fixture,
+        ],
+        { encoding: "utf8", timeout: 5000 },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(path.join(fixture, "result"), "utf8")).toBe("complete");
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   it("refuses symlink and sandbox-owned untrusted migration inputs", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-migrate-guards-"));
     try {
@@ -318,7 +457,7 @@ except (OSError, ValueError) as error:
 
         expect(fs.statSync(path.join(configDir, name)).isDirectory()).toBe(true);
 
-        expect(fs.existsSync(path.join(configDir, "workspace-.."))).toBe(false);
+        expect(fs.existsSync(path.resolve(configDir, "../escape"))).toBe(false);
         expect(result.stderr).toContain("refusing symlinked workspace dir");
       } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });

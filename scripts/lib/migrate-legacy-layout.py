@@ -11,6 +11,7 @@ import sys
 import uuid
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+HERMES_RUNTIME_FILES = frozenset({"state.db", "state.db-wal", "state.db-shm", "gateway.lock", "gateway_state.json", "channel_directory.json"})
 
 
 def open_directory(path):
@@ -36,7 +37,7 @@ def metadata(parent, name):
         return None
 
 
-def publish(parent, name, content, mode, owner=None):
+def publish(parent, name, content, mode, owner=None, pending=None):
     temporary = ".migration-" + uuid.uuid4().hex
     os.mkdir(temporary, 0o700, dir_fd=parent)
     private = os.open(temporary, DIR_FLAGS, dir_fd=parent)
@@ -53,12 +54,19 @@ def publish(parent, name, content, mode, owner=None):
                 stream.write(content)
             stream.flush()
             os.fchmod(stream.fileno(), mode & 0o777)
-            if owner:
+            if owner and pending is None:
                 os.fchown(stream.fileno(), *owner)
             os.fsync(stream.fileno())
-        os.replace("payload", name, src_dir_fd=private, dst_dir_fd=parent)
+            os.replace("payload", name, src_dir_fd=private, dst_dir_fd=parent)
+            if pending is not None:
+                pending.append((os.dup(stream.fileno()), mode & 0o777))
     finally:
-        os.close(private)
+        try:
+            os.unlink("payload", dir_fd=private)
+        except FileNotFoundError:
+            pass  # Successful publication already moved the payload.
+        finally:
+            os.close(private)
         try:
             os.rmdir(temporary, dir_fd=parent)
         except OSError:
@@ -69,15 +77,51 @@ def bridge_target(config, name, config_path):
     return os.path.realpath(os.path.join(config_path, os.readlink(name, dir_fd=config)))
 
 
-def merge(source, target, owner, data_path, config_path, depth=0):
+def merge_runtime_file(source, target, name, owner, pending):
+    # Recognize the image's native links, but never follow them for a write.
+    runtime = os.open("runtime", DIR_FLAGS, dir_fd=target)
+    try:
+        source_fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=source)
+        with os.fdopen(source_fd, "rb") as stream:
+            current = os.fstat(stream.fileno())
+            if not stat.S_ISREG(current.st_mode) or current.st_nlink != 1:
+                raise ValueError("unsafe legacy runtime file")
+            existing = metadata(runtime, name)
+            if existing is not None:
+                if not stat.S_ISREG(existing.st_mode) or existing.st_nlink != 1:
+                    raise ValueError("unsafe native runtime file")
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=runtime)
+                with os.fdopen(fd, "rb") as native:
+                    pinned = os.fstat(native.fileno())
+                    if not stat.S_ISREG(pinned.st_mode) or pinned.st_nlink != 1:
+                        raise ValueError("unsafe native runtime file")
+                    while True:
+                        chunk = stream.read(1024 * 1024)
+                        if chunk != native.read(1024 * 1024):
+                            raise ValueError("legacy runtime file conflicts with native state")
+                        if not chunk:
+                            pending.append((os.dup(native.fileno()), 0o660))
+                            return
+            # Runtime files are shared by gateway and sandbox. Defer ownership
+            # until copying completes so root can verify a partial copy on retry.
+            publish(runtime, name, stream, 0o660, owner, pending)
+    finally:
+        os.close(runtime)
+
+
+def merge(source, target, owner, data_path, config_path, pending, agent, depth=0):
     if depth > 100:
         raise ValueError("legacy state exceeds directory depth limit")
     for name in os.listdir(source):
-        if name == ".migration-complete":
+        if depth == 0 and name == ".migration-complete":
             raise ValueError("legacy data contains a migration sentinel")
         src = metadata(source, name)
         dst = metadata(target, name)
         if dst and stat.S_ISLNK(dst.st_mode):
+            if (depth == 0 and agent == "hermes" and name in HERMES_RUNTIME_FILES
+                    and os.readlink(name, dir_fd=target) == "runtime/" + name):
+                merge_runtime_file(source, target, name, owner, pending)
+                continue
             # Only the top-level link bridging to this exact legacy entry is supported.
             if depth or bridge_target(target, name, config_path) != os.path.realpath(os.path.join(data_path, name)):
                 raise ValueError("refusing a linked migration destination")
@@ -90,9 +134,8 @@ def merge(source, target, owner, data_path, config_path, depth=0):
                     os.mkdir(name, 0o700, dir_fd=target)
                 destination = os.open(name, DIR_FLAGS, dir_fd=target)
                 try:
-                    merge(child, destination, owner, data_path, config_path, depth + 1)
-                    os.fchown(destination, *owner)
-                    os.fchmod(destination, stat.S_IMODE(src.st_mode) & 0o3777)
+                    merge(child, destination, owner, data_path, config_path, pending, agent, depth + 1)
+                    # Directory ownership is handed off only after all copying succeeds.
                 finally:
                     os.close(destination)
             finally:
@@ -113,6 +156,26 @@ def merge(source, target, owner, data_path, config_path, depth=0):
                 publish(target, name, stream, current.st_mode, owner if depth else (current.st_uid, current.st_gid))
         else:
             raise ValueError("legacy state must contain only directories and single-link regular files")
+
+
+def finish_directories(source, target, owner, depth=0):
+    if depth > 100:
+        raise ValueError("legacy state exceeds directory depth limit")
+    for name in os.listdir(source):
+        info = metadata(source, name)
+        if not stat.S_ISDIR(info.st_mode):
+            continue
+        child = os.open(name, DIR_FLAGS, dir_fd=source)
+        try:
+            destination = os.open(name, DIR_FLAGS, dir_fd=target)
+            try:
+                finish_directories(child, destination, owner, depth + 1)
+                os.fchown(destination, *owner)
+                os.fchmod(destination, stat.S_IMODE(os.fstat(child).st_mode) & 0o3777)
+            finally:
+                os.close(destination)
+        finally:
+            os.close(child)
 
 
 def remove_contents(directory, depth=0):
@@ -138,7 +201,7 @@ def assert_no_bridge(config, data_path, config_path):
             raise ValueError("legacy link remains without its data entry")
 
 
-def migrate(config_path, data_path):
+def migrate(config_path, data_path, agent="openclaw"):
     parent = open_directory(os.path.dirname(data_path))
     config = None
     try:
@@ -179,9 +242,18 @@ def migrate(config_path, data_path):
             # admitted source before changing its owner; never chown by path.
             if os.fstat(source).st_uid == owner[0]:
                 os.fchown(source, 0, -1)
-            merge(source, config, owner, data_path, config_path)
-            assert_no_bridge(config, data_path, config_path)
-            remove_contents(source)
+            pending = []
+            try:
+                merge(source, config, owner, data_path, config_path, pending, agent)
+                assert_no_bridge(config, data_path, config_path)
+                finish_directories(source, config, owner)
+                for destination, mode in pending:
+                    os.fchown(destination, *owner)
+                    os.fchmod(destination, mode)
+                remove_contents(source)
+            finally:
+                for destination, _ in pending:
+                    os.close(destination)
         finally:
             os.close(source)
         os.rmdir(os.path.basename(data_path), dir_fd=parent)
@@ -194,6 +266,6 @@ def migrate(config_path, data_path):
 
 if __name__ == "__main__":
     try:
-        migrate(sys.argv[1], sys.argv[2])
+        migrate(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "openclaw")
     except (OSError, ValueError, KeyError) as error:
         sys.exit(f"[migration] cannot safely migrate legacy state: {error}; rebuild or recreate the sandbox")
