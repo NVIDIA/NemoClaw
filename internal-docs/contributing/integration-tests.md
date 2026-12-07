@@ -4,6 +4,8 @@
 # Running Integration Tests
 
 This page covers the [contract and integration layers](testing.md#test-layers): tests that run pinned OpenTofu from a bundle against local fixtures and temporary state.
+A contract test checks one provider type through OpenTofu: how it plans, applies, refreshes, and destroys, and its own logic, which only unit and contract tests check.
+An integration test checks the SDK-compiled graph across providers, and the SDK and CLI over a bundle, with upstream dependencies mocked; it covers most cases, both successful and failing.
 They create no Docker, OpenShell, Kubernetes, or inference resources; tests that use a real Docker engine are [live tests](live-tests.md#docker-live-suite).
 Complete the [build prerequisites](../../docs/build-deploy/build.md) first.
 
@@ -46,6 +48,7 @@ On failure, read the OpenTofu diagnostic in the test output and check that the b
 
 Each production provider's `contract` binary, under `tests/contract`, applies its types through OpenTofu against fakes.
 Its coverage test is not ignored and runs with the unit tests; the remaining tests are ignored and run in the `contract` step.
+A type counts as tested when a file under `tests/contract` other than `main.rs`, which holds the coverage test, declares it as a configuration does: `data "kind" "name"` in HCL, or a `"kind":` key in JSON.
 
 Each `tests/contract` directory separates the two kinds of test:
 
@@ -75,15 +78,16 @@ Its modules run the `nemoclaw` types against fake Docker engines, SSH hosts, and
 | `hcl/runtime` | The vLLM, Ollama, and Ollama proxy runtime contracts, and the vLLM launch and requirements, computed from typed settings without any service |
 | `hcl/host` | Host checks against a fake engine, health endpoint, and model server: engine facts, image compatibility, container health by engine state, HTTP, or status file, and endpoint readiness; failed checks stop the plan |
 | `hcl/storage` | Retained credential storage keeps its authored or generated identity on its volume |
+| `hcl/ollama` | Ollama readiness and capacity through an isolated SSH simulator: a ready server exports its `inference_server` reference without a key, and capacity observes the memory the engine reports and finds room for the service |
 | `provider_protocol` | The fixture provider from `nemoclaw-fixture-provider`, and on Unix the provider against a fake Docker API: network and image planning, including prerequisite changes before saved-plan application |
 | `failures/service_capacity` | `vllm_capacity` through an isolated SSH simulator (shared-host overcommit, deferred reads, state kept after failed observations, and cleanup without capacity checks), and Ollama readiness and capacity rejecting a vLLM contract |
 | `failures/service_readiness` | Standalone service readiness; see [below](#standalone-service-readiness) |
 | `failures/service_storage` | Checks an invalid owner, an unchanged plan of intact storage, missing, foreign, or substituted storage, and a lost creation reply |
-| `failures/discovery` | Fabric requirements and compiled discovery that read image metadata |
+| `failures/discovery` | Fabric requirements read from image metadata: the configuration and the policy reads as separate inputs, and a `filesystem_read` that is not a list |
 | `replacement_cleanup` | On Unix, the plans and state the SDK reads after a container replacement whose cleanup is unfinished |
 | `gpu_requests` | On Unix, the device requests the bundled Docker provider sends a fake engine: one named GPU or a list of GPUs in `gpus` reaches Docker as one request for those IDs, in order, and reads back unchanged; and changing the GPUs replaces the container |
 | `readiness_refs` | Container-mode readiness exports the `inference_server` reference that registrations take, with the generated key's location as observed from the container |
-| `references` | A typed reference carries one resource's identity to another, replacement follows it, and a reference of another type fails validation |
+| `references` | A typed reference carries one resource's identity to another, and replacement follows it |
 
 `every_type_has_a_contract_test` requires a contract test for every type the provider serves, or an `ELSEWHERE` entry naming where it is tested instead.
 
@@ -135,6 +139,7 @@ NEMOCLAW_TEST_BUNDLE=/absolute/path/to/bundle \
 `pi_agent_lifecycle` runs the `hcl/agent` module, a `fabric_agent` that starts a Pi agent in a sandbox: planning does not start it, an unchanged apply does not restart it, a changed configuration replaces the sandbox, removing the agent stops it and keeps its sandbox, and a sandbox that is already gone takes its agent with it. A model changed inside the sandbox is not drift, and a stopped runtime starts again in the same sandbox.
 The tests in `failures/agent.rs` check failures: an invalid configuration fails validation at its field without repeating the value, a lost start reply is not retried and recovers in a replaced sandbox, an incomplete runtime check changes nothing, a changed agent without a new sandbox is refused, and a failed start keeps Fabric's message in a private file.
 On Unix, the `capabilities` test runs the `capabilities` module, which reads `fabric_harnesses` from a fake Docker engine's image metadata: a compatible image reports its runtime binaries; another platform, or a read policy without the runtime's paths, is unsupported; a missing image is unknown.
+The same module reads `fabric_harness`: the image's runtime launches the adapter with the binaries it declares, and the harness reference names the adapter, the image, and the adapter's catalog records.
 `every_fabric_type_has_a_contract_test` requires a contract test for every Fabric type.
 
 ## Integration Tests
@@ -163,10 +168,10 @@ The fixtures return protocol responses; they do not establish agent inference, n
 | Module | Checks |
 |---|---|
 | `deployment` | SDK and CLI lifecycles: the CLI's text and JSON results on a real bundle, a gateway change between plan and apply, interrupted creation, a sandbox startup failure reported through the CLI and recovered, admission and observation failures, credential redaction, and destroy after a failed first apply. The CLI's formatter tests and the SDK's reporting tests own the wording of each result and authored provider labels. One test applies a document with integrations, an authored inference API, native harness settings, grants, service exposures, and a tool limit; the CLI exports it, an unchanged reapply changes nothing, and each kind of observed drift stops plan and export without changes. Another changes a sandbox's service exposures, which keeps the sandbox and its agent |
+| `discovery` | Discovery reads in the SDK-compiled graph, through the bundle's host and Fabric providers against a fake engine: an image with the sandbox's adapter passes; one without the adapter fails the graph's postcondition; one without runtime metadata fails the plan; and an absent image passes as unavailable, because the plan pulls it before the reads that need its label |
 | `export_observations` | Export through provider refresh without the gateway's readiness checks or runtime probes, and export, preview, and teardown of a credentialed deployment without its secret. The SDK's unit tests own how observations become an exported document, including search scopes and observed drift. |
 | `fabric_deployment` | A runtime declaration missing from saved state, and a rejected first start whose message stays in the deployment's diagnostics, followed by a corrected document that replaces the sandbox |
 | `multi_agent` | Three OpenClaw agents: one agent's rejected start is reported alone and its retry replaces only it, and another owner's label on one sandbox stops every operation before it changes anything |
-| `fabric_bridge` | The provider's `fabric-agent-ctl` client: the image's own command and environment, input on stdin, and uncertain invocations never replayed. These tests are not ignored and run with the unit tests |
 | `remote_service` | Services on simulated SSH hosts; see [SSH service fixtures](#ssh-service-fixtures) |
 | `container_service` | On Unix, `kind: container` services behind a managed Docker gateway, with the bundle's Docker provider against a fake engine that keeps what it creates: apply waits for HTTP, runtime-status, and Docker HEALTHCHECK readiness and leaves nothing observing the engine; an unchanged apply changes nothing; unhealthy, unknown, timed-out, and interrupted setups fail with the provider's reason, and a retry creates no second container; a changed application replaces only its container and keeps its volume; apply refuses to remove a service; destroy deletes the application containers and volumes, keeps the gateway's storage and another owner's objects, and the deployment applies again; with the gateway's container stopped, plan, apply, and destroy fail naming it and its `docker start` command, while a transport failure from a gateway whose container runs keeps its error |
 | `helm_recovery` | On Unix, destroy and its recovery against an in-memory Kubernetes API, after failures and cancellation; see [below](#helm-release-recovery) |
@@ -278,7 +283,7 @@ Each scenario runs the real OpenShell, Fabric, and host providers, plus the vLLM
 | `kubernetes-gateway-driver-mismatch` | A Kubernetes document against a gateway that reports Docker. The workspace precondition rejects the plan, and the gateway's incompatibility names the Kubernetes driver. Nothing reaches OpenShell, Fabric, or the upstream. |
 | `kubernetes-external-three-agents` | `examples/platforms/kubernetes/external-gateway.yaml`, unchanged: three agents share one registration holding the credential from `INFERENCE_API_KEY`, and each starts with its own name; independent sandboxes are created at the same time, and no sandbox runs an inference or runtime probe. An unchanged apply changes nothing on the gateway and starts no agent. Replacing one sandbox stops and starts only its agent |
 | `kubernetes-slow-sandbox-delete` | The gateway takes 31 seconds to answer a sandbox deletion during a replacement: the provider deletes it once, without asking again, and then creates the replacement |
-| `gtc-dc-dgx-spark`, `gtc-dc-dgx-station`, `gtc-dc-windows-wsl2-rtx-spark` | The Hermes, OpenClaw, and Deep Agents examples in `examples/gtc-dc` for that target, unchanged and only planned. Each plan creates the managed Docker gateway, the Nemotron Super vLLM service, which the vLLM provider validates for the target's hardware profile, and one sandbox with the example's harness whose agent uses that service's address and model. GPU access, the model download, and inference need the target host |
+| `gtc-dc-docker` | Docker examples in `examples/gtc-dc`, unchanged and only planned: Hermes, OpenClaw, and Deep Agents on DGX Spark, Hermes with Nemotron 3.5 Super VL and Deep Agents with Nemotron 3 Super on DGX Station, and Hermes on Windows WSL2 RTX Spark. The examples it leaves out differ from these only in the harness, names, and addresses, so every harness and every pair of hardware profile and model is planned. Each plan creates the managed Docker gateway, the vLLM service, which the vLLM provider validates for the target's hardware profile and model, and one sandbox with the example's harness whose agent uses that service's model at an address its container publishes. GPU access, the model download, and inference need the target host |
 | `gtc-dc-kubernetes-amd64` | `examples/gtc-dc/kubernetes-amd64.yaml`, unchanged and only planned, with Kubernetes operations and Helm mocked: the plan installs a managed Kubernetes gateway with development authentication in the `nemoclaw-gtc-dc` namespace, whose chart values allow the example's PVC driver configuration, and the OpenClaw and Hermes sandboxes' agents use the hosted NVIDIA model |
 | `gtc-dc-kubernetes-amd64-hcl` | `examples/platforms/kubernetes/hosted-inference/hosted-nvidia.tf`, the same deployment as authored HCL, unchanged and only planned, with Helm mocked: the real Fabric provider discovers both harnesses from the runner's image metadata, the plan installs the same managed gateway, each sandbox mounts its workspace and artifacts from its own PVC, and each agent uses the hosted NVIDIA model |
 | `external-multiple-providers` | Two deployments on one gateway. The researcher attaches its hosted and local registrations, and the writer only the local one. The second deployment has its own workspace, each registration carries its deployment's owner, and each sandbox attaches only its own workspace's registrations. Applying the first deployment again after the second changes nothing |
@@ -342,11 +347,12 @@ cargo test -p nemoclaw-sdk --test integration -- service_references:: multiple_p
 
 The `docker-ollama-proxy` [scenario](#tofu-test-cases) checks the managed proxy through its production provider graph: its key stays in its retained volume and out of OpenTofu state, an unchanged apply changes nothing, and replacing its container keeps the key and registration. The `nemoclaw-provider` contract test `standalone_proxy_readiness_rechecks_identity_and_credentials_without_sdk_or_gateway` refuses a stopped proxy, a rewritten key, a replaced container, or a changed model, and `missing_foreign_or_substituted_storage_stops_plan_and_apply_without_changing_state` refuses a lost or substituted key volume.
 
-The OpenShell and Fabric backends' tests against the fake gateway, in each provider's `src/fake_gateway_tests.rs`, run in the default workspace suite; they include bound exec identity and a deadline for an exec stream that never finishes.
+The OpenShell and Fabric backends' tests against the fake gateway, in each provider's `src/fake_gateway_tests.rs`, run in the default workspace suite; they include bound exec identity, a deadline for an exec stream that never finishes, and the Fabric provider's `fabric-agent-ctl` client: the image's own command and environment, input on stdin, and uncertain invocations never replayed.
 Launch compatibility runs there too.
 `agent_compatibility` checks that the launch serves Fabric's bridge without naming an agent, harness selection, and default policy restrictions without frozen launch snapshots.
 The separately scheduled Fabric lifecycle cases and installed-adapter image tests exercise the supported harnesses.
-The `tls` test generates certificates and verifies both trust directions and bearer references through a real TLS connection.
+The OpenShell provider's `src/tls_tests.rs` generates certificates and verifies both trust directions and bearer references through a real TLS connection.
+The `tls` module checks that the bundled CLI reaches a plaintext or mutual TLS gateway without the user's OpenShell profile.
 
 The `CI / Bundle` matrix builds and executes bundles on Linux ARM64/x64, macOS ARM64, and Windows x64.
 CI's protocol and lifecycle fixtures do not establish local Docker, Podman, GPU, or real model availability on those platforms.
