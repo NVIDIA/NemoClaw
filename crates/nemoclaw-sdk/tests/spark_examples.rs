@@ -74,10 +74,10 @@ fn arm64_hardware_scenarios_compile_their_declared_resources() {
             }
         }
         if directory == "dgx-station" {
-            assert_eq!(doc.spec.services.len(), 1, "station/{name}");
+            assert_eq!(doc.spec.services.len(), 1, "{directory}/{name}");
             let ServiceDefinition::Vllm(service) = doc.spec.services.values().next().unwrap()
             else {
-                panic!("station/{name}: expected vLLM service");
+                panic!("{directory}/{name}: expected vLLM service");
             };
             assert_eq!(
                 service.hardware,

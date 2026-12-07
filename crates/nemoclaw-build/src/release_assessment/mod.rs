@@ -169,6 +169,10 @@ pub fn evaluate_against_baseline(candidate: &Assessment, baseline: &Assessment) 
         return Status::Incomplete;
     }
 
+    if candidate.status == Status::Passed {
+        return Status::Passed;
+    }
+
     type FindingKey<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
     fn count_blocking(subject: &SubjectReport) -> BTreeMap<FindingKey<'_>, usize> {
         let mut counts = BTreeMap::new();

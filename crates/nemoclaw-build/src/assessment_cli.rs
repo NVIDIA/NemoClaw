@@ -109,7 +109,7 @@ impl Inputs {
             .map_err(|error| problem(&error.to_string()))?
             .status;
         }
-        if assessment.status == Status::Blocked
+        if assessment.status != Status::Incomplete
             && let (Some(inventory), Some(sboms), Some(sbom_directory)) = (
                 &self.baseline_inventory,
                 &self.baseline_sboms,

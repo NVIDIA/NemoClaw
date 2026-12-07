@@ -109,7 +109,9 @@ version) echo '{"application":"grype","version":"0.121.3"}' ;;
 db) printf '{"valid":true,"schemaVersion":"v6.1","path":"%s/db/6/vulnerability.db","built":"%s"}' "${2%/*}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
 sbom:*)
   path="${3#sbom:}"
-  if grep -q '"shared-vuln-plus-new"' "$path"; then
+  if grep -q '"clean-candidate"' "$path"; then
+    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[]}'
+  elif grep -q '"shared-vuln-plus-new"' "$path"; then
     echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}},{"vulnerability":{"id":"CVE-2026-9999","severity":"High","fix":{"versions":["1.0.1"]}},"artifact":{"name":"foo","version":"1.0.0","purl":"pkg:npm/foo@1.0.0"}}]}'
   elif grep -q '"shared-vuln-extra-copy"' "$path"; then
     echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}},{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}]}'
@@ -263,6 +265,14 @@ esac
         Some(2),
         "new image without baseline must still block on High/fixable findings"
     );
+
+    write_candidate("safe", "clean-candidate");
+    assert!(run(r#"["safe"]"#, true).status.success());
+    let asset = base_sboms[0]["asset"].as_str().unwrap();
+    fs::write(baseline.join(asset), b"corrupt baseline").unwrap();
+    assert_eq!(run(r#"["safe"]"#, true).status.code(), Some(3));
+    fs::remove_file(baseline.join("sboms.json")).unwrap();
+    assert_eq!(run(r#"["safe"]"#, true).status.code(), Some(3));
 }
 
 #[test]

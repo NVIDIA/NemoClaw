@@ -45,7 +45,11 @@ done < "$dir/expected"
 jq -s . "$dir/images" > "$dir/inventory.json"
 jq -s . "$dir/mapping" > "$dir/sboms.json"
 baseline_args=()
-if [[ -n "${BASELINE_SBOMS_DIR:-}" && -s "$BASELINE_SBOMS_DIR/inventory.json" && -s "$BASELINE_SBOMS_DIR/sboms.json" ]]; then
+if [[ -n "${BASELINE_SBOMS_DIR:-}" ]]; then
+  if [[ ! -s "$BASELINE_SBOMS_DIR/inventory.json" || ! -s "$BASELINE_SBOMS_DIR/sboms.json" ]]; then
+    echo "::error::Missing baseline inventory or SBOM manifest" >&2
+    exit 3
+  fi
   jq --slurpfile expected <(jq -Rn '[inputs]' "$dir/expected") '
     [.[] | select(.name as $name | $expected[0] | index($name) != null)]
   ' "$BASELINE_SBOMS_DIR/inventory.json" > "$dir/baseline-inventory.json"
@@ -71,4 +75,4 @@ fi
   --inventory "$dir/inventory.json" --sboms "$dir/sboms.json" --sbom-directory "$sboms" \
   --grype "$1" --database "$2" --max-db-age-hours 72 \
   --exception-policy .github/security/v1-vulnerability-exceptions.json \
-  ${baseline_args[@]+""${baseline_args[@]}""}
+  ${baseline_args[@]+"${baseline_args[@]}"}

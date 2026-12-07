@@ -219,7 +219,7 @@ jobs:
       - name: Install the pinned SBOM generator
         id: syft
         if: inputs.run && inputs.push && steps.packages.outputs.ready == 'true'
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.1
       - name: Push the checked images for this commit
@@ -384,7 +384,7 @@ jobs:
             --slurpfile inv "$baseline/inventory.json" '
             ($agents + $runtimes) as $wanted |
             [$inv[0][] | select(.name as $n | $wanted | index($n) != null) | .repository] as $repos |
-            .[] | select(.reference as $ref | any($repos[]; $ref | startswith(. + "@"))) | .asset
+            .[] | select(.reference as $ref | any($repos[]; . as $repo | $ref | startswith($repo + "@"))) | .asset
           ' "$baseline/sboms.json" > "$RUNNER_TEMP/baseline-assets.txt"
           patterns=()
           while IFS= read -r asset; do

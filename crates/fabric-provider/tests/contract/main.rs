@@ -22,7 +22,6 @@ use nemoclaw_test_fixtures::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::Output,
@@ -62,16 +61,34 @@ fn catalog_json() -> String {
     .unwrap()
 }
 
-/// Every Fabric type is declared by a configuration under `tests/contract`.
+/// Every resource and data source the provider serves is declared by a
+/// configuration under `tests/contract`.
 #[test]
 fn every_fabric_type_has_a_contract_test() {
-    let sources = nemoclaw_test_fixtures::tofu::contract_sources(CONTRACT);
-    // A block's type and name, such as `resource "fabric_agent" "agent"`.
-    let used: BTreeSet<&str> = ["fabric_agent", "fabric_harnesses"]
-        .into_iter()
-        .filter(|kind| sources.contains(&format!("\"{kind}\" \"")))
+    use tf_provider::Provider;
+    let provider = fabric_provider::FabricProvider::default();
+    let mut diagnostics = tf_provider::Diagnostics::default();
+    let types: Vec<String> = provider
+        .get_resources(&mut diagnostics)
+        .unwrap()
+        .into_keys()
+        .chain(
+            provider
+                .get_data_sources(&mut diagnostics)
+                .unwrap()
+                .into_keys(),
+        )
+        .map(|kind| format!("fabric_{kind}"))
         .collect();
-    assert_eq!(used.len(), 2, "types with a contract test: {used:?}");
+    let sources = nemoclaw_test_fixtures::tofu::contract_sources(CONTRACT);
+    let missing: Vec<_> = types
+        .iter()
+        .filter(|kind| !nemoclaw_test_fixtures::tofu::declares(&sources, kind))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "types without a contract test: {missing:?}"
+    );
 }
 
 /// The Pi agent's lifecycle in `hcl/agent/tests`, the files side by side, each
