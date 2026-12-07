@@ -9,8 +9,11 @@ name: Automation / Sync Installer-Only main Branch
 # redirects to refs/heads/main/install.sh) and legacy raw script URLs working
 # without changing external redirects.
 #
-# Commits are created through GitHub's Git Data API so GitHub signs them,
-# satisfying the repository's Require signed commits ruleset.
+# Always reads the three scripts from the current `refs/heads/v0` tip via
+# GitHub's Git Data API so a rerun of an older workflow run can never roll
+# `main` back, and so a non-script push on `v0` can never drop an installer
+# update. Commits are created through GitHub's Git Data API so GitHub signs
+# them, satisfying the repository's Require signed commits ruleset.
 on:
   push:
     branches: [v0]
@@ -36,28 +39,40 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Checkout v0
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Sync installer scripts and verify orphan main
+      - name: Sync current v0 tip installer scripts to orphan main
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
-            const fs = require('node:fs');
             const crypto = require('node:crypto');
             const { owner, repo } = context.repo;
-            const sourceSha = context.sha;
 
-            // Never let a rerun of an older workflow run roll orphan main back
-            // to superseded installer files.
+            // Always read from the live v0 tip so reruns or racing pushes
+            // cannot roll main back or drop a newer installer update.
             const v0Ref = await github.rest.git.getRef({ owner, repo, ref: 'heads/v0' });
-            if (v0Ref.data.object.sha !== sourceSha) {
-              core.info(
-                `Triggering commit ${sourceSha.slice(0, 10)} is no longer the current v0 head (${v0Ref.data.object.sha.slice(0, 10)}); skipping stale sync.`
-              );
-              return;
+            const sourceSha = v0Ref.data.object.sha;
+            const v0Commit = await github.rest.git.getCommit({ owner, repo, commit_sha: sourceSha });
+            const v0Tree = await github.rest.git.getTree({
+              owner,
+              repo,
+              tree_sha: v0Commit.data.tree.sha,
+              recursive: 'true',
+            });
+            const v0Blobs = new Map(
+              v0Tree.data.tree
+                .filter((entry) => entry.type === 'blob')
+                .map((entry) => [entry.path, entry])
+            );
+
+            const scriptSpecs = [
+              { path: 'install.sh', mode: '100755' },
+              { path: 'uninstall.sh', mode: '100755' },
+              { path: 'scripts/bootstrap-windows.ps1', mode: '100644' },
+            ];
+            for (const spec of scriptSpecs) {
+              if (!v0Blobs.has(spec.path)) {
+                core.setFailed(`Missing expected script ${spec.path} on v0@${sourceSha.slice(0, 10)}.`);
+                return;
+              }
             }
 
             const readme = [
@@ -70,26 +85,17 @@ jobs:
               'Do not open pull requests against `main`. Make Classic changes on `v0`, and make `v1` changes on `v1`.',
               '',
             ].join('\n');
+            const readmeBuf = Buffer.from(readme, 'utf8');
+            const readmeSha = crypto
+              .createHash('sha1')
+              .update(Buffer.from(`blob ${readmeBuf.length}\0`, 'utf8'))
+              .update(readmeBuf)
+              .digest('hex');
 
-            const files = [
-              { path: 'README.md', mode: '100644', content: Buffer.from(readme, 'utf8') },
-              { path: 'install.sh', mode: '100755', content: fs.readFileSync('install.sh') },
-              { path: 'uninstall.sh', mode: '100755', content: fs.readFileSync('uninstall.sh') },
-              {
-                path: 'scripts/bootstrap-windows.ps1',
-                mode: '100644',
-                content: fs.readFileSync('scripts/bootstrap-windows.ps1'),
-              },
-            ];
-
-            function gitBlobSha(buf) {
-              const header = Buffer.from(`blob ${buf.length}\0`, 'utf8');
-              return crypto.createHash('sha1').update(header).update(buf).digest('hex');
-            }
-
-            const expected = new Map(
-              files.map((f) => [f.path, { mode: f.mode, sha: gitBlobSha(f.content), content: f.content }])
-            );
+            const expected = new Map([
+              ['README.md', { mode: '100644', sha: readmeSha }],
+              ...scriptSpecs.map((spec) => [spec.path, { mode: spec.mode, sha: v0Blobs.get(spec.path).sha }]),
+            ]);
 
             let currentMainSha = null;
             try {
@@ -126,21 +132,22 @@ jobs:
               }
             }
 
-            const treeEntries = [];
-            for (const file of files) {
-              const blob = await github.rest.git.createBlob({
-                owner,
-                repo,
-                content: file.content.toString('base64'),
-                encoding: 'base64',
-              });
-              treeEntries.push({
-                path: file.path,
-                mode: file.mode,
+            const readmeBlob = await github.rest.git.createBlob({
+              owner,
+              repo,
+              content: readmeBuf.toString('base64'),
+              encoding: 'base64',
+            });
+
+            const treeEntries = [
+              { path: 'README.md', mode: '100644', type: 'blob', sha: readmeBlob.data.sha },
+              ...scriptSpecs.map((spec) => ({
+                path: spec.path,
+                mode: spec.mode,
                 type: 'blob',
-                sha: blob.data.sha,
-              });
-            }
+                sha: v0Blobs.get(spec.path).sha,
+              })),
+            ];
 
             const newTree = await github.rest.git.createTree({
               owner,
@@ -178,7 +185,6 @@ jobs:
               });
             }
 
-            // Verify every synced blob on refs/heads/main matches v0.
             const verifiedRef = await github.rest.git.getRef({ owner, repo, ref: 'heads/main' });
             const verifiedCommit = await github.rest.git.getCommit({
               owner,
