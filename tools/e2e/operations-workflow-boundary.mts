@@ -120,11 +120,13 @@ const PUBLICATION_CLASSIFIER_SCRIPT =
     'case "${REPOSITORY}:${REF}:${EVENT_NAME}:${CHECKOUT_SHA:+controller}" in',
     "  NVIDIA/NemoClaw:refs/heads/main:push: | NVIDIA/NemoClaw:refs/heads/v0:push:)",
     '    expected_sha="$WORKFLOW_SHA"',
+    '    publication_ref="$REF"',
     "    allow_non_head=0",
     "    select_nearest_successful=0",
     "    ;;",
     "  NVIDIA/NemoClaw:refs/heads/main:workflow_dispatch: | NVIDIA/NemoClaw:refs/heads/v0:workflow_dispatch:)",
     '    expected_sha="$WORKFLOW_SHA"',
+    '    publication_ref="$REF"',
     "    allow_non_head=0",
     "    select_nearest_successful=1",
     "    ;;",
@@ -133,6 +135,15 @@ const PUBLICATION_CLASSIFIER_SCRIPT =
     '      echo "::error::manual PR publication selection requires an exact base SHA" >&2',
     "      exit 1",
     "    }",
+    '    case "$PR_BASE_REF" in',
+    "      main | v0)",
+    '        publication_ref="refs/heads/${PR_BASE_REF}"',
+    "        ;;",
+    "      *)",
+    '        echo "::error::manual PR publication selection requires an authenticated PR base branch" >&2',
+    "        exit 1",
+    "        ;;",
+    "    esac",
     '    expected_sha="$BASE_SHA"',
     "    allow_non_head=1",
     "    select_nearest_successful=1",
@@ -144,6 +155,7 @@ const PUBLICATION_CLASSIFIER_SCRIPT =
     "esac",
     'printf \'allow_non_head=%s\\n\' "${allow_non_head}" >> "${GITHUB_OUTPUT}"',
     'printf \'expected_sha=%s\\n\' "${expected_sha}" >> "${GITHUB_OUTPUT}"',
+    'printf \'publication_ref=%s\\n\' "${publication_ref}" >> "${GITHUB_OUTPUT}"',
     'printf \'select_nearest_successful=%s\\n\' "${select_nearest_successful}" >> "${GITHUB_OUTPUT}"',
   ].join("\n") + "\n";
 const ISSUE_API_REFERENCE = /\bgithub\.rest\.issues\b/u;
@@ -462,7 +474,8 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
     '--header "Authorization: Bearer ${GITHUB_TOKEN}"',
     "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}",
     `[[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "NVIDIA/NemoClaw" ]]`,
-    `[[ "$(jq -r '.base.ref // ""' <<< "$pull_json")" =~ ^(main|v0)$ ]]`,
+    `base_ref="$(jq -r '.base.ref // ""' <<< "$pull_json")"`,
+    `[[ "$base_ref" =~ ^(main|v0)$ ]]`,
     'if [[ "$CHECKOUT_SHA" == "$BASE_SHA" ]]',
     `[[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "$CHECKOUT_REPOSITORY" ]]`,
     `[[ "$(jq -r '.head.repo.full_name // ""' <<< "$pull_json")" == "$CHECKOUT_REPOSITORY" ]]`,
@@ -482,6 +495,7 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
     "Manual PR E2E requires a source branch in NVIDIA/NemoClaw.",
     "nvidia_owned=false",
     "nvidia_owned=true",
+    `printf 'base_ref=%s\\n' "$base_ref" >> "$GITHUB_OUTPUT"`,
     `printf 'nvidia_owned=%s\\n' "$nvidia_owned" >> "$GITHUB_OUTPUT"`,
   ]) {
     if (!authSource.includes(fragment))
@@ -781,6 +795,7 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
           BASE_SHA: "${{ inputs.base_sha }}",
           CHECKOUT_SHA: "${{ inputs.checkout_sha }}",
           EVENT_NAME: "${{ github.event_name }}",
+          PR_BASE_REF: "${{ needs.generate-matrix.outputs.pr_base_ref }}",
           REF: "${{ github.ref }}",
           REPOSITORY: "${{ github.repository }}",
           WORKFLOW_SHA: "${{ github.workflow_sha }}",
@@ -830,8 +845,7 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
           GITHUB_TOKEN: "${{ github.token }}",
           PUBLICATION_HISTORY_ALLOW_NON_HEAD:
             "${{ steps.publication_mode.outputs.allow_non_head }}",
-          PUBLICATION_REF:
-            "${{ github.ref == 'refs/heads/v0' && 'refs/heads/v0' || 'refs/heads/main' }}",
+          PUBLICATION_REF: "${{ steps.publication_mode.outputs.publication_ref }}",
           REQUIRE_MANAGED_IMAGE_PUBLICATION:
             "${{ steps.select_pr_source.outputs.selection == 'candidate-catalog' && '0' || '1' }}",
           SELECT_NEAREST_SUCCESSFUL_PUBLICATION:
@@ -921,6 +935,9 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
     matrixOutputs.managed_image_required !== "${{ steps.matrix.outputs.managed_image_required }}"
   ) {
     errors.push("managed-image admission must use the trusted planner output");
+  }
+  if (matrixOutputs.pr_base_ref !== "${{ steps.candidate_authorization.outputs.base_ref }}") {
+    errors.push("generate-matrix must expose the authenticated PR base branch output");
   }
   if ("dcode_base_contract" in matrixOutputs || "dcode_base_ref" in matrixOutputs) {
     errors.push("generate-matrix must not relay Deep Agents Code base outputs");

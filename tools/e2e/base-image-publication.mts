@@ -136,6 +136,7 @@ export interface PublicationRun {
   id: number;
   attempt: number;
   event: "push" | "workflow_dispatch";
+  branch: PublicationBranch;
   workflowId: number;
   headSha: string;
   status: string;
@@ -479,6 +480,7 @@ function validateRun(
   index: number,
   expectedWorkflowId: number,
   allowWorkflowDispatch = false,
+  allowedBranches: readonly PublicationBranch[] = [MAIN_BRANCH, "v0"],
 ): PublicationRun {
   const run = asRecord(value);
   const id = positiveSafeInteger(run.id, `workflow run ${index} id`);
@@ -495,11 +497,10 @@ function validateRun(
       `workflow run ${index} event must be push${allowWorkflowDispatch ? " or workflow_dispatch" : ""}`,
     );
   }
-  exactString(
-    run.head_branch,
-    run.head_branch === "v0" ? "v0" : MAIN_BRANCH,
-    `workflow run ${index} branch`,
-  );
+  const branch = run.head_branch;
+  if (typeof branch !== "string" || !allowedBranches.includes(branch as PublicationBranch)) {
+    throw new Error(`workflow run ${index} branch must be ${allowedBranches.join(" or ")}`);
+  }
   exactString(run.path, WORKFLOW_PATH, `workflow run ${index} path`);
   trustedWorkflowName(run.name, `workflow run ${index} name`);
   exactString(asRecord(run.repository).full_name, REPOSITORY, `workflow run ${index} repository`);
@@ -528,6 +529,7 @@ function validateRun(
     id,
     attempt,
     event,
+    branch: branch as PublicationBranch,
     workflowId: expectedWorkflowId,
     headSha,
     status,
@@ -544,9 +546,17 @@ export function selectPublicationRun(
     readonly allowWorkflowDispatch?: boolean;
     readonly completedSuccessOnly?: boolean;
     readonly excludedRunIds?: ReadonlySet<number>;
+    readonly preferredBranches?: readonly PublicationBranch[];
   } = {},
 ): PublicationSelection {
   positiveSafeInteger(workflowId, "base-image workflow id");
+  const preferredBranches = options.preferredBranches ?? ["v0", MAIN_BRANCH];
+  if (
+    preferredBranches.length === 0 ||
+    new Set(preferredBranches).size !== preferredBranches.length
+  ) {
+    throw new Error("base-image publication branches must be distinct and non-empty");
+  }
   const response = asRecord(payload);
   const totalCount = Number(response.total_count);
   if (!Number.isSafeInteger(totalCount) || totalCount < 0) {
@@ -559,7 +569,15 @@ export function selectPublicationRun(
   const runs = response.workflow_runs.flatMap((value, index) => {
     const run = asRecord(value);
     return typeof run.head_sha === "string" && history.distanceBySha.has(run.head_sha)
-      ? [validateRun(run, index, workflowId, options.allowWorkflowDispatch === true)]
+      ? [
+          validateRun(
+            run,
+            index,
+            workflowId,
+            options.allowWorkflowDispatch === true,
+            preferredBranches,
+          ),
+        ]
       : [];
   });
   if (new Set(runs.map((run) => run.id)).size !== runs.length) {
@@ -583,7 +601,14 @@ export function selectPublicationRun(
   const preferredEvent = nearest.some(({ run }) => run.event === "push")
     ? "push"
     : "workflow_dispatch";
-  const preferred = nearest.filter(({ run }) => run.event === preferredEvent);
+  const eventPreferred = nearest.filter(({ run }) => run.event === preferredEvent);
+  const preferredBranch = preferredBranches.find((branch) =>
+    eventPreferred.some(({ run }) => run.branch === branch),
+  );
+  const preferred =
+    preferredBranch === undefined
+      ? eventPreferred
+      : eventPreferred.filter(({ run }) => run.branch === preferredBranch);
   if (preferredEvent === "push" && preferred.length !== 1) {
     throw new Error(
       `multiple trusted ${preferredEvent} base-image workflow runs match ${preferred[0]?.run.headSha ?? history.relevantSha}: ${preferred.map(({ run }) => run.url).join(", ")}`,
@@ -685,6 +710,7 @@ export function validateBoundRun(payload: unknown, expected: PublicationRun): Pu
     actual.id !== expected.id ||
     actual.attempt !== expected.attempt ||
     actual.event !== expected.event ||
+    actual.branch !== expected.branch ||
     actual.headSha !== expected.headSha
   ) {
     throw new Error(
@@ -889,6 +915,12 @@ export async function waitForBaseImagePublication(
       ) {
         throw new Error("workflow run listing is incomplete");
       }
+      for (const [index, value] of listing.workflow_runs.entries()) {
+        const run = asRecord(value);
+        if (typeof run.head_sha === "string" && options.history.distanceBySha.has(run.head_sha)) {
+          exactString(run.head_branch, branch, `workflow run ${index} queried branch`);
+        }
+      }
       workflowRuns.push(...listing.workflow_runs);
     }
     const runs = { total_count: workflowRuns.length, workflow_runs: workflowRuns };
@@ -898,6 +930,7 @@ export async function waitForBaseImagePublication(
         allowWorkflowDispatch: true,
         completedSuccessOnly: options.selectNearestSuccessfulRun === true,
         excludedRunIds,
+        preferredBranches: branches,
       });
     let selection = select();
     while (selection.state === "selected") {

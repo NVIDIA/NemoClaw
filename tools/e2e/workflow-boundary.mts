@@ -2539,7 +2539,7 @@ function validateTrustedE2eDispatchReceipt(
 // Substring checks cannot exclude extra commands before immutable toolchain staging.
 const PRE_CANDIDATE_RUN_SHA256: Readonly<Record<string, string>> = {
   "Authenticate manual PR dispatch":
-    "77fd6facc694b407b5f10cb6e42adf62c239b7660840b0e86f94190ed3269887",
+    "44af916c225981496e8c0403391e4bc8646e38ddc7550c83071ef60bd3568c42",
   "Record trusted E2E dispatch receipt":
     "a4a2411c1a7b0618d92853af32058ca25c69d6247915842b24fb55fc12423529",
   "Authorize Launchable E2E maintainer dispatch":

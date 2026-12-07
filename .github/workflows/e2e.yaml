@@ -250,6 +250,7 @@ jobs:
           CHECKOUT_SHA: ${{ inputs.checkout_sha }}
           BASE_SHA: ${{ inputs.base_sha }}
           EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ needs.generate-matrix.outputs.pr_base_ref }}
           REF: ${{ github.ref }}
           REPOSITORY: ${{ github.repository }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -259,11 +260,13 @@ jobs:
           case "${REPOSITORY}:${REF}:${EVENT_NAME}:${CHECKOUT_SHA:+controller}" in
             NVIDIA/NemoClaw:refs/heads/main:push: | NVIDIA/NemoClaw:refs/heads/v0:push:)
               expected_sha="$WORKFLOW_SHA"
+              publication_ref="$REF"
               allow_non_head=0
               select_nearest_successful=0
               ;;
             NVIDIA/NemoClaw:refs/heads/main:workflow_dispatch: | NVIDIA/NemoClaw:refs/heads/v0:workflow_dispatch:)
               expected_sha="$WORKFLOW_SHA"
+              publication_ref="$REF"
               allow_non_head=0
               select_nearest_successful=1
               ;;
@@ -272,6 +275,15 @@ jobs:
                 echo "::error::manual PR publication selection requires an exact base SHA" >&2
                 exit 1
               }
+              case "$PR_BASE_REF" in
+                main | v0)
+                  publication_ref="refs/heads/${PR_BASE_REF}"
+                  ;;
+                *)
+                  echo "::error::manual PR publication selection requires an authenticated PR base branch" >&2
+                  exit 1
+                  ;;
+              esac
               expected_sha="$BASE_SHA"
               allow_non_head=1
               select_nearest_successful=1
@@ -283,6 +295,7 @@ jobs:
           esac
           printf 'allow_non_head=%s\n' "${allow_non_head}" >> "${GITHUB_OUTPUT}"
           printf 'expected_sha=%s\n' "${expected_sha}" >> "${GITHUB_OUTPUT}"
+          printf 'publication_ref=%s\n' "${publication_ref}" >> "${GITHUB_OUTPUT}"
           printf 'select_nearest_successful=%s\n' "${select_nearest_successful}" >> "${GITHUB_OUTPUT}"
 
       - name: Check out trusted E2E workflow
@@ -356,7 +369,7 @@ jobs:
           EXPECTED_SHA: ${{ steps.publication_mode.outputs.expected_sha }}
           GITHUB_TOKEN: ${{ github.token }}
           PUBLICATION_HISTORY_ALLOW_NON_HEAD: ${{ steps.publication_mode.outputs.allow_non_head }}
-          PUBLICATION_REF: ${{ github.ref == 'refs/heads/v0' && 'refs/heads/v0' || 'refs/heads/main' }}
+          PUBLICATION_REF: ${{ steps.publication_mode.outputs.publication_ref }}
           REQUIRE_MANAGED_IMAGE_PUBLICATION: ${{ steps.select_pr_source.outputs.selection == 'candidate-catalog' && '0' || '1' }}
           SELECT_NEAREST_SUCCESSFUL_PUBLICATION: ${{ steps.publication_mode.outputs.select_nearest_successful }}
         shell: bash
@@ -421,6 +434,7 @@ jobs:
       cli_artifact_provenance: ${{ steps.record_cli_artifact.outputs.provenance }}
       workload_source: managed-image
       e2e_credentials_allowed: ${{ steps.e2e_credentials.outputs.allowed }}
+      pr_base_ref: ${{ steps.candidate_authorization.outputs.base_ref }}
       matrix: ${{ steps.matrix.outputs.matrix }}
       test_matrix: ${{ steps.matrix.outputs.test_matrix }}
       hermes_selected: ${{ steps.matrix.outputs.hermes_selected }}
@@ -503,7 +517,8 @@ jobs:
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
           [[ "$(jq -r '.state' <<< "$pull_json")" == "open" ]] || { echo "::error::pull request must be open" >&2; exit 1; }
           [[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "NVIDIA/NemoClaw" ]] || { echo "::error::pull request base repository must be NVIDIA/NemoClaw" >&2; exit 1; }
-          [[ "$(jq -r '.base.ref // ""' <<< "$pull_json")" =~ ^(main|v0)$ ]] || { echo "::error::pull request base branch must be main or v0" >&2; exit 1; }
+          base_ref="$(jq -r '.base.ref // ""' <<< "$pull_json")"
+          [[ "$base_ref" =~ ^(main|v0)$ ]] || { echo "::error::pull request base branch must be main or v0" >&2; exit 1; }
           [[ "$(jq -r '.base.sha' <<< "$pull_json")" == "$BASE_SHA" ]] || { echo "::error::base_sha must match the PR base SHA" >&2; exit 1; }
           if [[ "$CHECKOUT_SHA" == "$BASE_SHA" ]]; then
             [[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "$CHECKOUT_REPOSITORY" ]] || { echo "::error::checkout_repository must match the PR base repository" >&2; exit 1; }
@@ -528,6 +543,7 @@ jobs:
             [[ "$nvidia_owned" == "true" ]] || { echo "::error::Launchable PR E2E requires an NVIDIA-owned source repository" >&2; exit 1; }
             [[ "$CHECKOUT_REPOSITORY" == "NVIDIA/NemoClaw" ]] || { echo "::error::Launchable PR E2E requires a branch in NVIDIA/NemoClaw" >&2; exit 1; }
           fi
+          printf 'base_ref=%s\n' "$base_ref" >> "$GITHUB_OUTPUT"
           printf 'nvidia_owned=%s\n' "$nvidia_owned" >> "$GITHUB_OUTPUT"
 
       - name: Record trusted E2E dispatch receipt
