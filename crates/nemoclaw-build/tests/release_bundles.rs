@@ -716,6 +716,61 @@ fn staging_stops_after_15_minutes_of_temporary_github_failures_without_blaming_c
 }
 
 #[test]
+fn a_rate_limited_request_waits_at_least_a_minute_before_retrying() {
+    for limit in [
+        RATE_LIMITED,
+        "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 403)",
+        "gh: You have exceeded a secondary rate limit. Please wait a few minutes before you try again. (HTTP 429)",
+    ] {
+        let mut github = Github::new();
+        github.run(13, "push", VERSION, "success", &bundles("checked", 1));
+        github.answer("run-13", [limit.into()]);
+
+        let output = github.stage();
+        assert!(output.status.success(), "{limit}: {}", report(&output));
+        assert_eq!(
+            github.slept(),
+            vec![60],
+            "{limit}: staging waits a minute, then reads the run again"
+        );
+    }
+}
+
+#[test]
+fn staging_stops_at_once_without_blaming_ci_when_a_github_request_fails_unexpectedly() {
+    for failure in [
+        "gh: Validation Failed (HTTP 422)",
+        "gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable.",
+    ] {
+        let mut github = Github::new();
+        github.run(13, "push", VERSION, "success", &[]);
+        github.answer("run-13", [failure.into()]);
+
+        let output = github.stage();
+        let report = report(&output);
+        assert!(
+            !output.status.success(),
+            "{failure}: staging fails: {report}"
+        );
+        assert!(
+            errors(&report).iter().any(|line| line
+                .contains("https://github.com/NVIDIA/NemoClaw/actions/runs/13")
+                && line.contains(failure)),
+            "{failure}: the error names the run and quotes gh's error: {report}"
+        );
+        assert!(
+            !report.contains("runs/13 failed"),
+            "{failure}: CI isn't blamed: {report}"
+        );
+        assert_eq!(
+            github.slept(),
+            Vec::<u64>::new(),
+            "{failure}: a failure that isn't known to be temporary isn't retried"
+        );
+    }
+}
+
+#[test]
 fn staging_fails_naming_each_platform_whose_checked_bundle_expired() {
     let mut github = Github::new();
     github.run(13, "push", VERSION, "success", &bundles("checked", 1));
