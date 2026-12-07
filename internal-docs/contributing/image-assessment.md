@@ -170,6 +170,7 @@ Anyone who may push a final tag may release; no approval step gates publication.
 The workflow freezes the `v1` controller that contains the tagged commit, and the jobs that assess and publish run that controller, not the candidate's source.
 A final release must ship what a release candidate staged: the assessment job requires a release candidate of the same version whose draft lists the same platform manifests for every image.
 It then prepares a fresh advisory database, assesses the saved inputs, reports High and Critical findings to code scanning, keeps the reports as a workflow artifact, and verifies the registry digests; only when the assessment passes does it [attest the images' provenance](releases.md#verifying-provenance) and publish the draft.
+It does not attach the final assessment reports or receipt to the draft, and publication fails if one of those assets is present.
 The workflow does not change package visibility.
 Repository writers and package administrators can still publish a draft or change a package by hand, outside the workflow.
 Release candidates run the same assessment report-only: the job attaches `assessment.json`, `assessment.sarif`, and `gate.json` to the private draft and warns, instead of failing, when the policy would block publication.
@@ -189,20 +190,20 @@ Drafts, prereleases, and tags with suffixes are ineligible.
 Before the first stable release, the plan reports that it scanned no images.
 A listing error or a verification failure on the selected release fails the run.
 
-The final tag workflow signs its passing assessment receipt, `gate.json`.
-The monitor verifies its signature for the NVIDIA/NemoClaw release workflow, selected tag ref, and commit before using any hashes.
-It checks the inventory and SBOM mapping against the signed hashes and named release asset digests.
-It also checks the tag-time policy bytes at the receipt's controller revision.
-A missing or unverifiable receipt fails the selected release's scan.
+The monitor checks `inventory.json` and `sboms.json` against their GitHub release asset digests before scanning.
+It does not require or publish the final release's assessment reports, receipt, or exception details.
 The gate verifies the saved SPDX files against the mapping and the platform digests against the inventory.
 The monitor requires public GHCR packages and anonymous access to their image indexes before scanning.
 
-### Scheduled Monitor
+### Manual Dispatch Before Cutover
 
-`v1` is the default branch, so `.github/workflows/v1-vulnerability-monitor.yml` runs directly on its schedule and on manual dispatch.
-Set the repository variable `V1_SECURITY_CONTROLLER_REVISION` to the reviewed full commit SHA on `v1`.
+GitHub runs schedules from the default branch. Before `v1` becomes default, dispatch its reviewed workflow manually:
 
-The pinned commit supplies the controller and reviewed exception policy.
-To rotate policy, review the exceptions, update the pin and caller together, and dispatch the monitor.
-Verify that code scanning processes the report for the selected release.
-Publishing the next stable patch requires no pin or policy change.
+```sh
+gh workflow run v1-vulnerability-monitor.yml --repo NVIDIA/NemoClaw --ref v1
+```
+
+Each run checks out its immutable triggering commit and uses that revision for the controller, exception policy, and evidence metadata. It does not depend on a repository variable or a separately pinned dispatcher.
+Until `v1` becomes the default branch, the cron entry on `v1` is inactive; after cutover, GitHub runs that same workflow daily at 07:13 UTC.
+
+The selected stable release advances without a workflow or policy update. Review exception-policy changes normally, then dispatch the merged `v1` revision to verify code scanning processes the report.
