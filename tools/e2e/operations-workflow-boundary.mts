@@ -22,7 +22,7 @@ import {
 } from "./reviewed-openshell-sdk-install-workflow-boundary.mts";
 
 export const MANUAL_PR_CANCEL_IN_PROGRESS =
-  "${{ inputs.checkout_sha != '' && inputs.checkout_sha != inputs.base_sha && inputs.jobs != 'llama-cpp-dgx-spark-qualification' && !inputs.allow_jetson_dispatch && !contains(format(',{0},{1},', inputs.jobs, inputs.targets), ',dgx-station-express,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable-identity,') && !inputs.include_staging_brev_launchable }}";
+  "${{ inputs.checkout_sha != '' && inputs.checkout_sha != inputs.base_sha && inputs.jobs != 'llama-cpp-dgx-spark-qualification' && !contains(format(',{0},{1},', inputs.jobs, inputs.targets), ',dgx-station-express,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable,') && !contains(format(',{0},', inputs.jobs), ',staging-brev-launchable-identity,') && !inputs.include_staging_brev_launchable }}";
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const DEFAULT_WORKFLOW_PATH = join(REPO_ROOT, ".github", "workflows", "e2e.yaml");
@@ -109,7 +109,6 @@ const PR_MANAGED_IMAGE_RESOLVER_SCRIPT =
     "      exit 1",
     "    }",
     '    printf \'catalog=%s\\n\' "$catalog" >>"$GITHUB_OUTPUT"',
-    '    echo "::notice::Jetson dispatch is unavailable because the exact PR managed-image catalog qualifies linux/amd64 only."',
     "    ;;",
     '  *) echo "::error::PR managed-image selection is invalid" >&2; exit 1 ;;',
     "esac",
@@ -465,10 +464,6 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
     `[[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "NVIDIA/NemoClaw" ]]`,
     `[[ "$(jq -r '.base.ref // ""' <<< "$pull_json")" =~ ^(main|v0)$ ]]`,
     'if [[ "$CHECKOUT_SHA" == "$BASE_SHA" ]]',
-    '"$ALLOW_JETSON_DISPATCH" != "true"',
-    '",${TARGETS}," != *",jetson-nvmap-gpu,"*',
-    '",${JOBS}," != *",jetson-nvmap-gpu,"*',
-    "exact-base E2E cannot select dedicated hardware jobs",
     `[[ "$(jq -r '.base.repo.full_name // ""' <<< "$pull_json")" == "$CHECKOUT_REPOSITORY" ]]`,
     `[[ "$(jq -r '.head.repo.full_name // ""' <<< "$pull_json")" == "$CHECKOUT_REPOSITORY" ]]`,
     `[[ "$(jq -r '.head.sha' <<< "$pull_json")" == "$CHECKOUT_SHA" ]]`,
@@ -652,10 +647,9 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
         step.name === "Checkout trusted Hermes resolver" &&
         step.with?.repository === "${{ github.repository }}" &&
         step.with?.ref === "${{ inputs.workflow_sha || github.workflow_sha }}";
-      const trustedJetsonControllerCheckout =
-        ((jobName === "jetson-nvmap-gpu" && step.name === "Check out trusted Jetson controller") ||
-          (jobName === "dgx-station-express" &&
-            step.name === "Check out trusted Station controller")) &&
+      const trustedStationControllerCheckout =
+        jobName === "dgx-station-express" &&
+        step.name === "Check out trusted Station controller" &&
         step.with?.repository === "NVIDIA/NemoClaw" &&
         step.with?.ref === "${{ github.workflow_sha }}";
       const trustedOpenShellDevToolingCheckout =
@@ -737,7 +731,7 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
         trustedOpenShellSdkPackageCheckout ||
         trustedManagedImageMultiarchResolverCheckout ||
         trustedManagedImageRuntimeCheckout ||
-        trustedJetsonControllerCheckout ||
+        trustedStationControllerCheckout ||
         nativeRuntimeQualificationCheckout ||
         trustedOpenShellDevToolingCheckout;
       if (
@@ -1292,7 +1286,7 @@ function validateRelevantE2e(errors: string[], workflow: OperationsWorkflow): vo
 function validateReleaseQualification(errors: string[], workflow: OperationsWorkflow): void {
   const job = workflow.jobs["release-qualification"] ?? {};
   const expectedCondition =
-    "${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && inputs.checkout_sha == '' && inputs.jobs == '' && inputs.targets == '' && inputs.include_staging_brev_launchable && !inputs.allow_jetson_dispatch }}";
+    "${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && inputs.checkout_sha == '' && inputs.jobs == '' && inputs.targets == '' && inputs.include_staging_brev_launchable }}";
   if (job.if !== expectedCondition) {
     errors.push("release-qualification must run only for a full manual run against main");
   }

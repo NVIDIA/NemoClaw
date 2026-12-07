@@ -468,9 +468,7 @@ test/e2e/
 
 - `.github/workflows/e2e.yaml` compares the before and candidate commits on each
   push to `main`, then selects the catalogue targets and retained workflow jobs
-  that own the changed files. Each trusted push also selects the CPU-only
-  `jetson-nvmap-gpu` proof. If no other retained E2E owns a changed file,
-  `Relevant E2E` requires only the Jetson proof.
+  that own the changed files.
   Runner, credential, evidence, and cleanup requirements remain job-specific.
   A maintainer can also dispatch the trusted `main` workflow against the latest
   commit from an open PR whose source branch is in `NVIDIA/NemoClaw`. The manual path validates the actor,
@@ -495,14 +493,8 @@ test/e2e/
   For a PR revision run, leave `jobs` and `targets` empty for all default-selected
   workflow E2E, catalogue profiles, shared tests, and registry targets.
   `Exact staging Brev Launchable` requires its separate opt-in.
-  Keep `allow_jetson_dispatch=false` for the default selection.
   Supported jobs and targets can also be selected individually.
   Refer to [NemoClaw E2E CI](../README.md).
-
-- [Jetson dispatch controller](jetson-dispatch.md) defines the NemoClaw-owned
-  HTTP contract, trusted GitHub controller, repository configuration, and
-  evidence for `jetson-nvmap-gpu`. The service behind that contract is
-  operator-owned infrastructure.
 
 - `.github/workflows/e2e.yaml` runs selected or all supported live E2E targets and uploads an explicit artifact allowlist.
   The shared E2E uploader retains per-target JSON summaries and command-evidence directories for 14 days.

@@ -600,6 +600,7 @@
         "test/e2e/fixtures/admin-approval-connect.sh"
       ],
       "fast": [
+        "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
         "src/lib/policy/policy-live-state.test.ts",
         "test/onboarding/onboard-policy-suggestions.test.ts",
         "test/e2e/support/workflow-plan.test.ts",
@@ -804,16 +805,6 @@
         "test/e2e/support/e2e-clients.test.ts",
         "test/e2e/support/managed-image-activation-diagnostics.test.ts",
         "test/security/admin-approval-helper.test.ts"
-      ]
-    },
-    {
-      "live": "test/e2e/live/jetson-nvmap-gpu.test.ts",
-      "fast": [
-        "test/e2e/support/managed-image-cohort-contract.test.ts",
-        "test/e2e/support/managed-image-receipt.test.ts",
-        "test/e2e/support/stock-managed-image-workflow-boundary.test.ts",
-        "test/e2e/support/e2e-cleanup-resources.test.ts",
-        "test/e2e/support/e2e-clients.test.ts"
       ]
     },
     {
