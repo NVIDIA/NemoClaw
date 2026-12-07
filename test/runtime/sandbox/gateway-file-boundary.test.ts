@@ -65,7 +65,7 @@ it.each(["Dockerfile", "Dockerfile.base"])(
     const hook = fs
       .readFileSync(path.join(root, file), "utf8")
       .split("\n")
-      .find((line) => line.trim().startsWith('\'[ "$(/usr/bin/id -un)" = sandbox ]'))!
+      .find((line) => line.trim().startsWith('\'if [ "$(/usr/bin/id -un)" = sandbox ]'))!
       .trim()
       .replace(/^'|\s*\\$/g, "")
       .replace(/'$/, "");
@@ -79,7 +79,8 @@ it.each(["Dockerfile", "Dockerfile.base"])(
         "bash",
         [
           "-c",
-          `fixture_identity() { printf '%s' '${user}'; }\n${command}\nprintf '%s' "\${FIXTURE_PROXY:-absent}"`,
+          `set -e
+fixture_identity() { printf '%s' '${user}'; }\n${command}\nprintf '%s' "\${FIXTURE_PROXY:-absent}"`,
         ],
         { encoding: "utf8" },
       );

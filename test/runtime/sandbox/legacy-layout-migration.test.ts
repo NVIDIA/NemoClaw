@@ -83,6 +83,8 @@ except (OSError, ValueError) as error:
       const dataDir = path.join(tmpDir, ".openclaw-data");
       fs.mkdirSync(path.join(configDir, "workspace"), { recursive: true });
       fs.mkdirSync(path.join(dataDir, "workspace"), { recursive: true });
+      fs.chmodSync(path.join(dataDir, "workspace"), 0o3770);
+      const workspaceMode = fs.statSync(path.join(dataDir, "workspace")).mode & 0o7777;
       fs.writeFileSync(path.join(dataDir, "workspace", "note.txt"), "from legacy");
       fs.mkdirSync(path.join(dataDir, ".hidden"));
       fs.writeFileSync(path.join(dataDir, ".hidden", "secret.txt"), "secret");
@@ -96,6 +98,7 @@ except (OSError, ValueError) as error:
         const result = runMigration(configDir, dataDir, { fakeRoot: true, entrypoint });
         expect(result.status, result.stderr).toBe(0);
         expect(fs.existsSync(dataDir)).toBe(false);
+        expect(fs.statSync(path.join(configDir, "workspace")).mode & 0o7777).toBe(workspaceMode);
         expect(fs.lstatSync(path.join(configDir, "workspace")).isSymbolicLink()).toBe(false);
         expect(fs.readFileSync(path.join(configDir, "workspace", "note.txt"), "utf-8")).toBe(
           "from legacy",

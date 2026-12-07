@@ -87,7 +87,7 @@ def merge(source, target, owner, data_path, depth=0):
                 try:
                     merge(child, destination, owner, data_path, depth + 1)
                     os.fchown(destination, *owner)
-                    os.fchmod(destination, stat.S_IMODE(src.st_mode) & 0o777)
+                    os.fchmod(destination, stat.S_IMODE(src.st_mode) & 0o3777)
                 finally:
                     os.close(destination)
             finally:

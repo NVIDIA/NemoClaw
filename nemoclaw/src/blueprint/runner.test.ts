@@ -402,7 +402,10 @@ describe("runner", () => {
       captureStdout();
       mockExeca.mockResolvedValue({ exitCode: 0 });
       const bp = minimalBlueprint();
-      bp.components!.inference!.profiles!.default.credential_env = credential_env;
+      const components = bp.components as {
+        inference: { profiles: { default: { credential_env: string } } };
+      };
+      components.inference.profiles.default.credential_env = credential_env;
       await expect(actionApply("default", bp)).rejects.toThrow(/supported inference credential/);
       expect(
         mockExeca.mock.calls.some(

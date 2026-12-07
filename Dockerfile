@@ -2095,15 +2095,15 @@ RUN chmod 444 /usr/local/lib/nemoclaw/sandbox-rlimits.sh \
     fi \
     && if ! grep -Fq '[ "$(/usr/bin/id -un)" = sandbox ]' /etc/profile.d/nemoclaw-proxy.sh 2>/dev/null; then \
         printf '%s\n' \
-            '# NemoClaw runtime proxy config — see /tmp/nemoclaw-proxy-env.sh (#2704)' \
-            '[ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ] && . /tmp/nemoclaw-proxy-env.sh' \
+            '# NemoClaw runtime proxy config (#2704)' \
+            'if [ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ]; then . /tmp/nemoclaw-proxy-env.sh; fi' \
             > /etc/profile.d/nemoclaw-proxy.sh \
         && chmod 444 /etc/profile.d/nemoclaw-proxy.sh; \
     fi \
     && (chmod 644 /etc/bash.bashrc 2>/dev/null || true) \
     && { printf '%s\n' \
-          '# NemoClaw runtime proxy config — see /tmp/nemoclaw-proxy-env.sh (#2704)' \
-          '[ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ] && . /tmp/nemoclaw-proxy-env.sh' \
+          '# NemoClaw runtime proxy config (#2704)' \
+          'if [ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ]; then . /tmp/nemoclaw-proxy-env.sh; fi' \
           '' \
           '# NemoClaw sandbox resource limits — see sandbox-rlimits.sh (#2173)' \
           '[ -f /usr/local/lib/nemoclaw/sandbox-rlimits.sh ] && . /usr/local/lib/nemoclaw/sandbox-rlimits.sh && harden_resource_limits --quiet && verify_resource_limits --quiet || true' \
