@@ -347,7 +347,7 @@ describe("Hermes GPU boundary", () => {
       const run = step(workflow.jobs["hermes-e2e"], "Run Hermes live Vitest test");
       run.env = {
         NVIDIA_INFERENCE_API_KEY:
-          "${{ github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && (inputs.inference_mode || 'mock') != 'mock' && secrets.NVIDIA_INFERENCE_API_KEY || '' }}",
+          "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && github.event_name == 'workflow_dispatch' && (inputs.inference_mode || 'mock') != 'mock' && secrets.NVIDIA_INFERENCE_API_KEY || '' }}",
       };
     }, validateE2eWorkflowBoundary);
 
