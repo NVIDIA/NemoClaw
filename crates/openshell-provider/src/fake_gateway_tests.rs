@@ -160,6 +160,7 @@ async fn gateway_validation_rejections_preserve_details_for_credential_free_muta
         ("CreateSandbox", "sandbox", true),
         ("DeleteProvider", "provider", false),
         ("DeleteProviderProfile", "provider_profile", false),
+        ("DeleteWorkspace", "workspace", false),
     ] {
         let fixture = Fixture::start().await;
         let client = client(&fixture, Arc::new(Keys));

@@ -5,7 +5,7 @@
 
 > [!NOTE]
 > Start with the [NemoClaw Agent Configs v0.1.0 first-deployment tutorial](https://docs.nvidia.com/nemoclaw/v1/get-started).
-> If you use [NemoClaw v0](https://github.com/NVIDIA/NemoClaw/tree/main), [evaluate NemoClaw Agent Configs in a separate deployment](https://docs.nvidia.com/nemoclaw/v1/migration) without changing the original.
+> If you use [NemoClaw v0](https://github.com/NVIDIA/NemoClaw/tree/v0), [evaluate NemoClaw Agent Configs in a separate deployment](https://docs.nvidia.com/nemoclaw/v1/migration) without changing the original.
 
 ## NemoClaw Agent Configs
 
