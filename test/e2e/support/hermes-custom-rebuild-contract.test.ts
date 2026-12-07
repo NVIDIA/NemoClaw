@@ -29,6 +29,7 @@ import { ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS } from "../../../tools/e2e/onb
 import { PROXY_FORBIDDEN_MARKERS, expectHermesEndpointTurn } from "../live/hermes-endpoint-turn.ts";
 import { rebuildHermesCustomBaseline } from "../live/hermes-hosted-rebuild.ts";
 
+const FIXTURE_KEY = "nemoclaw-hermes-rebuild-fixture-test";
 const CUSTOM_SANDBOX = "e2e-hm-custom-test";
 
 function result(
@@ -105,7 +106,7 @@ function harness(
       // entrypoint. Only onboarding starts this fixture with its custom key.
       const startup = command.mock.calls.at(-1);
       const startupHasCustomCredential =
-        startup?.[1]?.includes("onboard") && startup[2]?.env?.COMPATIBLE_API_KEY === "fixture-key";
+        startup?.[1]?.includes("onboard") && startup[2]?.env?.COMPATIBLE_API_KEY === FIXTURE_KEY;
 
       requests.push(...(options.beforeBaselineChat ?? []), {
         ...authenticatedRequest,
@@ -166,9 +167,9 @@ function harness(
         endpoint: {
           postArrivals: () => readRequests(requests).filter((row) => row.method === "POST"),
         },
-        apiKey: "fixture-key",
+        apiKey: FIXTURE_KEY,
         model: "custom-model",
-        redactionValues: ["fixture-key"],
+        redactionValues: [FIXTURE_KEY],
         progress: { phase: vi.fn() },
         artifacts: { writeJson },
       }),
@@ -202,7 +203,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
       "--yes-i-accept-third-party-software",
     ]);
     expect(setup!.env).toMatchObject({
-      COMPATIBLE_API_KEY: "fixture-key",
+      COMPATIBLE_API_KEY: FIXTURE_KEY,
       NEMOCLAW_SANDBOX_NAME: CUSTOM_SANDBOX,
       NEMOCLAW_PROVIDER: "custom",
       NEMOCLAW_MODEL: "custom-model",
@@ -277,7 +278,7 @@ describe("Hermes custom hosted rebuild evidence", () => {
     const [name, probe, inspection] = h.exec.mock.calls[0]!;
     expect(name).toBe(CUSTOM_SANDBOX);
     expect(probe.at(-1)).toBe("/sandbox/.hermes");
-    expect(probe.join(" ")).not.toContain("fixture-key");
+    expect(probe.join(" ")).not.toContain(FIXTURE_KEY);
     expect(inspection!.env).not.toHaveProperty("COMPATIBLE_API_KEY");
     expect(setup!.timeoutMs).toBe(ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS);
     expect(h.command.mock.calls[1]![2]!.timeoutMs).toBe(20 * 60_000);
@@ -297,17 +298,23 @@ describe("Hermes custom hosted rebuild evidence", () => {
     {
       state: "plaintext in dotenv",
       config: configWith(),
-      env: "OTHER=prefix-fixture-key-suffix",
+      env: `OTHER=prefix-${FIXTURE_KEY}-suffix`,
       status: 1,
     },
     {
       state: "plaintext in YAML comment",
-      config: configWith() + "\n# fixture-key",
+      config: configWith() + `\n# ${FIXTURE_KEY}`,
       env: "",
       status: 1,
     },
+    {
+      state: "fixture key prefix in dotenv",
+      config: configWith(),
+      env: "OTHER=nemoclaw-hermes-rebuild-fixture-",
+      status: 1,
+    },
     { state: "wrong model reference", config: configWith("missing"), env: "", status: 1 },
-    { state: "raw model key", config: configWith("fixture-key"), env: "", status: 1 },
+    { state: "raw model key", config: configWith(FIXTURE_KEY), env: "", status: 1 },
     {
       state: "wrong provider reference",
       config: configWith(reference, "missing"),

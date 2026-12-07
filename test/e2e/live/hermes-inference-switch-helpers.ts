@@ -70,7 +70,6 @@ export { REPO_ROOT };
 export {
   chatContent,
   expectHermesEndpointTurn,
-  hermesApiCommand,
   openshellGatewayName,
   PROXY_FORBIDDEN_MARKERS,
   runHermesPongWithRetry,

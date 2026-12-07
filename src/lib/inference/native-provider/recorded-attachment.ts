@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { normalizeProviderBaseUrl } from "../../core/provider-endpoint";
 import {
   NVIDIA_HOSTED_LOGICAL_PROVIDER,
   NVIDIA_HOSTED_NATIVE_ENDPOINT,
@@ -10,7 +11,6 @@ import {
   requireHostedProviderAttachment,
   hostedNativeProviderForAttachment,
 } from "./hosted-attachment";
-import { requireMatchingCustomNativeSelection } from "./custom";
 import type { NativeProviderAttachment } from "./contract";
 
 /** Persisted authority selects the route; a logical provider name alone does not. */
@@ -26,7 +26,25 @@ export function recordedNativeProviderAttachment(selection: {
     selection.nativeHostedProviderAttachment,
     selection.provider,
   );
-  if (hosted?.custom) requireMatchingCustomNativeSelection(selection, hosted.custom);
+  const binding = hosted?.custom;
+  if (binding) {
+    const api =
+      selection.preferredInferenceApi === "responses"
+        ? "openai-responses"
+        : selection.preferredInferenceApi;
+    if (
+      (api && api !== binding.api) ||
+      (selection.credentialEnv && selection.credentialEnv !== binding.credentialEnv) ||
+      (selection.endpointUrl &&
+        normalizeProviderBaseUrl(
+          selection.endpointUrl,
+          binding.provider === "compatible-anthropic-endpoint" ? "anthropic" : "openai",
+        ) !== binding.endpointUrl)
+    )
+      throw new Error(
+        "Recorded custom native selection does not match its endpoint, API or credential authority",
+      );
+  }
   if (selection.nativeNvidiaProviderAttachment !== undefined) {
     const nvidia = normalizeNativeNvidiaProviderAttachment(
       selection.nativeNvidiaProviderAttachment,

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   HERMES_HOSTED_REBUILD_COMMAND_TIMEOUT_MS,
   ONBOARD_FINAL_HANDOFF_COMMAND_TIMEOUT_MS,
@@ -31,34 +31,31 @@ import {
 } from "./inference-routing-helpers.ts";
 import { startPublicMcpHttpsTunnel } from "./mcp-bridge-servers.ts";
 
-// Pass only the fixture fingerprint into the replacement. Never print config or dotenv values.
+const FIXTURE_KEY_PREFIX = "nemoclaw-hermes-rebuild-fixture-";
+
+// Inspect the public prefix without passing the random bearer secret into the replacement.
 const REPLACEMENT_CREDENTIAL_PROBE = `
-import hashlib, os, stat, sys
+import os, stat, sys
 import yaml
 
 LIMIT = 1024 * 1024
 
-def read_checked(directory, name, width, digest):
+def read_checked(directory, name):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_size > LIMIT:
             raise ValueError()
         data = stream.read(LIMIT + 1)
-    if len(data) != info.st_size or len(data) > LIMIT:
+    if len(data) != info.st_size or len(data) > LIMIT or b"${FIXTURE_KEY_PREFIX}" in data:
         raise ValueError()
-    for offset in range(len(data) - width + 1):
-        if hashlib.sha256(data[offset:offset + width]).digest() == digest:
-            raise ValueError()
     return data
 
 try:
-    digest, width, home = sys.argv[1:]
-    digest, width = bytes.fromhex(digest), int(width)
-    directory = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    directory = os.open(sys.argv[1], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        config = yaml.safe_load(read_checked(directory, "config.yaml", width, digest))
-        read_checked(directory, ".env", width, digest)
+        config = yaml.safe_load(read_checked(directory, "config.yaml"))
+        read_checked(directory, ".env")
     finally:
         os.close(directory)
     provider = "compatible-endpoint"
@@ -93,7 +90,7 @@ export async function exerciseHermesHostedRebuild({
     sandboxName,
     contract: ["the first replacement chat authenticates without a host credential"],
   });
-  const apiKey = randomUUID();
+  const apiKey = `${FIXTURE_KEY_PREFIX}${randomUUID()}` as const;
   const model = "hermes-hosted-rebuild-model";
   const endpoint = await startFakeOpenAiCompatibleServer({
     apiKey,
@@ -157,7 +154,7 @@ export async function rebuildHermesCustomBaseline({
   endpointUrl: string;
   sandboxName: string;
   endpoint: Pick<FakeOpenAiCompatibleServer, "postArrivals">;
-  apiKey: string;
+  apiKey: `${typeof FIXTURE_KEY_PREFIX}${string}`;
   model: string;
   redactionValues: string[];
   progress: Pick<TestProgress, "phase">;
@@ -230,8 +227,6 @@ export async function rebuildHermesCustomBaseline({
       "-IB",
       "-c",
       REPLACEMENT_CREDENTIAL_PROBE,
-      createHash("sha256").update(apiKey).digest("hex"),
-      String(Buffer.byteLength(apiKey)),
       "/sandbox/.hermes",
     ],
     {

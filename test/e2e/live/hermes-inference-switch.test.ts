@@ -12,6 +12,7 @@ import {
   saveRequestsAndClose,
   startFakeOpenAiCompatibleServer,
 } from "../fixtures/fake-openai-compatible.ts";
+import { hermesApiCommand } from "../fixtures/hermes-api-command.ts";
 import { DEFAULT_HOSTED_INFERENCE_BASE_URL } from "../fixtures/hosted-inference.ts";
 import {
   apiKeyShape,
@@ -26,7 +27,6 @@ import {
   expectOpenAiProvider,
   hasAuthenticatedProxyResolutionRequest,
   hashCheck,
-  hermesApiCommand,
   hermesGatewayPid,
   hostedInstallModel,
   sandboxInferenceCommand,

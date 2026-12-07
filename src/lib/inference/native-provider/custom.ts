@@ -131,38 +131,6 @@ export function customNativeProvider(value: unknown): NativeProviderDefinition &
   };
 }
 
-type CustomNativeSelection = {
-  provider?: string | null;
-  endpointUrl?: string | null;
-  credentialEnv?: string | null;
-  preferredInferenceApi?: string | null;
-};
-
-/** Check the recorded selection against its validated custom binding. */
-export function requireMatchingCustomNativeSelection(
-  selection: CustomNativeSelection,
-  binding: CustomNativeBinding | undefined,
-): void {
-  const api =
-    selection.preferredInferenceApi === "responses"
-      ? "openai-responses"
-      : selection.preferredInferenceApi;
-  if (
-    !binding ||
-    binding.provider !== selection.provider?.trim() ||
-    (api && api !== binding.api) ||
-    (selection.credentialEnv && selection.credentialEnv !== binding.credentialEnv) ||
-    (selection.endpointUrl &&
-      normalizeProviderBaseUrl(
-        selection.endpointUrl,
-        binding.provider === "compatible-anthropic-endpoint" ? "anthropic" : "openai",
-      ) !== binding.endpointUrl)
-  )
-    throw new Error(
-      "Recorded custom native selection does not match its endpoint, API or credential authority",
-    );
-}
-
 /** Bind the existing executable and credential boundary to one selected API. */
 export function boundCustomNativeProfile(
   definition: NativeProviderDefinition,

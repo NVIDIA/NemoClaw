@@ -207,27 +207,30 @@ describe("inference-switch catalogue boundary", () => {
     ]);
   });
 
-  it("selects both hosted routing and native switch targets for an endpoint-turn-only change", () => {
-    const plan = buildE2eWorkflowPlan(
-      {},
-      {
-        changedFiles: ["test/e2e/live/hermes-endpoint-turn.ts"],
-        gatewayRuntimes: ["docker", "podman"],
-      },
-    );
-    expect(
-      Object.values(plan.catalogueMatrices)
-        .flat()
-        .map((row) => row.execution_id),
-    ).toEqual(
-      expect.arrayContaining([
-        "hermes-inference-switch-native-nvidia-docker",
-        "hermes-inference-switch-native-nvidia-podman",
-        "inference-routing-default-docker",
-        "inference-routing-default-podman",
-      ]),
-    );
-  });
+  it.each(["test/e2e/live/hermes-endpoint-turn.ts", "test/e2e/fixtures/hermes-api-command.ts"])(
+    "selects hosted routing and native switch targets when %s changes",
+    (changedFile) => {
+      const plan = buildE2eWorkflowPlan(
+        {},
+        {
+          changedFiles: [changedFile],
+          gatewayRuntimes: ["docker", "podman"],
+        },
+      );
+      expect(
+        Object.values(plan.catalogueMatrices)
+          .flat()
+          .map((row) => row.execution_id),
+      ).toEqual(
+        expect.arrayContaining([
+          "hermes-inference-switch-native-nvidia-docker",
+          "hermes-inference-switch-native-nvidia-podman",
+          "inference-routing-default-docker",
+          "inference-routing-default-podman",
+        ]),
+      );
+    },
+  );
 
   it("selects native-local enforcement coverage when IPv6 evidence changes (#13544)", () => {
     expect(

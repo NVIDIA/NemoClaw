@@ -18,6 +18,7 @@ import {
   startFakeOpenAiCompatibleServer,
 } from "../fixtures/fake-openai-compatible.ts";
 import { startTestProgress } from "../fixtures/progress.ts";
+import { hermesApiCommand } from "../fixtures/hermes-api-command.ts";
 import { DEFAULT_HOSTED_INFERENCE_MODEL } from "../fixtures/hosted-inference.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import {
@@ -29,7 +30,6 @@ import {
   expectAuthenticatedBaselineInventoryRequest,
   expectAuthenticatedProxyResolutionRequests,
   hasAuthenticatedProxyResolutionRequest,
-  hermesApiCommand,
   hermesGatewayPid,
   hostedInstallModel,
   parseHermesGatewayPid,

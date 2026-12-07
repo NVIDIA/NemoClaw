@@ -9,7 +9,6 @@ import {
   type RetryFailureClass,
 } from "../../../tools/e2e/retry-evidence.mts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
-import { shellQuote } from "../fixtures/clients/command.ts";
 import { resultText } from "../fixtures/clients/index.ts";
 import { type SandboxClient, trustedSandboxShellScript } from "../fixtures/clients/sandbox.ts";
 import { expect } from "../fixtures/e2e-test.ts";
@@ -17,6 +16,7 @@ import type {
   FakeOpenAiCompatibleRequest,
   FakeOpenAiCompatibleServer,
 } from "../fixtures/fake-openai-compatible.ts";
+import { hermesApiCommand } from "../fixtures/hermes-api-command.ts";
 import { inferenceResponseModel } from "../fixtures/inference-switch-retry.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
 import { evidenceDigest } from "../lib/fake-openai-evidence.mts";
@@ -265,8 +265,4 @@ export async function expectHermesEndpointTurn(
       expect(reachedEndpoint, options.artifactName).toBe(true);
     },
   });
-}
-
-export function hermesApiCommand(payload: string): string {
-  return `set -a; [ ! -f /sandbox/.hermes/.env ] || . /sandbox/.hermes/.env; set +a; curl -sS --fail-with-body --write-out '%{stderr}\\n__NEMOCLAW_HTTP_STATUS__=%{http_code}\\n' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -H "Authorization: Bearer \${API_SERVER_KEY:-}" -d ${shellQuote(payload)}`;
 }
