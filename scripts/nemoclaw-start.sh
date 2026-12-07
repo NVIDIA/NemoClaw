@@ -1985,7 +1985,8 @@ import stat
 import sys
 
 ready = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-parent = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+traversal_flags = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+parent = os.open('/', traversal_flags)
 try:
     for name in ('sandbox', '.openclaw', 'logs'):
         if name == 'logs':
@@ -1994,7 +1995,8 @@ try:
             except FileExistsError:
                 pass
         try:
-            child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW if name == 'logs' else traversal_flags
+            child = os.open(name, flags, dir_fd=parent)
         except OSError:
             sys.exit('refusing unsafe persistent log directory')
         os.close(parent)

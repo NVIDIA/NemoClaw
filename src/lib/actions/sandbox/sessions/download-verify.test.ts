@@ -44,16 +44,25 @@ describe("assertDownloadedFile", () => {
     const victim = path.join(dir, "existing");
     const staged = path.join(dir, "download");
     fs.writeFileSync(victim, "original", { mode: 0o644 });
-    const victimMode = fs.statSync(victim).mode & 0o777;
-    fs.symlinkSync(victim, staged);
-    expect(() =>
-      assertDownloadedFile({ status: 0 }, staged, { remoteLabel: "session", sandboxName: "demo" }),
-    ).toThrow(/not a regular file/);
-    expect(() => publishDownloadArtifact(staged, path.join(dir, "out"), "file", 0o600)).toThrow(
-      /symbolic link/,
-    );
-    expect(fs.readFileSync(victim, "utf8")).toBe("original");
-    expect(fs.statSync(victim).mode & 0o777).toBe(victimMode);
+    const victimFd = fs.openSync(victim, "r");
+    try {
+      const original = fs.fstatSync(victimFd);
+      fs.symlinkSync(victim, staged);
+      expect(() =>
+        assertDownloadedFile({ status: 0 }, staged, {
+          remoteLabel: "session",
+          sandboxName: "demo",
+        }),
+      ).toThrow(/not a regular file/);
+      expect(() => publishDownloadArtifact(staged, path.join(dir, "out"), "file", 0o600)).toThrow(
+        /symbolic link/,
+      );
+      expect(fs.readFileSync(victimFd, "utf8")).toBe("original");
+      expect(fs.fstatSync(victimFd).mode & 0o777).toBe(original.mode & 0o777);
+      expect(fs.statSync(victim).ino).toBe(original.ino);
+    } finally {
+      fs.closeSync(victimFd);
+    }
   });
 
   it("publishes owner-only sessions without changing the staged file mode", () => {

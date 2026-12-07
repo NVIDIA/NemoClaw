@@ -16,16 +16,17 @@ DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 def open_directory(path):
     if not os.path.isabs(path) or any(p in ("", ".", "..") for p in path.split("/")[1:]):
         raise ValueError("expected a canonical absolute migration path")
-    fd = os.open("/", DIR_FLAGS)
+    # Pin ancestors without requesting READ_DIR outside the sandbox grants.
+    traversal_flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", traversal_flags)
     try:
         for part in path.split("/")[1:]:
-            child = os.open(part, DIR_FLAGS, dir_fd=fd)
+            child = os.open(part, traversal_flags, dir_fd=fd)
             os.close(fd)
             fd = child
-        return fd
-    except BaseException:
+        return os.open(".", DIR_FLAGS, dir_fd=fd)
+    finally:
         os.close(fd)
-        raise
 
 
 def metadata(parent, name):

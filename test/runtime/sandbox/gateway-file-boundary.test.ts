@@ -21,9 +21,9 @@ function mirror() {
   const body = extractShellFunctionFromSource(source, "start_persistent_gateway_log_mirror")
     .replace(
       "('sandbox', '.openclaw', 'logs')",
-      JSON.stringify([...fixture.split("/").filter(Boolean), "logs"]),
+      "(*filter(None, os.environ['FIXTURE_ROOT'].split('/')), 'logs')",
     )
-    .replace("'/tmp/gateway.log'", JSON.stringify(path.join(fixture, "source.log")))
+    .replace("'/tmp/gateway.log'", "os.path.join(os.environ['FIXTURE_ROOT'], 'source.log')")
     .replace("/tmp/nemoclaw-log-mirror.XXXXXX", '"${FIXTURE_READY_TEMPLATE}"');
   return spawnSync(
     "bash",
@@ -41,7 +41,11 @@ function mirror() {
     {
       encoding: "utf8",
       timeout: 5000,
-      env: { ...process.env, FIXTURE_READY_TEMPLATE: path.join(fixture, "mirror-ready.XXXXXX") },
+      env: {
+        ...process.env,
+        FIXTURE_ROOT: fixture,
+        FIXTURE_READY_TEMPLATE: path.join(fixture, "mirror-ready.XXXXXX"),
+      },
     },
   );
 }
@@ -90,9 +94,12 @@ it.each([
         [
           "-c",
           `set -e
-fixture_identity() { printf '%s' '${user}'; }\n${command}\nprintf '%s' "\${FIXTURE_PROXY:-absent}"`,
+fixture_identity() { printf '%s' "$FIXTURE_USER"; }\n${command}\nprintf '%s' "\${FIXTURE_PROXY:-absent}"`,
         ],
-        { encoding: "utf8", env: { ...process.env, FIXTURE_PROXY_ENV: environment } },
+        {
+          encoding: "utf8",
+          env: { ...process.env, FIXTURE_PROXY_ENV: environment, FIXTURE_USER: user },
+        },
       );
     expect(run("root").stdout).toBe("absent");
     expect(run("gateway").stdout).toBe("absent");
