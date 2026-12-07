@@ -90,6 +90,79 @@ describe("docker-driver gateway runtime helpers", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["docker", "podman"])(
+    "resolves the separate %s driver beside the real gateway behind a symlink",
+    (driverName) => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-driver-components-"));
+      try {
+        const binDir = path.join(tempDir, "package", "bin");
+        fs.mkdirSync(binDir, { recursive: true });
+        const gateway = path.join(binDir, "openshell-gateway");
+        fs.writeFileSync(gateway, "gateway fixture");
+        const link = path.join(tempDir, "openshell-gateway");
+        fs.symlinkSync(gateway, link);
+        const driver = path.join(binDir, `openshell-driver-${driverName}`);
+        fs.writeFileSync(driver, "driver fixture", { mode: 0o755 });
+        withEnv({ NEMOCLAW_OPENSHELL_GATEWAY_BIN: link }, () => {
+          expect(makeHelpers().helpers.resolveOpenShellComputeDriverBinary(driverName)).toBe(
+            driver,
+          );
+        });
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("uses gateway-prefix libexec before a sibling driver", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-driver-components-"));
+    try {
+      const binDir = path.join(tempDir, "bin");
+      const libexecDir = path.join(tempDir, "libexec");
+      fs.mkdirSync(binDir);
+      fs.mkdirSync(libexecDir);
+      const gateway = path.join(binDir, "openshell-gateway");
+      const driver = path.join(libexecDir, "openshell-driver-docker");
+      fs.writeFileSync(gateway, "gateway fixture");
+      fs.writeFileSync(driver, "driver fixture", { mode: 0o755 });
+      fs.writeFileSync(path.join(binDir, "openshell-driver-docker"), "sibling fixture", {
+        mode: 0o755,
+      });
+      withEnv(
+        { NEMOCLAW_OPENSHELL_GATEWAY_BIN: gateway, NEMOCLAW_GATEWAY_RUNTIME: "docker" },
+        () => {
+          expect(makeHelpers().helpers.resolveOpenShellComputeDriverBinary()).toBe(driver);
+          fs.chmodSync(driver, 0o644);
+          expect(makeHelpers().helpers.resolveOpenShellComputeDriverBinary("docker")).toBeNull();
+        },
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a non-executable driver and a missing gateway", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-driver-components-"));
+    try {
+      const gateway = path.join(tempDir, "openshell-gateway");
+      fs.writeFileSync(gateway, "gateway fixture");
+      fs.writeFileSync(path.join(tempDir, "openshell-driver-test-missing"), "not executable", {
+        mode: 0o644,
+      });
+      withEnv({ NEMOCLAW_OPENSHELL_GATEWAY_BIN: gateway }, () => {
+        expect(
+          makeHelpers().helpers.resolveOpenShellComputeDriverBinary("test-missing"),
+        ).toBeNull();
+        fs.unlinkSync(gateway);
+        expect(
+          makeHelpers().helpers.resolveOpenShellComputeDriverBinary("test-missing"),
+        ).toBeNull();
+      });
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("uses env-configured state, gateway, sandbox, network, and fallback version values", () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-gateway-runtime-"));
     const stateDir = path.join(tempDir, "state");

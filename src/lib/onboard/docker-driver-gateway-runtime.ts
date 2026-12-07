@@ -29,7 +29,10 @@ import {
 import { readGatewayProcEntry } from "./gateway/process-proc-entry";
 import { HOST_GATEWAY_PGREP_PATTERN } from "./host-gateway-process";
 import * as dockerDriverGatewayRuntimeMarker from "./docker-driver-gateway-runtime-marker";
-import { isPortableExperimentalProfile } from "./docker-driver-platform";
+import {
+  isPortableExperimentalProfile,
+  resolveCurrentOpenShellComputePlan,
+} from "./docker-driver-platform";
 import * as gatewayBinding from "./gateway-binding";
 import {
   gatewayProcessCmdlineMatches,
@@ -170,6 +173,7 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
   rememberDockerDriverGatewayPid(pid: number): void;
   resolveOpenShellGatewayBinary(): string | null;
   resolveOpenShellSandboxBinary(): string | null;
+  resolveOpenShellComputeDriverBinary(driverName?: string): string | null;
   shouldRequireDockerDriverEnv(platform?: NodeJS.Platform): boolean;
 } {
   const dockerDriverGatewayEnv: DockerDriverGatewayEnvModule =
@@ -230,6 +234,50 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
       "/usr/bin/openshell-sandbox",
     ]) {
       if (fs.existsSync(candidate)) return candidate;
+    }
+    return null;
+  }
+
+  function resolveOpenShellComputeDriverBinary(
+    driverName: string = resolveCurrentOpenShellComputePlan().driverName,
+  ): string | null {
+    const gateway = resolveOpenShellGatewayBinary();
+    if (!gateway) return null;
+    // OpenShell 0.1.11 launcher.rs searches libexec before the gateway's sibling.
+    // Resolve symlinks as current_exe does, including Homebrew installations.
+    let gatewayPath: string;
+    try {
+      gatewayPath = fs.realpathSync(gateway);
+    } catch {
+      return null;
+    }
+    const gatewayDir = path.dirname(gatewayPath);
+    const prefix = path.dirname(gatewayDir);
+    const binaryName = `openshell-driver-${driverName}`;
+    const directories = [
+      path.join(prefix, "libexec"),
+      path.join(prefix, "libexec", "openshell"),
+      path.join(os.homedir(), ".local", "libexec", "openshell"),
+      "/usr/libexec/openshell",
+      "/usr/local/libexec/openshell",
+      "/usr/local/libexec",
+      gatewayDir,
+    ];
+    for (const directory of directories) {
+      const candidate = path.join(directory, binaryName);
+      try {
+        if (!fs.statSync(candidate).isFile()) continue;
+        // The gateway selects the first file even if execution will fail.
+        // Do not admit a later executable that the gateway would never launch.
+        try {
+          fs.accessSync(candidate, fs.constants.X_OK);
+          return candidate;
+        } catch {
+          return null;
+        }
+      } catch {
+        continue;
+      }
     }
     return null;
   }
@@ -614,6 +662,7 @@ export function createDockerDriverGatewayRuntimeHelpers(deps: DockerDriverGatewa
     rememberDockerDriverGatewayPid,
     resolveOpenShellGatewayBinary,
     resolveOpenShellSandboxBinary,
+    resolveOpenShellComputeDriverBinary,
     shouldRequireDockerDriverEnv,
   };
 }

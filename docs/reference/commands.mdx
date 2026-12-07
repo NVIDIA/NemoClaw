@@ -961,16 +961,16 @@ curl -fsSL https://www.nvidia.com/nemoclaw.sh | NEMOCLAW_SINGLE_SESSION=1 bash
 ```
 
 When installing OpenShell `0.1.x` with registered sandboxes, the installed OpenShell version must already be within the target release's supported range.
-This release requires `0.1.10`; any other installed OpenShell version stops the installer.
+This release requires `0.1.11`; any other installed OpenShell version stops the installer.
 After name validation, the installer reports the affected sandbox names.
 It leaves the gateway and sandboxes unchanged before backup or gateway retirement; neither `NEMOCLAW_ACCEPT_EXPERIMENTAL_OPENSHELL_UPGRADE=1` nor `NEMOCLAW_OPENSHELL_UPGRADE_PREPARED=1` bypasses the stop.
 Refer to [Update Sandboxes](../manage-sandboxes/operate-sandboxes/update-sandboxes#use-the-automatic-upgrade-path) before upgrading registered sandboxes.
 The automatic backup and reconciliation path runs only after sandbox-name and installed-version checks pass.
-For this release, registered sandboxes must already use OpenShell `0.1.10`.
+For this release, registered sandboxes must already use OpenShell `0.1.11`.
 The installer prepares the current CLI, requires fresh backups, and keeps the supported running gateway through the host update.
 If any registered sandbox cannot be backed up, the installer aborts before it changes the gateway.
 When sandboxes are registered, an out-of-range installation stops before CLI preparation, backup, forward retirement, or gateway retirement.
-The installer does not automatically migrate registered `0.0.x` sandboxes to `0.1.10`.
+The installer does not automatically migrate registered `0.0.x` sandboxes to `0.1.11`.
 Neither the experimental-upgrade flag nor a completed backup authorizes that cutover.
 Retained NemoClaw sandbox records block component replacement even with a `0.1.x` CLI or an empty runtime inventory.
 If the installer reports retained records, stop and preserve those records, gateway registrations, sandbox data, and backups.

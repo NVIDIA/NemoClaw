@@ -565,6 +565,7 @@ const {
   rememberDockerDriverGatewayPid,
   resolveOpenShellGatewayBinary,
   resolveOpenShellSandboxBinary,
+  resolveOpenShellComputeDriverBinary,
   shouldRequireDockerDriverEnv,
 } = dockerDriverGatewayRuntime.createDockerDriverGatewayRuntimeHelpers({
   gatewayPort: () => GATEWAY_PORT,
@@ -951,9 +952,7 @@ const handleLlamaCppSelection = setupNimFlow.createLlamaCppSelectionHandler({
   exitProcess: (code): never => process.exit(code),
 });
 const ollamaModelSize: typeof import("./inference/ollama/model-size") = require("./inference/ollama/model-size");
-function isOpenshellInstalled(): boolean {
-  return resolveOpenshell() !== null;
-}
+const isOpenshellInstalled = (): boolean => resolveOpenshell() !== null;
 function installOpenshell(): OpenShellInstallResult {
   return openshellPinFlow.runOpenshellInstall({
     scriptsDir: SCRIPTS,
@@ -983,6 +982,7 @@ function getOpenShellInstallDeps(
     isLinuxDockerDriverGatewayEnabled,
     resolveOpenShellGatewayBinary,
     resolveOpenShellSandboxBinary,
+    resolveOpenShellComputeDriverBinary,
     isOpenshellInstalled,
     installOpenshell,
     getInstalledOpenshellVersion,

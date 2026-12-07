@@ -20,6 +20,7 @@ function makeDeps(overrides: Partial<OpenShellInstallDeps> = {}) {
     isLinuxDockerDriverGatewayEnabled: () => false,
     resolveOpenShellGatewayBinary: () => "/tmp/openshell-gateway",
     resolveOpenShellSandboxBinary: () => "/tmp/openshell-sandbox",
+    resolveOpenShellComputeDriverBinary: () => "/tmp/openshell-driver-docker",
     isOpenshellInstalled: () => true,
     installOpenshell: vi.fn(() => installResult),
     getInstalledOpenshellVersion: () => "0.0.72",
@@ -103,6 +104,58 @@ describe("ensureOpenshellForOnboard", () => {
     expect(getInstallDeps).toHaveBeenNthCalledWith(1);
     expect(getInstallDeps).toHaveBeenNthCalledWith(2, exitProcess);
     expect(afterSuccessfulInstall).toHaveBeenCalledWith(persistTrustedGatewayOwner);
+  });
+
+  it.each(["linux", "darwin"] as const)(
+    "reinstalls a partial %s installation before reconciling its gateway owner",
+    (platform) => {
+      const resolveDriver = vi
+        .fn()
+        .mockReturnValueOnce(null)
+        .mockReturnValue("/tmp/openshell-driver-docker");
+      const afterSuccessfulInstall = vi.fn();
+      const deps = makeDeps({
+        platform,
+        getInstalledOpenshellVersion: () => "0.1.11",
+        getBlueprintMinOpenshellVersion: () => "0.1.11",
+        getBlueprintMaxOpenshellVersion: () => "0.1.11",
+        runCaptureOpenshell: () => "openshell 0.1.11",
+        isLinuxDockerDriverGatewayEnabled: () => true,
+        resolveOpenShellComputeDriverBinary: resolveDriver,
+      });
+
+      ensureOpenshellForOnboard(deps, { afterSuccessfulInstall });
+
+      expect(deps.installOpenshell).toHaveBeenCalledOnce();
+      expect(afterSuccessfulInstall).toHaveBeenCalledOnce();
+      expect(resolveDriver).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("stops before gateway-owner reconciliation when reinstall leaves the selected driver missing", () => {
+    const afterSuccessfulInstall = vi.fn();
+    const deps = makeDeps({
+      isLinuxDockerDriverGatewayEnabled: () => true,
+      resolveOpenShellComputeDriverBinary: () => null,
+    });
+
+    expect(() => ensureOpenshellForOnboard(deps, { afterSuccessfulInstall })).toThrow("exit 1");
+    expect(deps.installOpenshell).toHaveBeenCalledOnce();
+    expect(afterSuccessfulInstall).not.toHaveBeenCalled();
+    expect(deps.error).toHaveBeenCalledWith(
+      "  ✗ OpenShell is missing a required gateway, supervisor, or selected compute-driver binary after installation.",
+    );
+  });
+
+  it("reuses a complete selected-driver installation without requiring another driver", () => {
+    const deps = makeDeps({
+      isLinuxDockerDriverGatewayEnabled: () => true,
+      resolveOpenShellComputeDriverBinary: () => "/tmp/openshell-driver-podman",
+    });
+
+    ensureOpenshellForOnboard(deps);
+
+    expect(deps.installOpenshell).not.toHaveBeenCalled();
   });
 
   it("runs trusted post-install reconciliation only after a successful install", () => {

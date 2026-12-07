@@ -100,6 +100,7 @@ export function resolveOpenshellInstallVersion(
 export type DockerDriverBinaryOverrides = {
   gatewayBin?: string | null;
   sandboxBin?: string | null;
+  computeDriverBin?: string | null;
   vmDriverBin?: string | null;
 };
 
@@ -142,6 +143,7 @@ export type OpenShellInstallDeps = {
   ) => boolean;
   resolveOpenShellGatewayBinary: () => string | null;
   resolveOpenShellSandboxBinary: () => string | null;
+  resolveOpenShellComputeDriverBinary: () => string | null;
   isOpenshellInstalled: () => boolean;
   installOpenshell: () => OpenShellInstallResult;
   getInstalledOpenshellVersion: (versionOutput?: string | null) => string | null;
@@ -167,6 +169,7 @@ export function areRequiredDockerDriverBinariesPresent(
     | "isLinuxDockerDriverGatewayEnabled"
     | "resolveOpenShellGatewayBinary"
     | "resolveOpenShellSandboxBinary"
+    | "resolveOpenShellComputeDriverBinary"
   >,
   platform: NodeJS.Platform = process.platform,
   binaries: DockerDriverBinaryOverrides = {},
@@ -179,7 +182,10 @@ export function areRequiredDockerDriverBinariesPresent(
   const sandboxBinary = Object.prototype.hasOwnProperty.call(binaries, "sandboxBin")
     ? binaries.sandboxBin
     : deps.resolveOpenShellSandboxBinary();
-  if (!gatewayBinary) return false;
+  const computeDriverBinary = Object.prototype.hasOwnProperty.call(binaries, "computeDriverBin")
+    ? binaries.computeDriverBin
+    : deps.resolveOpenShellComputeDriverBinary();
+  if (!gatewayBinary || !computeDriverBinary) return false;
   if (platform === "linux" && !sandboxBinary) return false;
   return true;
 }
@@ -243,7 +249,10 @@ export function ensureOpenshellForOnboard(
             "  OpenShell development builds are unsupported. Reinstalling exact stable 0.1.11...",
           );
         } else if (needsDockerDriverBinaries) {
-          const required = platform === "linux" ? "gateway and sandbox" : "gateway";
+          const required =
+            platform === "linux"
+              ? "gateway, sandbox, and selected compute-driver"
+              : "gateway and selected compute-driver";
           deps.log(
             `  OpenShell Docker-driver gateway onboarding requires the ${required} binaries. Reinstalling...`,
           );
@@ -333,6 +342,14 @@ export function ensureOpenshellForOnboard(
     deps.error("    or install a supported OpenShell version:");
     deps.error("      https://github.com/ai-openshell/openshell/releases");
     deps.error("");
+    deps.exit(1);
+  }
+
+  if (!areRequiredDockerDriverBinariesPresent(deps, platform, {}, arch)) {
+    deps.error(
+      "  ✗ OpenShell is missing a required gateway, supervisor, or selected compute-driver binary after installation.",
+    );
+    deps.error("    Reinstall exact stable OpenShell 0.1.11 and retry.");
     deps.exit(1);
   }
 
