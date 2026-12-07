@@ -46,7 +46,7 @@ fn release_suggestions_come_from_the_digest_verified_image_adapter_catalog() {
 
 /// A Hermes agent image's metadata bundle, and the digest of its index.
 #[cfg(feature = "sdk")]
-fn hermes_image() -> (Vec<u8>, String) {
+pub(super) fn hermes_image() -> (Vec<u8>, String) {
     let mut catalog =
         nemoclaw_sdk::fabric_catalog::FabricCatalog::bundled().for_adapter("nvidia.fabric.hermes");
     let mut runtime: Value =
@@ -288,6 +288,7 @@ fn a_final_release_requires_the_pins_of_its_tag_and_staged_images() {
             .env("TAG", TAG)
             .env("CANDIDATE_REVISION", "a".repeat(40))
             .env("INVENTORY_SHA256", &inventory_checksum)
+            .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .output()
             .unwrap();
         assert_eq!(
