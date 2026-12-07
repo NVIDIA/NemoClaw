@@ -156,21 +156,32 @@ fn failure(binding: &Row, response: &Response) -> Error {
         &error.stage,
         &error.code,
         &error.effects,
-        save_message(binding, error),
+        save_message(binding, &response.operation, error),
     )
     .into()
 }
 
 /// Keep Fabric's own message about a failed operation in the directory the
-/// SDK names in the deployment's private state, as `fabric-SANDBOX.json`, and
+/// SDK names in the deployment's private state, as `fabric-SANDBOX.OPERATION.json`, and
 /// return its path. The message can repeat what the harness printed,
 /// including secrets NemoClaw can't recognize to redact, so diagnostics name
-/// the file instead. A later failure in the same sandbox replaces it. Without
+/// the file instead. A later failure of the same operation replaces it; a
+/// failed stop cannot overwrite a failed start. Without
 /// the directory, or if writing fails, the diagnostic names no file.
-fn save_message(binding: &Row, error: &Failure) -> Option<Box<str>> {
+fn save_message(binding: &Row, operation: &str, error: &Failure) -> Option<Box<str>> {
     let directory = std::path::PathBuf::from(std::env::var_os(nemoclaw_backend::DIAGNOSTICS_ENV)?);
+    save_message_at(&directory, binding, operation, error)
+}
+
+fn save_message_at(
+    directory: &std::path::Path,
+    binding: &Row,
+    operation: &str,
+    error: &Failure,
+) -> Option<Box<str>> {
     let sandbox = value(binding, "name");
-    if sandbox.is_empty()
+    if !matches!(operation, "start" | "stop" | "invoke" | "check")
+        || sandbox.is_empty()
         || !sandbox
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
@@ -184,8 +195,10 @@ fn save_message(binding: &Row, error: &Failure) -> Option<Box<str>> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(&directory).ok()?;
-    let path = directory.join(format!("fabric-{sandbox}.json"));
+    builder.create(directory).ok()?;
+    // Dots are forbidden in sandbox names, so legacy writers cannot use
+    // this namespace, even for a sandbox ending in an operation name.
+    let path = directory.join(format!("fabric-{sandbox}.{operation}.json"));
     let mut options = std::fs::OpenOptions::new();
     options.create(true).truncate(true).write(true);
     #[cfg(unix)]
@@ -194,6 +207,7 @@ fn save_message(binding: &Row, error: &Failure) -> Option<Box<str>> {
         options.mode(0o600);
     }
     let saved = serde_json::json!({
+        "operation": operation,
         "stage": error.stage,
         "code": error.code,
         "effects": error.effects,
@@ -202,6 +216,52 @@ fn save_message(binding: &Row, error: &Failure) -> Option<Box<str>> {
     let mut file = options.open(&path).ok()?;
     std::io::Write::write_all(&mut file, saved.to_string().as_bytes()).ok()?;
     Some(path.to_string_lossy().into())
+}
+
+#[cfg(test)]
+mod diagnostic_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_and_current_writers_cannot_replace_each_others_records() {
+        let directory = tempfile::tempdir().unwrap();
+        let legacy = directory.path().join("fabric-worker-start.json");
+        std::fs::write(&legacy, "legacy worker-start failure").unwrap();
+        let binding = Row::from([("name".into(), "worker".into())]);
+        let error = Failure {
+            stage: "start".into(),
+            code: "start_failed".into(),
+            effects: "unknown".into(),
+            message: "current worker failure".into(),
+        };
+        let current = save_message_at(directory.path(), &binding, "start", &error).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&legacy).unwrap(),
+            "legacy worker-start failure"
+        );
+        std::fs::write(&legacy, "later legacy failure").unwrap();
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(current.as_ref()).unwrap()).unwrap();
+        assert_eq!(saved["message"], "current worker failure");
+    }
+
+    #[test]
+    fn a_stop_failure_does_not_replace_the_private_start_failure() {
+        let directory = tempfile::tempdir().unwrap();
+        let binding = Row::from([("name".into(), "assistant".into())]);
+        let error = |operation: &str| Failure {
+            stage: operation.into(),
+            code: format!("{operation}_failed"),
+            effects: "unknown".into(),
+            message: format!("PRIVATE_{operation}"),
+        };
+        let start = save_message_at(directory.path(), &binding, "start", &error("start")).unwrap();
+        let stop = save_message_at(directory.path(), &binding, "stop", &error("stop")).unwrap();
+        let saved: Value = serde_json::from_slice(&std::fs::read(start.as_ref()).unwrap()).unwrap();
+        assert_eq!(saved["operation"], "start");
+        assert_eq!(saved["message"], "PRIVATE_start");
+        assert_ne!(start, stop);
+    }
 }
 
 /// The operations NemoClaw runs through a Fabric sandbox's bridge.

@@ -3,6 +3,161 @@
 //! Resolve immutable public Hugging Face snapshots without downloading weights.
 use super::*;
 use serde::Deserialize;
+use std::fmt;
+
+/// Why one model metadata request failed. It names the pinned model, the
+/// request, and the failure, plus Hugging Face's request ID when that is safe
+/// to print; never a response body, URL, or other upstream header.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MetadataDiagnostic {
+    document: Document,
+    repository: Option<String>,
+    revision: String,
+    failure: Failure,
+    request_id: Option<String>,
+}
+impl MetadataDiagnostic {
+    fn new(
+        document: Document,
+        repository: &str,
+        revision: &str,
+        failure: Failure,
+        request_id: Option<String>,
+    ) -> Self {
+        Self {
+            document,
+            repository: safe(repository),
+            revision: revision.into(),
+            failure,
+            request_id,
+        }
+    }
+}
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Document {
+    Inventory,
+    /// A selected file, named only when its name is safe to print.
+    File(Option<String>),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Failure {
+    Connect,
+    /// No response arrived in time, while connecting or waiting for its status.
+    Timeout,
+    /// The response stopped arriving after its status.
+    ReadTimeout,
+    Redirect,
+    Request,
+    Status(reqwest::StatusCode),
+    Partial,
+    Oversized(usize),
+    /// Resolution reached its overall limit while this request was unfinished.
+    Deadline(Duration),
+}
+impl Failure {
+    fn sending(error: &reqwest::Error) -> Self {
+        if error.is_timeout() {
+            Self::Timeout
+        } else if error.is_connect() {
+            Self::Connect
+        } else if error.is_redirect() {
+            Self::Redirect
+        } else {
+            Self::Request
+        }
+    }
+    fn reading(error: &reqwest::Error) -> Self {
+        if error.is_timeout() {
+            Self::ReadTimeout
+        } else {
+            Self::Partial
+        }
+    }
+    fn next_step(self) -> &'static str {
+        match self {
+            Self::Status(status) => match status.as_u16() {
+                401 => {
+                    "absence is not confirmed: Hugging Face returns 401 for a missing, private, or gated repository; check that the pinned repository exists, is public, and is not gated"
+                }
+                403 => "check that the pinned repository is public and not gated",
+                404 => {
+                    "absence is not confirmed; check that the pinned repository and commit exist"
+                }
+                429 => "Hugging Face is limiting requests; retry later",
+                500..=599 => "Hugging Face had a server error; retry later",
+                _ => "absence is not confirmed; check the pinned repository and revision",
+            },
+            Self::Connect | Self::Request | Self::Timeout => {
+                "check network access to huggingface.co, then retry"
+            }
+            Self::ReadTimeout => "the response stalled; retry later",
+            Self::Partial | Self::Deadline(_) => "retry later",
+            Self::Redirect => "the runtime follows at most 10 HTTPS redirects",
+            Self::Oversized(_) => "the runtime refuses larger model metadata",
+        }
+    }
+}
+impl fmt::Display for Document {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Inventory => f.write_str("model inventory"),
+            Self::File(Some(name)) => write!(f, "model file {name}"),
+            Self::File(None) => f.write_str("model file"),
+        }
+    }
+}
+impl fmt::Display for MetadataDiagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} request for {} at revision {} ",
+            self.document,
+            self.repository
+                .as_deref()
+                .unwrap_or("the pinned repository"),
+            self.revision
+        )?;
+        match self.failure {
+            Failure::Connect => f.write_str("could not connect")?,
+            Failure::Timeout => f.write_str("timed out before a response arrived")?,
+            Failure::ReadTimeout => f.write_str("timed out while reading the response")?,
+            Failure::Redirect => f.write_str("was redirected somewhere the runtime refuses")?,
+            Failure::Request => f.write_str("failed before a response arrived")?,
+            Failure::Status(status) => {
+                write!(f, "returned HTTP {}", status.as_u16())?;
+                if let Some(reason) = status.canonical_reason() {
+                    write!(f, " {reason}")?;
+                }
+            }
+            Failure::Partial => f.write_str("returned a partial response")?,
+            Failure::Oversized(limit) => write!(f, "returned more than {limit} bytes")?,
+            Failure::Deadline(limit) => write!(
+                f,
+                "was unfinished when resolution reached its {}-second limit",
+                limit.as_secs()
+            )?,
+        }
+        if let Some(request_id) = &self.request_id {
+            write!(f, " (request ID {request_id})")?;
+        }
+        write!(f, "; {}", self.failure.next_step())
+    }
+}
+impl std::error::Error for MetadataDiagnostic {}
+
+/// Upstream or configured text a diagnostic may print: 1 to 128 bytes of ASCII
+/// letters, digits, and `._:=/-`. Anything else is left out, not escaped.
+fn safe(text: &str) -> Option<String> {
+    (!text.is_empty()
+        && text.len() <= 128
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:=/-".contains(&byte)))
+    .then(|| text.into())
+}
+
+/// The most time resolving one snapshot's metadata may take.
+const RESOLUTION_LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 struct Info {
@@ -72,26 +227,39 @@ impl Client {
         }
         Ok(response)
     }
-    pub async fn bounded(&self, url: reqwest::Url, limit: usize) -> Result<Vec<u8>, Error> {
+    async fn bounded(
+        &self,
+        url: reqwest::Url,
+        limit: usize,
+        document: Document,
+        repository: &str,
+        revision: &str,
+    ) -> Result<Vec<u8>, MetadataDiagnostic> {
+        let failed = |failure, request_id| {
+            MetadataDiagnostic::new(document.clone(), repository, revision, failure, request_id)
+        };
         let mut response = self
             .http
             .get(url)
             .send()
             .await
-            .map_err(|_| failure("model metadata transport failed"))?;
+            .map_err(|error| failed(Failure::sending(&error), None))?;
+        let request_id = response
+            .headers()
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok())
+            .and_then(safe);
         if response.status() != reqwest::StatusCode::OK {
-            return Err(failure(
-                "model metadata request rejected; absence is not confirmed",
-            ));
+            return Err(failed(Failure::Status(response.status()), request_id));
         }
         let mut bytes = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| failure("partial model metadata response"))?
+            .map_err(|error| failed(Failure::reading(&error), request_id.clone()))?
         {
             if bytes.len() + chunk.len() > limit {
-                return Err(failure("model metadata exceeds limit"));
+                return Err(failed(Failure::Oversized(limit), request_id));
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -100,10 +268,22 @@ impl Client {
     /// Read-only resolution. Mutable branches, incomplete inventories, unsafe paths,
     /// missing safetensors and incorrect Git/LFS identities all fail closed.
     pub async fn resolve(&self, repository: &str, revision: &str) -> Result<Manifest, Error> {
+        self.resolve_until(repository, revision, tokio::time::sleep(RESOLUTION_LIMIT))
+            .await
+    }
+    /// Resolve until `deadline` completes; tests end resolution at a chosen request.
+    async fn resolve_until(
+        &self,
+        repository: &str,
+        revision: &str,
+        deadline: impl Future<Output = ()>,
+    ) -> Result<Manifest, Error> {
         identity(repository, revision)?;
         if revision.len() != 40 {
             return Err(failure("Hugging Face requires a commit revision"));
         }
+        // The request in progress if the deadline ends resolution.
+        let unfinished = std::sync::Mutex::new(Document::Inventory);
         let work = async {
             let mut url =
                 reqwest::Url::parse(&self.base_url).map_err(|_| failure("invalid model origin"))?;
@@ -113,8 +293,11 @@ impl Client {
                 .extend(repository.split('/'))
                 .extend(["revision", revision]);
             url.set_query(Some("blobs=true"));
-            let info: Info = serde_json::from_slice(&self.bounded(url, 4 << 20).await?)
-                .map_err(|_| failure("incomplete model inventory"))?;
+            let body = self
+                .bounded(url, 4 << 20, Document::Inventory, repository, revision)
+                .await?;
+            let info: Info =
+                serde_json::from_slice(&body).map_err(|_| failure("incomplete model inventory"))?;
             if info.sha != revision || info.siblings.is_empty() || info.siblings.len() > 10000 {
                 return Err(failure("model inventory differs from requested commit"));
             }
@@ -170,7 +353,11 @@ impl Client {
                         .map_err(|_| failure("invalid model origin"))?
                         .extend(repository.split('/'))
                         .extend(["resolve", revision, name]);
-                    let bytes = self.bounded(url, 32 << 20).await?;
+                    let document = Document::File(safe(name));
+                    *unfinished.lock().unwrap() = document.clone();
+                    let bytes = self
+                        .bounded(url, 32 << 20, document, repository, revision)
+                        .await?;
                     let mut git = sha1::Sha1::new();
                     git.update(format!("blob {}\0", bytes.len()).as_bytes());
                     git.update(&bytes);
@@ -199,9 +386,15 @@ impl Client {
             }
             Ok(manifest)
         };
-        tokio::time::timeout(Duration::from_secs(120), work)
-            .await
-            .map_err(|_| failure("model resolution timed out"))?
+        tokio::select! {
+            biased;
+            result = work => result,
+            () = deadline => {
+                let document = unfinished.lock().unwrap().clone();
+                let failure = Failure::Deadline(RESOLUTION_LIMIT);
+                Err(MetadataDiagnostic::new(document, repository, revision, failure, None).into())
+            }
+        }
     }
 }
 
@@ -312,5 +505,235 @@ mod tests {
                 .is_err()
         );
         task.await.unwrap();
+    }
+    // Every upstream field a rejection can carry holds "secret".
+    fn rejected(status: u16, request_id: &str) -> String {
+        format!(
+            "HTTP/1.1 {status} secret\r\nx-request-id: {request_id}\r\nset-cookie: session=secret\r\nwww-authenticate: Bearer secret\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsecret"
+        )
+    }
+    async fn resolution_error(client: &Client) -> String {
+        client
+            .resolve("another/model", &"a".repeat(40))
+            .await
+            .unwrap_err()
+            .to_string()
+    }
+    fn assert_pinned_and_safe(message: &str) {
+        assert!(
+            message.contains("another/model") && message.contains(&"a".repeat(40)),
+            "the diagnostic must name the pinned model: {message}"
+        );
+        assert!(
+            !message.contains("secret") && !message.contains("X-Amz") && !message.contains('\n'),
+            "the diagnostic must be one line without upstream text: {message}"
+        );
+    }
+    #[tokio::test]
+    async fn rejected_inventory_names_its_status_and_whether_a_retry_can_help() {
+        for (status, reason, retry) in [
+            (401, "Unauthorized", false),
+            (403, "Forbidden", false),
+            (404, "Not Found", false),
+            (429, "Too Many Requests", true),
+            (500, "Internal Server Error", true),
+            (503, "Service Unavailable", true),
+        ] {
+            let (client, _, task) =
+                super::super::tests::server(vec![rejected(status, "Root=1-674f-abc")]).await;
+            let message = resolution_error(&client).await;
+            task.await.unwrap();
+            assert!(
+                message.contains(&format!("HTTP {status} {reason}")),
+                "{message}"
+            );
+            assert!(message.contains("inventory"), "{message}");
+            assert!(message.contains("request ID Root=1-674f-abc"), "{message}");
+            assert_eq!(message.contains("retry"), retry, "{message}");
+            assert_pinned_and_safe(&message);
+        }
+    }
+    #[tokio::test]
+    async fn an_unsafe_or_oversized_request_id_is_left_out() {
+        for request_id in ["Root=1 abc", "Root=1;abc", &"a".repeat(129)] {
+            let (client, _, task) =
+                super::super::tests::server(vec![rejected(503, request_id)]).await;
+            let message = resolution_error(&client).await;
+            task.await.unwrap();
+            assert!(!message.contains("request ID"), "{message}");
+            assert!(message.contains("HTTP 503"), "{message}");
+        }
+    }
+    #[tokio::test]
+    async fn metadata_transport_failures_name_their_stage() {
+        use tokio::io::AsyncWriteExt;
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client {
+            base_url: format!("http://{}", closed.local_addr().unwrap()),
+            http: reqwest::Client::new(),
+        };
+        drop(closed);
+        let message = resolution_error(&client).await;
+        assert!(message.contains("could not connect"), "{message}");
+        assert!(message.contains("retry"), "{message}");
+        assert_pinned_and_safe(&message);
+
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client {
+            base_url: format!("http://{}", silent.local_addr().unwrap()),
+            http: reqwest::Client::builder()
+                .read_timeout(Duration::from_millis(100))
+                .build()
+                .unwrap(),
+        };
+        let held = tokio::spawn(async move {
+            let _connection = silent.accept().await.unwrap();
+            std::future::pending::<()>().await
+        });
+        let message = resolution_error(&client).await;
+        held.abort();
+        assert!(
+            message.contains("timed out before a response arrived"),
+            "{message}"
+        );
+        assert_pinned_and_safe(&message);
+
+        // The status and part of the body arrive, then the server stalls.
+        let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client {
+            base_url: format!("http://{}", stalled.local_addr().unwrap()),
+            http: reqwest::Client::builder()
+                .read_timeout(Duration::from_millis(100))
+                .build()
+                .unwrap(),
+        };
+        let held = tokio::spawn(async move {
+            let mut connection = requested(&stalled).await;
+            connection
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{\"sha\":")
+                .await
+                .unwrap();
+            std::future::pending::<()>().await
+        });
+        let message = resolution_error(&client).await;
+        held.abort();
+        assert!(
+            message.contains("timed out while reading the response"),
+            "{message}"
+        );
+        assert_pinned_and_safe(&message);
+
+        let (client, _, task) = super::super::tests::server(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 64\r\nConnection: close\r\n\r\n{\"sha\":".into(),
+        ])
+        .await;
+        let message = resolution_error(&client).await;
+        task.await.unwrap();
+        assert!(message.contains("partial response"), "{message}");
+        assert!(message.contains("inventory"), "{message}");
+        assert_pinned_and_safe(&message);
+    }
+    /// Accept one connection and read its request head.
+    async fn requested(listener: &tokio::net::TcpListener) -> tokio::net::TcpStream {
+        use tokio::io::AsyncReadExt;
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        stream
+    }
+    #[tokio::test]
+    async fn resolution_ended_by_its_deadline_names_the_unfinished_request() {
+        use tokio::io::AsyncWriteExt;
+        for (inventory_answered, unfinished) in [
+            (false, "model inventory request"),
+            (true, "model file config.json request"),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = Client {
+                base_url: format!("http://{}", listener.local_addr().unwrap()),
+                http: reqwest::Client::new(),
+            };
+            let (arrived, deadline) = tokio::sync::oneshot::channel();
+            let server = tokio::spawn(async move {
+                if inventory_answered {
+                    let mut stream = requested(&listener).await;
+                    let inventory = response("200 OK", &info().to_string());
+                    stream.write_all(inventory.as_bytes()).await.unwrap();
+                    stream.shutdown().await.unwrap();
+                }
+                // The deadline passes while this request waits for its answer.
+                let _unanswered = requested(&listener).await;
+                arrived.send(()).unwrap();
+                std::future::pending::<()>().await
+            });
+            let message = client
+                .resolve_until("another/model", &"a".repeat(40), async {
+                    deadline.await.unwrap()
+                })
+                .await
+                .unwrap_err()
+                .to_string();
+            server.abort();
+            assert!(message.contains(unfinished), "{message}");
+            assert!(message.contains("limit"), "{message}");
+            assert_pinned_and_safe(&message);
+        }
+    }
+    #[tokio::test]
+    async fn a_redirect_the_client_refuses_never_echoes_its_signed_location() {
+        let (client, _, task) = super::super::tests::server(vec![
+            "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/model?X-Amz-Signature=secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into(),
+        ])
+        .await;
+        // The production client follows only HTTPS redirects.
+        let client = Client::at(&client.base_url).unwrap();
+        let message = resolution_error(&client).await;
+        task.await.unwrap();
+        assert!(message.contains("redirect"), "{message}");
+        assert_pinned_and_safe(&message);
+    }
+    #[tokio::test]
+    async fn a_rejected_model_file_is_named_only_when_its_name_is_safe() {
+        let mut unsafe_name = info();
+        unsafe_name["siblings"][1]["rfilename"] = json!("LICENSE\u{1b}[2J");
+        for (inventory, file) in [(info(), Some("config.json")), (unsafe_name, None)] {
+            let (client, _, task) = super::super::tests::server(vec![
+                response("200 OK", &inventory.to_string()),
+                rejected(503, "Root=1-abc"),
+            ])
+            .await;
+            let message = resolution_error(&client).await;
+            task.await.unwrap();
+            assert!(message.contains("model file"), "{message}");
+            assert!(!message.contains("inventory"), "{message}");
+            assert!(!message.contains('\u{1b}'), "{message}");
+            if let Some(file) = file {
+                assert!(message.contains(file), "{message}");
+            }
+            assert!(message.contains("HTTP 503"), "{message}");
+            assert_pinned_and_safe(&message);
+        }
+    }
+    #[tokio::test]
+    async fn metadata_over_its_limit_is_refused_and_the_limit_named() {
+        let (client, _, task) =
+            super::super::tests::server(vec![response("200 OK", "12345")]).await;
+        let url = reqwest::Url::parse(&client.base_url).unwrap();
+        let message = client
+            .bounded(
+                url,
+                4,
+                Document::Inventory,
+                "another/model",
+                &"a".repeat(40),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+        task.await.unwrap();
+        assert!(message.contains("more than 4 bytes"), "{message}");
+        assert_pinned_and_safe(&message);
     }
 }

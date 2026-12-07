@@ -117,7 +117,7 @@ Do not recreate the whole deployment or run `hermes setup` as the credential-upd
 ### Running One Headless OpenClaw Request
 
 Headless operation follows the same public Fabric invocation boundary.
-The [pinned OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/adapters/python/openclaw/README.md) takes a text prompt and sends it to the native OpenClaw agent selected by `harness.settings.agent_id`, which defaults to `default`.
+The [pinned OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/openclaw/README.md) takes a text prompt and sends it to the native OpenClaw agent selected by `harness.settings.agent_id`, which defaults to `default`.
 A request can incur inference charges and affect retained conversation history.
 
 With the [external gateway OpenClaw example](../get-started/first-deployment.md#using-an-existing-gateway-and-inference-endpoint) applied, use its sandbox key `assistant`, agent name `main`, and state directory.
@@ -259,13 +259,30 @@ OpenShell rejects, during apply, a sandbox whose attached registrations put keys
 Give each integration its own `sandboxEnv`, or list the URLs that share a key in one integration's `endpoints`.
 The key goes in `Authorization` as a bearer token by default.
 Set `authStyle: header` and `headerName` to send the raw value in another header.
+
+When a client also sends the key in WebSocket messages, such as a chat bot that authenticates to its gateway over a WebSocket, list the gateway's `wss://` URL with the API's HTTPS URLs:
+
+```yaml
+    chat:
+      kind: api
+      endpoints:
+        - https://chat.example.com/api
+        - wss://gateway.chat.example.com
+      credential:
+        env: CHAT_BOT_TOKEN
+      sandboxEnv: CHAT_BOT_TOKEN
+```
+
+A `wss://` URL grants WebSocket connections to its host, port, and path subtree, and OpenShell also replaces the placeholder in the client's text messages.
+OpenShell closes such a connection when the client sends a binary message, which it can't inspect for the key.
+A `wss://` URL takes no query, so list the gateway's host and path, not the URL with its connection parameters.
 Set the referenced variable on the applying host.
 Exported YAML and OpenTofu state retain only the reference.
 Registering a key doesn't configure the harness to send it.
 The HCL travel team configures Hermes to send the placeholder in its MCP `Authorization` header and gives the credential profile an enforced MCP tool allowlist.
 A smaller Docker deployment verified that the MCP service received the key on both the quote and booking requests.
 See the [HCL travel-team test result](../../examples/features/travel-team/hcl/README.md#booking-authentication).
-The YAML `kind: api` integration creates a full-access REST rule for the endpoint's path subtree.
+The YAML `kind: api` integration creates a full-access REST rule for each HTTPS endpoint's path subtree.
 An additional sandbox MCP allowlist doesn't restrict that rule.
 Use the HCL example when OpenShell must enforce which tools the agent can call on a key-authenticated endpoint.
 
@@ -341,7 +358,7 @@ Fabric's error names the entry and its path.
 
 Use `directories` or `paths`, not both.
 Each adapter defines what a `paths` entry means: OpenClaw requires each one to hold `SKILL.md`, and Hermes passes it to its `skills.external_dirs` unchecked.
-For other harnesses, the [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/76bde16c40747062001bd6ea5f5d13cadab3d706/adapters) say which fields they support and what a path must hold.
+For other harnesses, the [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/1b200fa125a43168538a234be079c8510d75ccfb/adapters) say which fields they support and what a path must hold.
 The `bundled` field selects which of the harness's own skills load.
 Leave it out to keep the harness's default.
 
@@ -456,7 +473,7 @@ Each harness finds the skills in a `folder` entry by its own rules:
 `duplicates` doesn't change which copy loads when a skill shares a name with the harness's own skill.
 Fabric doesn't expand `~` or `${VAR}` in a path.
 Use absolute sandbox paths.
-The [pinned Fabric skills guide](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/skills.mdx) lists every difference Fabric knows of.
+The [pinned Fabric skills guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/skills.mdx) lists every difference Fabric knows of.
 
 ## Configuring MCP Servers
 
@@ -468,7 +485,7 @@ For `stdio`, the executable and its dependencies must already exist in the sandb
 Both adapters accept HTTP `custom_headers`; Hermes also supports OAuth through `authentication`, which OpenClaw rejects.
 For API keys, use a [credential reference](#key-authenticated-apis) and configure the client to send its sandbox placeholder in the required header.
 Keep secret values out of YAML.
-See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
+See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
 
 ## Configuring Plugins
 
@@ -486,7 +503,7 @@ Prepare and label the volumes using [mounted-volume prerequisites](../build-depl
 Use absolute sandbox paths and grant the plugin's required filesystem and network access.
 NemoClaw doesn't install plugin dependencies.
 OpenClaw also supports native agent installation; Hermes requires prepared external folders instead.
-For entry options and native installer behavior, see the pinned Fabric [OpenClaw plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/hermes/hermes.mdx#plugins) guides.
+For entry options and native installer behavior, see the pinned Fabric [OpenClaw plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx#plugins) guides.
 
 ## Web Search
 

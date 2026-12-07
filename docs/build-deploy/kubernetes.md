@@ -77,6 +77,11 @@ The cluster operator installs the following before the first apply, and NemoClaw
 
 [Current limits](../resources/limits.md#platforms-models-and-placement) lists the clusters and configurations that no test covers.
 
+OpenClaw 2026.11.13 refuses retained state beneath a group- or world-writable ancestor without sticky protection.
+If the workspace StorageClass gives `/sandbox` those permissions, prepare private PVC subdirectories and mount them beneath `/sandbox` through `driverConfig`, following [Keeping Agent Files on Mounted Volumes](state.md#keeping-agent-files-on-mounted-volumes).
+The [hosted inference example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.yaml) shows the workspace and artifact mounts; an arbitrary OpenShift UID also needs writable cache storage.
+This explicit layout replaces the default workspace mount, not the data in an existing volume. Plan data retention and any transfer before changing a deployment's mounts.
+
 NemoClaw reaches the cluster with the kubeconfig file and exact context that the target's `kubeconfig` and `context` name, or, when the target omits both, as the service account of [the pod that runs NemoClaw](#running-nemoclaw-in-a-pod).
 NemoClaw never selects a context for you: neither it nor its OpenTofu providers read `KUBECONFIG`, `~/.kube/config`, or their current context.
 If the kubeconfig runs an exec plugin, such as `aws` for EKS, list the variables it needs in the target's `environment`, such as `[AWS_PROFILE, AWS_REGION]`, because OpenTofu and its providers receive only those, the variables that the document's references name, and platform variables such as `PATH` and `HOME`.
@@ -169,8 +174,7 @@ From the directory holding `deployment.yaml`, follow these steps:
    If apply fails, such as with `Managed Kubernetes reconciliation is incomplete`, correct the cause and apply again with the same YAML, NemoClaw bundle, metadata bundles, and state directory.
 4. Check that apply lists each agent with a runtime under `Agents`.
    With `development`, skip the `openshell` commands printed there, because only NemoClaw can get a token for the gateway.
-   Without `expose`, plan and apply report the gateway as `not published`, and each NemoClaw command forwards its own local port to the gateway pod.
-   With `oidc` and no `expose`, the OpenShell CLI needs a port forward of your own, as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows.
+   Without `expose`, plan and apply report the gateway as `not published` and print no `nemoclaw osh` commands, because `nemoclaw osh` needs the gateway [published](#publishing-the-gateway-outside-the-cluster).
 
 ### Reaching the Gateway From the OpenShell CLI
 
@@ -181,7 +185,7 @@ Before you start, check the following:
 - Your identity provider has a client for the OpenShell CLI that accepts the sign-in redirect to `http://127.0.0.1` on any port, path `/callback`.
 - The host and the browser trust the CA that signed the issuer's certificate. Otherwise, set `SSL_CERT_FILE` to a PEM file holding it.
 
-`nemoclaw osh` needs the gateway [published with `expose`](#publishing-the-gateway-outside-the-cluster). Then:
+`nemoclaw osh` needs the gateway published: add `expose` to the YAML before the first plan, as [Publishing the Gateway Outside the Cluster](#publishing-the-gateway-outside-the-cluster) describes. Then:
 
 1. Run the `Register once:` command that plan and apply print, which signs in, as [Logging In to an OIDC Gateway](../reference/cli.md#logging-in-to-an-oidc-gateway) describes.
    It uses the issuer and audience from `openshell.gateway.oidc`, and OpenShell's default client ID, `openshell-cli`; add `--oidc-client-id` for another client.

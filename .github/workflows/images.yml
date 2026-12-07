@@ -4,6 +4,7 @@ name: CI / Images
 on:
   # Stacked v1 PRs target feature branches, so do not filter by base branch.
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [v1]
   workflow_dispatch:
@@ -13,7 +14,8 @@ permissions:
 # push has its own group and finishes, so every v1 commit gets its Build checks
 # and its pushed images.
 concurrency:
-  group: agent-images-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
+  # A title or body edit must not cancel validation for the same head.
+  group: agent-images-${{ github.event_name }}-${{ github.event.action == 'edited' && !github.event.changes.base.ref.from && github.run_id || github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
@@ -24,10 +26,68 @@ jobs:
     uses: ./.github/workflows/validation-plan.yml
     with:
       full: ${{ github.event_name == 'workflow_dispatch' }}
+  reviewed-plan:
+    if: github.event_name == 'pull_request' && github.base_ref == 'v1'
+    runs-on: ubuntu-24.04
+    outputs:
+      controller: ${{ steps.controller.outputs.revision }}
+      targets: ${{ steps.plan.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the assessment controller revision
+        id: controller
+        working-directory: candidate
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git cat-file -e "$BASE^{commit}"
+          revision=$BASE
+          # The base of the PR introducing the gate lacks its planner and driver.
+          # Pin that first implementation until the base contains the controller.
+          if ! git cat-file -e "$BASE:.github/scripts/assess-pr-images.sh" 2>/dev/null; then
+            revision=7970213aa925996bb592e0d9059f4b0991eb0a85
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.controller.outputs.revision }}
+          path: controller
+          persist-credentials: false
+      - name: Build the controller's planner
+        working-directory: controller
+        run: cargo build --locked --quiet -p nemoclaw-build --no-default-features --target-dir "$RUNNER_TEMP/planner"
+      - name: Select affected images from the candidate diff
+        id: plan
+        working-directory: candidate
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          "$RUNNER_TEMP/planner/debug/nemoclaw-build" changes plan --base "$BASE" > "$RUNNER_TEMP/plan.json"
+          targets=$(jq -ce '.scan_images | arrays' "$RUNNER_TEMP/plan.json")
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
   images:
-    needs: plan
+    needs: [plan, reviewed-plan]
     # A failed planner must fail the required Build checks, not skip them.
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && github.event_name != 'push' }}
+    name: Build
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/image-build.yml
+    with:
+      plan: ${{ (needs.reviewed-plan.result == 'failure' || needs.reviewed-plan.result == 'cancelled') && 'failure' || needs.plan.result }}
+      controller: ${{ needs.reviewed-plan.outputs.controller }}
+      reviewed-targets: ${{ needs.reviewed-plan.outputs.targets }}
+      run: ${{ needs.plan.outputs.images == 'true' }}
+      scan: ${{ github.event_name == 'pull_request' && github.base_ref == 'v1' }}
+      scan-targets: ${{ needs.plan.outputs.scan_images }}
+  publish:
+    needs: plan
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/v1' }}
     name: Build
     permissions:
       contents: read
@@ -36,13 +96,12 @@ jobs:
     with:
       plan: ${{ needs.plan.result }}
       run: ${{ needs.plan.outputs.images == 'true' }}
-      # Only v1 commits publish their checked images, for releases to promote.
-      push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/v1' }}
+      push: true
   prune:
-    needs: [plan, images]
+    needs: [plan, publish]
     # After a v1 push publishes its checked images; it never gates the push.
     if: >-
-      needs.images.result == 'success' && needs.plan.outputs.images == 'true' &&
+      needs.plan.result == 'success' && needs.publish.result == 'success' && needs.plan.outputs.images == 'true' &&
       github.event_name == 'push' && github.ref == 'refs/heads/v1'
     name: Prune per-commit images
     runs-on: ubuntu-24.04

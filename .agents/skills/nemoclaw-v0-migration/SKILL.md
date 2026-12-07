@@ -137,12 +137,12 @@ For each report entry, confirm that Agent Configs supports the setting in both s
   `settings_schema` holds what `harness.settings` accepts, and `model_schema` holds what a route's `overrides.settings` accepts.
 
 If the schema lacks the field, or its meaning differs from the meaning in NemoClaw v0, don't write it: tell the user the setting is lost.
-The table shows what the pinned Fabric adapters accept; the image's descriptor decides.
+Check the image's descriptor alongside the native-runtime limitations in the [migration guide](../../../docs/get-started/migration.md#mapping-the-user-task); schema acceptance alone does not establish runtime support.
 
 | Report field | Agent Configs setting | Notes |
 |---|---|---|
 | `image.ref` (placeholder) | `sandboxes.<name>.image.ref` | Step 4 |
-| `execution.heartbeatEvery` | OpenClaw: `harness.settings.agents.defaults.heartbeat.every` | Same duration format, such as `30m`. Hermes has no heartbeat setting. |
+| `execution.heartbeatEvery` | Follow the [current migration guidance](../../../docs/get-started/migration.md#mapping-the-user-task) | Report when no supported equivalent exists; do not generate an unsupported setting. |
 | `tools.disclosure` | `progressive`: OpenClaw `harness.settings.tools.toolSearch: true`; Hermes `harness.settings.tools.tool_search.enabled: on`. `direct`: `false` and `off` | In NemoClaw v0, `progressive` uses the agent's native tool search and `direct` shows every tool, which matches these fields' descriptions in the adapters' `settings_schema`. Write the value explicitly: when it's omitted, the adapters keep the native release's default, which neither the schema nor Fabric's adapter docs state. Tell the user the setting is now explicit. See [agent tool restrictions](../../../docs/agents-inference/agents.md#agent-tool-restrictions). |
 | `interfaces` | `harness.settings.interfaces`: OpenClaw `dashboard`; Hermes `api`, `dashboard` | Write each interface that was enabled in NemoClaw v0, with its `port`, after the user confirms; skip one with `enabled: false`. The port is inside the sandbox; when forwarding it, choose a local port that the existing port forward doesn't hold. See [native interfaces](../../../docs/agents-inference/agents.md#native-interfaces) and [interfaces](../../../docs/agents-inference/interfaces.md). |
 | `inference.reasoning`, `inference.reasoningEffort` | None for OpenClaw | The OpenClaw adapter's model schema has no reasoning field. Hermes's `harness.settings.reasoning_config` exists, but NemoClaw v0 reports these only for OpenClaw. |
