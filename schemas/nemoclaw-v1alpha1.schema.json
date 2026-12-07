@@ -1528,7 +1528,7 @@
               "description": "Host environment reference holding the API key."
             },
             "endpoints": {
-              "description": "The API's HTTPS URLs. One key reaches each URL's host, port and path subtree.",
+              "description": "The API's HTTPS URLs, and wss URLs for its WebSocket endpoints. One key reaches each URL's host, port and path subtree, and OpenShell replaces the key in a WebSocket client's text messages.",
               "items": {
                 "type": "string"
               },
