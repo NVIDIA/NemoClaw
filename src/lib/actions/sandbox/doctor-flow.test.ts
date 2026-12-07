@@ -376,6 +376,21 @@ describe("runSandboxDoctor flow", () => {
     },
   );
 
+  it.each([undefined, null, ""])(
+    "warns for a legacy OpenClaw entry with recorded agent %s (#14065)",
+    async (agent) => {
+      const harness = createDoctorHarness("vllm-local", {
+        registryOverrides: { ...museEntry, agent },
+      });
+
+      const report = await harness.runSandboxDoctor("alpha", ["--json"], { quietJson: true });
+
+      expect(report?.checks).toContainEqual(
+        expect.objectContaining({ label: "Muse tool disclosure", status: "warn" }),
+      );
+    },
+  );
+
   it.each([
     ["progressive disclosure", { toolDisclosure: "progressive" }],
     ["unknown disclosure", { toolDisclosure: undefined }],

@@ -555,7 +555,8 @@ function museToolDisclosureWarning(
 ): DoctorCheck[] {
   const profile = sb?.servingProfileProvenance;
   if (
-    sb?.agent !== "openclaw" ||
+    !sb ||
+    (sb.agent || "openclaw") !== "openclaw" ||
     sb.provider !== "vllm-local" ||
     sb.model !== "muse-glimmer" ||
     sb.toolDisclosure !== "direct" ||
