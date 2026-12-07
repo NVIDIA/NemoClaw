@@ -86,6 +86,19 @@ enum Action {
         #[arg(long)]
         sboms: PathBuf,
     },
+    /// Print the support section that opens the release notes of TAG, with
+    /// repository links at the tag, or check that a release body carries it.
+    #[cfg(feature = "sdk")]
+    ReleaseNotes {
+        #[arg(long)]
+        tag: String,
+        /// The checkout of the tagged revision.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// A release body to check for the section instead of printing it.
+        #[arg(long)]
+        check: Option<PathBuf>,
+    },
     /// Render repository Markdown into Fern pages and check local links.
     #[cfg(feature = "sdk")]
     Docs {
@@ -778,6 +791,16 @@ async fn main() -> Result<()> {
         std::process::exit(assessment_cli::exit_code(assessment.status));
     }
     #[cfg(feature = "sdk")]
+    if let Action::ReleaseNotes { tag, root, check } = &cli.command {
+        use nemoclaw_build::release_notes;
+        let section = release_notes::support(root, tag)?;
+        match check {
+            Some(body) => release_notes::check(&fs::read_to_string(body)?, &section, tag)?,
+            None => print!("{section}"),
+        }
+        return Ok(());
+    }
+    #[cfg(feature = "sdk")]
     if let Action::Docs { check, revision } = cli.command {
         return nemoclaw_build::docs::generate(Path::new("."), check, revision.as_deref());
     }
@@ -1081,7 +1104,10 @@ async fn main() -> Result<()> {
     }
     match cli.command {
         #[cfg(feature = "sdk")]
-        Action::Schema { .. } | Action::Docs { .. } | Action::Fern { .. } => {
+        Action::Schema { .. }
+        | Action::Docs { .. }
+        | Action::Fern { .. }
+        | Action::ReleaseNotes { .. } => {
             unreachable!("documentation generation returned before build tool checks")
         }
         #[cfg(feature = "sdk")]

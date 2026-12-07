@@ -925,6 +925,8 @@ jobs:
           PACKAGE: ${{ env.CI_PACKAGE }}
           SYFT: ${{ steps.syft.outputs.cmd }}
         run: |
+          # The notes open with the tag's support matrix and known issues.
+          cargo run --locked -q -p nemoclaw-build -- release-notes --tag "$TAG" > "$RUNNER_TEMP/support.md"
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           notes="$RUNNER_TEMP/notes.md"
           bundles="$RUNNER_TEMP/bundles"
@@ -934,6 +936,8 @@ jobs:
           cli="$RUNNER_TEMP/cli-bundles"
           {
             echo "Staged from \`$GITHUB_SHA\`. The agent and proxy images are the ones CI checked at \`$SOURCE\`."
+            echo
+            cat "$RUNNER_TEMP/support.md"
             echo
             echo '## CLI'
             echo
@@ -1198,6 +1202,23 @@ jobs:
             --agent-metadata "$dir/metadata" > "$dir/expected.json"
           if ! cmp -s "$dir/expected.json" "$dir/staged.json"; then
             echo "::error::The draft's version-pins.json doesn't match the versions.json of $TAG and the images staging recorded."
+            exit 1
+          fi
+      # The controller renders the section again from the tag's files, as staging
+      # did, so a final release can't publish without its support matrix.
+      - name: Require the tag's support matrix in the notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          CANDIDATE_REVISION: ${{ github.sha }}
+        run: |
+          dir="$RUNNER_TEMP/notes"
+          mkdir -p "$dir"
+          git worktree add --detach "$dir/candidate" "$CANDIDATE_REVISION"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$dir/body.md"
+          if ! cargo run --locked -q -p nemoclaw-build -- release-notes \
+            --tag "$TAG" --root "$dir/candidate" --check "$dir/body.md"; then
+            echo "::error::The draft's notes don't carry the support matrix and known issues that .github/RELEASE_SUPPORT.md renders at $TAG."
             exit 1
           fi
       - name: Assess the staged release
