@@ -1,7 +1,7 @@
 {
   "opentofu": "1.13.10",
   "openshell": "0.1.10",
-  "ollama": "0.40.18",
+  "ollama": "0.40.21",
   "platforms": {
     "linux_arm64": {
       "rustupInit": {
@@ -451,7 +451,7 @@
     },
     "ollama": {
       "ollama-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ollama/ollama/924cc286cc592f49c481fa84e15fa60dbc75989e/LICENSE",
+        "url": "https://raw.githubusercontent.com/ollama/ollama/e0e730131950d51c7a75b4381237212d9d1652e1/LICENSE",
         "sha256": "5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226"
       }
     },

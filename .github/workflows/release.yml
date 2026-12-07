@@ -1282,14 +1282,6 @@ jobs:
           cargo run --locked -q -p nemoclaw-build --no-default-features -- release-verify-promotion \
             --expected "$inputs/inventory.json" --actual "$RUNNER_TEMP/observed-inventory.json"
           echo "images=$(jq -c '[.[] | {name, repository, digest: .index_digest}]' "$RUNNER_TEMP/observed-inventory.json")" >> "$GITHUB_OUTPUT"
-      - name: Attach the assessment evidence to the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/security-report/gate.json" \
-            "$RUNNER_TEMP/security-report/assessment.json" "$RUNNER_TEMP/security-report/assessment.sarif"
   # Only final releases are attested: Sigstore's log is public, and release
   # candidates and internal packages stay private (#13521).
   attest:
@@ -1348,4 +1340,10 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          reports=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '[.assets[].name | select(. == "assessment.json" or . == "assessment.sarif" or . == "gate.json")] | join("\n")')
+          if test -n "$reports"; then
+            echo "::error::Refusing to publish security assessment assets: $reports"
+            exit 1
+          fi
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false

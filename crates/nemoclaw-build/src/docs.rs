@@ -199,9 +199,21 @@ impl Renderer<'_> {
         if destination.starts_with('/') || destination.contains(':') {
             return Err(format!("use a repository-relative link: {destination}").into());
         }
-        let (file, fragment) = destination
+        let (path, fragment) = destination
             .split_once('#')
             .map_or((destination, None), |(f, a)| (f, Some(a)));
+        // Fern reads a query such as `?language=linux` to select a tab.
+        // GitHub ignores the query but needs the file name to open the page.
+        let (file, query) = path
+            .split_once('?')
+            .map_or((path, None), |(f, q)| (f, Some(q)));
+        if file.is_empty() && query.is_some() {
+            return Err(format!(
+                "{}: name the file in {destination}; GitHub resolves a query-only link to the directory",
+                source.display()
+            )
+            .into());
+        }
         let target = if file.is_empty() {
             source.to_path_buf()
         } else {
@@ -219,7 +231,8 @@ impl Renderer<'_> {
         }
         let suffix = fragment.map(|a| format!("#{a}")).unwrap_or_default();
         if !image && let Some(slug) = self.routes.get(&target) {
-            return Ok(format!("{ROUTE}/{slug}{suffix}"));
+            let query = query.map(|q| format!("?{q}")).unwrap_or_default();
+            return Ok(format!("{ROUTE}/{slug}{query}{suffix}"));
         }
         let relative = target.strip_prefix(self.root)?;
         let base = if image {
@@ -239,6 +252,7 @@ impl Renderer<'_> {
                 segments.push(&segment.as_os_str().to_string_lossy());
             }
         }
+        url.set_query(query);
         url.set_fragment(fragment);
         Ok(url.into())
     }
