@@ -70,7 +70,7 @@ it.each([
   ["Dockerfile.base", 1, "interactive"],
 ] as const)(
   "%s hook %i (%s) sources runtime proxy settings only for sandbox shells",
-  (file, hookIndex) => {
+  (file, hookIndex, _shellKind) => {
     const lines = fs.readFileSync(path.join(root, file), "utf8").split("\n");
     const hooks = lines.flatMap((line, index) =>
       line.includes("'# NemoClaw runtime proxy config (#2704)'") ? [lines[index + 1]] : [],
