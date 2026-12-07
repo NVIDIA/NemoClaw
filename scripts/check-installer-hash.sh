@@ -51,7 +51,7 @@ fetch_file() {
 
 openshell_release_repository() {
   case "$1" in
-    0.1.10) printf '%s\n' "ai-openshell/openshell" ;;
+    0.1.10 | 0.1.11) printf '%s\n' "ai-openshell/openshell" ;;
     *) printf '%s\n' "NVIDIA/OpenShell" ;;
   esac
 }

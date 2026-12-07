@@ -19,7 +19,9 @@ function checkOrigins(version: string, repository: string) {
     const bin = join(root, "bin");
     mkdirSync(bin);
     const base = `https://github.com/${repository}/releases/download/v${version}`;
-    const officialRepository = version === "0.1.10" ? "ai-openshell/openshell" : "NVIDIA/OpenShell";
+    const officialRepository = ["0.1.10", "0.1.11"].includes(version)
+      ? "ai-openshell/openshell"
+      : "NVIDIA/OpenShell";
     const archive = "openshell-x86_64-unknown-linux-musl.tar.gz";
     const formula = "fixture formula\n";
     const manifests = {
@@ -84,6 +86,7 @@ describe("installer release origins", () => {
     ["0.0.116", "NVIDIA/OpenShell"],
     ["0.1.9", "NVIDIA/OpenShell"],
     ["0.1.10", "ai-openshell/openshell"],
+    ["0.1.11", "ai-openshell/openshell"],
   ])("checks manifests and formula at the official %s origin", (version, repository) => {
     const result = checkOrigins(version, repository);
     expect(result.status, result.stderr + result.stdout).toBe(0);
