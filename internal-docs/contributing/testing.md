@@ -76,7 +76,7 @@ The same planner also reports image and live-suite decisions:
 cargo run --locked -p nemoclaw-build --no-default-features -- changes plan --base origin/v1 --worktree
 ```
 
-Its JSON contains `bundle`, `lifecycle` (the contract and integration steps), `images`, and `live`, each with `run` and `reason` fields.
+Its JSON contains `bundle`, `lifecycle` (the contract and integration steps), `images`, `live`, and `installer`, each with `run` and `reason` fields. The `scan_images` array lists the selected release Bake groups and targets.
 Omit `--worktree` for a clean committed checkout, as CI does; a dirty checkout then selects all checks rather than ignoring local edits.
 Image and live-suite decisions do not add those opt-in steps to `cargo ci`.
 Rebuild the bundle before explicitly running contract, integration, or live tests after relevant inputs change.
@@ -88,8 +88,8 @@ Put each test in the cheapest layer that can check its behavior, and assert only
 | Layer | Checks | Test binaries | `cargo ci` step |
 |---|---|---|---|
 | Unit | One crate's rules, with in-process fakes | Each crate's library tests and `integration` binary, and every other test not marked `#[ignore]` | `test` |
-| Contract | Each provider type through pinned OpenTofu | The ignored tests in `nemoclaw-provider::contract`, `openshell-provider::contract`, and `fabric-provider::contract` | `contract` |
-| Integration | The SDK-compiled graph, and SDK and CLI orchestration over a bundle | The ignored tests in `nemoclaw-e2e::integration`, which the `integration` profile selects | `integration` |
+| Contract | One provider type through pinned OpenTofu: its interface and its own logic | The ignored tests in `nemoclaw-provider::contract`, `openshell-provider::contract`, and `fabric-provider::contract` | `contract` |
+| Integration | The SDK-compiled graph across providers, and the SDK and CLI over a bundle, with upstream dependencies mocked | The ignored tests in `nemoclaw-e2e::integration`, which the `integration` profile selects | `integration` |
 | Live | Real Docker engines, kind clusters, and owned remote hosts | Ignored tests that the `live-docker` and `live-kind` profiles select, and the other opt-in tests in `nemoclaw-e2e::e2e` and [live tests](live-tests.md) | `live-docker`, `live-kind`, or none |
 
 ### Unit
@@ -112,6 +112,7 @@ A test that needs OpenTofu, a bundle, Docker, or a cluster must be marked `#[ign
 ### Contract
 
 A contract test applies one provider type through the OpenTofu that `NEMOCLAW_TEST_BUNDLE` supplies, against fake engines, gateways, model servers, or Kubernetes APIs, and checks what OpenTofu plans, applies, refreshes, and tears down, including after failures.
+It also checks the provider's own logic, which only unit and contract tests check.
 Each production provider has one `contract` binary under `tests/contract`.
 It runs the provider Cargo built from the checkout, so it tests the change without a new bundle; OpenTofu and the other providers it needs come from the bundle.
 Write a scenario that passes as a native `tofu test` file in `tests/contract/hcl/`; put a test of a command that must fail in `tests/contract/failures/`, and keep other Rust tests only for what `tofu test` cannot check, such as a saved plan or the state file.
@@ -121,6 +122,7 @@ A coverage test in each binary requires a contract test for every type the provi
 ### Integration
 
 An integration test checks the SDK-compiled graph across providers, or runs the SDK or the bundled CLI through a whole lifecycle over a bundle: export, unchanged reapply, interrupted creation, failed readiness, and destroy with retained storage.
+Its upstream dependencies are mocked, and it covers most cases, both successful and failing.
 Integration tests live in `nemoclaw-e2e`'s `integration` binary, `crates/nemoclaw-e2e/tests/integration`, which holds only tests against local fixtures; the `integration` profile in [`.config/nextest.toml`](../../.config/nextest.toml) selects the whole binary.
 Its `hcl/` directory holds the `tofu test` scenarios, which the `hcl_integration` module in `tofu_test/` runs: shared NemoClaw documents, unchanged examples, and authored HCL examples.
 Its `rust/` directory holds the `container_service`, `deployment`, `export_observations`, `fabric_deployment`, `multi_agent`, `remote_service`, and `helm_recovery` modules, which keep the SDK and CLI behavior that `tofu test` cannot observe. [Run integration tests](integration-tests.md#integration-tests) says which a check belongs in.
@@ -149,7 +151,7 @@ The default steps are `tools`, `fmt`, `clippy`, `build`, `test`, `schema`, `bund
 | Live | `cargo ci bundle`, then `cargo ci live-docker` or `cargo ci live-kind` | See [live tests](live-tests.md) |
 
 `cargo ci test` runs the tests not marked `#[ignore]` with the `ci` nextest profile, then the doctests, which nextest does not run.
-With `--partition`, such as `cargo ci test --partition slice:2/2`, it runs that nextest partition, and runs the doctests only in the first one; CI runs the unit tests in two partitions.
+With `--partition`, such as `cargo ci test --partition slice:2/2`, it runs that nextest partition, and runs the doctests only in the first one; CI runs the unit tests in three partitions on Linux AMD64 and two elsewhere.
 The `ci` profile runs at most eight tests concurrently, retries nothing, and finishes the remaining tests after a failure.
 
 The contract, integration, and live tests read `NEMOCLAW_TEST_BUNDLE`, the absolute path of a bundle.
@@ -349,6 +351,69 @@ cargo run -q --locked -p nemoclaw-build --no-default-features -- suite-timing in
 ```
 
 CI keeps each step's JUnit report, with per-test durations, for 14 days in the `test-PLATFORM-SHARD-ATTEMPT`, `contract-PLATFORM-SHARD-ATTEMPT`, `integration-PLATFORM-SHARD-ATTEMPT`, `live-docker-PLATFORM-ATTEMPT`, and `live-kind-PLATFORM-ATTEMPT` artifacts; the `live-docker` report joins its nextest commands.
+
+### Safe Fabric Startup Reports
+
+After a failed live HCL case, the Docker and kind runners collect a safe Fabric
+report before removing the case's temporary directory or cluster. The log names
+`target/diagnostics/SUITE/run-ID/CASE.json` locally. Each invocation owns a fresh
+directory and leaves earlier or overlapping runs' reports intact. Remove your
+invocation's directory when finished inspecting it. If preparation fails,
+collection is disabled with a fixed warning, while tests and cleanup continue.
+In CI, the directories are under `target/diagnostics/SUITE/ci-RUN_ID-ATTEMPT/`;
+the upload accepts only that Actions run and attempt, excluding older output.
+The always-run upload step retains these
+files in `fabric-startup-SUITE-PLATFORM-ATTEMPT` for 14 days. GitHub Actions
+artifact access follows repository access and requires sign-in to download;
+these reports must be suitable for public sharing, not treated as secret storage.
+Download them from the failed run's **Artifacts**, or with:
+
+```sh
+gh run download RUN_ID --repo NVIDIA/NemoClaw \
+  --pattern 'fabric-startup-*' --dir safe-fabric-reports
+```
+
+Each version 1 report identifies the tested revision (`GITHUB_SHA`, the merge
+revision for a pull request), case, sandbox, operation, upstream stage, code,
+effects, and an allowlisted cause identifier when available. Local runs use
+`git rev-parse HEAD`; uncommitted changes are not identified by that revision.
+The collector reads only the case document's sandbox names and their diagnostic
+files, bounded to 64 sandboxes and 1 MiB per file. It refuses file and directory
+symlinks in the deployment and diagnostics directories and diagnostic files.
+Unknown fields are omitted; unavailable fields say `unavailable`;
+missing or unreadable files say `diagnostic_unavailable`. A missing document says
+`document_unavailable`, and `truncated` identifies omitted sandbox entries.
+Collection errors produce a fixed warning and preserve the test's original
+result and cleanup.
+
+Fabric documents the final ` Cause: CODE.` suffix in its pinned runtime server
+protocol. The collector retains only the known OpenClaw startup identifiers
+listed in `crates/nemoclaw-build/src/ci/diagnostics.rs`; it does not interpret
+native errors or infer a cause from the failure stage. Other adapter causes,
+including syntactically valid unknown identifiers, remain `unavailable`. Fabric
+does not expose a dedicated structured cause field on this bridge path. Extending
+the safe cause vocabulary requires reviewing the upstream contract and adding
+behavioral coverage, not copying native output into CI.
+
+Raw messages always say `withheld`. Raw diagnostic JSON, native stderr,
+environment, credentials, deployment state, and unrelated files are never copied
+by this collector or its upload step. Raw messages remain in the deployment's
+private `diagnostics/fabric-SANDBOX.OPERATION.json` files (directory mode 0700,
+file mode 0600 on Unix), and disappear with an ephemeral run. A stop failure
+cannot replace the start file; a later failed start in the same run replaces the
+earlier start. The collector reads the operation-specific format produced by the
+same candidate's provider and requires its `operation: start` marker; older
+single-file diagnostics and mismatched operations are unavailable.
+
+A separate Linux AMD64 qualification job drives the live Docker runner with a controlled
+failure from a fixture command, verifies that the runner deletes its private run
+and calls owned-image cleanup, checks the surviving report and secret exclusion, and uploads
+only that verified JSON as `fabric-retention-qualification-linux_amd64-ATTEMPT`.
+Download that artifact after the job to check the Actions retention boundary.
+The injected failure is expected, so this qualification does not fail a live
+scenario. Docker and nextest are stand-ins in this test. It proves runner wiring,
+collection, and transfer, not the cause of a real Kubernetes startup failure or
+successful cluster teardown; the live kind suite covers the cluster lifecycle.
 The live reports hold outcomes and times only, so they can be shared as a run's result; failing tests' output stays in the job log.
 Each [HCL E2E scenario](live-tests.md#hcl-e2e-scenarios) also prints the time of each of its run blocks and, in GitHub Actions, adds them to the job summary.
 The rest of what a live run used is on its GitHub run: the commit and runner, and the `bundle-PLATFORM-COMMIT-ATTEMPT` and `live-images-PLATFORM-COMMIT-ATTEMPT` artifacts it downloaded, each with its digest, or the `v1` commit whose images it pulled, which the plan's summary names.
@@ -364,7 +429,7 @@ Documentation previews publish only for PRs targeting `v1`.
 | Workflow | Checks |
 |---|---|
 | CI / Bundle | `Test / linux_arm64`, `Test / linux_amd64`, `Test / darwin_arm64`, `Test / windows_amd64`; each platform's jobs start with their test layer, such as `linux_amd64 / Contract tests 1 of 1` or `linux_amd64 / E2E / E2E Docker tests` |
-| CI / Images | `Build / linux_arm64`, `Build / linux_amd64`; beside them, `Build / llama.cpp runtime / linux_arm64` and `Build / llama.cpp runtime / linux_amd64` build the llama.cpp runtime image and run its server's and supervisor's version commands |
+| CI / Images | The required `Build / linux_arm64` and `Build / linux_amd64` checks cover native builds and the image assessment. Each `Build / <target> runtime / <platform>` job builds one selected runtime. The llama.cpp jobs also run the server's and supervisor's version commands. |
 | CI / Dependencies | `Policy`, `Python scripts` |
 | CD / Documentation | `Validate`, then PR preview, staging, or release publication |
 | Live / Brev | In CI / Bundle's `brev` suite: image build and VM preparation alongside Linux AMD64's bundle build, then lifecycle qualification and verified VM deletion |
@@ -394,22 +459,23 @@ The other jobs run on Ubuntu 24.04: executables built against an older glibc run
 
 Each platform in [CI / Bundle](../../.github/workflows/rust.yml) runs [one workflow](../../.github/workflows/bundle-platform.yml) on its own runners, whose job names start with their test layer:
 
-1. `Unit build and test` runs `cargo ci fmt`, `clippy`, `build`, `test --partition slice:1/2`, and `schema`; it runs `archive` only when contract, integration, or live jobs need the executables. On Linux, it runs `docker buildx version` before the tests, so the Bake tests' first Docker call doesn't spend their time limit reading the Docker CLI and Buildx from disk. At the same time, `Unit tests 2 of 2` builds the test executables on its own runner and runs `cargo ci test --partition slice:2/2`.
+1. `Unit build and test` runs `cargo ci fmt`, `clippy`, `build`, the first unit test partition, and `schema`; it runs `archive` only when contract, integration, or live jobs need the executables. On Linux, it runs `docker buildx version` before the tests, so the Bake tests' first Docker call doesn't spend their time limit reading the Docker CLI and Buildx from disk. At the same time, the other unit partitions build the test executables on separate runners. Linux AMD64 uses `slice:1/3`, `slice:2/3`, and `slice:3/3`; other platforms use `slice:1/2` and `slice:2/2`. Only the first partition runs doctests.
 2. When the plan selects a bundle, `Build bundle` runs `cargo ci bundle` on a separate runner at the same time. On Windows, where one runner compiles the bundle slower than the unit job runs, three `Build bundle` jobs for the CLI, the NemoClaw providers, and the OpenShell and Fabric providers instead compile their release executables in parallel with `cargo ci bundle --executables`, and `Build bundle tool` builds the build tool beside them. `Build bundle` then assembles them with `nemoclaw-build bundle --prebuilt`, which compiles nothing.
 3. When selected and the build and bundle jobs finish, `Contract tests N of M` and `Integration tests N of M` run their layers in partitions. On Linux, `Contract timing report` and `Integration timing report` then report each whole suite and check the binary budgets; `CI / Bundle` reports the macOS and Windows suites in `PLATFORM / Contract timing report` and `PLATFORM / Integration timing report`, on Ubuntu, after the platform's jobs finish.
-4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and `E2E Kubernetes (kind) tests` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
+4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and `E2E Kubernetes (kind) tests` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU (rtx-pro-6000)` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
 
 When a pull request changes no image input since a `v1` commit that pushed the live images, the plan names that commit instead, and the live jobs pull its images; a fork's pull request, which cannot read the package, builds them.
 
 Each platform starts its jobs after its own build; it does not wait for the other platforms.
 Superseded pull request runs are cancelled, and their checks report as cancelled rather than failed.
+CI / Bundle also cancels a copied pull request branch's run when `copy-pr-bot` pushes a newer head to that branch, including a hardware job that waits for a runner or runs on one; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).
 In CI / Bundle and the image workflow, each `v1` push runs in its own concurrency group: it starts without waiting for an earlier push and is never cancelled, so every `v1` commit gets its checks and pushed images.
-GPU case jobs from several pushes wait in the GPU runner queue; none cancels another.
+GPU case jobs from `v1` pushes, manual runs, and different pull requests wait in the GPU runner queue; none cancels another.
 Manual runs are not cancelled; documentation and dependency pushes finish.
 
 ### Partitions
 
-Each platform runs the unit suite in two nextest slice partitions, the contract suite in one, and the integration suite in two, or three on Windows, each on its own runner with four test slots.
+Linux AMD64 runs the unit suite in three nextest slice partitions; other platforms use two. Each platform runs the contract suite in one, and the integration suite in two, or three on Windows, each on its own runner with four test slots.
 A slice partition deals the sorted test list round-robin, which spreads slow tests that sort next to each other across partitions.
 Adding or removing a test moves later tests to other partitions.
 
@@ -482,7 +548,7 @@ Only the hosted and GPU jobs receive the key, and a GPU case receives it only wh
 `E2E Kubernetes (kind) tests` runs only HCL cases, so it is skipped when none is selected; `cargo ci live-docker` and `live-kind` take the selection as `--hcl-cases`, and without it run every case placed on them.
 
 Whenever the plan selects a hosted case, Linux AMD64 runs it as `linux_amd64 / E2E / E2E HCL CASE`, from the same test archive, bundle, and live images as the live suites, except on a fork's pull request, which cannot use the inference secret.
-On `v1` pushes and manual runs, it also calls [Live / HCL](../../.github/workflows/hcl-e2e.yml) as `linux_amd64 / E2E / E2E GPU` for the GPU cases; NVIDIA's GPU runners refuse `pull_request` jobs. Separately, CI / Bundle's `hardware` suite runs on bot-admitted copied PR branches and runs the affected qualified hardware cases for open, non-draft v1 PRs. Those runs report no `Test /` checks and remain outside merge requirements; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).
+On `v1` pushes and manual runs, it also calls [Live / HCL](../../.github/workflows/hcl-e2e.yml) as `linux_amd64 / E2E / E2E GPU (rtx-pro-6000)` for the GPU cases; NVIDIA's GPU runners refuse `pull_request` jobs. Separately, CI / Bundle's `hardware` suite runs on bot-admitted copied PR branches and runs the affected qualified hardware cases for open, non-draft v1 PRs. Those runs report no `Test /` checks and remain outside merge requirements; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).
 Live / HCL's `Cases` job lists the cases and fetches the model runtime images' pinned sources, and each case's job runs the same test archive, bundle, and live images as the hosted cases, which the GPU runner can run because CI / Bundle builds them on Ubuntu 22.04. Each case's job builds the model runtime images that `cargo images runtimes` lists for it from the case's services.
 Dispatch CI / Bundle with `suite=hcl` to run the hosted or GPU cases alone: it builds the target platform's bundle, test executable, and agent images on Ubuntu 22.04 from the dispatched branch, without that platform's other suites, and calls Live / HCL with them.
 A Station or Spark case's job downloads them on its runner before it runs the case, since two machines share that runner's label; Actions artifacts move at 3-8 MB/s there.
@@ -572,6 +638,10 @@ NemoClaw doesn't run Fabric's native adapters; their behavior is Fabric's to tes
 Use the [reference image procedure](agent-image-maintenance.md#qualifying-the-reference-contract-image) to run these locally.
 
 The image workflow obtains its image decision from the shared validation plan and skips image steps when their inputs are unaffected; the `Build` checks still report.
+For a pull request targeting `v1`, the planner also selects the shipped images affected by its changes.
+A second copy of the planner, built from the base revision, checks the same diff in parallel. The workflow takes the union so proposed planner changes can add coverage. For bases that predate the gate, the workflow pins the initial controller by commit and still reads exceptions from the PR base.
+The native builds catalog those images with Syft. Both required Build checks require a complete assessment of every selected AMD64 and ARM64 image under the [release vulnerability policy](image-assessment.md).
+An empty selection passes without running Syft or Grype.
 On `v1` pushes that build images, it then pushes the checked agent and proxy images, and the reference image the live suites pull, by digest to `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<commit>-<arch>`, an internal package that releases promote from ([#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).
 It pushes only to packages that already exist and aren't public, and otherwise skips with a warning; see [provisioning the packages](releases.md#provisioning-the-packages).
 The job summary lists each digest and how long its push took.
@@ -630,9 +700,9 @@ This avoids spending PR time saving caches scoped to individual pull requests.
 Dependency caches are keyed by platform and the Rust toolchain, manifests, lockfile, and build environment, rather than each source commit.
 rust-cache adds the version of every installed toolchain to that key, and GitHub-hosted runner images preinstall a stable toolchain that changes between image releases.
 On GitHub-hosted runners, the shared Rust setup and the shared planner therefore first remove every toolchain except the one `rust-toolchain.toml` pins and make that one the default, so a newer runner image restores the caches that the same compiler built; leased and other self-hosted runners keep their toolchains.
-The native build-and-test job, `Unit tests 2 of 2`, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
-Only the native build-and-test job writes that shared cache; `Unit tests 2 of 2` and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
-A key keeps its first save, and `Unit tests 2 of 2` finishes first, without the artifacts that the lint check compiles.
+The native build-and-test job, the other unit partitions, and `E2E build images` share each platform's dependency cache instead of adding their job names to its key.
+Only the native build-and-test job writes that shared cache; the other unit partitions and `E2E build images` restore it without uploading a duplicate copy, and the bundle job writes its own.
+A key keeps its first save, and the other unit partitions finish first, without the artifacts that the lint check compiles.
 Both unit jobs set up Python before the shared Rust setup: `actions/setup-python` exports `PKG_CONFIG_PATH`, which `aws-lc-sys` watches, and a Cargo call that sees a different value than the cached build rebuilds `aws-lc-sys` and every crate that depends on it.
 The live suites' Docker, Kind, and HCL jobs compile nothing, so they restore no Rust cache.
 Documentation restores the bundle job's cache without saving one.
@@ -698,7 +768,7 @@ There is no coverage threshold or CI coverage job.
 Put each test at the layer that owns its behavior, and don't repeat a check that a lower layer covers:
 
 1. Unit: one crate's rule, with in-process fakes.
-2. Contract: one provider type through OpenTofu, in its `tests/contract/hcl/` scenarios.
+2. Contract: one provider type through OpenTofu, and the provider's own logic, in its `tests/contract/hcl/` scenarios.
 3. Integration: the compiled graph across providers in a `tests/integration/hcl/` scenario, or, in `tests/integration/rust/`, what `tofu test` cannot observe: the SDK and CLI, expected provider errors, saved plans, and interrupted or cancelled operations.
 4. Live E2E: successful paths that need a real engine, cluster, image, model, or host.
 
@@ -707,7 +777,11 @@ At each layer, prefer a `tofu test` scenario to a Rust test. The [`write-tests` 
 Write each test as input, operation, and expected result, and name the observable behavior and its conditions in its title.
 Assert what the system does, not what its code, configuration, workflows, or documentation look like.
 A test that restates a workflow's jobs, conditions, or inputs, a file's strings, help text, or a golden copy of current output breaks on harmless edits and passes on real bugs; run the workflow, or test the behavior at its owner's layer, instead.
-Reading such files is acceptable only for a rule over every file of a kind, such as the [workflow rules](#workflow-rules), and for checking generated files against their generator.
+A test may read such files only in these cases:
+
+- To apply a rule to every file of a kind that a run cannot reveal, such as the [workflow rules](#workflow-rules).
+- To compare a checked-in file with the generator that writes it, such as the [provider schema snapshots](#provider-schema-snapshots), which show a schema change in review, and the OpenShell contract fixtures that `nemoclaw-e2e`'s `openshell_contract_fixtures` test writes from the examples.
+
 For deployment tests, keep the YAML and expected plan and apply resource actions easy to find.
 Use assertions and the test runner's output for failures; do not add separate reports, host inventories, or project-tracking metadata to tests.
 Keep inference requests, fault injection, and recovery checks in explicitly named scenarios.

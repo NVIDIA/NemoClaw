@@ -449,6 +449,23 @@ impl State {
                 )
             })
             .collect();
+        // Each profile's endpoints whose client WebSocket text messages
+        // OpenShell resolves credential placeholders in.
+        let profile_websocket_rewrites: BTreeMap<_, Vec<_>> = self
+            .profiles
+            .values()
+            .map(|profile| {
+                let endpoints = profile
+                    .endpoints
+                    .iter()
+                    .filter(|endpoint| {
+                        endpoint.protocol == "websocket" && endpoint.websocket_credential_rewrite
+                    })
+                    .map(|endpoint| format!("{}:{}{}", endpoint.host, endpoint.port, endpoint.path))
+                    .collect();
+                (&profile.id, endpoints)
+            })
+            .collect();
         let profile_mcp_rules: BTreeMap<_, Vec<_>> = self
             .profiles
             .values()
@@ -548,6 +565,7 @@ impl State {
             "registrations": registrations,
             "registration_credentials": registration_credentials, "profiles": profiles,
             "profile_mcp_rules": profile_mcp_rules,
+            "profile_websocket_rewrites": profile_websocket_rewrites,
         })
     }
 }

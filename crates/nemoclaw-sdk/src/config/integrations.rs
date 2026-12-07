@@ -19,7 +19,7 @@ pub enum Integration {
 /// A key-authenticated HTTP API. OpenShell injects the key into requests to each endpoint's host, port and path subtree from the harness's executables.
 pub struct Api {
     #[schemars(length(min = 1))]
-    /// The API's HTTPS URLs. One key reaches each URL's host, port and path subtree.
+    /// The API's HTTPS URLs, and wss URLs for its WebSocket endpoints. One key reaches each URL's host, port and path subtree, and OpenShell replaces the key in a WebSocket client's text messages.
     pub endpoints: Vec<String>,
     /// Host environment reference holding the API key.
     pub credential: SecretRef,

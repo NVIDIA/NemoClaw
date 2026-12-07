@@ -151,6 +151,29 @@ run "one_key_for_two_endpoints" {
   }
 }
 
+# One key for a REST API and its WebSocket gateway, as a Discord bot uses:
+# the wss URL binds its host, port and path subtree as a WebSocket whose
+# client text messages OpenShell resolves the key in; the HTTPS URL stays REST.
+run "rest_api_and_websocket_gateway" {
+  variables {
+    sandbox         = false
+    api_endpoints   = ["https://chat.example.com/api", "wss://gateway.chat.example.com"]
+    api_sandbox_env = "CHAT_BOT_TOKEN"
+  }
+  assert {
+    condition     = local.openshell.profiles["nemoclaw-api-booking"].endpoints == ["chat.example.com:443/api/**", "gateway.chat.example.com:443/**"]
+    error_message = "One API profile must bind the REST and WebSocket endpoints."
+  }
+  assert {
+    condition     = local.openshell.profile_websocket_rewrites["nemoclaw-api-booking"] == ["gateway.chat.example.com:443/**"]
+    error_message = "Only the wss endpoint may resolve the key in WebSocket text messages."
+  }
+  assert {
+    condition     = local.openshell.registration_credentials["booking"] == { CHAT_BOT_TOKEN = "env:NEMOCLAW_TEST_BOOKING_KEY" }
+    error_message = "The API registration must hold one key for both endpoints."
+  }
+}
+
 # Removing credentials needs no destroy mode once no sandbox attaches them.
 run "remove" {
   variables {

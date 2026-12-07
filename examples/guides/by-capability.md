@@ -21,6 +21,10 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [published-nodeport.yaml](../platforms/kubernetes/published-nodeport.yaml)
 - [published-route.yaml](../platforms/openshift/published-route.yaml)
 
+## Gateway Without Sandboxes
+
+- [gateway-only.yaml](../platforms/docker/gateway-only.yaml)
+
 ## Inference Routing
 
 - [inference-tuning.yaml](../features/inference-tuning.yaml)

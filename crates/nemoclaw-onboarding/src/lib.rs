@@ -268,11 +268,13 @@ mod tests {
         let template =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/onboarding/openclaw.yaml");
         let state = load_journey(Source::Template(&template), &capabilities).unwrap();
-        assert_eq!(
-            state
-                .values()
-                .pointer("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model"),
-            Some(&serde_json::json!("nvidia/nemotron-3.5-super-vl-120b-a12b"))
+        let written: serde_json::Value =
+            serde_saphyr::from_str(&std::fs::read_to_string(&template).unwrap()).unwrap();
+        let model = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model";
+        assert!(
+            written.pointer(model).is_some(),
+            "the template names no model"
         );
+        assert_eq!(state.values().pointer(model), written.pointer(model));
     }
 }

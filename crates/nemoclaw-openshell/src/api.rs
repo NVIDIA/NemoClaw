@@ -145,13 +145,18 @@ pub fn definition(
 
 /// One endpoint's policy rule: the URL's path subtree, with an MCP policy its
 /// exact path and allowed requests, or with a REST policy its host's allowed
-/// requests.
+/// requests. A `wss://` URL is a WebSocket path subtree whose client text
+/// messages OpenShell resolves the key in.
 fn policy_endpoint(
     endpoint: &str,
     rules: Rules<'_>,
 ) -> Result<serde_json::Value, ObservationError> {
-    nemoclaw_backend::validate_endpoint_url(endpoint).map_err(|_| ObservationError::Query)?;
-    let url = url::Url::parse(endpoint).map_err(|_| ObservationError::Query)?;
+    // A WebSocket URL must meet an HTTPS URL's rules: OpenShell admits the
+    // same host, port and path, and terminates TLS to inspect its messages.
+    let websocket = endpoint.strip_prefix("wss://");
+    let checked = websocket.map_or_else(|| endpoint.to_owned(), |rest| format!("https://{rest}"));
+    nemoclaw_backend::validate_endpoint_url(&checked).map_err(|_| ObservationError::Query)?;
+    let url = url::Url::parse(&checked).map_err(|_| ObservationError::Query)?;
     let host = url.host_str().ok_or(ObservationError::Query)?;
     if host.contains(['*', '?', '{', '}']) || url.path().contains(['*', '?', '[', ']']) {
         return Err(ObservationError::Query);
@@ -170,6 +175,17 @@ fn policy_endpoint(
         .filter(|port| *port != 0)
         .ok_or(ObservationError::Query)?;
     let mut policy_endpoint = json!({ "host": host, "port": port, "allowed_ips": allowed_ips });
+    if websocket.is_some() {
+        // MCP and REST rules name HTTP requests, never WebSocket messages.
+        if rules != Rules::Subtree {
+            return Err(ObservationError::Query);
+        }
+        policy_endpoint["path"] = json!(format!("{}/**", url.path().trim_end_matches('/')));
+        policy_endpoint["protocol"] = json!("websocket");
+        policy_endpoint["access"] = json!("full");
+        policy_endpoint["websocket_credential_rewrite"] = json!(true);
+        return Ok(policy_endpoint);
+    }
     let mcp_policy = match rules {
         Rules::Subtree => {
             policy_endpoint["path"] = json!(format!("{}/**", url.path().trim_end_matches('/')));
@@ -408,6 +424,77 @@ mod tests {
         assert!(
             definition("nvidia", &[], "", "", "", Rules::Subtree, "").is_err(),
             "an API needs an endpoint"
+        );
+    }
+
+    #[test]
+    fn one_key_reaches_a_rest_api_and_its_websocket_gateway() {
+        let endpoints = [
+            "https://discord.com/api".to_string(),
+            "wss://gateway.discord.gg".to_string(),
+        ];
+        let profile = definition(
+            "discord",
+            &endpoints,
+            "",
+            "",
+            Rules::Subtree,
+            "DISCORD_BOT_TOKEN",
+        )
+        .unwrap();
+        assert_eq!(profile.credentials.len(), 1, "one key for both endpoints");
+        let [rest, gateway] = profile.endpoints.as_slice() else {
+            panic!("expected the REST and gateway endpoints");
+        };
+        assert_eq!(
+            (rest.host.as_str(), rest.port, rest.path.as_str()),
+            ("discord.com", 443, "/api/**")
+        );
+        assert_eq!(rest.protocol, "rest");
+        assert!(
+            !rest.websocket_credential_rewrite,
+            "an HTTPS endpoint must not rewrite WebSocket messages"
+        );
+        assert_eq!(
+            (gateway.host.as_str(), gateway.port, gateway.path.as_str()),
+            ("gateway.discord.gg", 443, "/**"),
+            "a wss URL binds its host, TLS port and path subtree"
+        );
+        assert_eq!(
+            gateway.protocol, "websocket",
+            "OpenShell must inspect the gateway as a WebSocket"
+        );
+        assert!(
+            gateway.websocket_credential_rewrite,
+            "the key must be resolved in the client's text messages"
+        );
+        assert!(
+            !gateway.allow_uninspected_credentials,
+            "binary frames carrying the key must stay refused"
+        );
+    }
+
+    #[test]
+    fn websocket_endpoints_require_tls_and_subtree_access() {
+        let subtree =
+            |url: &str| definition("chat", &[url.to_string()], "", "", Rules::Subtree, "");
+        assert!(subtree("wss://gateway.example.com:8443/socket").is_ok());
+        for url in [
+            "ws://gateway.example.com",
+            "wss://*.example.com",
+            "wss://user:password@gateway.example.com",
+            "wss://gateway.example.com/?v=10",
+        ] {
+            assert!(subtree(url).is_err(), "{url}");
+        }
+        let gateway = ["wss://gateway.example.com".to_string()];
+        assert!(
+            definition("chat", &gateway, "", "", Rules::Rest(REST_RULES), "").is_err(),
+            "REST rules don't apply to a WebSocket"
+        );
+        assert!(
+            definition("chat", &gateway, "", "", Rules::Mcp(MCP_RULE), "").is_err(),
+            "MCP rules don't apply to a WebSocket"
         );
     }
 

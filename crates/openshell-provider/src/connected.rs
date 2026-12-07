@@ -546,10 +546,10 @@ impl ConnectedOpenShellGateway {
         if let Err(status) = result
             && status.code() != tonic::Code::NotFound
         {
-            let operation = if kind == "provider_profile" {
-                RejectableOperation::DeleteProviderProfile
-            } else {
-                RejectableOperation::DeleteProvider
+            let operation = match kind {
+                "provider_profile" => RejectableOperation::DeleteProviderProfile,
+                "workspace" => RejectableOperation::DeleteWorkspace,
+                _ => RejectableOperation::DeleteProvider,
             };
             return Err(remote_rejection(operation, &status));
         }
