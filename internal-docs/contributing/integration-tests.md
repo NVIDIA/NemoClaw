@@ -4,6 +4,8 @@
 # Running Integration Tests
 
 This page covers the [contract and integration layers](testing.md#test-layers): tests that run pinned OpenTofu from a bundle against local fixtures and temporary state.
+A contract test checks one provider type through OpenTofu: how it plans, applies, refreshes, and destroys, and its own logic, which only unit and contract tests check.
+An integration test checks the SDK-compiled graph across providers, and the SDK and CLI over a bundle, with upstream dependencies mocked; it covers most cases, both successful and failing.
 They create no Docker, OpenShell, Kubernetes, or inference resources; tests that use a real Docker engine are [live tests](live-tests.md#docker-live-suite).
 Complete the [build prerequisites](../../docs/build-deploy/build.md) first.
 

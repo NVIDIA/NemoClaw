@@ -88,8 +88,8 @@ Put each test in the cheapest layer that can check its behavior, and assert only
 | Layer | Checks | Test binaries | `cargo ci` step |
 |---|---|---|---|
 | Unit | One crate's rules, with in-process fakes | Each crate's library tests and `integration` binary, and every other test not marked `#[ignore]` | `test` |
-| Contract | Each provider type through pinned OpenTofu | The ignored tests in `nemoclaw-provider::contract`, `openshell-provider::contract`, and `fabric-provider::contract` | `contract` |
-| Integration | The SDK-compiled graph, and SDK and CLI orchestration over a bundle | The ignored tests in `nemoclaw-e2e::integration`, which the `integration` profile selects | `integration` |
+| Contract | One provider type through pinned OpenTofu: its interface and its own logic | The ignored tests in `nemoclaw-provider::contract`, `openshell-provider::contract`, and `fabric-provider::contract` | `contract` |
+| Integration | The SDK-compiled graph across providers, and the SDK and CLI over a bundle, with upstream dependencies mocked | The ignored tests in `nemoclaw-e2e::integration`, which the `integration` profile selects | `integration` |
 | Live | Real Docker engines, kind clusters, and owned remote hosts | Ignored tests that the `live-docker` and `live-kind` profiles select, and the other opt-in tests in `nemoclaw-e2e::e2e` and [live tests](live-tests.md) | `live-docker`, `live-kind`, or none |
 
 ### Unit
@@ -112,6 +112,7 @@ A test that needs OpenTofu, a bundle, Docker, or a cluster must be marked `#[ign
 ### Contract
 
 A contract test applies one provider type through the OpenTofu that `NEMOCLAW_TEST_BUNDLE` supplies, against fake engines, gateways, model servers, or Kubernetes APIs, and checks what OpenTofu plans, applies, refreshes, and tears down, including after failures.
+It also checks the provider's own logic, which only unit and contract tests check.
 Each production provider has one `contract` binary under `tests/contract`.
 It runs the provider Cargo built from the checkout, so it tests the change without a new bundle; OpenTofu and the other providers it needs come from the bundle.
 Write a scenario that passes as a native `tofu test` file in `tests/contract/hcl/`; put a test of a command that must fail in `tests/contract/failures/`, and keep other Rust tests only for what `tofu test` cannot check, such as a saved plan or the state file.
@@ -121,6 +122,7 @@ A coverage test in each binary requires a contract test for every type the provi
 ### Integration
 
 An integration test checks the SDK-compiled graph across providers, or runs the SDK or the bundled CLI through a whole lifecycle over a bundle: export, unchanged reapply, interrupted creation, failed readiness, and destroy with retained storage.
+Its upstream dependencies are mocked, and it covers most cases, both successful and failing.
 Integration tests live in `nemoclaw-e2e`'s `integration` binary, `crates/nemoclaw-e2e/tests/integration`, which holds only tests against local fixtures; the `integration` profile in [`.config/nextest.toml`](../../.config/nextest.toml) selects the whole binary.
 Its `hcl/` directory holds the `tofu test` scenarios, which the `hcl_integration` module in `tofu_test/` runs: shared NemoClaw documents, unchanged examples, and authored HCL examples.
 Its `rust/` directory holds the `container_service`, `deployment`, `export_observations`, `fabric_deployment`, `multi_agent`, `remote_service`, and `helm_recovery` modules, which keep the SDK and CLI behavior that `tofu test` cannot observe. [Run integration tests](integration-tests.md#integration-tests) says which a check belongs in.
@@ -766,7 +768,7 @@ There is no coverage threshold or CI coverage job.
 Put each test at the layer that owns its behavior, and don't repeat a check that a lower layer covers:
 
 1. Unit: one crate's rule, with in-process fakes.
-2. Contract: one provider type through OpenTofu, in its `tests/contract/hcl/` scenarios.
+2. Contract: one provider type through OpenTofu, and the provider's own logic, in its `tests/contract/hcl/` scenarios.
 3. Integration: the compiled graph across providers in a `tests/integration/hcl/` scenario, or, in `tests/integration/rust/`, what `tofu test` cannot observe: the SDK and CLI, expected provider errors, saved plans, and interrupted or cancelled operations.
 4. Live E2E: successful paths that need a real engine, cluster, image, model, or host.
 
@@ -775,7 +777,11 @@ At each layer, prefer a `tofu test` scenario to a Rust test. The [`write-tests` 
 Write each test as input, operation, and expected result, and name the observable behavior and its conditions in its title.
 Assert what the system does, not what its code, configuration, workflows, or documentation look like.
 A test that restates a workflow's jobs, conditions, or inputs, a file's strings, help text, or a golden copy of current output breaks on harmless edits and passes on real bugs; run the workflow, or test the behavior at its owner's layer, instead.
-Reading such files is acceptable only for a rule over every file of a kind, such as the [workflow rules](#workflow-rules), and for checking generated files against their generator.
+A test may read such files only in these cases:
+
+- To apply a rule to every file of a kind that a run cannot reveal, such as the [workflow rules](#workflow-rules).
+- To compare a checked-in file with the generator that writes it, such as the [provider schema snapshots](#provider-schema-snapshots), which show a schema change in review, and the OpenShell contract fixtures that `nemoclaw-e2e`'s `openshell_contract_fixtures` test writes from the examples.
+
 For deployment tests, keep the YAML and expected plan and apply resource actions easy to find.
 Use assertions and the test runner's output for failures; do not add separate reports, host inventories, or project-tracking metadata to tests.
 Keep inference requests, fault injection, and recovery checks in explicitly named scenarios.
