@@ -75,6 +75,7 @@ runs:
         IMAGES_COMMIT: ${{ inputs.images-commit }}
         HCL_CASES: ${{ inputs.hcl-cases }}
         PULL_TOKEN: ${{ github.token }}
+        NEMOCLAW_CI_DIAGNOSTICS_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       run: |
         if [ -n "$IMAGES_COMMIT" ]; then
           # The Kubernetes suite pulls into its node and reads the image's
@@ -96,5 +97,13 @@ runs:
       with:
         name: ${{ inputs.suite }}-${{ inputs.platform }}-${{ github.run_attempt }}
         path: target/nextest/${{ inputs.suite }}/${{ inputs.suite }}.xml
+        if-no-files-found: ignore
+        retention-days: 14
+    - name: Upload safe Fabric startup reports
+      if: always()
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: fabric-startup-${{ inputs.suite }}-${{ inputs.platform }}-${{ github.run_attempt }}
+        path: target/diagnostics/${{ inputs.suite }}/ci-${{ github.run_id }}-${{ github.run_attempt }}/run-*/*.json
         if-no-files-found: ignore
         retention-days: 14

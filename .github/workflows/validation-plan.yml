@@ -20,7 +20,7 @@ on:
       suite:
         description: >-
           What the run builds and tests: ci, every platform's checks; hardware, a copied
-          pull request's affected GPU and DGX Station cases; brev, Live / Brev; hcl, a
+          pull request's affected GPU, DGX Station, and Spark cases; brev, Live / Brev; hcl, a
           manual run of the HCL cases on one target; or none.
         value: ${{ jobs.plan.outputs.suite }}
       amd64:
@@ -32,9 +32,6 @@ on:
       gpu:
         description: Outside the ci suite, whether Linux AMD64 runs HCL cases through Live / HCL.
         value: ${{ jobs.plan.outputs.gpu }}
-      arm64_target:
-        description: With arm64, the Live / HCL target that runs on Linux ARM64.
-        value: ${{ jobs.plan.outputs.arm64_target }}
       recommendations:
         description: >-
           With the hardware suite, the analyzed commit, the selected cases with their
@@ -76,7 +73,6 @@ jobs:
       amd64: ${{ steps.cases.outputs.amd64 }}
       arm64: ${{ steps.cases.outputs.arm64 }}
       gpu: ${{ steps.cases.outputs.gpu }}
-      arm64_target: ${{ steps.cases.outputs.arm64_target }}
       recommendations: ${{ steps.cases.outputs.recommendations }}
       bundle: ${{ steps.plan.outputs.bundle }}
       lifecycle: ${{ steps.plan.outputs.lifecycle }}
@@ -202,25 +198,28 @@ jobs:
           else selection=(--base "$BASE"); fi
           cargo run --locked --quiet -p nemoclaw-build --no-default-features --target-dir target/ci-runner -- \
             changes cases "${selection[@]}" > "$RUNNER_TEMP/hcl-cases.json"
-          echo "hcl_cases=$(jq -c '{runners, nvidia_key}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT"
           jq -r '.cases | to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
             "$RUNNER_TEMP/hcl-cases.json" >> "$GITHUB_STEP_SUMMARY"
-          amd64=false arm64=false gpu=false arm64_target=dgx-station
+          amd64=false arm64=false gpu=false arm64_targets='[]'
           case "$SUITE" in
             hardware)
               gpu=$(jq '.runners.gpu | length > 0' "$RUNNER_TEMP/hcl-cases.json")
               amd64=$gpu
-              arm64=$(jq '.runners["dgx-station"] | length > 0' "$RUNNER_TEMP/hcl-cases.json")
+              arm64_targets=$(jq -c '.runners as $r | ["dgx-station", "dgx-spark"] | map(select(($r[.] // []) | length > 0))' "$RUNNER_TEMP/hcl-cases.json")
+              arm64=$(jq 'length > 0' <<< "$arm64_targets")
               echo "recommendations=$(jq -c '{commit,cases,runners,scenarios}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT" ;;
             brev) amd64=true ;;
             hcl)
               case "$TARGET" in
                 rtx-pro-6000) amd64=true gpu=true ;;
-                dgx-station | dgx-spark) arm64=true arm64_target=$TARGET ;;
+                dgx-station | dgx-spark)
+                  arm64=true
+                  arm64_targets=$(jq -cn --arg target "$TARGET" '[$target]') ;;
                 *) echo "::error::Unknown HCL target: $TARGET"; exit 1 ;;
               esac ;;
           esac
-          printf 'amd64=%s\narm64=%s\ngpu=%s\narm64_target=%s\n' "$amd64" "$arm64" "$gpu" "$arm64_target" >> "$GITHUB_OUTPUT"
+          echo "hcl_cases=$(jq -c --argjson targets "$arm64_targets" '{runners, nvidia_key, arm64_targets: $targets}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT"
+          printf 'amd64=%s\narm64=%s\ngpu=%s\n' "$amd64" "$arm64" "$gpu" >> "$GITHUB_OUTPUT"
       # The live suites pull a v1 commit's pushed images when no image input
       # changed since that commit, instead of building and shipping their own.
       # Any failure here only leaves them to build.
