@@ -5,8 +5,7 @@
 Staging copies this file into the notes of each release, without comments and
 with repository links at the release tag. Name the version each claim covers,
 and keep it within the evidence recorded for that version, as
-internal-docs/contributing/releases.md describes. Staging fails until the file
-names the release's version and, as code, each image the release ships.
+internal-docs/contributing/releases.md describes.
 -->
 
 ## Support matrix

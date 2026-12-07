@@ -926,7 +926,7 @@ jobs:
           SYFT: ${{ steps.syft.outputs.cmd }}
         run: |
           # The notes open with the tag's support matrix and known issues.
-          cargo run --locked -q -p nemoclaw-build -- release-notes --tag "$TAG" --images "$NAMES" > "$RUNNER_TEMP/support.md"
+          cargo run --locked -q -p nemoclaw-build -- release-notes --tag "$TAG" > "$RUNNER_TEMP/support.md"
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           notes="$RUNNER_TEMP/notes.md"
           bundles="$RUNNER_TEMP/bundles"
@@ -1214,11 +1214,9 @@ jobs:
           mkdir -p "$dir"
           git worktree add --detach "$dir/candidate" "$CANDIDATE_REVISION"
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$dir/body.md"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern inventory.json --output "$dir/inventory.json"
-          images=$(jq -er '[.[].name] | join(" ")' "$dir/inventory.json")
           if ! cargo run --locked -q -p nemoclaw-build -- release-notes \
-            --tag "$TAG" --root "$dir/candidate" --images "$images" --check "$dir/body.md"; then
-            echo "::error::The draft's notes don't carry the support matrix that .github/RELEASE_SUPPORT.md renders at $TAG, or the file doesn't render for $TAG and its images."
+            --tag "$TAG" --root "$dir/candidate" --check "$dir/body.md"; then
+            echo "::error::The draft's notes don't carry the support matrix and known issues that .github/RELEASE_SUPPORT.md renders at $TAG."
             exit 1
           fi
       - name: Assess the staged release

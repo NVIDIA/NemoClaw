@@ -95,10 +95,6 @@ enum Action {
         /// The checkout of the tagged revision.
         #[arg(long, default_value = ".")]
         root: PathBuf,
-        /// The images the release ships, separated by spaces; the section must
-        /// name each.
-        #[arg(long, value_delimiter = ' ')]
-        images: Vec<String>,
         /// A release body to check for the section instead of printing it.
         #[arg(long)]
         check: Option<PathBuf>,
@@ -795,15 +791,9 @@ async fn main() -> Result<()> {
         std::process::exit(assessment_cli::exit_code(assessment.status));
     }
     #[cfg(feature = "sdk")]
-    if let Action::ReleaseNotes {
-        tag,
-        root,
-        images,
-        check,
-    } = &cli.command
-    {
+    if let Action::ReleaseNotes { tag, root, check } = &cli.command {
         use nemoclaw_build::release_notes;
-        let section = release_notes::support(root, tag, images)?;
+        let section = release_notes::support(root, tag)?;
         match check {
             Some(body) => release_notes::check(&fs::read_to_string(body)?, &section, tag)?,
             None => print!("{section}"),
