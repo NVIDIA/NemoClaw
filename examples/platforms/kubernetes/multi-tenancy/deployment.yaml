@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# yaml-language-server: $schema=../../../../schemas/nemoclaw-v1alpha1.schema.json
+# Copy this configuration for each tenant and give each copy a fresh deployment UID.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: tenant-assistant
+  uid: 8b543bbf-e0bd-4b24-8392-c64b7d75c462
+spec:
+  gateway:
+    management: external
+    target:
+      kubernetes: {}
+    endpoint: https://openshell.example.com
+    credential: {env: GATEWAY_TOKEN}
+    tls:
+      ca: {env: GATEWAY_CA}
+  inferenceProviders:
+    hosted-nvidia:
+      provider: openai
+      api: openai-completions
+      endpoint: https://integrate.api.nvidia.com/v1
+      credential: {env: NVIDIA_INFERENCE_API_KEY}
+  inferences:
+    chat:
+      routes:
+        - name: primary
+          providerRef: hosted-nvidia
+          overrides:
+            model: nvidia/nemotron-3.5-super-vl-120b-a12b
+  sandboxes:
+    assistant:
+      image:
+        metadata: {env: NEMOCLAW_AGENT_IMAGE_METADATA}
+        ref: registry.example.com/nemoclaw/hermes@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      harness:
+        kind: nvidia.fabric.hermes
+      agent:
+        name: main
+        inferenceRef: chat
