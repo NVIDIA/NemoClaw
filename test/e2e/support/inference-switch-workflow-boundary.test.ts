@@ -182,6 +182,7 @@ describe("inference-switch catalogue boundary", () => {
     "test/e2e/lib/fake-openai-compatible-api.mts",
     "test/e2e/lib/fake-openai-evidence.mts",
     "src/lib/hermes-archive-route.ts",
+    "src/lib/security/credential-filter.ts",
     "src/lib/inference/native-provider/recorded-attachment.ts",
     "src/lib/inference/native-provider/custom.ts",
   ])("selects the hosted Hermes rebuild owner when %s changes (#14300)", (changedFile) => {

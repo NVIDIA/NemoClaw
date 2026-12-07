@@ -1124,6 +1124,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
       "src/lib/state/sandbox.ts",
       "src/lib/hermes-managed-route.ts",
       "src/lib/hermes-archive-route.ts",
+      "src/lib/security/credential-filter.ts",
       "src/lib/inference/native-provider/recorded-attachment.ts",
       "src/lib/inference/native-provider/custom.ts",
       "test/e2e/live/hermes-hosted-rebuild.ts",

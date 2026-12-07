@@ -217,13 +217,13 @@ utility behavior, keeps Ubuntu's default utilities intact, and stops Docker befo
 
 Some tests also run host `python3` helper scripts. The same job installs their packages from
 [`ci/platform-vitest-macos-requirements.lock`](../ci/platform-vitest-macos-requirements.lock), which
-owns the authoritative list. Use a virtual environment with the workflow's Python version.
-Install the packages before you run the `cli` project:
+owns the authoritative list. Activate a virtual environment with the workflow's Python version.
+Install the packages there before running the `cli` or `e2e-support` project.
 
 ```bash
 python3 -m pip install --requirement ci/platform-vitest-macos-requirements.lock
 ```
 
-A host without those packages fails on the helper's empty output rather than on the import error, so
-the failure does not name the missing package. `mcp-bridge-adapter-hermes.test.ts` reports
-`expected '' to be 'registered'` when `python3` cannot import `yaml`.
+In `e2e-support`, `hermes-custom-rebuild-contract.test.ts` uses PyYAML to check the replacement
+Hermes configuration. In `cli`, `mcp-bridge-adapter-hermes.test.ts` reports
+`expected '' to be 'registered'` when host `python3` cannot import `yaml`.
