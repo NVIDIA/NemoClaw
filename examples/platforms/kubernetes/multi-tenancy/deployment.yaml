@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # yaml-language-server: $schema=../../../../schemas/nemoclaw-v1alpha1.schema.json
-# Copy this configuration for each tenant and give each copy a fresh deployment UID.
+# Configure the shared gateway and agent image here. The inventory supplies each deployment's name and UID.
 apiVersion: nemoclaw.nvidia.com/v1alpha1
 kind: NemoClawConfig
 metadata:

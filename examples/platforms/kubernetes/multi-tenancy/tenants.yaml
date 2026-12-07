@@ -1,0 +1,11 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Set the UID and OIDC subject once for each new deployment on your gateway.
+tenants:
+  - team: team-a
+    uid: REPLACE_WITH_TEAM_A_DEPLOYMENT_UUID
+    subject: REPLACE_WITH_TEAM_A_OIDC_SUBJECT
+  - team: team-b
+    uid: REPLACE_WITH_TEAM_B_DEPLOYMENT_UUID
+    subject: REPLACE_WITH_TEAM_B_OIDC_SUBJECT

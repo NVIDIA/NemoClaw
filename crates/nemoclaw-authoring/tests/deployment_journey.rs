@@ -7,6 +7,9 @@ use nemoclaw_authoring::{
 use nemoclaw_sdk::config::Document;
 use serde_json::json;
 
+#[path = "../../test-support/examples.rs"]
+mod examples;
+
 fn example(name: &str) -> PartialDocument {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../examples")
@@ -231,32 +234,10 @@ fn deployment_questions_follow_the_selected_sdk_hardware_form() {
 
 #[test]
 fn single_sandbox_examples_offer_existing_sdk_values_without_changing_them() {
-    fn files(root: &std::path::Path, result: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(root).unwrap() {
-            let entry = entry.unwrap();
-            // Event aliases are covered through their canonical platform files.
-            if entry.file_name() == "gtc-dc" {
-                continue;
-            }
-            let path = entry.path();
-            if path.is_dir() {
-                files(&path, result);
-            } else if path
-                .extension()
-                .is_some_and(|ext| ext == "yaml" || ext == "yml")
-            {
-                result.push(path);
-            }
-        }
-    }
     let capabilities = Capabilities::available();
-    let mut paths = Vec::new();
-    files(
-        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples"),
-        &mut paths,
-    );
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut covered = 0;
-    for path in paths {
+    for path in examples::deployment_files(&root, &["gtc-dc"]) {
         let bytes = std::fs::read(&path).unwrap();
         let document = Document::parse(bytes.as_slice()).unwrap();
         if document.spec.sandboxes.len() != 1 {

@@ -19,7 +19,7 @@ Choose an example, copy it to your own deployment directory, and replace the val
 | [in-cluster-vllm.yaml](vllm/in-cluster-vllm.yaml) | Managed, `development` profile | One OpenClaw agent on a vLLM server you run, with a key | [A model server in the cluster](../../../docs/build-deploy/kubernetes.md#using-a-model-server-in-the-cluster) |
 | [in-cluster-ollama.yaml](ollama/in-cluster-ollama.yaml) | Managed, `development` profile | One OpenClaw agent on an Ollama server you run, without a key | The same, for a server without a key |
 | [external-gateway.yaml](external-gateway.yaml) | External | Three OpenClaw agents on an inference endpoint you name | [An external gateway](../../../docs/build-deploy/kubernetes.md#deploying-with-an-external-gateway), reached with TLS and a bearer token |
-| [Multi-tenancy](multi-tenancy/README.md) | External, OIDC | Two Hermes agents on hosted NVIDIA inference | Two deployments on a shared gateway, with a separate workspace, Kubernetes namespace, and tenant identity for each |
+| [Multi-tenancy](multi-tenancy/README.md) | External, OIDC | One Hermes agent per team on hosted NVIDIA inference | Apply one tenant inventory and a shared template, then add a team while preserving existing namespaces and data |
 | [gpu-autoscaling/](gpu-autoscaling/README.md) | Managed, `development` or `oidc` profile | OpenClaw and Hermes on GPU inference pods that Kubernetes scales | One sandbox per user on a shared, autoscaled model Service, with a load script |
 
 [OpenShift examples](../openshift/README.md) holds `published-route.yaml` and the OpenShift versions of `managed-development.yaml` and `external-gateway.yaml`.
@@ -27,7 +27,7 @@ Choose an example, copy it to your own deployment directory, and replace the val
 
 ## What Is Tested
 
-Unit tests check every YAML file here against the schema and compile it.
+Unit tests check each NemoClaw deployment YAML here against the schema and compile it. The multi-tenancy walkthrough also uses an operator inventory.
 Integration scenarios plan `hosted-nvidia.yaml` and `hosted-nvidia.tf`, and run `external-gateway.yaml` against a fake gateway.
 No CI job deploys these files to a cluster: the live kind suite deploys its own documents in [crates/nemoclaw-e2e/cases](../../../crates/nemoclaw-e2e/cases).
 

@@ -5,6 +5,9 @@ use crate::config::Gateway;
 use super::opentofu::{command_environment, credential_environment, gateway_environment};
 use super::*;
 
+#[path = "../../../test-support/examples.rs"]
+mod examples;
+
 pub(super) fn kubernetes_context() -> (Document, crate::compile::Generations) {
     let original =
         Document::parse(include_bytes!("../../tests/fixtures/config/local.yaml").as_slice())
@@ -1678,24 +1681,8 @@ fn replacement_cleanup_reports_opentofu_objects_within_deployment_scope() {
 }
 
 pub(super) fn example_documents() -> Vec<(String, Document)> {
-    fn walk(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
-        for entry in fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(&path, found);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "yaml" || extension == "yml")
-            {
-                found.push(path);
-            }
-        }
-    }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-    let mut paths = Vec::new();
-    walk(&root, &mut paths);
-    paths.sort();
-    paths
+    examples::deployment_files(&root, &[])
         .into_iter()
         .map(|path| {
             let name = path.strip_prefix(&root).unwrap().display().to_string();
@@ -1945,33 +1932,13 @@ fn an_existing_issuers_token_reaches_gateway_only_runs() {
 /// kind added later, never becomes one plan requires.
 #[test]
 fn plan_passes_opentofu_only_the_references_plan_reads() {
-    fn yaml_files(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                yaml_files(&path, files);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "yaml")
-            {
-                files.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    yaml_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples"),
-        &mut files,
-    );
     let mut deferred = 0;
-    for path in files {
-        let document = Document::parse(std::fs::File::open(&path).unwrap()).unwrap();
+    for (name, document) in example_documents() {
         let passed = super::opentofu::plan_environment(&document);
         assert_eq!(
             passed.credential_names(),
             document.plan_credential_names(),
-            "{}",
-            path.display()
+            "{name}"
         );
         deferred += document.credential_names().len() - document.plan_credential_names().len();
     }
