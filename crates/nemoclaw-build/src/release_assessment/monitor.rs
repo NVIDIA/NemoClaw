@@ -1,20 +1,25 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! Select explicitly supported releases and verify saved public scan inputs.
+//! Select the latest published stable release and verify saved public scan inputs.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct SupportedRelease {
+#[derive(Debug, Serialize)]
+pub struct SelectedRelease {
     pub tag: String,
-    pub inventory_sha256: String,
-    pub sboms_sha256: String,
-    pub policy_sha256: String,
-    pub support_until: String,
+    pub id: u64,
+}
+
+#[derive(Deserialize)]
+struct ReleaseSummary {
+    tag_name: String,
+    id: u64,
+    draft: bool,
+    prerelease: bool,
+    published_at: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -36,17 +41,10 @@ fn sha256(value: &str) -> bool {
             .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
 }
 
-fn tag(value: &str) -> bool {
-    let Some(value) = value.strip_prefix("v0.1.") else {
-        return false;
-    };
-    let (patch, suffix) = value.split_once('-').unwrap_or((value, ""));
-    !patch.is_empty()
-        && patch.bytes().all(|v| v.is_ascii_digit())
-        && (!value.contains('-') || !suffix.is_empty())
-        && suffix
-            .bytes()
-            .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'.' | b'-'))
+fn stable_patch(tag: &str) -> Option<u64> {
+    let patch = tag.strip_prefix("v0.1.")?;
+    let number: u64 = patch.parse().ok()?;
+    (patch == number.to_string()).then_some(number)
 }
 
 fn document(bytes: &[u8], limit: usize) -> Result<Value, MonitorError> {
@@ -56,72 +54,56 @@ fn document(bytes: &[u8], limit: usize) -> Result<Value, MonitorError> {
     serde_json::from_slice(bytes).map_err(|_| invalid("saved document is not valid JSON"))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    schema_version: u8,
-    releases: Vec<SupportedRelease>,
-}
-
-/// Planning does not authenticate a release or authorize disclosure.
-pub fn plan(
-    manifest_bytes: &[u8],
-    now: OffsetDateTime,
-) -> Result<Vec<SupportedRelease>, MonitorError> {
-    if manifest_bytes.is_empty() || manifest_bytes.len() > 1 << 20 {
-        return Err(invalid(
-            "supported-release manifest is empty or exceeds its size limit",
-        ));
-    }
-    let manifest: Manifest = serde_json::from_slice(manifest_bytes)
-        .map_err(|_| invalid("expected unambiguous versioned supported-release manifest"))?;
-    if manifest.schema_version != 1 || manifest.releases.len() > 64 {
-        return Err(invalid("unsupported manifest version or too many releases"));
-    }
+/// Select by version across all pages. Validate publication evidence after selection
+/// so a broken newer release cannot silently displace monitoring onto an older one.
+pub fn plan(bytes: &[u8]) -> Result<Vec<SelectedRelease>, MonitorError> {
+    let releases: Vec<ReleaseSummary> = serde_json::from_slice(bytes)
+        .map_err(|_| invalid("expected the complete GitHub release listing"))?;
+    let mut latest = None;
     let mut seen = BTreeSet::new();
-    let mut active = Vec::new();
-    for release in manifest.releases {
-        if release.tag.len() > 128
-            || !tag(&release.tag)
-            || !seen.insert(release.tag.clone())
-            || !sha256(&release.inventory_sha256)
-            || !sha256(&release.sboms_sha256)
-            || !sha256(&release.policy_sha256)
+    for release in releases {
+        let Some(patch) = stable_patch(&release.tag_name) else {
+            continue;
+        };
+        if release.draft || release.prerelease {
+            continue;
+        }
+        if release.id == 0
+            || !seen.insert(patch)
+            || release
+                .published_at
+                .as_deref()
+                .is_none_or(|date| OffsetDateTime::parse(date, &Rfc3339).is_err())
         {
-            return Err(invalid(
-                "supported release has an invalid or duplicate immutable identity",
+            return Err(invalid("invalid or duplicate stable release in listing"));
+        }
+        if latest.as_ref().is_none_or(|(current, _)| patch > *current) {
+            latest = Some((
+                patch,
+                SelectedRelease {
+                    tag: release.tag_name,
+                    id: release.id,
+                },
             ));
         }
-        let end = OffsetDateTime::parse(&release.support_until, &Rfc3339)
-            .map_err(|_| invalid("support_until must be an RFC 3339 timestamp"))?;
-        if now < end {
-            active.push(release);
-        }
     }
-    active.sort_by(|left, right| left.tag.cmp(&right.tag));
-    Ok(active)
+    Ok(latest.into_iter().map(|(_, release)| release).collect())
 }
 
 pub fn verify_public_release(
-    release: &SupportedRelease,
+    release: &SelectedRelease,
     metadata_bytes: &[u8],
+    verified_receipt: &[u8],
     inventory_bytes: &[u8],
     mapping_bytes: &[u8],
 ) -> Result<(), MonitorError> {
-    if !tag(&release.tag)
-        || crate::hex(&Sha256::digest(inventory_bytes)) != release.inventory_sha256
-        || crate::hex(&Sha256::digest(mapping_bytes)) != release.sboms_sha256
-    {
-        return Err(invalid(
-            "release inputs differ from the supported release's approved checksums",
-        ));
-    }
-    let metadata = document(metadata_bytes, 1 << 20)?;
-    let id = metadata["id"]
-        .as_u64()
-        .filter(|id| *id > 0)
-        .ok_or_else(|| invalid("release metadata has no valid identity"))?;
-    if metadata["draft"] != false
+    let metadata = document(metadata_bytes, 16_000_000)?;
+    let id = release.id;
+    if stable_patch(&release.tag).is_none()
+        || id == 0
+        || metadata["id"] != id
+        || metadata["draft"] != false
+        || metadata["prerelease"] != false
         || metadata["tag_name"] != release.tag
         || metadata["published_at"]
             .as_str()
@@ -134,8 +116,52 @@ pub fn verify_public_release(
             )
     {
         return Err(invalid(
-            "monitoring requires the exact published NVIDIA/NemoClaw release",
+            "expected the selected published stable NVIDIA/NemoClaw release",
         ));
+    }
+    // The caller verifies the receipt's workflow, tag ref, and commit before use.
+    let receipt = document(verified_receipt, 16_000_000)?;
+    if receipt["schema_version"] != 1
+        || receipt["status"] != "passed"
+        || receipt["release_tag"] != release.tag
+        || !receipt["policy"]["policy_sha256"]
+            .as_str()
+            .is_some_and(sha256)
+        || !receipt["controller_revision"]
+            .as_str()
+            .is_some_and(|revision| {
+                revision.len() == 40
+                    && revision
+                        .bytes()
+                        .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+            })
+    {
+        return Err(invalid(
+            "expected a passing assessment receipt for the selected tag",
+        ));
+    }
+    let assets = metadata["assets"]
+        .as_array()
+        .ok_or_else(|| invalid("missing release assets"))?;
+    for (name, field, bytes) in [
+        ("inventory.json", "inventory_sha256", inventory_bytes),
+        ("sboms.json", "sboms_sha256", mapping_bytes),
+    ] {
+        let mut named = assets.iter().filter(|asset| asset["name"] == name);
+        let hash = crate::hex(&Sha256::digest(bytes));
+        if receipt[field] != hash {
+            return Err(invalid(
+                "published asset differs from the signed assessment receipt",
+            ));
+        }
+        let digest = format!("sha256:{hash}");
+        if !named
+            .next()
+            .is_some_and(|asset| asset["state"] == "uploaded" && asset["digest"] == digest)
+            || named.next().is_some()
+        {
+            return Err(invalid("missing, duplicate or mismatched published asset"));
+        }
     }
     let inventory = document(inventory_bytes, 16_000_000)?;
     let mut repositories = BTreeSet::new();
@@ -209,52 +235,67 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn only_explicitly_supported_unexpired_releases_are_selected() {
-        let bytes = serde_json::to_vec(&json!({"schema_version":1,"releases":[{
-            "tag":"v0.1.0-rc1", "inventory_sha256":"a".repeat(64),
-            "sboms_sha256":"b".repeat(64), "policy_sha256":"c".repeat(64),
-            "support_until":"2026-10-22T00:00:00Z"
-        }]}))
-        .unwrap();
-        let releases = plan(
-            &bytes,
-            OffsetDateTime::parse(
-                "2026-10-21T12:00:00Z",
-                &time::format_description::well_known::Rfc3339,
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(releases.len(), 1);
-        assert_eq!(releases[0].tag, "v0.1.0-rc1");
-        assert!(
-            plan(
-                &bytes,
-                OffsetDateTime::parse(
-                    "2026-10-22T00:00:00Z",
-                    &time::format_description::well_known::Rfc3339
-                )
-                .unwrap()
-            )
-            .unwrap()
-            .is_empty()
+    fn highest_numeric_stable_patch_wins_across_the_release_listing() {
+        let cases = [
+            ("v0.1.10", false, false),
+            ("v0.1.2", false, false),
+            ("v0.1.11", true, false),
+            ("v0.1.12", false, true),
+            ("v0.1.20-rc.1", false, false),
+            ("v0.1.013", false, false),
+            ("v0.0.999", false, false),
+            ("v2026.12.1", false, false),
+        ];
+        let listing: Vec<_> = cases
+            .into_iter()
+            .enumerate()
+            .map(|(index, (tag, draft, prerelease))| {
+                json!({
+                    "tag_name": tag, "id": index + 1, "draft": draft, "prerelease": prerelease,
+                    "published_at": "2026-10-20T00:00:00Z"
+                })
+            })
+            .collect();
+        let result = plan(&serde_json::to_vec(&listing).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(result).unwrap(),
+            json!([{"tag":"v0.1.10","id":1}])
         );
     }
 
-    fn saved_release() -> (SupportedRelease, Value, Vec<u8>, Vec<u8>) {
+    fn saved_release() -> (SelectedRelease, Value, Vec<u8>, Vec<u8>) {
         let repository = "ghcr.io/nvidia/nemoclaw/v1/hermes";
         let digest = format!("sha256:{}", "d".repeat(64));
         let inventory = serde_json::to_vec(&json!([{"name":"hermes","repository":repository,"index_digest":format!("sha256:{}","e".repeat(64)),"manifests":{"manifests":[]}}])).unwrap();
         let mapping = serde_json::to_vec(&json!([{"reference":format!("{repository}@{digest}"),"platform":"linux/amd64","asset":"hermes-amd64.spdx.json","sha256":"f".repeat(64)}])).unwrap();
-        let release = SupportedRelease {
+        let release = SelectedRelease {
             tag: "v0.1.0".into(),
-            inventory_sha256: crate::hex(&Sha256::digest(&inventory)),
-            sboms_sha256: crate::hex(&Sha256::digest(&mapping)),
-            policy_sha256: "a".repeat(64),
-            support_until: "2026-10-22T00:00:00Z".into(),
+            id: 123,
         };
-        let metadata = json!({"id":123,"tag_name":"v0.1.0","draft":false,"published_at":"2026-10-20T00:00:00Z","html_url":"https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0","url":"https://api.github.com/repos/NVIDIA/NemoClaw/releases/123"});
+        let assets =
+            [("inventory.json", &inventory), ("sboms.json", &mapping)].map(|(name, bytes)| {
+                json!({
+                    "name": name, "state": "uploaded",
+                    "digest": format!("sha256:{}", crate::hex(&Sha256::digest(bytes)))
+                })
+            });
+        let metadata = json!({
+            "id": 123, "tag_name": "v0.1.0", "draft": false, "prerelease": false,
+            "immutable": false, "assets": assets, "published_at": "2026-10-20T00:00:00Z",
+            "html_url": "https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0",
+            "url": "https://api.github.com/repos/NVIDIA/NemoClaw/releases/123"
+        });
         (release, metadata, inventory, mapping)
+    }
+
+    fn receipt(inventory: &[u8], mapping: &[u8]) -> Vec<u8> {
+        serde_json::to_vec(&json!({
+            "schema_version": 1, "release_tag": "v0.1.0", "status": "passed",
+            "inventory_sha256": crate::hex(&Sha256::digest(inventory)),
+            "sboms_sha256": crate::hex(&Sha256::digest(mapping)),
+            "controller_revision": "a".repeat(40), "policy": {"policy_sha256": "b".repeat(64)}
+        }))
+        .unwrap()
     }
 
     #[test]
@@ -265,6 +306,7 @@ mod tests {
             verify_public_release(
                 &release,
                 &serde_json::to_vec(&metadata).unwrap(),
+                &receipt(&inventory, &mapping),
                 &inventory,
                 &mapping
             )
@@ -273,60 +315,54 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_manifest_fields_are_rejected_before_planning() {
-        assert!(
-            plan(
-                br#"{"schema_version":1,"schema_version":1,"releases":[]}"#,
-                OffsetDateTime::UNIX_EPOCH
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn unsupported_duplicate_or_unsafe_support_entries_never_form_a_matrix() {
-        let (release, _, _, _) = saved_release();
-        let base = json!({"schema_version":1,"releases":[release]});
-        for case in [
-            "version",
-            "duplicate",
-            "tag",
-            "hash",
-            "timestamp",
-            "unknown",
-        ] {
-            let mut value = base.clone();
-            match case {
-                "version" => value["schema_version"] = json!(2),
-                "duplicate" => {
-                    let duplicate = value["releases"][0].clone();
-                    value["releases"].as_array_mut().unwrap().push(duplicate);
-                }
-                "tag" => value["releases"][0]["tag"] = json!("v0.1.0$(touch injected)"),
-                "hash" => value["releases"][0]["inventory_sha256"] = json!("A".repeat(64)),
-                "timestamp" => value["releases"][0]["support_until"] = json!("later"),
-                "unknown" => value["releases"][0]["allow_private"] = json!(true),
-                _ => unreachable!(),
-            }
-            assert!(
-                plan(
-                    &serde_json::to_vec(&value).unwrap(),
-                    OffsetDateTime::UNIX_EPOCH
-                )
-                .is_err(),
-                "{case}"
-            );
-        }
-    }
-
-    #[test]
     fn only_exact_published_release_bytes_reach_public_scanning() {
         let (release, metadata, inventory, mapping) = saved_release();
         let bytes = serde_json::to_vec(&metadata).unwrap();
-        assert!(verify_public_release(&release, &bytes, &inventory, &mapping).is_ok());
-        assert!(verify_public_release(&release, &bytes, b"[]", &mapping).is_err());
-        assert!(verify_public_release(&release, &bytes, &inventory, b"[]").is_err());
+        assert!(
+            verify_public_release(
+                &release,
+                &bytes,
+                &receipt(&inventory, &mapping),
+                &inventory,
+                &mapping
+            )
+            .is_ok()
+        );
+        assert!(
+            verify_public_release(
+                &release,
+                &bytes,
+                &receipt(&inventory, &mapping),
+                b"[]",
+                &mapping
+            )
+            .is_err()
+        );
+        assert!(
+            verify_public_release(
+                &release,
+                &bytes,
+                &receipt(&inventory, &mapping),
+                &inventory,
+                b"[]"
+            )
+            .is_err()
+        );
+        // Even a replacement with a matching GitHub asset digest must match the receipt.
+        assert!(
+            verify_public_release(
+                &release,
+                &bytes,
+                &receipt(b"other", &mapping),
+                &inventory,
+                &mapping
+            )
+            .is_err()
+        );
         for (field, replacement) in [
+            ("id", json!(124)),
+            ("prerelease", json!(true)),
+            ("assets", json!([])),
             ("tag_name", json!("v0.1.1")),
             ("published_at", Value::Null),
             (
@@ -344,6 +380,7 @@ mod tests {
                 verify_public_release(
                     &release,
                     &serde_json::to_vec(&metadata).unwrap(),
+                    &receipt(&inventory, &mapping),
                     &inventory,
                     &mapping
                 )
@@ -355,15 +392,17 @@ mod tests {
 
     #[test]
     fn unsafe_asset_names_cannot_be_used_as_download_patterns() {
-        let (mut release, metadata, inventory, mapping) = saved_release();
+        let (release, mut metadata, inventory, mapping) = saved_release();
         let mut mapping: Value = serde_json::from_slice(&mapping).unwrap();
         mapping[0]["asset"] = json!("../private.spdx.json");
         let mapping = serde_json::to_vec(&mapping).unwrap();
-        release.sboms_sha256 = crate::hex(&Sha256::digest(&mapping));
+        metadata["assets"][1]["digest"] =
+            json!(format!("sha256:{}", crate::hex(&Sha256::digest(&mapping))));
         assert!(
             verify_public_release(
                 &release,
                 &serde_json::to_vec(&metadata).unwrap(),
+                &receipt(&inventory, &mapping),
                 &inventory,
                 &mapping
             )

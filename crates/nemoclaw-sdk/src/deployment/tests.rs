@@ -47,6 +47,10 @@ fn bundled_openshell_access_follows_the_gateway_authentication() {
         assert!(reason.contains("development"), "{reason}");
         let mut oidc = serde_json::to_value(&cluster.spec.gateway).unwrap();
         oidc["target"]["kubernetes"]["authentication"]["profile"] = json!("oidc");
+        let reason = openshell_cli::unavailable(&serde_json::from_value(oidc.clone()).unwrap());
+        assert!(reason.unwrap().contains("expose"), "{reason:?}");
+        oidc["target"]["kubernetes"]["expose"] =
+            json!({"endpoint":"https://gateway.example.com:30080", "service":{"type":"NodePort"}});
         assert_eq!(
             openshell_cli::unavailable(&serde_json::from_value(oidc).unwrap()),
             None

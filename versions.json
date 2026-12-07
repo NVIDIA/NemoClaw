@@ -1,7 +1,7 @@
 {
   "opentofu": "1.13.10",
   "openshell": "0.1.10",
-  "ollama": "0.40.18",
+  "ollama": "0.40.21",
   "platforms": {
     "linux_arm64": {
       "rustupInit": {
@@ -157,8 +157,8 @@
   "imageSources": {
     "fabric": {
       "fabric.tar.gz": {
-        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/76bde16c40747062001bd6ea5f5d13cadab3d706",
-        "sha256": "ec859652522bb4ead9cf7d96fedf0fe3fa22a472d5fac395592a0e478f1eb3b8"
+        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/1b200fa125a43168538a234be079c8510d75ccfb",
+        "sha256": "bc16f2e71a93172951257b5fa5bf2f19aa3d7265321618fa653ab272ee210c9d"
       },
       "hermes.tar.gz": {
         "url": "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/b200f5bc60e31588ba2cb60e288029c4a54ba5fa",
@@ -173,8 +173,8 @@
         "sha256": "a8eb7876ce677eb7f779fa5509c706dc39e9d34e0b647a9e5ec19c8d075066ca"
       },
       "openclaw-LICENSE": {
-        "url": "https://raw.githubusercontent.com/openclaw/openclaw/f123d430a7dea78c9d78e05606c4cad621c0e2c8/LICENSE",
-        "sha256": "73571b25326281d369087f469842c02444fe39faaecebda4d82ed21ff3a1c29d"
+        "url": "https://raw.githubusercontent.com/openclaw/openclaw/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/LICENSE",
+        "sha256": "9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4"
       },
       "bun-LICENSE.md": {
         "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/LICENSE.md",
@@ -209,8 +209,8 @@
         "sha256": "fc26ac2ac4d3a7010b988d5b8621a33a26881be0413d9c73088f2231ca086640"
       },
       "cua-source.tar.gz": {
-        "url": "https://codeload.github.com/trycua/cua/tar.gz/36987990b292537770fe2df3a9e6dee2ef43db2f",
-        "sha256": "4f57fb435eaae04f378145671d5c5473fca28997af9d223d6a00d3ac185de379"
+        "url": "https://codeload.github.com/trycua/cua/tar.gz/601c55558b5e298b6a11643f2c2efe20f7af48fd",
+        "sha256": "fb541e2f7b16f3b79f2bb18569ec5323c5da94be02460f4012e1e6f5dc185994"
       },
       "jetbrains-mono-OFL.txt": {
         "url": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/19371302b95d218af43299bce79ddbddd0bc364d/OFL.txt",
@@ -451,7 +451,7 @@
     },
     "ollama": {
       "ollama-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ollama/ollama/924cc286cc592f49c481fa84e15fa60dbc75989e/LICENSE",
+        "url": "https://raw.githubusercontent.com/ollama/ollama/e0e730131950d51c7a75b4381237212d9d1652e1/LICENSE",
         "sha256": "5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226"
       }
     },
