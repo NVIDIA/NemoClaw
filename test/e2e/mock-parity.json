@@ -600,6 +600,7 @@
         "test/e2e/fixtures/admin-approval-connect.sh"
       ],
       "fast": [
+        "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
         "src/lib/policy/policy-live-state.test.ts",
         "test/onboarding/onboard-policy-suggestions.test.ts",
         "test/e2e/support/workflow-plan.test.ts",
