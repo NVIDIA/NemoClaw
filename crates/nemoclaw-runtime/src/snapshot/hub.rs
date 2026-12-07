@@ -705,12 +705,15 @@ mod tests {
                 .unwrap(),
         };
         let held = tokio::spawn(async move {
-            let mut connection = requested(&stalled).await;
-            connection
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{\"sha\":")
-                .await
-                .unwrap();
-            std::future::pending::<()>().await
+            let mut held = Vec::new();
+            loop {
+                let mut connection = requested(&stalled).await;
+                connection
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{\"sha\":")
+                    .await
+                    .unwrap();
+                held.push(connection);
+            }
         });
         let message = resolution_error(&client).await;
         held.abort();

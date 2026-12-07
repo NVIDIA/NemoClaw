@@ -90,7 +90,7 @@ where
     F: Future<Output = Result<Vec<u8>, FailedAttempt>>,
 {
     let timed_out = || FailedAttempt {
-        failure: Failure::Timeout,
+        failure: Failure::Deadline(super::RESOLUTION_LIMIT),
         request_id: None,
         retry_after: None,
     };

@@ -110,7 +110,10 @@ async fn stops_an_in_flight_retry_at_the_original_deadline() {
 
     assert_eq!(sent, 2);
     assert_eq!(attempts, 2);
-    assert_eq!(error.failure, Failure::Timeout);
+    assert_eq!(
+        error.failure,
+        Failure::Deadline(super::super::RESOLUTION_LIMIT)
+    );
     assert!((deadline..deadline + wait).contains(&Instant::now()));
 }
 
@@ -125,7 +128,10 @@ async fn expires_when_a_response_is_ready_at_the_deadline() {
     .unwrap_err();
 
     assert_eq!(attempts, 1);
-    assert_eq!(error.failure, Failure::Timeout);
+    assert_eq!(
+        error.failure,
+        Failure::Deadline(super::super::RESOLUTION_LIMIT)
+    );
 }
 
 #[tokio::test(start_paused = true)]
