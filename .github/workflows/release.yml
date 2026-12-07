@@ -949,6 +949,8 @@ jobs:
             echo
             echo '## Images'
             echo
+            echo "See the [container source guide](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/image/SOURCES.md) for archive paths, build instructions, and base-image sources."
+            echo
             echo "A Kubernetes sandbox names its agent image's metadata bundle in \`image.metadata\`; each one is attached to this release."
             echo
             echo "| Image | Reference | Kubernetes metadata |"
