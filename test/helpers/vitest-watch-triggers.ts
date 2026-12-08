@@ -59,6 +59,12 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)\.github\/workflows\/candidate-(?:upgrade-admission|review-signal)\.yaml$/,
+    testsToRun: runTests(
+      "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",

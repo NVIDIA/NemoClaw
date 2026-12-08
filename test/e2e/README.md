@@ -619,6 +619,9 @@ scheduling or API failures can prevent that refresh.
 After invalidation succeeds, an interrupted refresh remains pending or fails.
 If GitHub identity reads or status writes fail before invalidation, an earlier success can remain visible.
 Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
+Closing a conflicting PR does not refresh admission for the surviving PR.
+After resolving the ambiguity, rerun that PR's admission workflow or trigger its review-submission, editing, or dismissal signal.
+Confirm the new admission result before proceeding.
 Privileged consumers must retain their live, PR-bound admission checks.
 
 For a new OpenShell TypeScript SDK version, the same approval also binds the root

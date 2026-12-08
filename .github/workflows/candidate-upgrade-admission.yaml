@@ -182,7 +182,7 @@ jobs:
               target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
             });
             if (discoveryError) throw discoveryError;
-            if (current && !unique) throw new Error("Ambiguous candidate upgrade PR");
+            if (!passed) throw new Error(current && !unique ? "Ambiguous candidate upgrade PR" : "Upgrade admission did not pass");
 
   candidate-sdk-package:
     needs: candidate-upgrade-admission

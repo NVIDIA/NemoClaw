@@ -118,6 +118,15 @@ function triggeredBy(relativePath: string): string[] {
 }
 
 describe("Vitest opaque-input watch triggers", () => {
+  it.each([
+    ".github/workflows/candidate-upgrade-admission.yaml",
+    ".github/workflows/candidate-review-signal.yaml",
+  ])("selects admission status regressions when %s changes", (input) => {
+    expect(triggeredBy(input)).toContain(
+      "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+    );
+  });
+
   it("selects the security review procedure test when its skill changes", () => {
     expect(triggeredBy(".agents/skills/nemoclaw-maintainer-security-code-review/SKILL.md")).toEqual(
       ["test/security/security-review-paths.test.ts"],

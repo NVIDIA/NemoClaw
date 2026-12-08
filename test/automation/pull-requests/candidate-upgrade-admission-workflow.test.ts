@@ -83,7 +83,7 @@ function fixture() {
   };
   const outputs: Record<string, string> = {};
   const status = vi.fn(async (_value: unknown) => ({}));
-  const get = vi.fn(async () => ({ data: pr }));
+  const get = vi.fn(async () => ({ data: structuredClone(pr) }));
   const list = vi.fn(async (_query: Record<string, unknown>): Promise<{ data: unknown[] }> => ({
     data: [{ ...pr }],
   }));
@@ -382,9 +382,32 @@ describe("candidate upgrade admission status", () => {
     const f = fixture();
     await f.start();
     f.pr.base.ref = "v0";
-    await f.finish("success");
+    await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
     expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
   });
+
+  it.each(["main", "v0"])(
+    "rejects a retarget from %s while the final PR listing is pending",
+    async (baseRef) => {
+      const f = fixture();
+      f.pr.base.ref = baseRef;
+      await f.start();
+      let releaseListing!: (value: { data: unknown[] }) => void;
+      f.list.mockReturnValueOnce(
+        new Promise((resolve) => {
+          releaseListing = resolve;
+        }),
+      );
+      const report = f.finish("success", baseRef);
+      f.pr.base.ref = baseRef === "main" ? "v0" : "main";
+      releaseListing({ data: [structuredClone(f.pr)] });
+      await expect(report).rejects.toThrow("Upgrade admission did not pass");
+      expect(f.status).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
+      );
+      expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+    },
+  );
 
   it("passes captured commits and the API credential to the trusted package producer", async () => {
     const f = packagingFixture();
@@ -422,7 +445,7 @@ describe("candidate upgrade admission status", () => {
     const f = fixture();
     await f.start();
     f.pr.state = "closed";
-    await f.finish("success");
+    await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
     expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
   });
 
@@ -633,7 +656,7 @@ describe("candidate upgrade admission status", () => {
     "does not turn %s into admission",
     async (outcome) => {
       const f = fixture();
-      await f.finish(outcome);
+      await expect(f.finish(outcome)).rejects.toThrow("Upgrade admission did not pass");
       expect(f.status).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           sha: head,
@@ -647,7 +670,7 @@ describe("candidate upgrade admission status", () => {
   it.each(["head", "base"] as const)("denies stale success when the %s changes", async (key) => {
     const f = fixture();
     f.pr[key].sha = "c".repeat(40);
-    await f.finish("success");
+    await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
     expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "failure" }));
   });
 
@@ -656,9 +679,6 @@ describe("candidate upgrade admission status", () => {
     f.pr.base.ref = baseRef;
     await f.start();
     await f.finish("success", baseRef);
-    expect(f.get.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
-      f.list.mock.invocationCallOrder.at(-1)!,
-    );
     expect(f.status.mock.calls.map(([value]) => value)).toEqual([
       expect.objectContaining({ sha: head, context: "check-hash", state: "pending" }),
       expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),
