@@ -483,6 +483,22 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Link the shared home's repository files, such as the license and security
+/// policy, on `v1`: the pinned v0 home names `main`, which no longer holds them.
+/// With `v0`, also point its v0 guide links there instead of the parent site.
+pub fn link_v1_home(home: &str, v0: Option<&str>) -> String {
+    let home = home.replace(
+        "https://github.com/NVIDIA/NemoClaw/blob/main/",
+        "https://github.com/NVIDIA/NemoClaw/blob/v1/",
+    );
+    match v0 {
+        Some(v0) => home
+            .replace("](/nemoclaw/v0/", &format!("]({v0}"))
+            .replace("href=\"/nemoclaw/v0/", &format!("href=\"{v0}")),
+        None => home,
+    }
+}
+
 /// Assemble a v1-only Product at the same base path on staging and production.
 /// The tag fixes both the v1 guides and the v0 revision that supplies their home and header.
 fn checked_product(root: &Path, instance: &str) -> Result<tempfile::TempDir> {
@@ -522,18 +538,15 @@ fn checked_product(root: &Path, instance: &str) -> Result<tempfile::TempDir> {
     .map_err(|e| format!("cannot install fern.config.json into the v1 product: {e}"))?;
     let mut config =
         fs::read_to_string(root.join("fern/product.yml")).map_err(|e| e.to_string())?;
-    if instance == STAGING {
-        // PR previews share this project with staging, but serve v1 on their own host.
-        // Take the product selector and the shared home's v0 links back to official staging.
-        let v0 = format!("https://{STAGING}/v0/");
-        config = config.replace("https://docs.nvidia.com/nemoclaw/v0/", &v0);
-        let home = project.join("docs/preview-v1-home.mdx");
-        let content = fs::read_to_string(&home).map_err(|e| e.to_string())?;
-        let linked = content
-            .replace("](/nemoclaw/v0/", &format!("]({v0}"))
-            .replace("href=\"/nemoclaw/v0/", &format!("href=\"{v0}"));
-        fs::write(home, linked).map_err(|e| e.to_string())?;
+    // PR previews share this project with staging, but serve v1 on their own host.
+    // Take the product selector and the shared home's v0 links back to official staging.
+    let v0 = (instance == STAGING).then(|| format!("https://{STAGING}/v0/"));
+    if let Some(v0) = &v0 {
+        config = config.replace("https://docs.nvidia.com/nemoclaw/v0/", v0);
     }
+    let home = project.join("docs/preview-v1-home.mdx");
+    let content = fs::read_to_string(&home).map_err(|e| e.to_string())?;
+    fs::write(home, link_v1_home(&content, v0.as_deref())).map_err(|e| e.to_string())?;
     fs::write(fern.join("docs.yml"), config).map_err(|e| e.to_string())?;
     run_fern(&root, &["check", "--local"], Some(&project.join("fern")))?;
     Ok(temp)
