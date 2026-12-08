@@ -141,7 +141,7 @@ async fn one_failed_agent_is_reported_alone_and_its_retry_replaces_only_it() {
         .directory
         .path()
         .join("diagnostics")
-        .join("fabric-reviewer.json");
+        .join("fabric-reviewer.start.json");
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
     assert_eq!(saved["message"], "PRIVATE_SENTINEL");
     let after = sandbox_ids(&lifecycle);

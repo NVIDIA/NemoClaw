@@ -23,7 +23,7 @@ A failed acquisition can't become an accepted cache entry.
 A changed size or modification time causes refusal and retains the cache for inspection.
 
 Build the `llama-cpp` Bake target and use its resulting immutable digest as the service `image`.
-It adds the v1 supervisor to llama.cpp's digest-pinned CUDA 13.5 server image from release b12679.
+It adds the v1 supervisor to llama.cpp's digest-pinned CUDA 13.5 server image from release v1.1.1.
 See [build a runtime image](../build-deploy/build.md#building-a-runtime-image).
 This operation publishes no image.
 
@@ -46,8 +46,7 @@ Host memory pressure protection remains active.
 With `authentication: bearer`, the runtime generates and retains a key in separate credential storage and passes it to llama-server through a private file.
 Plans and exported configuration carry the managed credential reference.
 The child receives no key in argv.
-The pinned native server deliberately leaves `/models`, `/v1/models`, and health public, even with a key configured.
-Bearer authentication protects inference requests, not inventory confidentiality.
+The pinned native server leaves `/health` and `/v1/health` public and requires the bearer key on `/models`, `/v1/models`, and inference requests.
 Readiness requires health and the declared model, using the configured credential.
 
 The service uses the existing managed Docker placement and `Preserve` or `Recreate` update policy.

@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Move bun-LICENSE.md in versions.json to the release's commit with Bun.
+# Update the Bun archive, license and locked relink inputs in versions.json with BUN_IMAGE.
 ARG BUN_IMAGE=oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 ARG NODE_IMAGE=node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
-ARG PYTHON_IMAGE=python:3.14.10-slim-trixie@sha256:22eafb370920ad8b429e0aec3fff433e0669968519f5d60469d83729c138b28b
-ARG RUST_IMAGE=rust:1.100.0-slim-trixie@sha256:3b199fd6db7d709274df56565b8f4003f9e30d7bfcff9d53148c86053b7855e2
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f
+ARG PYTHON_IMAGE=python:3.14.10-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
+ARG RUST_IMAGE=rust:1.100.0-slim-trixie@sha256:24516ae4487ab804e3db145c93f7240e58e225587ab9b7c62ea31a218727bf67
+ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af
 # The remote sources this image copies, such as the Fabric source every harness
 # installs, are pinned under imageSources.fabric in versions.json; Bake passes
 # them as the sources context, which `cargo images fetch` fills.
@@ -24,15 +24,7 @@ FROM ${UV_IMAGE} AS uv
 FROM ${OPENCLAW_IMAGE} AS openclaw-upstream
 FROM ${HERMES_IMAGE} AS hermes-upstream
 FROM ${BUN_IMAGE} AS bun
-FROM ${NODE_IMAGE} AS node
-# Only harnesses that run JavaScript copy this tree; the shared base has no Node.js.
-# Node.js's license carries the notices of the libraries its executable bundles.
-RUN mkdir -p /node/usr/local/bin /node/usr/local/lib /node/usr/local/share/doc/node \
-    && cp -a /usr/local/bin/node /node/usr/local/bin/ \
-    && cp /usr/local/LICENSE /node/usr/local/share/doc/node/LICENSE \
-    && cp -a /usr/local/lib/node_modules /node/usr/local/lib/ \
-    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /node/usr/local/bin/npm \
-    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /node/usr/local/bin/npx
+FROM ${NODE_IMAGE} AS node-upstream
 
 FROM ${PYTHON_IMAGE} AS base
 USER root
@@ -48,6 +40,34 @@ RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 liba
     && install -d -m 0755 -o 10001 -g 10001 /sandbox
 ENV PYTHONDONTWRITEBYTECODE=1
 HEALTHCHECK NONE
+
+# Reuse Classic's reviewed npm tar 8 migration and archive regression from
+# #15038, pinned by source revision and checksum in versions.json. npm 12.2.1
+# matches that recipe's caller identities; Undici stays at the patched 6.29.1.
+# Only JavaScript harnesses copy /node; the shared base has no Node.js.
+FROM base AS node
+COPY --from=node-upstream /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-upstream /usr/local/LICENSE /node/usr/local/share/doc/node/LICENSE
+COPY --from=sources /npm-12.2.1.tgz /tar-8.1.0.tgz /undici-6.29.1.tgz /sources/
+COPY --from=sources /managed-tar8.mts /managed-archive.mts /npm-tar8-migration.mts /patch-npm-archive-ingress.mts /validate-managed-archive.py /managed-npm-archive-proof.mts /backup-archive-fixture.ts /npm-security/
+RUN --network=none mkdir -p /node/usr/local/bin /node/usr/local/lib/node_modules/npm /node/usr/bin \
+    && cp /usr/local/bin/node /node/usr/local/bin/ \
+    && tar -xzf /sources/npm-12.2.1.tgz -C /node/usr/local/lib/node_modules/npm --strip-components=1 \
+    && rm -r /node/usr/local/lib/node_modules/npm/node_modules/tar /node/usr/local/lib/node_modules/npm/node_modules/undici \
+    && mkdir /node/usr/local/lib/node_modules/npm/node_modules/tar /node/usr/local/lib/node_modules/npm/node_modules/undici \
+    && tar -xzf /sources/tar-8.1.0.tgz -C /node/usr/local/lib/node_modules/npm/node_modules/tar --strip-components=1 \
+    && tar -xzf /sources/undici-6.29.1.tgz -C /node/usr/local/lib/node_modules/npm/node_modules/undici --strip-components=1 \
+    && node --input-type=module -e "import { verifyManagedTar8Package } from '/npm-security/managed-tar8.mts'; verifyManagedTar8Package('/node/usr/local/lib/node_modules/npm/node_modules/tar')" \
+    && node /npm-security/patch-npm-archive-ingress.mts /node/usr/local/lib/node_modules/npm \
+    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /node/usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /node/usr/local/bin/npx \
+    # Classic's validator uses this absolute interpreter path. These images
+    # carry their supported Python at /usr/local/bin/python3 instead.
+    && ln -s /usr/local/bin/python3 /usr/bin/python3 \
+    && cp -a /usr/bin/python3 /node/usr/bin/python3 \
+    && node /npm-security/managed-npm-archive-proof.mts /node/usr/local/lib/node_modules/npm \
+    && /node/usr/local/bin/npm --version \
+    && /node/usr/local/bin/npx --version
 
 # All toolchains and native compilation stay in builder stages.
 FROM base AS common-wheels
@@ -439,7 +459,67 @@ RUN mkdir -p /opt/opencode/adapters/typescript \
     done
 
 # Fabric's OpenCode adapter runs on Bun, so this image carries Bun instead of Node.js.
+# Bun's WebKit fork disables GitHub source archives. Assemble the JSC build tree
+# from the Git commit pinned by the verified Bun sources, including its CMake tests.
+FROM ${PYTHON_IMAGE} AS bun-relink-sources
+ARG SOURCE_DATE_EPOCH=1789516800
+RUN apt-get update && apt-get install -y --no-install-recommends git xz-utils
+COPY --from=sources --chmod=0644 /bun.tar.gz /bun-rust-src.tar.xz /icu4c-78.3-sources.tgz /out/
+COPY --from=sources --chmod=0644 \
+    /boringssl-4c9de21ff614bd65.tar.gz \
+    /brotli-27f9ec806f9750c6.tar.gz \
+    /cares-8567906d09282a91.tar.gz \
+    /hdrhistogram-89207ecaa5b6a22f.tar.gz \
+    /highway-b2dcc6002e95cc47.tar.gz \
+    /libarchive-1a3a126350c6e47f.tar.gz \
+    /libdeflate-9113bd7317ae5193.tar.gz \
+    /libjpeg-turbo-a7b6d7c73979a459.tar.gz \
+    /libspng-e6aca86c593b51ad.tar.gz \
+    /libwebp-2ced709f169b40bd.tar.gz \
+    /lolhtml-d63099fc6ce4f6e5.tar.gz \
+    /lshpack-57f11d39f91979cb.tar.gz \
+    /lsqpack-24fd48c0f630f603.tar.gz \
+    /lsquic-acb3719353df8d2c.tar.gz \
+    /mimalloc-139477488b3dc239.tar.gz \
+    /picohttpparser-f0abcbe6c6083ef3.tar.gz \
+    /rust-argon2-87c5404c7fc9aa9c.tar.gz \
+    /tinycc-e715321533b32b83.tar.gz \
+    /zlib-655c6ecdb6fc9cd5.tar.gz \
+    /zstd-e010993a24072468.tar.gz \
+    /out/tarballs/
+COPY image/fabric/dependency_sources.py /tools/
+RUN --mount=type=cache,target=/root/.cache/nemoclaw-crates \
+    set -eu; \
+    mkdir /bun; tar -xzf /out/bun.tar.gz -C /bun --strip-components=1; \
+    tar -xOf /out/bun-rust-src.tar.xz rust-src-nightly/rust-src/lib/rustlib/src/rust/library/Cargo.lock > /tmp/rust-library.lock; \
+    python3 /tools/dependency_sources.py --lock /bun/Cargo.lock --lock /tmp/rust-library.lock \
+        --cache /root/.cache/nemoclaw-crates --output /out/cargo-sources.tar.gz
+COPY --from=bun /usr/local/bin/bun /tools/bun
+COPY image/fabric/bun_npm_sources.py /tools/
+RUN cd /bun \
+    && archive_root=$(tar -tzf /out/bun.tar.gz | head -1) \
+    && revision=$(printf '%s' "$archive_root" | sed -n 's/^bun-\([[:xdigit:]]\{9\}\)[[:xdigit:]]\{31\}\/$/\1/p') \
+    && test -n "$revision" \
+    && test "$(/tools/bun --revision)" = "$(/tools/bun -p 'require("./package.json").version')+$revision" \
+    && /tools/bun -e 'console.log(JSON.stringify(process.argv.slice(1).map(p => Bun.JSONC.parse(require("fs").readFileSync(p, "utf8")))))' \
+        bun.lock src/node-fallbacks/bun.lock packages/bun-error/bun.lock > /tmp/npm-locks.json \
+    && python3 /tools/bun_npm_sources.py /out/npm < /tmp/npm-locks.json
+RUN set -eu; \
+    revision=$(sed -n 's/^export const WEBKIT_VERSION = "\([0-9a-f]\{40\}\)";$/\1/p' /bun/scripts/build/deps/webkit.ts); \
+    test "${#revision}" -eq 40; \
+    git init -q /webkit; cd /webkit; git remote add origin https://github.com/oven-sh/WebKit.git; \
+    git fetch --filter=blob:none --depth=1 origin "$revision"; \
+    git sparse-checkout set Source/JavaScriptCore Source/WTF Source/bmalloc Source/cmake Source/ThirdParty \
+        Tools/Scripts Tools/CMakeLibraries Tools/TestWebKitAPI icu .github/scripts; \
+    git checkout --detach FETCH_HEAD; test "$(git rev-parse HEAD)" = "$revision"; \
+    python3 -c 'import json; print(json.load(open("icu/source.json"))["sha256"], "/out/icu4c-78.3-sources.tgz")' | sha256sum --check; \
+    tar --exclude=.git --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 \
+        -I 'gzip -n' -cf /out/webkit.tar.gz .; \
+    printf '%s\n' "$revision" > /out/WEBKIT_REVISION
+
 FROM runtime-base AS opencode
+COPY --from=bun-relink-sources --chmod=u=rwX,go=rX /out/ /opt/nemoclaw/source/bun/
+COPY image/fabric/BUN-SOURCES.md /opt/nemoclaw/source/bun/README.md
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 # Bun's image omits its license, which names the libraries Bun links statically.
 COPY --from=sources --chmod=0644 /bun-LICENSE.md /opt/nemoclaw/source/bun-LICENSE.md

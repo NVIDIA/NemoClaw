@@ -9,36 +9,41 @@ The Agent Configs product publishes under `/nemoclaw/v1/` on staging and product
 The local preview shows only **Latest** and uses the generated Agent Configs navigation.
 Publication does not qualify the procedures or product configurations they describe.
 
+The `v1` branch, the repository's default branch, holds the Agent Configs sources, this build tool, and its workflows.
+The build reads the shared home, header, and layout from a pinned commit on the `v0` branch, which kept the history of the former `main` branch when `main` became an installer-only branch on December 7, 2026.
+Nothing in the build fetches a branch by name.
+The `v0` branch keeps its own workflows, which publish the NemoClaw v0 product and the parent site at `docs.nvidia.com/nemoclaw`.
+
 ## Sources and Outputs
 
 | Input | Output or responsibility |
 |---|---|
 | [Page manifest](../../fern/pages.json) | Selects published guides, navigation labels, and stable route slugs |
 | Repository `docs/*.md` and selected subdirectories | Generated `fern/_generated/pages/*.mdx` and `navigation.yml` |
-| [Pinned main revision](../../fern/main-source.json) | Earlier guides, generated agent variants, changelog, components, and assets under ignored `fern/_main/` |
+| [Pinned v0 revision](../../fern/v0-source.json) | Earlier guides, generated agent variants, changelog, components, and assets under ignored `fern/_v0/` |
 | SDK types and constraints | [JSON Schema](../../schemas/nemoclaw-v1alpha1.schema.json) and [configuration reference](../../docs/reference/configuration.md); stale checked-in output fails validation |
 | [Local Fern configuration](../../fern/docs.yml) | v1 preview, the NVIDIA theme, and legacy redirects |
 | [Product configuration](../../fern/product.yml) | Standalone v1 preview, staging, and production |
 | [Fern CLI pin](../../fern/fern.config.json) | The exact CLI used locally and in CI |
 
 The [Cargo renderer](../../crates/nemoclaw-build/src/docs.rs) preserves code examples and license comments, removes the source H1 because Fern supplies the title, and converts file links to published routes.
+It keeps a link's query, such as `?language=linux` for selecting a tab, and rejects a query-only link because GitHub resolves it to the directory.
 It checks local files and Markdown heading anchors before replacing generated output.
 Links to examples, code, notices, and unpublished design pages point to GitHub at the build's commit.
 External URLs are retained without network validation.
 Generated files are ignored by Git; do not edit them.
 
-The v1 renderer imports **Engineer Documentation for AI Agents** as a NemoClaw v0 documentation example. It reads the revision in `fern/main-source.json` and links to the referenced guides at that same revision on GitHub. When updating the pin, update the example's source link in `docs/README.md`.
-
-The [upstream notice](../../fern/NOTICE.md) records the main revision used for the publishing integration.
-The publisher extracts main's documentation and generators at an immutable Git revision without changing another worktree.
-It installs only the [locked docs dependency](../../tools/docs/main/package.json), `yaml`, in that extracted directory and runs the original generators with Node's TypeScript support.
-Main's npm application dependencies are not installed.
+The [upstream notice](../../fern/NOTICE.md) records the revision, then on `main`, used for the publishing integration.
+The publisher extracts v0's documentation and generators at an immutable Git revision without changing another worktree.
+It installs only the [locked docs dependency](../../tools/docs/v0/package.json), `yaml`, in that extracted directory and runs the original generators with Node's TypeScript support.
+v0's npm application dependencies are not installed.
 The standalone builder reuses the pinned NemoClaw v0 home at `/nemoclaw/v1/home`.
 
-To refresh the imported layout and reference assets, update `fern/main-source.json` to a reviewed main commit, reconcile that revision's theme, components, and redirects in `fern/docs.yml`, and rerun the complete build.
-Before a public release, select the main revision intended for publication; a main branch tip is not automatically its latest published release.
+To refresh the imported layout and reference assets, update `fern/v0-source.json` to a reviewed `v0` commit, reconcile that revision's theme, components, and redirects in `fern/docs.yml`, and rerun the complete build.
+Before a public release, select the `v0` revision intended for publication; the `v0` branch tip is not automatically its latest published release.
 The first build fetches the pinned commit if it is absent locally.
-To recover a damaged import, stop the preview server, remove only the generated `fern/_main/` directory, and rerun the build.
+To recover a damaged import, stop the preview server, remove only the generated `fern/_v0/` directory, and rerun the build.
+A checkout built before the rename may also hold an ignored `fern/_main/` directory, which you can delete.
 
 ## Release Notes
 
@@ -55,9 +60,9 @@ Use the published release date for each subsequent entry.
 
 Complete the Rust and `protoc` prerequisites in [build.md](../../docs/build-deploy/build.md).
 Install Node.js 26.14.0 for the documentation tooling.
-Node runs main's imported generators and the pinned Fern CLI through `npx`; the application remains a Cargo workspace with no root npm package.
+Node runs v0's imported generators and the pinned Fern CLI through `npx`; the application remains a Cargo workspace with no root npm package.
 The first Fern invocation downloads its npm dependencies.
-CI uses the same Node version and main's pinned reviewed-npm setup action.
+CI uses the same Node version and v0's pinned reviewed-npm setup action.
 
 From the repository root:
 
@@ -65,9 +70,9 @@ From the repository root:
 cargo run --locked -p nemoclaw-build -- fern check
 ```
 
-The command checks schema and reference freshness, prepares the pinned main sources, generates the v1 output, and validates the local and standalone Fern configurations.
+The command checks schema and reference freshness, prepares the pinned v0 sources, generates the v1 output, and validates the local and standalone Fern configurations.
 V1 gets strict source/anchor and Fern route checks in an isolated copy of its version configuration.
-Main retains its existing generated-content and published-route checks; Fern's strict link rule also flags legacy Markdown-download URLs and component links, so it is not applied to the imported version.
+v0 retains its existing generated-content and published-route checks; Fern's strict link rule also flags legacy Markdown-download URLs and component links, so it is not applied to the imported version.
 It needs no Fern token and publishes nothing.
 If the schema is stale, follow [schema maintenance](configuration-schema.md); if a link fails, fix its source path or heading and rerun.
 
@@ -148,12 +153,33 @@ Unmerged closed-PR previews require explicit deletion with the helper.
 1. Make `FERN_TOKEN` available to same-repository PR jobs for previews.
 2. Create the `docs-v1-staging` environment and provide a token for the existing staging Fern instance.
 3. Configure the `docs-v1-public` environment with a `FERN_TOKEN` that can publish to `nvidia-nemoclaw.docs.buildwithfern.com/nemoclaw/v1`. Apply the repository's release environment protections.
-4. Before cutting a final v1 tag, verify the v1 staging pages and the [pinned layout revision](../../fern/main-source.json). The public job builds from the tag and publishes only the v1 product. A v0 release uses its own source, tag, and publisher.
+4. Before cutting a final v1 tag, verify the v1 staging pages and the [pinned layout revision](../../fern/v0-source.json). The public job builds from the tag and publishes only the v1 product. A v0 release uses its own source, tag, and publisher.
 
 Each v1 release updates the same public path, `https://docs.nvidia.com/nemoclaw/v1/`.
-For a documentation rollback, revert the relevant source/configuration change on `v1`, validate staging, and publish a new release tag through the same ancestry guard.
-Legacy routes on the hosted site have not been checked, and public rollback has not been rehearsed ([#12644](https://github.com/NVIDIA/NemoClaw/issues/12644)).
-Main's separate post-merge documentation-authoring bot is not part of this publishing workflow.
+To roll back or correct the published v1 documentation, use one of these paths:
+
+- **Republish an earlier release.** Open the `CD / Documentation` run for the last good final tag and choose **Re-run all jobs**. The `Release` job publishes that tag's content again. Do not rerun only `Release`, because the build tool artifact from Validate expires after one day.
+- **Publish a correction.** Revert the source or configuration change on `v1`, validate staging, and publish a new release tag. A new tag also starts the release staging workflow.
+- **Publish urgently from a workstation.** A documentation writer or Fern admin who is logged in to the Fern CLI can publish from a checkout of the final tag:
+
+  ```sh
+  GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v0.1.0 cargo run --locked -p nemoclaw-build -- fern public
+  ```
+
+  The command applies the same tag and `v1` ancestry checks as the workflow. Fern uses `FERN_TOKEN` when it is set and the CLI login otherwise.
+
+Legacy routes on the hosted site have not been checked.
+
+### Post-Merge Documentation Catch-Up
+
+After `CD / Documentation` succeeds for a push to `v1`, the [post-merge writer workflow](../../.github/workflows/post-merge-docs.yml) drafts documentation for the merged changes and opens or updates a draft PR from an `automation/post-merge-docs-v1-<commit>` branch.
+It skips pushes that change only `docs/` or `fern/pages.json`.
+The draft publishes nothing; a maintainer reviews and merges it like any other PR.
+
+GitHub starts `workflow_run` workflows only from the default branch, so this workflow lives on `v1`.
+The writer, `tools/post-merge-docs`, is Node tooling that stays on `v0`; the workflow checks it out at the reviewed commit in `WRITER_REVISION`.
+Jobs that receive `POST_MERGE_DOCS_API_KEY` run only that pinned writer, and a separate job without secrets validates the candidate with `fern check`.
+To take writer changes from `v0`, update `WRITER_REVISION` to a reviewed `v0` commit.
 
 ## Hosted Outputs and Release Verification
 
@@ -162,21 +188,8 @@ For a publication candidate, verify the rendered overview, a code-heavy guide, a
 Fetch the v1 overview's `.md` URL and version-specific `llms.txt`; confirm they identify v1 and retain its qualification limits.
 Repeat the Markdown checks on the hosted site to verify the published routes.
 
-The [staging build for c7e8e116c8](https://github.com/NVIDIA/NemoClaw/actions/runs/35035121361) was checked on 2026-09-15:
-
-| Hosted output | Observed result |
-|---|---|
-| `/nemoclaw/v1/overview` and main's `/nemoclaw/user-guide/openclaw/home` | HTTP 200 with the expected page titles |
-| `/nemoclaw/v1/overview.md` and `/nemoclaw/v1/get-started.md` | Markdown includes the v1 procedure, qualification TBDs, and revision-pinned source links |
-| `/nemoclaw/v1/reference/configuration.md` | Markdown includes configuration fields and tables, with source links pinned to `c7e8e116c8cb81ed64a0625f5b632398607c1d96` |
-| `/nemoclaw/v1/llms.txt` | Identifies `v1 (Agent Configs)` and lists v1 page links under `/nemoclaw/v1/`, including `onboard` |
-| Unversioned `/nemoclaw/llms.txt` | Indexes the default main version; use the version-specific index for v1 discovery |
-
-The preview moves with successful publication; repeat these checks for the release candidate.
 The generic header on a v1 Markdown page can link to the unversioned index and advertise MCP.
 Use the version-specific index explicitly; header text alone does not verify MCP availability or version-scoped search.
-Checks of every rendered page, every legacy route and the public switch-over are tracked in [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644).
 
 Fern's [docs MCP server](https://buildwithfern.com/learn/docs/ai-features/mcp-server) requires Ask Fern to be enabled for the destination.
-Provisioning, search indexing, MCP access and v1-scoped results are tracked in [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644).
 Do not advertise a working v1 search or MCP endpoint based only on a successful local build.

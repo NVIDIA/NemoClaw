@@ -112,7 +112,6 @@ fn input_schema_rejects_missing_required_fields_and_structural_nulls() {
         "/spec/gateway/management",
         "/spec/inferenceProviders/local/provider",
         "/spec/sandboxes",
-        "/spec/sandboxes/assistant",
         "/spec/sandboxes/assistant/agent",
         "/spec/sandboxes/assistant/harness",
         "/spec/sandboxes/assistant/agent/inference",
@@ -678,14 +677,8 @@ fn sandboxes_are_keyed_by_name() {
         assert!(!error.contains("PRIVATE-KEY"), "{error}");
     }
 
-    let count = |count: usize| {
-        with(Value::Object(
-            (0..count)
-                .map(|index| (format!("sandbox-{index}"), sandbox.clone()))
-                .collect(),
-        ))
-    };
-    agrees(&validator, &count(0), false);
+    // An empty map is a deployment without sandboxes.
+    agrees(&validator, &with(json!({})), true);
 
     // Schema errors name a valid sandbox key.
     let mut invalid = keyed.clone();
