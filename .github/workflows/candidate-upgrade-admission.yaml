@@ -29,6 +29,7 @@ jobs:
       pr_number: ${{ steps.identity.outputs.pr_number }}
       head_sha: ${{ steps.identity.outputs.head_sha }}
       base_sha: ${{ steps.identity.outputs.base_sha }}
+      base_ref: ${{ steps.identity.outputs.base_ref }}
     steps:
       - name: Invalidate candidate upgrade admission
         id: identity
@@ -120,13 +121,13 @@ jobs:
             } catch (error) {
               discoveryError = error;
             }
+            const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            if (current.number !== number || current.state !== "open" || current.head?.sha !== pr.head.sha ||
+                current.head?.ref !== pr.head.ref || current.base?.sha !== pr.base.sha ||
+                current.base?.ref !== pr.base.ref || current.head?.repo?.full_name !== "NVIDIA/NemoClaw" ||
+                current.base?.repo?.full_name !== "NVIDIA/NemoClaw")
+              throw new Error("Candidate upgrade PR changed during discovery");
             if (!unique) {
-              const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
-              if (current.number !== number || current.state !== "open" || current.head?.sha !== pr.head.sha ||
-                  current.head?.ref !== pr.head.ref || current.base?.sha !== pr.base.sha ||
-                  current.base?.ref !== pr.base.ref || current.head?.repo?.full_name !== "NVIDIA/NemoClaw" ||
-                  current.base?.repo?.full_name !== "NVIDIA/NemoClaw")
-                throw new Error("Candidate upgrade PR changed during discovery");
               await github.rest.repos.createCommitStatus({
                 ...context.repo, sha: pr.head.sha, context: "check-hash", state: "failure",
                 description: "Candidate commit did not identify one open PR",
@@ -160,6 +161,7 @@ jobs:
           CANDIDATE_SHA: ${{ steps.identity.outputs.head_sha }}
           UPGRADE_PR_NUMBER: ${{ steps.identity.outputs.pr_number }}
           UPGRADE_BASE_SHA: ${{ steps.identity.outputs.base_sha }}
+          UPGRADE_BASE_REF: ${{ steps.identity.outputs.base_ref }}
         run: node --no-warnings tools/e2e/candidate-openshell-version.mts
       - name: Report current candidate upgrade admission
         if: ${{ always() && steps.identity.outputs.head_sha != '' }}
@@ -246,13 +248,15 @@ jobs:
           UPGRADE_PR_NUMBER: ${{ needs.candidate-upgrade-admission.outputs.pr_number }}
           CANDIDATE_SHA: ${{ needs.candidate-upgrade-admission.outputs.head_sha }}
           UPGRADE_BASE_SHA: ${{ needs.candidate-upgrade-admission.outputs.base_sha }}
+          UPGRADE_BASE_REF: ${{ needs.candidate-upgrade-admission.outputs.base_ref }}
         run: |
           node --input-type=module <<'NODE'
           import { appendFileSync } from 'node:fs';
           import { join } from 'node:path';
           import { packageCandidateOpenShellSdkIfRequired } from './scripts/checks/package-openshell-sdk-for-pr.mts';
           import { githubRequest } from './tools/e2e/base-image-publication.mts';
-          const identity = { prNumber: Number(process.env.UPGRADE_PR_NUMBER), candidateSha: process.env.CANDIDATE_SHA, baseSha: process.env.UPGRADE_BASE_SHA };
+          const identity = { prNumber: Number(process.env.UPGRADE_PR_NUMBER), candidateSha: process.env.CANDIDATE_SHA, baseSha: process.env.UPGRADE_BASE_SHA, baseRef: process.env.UPGRADE_BASE_REF };
+          if (!["main", "v0"].includes(identity.baseRef)) throw new Error("Admitted SDK base branch is required");
           const result = await packageCandidateOpenShellSdkIfRequired(join(process.env.RUNNER_TEMP, 'candidate-sdk'), identity, path => githubRequest(path, process.env.GITHUB_TOKEN));
           appendFileSync(process.env.GITHUB_OUTPUT, `required=${result.required}\n`);
           if (result.required) appendFileSync(process.env.GITHUB_OUTPUT, `bundle_name=${result.bundleName}\nartifact_name=${result.artifactName}\n`);

@@ -103,6 +103,25 @@ function retainedReviewFixture() {
 }
 
 describe("candidate upgrade admission", () => {
+  it.each(["main", "v0"])("admits a PR on its captured %s branch", async (baseRef) => {
+    const f = fixture();
+    f.pr.base.ref = baseRef;
+    await expect(
+      readApprovedCandidateUpgrade({ ...identity, baseRef }, [sourcePath], f.request),
+    ).resolves.toMatchObject({ reviewId: 50 });
+  });
+
+  it.each(["main", "v0"])(
+    "rejects a PR retargeted from the captured %s branch",
+    async (baseRef) => {
+      const f = fixture();
+      f.pr.base.ref = baseRef === "main" ? "v0" : "main";
+      await expect(
+        readApprovedCandidateUpgrade({ ...identity, baseRef }, [sourcePath], f.request),
+      ).rejects.toThrow("no longer matches");
+    },
+  );
+
   it("admits the exact independently approved v0 candidate", async () => {
     const f = fixture();
     f.pr.base.ref = "v0";

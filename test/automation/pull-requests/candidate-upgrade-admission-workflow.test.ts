@@ -21,10 +21,15 @@ const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor;
 const head = "a".repeat(40);
 const base = "b".repeat(40);
 
-function packagingFixture() {
+function packagingFixture(baseRef = "main") {
   const step = workflow.jobs["candidate-sdk-package"]!.steps!.find(
     (item) => item.id === "package",
   )!;
+  const stepOutputs: Record<string, string> = { "${{ steps.identity.outputs.base_ref }}": baseRef };
+  const jobOutputs: Record<string, string | undefined> = {
+    "${{ needs.candidate-upgrade-admission.outputs.base_ref }}":
+      stepOutputs[workflow.jobs["candidate-upgrade-admission"]!.outputs!.base_ref!],
+  };
   const script = step
     .run!.split("\n")
     .filter((line) => !line.startsWith("import ") && line !== "NODE" && !line.startsWith("node "))
@@ -50,6 +55,7 @@ function packagingFixture() {
         UPGRADE_PR_NUMBER: "123",
         CANDIDATE_SHA: head,
         UPGRADE_BASE_SHA: base,
+        UPGRADE_BASE_REF: jobOutputs[step.env!.UPGRADE_BASE_REF!],
         RUNNER_TEMP: "/fixture-temp",
         GITHUB_OUTPUT: "/fixture-output",
         GITHUB_TOKEN: "synthetic-read-token",
@@ -107,7 +113,14 @@ function fixture(number = 123) {
           outputs[name] = value;
         },
       }),
-    finish: (outcome: string, baseRef = "main") =>
+    finish: (
+      outcome: string,
+      baseRef = outputs[
+        steps
+          .find((step) => step.name === "Report current candidate upgrade admission")!
+          .env!.UPGRADE_BASE_REF!.match(/^\$\{\{ steps\.identity\.outputs\.(\w+) \}\}$/u)?.[1] ?? ""
+      ] ?? "main",
+    ) =>
       new AsyncFunction("github", "context", "process", finish)(github, context, {
         env: {
           UPGRADE_PR_NUMBER: String(number),
@@ -121,6 +134,33 @@ function fixture(number = 123) {
 }
 
 describe("candidate upgrade admission status", () => {
+  it.each(["main", "v0"])("reports success using the captured %s branch", async (baseRef) => {
+    const f = fixture();
+    f.pr.base.ref = baseRef;
+    await f.start();
+    await f.finish("success");
+    expect(f.outputs.base_ref).toBe(baseRef);
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "success" }));
+  });
+
+  it.each(["main", "v0"])(
+    "denies outputs after a unique %s PR changes during discovery",
+    async (baseRef) => {
+      const f = fixture();
+      f.pr.base.ref = baseRef;
+      f.list.mockImplementationOnce(async () => {
+        const snapshot = structuredClone(f.pr);
+        f.pr.base.ref = baseRef === "main" ? "v0" : "main";
+        return { data: [snapshot] };
+      });
+      await expect(f.start()).rejects.toThrow("Candidate upgrade PR changed during discovery");
+      expect(f.outputs).toEqual({});
+      expect(f.status).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ state: "pending" }),
+      );
+    },
+  );
+
   it.each([
     "non-array",
     "null item",
@@ -469,12 +509,12 @@ describe("candidate upgrade admission status", () => {
     },
   );
 
-  it("passes captured commits and the API credential to the trusted package producer", async () => {
-    const f = packagingFixture();
+  it.each(["main", "v0"])("passes the admitted %s branch to the SDK producer", async (baseRef) => {
+    const f = packagingFixture(baseRef);
     await f.run();
     expect(f.packageSdk).toHaveBeenCalledExactlyOnceWith(
       "/fixture-temp/candidate-sdk",
-      { prNumber: 123, candidateSha: head, baseSha: base },
+      { prNumber: 123, candidateSha: head, baseSha: base, baseRef },
       expect.any(Function),
     );
     expect(f.request).toHaveBeenCalledExactlyOnceWith(

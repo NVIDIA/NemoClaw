@@ -2189,7 +2189,7 @@ release-required selections.
 
 A manual run with `include_staging_brev_launchable=true` and empty `jobs` and
 `targets` selectors runs the default workflow E2E selection plus `staging
-Brev Launchable`. The workflow names this selection `E2E full main`, with the
+Brev Launchable`. The workflow names this selection `E2E full <branch>` (`main` or `v0`), with the
 correlation ID when one was supplied, so maintainers can find the newest full
 manual run without scanning every run's jobs.
 
@@ -2207,7 +2207,7 @@ One job or workflow runs at a time, and up to 100 pending entries wait without r
 GitHub cancels new entries when the queue is full. Entries run in the order they enter the group;
 that order can differ from workflow dispatch order.
 
-For a full manual run dispatched against `main`, `Release qualification` waits
+For a full manual run dispatched against `main` or `v0`, `Release qualification` waits
 for every E2E job that does not require a separate opt-in, including `Exact staging Brev Launchable`. The strict aggregate reports whether that full run
 passed; it does not authorize or reject a tag. For a release decision, report
 the newest identifiable full run, its timestamps, tested commit SHA, workflow

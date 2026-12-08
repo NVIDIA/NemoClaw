@@ -11,6 +11,7 @@ export interface CandidateUpgradeIdentity {
   prNumber: number;
   candidateSha: string;
   baseSha: string;
+  baseRef?: string;
 }
 
 export type UpgradeRequest = (path: string) => Promise<unknown>;
@@ -36,7 +37,8 @@ function assertIdentity(identity: CandidateUpgradeIdentity): void {
     !Number.isSafeInteger(identity.prNumber) ||
     identity.prNumber < 1 ||
     !SHA.test(identity.candidateSha) ||
-    !SHA.test(identity.baseSha)
+    !SHA.test(identity.baseSha) ||
+    (identity.baseRef !== undefined && identity.baseRef !== "main" && identity.baseRef !== "v0")
   )
     throw new Error("Upgrade admission requires a PR number and immutable candidate/base commits");
 }
@@ -58,6 +60,7 @@ function assertPullRequest(
     head.sha !== identity.candidateSha ||
     base.sha !== identity.baseSha ||
     (base.ref !== "main" && base.ref !== "v0") ||
+    (identity.baseRef !== undefined && base.ref !== identity.baseRef) ||
     record(head.repo).full_name !== REPOSITORY ||
     record(base.repo).full_name !== REPOSITORY ||
     typeof author.login !== "string" ||
