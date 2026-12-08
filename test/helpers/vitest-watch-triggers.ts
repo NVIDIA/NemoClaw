@@ -65,6 +65,10 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)\.github\/workflows\/pr-self-hosted\.yaml$/,
+    testsToRun: runTests("test/e2e/support/pr-self-hosted-llama-selector.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",

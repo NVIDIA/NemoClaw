@@ -118,6 +118,11 @@ function triggeredBy(relativePath: string): string[] {
 }
 
 describe("Vitest opaque-input watch triggers", () => {
+  it("selects copied-PR branch-identity regressions when its workflow changes", () => {
+    expect(triggeredBy(".github/workflows/pr-self-hosted.yaml")).toContain(
+      "test/e2e/support/pr-self-hosted-llama-selector.test.ts",
+    );
+  });
   it.each([
     ".github/workflows/candidate-upgrade-admission.yaml",
     ".github/workflows/candidate-review-signal.yaml",
