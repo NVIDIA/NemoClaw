@@ -239,7 +239,7 @@
           "title": "Engineer Documentation for AI Agents (NemoClaw v0 Example)",
           "source": "docs/resources/engineer-agentic-documentation.mdx",
           "slug": "resources/engineer-agentic-documentation",
-          "from-main": true
+          "from-v0": true
         },
         {
           "title": "Current Limits",

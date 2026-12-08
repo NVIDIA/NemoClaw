@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Prepare, validate, and publish documentation with the pinned Fern CLI.
 //!
-//! Adapted from main's Fern workflows; see fern/NOTICE.md. Cargo generates
-//! the v1 pages; main's pages come from an isolated import of a pinned
-//! revision. Every publication guard runs before any tool sees a token.
+//! Adapted from v0's Fern workflows, written when v0 was the `main` branch;
+//! see fern/NOTICE.md. Cargo generates the v1 pages; v0's pages come from an
+//! isolated import of a pinned revision. Every publication guard runs before any tool sees a token.
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -18,7 +18,7 @@ type Result<T> = std::result::Result<T, String>;
 
 const STAGING: &str = "nvidia-nemoclaw-staging.docs.buildwithfern.com/nemoclaw";
 const PUBLIC: &str = "nvidia-nemoclaw.docs.buildwithfern.com/nemoclaw";
-const MAIN_SCRIPTS: [&str; 2] = ["generate-starter-prompt", "sync-agent-variant-docs"];
+const V0_SCRIPTS: [&str; 2] = ["generate-starter-prompt", "sync-agent-variant-docs"];
 const COMMENT_MARKER: &str = "<!-- fern-preview-docs-v1 -->";
 
 fn lowercase_hex(text: &str, length: usize) -> bool {
@@ -28,17 +28,17 @@ fn lowercase_hex(text: &str, length: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// Main's documentation must come from a full, immutable commit.
+/// v0's documentation must come from a full, immutable commit.
 pub fn validate_revision(revision: &str) -> Result<()> {
     if lowercase_hex(revision, 40) {
         Ok(())
     } else {
-        Err("main documentation source requires a full lowercase 40-hex commit".into())
+        Err("v0 documentation source requires a full lowercase 40-hex commit".into())
     }
 }
 
-/// Main's absolute snippet paths are relative to its original fern folder.
-pub fn adapt_main_snippets(root: &Path) -> Result<()> {
+/// v0's absolute snippet paths are relative to its original fern folder.
+pub fn adapt_v0_snippets(root: &Path) -> Result<()> {
     fn visit(directory: &Path) -> Result<()> {
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let path = entry.map_err(|e| e.to_string())?.path();
@@ -46,7 +46,7 @@ pub fn adapt_main_snippets(root: &Path) -> Result<()> {
                 visit(&path)?;
             } else if path.extension().is_some_and(|ext| ext == "mdx") {
                 let source = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                let adapted = source.replace("src=\"/../docs/", "src=\"/_main/docs/");
+                let adapted = source.replace("src=\"/../docs/", "src=\"/_v0/docs/");
                 if adapted != source {
                     fs::write(&path, adapted).map_err(|e| e.to_string())?;
                 }
@@ -57,7 +57,7 @@ pub fn adapt_main_snippets(root: &Path) -> Result<()> {
     visit(&root.join("docs"))
 }
 
-/// Previews use `nemoclaw-v1` IDs so they never replace main's previews.
+/// Previews use `nemoclaw-v1` IDs so they never replace v0's previews.
 pub fn preview_url(identifier: &str) -> Result<String> {
     let words = identifier.strip_prefix("nemoclaw-v1");
     let valid = words.is_some_and(|rest| {
@@ -234,7 +234,7 @@ fn git(root: &Path) -> Command {
     command
 }
 
-fn run_main_script(directory: &Path, script: &str, arguments: &[&str]) -> Result<()> {
+fn run_v0_script(directory: &Path, script: &str, arguments: &[&str]) -> Result<()> {
     let result = Command::new("node")
         .arg(format!("scripts/{script}.mts"))
         .args(arguments)
@@ -252,8 +252,8 @@ fn run_main_script(directory: &Path, script: &str, arguments: &[&str]) -> Result
     Ok(())
 }
 
-fn main_revision(root: &Path) -> Result<String> {
-    let revision = read_json(&root.join("fern/main-source.json"))?["revision"]
+fn v0_revision(root: &Path) -> Result<String> {
+    let revision = read_json(&root.join("fern/v0-source.json"))?["revision"]
         .as_str()
         .unwrap_or("")
         .to_owned();
@@ -261,7 +261,7 @@ fn main_revision(root: &Path) -> Result<String> {
     Ok(revision)
 }
 
-fn ensure_main_revision(root: &Path, revision: &str) -> Result<()> {
+fn ensure_v0_revision(root: &Path, revision: &str) -> Result<()> {
     let present = git(root)
         .args(["cat-file", "-e", &format!("{revision}^{{commit}}")])
         .stderr(Stdio::null())
@@ -270,16 +270,16 @@ fn ensure_main_revision(root: &Path, revision: &str) -> Result<()> {
     if !present {
         status(
             git(root).args(["fetch", "--no-tags", "--depth=1", "origin", revision]),
-            "git fetch of main's documentation revision",
+            "git fetch of v0's documentation revision",
         )?;
     }
     Ok(())
 }
 
-/// Read the same source used by the main docs build, including in a shallow v1 checkout.
-pub(crate) fn main_guide(root: &Path, source: &str) -> Result<(String, String)> {
-    let revision = main_revision(root)?;
-    ensure_main_revision(root, &revision)?;
+/// Read the same source used by the v0 docs build, including in a shallow v1 checkout.
+pub(crate) fn v0_guide(root: &Path, source: &str) -> Result<(String, String)> {
+    let revision = v0_revision(root)?;
+    ensure_v0_revision(root, &revision)?;
     let mdx = output(
         git(root).args(["show", &format!("{revision}:{source}")]),
         source,
@@ -288,8 +288,8 @@ pub(crate) fn main_guide(root: &Path, source: &str) -> Result<(String, String)> 
 }
 
 /// Extract only reviewed files from the same immutable v0 revision used by the v1 guides.
-fn unpack_main(root: &Path, revision: &str, files: &[&str], destination: &Path) -> Result<()> {
-    ensure_main_revision(root, revision)?;
+fn unpack_v0(root: &Path, revision: &str, files: &[&str], destination: &Path) -> Result<()> {
+    ensure_v0_revision(root, revision)?;
     let archive = git(root)
         .args(["archive", revision])
         .args(files)
@@ -298,14 +298,14 @@ fn unpack_main(root: &Path, revision: &str, files: &[&str], destination: &Path) 
         .output()
         .map_err(|_| "cannot run git archive")?;
     if !archive.status.success() {
-        return Err("git archive of main's documentation failed".into());
+        return Err("git archive of v0's documentation failed".into());
     }
     tar::Archive::new(archive.stdout.as_slice())
         .unpack(destination)
-        .map_err(|_| "cannot unpack main's documentation".into())
+        .map_err(|_| "cannot unpack v0's documentation".into())
 }
 
-fn install_main_tools(dependencies: &Path, directory: &Path) -> Result<()> {
+fn install_v0_tools(dependencies: &Path, directory: &Path) -> Result<()> {
     for name in ["package.json", "package-lock.json"] {
         fs::copy(dependencies.join(name), directory.join(name))
             .map_err(|_| format!("cannot copy {name}"))?;
@@ -314,28 +314,28 @@ fn install_main_tools(dependencies: &Path, directory: &Path) -> Result<()> {
         Command::new(windows_suffix("npm"))
             .args(["ci", "--ignore-scripts"])
             .current_dir(directory),
-        "npm ci for main's documentation generators",
+        "npm ci for v0's documentation generators",
     )
 }
 
-/// Import main's documentation at its pinned revision, regenerating only when
+/// Import v0's documentation at its pinned revision, regenerating only when
 /// the revision or its locked generator dependency changes.
-fn prepare_main(root: &Path) -> Result<()> {
-    let revision = main_revision(root)?;
-    let dependencies = root.join("tools/docs/main");
+fn prepare_v0(root: &Path) -> Result<()> {
+    let revision = v0_revision(root)?;
+    let dependencies = root.join("tools/docs/v0");
     let lock = fs::read(dependencies.join("package-lock.json"))
-        .map_err(|_| "cannot read the main docs lock file")?;
+        .map_err(|_| "cannot read the v0 docs lock file")?;
     let identity = json!({
         "revision": revision,
         "dependencies": crate::hex(&Sha256::digest(&lock)),
         "format": 3,
     });
-    let destination = root.join("fern/_main");
+    let destination = root.join("fern/_v0");
     let stamp = destination.join(".source.json");
     if read_json(&stamp).ok() != Some(identity.clone()) {
         let staging = tempfile::tempdir_in(root.join("fern"))
             .map_err(|_| "cannot create a staging directory")?;
-        unpack_main(
+        unpack_v0(
             root,
             &revision,
             &[
@@ -349,25 +349,25 @@ fn prepare_main(root: &Path) -> Result<()> {
             ],
             staging.path(),
         )?;
-        install_main_tools(&dependencies, staging.path())?;
-        for script in MAIN_SCRIPTS {
-            run_main_script(staging.path(), script, &[])?;
+        install_v0_tools(&dependencies, staging.path())?;
+        for script in V0_SCRIPTS {
+            run_v0_script(staging.path(), script, &[])?;
         }
-        adapt_main_snippets(staging.path())?;
+        adapt_v0_snippets(staging.path())?;
         let mut stamp_text = serde_json::to_string_pretty(&identity).expect("identity serializes");
         stamp_text.push('\n');
         fs::write(staging.path().join(".source.json"), stamp_text)
             .map_err(|_| "cannot write the import stamp")?;
         if destination.exists() {
-            fs::remove_dir_all(&destination).map_err(|_| "cannot replace fern/_main")?;
+            fs::remove_dir_all(&destination).map_err(|_| "cannot replace fern/_v0")?;
         }
-        fs::rename(staging.keep(), &destination).map_err(|_| "cannot install fern/_main")?;
+        fs::rename(staging.keep(), &destination).map_err(|_| "cannot install fern/_v0")?;
     }
-    for script in MAIN_SCRIPTS {
-        run_main_script(&destination, script, &["--check"])?;
+    for script in V0_SCRIPTS {
+        run_v0_script(&destination, script, &["--check"])?;
     }
-    run_main_script(&destination, "check-docs-published-routes", &[])?;
-    eprintln!("Main documentation prepared from {revision}.");
+    run_v0_script(&destination, "check-docs-published-routes", &[])?;
+    eprintln!("v0 documentation prepared from {revision}.");
     Ok(())
 }
 
@@ -415,7 +415,7 @@ fn validate_v1(root: &Path) -> Result<()> {
         Command::new("node")
             .arg("-e")
             .arg("const fs = require('node:fs'); const {createRequire} = require('node:module'); const yaml = createRequire(process.argv[1])('yaml'); console.log(JSON.stringify(yaml.parse(fs.readFileSync(process.argv[2], 'utf8'))));")
-            .arg(source.join("_main/package.json"))
+            .arg(source.join("_v0/package.json"))
             .arg(source.join("docs.yml")),
         "node to read fern/docs.yml",
     )?;
@@ -508,8 +508,8 @@ fn checked_product(root: &Path, instance: &str) -> Result<tempfile::TempDir> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let directory = temp.path().canonicalize().map_err(|e| e.to_string())?;
     let layout = directory.join("layout");
-    let revision = main_revision(&root)?;
-    unpack_main(
+    let revision = v0_revision(&root)?;
+    unpack_v0(
         &root,
         &revision,
         &[
@@ -520,8 +520,8 @@ fn checked_product(root: &Path, instance: &str) -> Result<tempfile::TempDir> {
         ],
         &layout,
     )?;
-    install_main_tools(&root.join("tools/docs/main"), &layout)?;
-    run_main_script(&layout, "generate-starter-prompt", &[])?;
+    install_v0_tools(&root.join("tools/docs/v0"), &layout)?;
+    run_v0_script(&layout, "generate-starter-prompt", &[])?;
     let project = directory.join("site");
     status(
         Command::new("node")
@@ -571,15 +571,15 @@ pub fn staging(root: &Path) -> Result<()> {
     publish_product(root, STAGING)
 }
 
-/// Import main, check generated outputs, then validate v1 and the combined site.
+/// Import v0, check generated outputs, then validate v1 and the combined site.
 pub fn check(root: &Path) -> Result<()> {
     // Node resolves the imported `yaml` package from an absolute path.
     let root = &std::path::absolute(root).map_err(|_| "cannot resolve the repository root")?;
-    prepare_main(root)?;
+    prepare_v0(root)?;
     checked_product(root, STAGING)?;
     crate::docs::generate(root, true, None).map_err(|e| e.to_string())?;
     validate_v1(root)?;
-    // Main keeps its own route checker; Fern's stricter rule reports legacy
+    // v0 keeps its own route checker; Fern's stricter rule reports legacy
     // Markdown-download URLs and relative component links as broken.
     run_fern(root, &["check", "--local"], None)
 }

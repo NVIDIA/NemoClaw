@@ -7,6 +7,8 @@ target/
 /.build/
 /dist/
 /fern/_generated/
+/fern/_v0/
+# The v0 import's directory before its rename; safe to delete.
 /fern/_main/
 /fern/.fern/
 /fern/.fern-cache/

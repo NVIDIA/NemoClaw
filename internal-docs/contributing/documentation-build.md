@@ -9,13 +9,18 @@ The Agent Configs product publishes under `/nemoclaw/v1/` on staging and product
 The local preview shows only **Latest** and uses the generated Agent Configs navigation.
 Publication does not qualify the procedures or product configurations they describe.
 
+The `v1` branch, the repository's default branch, holds the Agent Configs sources, this build tool, and its workflows.
+The build reads the shared home, header, and layout from a pinned commit on the `v0` branch, which kept the history of the former `main` branch when `main` became an installer-only branch on December 7, 2026.
+Nothing in the build fetches a branch by name.
+The `v0` branch keeps its own workflows, which publish the NemoClaw v0 product and the parent site at `docs.nvidia.com/nemoclaw`.
+
 ## Sources and Outputs
 
 | Input | Output or responsibility |
 |---|---|
 | [Page manifest](../../fern/pages.json) | Selects published guides, navigation labels, and stable route slugs |
 | Repository `docs/*.md` and selected subdirectories | Generated `fern/_generated/pages/*.mdx` and `navigation.yml` |
-| [Pinned main revision](../../fern/main-source.json) | Earlier guides, generated agent variants, changelog, components, and assets under ignored `fern/_main/` |
+| [Pinned v0 revision](../../fern/v0-source.json) | Earlier guides, generated agent variants, changelog, components, and assets under ignored `fern/_v0/` |
 | SDK types and constraints | [JSON Schema](../../schemas/nemoclaw-v1alpha1.schema.json) and [configuration reference](../../docs/reference/configuration.md); stale checked-in output fails validation |
 | [Local Fern configuration](../../fern/docs.yml) | v1 preview, the NVIDIA theme, and legacy redirects |
 | [Product configuration](../../fern/product.yml) | Standalone v1 preview, staging, and production |
@@ -28,18 +33,19 @@ Links to examples, code, notices, and unpublished design pages point to GitHub a
 External URLs are retained without network validation.
 Generated files are ignored by Git; do not edit them.
 
-The v1 renderer imports **Engineer Documentation for AI Agents** as a NemoClaw v0 documentation example. It reads the revision in `fern/main-source.json` and links to the referenced guides at that same revision on GitHub. When updating the pin, update the example's source link in `docs/README.md`.
+The v1 renderer imports **Engineer Documentation for AI Agents** as a NemoClaw v0 documentation example. It reads the revision in `fern/v0-source.json` and links to the referenced guides at that same revision on GitHub. When updating the pin, update the example's source link in `docs/README.md`.
 
-The [upstream notice](../../fern/NOTICE.md) records the main revision used for the publishing integration.
-The publisher extracts main's documentation and generators at an immutable Git revision without changing another worktree.
-It installs only the [locked docs dependency](../../tools/docs/main/package.json), `yaml`, in that extracted directory and runs the original generators with Node's TypeScript support.
-Main's npm application dependencies are not installed.
+The [upstream notice](../../fern/NOTICE.md) records the revision, then on `main`, used for the publishing integration.
+The publisher extracts v0's documentation and generators at an immutable Git revision without changing another worktree.
+It installs only the [locked docs dependency](../../tools/docs/v0/package.json), `yaml`, in that extracted directory and runs the original generators with Node's TypeScript support.
+v0's npm application dependencies are not installed.
 The standalone builder reuses the pinned NemoClaw v0 home at `/nemoclaw/v1/home`.
 
-To refresh the imported layout and reference assets, update `fern/main-source.json` to a reviewed main commit, reconcile that revision's theme, components, and redirects in `fern/docs.yml`, and rerun the complete build.
-Before a public release, select the main revision intended for publication; a main branch tip is not automatically its latest published release.
+To refresh the imported layout and reference assets, update `fern/v0-source.json` to a reviewed `v0` commit, reconcile that revision's theme, components, and redirects in `fern/docs.yml`, and rerun the complete build.
+Before a public release, select the `v0` revision intended for publication; the `v0` branch tip is not automatically its latest published release.
 The first build fetches the pinned commit if it is absent locally.
-To recover a damaged import, stop the preview server, remove only the generated `fern/_main/` directory, and rerun the build.
+To recover a damaged import, stop the preview server, remove only the generated `fern/_v0/` directory, and rerun the build.
+A checkout built before the rename may also hold an ignored `fern/_main/` directory, which you can delete.
 
 ## Release Notes
 
@@ -56,9 +62,9 @@ Use the published release date for each subsequent entry.
 
 Complete the Rust and `protoc` prerequisites in [build.md](../../docs/build-deploy/build.md).
 Install Node.js 26.14.0 for the documentation tooling.
-Node runs main's imported generators and the pinned Fern CLI through `npx`; the application remains a Cargo workspace with no root npm package.
+Node runs v0's imported generators and the pinned Fern CLI through `npx`; the application remains a Cargo workspace with no root npm package.
 The first Fern invocation downloads its npm dependencies.
-CI uses the same Node version and main's pinned reviewed-npm setup action.
+CI uses the same Node version and v0's pinned reviewed-npm setup action.
 
 From the repository root:
 
@@ -66,9 +72,9 @@ From the repository root:
 cargo run --locked -p nemoclaw-build -- fern check
 ```
 
-The command checks schema and reference freshness, prepares the pinned main sources, generates the v1 output, and validates the local and standalone Fern configurations.
+The command checks schema and reference freshness, prepares the pinned v0 sources, generates the v1 output, and validates the local and standalone Fern configurations.
 V1 gets strict source/anchor and Fern route checks in an isolated copy of its version configuration.
-Main retains its existing generated-content and published-route checks; Fern's strict link rule also flags legacy Markdown-download URLs and component links, so it is not applied to the imported version.
+v0 retains its existing generated-content and published-route checks; Fern's strict link rule also flags legacy Markdown-download URLs and component links, so it is not applied to the imported version.
 It needs no Fern token and publishes nothing.
 If the schema is stale, follow [schema maintenance](configuration-schema.md); if a link fails, fix its source path or heading and rerun.
 
@@ -149,7 +155,7 @@ Unmerged closed-PR previews require explicit deletion with the helper.
 1. Make `FERN_TOKEN` available to same-repository PR jobs for previews.
 2. Create the `docs-v1-staging` environment and provide a token for the existing staging Fern instance.
 3. Configure the `docs-v1-public` environment with a `FERN_TOKEN` that can publish to `nvidia-nemoclaw.docs.buildwithfern.com/nemoclaw/v1`. Apply the repository's release environment protections.
-4. Before cutting a final v1 tag, verify the v1 staging pages and the [pinned layout revision](../../fern/main-source.json). The public job builds from the tag and publishes only the v1 product. A v0 release uses its own source, tag, and publisher.
+4. Before cutting a final v1 tag, verify the v1 staging pages and the [pinned layout revision](../../fern/v0-source.json). The public job builds from the tag and publishes only the v1 product. A v0 release uses its own source, tag, and publisher.
 
 Each v1 release updates the same public path, `https://docs.nvidia.com/nemoclaw/v1/`.
 To roll back or correct the published v1 documentation, use one of these paths:
