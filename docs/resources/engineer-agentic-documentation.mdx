@@ -45,7 +45,7 @@ NemoClaw keeps documentation current while separating documentation reasoning, p
 
 ### Author and Independently Review the Candidate
 
-On qualifying pushes to `main`, `Docs / Author Post-Merge Catch-Up` examines implementation, tests, and documentation after the latest reachable release tag through the pushed commit.
+On qualifying pushes to `v0`, `Docs / Author Post-Merge Catch-Up` examines implementation, tests, and documentation after the latest reachable release tag through the pushed commit.
 GitHub Actions launches the Pi coding agent in a pinned OpenShell sandbox, validates its bounded documentation patch in `author/repo`, and confirms that validation did not mutate the patch.
 The runner then applies that exact patch to `review/repo`, where a separate Pi agent reviews it in an offline, read-only sandbox without editing tools.
 

@@ -60,13 +60,13 @@ function exactSha(value: string | undefined, name: string): string {
   return SHA.test(sha) ? sha : fail(`${name} must be a full commit SHA`);
 }
 
-// The commit being documented: GITHUB_SHA for main, or the v1 commit that the v1 workflow passes.
+// The commit being documented: GITHUB_SHA for v0, or the v1 commit that the v1 workflow passes.
 function headSha(env: NodeJS.ProcessEnv): string {
   const name = docsTarget(env).headShaVariable;
   return exactSha(env[name], name);
 }
 
-// The trusted checkout of the documented branch. The v1 workflow keeps main's tooling in
+// The trusted checkout of the documented branch. The v1 workflow keeps v0's tooling in
 // TRUSTED_CHECKOUT and the v1 branch in POST_MERGE_DOCS_SOURCE_CHECKOUT.
 function sourceCheckout(env: NodeJS.ProcessEnv): string {
   return env.POST_MERGE_DOCS_SOURCE_CHECKOUT || required(env.TRUSTED_CHECKOUT, "TRUSTED_CHECKOUT");
@@ -108,7 +108,7 @@ function mergeDraftTree(
     [
       `The managed documentation draft ${previous} conflicts with ${branch} ${main} in: ${files.join(", ")}`,
       ...messages,
-      "Follow the recovery procedure: https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#resolve-a-draft-merge-conflict",
+      "Follow the recovery procedure: https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#resolve-a-draft-merge-conflict",
     ].join("\n"),
   );
 }

@@ -25,14 +25,14 @@ export const managedTitle = "docs: prepare v1.0.1 documentation";
 export const managedBody = `## Release target
 
 This cumulative draft prepares documentation for \`v1.0.1\`.
-It covers merged changes after \`v1.0.0\` through the reviewed \`main\` commit recorded as a parent of the latest workflow-created commit.
+It covers merged changes after \`v1.0.0\` through the reviewed \`v0\` commit recorded as a parent of the latest workflow-created commit.
 The workflow selects \`v1.0.1\` by incrementing the patch component of \`v1.0.0\`.
 
 ## Managed state
 
 The workflow owns this branch while the PR is a draft. Ready-for-review status transfers branch ownership to maintainers, and later workflow runs leave the PR unchanged.
 
-Follow [Post-Merge Documentation Catch-Up](https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#post-merge-documentation-catch-up) for development, recovery, validation, and release-cutoff routing.
+Follow [Post-Merge Documentation Catch-Up](https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#post-merge-documentation-catch-up) for development, recovery, validation, and release-cutoff routing.
 
 ## Verification
 
@@ -66,7 +66,7 @@ export function git(cwd: string, args: string[]): string {
 }
 export function sourceFixture() {
   const source = temporary("docs-source");
-  git(source, ["init", "-b", "main"]);
+  git(source, ["init", "-b", "v0"]);
   git(source, ["config", "user.name", "Test"]);
   git(source, ["config", "user.email", "test@example.com"]);
   fs.mkdirSync(path.join(source, "docs"));
@@ -141,7 +141,7 @@ export class FakeGitHub {
   constructor(
     readonly value: Fixture,
     readonly existingSha = "b".repeat(40),
-    readonly docs: DocsTarget = TARGETS.main,
+    readonly docs: DocsTarget = TARGETS.v0,
   ) {
     this.branch = `${docs.headPrefix}${value.mainSha.slice(0, 12)}`;
     this.liveSha = value.mainSha;
@@ -215,7 +215,7 @@ export class FakeGitHub {
     this.installActive("e".repeat(40), undefined, true);
     this.commits.set(this.partialSha, {
       author: { email: "41898282+github-actions[bot]@users.noreply.github.com" },
-      message: `docs: catch up after main\n\n${signOff}`,
+      message: `docs: catch up after v0\n\n${signOff}`,
       parents: [{ sha: this.existingSha }, { sha: this.initialParent }],
       sha: this.partialSha,
       tree: { sha: tree },
