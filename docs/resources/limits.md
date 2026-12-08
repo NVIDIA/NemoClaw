@@ -96,6 +96,10 @@ The following inference limits apply:
 | Guides for named hosted providers such as NVIDIA, OpenAI, Anthropic, OpenRouter and Nous. | No open issue | [`cb8ef25`][v1-cb8ef25]: docs |
 | More than 32 providers attached to one sandbox: OpenShell refuses more, and its inference providers, its web search and each `api` integration count one each. | By design: OpenShell's limit per sandbox | [`cb8ef25`][v1-cb8ef25]: code, OpenShell |
 
+Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
+General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
+Refer to the [recorded scope](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006).
+
 ## Agents and Integrations
 
 Select the adapter and image together, then verify its integrations and native request path separately from apply.
@@ -174,16 +178,6 @@ The following SDK and provider limits apply:
 ## Documentation Site
 
 Select the NemoClaw Agent Configs guide explicitly and match its source revision to the bundle before using hosted instructions.
-The following documentation site limits apply:
-
-| Limit | Issue | Last Verified |
-|---|---|---|
-| A docs MCP server that answers and returns only Agent Configs pages: the hosted server returns HTTP 404, and staging results include NemoClaw v0 pages | [#15073](https://github.com/NVIDIA/NemoClaw/issues/15073) | [`cb8ef25`][v1-cb8ef25]: issue |
-| A rehearsed installation of the user-guide skill in each assistant client | [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072) | [`cb8ef25`][v1-cb8ef25]: issue |
-
-Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
-General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
-Refer to the [recorded scope](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006).
 
 [v1-5b83ffc]: https://github.com/NVIDIA/NemoClaw/tree/5b83ffc8e6ae46c4e5eec2466ed847cb223addad
 [v1-cb8ef25]: https://github.com/NVIDIA/NemoClaw/tree/cb8ef25252ffffbca051787adb4711c96ebfcf28
