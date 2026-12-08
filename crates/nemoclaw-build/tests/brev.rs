@@ -193,27 +193,40 @@ fn invalid_build_digest_cannot_be_recorded() {
     assert!(!recorded.status.success());
 }
 
+fn read_tsv_calls(path: &Path) -> Vec<Vec<String>> {
+    if !path.exists() {
+        return Vec::new();
+    }
+    fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| line.split('\t').map(str::to_owned).collect())
+        .collect()
+}
+
 fn run_cleanup(inventories: &[Value]) -> (Output, Vec<Vec<String>>) {
     let root = tempfile::tempdir().unwrap();
     for (index, inventory) in inventories.iter().enumerate() {
         fs::write(
             root.path().join(format!("inv-{index}")),
-            inventory.to_string(),
+            format!("{inventory}\n"),
         )
         .unwrap();
     }
-    fs::write(root.path().join("idx"), "0").unwrap();
+    fs::write(root.path().join("idx"), "0\n").unwrap();
     write_executable(
         &root.path().join("brev"),
         r#"#!/bin/sh
-jq -nc --args '$ARGS.positional' -- "$@" >> "$FAKE_BREV_ROOT/calls"
+printf '%s	%s
+' "${1:-}" "${2:-}" >> "$FAKE_BREV_ROOT/calls"
 if [ "$1" = "ls" ]; then
-  idx=$(cat "$FAKE_BREV_ROOT/idx")
-  printf '%s' "$((idx + 1))" > "$FAKE_BREV_ROOT/idx"
+  read -r idx < "$FAKE_BREV_ROOT/idx"
+  printf '%s
+' "$((idx + 1))" > "$FAKE_BREV_ROOT/idx"
   if [ -f "$FAKE_BREV_ROOT/inv-$idx" ]; then
-    cat "$FAKE_BREV_ROOT/inv-$idx"
-    printf '
-'
+    read -r line < "$FAKE_BREV_ROOT/inv-$idx"
+    printf '%s
+' "$line"
   else
     printf '"invalid"
 '
@@ -230,7 +243,7 @@ fi
         .env("FAKE_BREV_ROOT", root.path())
         .output()
         .unwrap();
-    let calls = read_calls(&root.path().join("calls"));
+    let calls = read_tsv_calls(&root.path().join("calls"));
     (output, calls)
 }
 
@@ -281,6 +294,9 @@ fn cleanup_does_not_refresh_ssh_configuration() {
 
 #[test]
 fn cleanup_invalid_inventory_never_confirms_deletion() {
+    // Feed two consecutive copies of each invalid payload so that accepting any
+    // single shape as an empty inventory would immediately confirm deletion.
+    let mut inventories = Vec::new();
     for invalid in [
         json!({}),
         json!({"workspaces": {}}),
@@ -289,14 +305,12 @@ fn cleanup_invalid_inventory_never_confirms_deletion() {
         json!([{"name": ""}]),
         json!("invalid"),
     ] {
-        let inventories = vec![invalid.clone(); 40];
-        let (result, _) = run_cleanup(&inventories);
-        assert!(!result.status.success(), "accepted {invalid}");
-        assert!(
-            !String::from_utf8_lossy(&result.stdout).contains("Verified Brev workspace deletion"),
-            "confirmed deletion for {invalid}"
-        );
+        inventories.push(invalid.clone());
+        inventories.push(invalid);
     }
+    let (result, _) = run_cleanup(&inventories);
+    assert!(!result.status.success());
+    assert!(!String::from_utf8_lossy(&result.stdout).contains("Verified Brev workspace deletion"));
 }
 
 #[test]
