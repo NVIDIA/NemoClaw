@@ -14,6 +14,25 @@ skill:
 Use manual transfer when you need to inspect or move specific state files.
 OpenShell preserves the native home/workspace during routine lifecycle operations, and NemoClaw transfers the complete tree during rebuild. Use manual transfer for an independent backup or a targeted cross-sandbox move.
 
+<AgentOnly variant="openclaw,hermes">
+
+## Recover an Interrupted Legacy Layout Migration
+
+OpenClaw and Hermes legacy data requires one root entrypoint start before non-root startup can continue.
+This applies when `/sandbox/.openclaw-data` or `/sandbox/.hermes-data` still exists, including after an interrupted migration.
+
+Preserve both the native config directory and the legacy data directory before attempting recovery.
+Ask your deployment administrator to start the existing image entrypoint as root once, with the same persistent storage attached.
+The entrypoint migrates legacy data and hands directory ownership to the sandbox user.
+After successful startup, verify that the legacy data directory is gone and the expected files exist in the native config directory.
+You can then resume non-root startup.
+
+If migration reports conflicting native state or unsafe links, stop and reconcile those entries before retrying the root entrypoint.
+Rebuilding an image alone does not migrate data retained on persistent storage.
+Do not delete legacy data or recursively change its ownership to bypass the migration check.
+
+</AgentOnly>
+
 ## Download State
 
 Use `$$nemoclaw <name> download` to copy files from the sandbox to your host.
