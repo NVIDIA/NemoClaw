@@ -198,15 +198,14 @@ It does not require or publish the final release's assessment reports, receipt, 
 The gate verifies the saved SPDX files against the mapping and the platform digests against the inventory.
 The monitor requires public GHCR packages and anonymous access to their image indexes before scanning.
 
-### Manual Dispatch Before Cutover
+### Schedule and Manual Dispatch
 
-GitHub runs schedules from the default branch. Before `v1` becomes default, dispatch its reviewed workflow manually:
+GitHub runs `v1-vulnerability-monitor.yml` daily at 07:13 UTC from the default branch (`v1`). To trigger a run on demand, dispatch the workflow manually:
 
 ```sh
 gh workflow run v1-vulnerability-monitor.yml --repo NVIDIA/NemoClaw --ref v1
 ```
 
 Each run checks out its immutable triggering commit and uses that revision for the controller, exception policy, and evidence metadata. It does not depend on a repository variable or a separately pinned dispatcher.
-Until `v1` becomes the default branch, the cron entry on `v1` is inactive; after cutover, GitHub runs that same workflow daily at 07:13 UTC.
 
 The selected stable release advances without a workflow or policy update. Review exception-policy changes normally, then dispatch the merged `v1` revision to verify code scanning processes the report.

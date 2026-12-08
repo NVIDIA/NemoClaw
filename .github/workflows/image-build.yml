@@ -341,16 +341,6 @@ jobs:
         with:
           ref: ${{ inputs.controller }}
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: inputs.controller != github.event.pull_request.base.sha
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: reviewed-policy
-          sparse-checkout: .github/security
-          persist-credentials: false
-      - name: Use the base exception policy during controller rollout
-        if: inputs.controller != github.event.pull_request.base.sha
-        run: cp reviewed-policy/.github/security/v1-vulnerability-exceptions.json .github/security/v1-vulnerability-exceptions.json
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: pr-sboms-*
