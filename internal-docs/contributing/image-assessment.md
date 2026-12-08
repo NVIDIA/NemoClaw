@@ -169,9 +169,10 @@ The JSON report retains every finding.
 Anyone who may push a final tag may release; no approval step gates publication.
 The workflow freezes the `v1` controller that contains the tagged commit, and the jobs that assess and publish run that controller, not the candidate's source.
 A final release must ship what a release candidate staged: the assessment job requires a release candidate of the same version whose draft lists the same platform manifests for every image.
-It then prepares a fresh advisory database, assesses the saved inputs, reports High and Critical findings to code scanning, keeps the reports as a workflow artifact, and verifies the registry digests; only when the assessment passes does it [attest the images' provenance](releases.md#verifying-provenance) and publish the draft.
+It then prepares a fresh advisory database, assesses the saved inputs, reports High and Critical findings to code scanning, keeps the reports as a workflow artifact, and verifies the staged digests in `v1-ci`.
+Only when the assessment passes on a final stable tag does the promotion job copy those exact verified digests into the existing `v1/<image>` packages and verify them with `release-verify-promotion`; only then does the workflow [attest the images' provenance](releases.md#verifying-provenance) and publish the draft.
 It does not attach the final assessment reports or receipt to the draft, and publication fails if one of those assets is present.
-The workflow does not change package visibility.
+The workflow does not change package visibility, and release candidates never write to `v1/<image>` packages.
 Repository writers and package administrators can still publish a draft or change a package by hand, outside the workflow.
 Release candidates run the same assessment report-only: the job attaches `assessment.json`, `assessment.sarif`, and `gate.json` to the private draft and warns, instead of failing, when the policy would block publication.
 The tag's Bake `release-agents` group supplies the production agent image names, leaving out `claude` ([image licenses](image-licenses.md#images-releases-dont-publish)); staging validates them and appends the proxy and runtime images.

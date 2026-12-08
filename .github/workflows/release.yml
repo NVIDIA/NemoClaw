@@ -1,14 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 # Security review, scan binding, and controlled draft publication added for #13523.
-# Stage a release from a semver tag such as v0.1.0-rc.1 on the v1 branch. Promote
-# the images CI checked on the tagged history to v1/<image>:<tag>, build the runtime
-# images, and create a draft release listing every digest, with the CLI bundles
-# CI / Bundle built and checked at the tag. The protected
-# publisher stays disabled until v1 signoff; no job changes package visibility.
-# Nothing pushes to a package an
-# administrator hasn't created as internal: packages a workflow creates inherit
-# this public repository's visibility.
+# Stage a release from a semver tag such as v0.1.1-rc.1 on the v1 branch. Join
+# the images CI checked on the tagged history and the tag's runtime images
+# internally in v1-ci:<image>-<tag>, and create a private draft release listing
+# every digest, with the CLI bundles CI / Bundle built and checked at the tag.
+# Release candidates never write to v1/<image> packages. Only a final stable
+# tag whose required gates pass promotes the exact verified digests from v1-ci
+# into existing v1/<image>:<tag> packages, attests them, and publishes the
+# draft. No job creates a package or changes package visibility.
 name: Release / Stage
 on:
   push:
@@ -976,8 +976,8 @@ jobs:
       - name: Require internal packages
         uses: ./.github/actions/internal-packages
         with:
-          namespace: ${{ env.RELEASE_NAMESPACE }}
-          names: ${{ steps.images.outputs.names }}
+          namespace: ghcr.io/nvidia/nemoclaw
+          names: v1-ci
           required: "true"
           token: ${{ github.token }}
       # The CLI bundles CI / Bundle built and checked at the tag, as it uploaded
@@ -1099,6 +1099,12 @@ jobs:
             echo "See the [container source guide](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/image/SOURCES.md) for archive paths, build instructions, and base-image sources."
             echo
             echo "A Kubernetes sandbox names its agent image's metadata bundle in \`image.metadata\`; each one is attached to this release."
+            case "$TAG" in
+              *-*)
+                echo
+                echo "Release candidates stage multi-platform image indexes privately in \`$CI_PACKAGE\` as \`<image>-$TAG\`; public \`$RELEASE_NAMESPACE/<image>\` packages are unchanged. A final release promotes the same verified digests to \`$RELEASE_NAMESPACE/<image>\` after its gates pass."
+                ;;
+            esac
             echo
             echo "| Image | Reference | Kubernetes metadata |"
             echo "|---|---|---|"
@@ -1108,11 +1114,11 @@ jobs:
               vllm|ollama|llama-cpp) from=$GITHUB_SHA ;;
               *) from=$SOURCE ;;
             esac
-            target="$RELEASE_NAMESPACE/$image:$TAG"
-            docker buildx imagetools create --tag "$target" \
+            staged="$CI_PACKAGE:$image-$TAG"
+            docker buildx imagetools create --tag "$staged" \
               "$CI_PACKAGE:$image-$from-arm64" "$CI_PACKAGE:$image-$from-amd64"
-            digest=$(docker buildx imagetools inspect "$target" --format '{{.Manifest.Digest}}')
-            docker buildx imagetools inspect "$RELEASE_NAMESPACE/$image@$digest" --raw > "$RUNNER_TEMP/index.json"
+            digest=$(docker buildx imagetools inspect "$staged" --format '{{.Manifest.Digest}}')
+            docker buildx imagetools inspect "$CI_PACKAGE@$digest" --raw > "$RUNNER_TEMP/index.json"
             jq --arg name "$image" --arg repository "$RELEASE_NAMESPACE/$image" --arg index_digest "$digest" \
               --slurpfile manifests "$RUNNER_TEMP/index.json" \
               '. + [{name: $name, repository: $repository, index_digest: $index_digest, manifests: $manifests[0]}]' \
@@ -1124,11 +1130,15 @@ jobs:
             if [ "$agent" = true ]; then
               NEMOCLAW_REGISTRY_USERNAME="$GITHUB_ACTOR" NEMOCLAW_REGISTRY_PASSWORD="$GH_TOKEN" \
                 cargo run --locked -q -p nemoclaw-build --no-default-features -- \
-                images export-metadata --registry "$RELEASE_NAMESPACE/$image@$digest" \
+                images export-metadata --registry "$CI_PACKAGE@$digest" \
                 --output "$bundles/$image.metadata.json"
               metadata="\`$image.metadata.json\`"
             fi
-            echo "| \`$image\` | \`$RELEASE_NAMESPACE/$image@$digest\` | $metadata |" >> "$notes"
+            case "$TAG" in
+              *-*) reference="$CI_PACKAGE@$digest" ;;
+              *) reference="$RELEASE_NAMESPACE/$image@$digest" ;;
+            esac
+            echo "| \`$image\` | \`$reference\` | $metadata |" >> "$notes"
           done
       # The preflight checked the final pins of these images before anything was
       # signed; staging drafts only what it checked.
@@ -1171,8 +1181,18 @@ jobs:
           inventory="$RUNNER_TEMP/inventory.json"
           cli="$RUNNER_TEMP/cli-bundles"
           pins="$RUNNER_TEMP/version-pins.json"
+          # Release candidates point version-pins.json at the pullable internal
+          # staging package; final releases point at the target release namespace
+          # that promotion populates after assessment passes.
+          pins_inventory="$inventory"
+          case "$TAG" in
+            *-*)
+              pins_inventory="$RUNNER_TEMP/staged-inventory.json"
+              jq --arg repository "$CI_PACKAGE" '[.[] | .repository = $repository]' "$inventory" > "$pins_inventory"
+              ;;
+          esac
           cargo run --locked -q -p nemoclaw-build -- release-pins \
-            --versions versions.json --inventory "$inventory" --tag "$TAG" \
+            --versions versions.json --inventory "$pins_inventory" --tag "$TAG" \
             --agent-metadata "$bundles" > "$pins"
           {
             echo
@@ -1190,7 +1210,7 @@ jobs:
             | [$name, $repository, .digest, .platform.architecture] | @tsv' "$inventory" > "$RUNNER_TEMP/platforms.tsv"
           while IFS="$(printf '\t')" read -r name repository digest arch; do
             asset="$name-linux-$arch-${digest#sha256:}.spdx.json"
-            sh .github/scripts/image-sbom.sh "$repository@$digest" "linux/$arch" "$sboms/$asset"
+            sh .github/scripts/image-sbom.sh "$CI_PACKAGE@$digest" "linux/$arch" "$sboms/$asset"
             jq --arg platform "linux/$arch" --arg reference "$repository@$digest" --arg asset "$asset" \
               --arg sha256 "$(sha256sum "$sboms/$asset" | cut -d' ' -f1)" \
               '. + [{platform: $platform, reference: $reference, asset: $asset, sha256: $sha256}]' \
@@ -1318,8 +1338,6 @@ jobs:
       contents: write
       packages: read
       security-events: write
-    outputs:
-      images: ${{ steps.recheck.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1443,35 +1461,129 @@ jobs:
         env:
           RESULT: ${{ steps.gate.outputs.result }}
         run: test "$RESULT" = 0
-      - name: Recheck the registry digests
-        id: recheck
+      - name: Recheck the staged registry digests
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           inputs="$RUNNER_TEMP/security-inputs"
           printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
           echo '[]' > "$RUNNER_TEMP/observed-inventory.json"
           while IFS=$'\t' read -r name repository digest; do
-            actual=$(docker buildx imagetools inspect "$repository:$TAG" --format '{{.Manifest.Digest}}')
+            actual=$(docker buildx imagetools inspect "$CI_PACKAGE:$name-$TAG" --format '{{.Manifest.Digest}}')
             test "$actual" = "$digest"
-            docker buildx imagetools inspect "$repository@$digest" --raw > "$RUNNER_TEMP/observed-index.json"
+            docker buildx imagetools inspect "$CI_PACKAGE@$digest" --raw > "$RUNNER_TEMP/observed-index.json"
             jq --arg name "$name" --arg repository "$repository" --arg digest "$actual" --slurpfile manifests "$RUNNER_TEMP/observed-index.json" \
               '. + [{name:$name,repository:$repository,index_digest:$digest,manifests:$manifests[0]}]' \
               "$RUNNER_TEMP/observed-inventory.json" > "$RUNNER_TEMP/observed-inventory.next"
             mv "$RUNNER_TEMP/observed-inventory.next" "$RUNNER_TEMP/observed-inventory.json"
           done < <(jq -r '.[] | [.name,.repository,.index_digest] | @tsv' "$inputs/inventory.json")
-          docker logout ghcr.io
           cargo run --locked -q -p nemoclaw-build --no-default-features -- release-verify-promotion \
             --expected "$inputs/inventory.json" --actual "$RUNNER_TEMP/observed-inventory.json"
+  # Only a final stable tag whose required gates passed may promote the exact
+  # verified digests from the internal staging package into the release
+  # namespace. Existing public stable packages are preserved; missing packages
+  # fail before any push so a workflow never creates a package.
+  promote:
+    name: Promote verified images
+    needs: [stage, assess, security-controller]
+    if: >-
+      !cancelled() && !contains(github.ref_name, '-') &&
+      needs.assess.result == 'success' && needs.security-controller.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      images: ${{ steps.promote.outputs.images }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.security-controller.outputs.revision }}
+          persist-credentials: false
+      - name: Require internal staging package
+        uses: ./.github/actions/internal-packages
+        with:
+          namespace: ghcr.io/nvidia/nemoclaw
+          names: v1-ci
+          required: "true"
+          token: ${{ github.token }}
+      - name: Load the assessed inventory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          INVENTORY_SHA256: ${{ needs.stage.outputs.inventory_sha256 }}
+        run: |
+          if ! [[ "$TAG" =~ ^v0\.1\.[0-9]+$ ]]; then
+            echo "::error::Only final stable v0.1.N tags may promote images; refusing $TAG"
+            exit 1
+          fi
+          test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          mkdir -p "$RUNNER_TEMP/promote"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern inventory.json \
+            --output "$RUNNER_TEMP/promote/inventory.json"
+          test "$(sha256sum "$RUNNER_TEMP/promote/inventory.json" | cut -d ' ' -f1)" = "$INVENTORY_SHA256"
+      - name: Require provisioned release packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jq -e 'type == "array" and length > 0' "$RUNNER_TEMP/promote/inventory.json" > /dev/null
+          ready=true
+          while IFS=$'\t' read -r name repository; do
+            if [ "$repository" != "$RELEASE_NAMESPACE/$name" ]; then
+              echo "::error::Unexpected release repository $repository for $name"
+              ready=false
+              continue
+            fi
+            package="${repository#ghcr.io/nvidia/}"
+            if ! visibility=$(gh api "/orgs/NVIDIA/packages/container/${package//\//%2F}" --jq .visibility 2> /dev/null); then
+              echo "::error::$package doesn't exist or can't be read; an administrator must create it as internal and grant this repository's Actions write access (internal-docs/contributing/releases.md)"
+              ready=false
+            elif [ "$visibility" != internal ] && [ "$visibility" != private ] && [ "$visibility" != public ]; then
+              echo "::error::$package reported unexpected visibility '$visibility'"
+              ready=false
+            fi
+          done < <(jq -r '.[] | [.name,.repository] | @tsv' "$RUNNER_TEMP/promote/inventory.json")
+          [ "$ready" = true ]
+      - name: Promote the verified digests and verify them
+        id: promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! [[ "$TAG" =~ ^v0\.1\.[0-9]+$ ]]; then
+            echo "::error::Only final stable v0.1.N tags may promote images; refusing $TAG"
+            exit 1
+          fi
+          expected="$RUNNER_TEMP/promote/inventory.json"
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          echo '[]' > "$RUNNER_TEMP/observed-inventory.json"
+          while IFS=$'\t' read -r name repository digest; do
+            staged=$(docker buildx imagetools inspect "$CI_PACKAGE:$name-$TAG" --format '{{.Manifest.Digest}}')
+            test "$staged" = "$digest"
+            docker buildx imagetools create --prefer-index=false --tag "$repository:$TAG" "$CI_PACKAGE@$digest"
+            actual=$(docker buildx imagetools inspect "$repository:$TAG" --format '{{.Manifest.Digest}}')
+            test "$actual" = "$digest"
+            docker buildx imagetools inspect "$repository@$digest" --raw > "$RUNNER_TEMP/observed-index.json"
+            jq --arg name "$name" --arg repository "$repository" --arg digest "$actual" \
+              --slurpfile manifests "$RUNNER_TEMP/observed-index.json" \
+              '. + [{name:$name,repository:$repository,index_digest:$digest,manifests:$manifests[0]}]' \
+              "$RUNNER_TEMP/observed-inventory.json" > "$RUNNER_TEMP/observed-inventory.next"
+            mv "$RUNNER_TEMP/observed-inventory.next" "$RUNNER_TEMP/observed-inventory.json"
+          done < <(jq -r '.[] | [.name,.repository,.index_digest] | @tsv' "$expected")
+          cargo run --locked -q -p nemoclaw-build --no-default-features -- release-verify-promotion \
+            --expected "$expected" --actual "$RUNNER_TEMP/observed-inventory.json"
           echo "images=$(jq -c '[.[] | {name, repository, digest: .index_digest}]' "$RUNNER_TEMP/observed-inventory.json")" >> "$GITHUB_OUTPUT"
   # Only final releases are attested: Sigstore's log is public, and release
   # candidates and internal packages stay private (#13521).
   attest:
     name: Attest
-    needs: [stage, assess]
+    needs: [stage, assess, promote]
     if: >-
-      !cancelled() && needs.assess.result == 'success'
+      !cancelled() && needs.assess.result == 'success' && needs.promote.result == 'success'
     permissions:
       contents: read
       packages: write
@@ -1479,13 +1591,13 @@ jobs:
       attestations: write
     uses: ./.github/workflows/release-attest.yml
     with:
-      images: ${{ needs.assess.outputs.images }}
+      images: ${{ needs.promote.outputs.images }}
       checksums: ${{ needs.stage.outputs.cli_checksums }}
   release:
     name: Publish the release
-    needs: [assess, attest]
+    needs: [assess, promote, attest]
     if: >-
-      !cancelled() && needs.assess.result == 'success' && needs.attest.result == 'success'
+      !cancelled() && needs.assess.result == 'success' && needs.promote.result == 'success' && needs.attest.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       attestations: read

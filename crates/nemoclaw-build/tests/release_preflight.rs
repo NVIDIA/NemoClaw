@@ -403,7 +403,7 @@ fn nothing_is_signed_packaged_or_staged_until_the_preflight_passes() {
 
 /// What GitHub decides for each job of the release workflow: `skipped`, or for
 /// a job that runs, the result `ended` gives it.
-fn results(
+pub(super) fn results(
     vars: &[(&str, &str)],
     tag: &str,
     rebuild: bool,
