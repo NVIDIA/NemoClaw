@@ -66,6 +66,11 @@ Until [signing](#signing) is configured, the executables are neither signed nor 
 
 Staging takes the bundles only from CI / Bundle's run for the tag's push, whose attempts all report the tag; a manual run at the tag numbers its bundles.
 If that run fails, staging fails before it pushes release images or drafts the release; rerun the failed jobs, then the staging workflow.
+
+When a final tag `vX.Y.Z` is pushed at the same commit as a `vX.Y.Z-rc.N` tag whose `CI / Bundle` push run already passed, the [validation plan](../../.github/workflows/validation-plan.yml) reuses that candidate's live Docker, Kubernetes, and GPU/HCL E2E results and skips repeating them.
+The final tag's run still builds all four final-version bundles and runs unit, contract, integration, and macOS and Windows installer checks, while `Release / Stage` enforces that a release candidate staged matching images before publication.
+If no matching passing release candidate exists at that commit, or if the GitHub API query fails, the final tag falls back to the full validation run.
+
 CI keeps a run's bundles for 7 days; after that, staging names the missing platforms.
 Rerun all of the push run's jobs, which GitHub allows for 30 days, and rerun the staging workflow once it passes:
 

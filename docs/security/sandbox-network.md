@@ -20,6 +20,8 @@ Those grants use only the selected adapter's executable paths resolved during im
 
 In an inference provider's `endpoint` or an API integration's `endpoints`, enclose a literal IPv6 address in URL brackets, such as `http://[fd00::1]:11434/v1`.
 NemoClaw grants only that address as a `/128` destination, not its surrounding network.
+It writes the policy host without URL brackets.
+Until OpenShell resolves [#6294](https://github.com/ai-openshell/openshell/issues/6294), the client must use the same IPv6 spelling as the policy host: an equivalent expanded or compressed spelling can receive HTTP 403.
 
 To grant a few more endpoints without restating the preset, add named `grants` to it:
 
