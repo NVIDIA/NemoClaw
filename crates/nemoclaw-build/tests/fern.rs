@@ -4,14 +4,14 @@
 //! release identity checks that run before any tool or token is used.
 
 use nemoclaw_build::fern::{
-    Release, adapt_main_snippets, link_v1_home, preview_comment, preview_ids_to_delete,
-    preview_url, published_preview, validate_revision,
+    Release, adapt_v0_snippets, link_v1_home, preview_comment, preview_ids_to_delete, preview_url,
+    published_preview, validate_revision,
 };
 use serde_json::json;
 use std::fs;
 
 #[test]
-fn main_docs_pin_must_be_immutable() {
+fn v0_docs_pin_must_be_immutable() {
     for revision in ["main", "origin/main", "abcd", "../outside", &"A".repeat(40)] {
         assert!(validate_revision(revision).is_err(), "{revision}");
     }
@@ -19,17 +19,17 @@ fn main_docs_pin_must_be_immutable() {
 }
 
 #[test]
-fn main_import_adapts_absolute_snippets_without_editing_other_content() {
+fn v0_import_adapts_absolute_snippets_without_editing_other_content() {
     let source = "<Markdown src=\"/../docs/_build/StarterPrompt.generated.mdx\" />\n[legacy](/nemoclaw/latest/home)\n";
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("docs/index.mdx");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, source).unwrap();
     fs::write(root.path().join("docs/other.md"), source).unwrap();
-    adapt_main_snippets(root.path()).unwrap();
+    adapt_v0_snippets(root.path()).unwrap();
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        source.replace("/../docs/", "/_main/docs/")
+        source.replace("/../docs/", "/_v0/docs/")
     );
     assert_eq!(
         fs::read_to_string(root.path().join("docs/other.md")).unwrap(),
@@ -63,7 +63,7 @@ fn v1_home_links_repository_files_on_v1() {
 }
 
 #[test]
-fn preview_ids_cannot_replace_main_previews() {
+fn preview_ids_cannot_replace_v0_previews() {
     for identifier in [
         "pr-1",
         "main",
