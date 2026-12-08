@@ -22,6 +22,7 @@ In an inference provider's `endpoint` or an API integration's `endpoints`, enclo
 NemoClaw grants only that address as a `/128` destination, not its surrounding network.
 It writes the policy host without URL brackets.
 Until OpenShell resolves [#6294](https://github.com/ai-openshell/openshell/issues/6294), write the literal in the same canonical compressed form that NemoClaw writes in the policy host, inside the URL's required brackets: an equivalent expanded representation can receive HTTP 403.
+The same rules apply to equivalent endpoint URLs in a direct [OpenTofu provider configuration](../reference/provider.md#inference-providers).
 
 To grant a few more endpoints without restating the preset, add named `grants` to it:
 
