@@ -4,8 +4,8 @@
 //! release identity checks that run before any tool or token is used.
 
 use nemoclaw_build::fern::{
-    Release, adapt_main_snippets, preview_comment, preview_ids_to_delete, preview_url,
-    published_preview, validate_revision,
+    Release, adapt_main_snippets, link_v1_home, preview_comment, preview_ids_to_delete,
+    preview_url, published_preview, validate_revision,
 };
 use serde_json::json;
 use std::fs;
@@ -34,6 +34,31 @@ fn main_import_adapts_absolute_snippets_without_editing_other_content() {
     assert_eq!(
         fs::read_to_string(root.path().join("docs/other.md")).unwrap(),
         source
+    );
+}
+
+/// The shared home comes from v0, whose repository links name `main`; that
+/// branch no longer holds the product's files.
+#[test]
+fn v1_home_links_repository_files_on_v1() {
+    let home = concat!(
+        "href: \"https://github.com/NVIDIA/NemoClaw/blob/main/LICENSE\",\n",
+        "href: \"https://github.com/NVIDIA/NemoClaw/blob/main/SECURITY.md\",\n",
+        "[Guide](/nemoclaw/v0/user-guide/openclaw/home) <a href=\"/nemoclaw/v0/user-guide/hermes/home\">\n",
+    );
+    let public = link_v1_home(home, None);
+    assert!(!public.contains("/blob/main/"), "{public}");
+    assert!(public.contains("https://github.com/NVIDIA/NemoClaw/blob/v1/LICENSE"));
+    assert!(public.contains("https://github.com/NVIDIA/NemoClaw/blob/v1/SECURITY.md"));
+    assert!(public.contains("[Guide](/nemoclaw/v0/user-guide/openclaw/home)"));
+
+    let staging = link_v1_home(home, Some("https://staging.example/nemoclaw/v0/"));
+    assert!(staging.contains("https://github.com/NVIDIA/NemoClaw/blob/v1/LICENSE"));
+    assert!(
+        staging.contains("[Guide](https://staging.example/nemoclaw/v0/user-guide/openclaw/home)")
+    );
+    assert!(
+        staging.contains("href=\"https://staging.example/nemoclaw/v0/user-guide/hermes/home\"")
     );
 }
 
