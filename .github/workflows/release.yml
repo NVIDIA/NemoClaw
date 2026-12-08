@@ -328,7 +328,11 @@ jobs:
   sign-windows:
     name: Sign the Windows CLI
     needs: [bundles, security-controller, preflight]
-    if: needs.preflight.result == 'success' && contains(vars.RELEASE_SIGNING, 'windows_amd64')
+    # Without !cancelled(), a skipped Build would skip this job too.
+    if: >-
+      !cancelled() && needs.bundles.result == 'success' &&
+      needs.security-controller.result == 'success' && needs.preflight.result == 'success' &&
+      contains(vars.RELEASE_SIGNING, 'windows_amd64')
     runs-on: windows-2025
     timeout-minutes: 30
     # Secure Signing's federated credential trusts this environment, whose
@@ -448,7 +452,9 @@ jobs:
   windows-installer-bundle:
     name: Assemble the Windows installer's bundle
     needs: [bundles, sign-windows]
-    if: needs.bundles.result == 'success' && needs.sign-windows.result == 'success'
+    # Without !cancelled(), a skipped Build would skip this job too.
+    if: >-
+      !cancelled() && needs.bundles.result == 'success' && needs.sign-windows.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -492,7 +498,10 @@ jobs:
   windows-installer:
     name: Build and sign the Windows installer
     needs: [security-controller, sign-windows, windows-installer-bundle]
-    if: needs.sign-windows.result == 'success' && needs.windows-installer-bundle.result == 'success'
+    # Without !cancelled(), a skipped Build would skip this job too.
+    if: >-
+      !cancelled() && needs.security-controller.result == 'success' &&
+      needs.sign-windows.result == 'success' && needs.windows-installer-bundle.result == 'success'
     runs-on: windows-2025
     timeout-minutes: 30
     environment: release-signing
@@ -587,7 +596,11 @@ jobs:
   sign-macos-3s:
     name: Sign macOS executables with 3S
     needs: [bundles, security-controller, preflight]
-    if: needs.preflight.result == 'success' && contains(vars.RELEASE_SIGNING, 'darwin_arm64')
+    # Without !cancelled(), a skipped Build would skip this job too.
+    if: >-
+      !cancelled() && needs.bundles.result == 'success' &&
+      needs.security-controller.result == 'success' && needs.preflight.result == 'success' &&
+      contains(vars.RELEASE_SIGNING, 'darwin_arm64')
     runs-on: [self-hosted, linux, x64, nemoclaw-release-signing]
     timeout-minutes: 100
     permissions:
