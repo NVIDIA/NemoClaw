@@ -54,6 +54,7 @@ struct Scenario {
     name: String,
     environment: BTreeMap<String, String>,
     credentials: BTreeMap<String, String>,
+    expected_bearer: Option<String>,
     /// Whether a document it applies has a managed gateway on the fixture
     /// engine, which test files name by the fixed Unix socket's Docker alias.
     engine_socket: bool,
@@ -63,6 +64,8 @@ struct Scenario {
 struct Prepared {
     credentials: Vec<String>,
     image_metadata: Vec<String>,
+    gateway_tls: BTreeMap<String, String>,
+    gateway_credential: Option<String>,
     engine_socket: bool,
     /// A document `nemoclaw compile` writes, with the graph the scenario
     /// applies and the providers it required before test adaptation.
@@ -349,6 +352,8 @@ fn prepare(
             return Prepared {
                 credentials: Vec::new(),
                 image_metadata,
+                gateway_tls: BTreeMap::new(),
+                gateway_credential: None,
                 engine_socket: false,
                 rendered: None,
             };
@@ -364,10 +369,19 @@ fn prepare(
             sandbox.image.ref_ = fixture_image.to_owned();
         }
     }
+    let gateway_tls = fixtures.gateway_tls_environment(&document);
+    let gateway_credential = document
+        .spec
+        .gateway
+        .credential()
+        .map(|secret| secret.env.clone());
     let credentials = document
         .credential_names()
         .into_iter()
-        .filter(|credential| !image_metadata.iter().any(|variable| variable == credential))
+        .filter(|credential| {
+            !image_metadata.iter().any(|variable| variable == credential)
+                && !gateway_tls.contains_key(*credential)
+        })
         .map(str::to_owned)
         .collect();
     let engine_socket = document
@@ -400,6 +414,8 @@ fn prepare(
     Prepared {
         credentials,
         image_metadata,
+        gateway_tls,
+        gateway_credential,
         engine_socket,
         rendered,
     }
@@ -453,6 +469,7 @@ async fn run_shard(shard: usize) {
                 name,
                 environment: BTreeMap::new(),
                 credentials: BTreeMap::new(),
+                expected_bearer: None,
                 engine_socket: false,
             };
             for module in references(&text) {
@@ -469,6 +486,20 @@ async fn run_shard(shard: usize) {
                     scenario
                         .environment
                         .insert(variable.clone(), metadata.display().to_string());
+                }
+                for (variable, path) in &prepared.gateway_tls {
+                    scenario.environment.insert(variable.clone(), path.clone());
+                }
+                if let Some(credential) = &prepared.gateway_credential {
+                    let bearer = format!("Bearer {}", fixture_credential(credential));
+                    if let Some(existing) = &scenario.expected_bearer {
+                        assert_eq!(
+                            existing, &bearer,
+                            "scenario {} references external gateways with different bearer variables",
+                            scenario.name
+                        );
+                    }
+                    scenario.expected_bearer = Some(bearer);
                 }
             }
             // An authored example reads the credentials its test file names.
@@ -573,7 +604,10 @@ async fn run_shard(shard: usize) {
             record(&name, "not run under Terraform");
             continue;
         }
-        fixtures.reset(scenario.credentials.clone());
+        fixtures.reset(
+            scenario.credentials.clone(),
+            scenario.expected_bearer.clone(),
+        );
         let mut environment = base.clone();
         environment.extend(scenario.environment.clone());
         // OpenTofu matches the filter against its own platform path, which
@@ -965,5 +999,176 @@ mod terraform_checks {
         assert!(fs::read_to_string(harness).unwrap().contains("\">= 1.12\""));
         assert!(fs::read_to_string(example).unwrap().contains("\"~> 1.13\""));
         assert!(fs::read_to_string(graph).unwrap().contains(">= 1.12"));
+    }
+
+    #[tokio::test]
+    async fn external_gateway_scenarios_exercise_tls_mtls_and_bearer_authentication() {
+        use nemoclaw_backend::{Backend, ObservationError, Secrets};
+        use openshell_provider::OpenShell;
+        use std::sync::Arc;
+
+        struct MapSecrets(BTreeMap<String, String>);
+        impl Secrets for MapSecrets {
+            fn resolve(&self, key: &str) -> Result<String, ObservationError> {
+                self.0
+                    .get(key)
+                    .cloned()
+                    .ok_or(ObservationError::Authentication)
+            }
+        }
+
+        let gateways = fixtures::GatewayListeners::start().await;
+        let path = Path::new(EXAMPLES).join("platforms/kubernetes/external-gateway.yaml");
+        let mut mtls_doc = Document::parse(fs::read(&path).unwrap().as_slice()).unwrap();
+        let tls_env = gateways.tls_environment(&mtls_doc);
+        assert_eq!(tls_env.len(), 3, "mTLS example provides CA, cert, and key");
+        gateways.redirect_external(&mut mtls_doc);
+        assert!(
+            mtls_doc
+                .spec
+                .gateway
+                .endpoint()
+                .is_some_and(|endpoint| endpoint.starts_with("https://")),
+            "external gateway with TLS must redirect to an https:// listener"
+        );
+        assert!(mtls_doc.spec.gateway.credential().is_some());
+        assert!(mtls_doc.spec.gateway.tls().is_some());
+
+        let token_env = mtls_doc.spec.gateway.credential().unwrap().env.clone();
+        let token = fixture_credential(&token_env);
+        gateways.reset(Some(format!("Bearer {token}")));
+
+        let mut env = tls_env.clone();
+        env.insert(token_env.clone(), token.clone());
+        let valid = OpenShell::connect(
+            &mtls_doc.spec.gateway.connection(),
+            Arc::new(MapSecrets(env.clone())),
+        )
+        .unwrap();
+        let desired = [
+            ("name".into(), "workspace".into()),
+            ("owner".into(), "owner".into()),
+            ("generation".into(), "generation".into()),
+        ]
+        .into();
+        let established = valid.ensure("workspace", &desired).await;
+        assert!(
+            established.error().is_none(),
+            "valid mTLS + bearer request should succeed: {:?}",
+            established.error()
+        );
+
+        // Wrong bearer token must be rejected by the fixture gateway.
+        let mut bad_token_env = env.clone();
+        bad_token_env.insert(token_env.clone(), "wrong-bearer".into());
+        let bad_bearer = OpenShell::connect(
+            &mtls_doc.spec.gateway.connection(),
+            Arc::new(MapSecrets(bad_token_env)),
+        )
+        .unwrap();
+        let rejected = bad_bearer.ensure("workspace", &desired).await;
+        assert!(
+            matches!(rejected.error(), Some(ObservationError::Authentication)),
+            "wrong bearer must fail authentication: {:?}",
+            rejected.error()
+        );
+
+        // Dropping client cert/key against the mTLS listener must fail TLS.
+        let mut no_client_cert = mtls_doc.spec.gateway.connection();
+        if let Some(tls) = no_client_cert.tls.as_mut() {
+            tls.identity = None;
+        }
+        let unauthed_mtls =
+            OpenShell::connect(&no_client_cert, Arc::new(MapSecrets(env.clone()))).unwrap();
+        let mtls_rejected = unauthed_mtls.ensure("workspace", &desired).await;
+        assert!(
+            mtls_rejected.error().is_some(),
+            "mTLS listener must reject a client without a client certificate"
+        );
+
+        // Server-TLS-only external gateway (CA only, no client cert) must dial
+        // the server-TLS listener and succeed without a client certificate.
+        let mut ca_only_value: Value =
+            serde_json::to_value(Document::parse(fs::read(&path).unwrap().as_slice()).unwrap())
+                .unwrap();
+        let tls_obj = ca_only_value["spec"]["gateway"]["tls"]
+            .as_object_mut()
+            .unwrap();
+        tls_obj.remove("certificate");
+        tls_obj.remove("key");
+        let mut ca_only_doc =
+            Document::parse(serde_json::to_vec(&ca_only_value).unwrap().as_slice()).unwrap();
+        let ca_only_tls_env = gateways.tls_environment(&ca_only_doc);
+        assert_eq!(ca_only_tls_env.len(), 1);
+        gateways.redirect_external(&mut ca_only_doc);
+        assert_ne!(
+            ca_only_doc.spec.gateway.endpoint(),
+            mtls_doc.spec.gateway.endpoint(),
+            "CA-only external gateway must use the server-TLS listener, not the mTLS listener"
+        );
+        let mut ca_only_env = ca_only_tls_env;
+        ca_only_env.insert(token_env, token);
+        let ca_only_client = OpenShell::connect(
+            &ca_only_doc.spec.gateway.connection(),
+            Arc::new(MapSecrets(ca_only_env)),
+        )
+        .unwrap();
+        let ca_only_result = ca_only_client.ensure("workspace", &desired).await;
+        assert!(
+            ca_only_result.error().is_none(),
+            "CA-only TLS + valid bearer request should succeed: {:?}",
+            ca_only_result.error()
+        );
+    }
+
+    #[test]
+    fn external_gateway_ha_manifests_parse_as_valid_yaml() {
+        let dir = Path::new(EXAMPLES).join("platforms/kubernetes/external-gateway");
+        let parse = |name: &str| -> Value {
+            let text = fs::read_to_string(dir.join(name))
+                .unwrap_or_else(|error| panic!("cannot read {name}: {error}"));
+            serde_saphyr::from_str(&text)
+                .unwrap_or_else(|error| panic!("{name} is not valid YAML: {error}"))
+        };
+
+        let values = parse("values.yaml.example");
+        assert_eq!(values["replicaCount"], json!(2));
+        assert_eq!(values["workload"]["kind"], json!("deployment"));
+        assert_eq!(
+            values["server"]["externalDbSecret"],
+            json!("openshell-postgres")
+        );
+        assert_eq!(values["service"]["type"], json!("ClusterIP"));
+        assert_eq!(values["certManager"]["enabled"], json!(true));
+        assert_eq!(values["grpcRoute"]["enabled"], json!(true));
+        assert_eq!(
+            values["grpcRoute"]["backendTLSPolicy"]["enabled"],
+            json!(true)
+        );
+
+        let openshift = parse("values-openshift.yaml.example");
+        assert_eq!(openshift["grpcRoute"]["enabled"], json!(false));
+        assert_eq!(openshift["openshiftRoute"]["enabled"], json!(true));
+        assert!(openshift["podSecurityContext"]["fsGroup"].is_null());
+        assert!(openshift["securityContext"]["runAsUser"].is_null());
+
+        let pdb = parse("poddisruptionbudget.yaml.example");
+        assert_eq!(pdb["kind"], json!("PodDisruptionBudget"));
+        assert_eq!(pdb["spec"]["minAvailable"], json!(1));
+        assert_eq!(
+            pdb["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"],
+            json!("openshell")
+        );
+
+        let monitor = parse("podmonitor.yaml.example");
+        assert_eq!(monitor["kind"], json!("PodMonitor"));
+        assert_eq!(
+            monitor["spec"]["podMetricsEndpoints"][0]["port"],
+            json!("metrics")
+        );
+        assert_eq!(
+            monitor["spec"]["podMetricsEndpoints"][0]["path"],
+            json!("/metrics")
+        );
     }
 }

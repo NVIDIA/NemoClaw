@@ -1,0 +1,96 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# High-availability Helm values for an operator-managed OpenShell gateway on
+# Kubernetes (Helm chart 0.0.48, matching NemoClaw's pinned OpenShell version).
+#
+# Prerequisites before `helm install`:
+#   1. Agent Sandbox 1.0.3 installed in `agent-sandbox-system`.
+#   2. cert-manager installed, with an Issuer or ClusterIssuer matching
+#      `certManager.serverIssuerRef`.
+#   3. A PostgreSQL instance and an Opaque Secret `openshell-postgres` in the
+#      gateway namespace holding `uri: postgresql://...`.
+#   4. An OIDC identity provider (and ConfigMap `oidc-issuer-ca` with `ca.crt`
+#      if a private CA signed the issuer).
+#   5. A Gateway API controller (for example Envoy Gateway) and a Gateway
+#      resource named `openshell-gateway` in `gateway-system`, plus a
+#      BackendTrafficPolicy disabling the 15-second default request timeout on
+#      the generated GRPCRoute (see docs/build-deploy/kubernetes.md).
+#
+# Copy to values.yaml and replace every placeholder before installing.
+
+replicaCount: 2
+
+workload:
+  kind: deployment
+
+server:
+  externalDbSecret: openshell-postgres
+  disableTls: false
+  tls:
+    # End-to-end TLS through Gateway API terminates client TLS at the Gateway
+    # listener and re-encrypts to the pod with BackendTLSPolicy; the proxy
+    # cannot present a client certificate, so authenticate clients with OIDC.
+    enableMtls: false
+  oidc:
+    issuer: https://idp.example.com/realms/openshell
+    audience: openshell-api
+    rolesClaim: groups
+    adminRole: openshell-admins
+    userRole: openshell-users
+    # Optional: set only when a private CA signed the OIDC issuer certificate.
+    # caConfigMapName: oidc-issuer-ca
+  # Optional: pull Secrets in the sandbox namespace for private agent images.
+  # sandboxImagePullSecrets:
+  #   - registry-credentials
+
+service:
+  type: ClusterIP
+  port: 8080
+  healthPort: 8081
+  metricsPort: 9090
+
+metrics:
+  enabled: true
+  # Metrics on port 9090 are plaintext unauthenticated HTTP by default. Keep
+  # service.type=ClusterIP and restrict scraping with NetworkPolicy, or set
+  # metrics.tls.enabled=true with dedicated TLS/mTLS Secrets.
+  tls:
+    enabled: false
+
+certManager:
+  enabled: true
+  caSecretName: openshell-ca-tls
+  certificateDuration: 8760h
+  certificateRenewBefore: 720h
+  serverIssuerRef:
+    name: cluster-ca-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io
+  serverDnsNames:
+    - openshell
+    - openshell.openshell.svc
+    - openshell.openshell.svc.cluster.local
+    - openshell.example.com
+
+grpcRoute:
+  enabled: true
+  hostnames:
+    - openshell.example.com
+  gateway:
+    create: false
+    name: openshell-gateway
+    namespace: gateway-system
+  backendTLSPolicy:
+    enabled: true
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: openshell
+              app.kubernetes.io/instance: openshell
+          topologyKey: kubernetes.io/hostname

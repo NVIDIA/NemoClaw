@@ -13,12 +13,18 @@ use crate::docker_engine::{self, DATA_ROOT};
 const MANAGED_ENGINE: &str = "unix:///tmp/nemoclaw-integration/engine.sock";
 use nemoclaw_e2e::{http_fixture, openshell};
 use nemoclaw_sdk::config::{Document, ExternalTarget, Gateway};
+use rcgen::{
+    BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, Issuer, KeyPair,
+    KeyUsagePurpose,
+};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
+    fs,
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
 };
+use tonic::transport::{Certificate, Identity, ServerTlsConfig};
 
 #[derive(Default)]
 pub struct Shared {
@@ -298,12 +304,140 @@ fn container_inspect(container: &Value) -> Value {
             "StartedAt": container.get("started_at").cloned().unwrap_or(json!("2026-01-01T00:00:00Z"))}})
 }
 
+/// Temporary PEM files for scenarios that dial the TLS or mTLS fixture
+/// listeners. Kept alive for the duration of [`Fixtures`].
+struct GatewayTlsFiles {
+    _directory: tempfile::TempDir,
+    ca: PathBuf,
+    certificate: PathBuf,
+    key: PathBuf,
+}
+
+fn generate_gateway_tls() -> (GatewayTlsFiles, ServerTlsConfig, ServerTlsConfig) {
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    let ca_pem = ca_params.self_signed(&ca_key).unwrap().pem();
+    let issuer = Issuer::new(ca_params, ca_key);
+
+    let leaf = |usage: ExtendedKeyUsagePurpose| {
+        let key = KeyPair::generate().unwrap();
+        let mut params = CertificateParams::new(vec!["127.0.0.1".into()]).unwrap();
+        params.extended_key_usages = vec![usage];
+        (
+            params.signed_by(&key, &issuer).unwrap().pem(),
+            key.serialize_pem(),
+        )
+    };
+    let (server_pem, server_key) = leaf(ExtendedKeyUsagePurpose::ServerAuth);
+    let (client_pem, client_key) = leaf(ExtendedKeyUsagePurpose::ClientAuth);
+
+    let directory = tempfile::Builder::new()
+        .prefix("nemoclaw-fixture-tls-")
+        .tempdir()
+        .unwrap();
+    let ca = directory.path().join("ca.pem");
+    let certificate = directory.path().join("client.pem");
+    let key = directory.path().join("client.key");
+    fs::write(&ca, &ca_pem).unwrap();
+    fs::write(&certificate, &client_pem).unwrap();
+    fs::write(&key, &client_key).unwrap();
+
+    let server_tls = ServerTlsConfig::new().identity(Identity::from_pem(&server_pem, &server_key));
+    let mtls = ServerTlsConfig::new()
+        .identity(Identity::from_pem(server_pem, server_key))
+        .client_ca_root(Certificate::from_pem(ca_pem));
+    (
+        GatewayTlsFiles {
+            _directory: directory,
+            ca,
+            certificate,
+            key,
+        },
+        server_tls,
+        mtls,
+    )
+}
+
+/// Plaintext, server-TLS, and mutual-TLS OpenShell fixture listeners sharing
+/// one [`openshell::State`], plus the temporary PEM files clients need to
+/// verify and authenticate against them.
+pub struct GatewayListeners {
+    pub state: Arc<Mutex<openshell::State>>,
+    plaintext: openshell::Fixture,
+    tls: openshell::Fixture,
+    mtls: openshell::Fixture,
+    files: GatewayTlsFiles,
+}
+
+impl GatewayListeners {
+    pub async fn start() -> Self {
+        let plaintext = openshell::Fixture::start().await;
+        let state = plaintext.state.clone();
+        let (files, server_tls, mtls_config) = generate_gateway_tls();
+        let tls =
+            openshell::Fixture::start_with_state_and_tls(state.clone(), Some(server_tls)).await;
+        let mtls =
+            openshell::Fixture::start_with_state_and_tls(state.clone(), Some(mtls_config)).await;
+        Self {
+            state,
+            plaintext,
+            tls,
+            mtls,
+            files,
+        }
+    }
+
+    /// Environment bindings for an external gateway's declared TLS files, so
+    /// scenarios exercise real CA verification and mutual TLS against the
+    /// fixture listeners.
+    pub fn tls_environment(&self, document: &Document) -> BTreeMap<String, String> {
+        let mut environment = BTreeMap::new();
+        if let Some(tls) = document.spec.gateway.tls() {
+            environment.insert(tls.ca.env.clone(), self.files.ca.display().to_string());
+            if let Some(certificate) = &tls.certificate {
+                environment.insert(
+                    certificate.env.clone(),
+                    self.files.certificate.display().to_string(),
+                );
+            }
+            if let Some(key) = &tls.key {
+                environment.insert(key.env.clone(), self.files.key.display().to_string());
+            }
+        }
+        environment
+    }
+
+    /// Point an external gateway at the listener matching its TLS mode
+    /// (mutual TLS, server TLS, or plaintext), keeping its declared
+    /// credential and TLS references intact.
+    pub fn redirect_external(&self, document: &mut Document) {
+        if let Gateway::External(gateway) = &mut document.spec.gateway {
+            gateway.endpoint = match &gateway.tls {
+                Some(tls) if tls.certificate.is_some() && tls.key.is_some() => {
+                    self.mtls.endpoint.clone()
+                }
+                Some(_) => self.tls.endpoint.clone(),
+                None => self.plaintext.endpoint.clone(),
+            };
+        }
+    }
+
+    /// Reset gateway state and enforce `expected_bearer`, if given.
+    pub fn reset(&self, expected_bearer: Option<String>) {
+        let mut gateway = openshell::State::default();
+        gateway.expected_bearer = expected_bearer;
+        *self.state.lock().unwrap() = gateway;
+    }
+}
+
 /// The running fixtures of one case; they stop when this drops, also on panic.
 pub struct Fixtures {
     pub shared: Arc<Shared>,
     pub control: String,
+    gateways: GatewayListeners,
     _servers: (
-        openshell::Fixture,
         http_fixture::Fixture,
         http_fixture::Fixture,
         http_fixture::Fixture,
@@ -327,10 +461,10 @@ impl Fixtures {
     /// relay that the integration step puts on `PATH` as `ssh` forwards; only
     /// image reads use it there, because a managed gateway needs a local engine.
     pub async fn start() -> Self {
-        let gateway = openshell::Fixture::start().await;
+        let gateways = GatewayListeners::start().await;
         let mut shared = Shared {
-            gateway: gateway.state.clone(),
-            gateway_endpoint: gateway.endpoint.clone(),
+            gateway: gateways.state.clone(),
+            gateway_endpoint: gateways.plaintext.endpoint.clone(),
             ..Default::default()
         };
         // The engine serves through `shared`, which holds the engine's endpoint.
@@ -409,26 +543,36 @@ impl Fixtures {
         Self {
             control: control.endpoint.clone(),
             shared,
-            _servers: (gateway, engine, upstream, control),
+            gateways,
+            _servers: (engine, upstream, control),
             socket,
         }
     }
 
+    /// Environment bindings for an external gateway's declared TLS files, so
+    /// scenarios exercise real CA verification and mutual TLS against the
+    /// fixture listeners.
+    pub fn gateway_tls_environment(&self, document: &Document) -> BTreeMap<String, String> {
+        self.gateways.tls_environment(document)
+    }
+
     /// Point the gateway, any engine it names, and inference providers with an
     /// endpoint at the fixtures, keeping inference paths. An external gateway
-    /// loses its credential and TLS: the fixture serves plaintext gRPC.
+    /// keeps its declared credential and TLS references and dials the fixture
+    /// listener matching its TLS mode (mutual TLS, server TLS, or plaintext).
     pub fn redirect(&self, document: &mut Document) {
         let shared = &self.shared;
         // Managed Kubernetes plans keep their HTTPS tunnel target. Their
         // gateway read waits for installation; plan-only scenarios mock Helm
         // and do not connect to a cluster or the gateway.
-        if document.spec.gateway.as_kubernetes().is_none() {
+        if !matches!(document.spec.gateway, Gateway::External(_))
+            && document.spec.gateway.as_kubernetes().is_none()
+        {
             nemoclaw_e2e::point_gateway_at(document, &shared.gateway_endpoint);
         }
+        self.gateways.redirect_external(document);
         let (engine, endpoint) = match &mut document.spec.gateway {
             Gateway::External(gateway) => {
-                gateway.credential = None;
-                gateway.tls = None;
                 let engine = match &mut gateway.target {
                     ExternalTarget::Docker(engine) | ExternalTarget::Podman(engine) => {
                         Some(&mut engine.engine)
@@ -503,10 +647,11 @@ impl Fixtures {
         }
     }
 
-    /// Clear every fixture for the next scenario, which supplies these credentials.
-    pub fn reset(&self, credentials: BTreeMap<String, String>) {
+    /// Clear every fixture for the next scenario, which supplies these
+    /// credentials and optional gateway bearer token.
+    pub fn reset(&self, credentials: BTreeMap<String, String>, expected_bearer: Option<String>) {
         let shared = &self.shared;
-        *shared.gateway.lock().unwrap() = openshell::State::default();
+        self.gateways.reset(expected_bearer);
         *shared.engine.lock().unwrap() = docker_engine::Engine::default();
         shared.engine_requests.lock().unwrap().clear();
         shared.images.lock().unwrap().clear();

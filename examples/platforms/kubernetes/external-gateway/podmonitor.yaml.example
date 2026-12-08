@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Prometheus Operator PodMonitor for the OpenShell gateway's dedicated metrics
+# listener (port `metrics`, 9090 by default).
+#
+# Security note: by default (`metrics.tls.enabled: false`), port 9090 serves
+# plaintext unauthenticated HTTP. Keep `service.type: ClusterIP` and restrict
+# ingress to port 9090 with a NetworkPolicy allowing only your Prometheus pods,
+# or enable `metrics.tls` in the OpenShell chart and configure TLS on this
+# endpoint. Match `app.kubernetes.io/instance` to your Helm release name.
+
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: openshell-gateway
+  namespace: openshell
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openshell
+      app.kubernetes.io/instance: openshell
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

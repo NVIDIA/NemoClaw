@@ -18,8 +18,10 @@ The document's `spec.gateway.management` selects one of two cases:
 | What NemoClaw needs | A kubeconfig and an exact context, or the service account of the pod that runs NemoClaw, with rights in the namespace and on two cluster-wide objects | The gateway's endpoint, and a token and TLS material from the gateway operator, but no cluster access |
 | How people reach the agents | With the `oidc` profile, the OpenShell CLI and their own tokens; with `development`, not at all | An OpenShell CLI profile for the gateway, from the gateway operator |
 
-Choose a managed gateway when you can give NemoClaw access to a namespace and want it to install a gateway for this deployment.
-Choose an external gateway when a gateway operator already runs OpenShell at NemoClaw's pinned version, when NemoClaw must not hold cluster credentials, or when the gateway must sit behind a [Gateway API ingress](#reaching-an-external-gateway-through-an-ingress), which a managed gateway does not support ([current limits](../resources/limits.md#platforms-models-and-placement)).
+Choose an external gateway for production clusters: it separates gateway operations from deployment pipelines, runs without cluster credentials in NemoClaw, supports multi-replica high availability backed by PostgreSQL, automated certificate renewal through cert-manager, and [Gateway API ingress](#reaching-an-external-gateway-through-an-ingress) or OpenShift Routes.
+Start from [the HA external-gateway templates](../../examples/platforms/kubernetes/external-gateway/README.md) to install it.
+Choose a managed gateway for evaluation, development, or single-team clusters when you can give NemoClaw namespace access and want it to install a single-replica gateway for one deployment.
+A managed gateway does not support a Gateway API ingress or multi-replica PostgreSQL storage ([current limits](../resources/limits.md#platforms-models-and-placement)).
 
 ## Preparing for Either Gateway
 
@@ -370,6 +372,9 @@ Before the first plan, get the following from the gateway operator:
 | Token | For a gateway that authenticates with OIDC, an access token for its audience, with the role and scopes that [Preparing for Either Gateway](#preparing-for-either-gateway) lists. |
 | Cluster | Agent Sandbox, a StorageClass, and a network plugin that enforces NetworkPolicy, as [Preparing the Cluster](#preparing-the-cluster) describes, and room for the sandboxes, as [Sandbox Count and Cluster Size](#sandbox-count-and-cluster-size) describes. |
 | OpenShell settings | An external gateway takes no `spec.gateway.config`, so the gateway operator sets OpenShell's settings: `image_pull_secrets` for private agent images, `allow_driver_config` for sandboxes with `driverConfig`, `workspace_storage_class` for workspace claims, OIDC, and service routing. |
+| Availability | For production clusters, run at least two Deployment replicas (`workload.kind: deployment`, `replicaCount: 2`) backed by PostgreSQL (`server.externalDbSecret`), pod anti-affinity across nodes, and a `PodDisruptionBudget` (`minAvailable: 1`), as [the HA external-gateway templates](../../examples/platforms/kubernetes/external-gateway/README.md) show. |
+| Certificate renewal | Enable `certManager.enabled: true` with `serverIssuerRef` and `serverDnsNames` so cert-manager rotates gateway certificates automatically instead of leaving static Secrets from the chart's init Job. |
+| Metrics | The chart exposes `/metrics` on port `metrics` (`9090`) as plaintext unauthenticated HTTP by default. Keep `service.type: ClusterIP` and restrict scraping with a `NetworkPolicy`, or enable `metrics.tls`, and scrape it with a Prometheus `PodMonitor` ([example](../../examples/platforms/kubernetes/external-gateway/podmonitor.yaml.example)). |
 | OpenShell CLI profiles | A profile for each person who invokes agents, whose token carries the gateway's `admin_role` role, or its `user_role` role once a Platform Admin adds them to the deployment's workspace with `openshell workspace member add`. NemoClaw's `credential` and `tls` references do not configure the CLI. Without a profile, create one with an OpenShell CLI at the gateway's version: put the operator's CA, if any, in `${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/NAME/mtls/ca.crt`, then run `openshell gateway add` with the endpoint and the issuer, as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows for a managed gateway. |
 
 ### Connecting to the External Gateway

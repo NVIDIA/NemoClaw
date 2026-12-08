@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Keeps at least one OpenShell gateway replica available during voluntary node
+# drains and upgrades. Match `app.kubernetes.io/instance` to your Helm release
+# name if you did not install the release as `openshell`.
+
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: openshell-gateway
+  namespace: openshell
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: openshell
+      app.kubernetes.io/instance: openshell

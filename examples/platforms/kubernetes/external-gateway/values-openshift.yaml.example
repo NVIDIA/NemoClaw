@@ -1,0 +1,50 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# OpenShift overlay for an operator-managed high-availability OpenShell gateway.
+# Pass after values.yaml:
+#   helm upgrade --install openshell oci://ghcr.io/nvidia/openshell/charts/openshell \
+#     --version 0.0.48 -n openshell -f values.yaml -f values-openshift.yaml
+#
+# OpenShift assigns UIDs and fsGroup per project under the `restricted-v2` SCC
+# and exposes the gateway through a TLS-passthrough Route, which lets the
+# gateway terminate its own TLS (and optional mTLS) without a Gateway API proxy.
+#
+# Copy to values-openshift.yaml and replace `openshiftRoute.host` and the
+# matching hostname in `certManager.serverDnsNames`.
+
+grpcRoute:
+  enabled: false
+
+openshiftRoute:
+  enabled: true
+  host: openshell.apps.example.com
+
+server:
+  disableTls: false
+  tls:
+    # A passthrough Route forwards client TLS directly to the gateway pod, so
+    # you can keep OIDC-only HTTPS (`enableMtls: false`) or turn on mTLS
+    # (`enableMtls: true`) for clients that present a client certificate.
+    enableMtls: false
+
+certManager:
+  serverDnsNames:
+    - openshell
+    - openshell.openshell.svc
+    - openshell.openshell.svc.cluster.local
+    - openshell.apps.example.com
+
+# Leave UID and fsGroup unset so OpenShift admission assigns the project's
+# restricted-v2 range to both gateway and supervisor pods.
+podSecurityContext:
+  fsGroup: null
+
+securityContext:
+  runAsUser: null
+
+supervisor:
+  podSecurityContext:
+    runAsUser: null
+    runAsGroup: null
+    fsGroup: null

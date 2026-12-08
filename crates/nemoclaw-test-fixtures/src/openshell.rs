@@ -195,6 +195,12 @@ impl Fixture {
         Self::start_with_tls(None).await
     }
     pub async fn start_with_tls(tls: Option<tonic::transport::ServerTlsConfig>) -> Self {
+        Self::start_with_state_and_tls(Arc::new(Mutex::new(State::default())), tls).await
+    }
+    pub async fn start_with_state_and_tls(
+        state: Arc<Mutex<State>>,
+        tls: Option<tonic::transport::ServerTlsConfig>,
+    ) -> Self {
         if tls.is_some() {
             let _ = rustls::crypto::ring::default_provider().install_default();
         }
@@ -204,7 +210,6 @@ impl Fixture {
             if tls.is_some() { "https" } else { "http" },
             listener.local_addr().unwrap()
         );
-        let state = Arc::new(Mutex::new(State::default()));
         let service = Service(state.clone());
         let task = tokio::spawn(async move {
             let mut server = tonic::transport::Server::builder();
