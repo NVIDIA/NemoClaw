@@ -6,7 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { extractInstallerPins } from "../../scripts/checks/extract-installer-pins.mts";
 import { v00116Pins } from "./openshell-release-fixtures";
-import { selectHistoricalGatewayProcessReader } from "./prepared-gateway-runtime";
+import {
+  selectHistoricalGatewayDriverDiscovery,
+  selectHistoricalGatewayProcessReader,
+} from "./prepared-gateway-runtime";
 
 export function npmReplacementFixtureVersion(source: string): string {
   const versions = new Set(
@@ -508,7 +511,7 @@ export function prepareReleaseFixtureRuntime(
   // its operational runtime bytes on the independently trusted historical template.
   // currentProcessReader selects the checkout's thread-group reader for 0.1.2 instead.
   const source = options.currentProcessReader
-    ? checkoutSource.replace(
+    ? selectHistoricalGatewayDriverDiscovery(checkoutSource).replace(
         /const QUALIFIED_STABLE_OPENSHELL_VERSION = "[0-9.]+";/,
         'const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.1.2";',
       )
@@ -637,7 +640,11 @@ export function supervisorV00116Fixtures(selected: {
   supervisorRuntime: string;
 }) {
   const pins = v00116Pins("installer");
-  const selectedPins = extractInstallerPins(selected.installer, {
+  const historicalInstaller = installerReleaseTemplate(selected.installer, "0.0.116").replace(
+    /^    v[0-9.]+:openshell-driver-[^\n]+\)\n      printf [^\n]+\n      ;;\n/gm,
+    "",
+  );
+  const selectedPins = extractInstallerPins(historicalInstaller, {
     functionName: "openshell_pinned_sha256",
     sourceLabel: "installer",
   });
@@ -656,10 +663,10 @@ export function supervisorV00116Fixtures(selected: {
     brevInstaller: restorePins(selected.brevInstaller)
       .replaceAll(selectedVersion, "0.0.116")
       .replaceAll("ai-openshell/openshell", "NVIDIA/OpenShell"),
-    installer: restorePins(installerReleaseTemplate(selected.installer, "0.0.116"))
+    installer: restorePins(historicalInstaller)
       .replaceAll(`VERSION="${selectedVersion}"`, 'VERSION="0.0.116"')
       .replaceAll(`v${selectedVersion}:`, "v0.0.116:"),
-    supervisorRuntime: selected.supervisorRuntime
+    supervisorRuntime: selectHistoricalGatewayDriverDiscovery(selected.supervisorRuntime)
       .replaceAll("quay.io/ai-openshell/supervisor", "ghcr.io/nvidia/openshell/supervisor")
       .replace(
         `const QUALIFIED_STABLE_OPENSHELL_VERSION = "${selectedVersion}";`,

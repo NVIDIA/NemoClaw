@@ -2953,8 +2953,8 @@ jobs:
               echo "ERROR: release tag is not a supported version identity: $release_tag" >&2
               exit 1
             fi
-          elif [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "ERROR: managed images may only be published from main or a v* release tag." >&2
+          elif [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/v0" ]; then
+            echo "ERROR: managed images may only be published from main, v0, or a v* release tag." >&2
             exit 1
           fi
 
@@ -3135,8 +3135,8 @@ jobs:
               echo "ERROR: release tag is not a supported version identity: $expected_release" >&2
               exit 1
             fi
-          elif [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "ERROR: managed images may only be promoted from main or a v* release tag." >&2
+          elif [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/v0" ]; then
+            echo "ERROR: managed images may only be promoted from main, v0, or a v* release tag." >&2
             exit 1
           fi
 

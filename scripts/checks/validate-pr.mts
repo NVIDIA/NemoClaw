@@ -33,19 +33,10 @@ export function validatePr(
       config,
       readOnlyHookConfiguration(readFileSync(path.join(root, ".pre-commit-config.yaml"), "utf8")),
     );
-    const prek = [
-      "prek",
-      "--config",
-      config,
-      "run",
-      "--from-ref",
-      "origin/main",
-      "--to-ref",
-      "HEAD",
-    ];
+    const prek = ["prek", "--config", config, "run", "--from-ref", "origin/v0", "--to-ref", "HEAD"];
     const checks = [
       [...prek, "--stage", "pre-commit"],
-      ["commitlint", "--from", "origin/main", "--to", "HEAD"],
+      ["commitlint", "--from", "origin/v0", "--to", "HEAD"],
     ];
     for (const args of checks) {
       const result = execute("npx", ["--no-install", ...args]);

@@ -36,7 +36,7 @@ describe("portable profile rootless runtime workflow", () => {
     );
 
     expect(Object.keys(workflow.on).sort()).toEqual(["pull_request", "push", "workflow_dispatch"]);
-    expect(workflow.on.push.branches).toEqual(["main"]);
+    expect(workflow.on.push.branches).toEqual(["main", "v0"]);
     expect(install).toMatchObject({
       if: "github.event_name != 'workflow_dispatch'",
       run: "npm ci --ignore-scripts --no-audit --no-fund",
@@ -704,7 +704,9 @@ ${serviceIdentityCheck}`,
     expect(checkout?.with?.ref).toBe(revisionExpression);
     expect(upload?.if).toBe("always()");
     expect(upload?.with?.name).toContain(revisionExpression);
-    expect(workflow.jobs["portable-launch"]?.if).toBe("${{ github.ref == 'refs/heads/main' }}");
+    expect(workflow.jobs["portable-launch"]?.if).toBe(
+      "${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}",
+    );
     expect(workflow.jobs["portable-launch"]?.["timeout-minutes"]).toBe(135);
     expect(liveSource).toContain('run("git", ["rev-parse", "HEAD"])');
     expect(liveSource).toContain('"network", "rm", disposableNetworkId');

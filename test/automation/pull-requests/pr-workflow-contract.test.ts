@@ -824,7 +824,7 @@ printf '%s  %s\\n' '6bf226944684f56c84dd014e8b979d27425c0148f61b3bd99bcc6f39e9dc
   it("keeps package access out of pull request controlled execution", () => {
     expect(sdkPackageJob.permissions).toEqual({ contents: "read", packages: "read" });
     expect(sdkPackageJob.if).toBe(
-      "github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main'",
+      "github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')",
     );
     expect(
       requiredWorkflowStep(sdkPackageJob, "Checkout trusted package verifier").with,

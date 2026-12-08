@@ -334,6 +334,114 @@ describe("runSandboxDoctor flow", () => {
     delete require.cache[requireDist.resolve(doctorModulePath)];
   });
 
+  const museProfile = (presetId: string) => ({
+    schemaVersion: 1,
+    catalogDigest: `sha256:${"a".repeat(64)}`,
+    preset: {
+      id: presetId,
+      digest: `sha256:${"b".repeat(64)}`,
+      supportState: "experimental",
+      displayName: "Muse",
+    },
+    recipe: { id: "muse-recipe", digest: `sha256:${"c".repeat(64)}`, backend: "vllm" },
+    model: { id: "Inferact/Muse-Glimmer-30B-NVFP4-W4A4", revision: "revision" },
+    runtimeImage: null,
+    estimatedImageDownloadBytes: null,
+    estimatedModelDownloadBytes: null,
+  });
+  const sparkMuseProfile = "vllm.dgx-spark-gb10.single.muse-glimmer-30b-nvfp4-w4a4";
+  const museEntry = {
+    model: "muse-glimmer",
+    toolDisclosure: "direct",
+    servingProfileProvenance: museProfile(sparkMuseProfile),
+  };
+
+  it.each([sparkMuseProfile, "vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4"])(
+    "warns about recorded direct disclosure for %s (#14065)",
+    async (presetId) => {
+      const harness = createDoctorHarness("vllm-local", {
+        registryOverrides: { ...museEntry, servingProfileProvenance: museProfile(presetId) },
+      });
+
+      const report = await harness.runSandboxDoctor("alpha", ["--json"], { quietJson: true });
+
+      expect(report?.checks).toContainEqual({
+        group: "Inference",
+        label: "Muse tool disclosure",
+        status: "warn",
+        detail: expect.stringContaining(
+          "Recorded direct tool disclosure can leave too little response budget",
+        ),
+        hint: expect.stringContaining("nemoclaw alpha rebuild --tool-disclosure progressive"),
+      });
+    },
+  );
+
+  it.each([undefined, null, ""])(
+    "warns for a legacy OpenClaw entry with recorded agent %s (#14065)",
+    async (agent) => {
+      const harness = createDoctorHarness("vllm-local", {
+        registryOverrides: { ...museEntry, agent },
+      });
+
+      const report = await harness.runSandboxDoctor("alpha", ["--json"], { quietJson: true });
+
+      expect(report?.checks).toContainEqual(
+        expect.objectContaining({ label: "Muse tool disclosure", status: "warn" }),
+      );
+    },
+  );
+
+  it.each([
+    ["progressive disclosure", { toolDisclosure: "progressive" }],
+    ["unknown disclosure", { toolDisclosure: undefined }],
+    ["another agent", { agent: "hermes" }],
+    ["another provider", { provider: "ollama-local" }],
+    ["another model", { model: "another-model" }],
+    ["unknown profile", { servingProfileProvenance: undefined }],
+    ["another profile", { servingProfileProvenance: museProfile("another-profile") }],
+    [
+      "another backend",
+      {
+        servingProfileProvenance: {
+          ...museProfile(sparkMuseProfile),
+          recipe: { ...museProfile(sparkMuseProfile).recipe, backend: "install-llama-cpp" },
+        },
+      },
+    ],
+  ])("omits the Muse warning for %s (#14065)", async (_case, overrides) => {
+    const harness = createDoctorHarness("vllm-local", {
+      registryOverrides: { ...museEntry, ...overrides },
+    });
+
+    const report = await harness.runSandboxDoctor("alpha", ["--json"], { quietJson: true });
+
+    expect(report?.checks).not.toContainEqual(
+      expect.objectContaining({ label: "Muse tool disclosure" }),
+    );
+  });
+
+  it("keeps the Muse workaround explicit under doctor --fix (#14065)", async () => {
+    const harness = createDoctorHarness("vllm-local", { registryOverrides: museEntry });
+    const registry = requireDist("../../state/registry.js");
+    const register = vi.spyOn(registry, "registerSandbox");
+    const remove = vi.spyOn(registry, "removeSandbox");
+
+    await expect(harness.runSandboxDoctor("alpha", ["--fix"])).rejects.toThrow("process.exit(1)");
+
+    const output = harness.logSpy.mock.calls.flat().join("\n");
+    expect(output).toContain("nemoclaw alpha rebuild --tool-disclosure progressive");
+    expect(output).toContain(
+      "This recreates the sandbox. Then test a fresh chat. The generation failure remains unresolved.",
+    );
+    expect(harness.getSandboxSpy.mock.results[0]?.value.toolDisclosure).toBe("direct");
+    expect(register).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    expect(
+      harness.executeSandboxCommandForVerificationSpy.mock.calls.flat().join(" "),
+    ).not.toContain("rebuild");
+  });
+
   it.each(["pending", "configuring", "active"] as const)(
     "reports Hermes portable receipt phase %s without Docker or OpenClaw doctor work (#9203)",
     testTimeoutOptions(30_000),

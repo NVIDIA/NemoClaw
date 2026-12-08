@@ -7,6 +7,7 @@ on:
   push:
     branches:
       - main
+      - v0
     paths-ignore:
       - "docs/**"
       - "**/*.md"
@@ -181,7 +182,7 @@ jobs:
 
   macos-live-e2e:
     name: macOS live E2E
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}
     permissions:
       contents: read
       packages: read
@@ -424,7 +425,7 @@ jobs:
           Invoke-WslScript -Distro $env:WSL_DISTRO -User root -Script $script
 
       - name: Start the WSL container runtime
-        if: ${{ matrix.shard == 1 && github.ref == 'refs/heads/main' }}
+        if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}
         shell: powershell
         run: |
           . "$env:TRUSTED_WSL_HELPER"
@@ -461,7 +462,7 @@ jobs:
           }
 
       - name: Run WSL live E2E
-        if: ${{ matrix.shard == 1 && steps.wsl_docker.outputs.docker_ok == 'true' && github.ref == 'refs/heads/main' }}
+        if: ${{ matrix.shard == 1 && steps.wsl_docker.outputs.docker_ok == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}
         shell: powershell
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -500,10 +501,10 @@ jobs:
           Invoke-WslScript -Distro $env:WSL_DISTRO -User $env:WSL_TEST_USER -Script $script
 
       - name: Explain skipped WSL live E2E
-        if: ${{ matrix.shard == 1 && (steps.wsl_docker.outputs.docker_ok != 'true' || github.ref != 'refs/heads/main') }}
+        if: ${{ matrix.shard == 1 && (steps.wsl_docker.outputs.docker_ok != 'true' || (github.ref != 'refs/heads/main' && github.ref != 'refs/heads/v0')) }}
         shell: powershell
         run: |
-          if ($env:GITHUB_REF -ne 'refs/heads/main') {
+          if ($env:GITHUB_REF -ne 'refs/heads/main' -and $env:GITHUB_REF -ne 'refs/heads/v0') {
             Write-Host 'The WSL live E2E did not run because this workflow does not test main.'
           } else {
             Write-Host 'The WSL live E2E did not run because Docker is unavailable.'

@@ -104,6 +104,7 @@ on:
   push:
     branches:
       - main
+      - v0
     paths:
       - ".github/workflows/portable-profile-e2e.yaml"
       - "agents/hermes/Dockerfile"
@@ -310,7 +311,7 @@ jobs:
           retention-days: 14
 
   portable-launch:
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}
     runs-on: ubuntu-26.04
     # The live E2E has a 70m timeout; every other step shares the remaining job time.
     timeout-minutes: 135
