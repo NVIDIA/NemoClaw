@@ -14,7 +14,11 @@ export default async function run_github_cli(input: {
     throw new Error("GitHub CLI arguments must be bounded text without NUL bytes");
   if (input.args.reduce((total, arg) => total + arg.length, 0) > 262144)
     throw new Error("GitHub CLI arguments exceed the total size bound");
-  if (input.args.some((arg) => /^(?:-H|--header)$/u.test(arg) || /authorization\s*:/iu.test(arg)))
+  if (
+    input.args.some(
+      (arg) => /^(?:-H|--header(?:=|$))/u.test(arg) || /authorization\s*:/iu.test(arg),
+    )
+  )
     throw new Error("credential-bearing GitHub CLI arguments are not allowed");
   if (input.args.some((arg) => arg === "--hostname" || arg.startsWith("--hostname=")))
     throw new Error("GitHub hostname selection is not allowed");

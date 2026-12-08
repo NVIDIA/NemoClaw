@@ -27,6 +27,10 @@ try:
         os.close(parent)
         parent = child
     update = request.get("update")
+    if update:
+        replacement = update["after"].encode("utf-8")
+        if len(replacement) > 1024 * 1024:
+            raise ValueError("VM replacement exceeds size limit")
     flags = os.O_NOFOLLOW | os.O_NONBLOCK | (os.O_RDWR if update else os.O_RDONLY)
     try:
         fd = os.open(parts[-1], flags, dir_fd=parent)
@@ -37,18 +41,19 @@ try:
         if update["before"] is not None:
             raise ValueError("VM file disappeared before write")
         fd = os.open(parts[-1], flags | os.O_CREAT | os.O_EXCL, 0o644, dir_fd=parent)
-    with os.fdopen(fd, "r+" if update else "r") as stream:
+    with os.fdopen(fd, "r+b" if update else "rb") as stream:
         info = os.fstat(stream.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("VM target must be a regular single-link file")
-        current = stream.read(1024 * 1024 + 1)
-        if len(current) > 1024 * 1024:
+        content = stream.read(1024 * 1024 + 1)
+        if len(content) > 1024 * 1024:
             raise ValueError("VM file exceeds size limit")
+        current = content.decode("utf-8")
         if update:
             if current != (update["before"] or ""):
                 raise ValueError("VM file changed before write")
             stream.seek(0)
-            stream.write(update["after"])
+            stream.write(replacement)
             stream.truncate()
             stream.flush()
             os.fsync(stream.fileno())
@@ -61,7 +66,8 @@ finally:
       input: JSON.stringify({ path: filePath, update }),
       encoding: "utf8",
       timeout: 10_000,
-      maxBuffer: 2 * 1024 * 1024,
+      // JSON can expand one input byte into a six-character Unicode escape.
+      maxBuffer: 6 * 1024 * 1024 + 1024,
     },
   );
   if (result.error || result.status !== 0) {

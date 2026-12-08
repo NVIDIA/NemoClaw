@@ -13,6 +13,8 @@ vi.mock("../../adapters/openshell/runtime", () => ({
   captureOpenshell: vi.fn(),
 }));
 
+import { accessVmFile } from "../../adapters/fs/vm-file-access";
+
 import { applyOpenShellVmDnsMonkeypatch, shouldApplyVmDnsMonkeypatch } from "./vm-dns-monkeypatch";
 
 const tempDirs: string[] = [];
@@ -96,6 +98,33 @@ describe("OpenShell VM DNS monkeypatch", () => {
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual({ before: "before", after: "after" });
     expect(fs.existsSync(marker)).toBe(false);
+  });
+
+  it.each(["é", "\u0001"])("reads a byte-limited VM file containing %j", (character) => {
+    const target = path.join(fs.realpathSync(makeTempDir()), "resolver");
+    const content = character.repeat((1024 * 1024) / Buffer.byteLength(character));
+    fs.writeFileSync(target, content);
+    expect(accessVmFile(target)).toBe(content);
+    accessVmFile(target, { before: content, after: "updated\r\n" });
+    expect(accessVmFile(target)).toBe("updated\r\n");
+  });
+
+  it("rejects oversized UTF-8 reads and replacements without changing existing data", () => {
+    const target = path.join(fs.realpathSync(makeTempDir()), "resolver");
+    const oversized = "é".repeat(512 * 1024 + 1);
+    fs.writeFileSync(target, oversized);
+    expect(() => accessVmFile(target)).toThrow("VM file exceeds size limit");
+    expect(fs.readFileSync(target, "utf8")).toBe(oversized);
+    fs.writeFileSync(target, "original");
+    expect(() => accessVmFile(target, { before: "original", after: oversized })).toThrow(
+      "VM replacement exceeds size limit",
+    );
+    expect(fs.readFileSync(target, "utf8")).toBe("original");
+    fs.unlinkSync(target);
+    expect(() => accessVmFile(target, { before: null, after: oversized })).toThrow(
+      "VM replacement exceeds size limit",
+    );
+    expect(fs.existsSync(target)).toBe(false);
   });
 
   it("does not attempt non-VM sandboxes", () => {

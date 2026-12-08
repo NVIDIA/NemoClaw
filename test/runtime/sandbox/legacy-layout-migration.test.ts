@@ -263,6 +263,111 @@ if ${opts.missingSandboxGroup ? "True" : "False"}:
     }
   });
 
+  it.each(["openclaw", "hermes"] as const)(
+    "%s completes migration when a directory blocks the completion marker",
+    (entrypoint) => {
+      const fixture = fs.realpathSync(
+        fs.mkdtempSync(path.join(os.tmpdir(), "migration-sentinel-")),
+      );
+      try {
+        const config = path.join(fixture, "config");
+        const data = path.join(fixture, "data");
+        fs.mkdirSync(path.join(config, ".migration-complete"), { recursive: true });
+        fs.writeFileSync(path.join(config, ".migration-complete", "keep"), "unchanged");
+        fs.mkdirSync(path.join(data, "workspace"), { recursive: true });
+        fs.writeFileSync(path.join(data, "workspace", "note"), "legacy");
+        fs.symlinkSync(path.join(data, "workspace"), path.join(config, "workspace"));
+        const result = runMigration(config, data, { entrypoint });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stderr).toContain(
+          "legacy state migrated; completion marker could not be written",
+        );
+        expect(fs.existsSync(data)).toBe(false);
+        expect(fs.readFileSync(path.join(config, "workspace", "note"), "utf8")).toBe("legacy");
+        expect(fs.readFileSync(path.join(config, ".migration-complete", "keep"), "utf8")).toBe(
+          "unchanged",
+        );
+        const restart = spawnSync(
+          "python3",
+          [
+            "-I",
+            path.join(APPROVAL_POLICY_DIR, "migrate-legacy-layout.py"),
+            config,
+            data,
+            entrypoint,
+          ],
+          { encoding: "utf8", timeout: 5000 },
+        );
+        expect(restart.status, restart.stderr).toBe(0);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("rejects non-root startup after interrupted copying and preserves both data trees", () => {
+    const fixture = fs.realpathSync(
+      fs.mkdtempSync(path.join(os.tmpdir(), "migration-interrupted-")),
+    );
+    try {
+      const result = spawnSync(
+        "python3",
+        [
+          "-I",
+          "-c",
+          `
+import os, pathlib, runpy, sys
+from unittest.mock import patch
+module = runpy.run_path(sys.argv[1])
+root = pathlib.Path(sys.argv[2])
+source, target = root / "data", root / "config"
+(source / "workspace").mkdir(parents=True)
+(source / "workspace" / "note").write_text("legacy")
+target.mkdir()
+a = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
+b = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+original = module["publish"]
+def interrupt_copy(*args, **kwargs):
+    original(*args, **kwargs)
+    raise InterruptedError("copy interrupted")
+module["merge"].__globals__["publish"] = interrupt_copy
+try:
+    try:
+        module["merge"](a, b, (os.geteuid(), os.getegid()), str(source), str(target), [], "openclaw")
+    except InterruptedError:
+        pass
+    else:
+        raise AssertionError("missing interruption")
+    assert (target / "workspace").stat().st_mode & 0o777 == 0o700
+    # Exercise admission independently of the test runner's host UID.
+    with patch("os.geteuid", return_value=12345):
+        try:
+            module["migrate"](str(target), str(source))
+        except ValueError as error:
+            assert "root entrypoint before non-root startup" in str(error), str(error)
+        else:
+            raise AssertionError("non-root retry was accepted")
+    assert (source / "workspace" / "note").read_text() == "legacy"
+    assert (target / "workspace" / "note").read_text() == "legacy"
+    assert not (target / ".migration-complete").exists()
+finally:
+    os.close(a)
+    os.close(b)
+`,
+          path.join(APPROVAL_POLICY_DIR, "migrate-legacy-layout.py"),
+          fixture,
+        ],
+        {
+          encoding: "utf8",
+          timeout: 5000,
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   function runtimeFixture() {
     const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-runtime-")));
     const config = path.join(fixture, "config");

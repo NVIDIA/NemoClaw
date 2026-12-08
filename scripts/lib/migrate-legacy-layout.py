@@ -269,7 +269,12 @@ def migrate(config_path, data_path, agent="openclaw"):
         finally:
             os.close(source)
         os.rmdir(os.path.basename(data_path), dir_fd=parent)
-        publish(config, ".migration-complete", ("migrated=" + datetime.datetime.now(datetime.timezone.utc).isoformat() + "\n").encode(), 0o444)
+        # The marker is diagnostic; source removal establishes completion.
+        # A sandbox-controlled marker must not fail an already completed move.
+        try:
+            publish(config, ".migration-complete", ("migrated=" + datetime.datetime.now(datetime.timezone.utc).isoformat() + "\n").encode(), 0o444)
+        except OSError:
+            print("[migration] legacy state migrated; completion marker could not be written", file=sys.stderr)
     finally:
         os.close(parent)
         if config is not None:
@@ -280,4 +285,4 @@ if __name__ == "__main__":
     try:
         migrate(sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "openclaw")
     except (OSError, ValueError, KeyError) as error:
-        sys.exit(f"[migration] cannot safely migrate legacy state: {error}; rebuild or recreate the sandbox")
+        sys.exit(f"[migration] cannot safely migrate legacy state: {error}; preserve the data and retry the root entrypoint after resolving the reported error")
