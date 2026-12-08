@@ -1424,3 +1424,112 @@ async fn a_sandbox_startup_failure_is_reported_safely_retained_and_recovered() {
     assert!(fixture_state.providers.is_empty());
     assert!(fixture_state.sandboxes.is_empty());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE; isolated gateway fixture"]
+async fn restoring_only_needed_state_files_into_an_empty_directory_plans_no_changes() {
+    let bundle = PathBuf::from(std::env::var_os("NEMOCLAW_TEST_BUNDLE").unwrap());
+    let workspace = tempfile::tempdir().unwrap();
+    let original_state = workspace.path().join("original");
+    let restored_state = workspace.path().join("restored");
+    let fixture = Fixture::start().await;
+
+    let mut document = Document::parse(
+        include_str!("../../../../nemoclaw-sdk/tests/fixtures/config/local.yaml").as_bytes(),
+    )
+    .unwrap();
+    nemoclaw_e2e::point_gateway_at(&mut document, &fixture.endpoint);
+    let _image_engine = nemoclaw_e2e::image_runtime::engine(&mut document).await;
+    let cancel = CancellationToken::new();
+
+    // Apply once, then update metadata so intent.json.backup and
+    // terraform.tfstate.backup exist alongside generated files.
+    let original = Deployment::new(&original_state, &bundle);
+    original.apply(&document, &cancel).await.unwrap();
+    document.metadata.name = "restored-local-agent".into();
+    original.apply(&document, &cancel).await.unwrap();
+    // Add synthetic support diagnostics to confirm restoring omits them.
+    fs::create_dir_all(original_state.join("diagnostics")).unwrap();
+    fs::write(
+        original_state.join("diagnostics/provider.log"),
+        b"diagnostic",
+    )
+    .unwrap();
+
+    for generated in [
+        "main.tf.json",
+        "providers.tfrc",
+        ".terraform.lock.hcl",
+        "deployment.lock",
+        "intent.json.backup",
+    ] {
+        assert!(
+            original_state.join(generated).exists(),
+            "expected {generated} in original state directory"
+        );
+    }
+
+    // Copy only the files documented under "Needed to Restore" into an empty
+    // directory: intent.json, terraform.tfstate, and helm-recovery.json /
+    // kubernetes/ when present.
+    fs::create_dir_all(&restored_state).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&restored_state, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for required in ["intent.json", "terraform.tfstate"] {
+        fs::copy(original_state.join(required), restored_state.join(required)).unwrap();
+    }
+    if original_state.join("helm-recovery.json").is_file() {
+        fs::copy(
+            original_state.join("helm-recovery.json"),
+            restored_state.join("helm-recovery.json"),
+        )
+        .unwrap();
+    }
+
+    let effects = fixture.state.lock().unwrap().effects;
+    let restored = Deployment::new(&restored_state, &bundle);
+    let plan = restored.plan(&document, &cancel).await.unwrap();
+    assert_eq!(
+        plan.outcome,
+        nemoclaw_sdk::Outcome::Planned,
+        "restored plan must succeed"
+    );
+    assert!(
+        plan.deferred.is_empty(),
+        "restored plan must not defer checks: {:?}",
+        plan.deferred
+    );
+    assert!(
+        plan.changes.is_empty(),
+        "expected no planned changes after restore, got: {:?}",
+        plan.changes
+    );
+    assert_eq!(
+        fixture.state.lock().unwrap().effects,
+        effects,
+        "planning a restored state directory must not mutate the gateway"
+    );
+    for rebuilt in [
+        "main.tf.json",
+        "providers.tfrc",
+        ".terraform.lock.hcl",
+        "deployment.lock",
+    ] {
+        assert!(
+            restored_state.join(rebuilt).exists(),
+            "expected NemoClaw to recreate {rebuilt} in restored directory"
+        );
+    }
+
+    // Retire the old directory and verify destroy succeeds from the restored copy.
+    fs::remove_dir_all(&original_state).unwrap();
+    let destroyed = restored.destroy(&cancel).await.unwrap();
+    assert_eq!(destroyed.outcome, Outcome::Destroyed);
+    let fixture_state = fixture.state.lock().unwrap();
+    assert!(fixture_state.workspaces.is_empty());
+    assert!(fixture_state.providers.is_empty());
+    assert!(fixture_state.sandboxes.is_empty());
+}
