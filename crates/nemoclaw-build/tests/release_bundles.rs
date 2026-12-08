@@ -74,7 +74,7 @@ case "$command$endpoint" in
   api\ repos/NVIDIA/NemoClaw/actions/runs/*)
     run=${endpoint##*/}
     respond "run-$run"
-    jq --argjson run "$run" '.[] | select(.databaseId == $run) | {status: "completed", conclusion}' \
+    jq --argjson run "$run" --arg sha "$GITHUB_SHA" '.[] | select(.databaseId == $run) | {status: "completed", conclusion, run_attempt: 1, head_sha: $sha, head_branch: .headBranch, event}' \
       "$FAKE_GITHUB/runs.json" | jq -r "$filter"
     exit 0 ;;
 esac

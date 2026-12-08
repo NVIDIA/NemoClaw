@@ -16,6 +16,7 @@ pub mod hcl_cases;
 pub mod helm_provider;
 pub mod images;
 pub mod release_assessment;
+pub mod release_evidence;
 #[cfg(feature = "sdk")]
 pub mod release_notes;
 pub mod release_pins;

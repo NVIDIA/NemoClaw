@@ -74,8 +74,8 @@ retry="Rerun all of its jobs with 'gh run rerun $run --repo $GITHUB_REPOSITORY',
 # The job's timeout bounds how long this waits for CI to finish.
 while :; do
   read_github "the status of $source" api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
-    --jq '"\(.status) \(.conclusion)"'
-  read -r status conclusion <<< "$answer"
+    --jq '[.status // "", .conclusion // "", (.run_attempt // 1 | tostring), .head_sha // "", .head_branch // "", .event // ""] | join("|")'
+  IFS='|' read -r status conclusion run_attempt head_sha head_branch event <<< "$answer"
   if [ "$status" = completed ]; then
     break
   fi
@@ -91,20 +91,25 @@ read_github "the artifacts of $source" api --paginate \
 artifacts=$answer
 ids=
 missing=
+bundle_attempts='{}'
 for platform in linux_arm64 linux_amd64 darwin_arm64 windows_amd64; do
   # A rerun bundle job uploads its own attempt's bundle, named after the
   # attempt; take the latest.
   prefix="bundle-$platform-$GITHUB_SHA-"
-  id=$(printf '%s\n' "$artifacts" | awk -v prefix="$prefix" '
+  selected=$(printf '%s\n' "$artifacts" | awk -v prefix="$prefix" '
     index($1, prefix) == 1 && substr($1, length(prefix) + 1) ~ /^[0-9]+$/ {
       print substr($1, length(prefix) + 1), $2
-    }' | sort -n | tail -n 1 | cut -d ' ' -f 2)
-  if [ -z "$id" ]; then
+    }' | sort -n | tail -n 1)
+  read -r attempt id <<< "$selected"
+  if [ -z "${id:-}" ]; then
     missing="$missing $platform"
     continue
   fi
   echo "$platform=$id" >> "$GITHUB_OUTPUT"
   ids="$ids${ids:+,}$id"
+  bundle_attempts=$(jq -cn --argjson current "$bundle_attempts" --arg platform "$platform" \
+    --argjson artifact_id "$id" --argjson attempt "$attempt" \
+    '$current + {($platform): {artifact_id: $artifact_id, attempt: $attempt}}')
 done
 if [ -n "$missing" ]; then
   echo "::error::$source no longer has the bundle for:$missing. CI keeps a run's bundles for 7 days. $retry"
@@ -114,4 +119,10 @@ fi
   echo "run=$run"
   echo "source=$source"
   echo "ids=$ids"
+  echo "run_attempt=$run_attempt"
+  echo "conclusion=$conclusion"
+  echo "head_sha=${head_sha:-$GITHUB_SHA}"
+  echo "head_branch=${head_branch:-$GITHUB_REF_NAME}"
+  echo "event=${event:-push}"
+  echo "bundle_attempts=$bundle_attempts"
 } >> "$GITHUB_OUTPUT"

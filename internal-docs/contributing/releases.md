@@ -161,9 +161,19 @@ It records:
 - `signing`: whether the release required signing, which of `darwin_arm64` and `windows_amd64` are unsigned, and the exception's reason, if one applied.
 - `archives`: each archive's SHA-256, the programs NVIDIA signed in it with their SHA-256, and the output of the signing job's signature checks.
 - `installers`: each attached installer's platform, file name, and SHA-256, whether it's signed, and the output of its signature checks; empty when the release has no installer.
-- `verification`: the output of `sha256sum --check --strict SHA256SUMS` over the final archives. Before it publishes a final release, the workflow adds the output of `gh attestation verify` for each archive and `SHA256SUMS`.
+- `verification`: the output of `sha256sum --check --strict SHA256SUMS` over the final archives. Before it publishes a final release, the workflow adds the output of `gh attestation verify` for each archive, installer, and `SHA256SUMS`.
+- `artifact_readiness`: a public artifact qualification and preparation summary bound to the candidate commit, release tag, final version, trusted controller revision, staging run attempt, and immutable artifact checksums (`SHA256SUMS`, `version-pins.json`, `inventory.json`, `versions.json`, archives, and installers).
 
-[`record-cli-signing.sh`](../../.github/scripts/record-cli-signing.sh) applies the signing rule and writes the record.
+[`record-cli-signing.sh`](../../.github/scripts/record-cli-signing.sh) applies the signing rule and writes the initial record.
+After staging checks the preflight identity and writes `version-pins.json`, `nemoclaw-build release-evidence record` expands `release-evidence.json` with `artifact_readiness` from an explicit allowlist of non-scanning inputs and appends the matching Markdown summary (without private candidate image digests) to the workflow run summary.
+Before publishing a final release, the `release` job verifies each archive, installer, and `SHA256SUMS` attestation and runs `nemoclaw-build release-evidence update-attestations` from the trusted controller checkout, transitioning `attestation_verification` from `pending` to `passed` only when every expected file's attestation verifies and the bound identities still match.
+
+`artifact_readiness` reports explicit statuses (`passed`, `pending`, `missing`, `failed`, `unknown`, `invalidated`, `not_applicable`, and `not_implemented`) across six sections: `qualification`, `preflight`, `artifact_preparation`, `signing`, `checksum_verification`, and `attestation_verification`.
+Missing evidence or mismatched source, artifact, or controller identities invalidate the receipt instead of reporting `passed`.
+`artifact_readiness` covers artifact qualification and preparation only and does not claim comprehensive release readiness or authorize publication; protected security assessment (`gate.json`, `assessment.json`, `assessment.sarif`, vulnerability findings, scanner metadata, and exception policy decisions) remains in its separate private path and is excluded from both `release-evidence.json` and the workflow summary.
+
+- **Early publication preflight ([#15091](https://github.com/NVIDIA/NemoClaw/issues/15091)):** integrated via the `preflight` job and staging identity verification; `sections.preflight` binds the controller revision, candidate commit, image source commit, final tag, `versions.json` SHA-256, run attempt, and checked-inputs SHA-256. Callers without preflight support can represent the capability explicitly as `not_implemented`.
+- **RC qualification reuse ([#15090](https://github.com/NVIDIA/NemoClaw/issues/15090)):** not yet active in `release.yml`, which currently records `qualification.mode = "current_tag_run"` from `find-cli-bundles.sh`. The receipt schema also supports `qualification.mode = "reused_rc"`, binding a reused release candidate's qualifying run and `image_source_commit` separately from the current tag's final-artifact build and invalidating expired or mismatched reuse evidence.
 
 ### Program Inventory
 

@@ -121,5 +121,5 @@ platforms=${platforms% and }
     echo "This release has no Windows installer: staging builds it only when the Windows executables are signed."
   fi
   echo
-  echo "\`release-evidence.json\` records the signing decision, each signed executable with its SHA-256, and the output of the signature and checksum checks."
+  echo "\`release-evidence.json\` records the signing decision, each signed executable with its SHA-256, the output of the signature and checksum checks, and the public artifact-readiness summary."
 } > "$notes"

@@ -70,6 +70,11 @@ enum Action {
         #[arg(long)]
         source_revision: String,
     },
+    /// Expand release-evidence.json with a public artifact-readiness summary.
+    ReleaseEvidence {
+        #[command(subcommand)]
+        action: ReleaseEvidenceAction,
+    },
     /// Check public release metadata and immutable monitoring inputs.
     ReleaseMonitorVerify {
         #[arg(long)]
@@ -252,6 +257,73 @@ enum ChangedWorkflow {
     /// revision affect, as JSON with the analyzed commit and each case's reason.
     Cases,
 }
+#[derive(Subcommand)]
+enum ReleaseEvidenceAction {
+    /// Expand release-evidence.json with artifact_readiness from an allowlisted
+    /// non-scanning JSON input and optionally render the Markdown summary.
+    Record {
+        /// Path to release-evidence.json written by record-cli-signing.sh.
+        #[arg(long)]
+        evidence: PathBuf,
+        /// Path to allowlisted non-scanning readiness input JSON.
+        #[arg(long)]
+        input: PathBuf,
+        /// Optional SHA256SUMS file to verify archive and installer checksums against.
+        #[arg(long)]
+        sha256sums: Option<PathBuf>,
+        /// Output path for expanded release-evidence.json (defaults to --evidence).
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Optional path to write the rendered public-safe Markdown summary.
+        #[arg(long)]
+        summary: Option<PathBuf>,
+        /// Exit nonzero unless artifact_readiness.status is passed or pending.
+        #[arg(long)]
+        require_staged_ready: bool,
+    },
+    /// Update attestation verification status in release-evidence.json before publication.
+    UpdateAttestations {
+        /// Path to expanded release-evidence.json with appended attestation checks.
+        #[arg(long)]
+        evidence: PathBuf,
+        /// Expected GitHub repository (owner/name).
+        #[arg(long)]
+        repository: String,
+        /// Expected release tag.
+        #[arg(long)]
+        version: String,
+        /// Expected candidate commit SHA.
+        #[arg(long)]
+        commit: String,
+        /// Expected trusted controller commit SHA.
+        #[arg(long)]
+        controller_revision: String,
+        /// Path to SHA256SUMS verified alongside the attested archives.
+        #[arg(long)]
+        sha256sums: PathBuf,
+        /// Result of the attestation workflow job (for example success).
+        #[arg(long)]
+        attest_result: String,
+        /// Output path for updated release-evidence.json (defaults to --evidence).
+        #[arg(long)]
+        output: Option<PathBuf>,
+        /// Optional path to write the rendered public-safe Markdown summary.
+        #[arg(long)]
+        summary: Option<PathBuf>,
+        /// Exit nonzero unless artifact_readiness.status is passed.
+        #[arg(long)]
+        require_passed: bool,
+    },
+    /// Render the public-safe Markdown summary from an expanded release-evidence.json.
+    RenderSummary {
+        /// Path to expanded release-evidence.json.
+        #[arg(long)]
+        evidence: PathBuf,
+        /// Optional output path (defaults to stdout).
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+}
 #[cfg(feature = "sdk")]
 #[derive(Subcommand)]
 enum FernAction {
@@ -399,6 +471,110 @@ fn cargo() -> Command {
         }
     }
     command
+}
+fn run_release_evidence(action: &ReleaseEvidenceAction) -> Result<()> {
+    use nemoclaw_build::release_evidence::{
+        self, ArtifactReadiness, ArtifactReadinessInput, AttestationUpdate, ReadinessStatus,
+    };
+    match action {
+        ReleaseEvidenceAction::Record {
+            evidence,
+            input,
+            sha256sums,
+            output,
+            summary,
+            require_staged_ready,
+        } => {
+            let evidence_bytes = fs::read(evidence)?;
+            let input_bytes = fs::read(input)?;
+            let input: ArtifactReadinessInput = serde_json::from_slice(&input_bytes)
+                .map_err(|error| format!("invalid release-evidence input: {error}"))?;
+            let sums_bytes = sha256sums.as_deref().map(fs::read).transpose()?;
+            let (doc, readiness) =
+                release_evidence::expand_evidence(&evidence_bytes, &input, sums_bytes.as_deref())?;
+            let out_path = output.as_deref().unwrap_or(evidence);
+            fs::write(
+                out_path,
+                format!(
+                    "{}
+",
+                    serde_json::to_string_pretty(&doc)?
+                ),
+            )?;
+            if let Some(summary_path) = summary {
+                fs::write(summary_path, release_evidence::render_summary(&readiness))?;
+            }
+            if *require_staged_ready && !readiness.status.is_staged_acceptable() {
+                return Err(format!(
+                    "artifact readiness is {}: {}",
+                    readiness.status.as_str(),
+                    readiness.reasons.join("; ")
+                )
+                .into());
+            }
+            Ok(())
+        }
+        ReleaseEvidenceAction::UpdateAttestations {
+            evidence,
+            repository,
+            version,
+            commit,
+            controller_revision,
+            sha256sums,
+            attest_result,
+            output,
+            summary,
+            require_passed,
+        } => {
+            let evidence_bytes = fs::read(evidence)?;
+            let sums_bytes = fs::read(sha256sums)?;
+            let update = AttestationUpdate {
+                repository,
+                version,
+                commit,
+                controller_revision,
+                sha256sums_bytes: &sums_bytes,
+                attest_result,
+            };
+            let (doc, readiness) = release_evidence::update_attestations(&evidence_bytes, &update)?;
+            let out_path = output.as_deref().unwrap_or(evidence);
+            fs::write(
+                out_path,
+                format!(
+                    "{}
+",
+                    serde_json::to_string_pretty(&doc)?
+                ),
+            )?;
+            if let Some(summary_path) = summary {
+                fs::write(summary_path, release_evidence::render_summary(&readiness))?;
+            }
+            if *require_passed && readiness.status != ReadinessStatus::Passed {
+                return Err(format!(
+                    "artifact readiness is {}: {}",
+                    readiness.status.as_str(),
+                    readiness.reasons.join("; ")
+                )
+                .into());
+            }
+            Ok(())
+        }
+        ReleaseEvidenceAction::RenderSummary { evidence, output } => {
+            let value: serde_json::Value = serde_json::from_slice(&fs::read(evidence)?)?;
+            let readiness: ArtifactReadiness = serde_json::from_value(
+                value
+                    .get("artifact_readiness")
+                    .cloned()
+                    .ok_or("release-evidence.json has no artifact_readiness section")?,
+            )?;
+            let rendered = release_evidence::render_summary(&readiness);
+            match output {
+                Some(path) => fs::write(path, rendered)?,
+                None => print!("{rendered}"),
+            }
+            Ok(())
+        }
+    }
 }
 fn run(command: &mut Command) -> Result<()> {
     if !command
@@ -716,6 +892,9 @@ async fn main() -> Result<()> {
         let catalog = assessment_cli::catalog(catalog, candidate_revision, source_revision)?;
         println!("{}", serde_json::to_string(&catalog)?);
         return Ok(());
+    }
+    if let Action::ReleaseEvidence { action } = &cli.command {
+        return run_release_evidence(action);
     }
     if let Action::ReleaseMonitorPlan { releases } = &cli.command {
         match assessment_cli::monitor_plan(releases) {
@@ -1137,6 +1316,7 @@ async fn main() -> Result<()> {
         | Action::ReleaseMonitorPlan { .. }
         | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }
+        | Action::ReleaseEvidence { .. }
         | Action::ReleaseMonitorVerify { .. }
         | Action::ReleaseAssess { .. }
         | Action::Images { .. }

@@ -165,6 +165,12 @@ jobs:
       ids: ${{ steps.find.outputs.ids }}
       darwin_arm64: ${{ steps.find.outputs.darwin_arm64 }}
       windows_amd64: ${{ steps.find.outputs.windows_amd64 }}
+      run_attempt: ${{ steps.find.outputs.run_attempt }}
+      conclusion: ${{ steps.find.outputs.conclusion }}
+      head_sha: ${{ steps.find.outputs.head_sha }}
+      head_branch: ${{ steps.find.outputs.head_branch }}
+      event: ${{ steps.find.outputs.event }}
+      bundle_attempts: ${{ steps.find.outputs.bundle_attempts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,6 +201,9 @@ jobs:
     outputs:
       names: ${{ steps.join.outputs.names }}
       identity: ${{ steps.pins.outputs.identity }}
+      versions_sha256: ${{ steps.pins.outputs.versions_sha256 }}
+      final_tag: ${{ steps.pins.outputs.final_tag }}
+      run_attempt: ${{ steps.pins.outputs.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -266,6 +275,7 @@ jobs:
           CONTROLLER: ${{ needs.security-controller.outputs.revision }}
           SOURCE: ${{ needs.select.outputs.source }}
           TAG: ${{ github.ref_name }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           dir="$RUNNER_TEMP/preflight"
           final=${TAG%%-*}
@@ -282,7 +292,11 @@ jobs:
             (cd "$dir/metadata" && sha256sum -- *.metadata.json)
           } > "$dir/identity"
           identity=$(sha256sum < "$dir/identity" | cut -d ' ' -f1)
+          versions_sha256=$(sha256sum < "$dir/versions.json" | cut -d ' ' -f1)
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
+          echo "versions_sha256=$versions_sha256" >> "$GITHUB_OUTPUT"
+          echo "final_tag=$final" >> "$GITHUB_OUTPUT"
+          echo "run_attempt=${RUN_ATTEMPT:-1}" >> "$GITHUB_OUTPUT"
       # Revisions and checksums only: a release candidate's digests stay private.
       - name: Record what the preflight checked
         if: always()
@@ -1133,6 +1147,7 @@ jobs:
       # The preflight checked the final pins of these images before anything was
       # signed; staging drafts only what it checked.
       - name: Require the images the preflight checked
+        id: preflight_check
         env:
           IDENTITY: ${{ needs.preflight.outputs.identity }}
           CHECKED: ${{ needs.preflight.outputs.names }}
@@ -1154,10 +1169,184 @@ jobs:
             (cd "$RUNNER_TEMP/bundles" && sha256sum -- *.metadata.json)
           } > "$dir/identity"
           identity=$(sha256sum < "$dir/identity" | cut -d ' ' -f1)
+          echo "identity=$identity" >> "$GITHUB_OUTPUT"
           if [ "$identity" != "$IDENTITY" ]; then
             echo "::error::Staging joined other images or metadata, or used other inputs, than the preflight checked. Rerun all of the release's jobs."
             exit 1
           fi
+      - name: Write the version pins
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cargo run --locked -q -p nemoclaw-build -- release-pins \
+            --versions versions.json --inventory "$RUNNER_TEMP/inventory.json" --tag "$TAG" \
+            --agent-metadata "$RUNNER_TEMP/bundles" > "$RUNNER_TEMP/version-pins.json"
+      # Public artifact-readiness summary only: construct from an explicit
+      # allowlist of non-scanning inputs, without merging security evidence.
+      - name: Record artifact readiness
+        env:
+          CONTROLLER_REVISION: ${{ needs.security-controller.outputs.revision }}
+          IMAGE_SOURCE: ${{ needs.select.outputs.source }}
+          IMAGES_REBUILT: ${{ needs.select.outputs.rebuild }}
+          SELECT_RESULT: ${{ needs.select.result }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          RUNTIMES_RESULT: ${{ needs.runtimes.result }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          PREFLIGHT_NAMES: ${{ needs.preflight.outputs.names }}
+          PREFLIGHT_IDENTITY: ${{ needs.preflight.outputs.identity }}
+          STAGING_PREFLIGHT_IDENTITY: ${{ steps.preflight_check.outputs.identity }}
+          PREFLIGHT_VERSIONS_SHA256: ${{ needs.preflight.outputs.versions_sha256 }}
+          PREFLIGHT_FINAL_TAG: ${{ needs.preflight.outputs.final_tag }}
+          PREFLIGHT_RUN_ATTEMPT: ${{ needs.preflight.outputs.run_attempt }}
+          BUNDLES_RUN_ID: ${{ needs.bundles.outputs.run }}
+          BUNDLES_RUN_ATTEMPT: ${{ needs.bundles.outputs.run_attempt }}
+          BUNDLES_SOURCE_URL: ${{ needs.bundles.outputs.source }}
+          BUNDLES_CONCLUSION: ${{ needs.bundles.outputs.conclusion }}
+          BUNDLES_HEAD_SHA: ${{ needs.bundles.outputs.head_sha }}
+          BUNDLES_HEAD_BRANCH: ${{ needs.bundles.outputs.head_branch }}
+          BUNDLES_EVENT: ${{ needs.bundles.outputs.event }}
+          BUNDLES_ATTEMPTS: ${{ needs.bundles.outputs.bundle_attempts }}
+          SIGN_WINDOWS_RESULT: ${{ needs.sign-windows.result }}
+          SIGN_MACOS_RESULT: ${{ needs.sign-macos.result }}
+          WINDOWS_INSTALLER_RESULT: ${{ needs.windows-installer.result }}
+          MACOS_INSTALLER_RESULT: ${{ needs.macos-installer.result }}
+          SIGN_MACOS_INSTALLER_RESULT: ${{ needs.sign-macos-installer.result }}
+        run: |
+          cli="$RUNNER_TEMP/cli-bundles"
+          inventory="$RUNNER_TEMP/inventory.json"
+          pins="$RUNNER_TEMP/version-pins.json"
+          versions_sha256=$(sha256sum < versions.json | cut -d ' ' -f1)
+          inventory_sha256=$(sha256sum < "$inventory" | cut -d ' ' -f1)
+          version_pins_sha256=$(sha256sum < "$pins" | cut -d ' ' -f1)
+          image_count=$(jq 'length' "$inventory")
+          shopt -s nullglob
+          metadata_files=("$RUNNER_TEMP/bundles"/*.metadata.json)
+          agent_metadata_count=${#metadata_files[@]}
+          checked_images=$(jq -cn --arg names "${PREFLIGHT_NAMES:-}" '$names | split(" ") | map(select(length > 0))')
+          bundles_attempts=${BUNDLES_ATTEMPTS:-}
+          [ -n "$bundles_attempts" ] || bundles_attempts='{}'
+          staging_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          jq -n \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg version "$GITHUB_REF_NAME" \
+            --arg commit "$GITHUB_SHA" \
+            --arg controller_revision "$CONTROLLER_REVISION" \
+            --arg staging_url "$staging_url" \
+            --argjson staging_run_id "$GITHUB_RUN_ID" \
+            --argjson staging_run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg bundles_url "$BUNDLES_SOURCE_URL" \
+            --argjson bundles_run_id "${BUNDLES_RUN_ID:-0}" \
+            --argjson bundles_run_attempt "${BUNDLES_RUN_ATTEMPT:-0}" \
+            --arg bundles_conclusion "${BUNDLES_CONCLUSION:-}" \
+            --arg bundles_head_sha "${BUNDLES_HEAD_SHA:-}" \
+            --arg bundles_head_branch "${BUNDLES_HEAD_BRANCH:-}" \
+            --arg bundles_event "${BUNDLES_EVENT:-}" \
+            --argjson bundles_attempts "$bundles_attempts" \
+            --arg image_source "$IMAGE_SOURCE" \
+            --argjson images_rebuilt "${IMAGES_REBUILT:-false}" \
+            --arg select_result "${SELECT_RESULT:-}" \
+            --arg build_result "${BUILD_RESULT:-}" \
+            --arg runtimes_result "${RUNTIMES_RESULT:-}" \
+            --arg preflight_result "${PREFLIGHT_RESULT:-}" \
+            --arg preflight_final_tag "${PREFLIGHT_FINAL_TAG:-}" \
+            --argjson preflight_run_attempt "${PREFLIGHT_RUN_ATTEMPT:-0}" \
+            --arg preflight_versions_sha256 "${PREFLIGHT_VERSIONS_SHA256:-}" \
+            --argjson checked_images "$checked_images" \
+            --arg preflight_identity "${PREFLIGHT_IDENTITY:-}" \
+            --arg staging_preflight_identity "${STAGING_PREFLIGHT_IDENTITY:-}" \
+            --argjson image_count "$image_count" \
+            --argjson agent_metadata_count "$agent_metadata_count" \
+            --arg inventory_sha256 "$inventory_sha256" \
+            --arg version_pins_sha256 "$version_pins_sha256" \
+            --arg versions_sha256 "$versions_sha256" \
+            --arg sign_windows "${SIGN_WINDOWS_RESULT:-}" \
+            --arg sign_macos "${SIGN_MACOS_RESULT:-}" \
+            --arg windows_installer "${WINDOWS_INSTALLER_RESULT:-}" \
+            --arg macos_installer "${MACOS_INSTALLER_RESULT:-}" \
+            --arg sign_macos_installer "${SIGN_MACOS_INSTALLER_RESULT:-}" \
+            '{
+              repository: $repository,
+              version: $version,
+              commit: $commit,
+              controller_revision: $controller_revision,
+              staging_run: {
+                url: $staging_url,
+                run_id: $staging_run_id,
+                run_attempt: $staging_run_attempt
+              },
+              qualification: {
+                mode: "current_tag_run",
+                source: {
+                  workflow: "CI / Bundle",
+                  run_id: (if $bundles_run_id > 0 then $bundles_run_id else null end),
+                  run_attempt: (if $bundles_run_attempt > 0 then $bundles_run_attempt else null end),
+                  url: (if $bundles_url != "" then $bundles_url else null end),
+                  event: (if $bundles_event != "" then $bundles_event else null end),
+                  git_ref: (if $bundles_head_branch != "" then $bundles_head_branch else null end),
+                  commit: (if $bundles_head_sha != "" then $bundles_head_sha else null end),
+                  conclusion: (if $bundles_conclusion != "" then $bundles_conclusion else null end),
+                  source_tag: (if $bundles_head_branch != "" then $bundles_head_branch else null end),
+                  image_source_commit: (if $image_source != "" then $image_source else null end)
+                },
+                final_artifact_build: {
+                  workflow: "CI / Bundle",
+                  run_id: (if $bundles_run_id > 0 then $bundles_run_id else null end),
+                  run_attempt: (if $bundles_run_attempt > 0 then $bundles_run_attempt else null end),
+                  url: (if $bundles_url != "" then $bundles_url else null end),
+                  event: (if $bundles_event != "" then $bundles_event else null end),
+                  git_ref: (if $bundles_head_branch != "" then $bundles_head_branch else null end),
+                  commit: (if $bundles_head_sha != "" then $bundles_head_sha else null end),
+                  conclusion: (if $bundles_conclusion != "" then $bundles_conclusion else null end),
+                  bundles: $bundles_attempts
+                },
+                reused_checks: [],
+                current_run_checks: ["cli_bundles", "unit", "contract", "integration", "live"]
+              },
+              preflight: {
+                job_result: (if $preflight_result != "" then $preflight_result else null end),
+                controller_revision: $controller_revision,
+                candidate_commit: $commit,
+                image_source_commit: (if $image_source != "" then $image_source else null end),
+                final_version: (if $preflight_final_tag != "" then $preflight_final_tag else null end),
+                run_attempt: (if $preflight_run_attempt > 0 then $preflight_run_attempt else null end),
+                versions_json_sha256: (if $preflight_versions_sha256 != "" then $preflight_versions_sha256 else null end),
+                checked_images: $checked_images,
+                preflight_identity_sha256: (if $preflight_identity != "" then $preflight_identity else null end),
+                staging_identity_sha256: (if $staging_preflight_identity != "" then $staging_preflight_identity else null end)
+              },
+              artifact_preparation: {
+                image_selection_job_result: (if $select_result != "" then $select_result else null end),
+                image_build_job_result: (if $build_result != "" then $build_result else null end),
+                runtime_images_job_result: (if $runtimes_result != "" then $runtimes_result else null end),
+                image_source_commit: (if $image_source != "" then $image_source else null end),
+                images_rebuilt: $images_rebuilt,
+                image_count: $image_count,
+                agent_metadata_count: $agent_metadata_count,
+                inventory_sha256: $inventory_sha256,
+                version_pins_sha256: $version_pins_sha256,
+                versions_json_sha256: $versions_sha256
+              },
+              signing_jobs: {
+                sign_windows: (if $sign_windows != "" then $sign_windows else null end),
+                sign_macos: (if $sign_macos != "" then $sign_macos else null end),
+                windows_installer: (if $windows_installer != "" then $windows_installer else null end),
+                macos_installer: (if $macos_installer != "" then $macos_installer else null end),
+                sign_macos_installer: (if $sign_macos_installer != "" then $sign_macos_installer else null end)
+              }
+            }' > "$RUNNER_TEMP/artifact-readiness-input.json"
+          set +e
+          cargo run --locked -q -p nemoclaw-build --no-default-features -- release-evidence record \
+            --evidence "$cli/release-evidence.json" \
+            --input "$RUNNER_TEMP/artifact-readiness-input.json" \
+            --sha256sums "$cli/SHA256SUMS" \
+            --summary "$RUNNER_TEMP/artifact-readiness.md" \
+            --require-staged-ready
+          status=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/artifact-readiness.md" ]; then
+            cat "$RUNNER_TEMP/artifact-readiness.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
       - name: Draft the release
         id: draft
         env:
@@ -1171,9 +1360,6 @@ jobs:
           inventory="$RUNNER_TEMP/inventory.json"
           cli="$RUNNER_TEMP/cli-bundles"
           pins="$RUNNER_TEMP/version-pins.json"
-          cargo run --locked -q -p nemoclaw-build -- release-pins \
-            --versions versions.json --inventory "$inventory" --tag "$TAG" \
-            --agent-metadata "$bundles" > "$pins"
           {
             echo
             echo '## Version pins'
@@ -1483,20 +1669,28 @@ jobs:
       checksums: ${{ needs.stage.outputs.cli_checksums }}
   release:
     name: Publish the release
-    needs: [assess, attest]
+    needs: [security-controller, assess, attest]
     if: >-
-      !cancelled() && needs.assess.result == 'success' && needs.attest.result == 'success'
+      !cancelled() && needs.security-controller.result == 'success' &&
+      needs.assess.result == 'success' && needs.attest.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       attestations: read
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.security-controller.outputs.revision }}
+          persist-credentials: false
       # The draft's archives and SHA256SUMS must be the attested ones; the
       # checks' output joins the release's evidence.
       - name: Verify the CLI archives' attestations
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          CANDIDATE_REVISION: ${{ github.sha }}
+          CONTROLLER_REVISION: ${{ needs.security-controller.outputs.revision }}
+          ATTEST_RESULT: ${{ needs.attest.result }}
         run: |
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           cli="$RUNNER_TEMP/cli"
@@ -1516,6 +1710,23 @@ jobs:
               '.verification += [{command: $command, output: $output[0]}]' release-evidence.json > evidence.next
             mv evidence.next release-evidence.json
           done
+          set +e
+          (cd "$GITHUB_WORKSPACE" && cargo run --locked -q --target-dir target/ci-runner -p nemoclaw-build --no-default-features -- release-evidence update-attestations \
+            --evidence "$cli/release-evidence.json" \
+            --repository "$GITHUB_REPOSITORY" \
+            --version "$TAG" \
+            --commit "$CANDIDATE_REVISION" \
+            --controller-revision "$CONTROLLER_REVISION" \
+            --sha256sums "$cli/SHA256SUMS" \
+            --attest-result "$ATTEST_RESULT" \
+            --summary "$RUNNER_TEMP/artifact-readiness.md" \
+            --require-passed)
+          status=$?
+          set -e
+          if [ -f "$RUNNER_TEMP/artifact-readiness.md" ]; then
+            cat "$RUNNER_TEMP/artifact-readiness.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          test "$status" -eq 0
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-evidence.json
       - name: Publish the draft
         env:

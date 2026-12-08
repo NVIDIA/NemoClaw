@@ -49,6 +49,8 @@ mod release_assessment;
 mod macos_signatures;
 #[cfg(all(target_os = "linux", feature = "sdk"))]
 mod release_bundles;
+#[path = "release_evidence.rs"]
+mod release_evidence;
 #[cfg(unix)]
 mod release_gate;
 #[path = "release_notes.rs"]
