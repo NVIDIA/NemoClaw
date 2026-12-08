@@ -16,6 +16,11 @@ Omitting `network`, or declaring `tier: isolated`, selects the image's advertise
 NemoClaw adds the declared inference endpoint grants, and each attached web search or API credential's profile grants its own endpoints, without granting general egress.
 Those grants use only the selected adapter's executable paths resolved during image assembly.
 
+## Using Literal IPv6 Endpoints
+
+In an inference provider's `endpoint` or an API integration's `endpoints`, enclose a literal IPv6 address in URL brackets, such as `http://[fd00::1]:11434/v1`.
+NemoClaw grants only that address as a `/128` destination, not its surrounding network.
+
 To grant a few more endpoints without restating the preset, add named `grants` to it:
 
 ```yaml
