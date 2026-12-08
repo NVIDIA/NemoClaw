@@ -33,10 +33,10 @@ Follow [documentation validation](CONTRIBUTING.md#validate-the-change) after add
 
 When an independently reviewed cumulative patch changes documentation, the workflow creates or
 refreshes one draft documentation PR for merged changes after the latest release tag. The PR title
-names the next patch tag. Its body names both tags, identifies the reviewed `main` boundary, states
+names the next patch tag. Its body names both tags, identifies the reviewed `v0` boundary, states
 the current branch owner, and links to this procedure.
 
-Later pushes to `main` refresh the same cumulative patch when they change a path outside `docs/**`,
+Later pushes to `v0` refresh the same cumulative patch when they change a path outside `docs/**`,
 `fern/docs.yml`, and `fern/assets/**`.
 Automation refreshes the patch only while it owns the draft PR.
 Documentation-only pushes do not trigger catch-up.
@@ -58,18 +58,18 @@ workflow-owned draft, or mark it ready for review to transfer ownership to maint
 
 ### Resolve a Draft Merge Conflict
 
-Each run merges the open managed draft with the triggering `main` commit before authoring.
+Each run merges the open managed draft with the triggering `v0` commit before authoring.
 When both changed the same lines, the author step fails before it creates a sandbox.
-The error names the draft commit, the `main` commit, and each conflicting file.
+The error names the draft commit, the `v0` commit, and each conflicting file.
 Rerunning without a change hits the same conflict.
 
 1. Reproduce the conflict locally with
-   `git merge-tree --write-tree <main-sha> <draft-sha>`.
+   `git merge-tree --write-tree <v0-sha> <draft-sha>`.
 2. Check the conflicting text against current source and tests, then choose the accurate wording.
 3. Choose one recovery path:
-   - To keep automation ownership, open a PR that updates the conflicting `main` text so it
+   - To keep automation ownership, open a PR that updates the conflicting `v0` text so it
      merges cleanly with the draft. Confirm with `git merge-tree` against the draft head. The next
-     qualifying push to `main` refreshes the draft.
+     qualifying push to `v0` refreshes the draft.
    - To take ownership, mark the draft PR ready for review and resolve the conflict on its branch.
      Later workflow runs leave the PR unchanged.
 
@@ -84,7 +84,7 @@ recovery identity. Recover without deleting the branch:
 
 1. Cancel and wait for other in-progress `Docs / Author Post-Merge Catch-Up` runs. Do not start
    another run during recovery.
-2. Rerun the failed or cancelled workflow for the same triggering `main` commit. The publisher
+2. Rerun the failed or cancelled workflow for the same triggering `v0` commit. The publisher
    validates the deterministic branch, its verified workflow-created commit, and its parent before
    it creates or reconciles the draft PR.
 3. Confirm that exactly one draft PR is attached to the reported branch. Stop if the publisher
@@ -103,8 +103,10 @@ for the `v1` branch. It runs separately from the v0 workflow and never reads or 
 draft. Its draft PRs target `v1` from `automation/post-merge-docs-v1-<sha>` branches. Their titles
 start with `docs(v1):`.
 
-The workflow lives on `main` because GitHub runs `workflow_run` workflows only from the default
-branch. It starts after v1's `CD / Documentation` workflow succeeds for a push to `v1`. A push whose
+The workflow lives on `v1`, the default branch, because GitHub runs `workflow_run` workflows only
+from the default branch. It checks out these v0 tools at a pinned commit, so a writer change on `v0`
+reaches the v1 workflow only after `v1` updates that pin. It starts after v1's `CD / Documentation`
+workflow succeeds for a push to `v1`. A push whose
 commits change only `docs/**` or `fern/pages.json` does not start authoring. A renamed file counts at
 both its old and new paths. The workflow reads the
 push range from GitHub's push activity. It authors when that range is missing, creates the branch,
@@ -120,7 +122,7 @@ The v1 writer differs from the v0 writer in these ways:
   `docs/reference/configuration.md`.
 - The candidate must pass `cargo run --locked -p nemoclaw-build -- fern check` before review.
   A separate job runs this check without the inference credential, because it builds v1 code.
-  The author and review jobs run only main's tools.
+  The author and review jobs run only the pinned v0 tools.
 - The publisher continues when `v1` moved after review and still contains the reviewed commit.
   The run for a later push that changes code extends the draft from there. When runs finish out
   of order, the gate skips a commit that the draft already covers. Each publication records its
@@ -134,7 +136,7 @@ The v1 writer differs from the v0 writer in these ways:
   to let a later run create a new draft.
 
 The v0 sections above, including draft ownership, conflict resolution, and orphaned-branch recovery,
-apply to the v1 draft. Substitute `v1` for `main` and the v1 workflow name.
+apply to the v1 draft. Substitute `v1` for `v0` and the v1 workflow name.
 
 ## Local Fern Tooling
 
