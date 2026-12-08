@@ -25,21 +25,28 @@ fn pr_assesses_both_native_catalogs_and_requires_the_recorded_subjects() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let scanner = root.join("grype");
-    fs::write(&scanner, r#"#!/bin/sh
-case "$3" in
-version) echo '{"application":"grype","version":"0.121.3"}' ;;
-db) printf '{"valid":true,"schemaVersion":"v6.1","path":"%s/db/6/vulnerability.db","built":"%s"}' "${2%/*}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
-sbom:*) echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[]}' ;;
-*) exit 1 ;;
-esac
-"#).unwrap();
-    fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
     let db = root.join("db");
     fs::create_dir_all(db.join("6")).unwrap();
     for file in ["vulnerability.db", "import.json"] {
         fs::write(db.join("6").join(file), b"fixture").unwrap();
     }
+    let scanner = root.join("grype");
+    fs::write(
+        &scanner,
+        format!(
+            r#"#!/bin/sh
+case "$3" in
+version) echo '{{"application":"grype","version":"0.121.3"}}' ;;
+db) printf '{{"valid":true,"schemaVersion":"v6.1","path":"{}/6/vulnerability.db","built":"%s"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+sbom:*) echo '{{"descriptor":{{"name":"grype","version":"0.121.3"}},"matches":[]}}' ;;
+*) exit 1 ;;
+esac
+"#,
+            db.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
     let artifact = |arch: &str| root.join(format!("pr-sboms/pr-sboms-agents-linux_{arch}"));
     for (arch, digit) in [("amd64", "1"), ("arm64", "2")] {
         let id = digit.repeat(64);
@@ -96,6 +103,7 @@ fn pr_assessment_allows_baseline_findings_but_blocks_new_ones() {
     use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
+    let db = root.join("db");
     let scanner = root.join("grype");
     // Fake Grype returns different matches depending on the SBOM's marker package name:
     // - "shared-vuln": one High/fixable finding (CVE-2026-0001 on openssl@3.5.9)
@@ -103,29 +111,31 @@ fn pr_assessment_allows_baseline_findings_but_blocks_new_ones() {
     // - "shared-vuln-extra-copy": two copies of the baseline finding
     fs::write(
         &scanner,
-        r#"#!/bin/sh
+        format!(
+            r#"#!/bin/sh
 case "$3" in
-version) echo '{"application":"grype","version":"0.121.3"}' ;;
-db) printf '{"valid":true,"schemaVersion":"v6.1","path":"%s/db/6/vulnerability.db","built":"%s"}' "${2%/*}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+version) echo '{{"application":"grype","version":"0.121.3"}}' ;;
+db) printf '{{"valid":true,"schemaVersion":"v6.1","path":"{}/6/vulnerability.db","built":"%s"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
 sbom:*)
-  path="${3#sbom:}"
+  path="${{3#sbom:}}"
   if grep -q '"clean-candidate"' "$path"; then
-    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[]}'
+    echo '{{"descriptor":{{"name":"grype","version":"0.121.3"}},"matches":[]}}'
   elif grep -q '"shared-vuln-plus-new"' "$path"; then
-    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}},{"vulnerability":{"id":"CVE-2026-9999","severity":"High","fix":{"versions":["1.0.1"]}},"artifact":{"name":"foo","version":"1.0.0","purl":"pkg:npm/foo@1.0.0"}}]}'
+    echo '{{"descriptor":{{"name":"grype","version":"0.121.3"}},"matches":[{{"vulnerability":{{"id":"CVE-2026-0001","severity":"High","fix":{{"versions":["3.5.10"]}}}},"artifact":{{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}}},{{"vulnerability":{{"id":"CVE-2026-9999","severity":"High","fix":{{"versions":["1.0.1"]}}}},"artifact":{{"name":"foo","version":"1.0.0","purl":"pkg:npm/foo@1.0.0"}}}}]}}'
   elif grep -q '"shared-vuln-extra-copy"' "$path"; then
-    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}},{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}]}'
+    echo '{{"descriptor":{{"name":"grype","version":"0.121.3"}},"matches":[{{"vulnerability":{{"id":"CVE-2026-0001","severity":"High","fix":{{"versions":["3.5.10"]}}}},"artifact":{{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}}},{{"vulnerability":{{"id":"CVE-2026-0001","severity":"High","fix":{{"versions":["3.5.10"]}}}},"artifact":{{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}}}]}}'
   else
-    echo '{"descriptor":{"name":"grype","version":"0.121.3"},"matches":[{"vulnerability":{"id":"CVE-2026-0001","severity":"High","fix":{"versions":["3.5.10"]}},"artifact":{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}]}'
+    echo '{{"descriptor":{{"name":"grype","version":"0.121.3"}},"matches":[{{"vulnerability":{{"id":"CVE-2026-0001","severity":"High","fix":{{"versions":["3.5.10"]}}}},"artifact":{{"name":"openssl","version":"3.5.9","purl":"pkg:deb/debian/openssl@3.5.9"}}}}]}}'
   fi
   ;;
 *) exit 1 ;;
 esac
 "#,
+            db.display()
+        ),
     )
     .unwrap();
     fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
-    let db = root.join("db");
     fs::create_dir_all(db.join("6")).unwrap();
     for file in ["vulnerability.db", "import.json"] {
         fs::write(db.join("6").join(file), b"fixture").unwrap();
@@ -323,8 +333,8 @@ fn release_gate_keeps_input_failures_private_and_never_writes_a_passing_receipt(
             "--controller-revision",
         ])
         .arg("a".repeat(40))
-        .arg("--exceptions")
-        .arg(root.path().join("exceptions.json"))
+        .arg("--ignore-config")
+        .arg(root.path().join("grype-ignore.yaml"))
         .arg("--reviewed-policy-sha256")
         .arg("b".repeat(64))
         .arg("--output-directory")
@@ -345,6 +355,173 @@ fn release_gate_keeps_input_failures_private_and_never_writes_a_passing_receipt(
         serde_json::from_slice(&fs::read(evidence.join("assessment.json")).unwrap()).unwrap();
     assert_eq!(assessment["status"], "incomplete");
     assert!(!evidence.join("gate.json").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn release_gate_passes_ignore_rules_merges_native_sarif_and_checks_policy_hash() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let db = root.join("db");
+    fs::create_dir_all(db.join("6")).unwrap();
+    fs::write(db.join("6/vulnerability.db"), b"fixture").unwrap();
+    let scanner = root.join("grype");
+    // Fake Grype checks that our ignore rule arrived in --config, emits both JSON and SARIF files.
+    fs::write(
+        &scanner,
+        format!(
+            r#"#!/bin/sh
+set -eu
+cfg="$2"
+case "$3" in
+version) echo '{{"application":"grype","version":"0.121.3"}}' ;;
+db) printf '{{"valid":true,"schemaVersion":"v6.1","path":"{}/6/vulnerability.db","built":"%s"}}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" ;;
+sbom:*)
+  grep -q 'CVE-2026-IGNORED' "$cfg"
+  json_out="${{5#json=}}"
+  sarif_out="${{7#sarif=}}"
+  echo '{{"descriptor":{{"name":"grype","version":"0.121.3"}},"matches":[],"ignoredMatches":[{{"appliedIgnoreRules":[]}}]}}' > "$json_out"
+  echo '{{"version":"2.1.0","runs":[{{"tool":{{"driver":{{"name":"grype","version":"0.121.3","rules":[{{"id":"CVE-HIGH-pkg"}},{{"id":"CVE-MED-pkg"}}]}}}},"results":[{{"ruleId":"CVE-HIGH-pkg","level":"error","message":{{"text":"high"}},"locations":[{{"physicalLocation":{{"artifactLocation":{{"uri":""}}}}}}]}},{{"ruleId":"CVE-MED-pkg","level":"warning","message":{{"text":"med"}},"locations":[{{"physicalLocation":{{"artifactLocation":{{"uri":""}}}}}}]}}]}}]}}' > "$sarif_out"
+  ;;
+*) exit 1 ;;
+esac
+"#,
+            db.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let sbom = serde_json::to_vec(&json!({
+        "spdxVersion": "SPDX-2.3",
+        "SPDXID": "SPDXRef-DOCUMENT",
+        "packages": [{
+            "SPDXID": "SPDXRef-1",
+            "name": "openssl",
+            "versionInfo": "3.0.13",
+            "externalRefs": [{"referenceType": "purl", "referenceLocator": "pkg:deb/debian/openssl@3.0.13"}]
+        }]
+    }))
+    .unwrap();
+    let sbom_sha = nemoclaw_build::hex(&Sha256::digest(&sbom));
+    let amd64 = format!("sha256:{}", "1".repeat(64));
+    let arm64 = format!("sha256:{}", "2".repeat(64));
+    let repo = "ghcr.io/nvidia/nemoclaw/v1/hermes";
+    fs::write(root.join("hermes-amd64.spdx.json"), &sbom).unwrap();
+    fs::write(root.join("hermes-arm64.spdx.json"), &sbom).unwrap();
+    let inventory = root.join("inventory.json");
+    let sboms = root.join("sboms.json");
+    fs::write(
+        &inventory,
+        serde_json::to_vec(&json!([{
+            "name": "hermes",
+            "repository": repo,
+            "index_digest": format!("sha256:{}", "3".repeat(64)),
+            "manifests": {"manifests": [
+                {"digest": amd64, "platform": {"os": "linux", "architecture": "amd64"}},
+                {"digest": arm64, "platform": {"os": "linux", "architecture": "arm64"}}
+            ]}
+        }]))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        &sboms,
+        serde_json::to_vec(&json!([
+            {"reference": format!("{repo}@{amd64}"), "platform": "linux/amd64", "asset": "hermes-amd64.spdx.json", "sha256": sbom_sha},
+            {"reference": format!("{repo}@{arm64}"), "platform": "linux/arm64", "asset": "hermes-arm64.spdx.json", "sha256": sbom_sha}
+        ]))
+        .unwrap(),
+    )
+    .unwrap();
+    let ignore_yaml = b"ignore:\n  - { vulnerability: CVE-2026-IGNORED, package: { name: foo, version: '1.0' } }\n";
+    let ignore_path = root.join("grype-ignore.yaml");
+    fs::write(&ignore_path, ignore_yaml).unwrap();
+    let ignore_sha = nemoclaw_build::hex(&Sha256::digest(ignore_yaml));
+
+    let out_dir = root.join("gate-ok");
+    let ok = Command::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
+        .args(["release-gate", "--inventory"])
+        .arg(&inventory)
+        .arg("--sboms")
+        .arg(&sboms)
+        .arg("--sbom-directory")
+        .arg(&root)
+        .arg("--grype")
+        .arg(&scanner)
+        .arg("--database")
+        .arg(&db)
+        .args([
+            "--max-db-age-hours",
+            "72",
+            "--release-tag",
+            "v0.1.0",
+            "--controller-revision",
+        ])
+        .arg("a".repeat(40))
+        .arg("--ignore-config")
+        .arg(&ignore_path)
+        .arg("--reviewed-policy-sha256")
+        .arg(&ignore_sha)
+        .arg("--output-directory")
+        .arg(&out_dir)
+        .output()
+        .unwrap();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let receipt: Value =
+        serde_json::from_slice(&fs::read(out_dir.join("gate.json")).unwrap()).unwrap();
+    assert_eq!(receipt["ignore_config_sha256"], ignore_sha);
+    let sarif: Value =
+        serde_json::from_slice(&fs::read(out_dir.join("assessment.sarif")).unwrap()).unwrap();
+    assert_eq!(
+        sarif["runs"][0]["automationDetails"]["id"],
+        "nemoclaw-v1-images/v0.1.0/"
+    );
+    assert_eq!(sarif["runs"][0]["results"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        sarif["runs"][0]["tool"]["driver"]["rules"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Mismatched reviewed checksum fails closed without writing gate.json.
+    let bad_dir = root.join("gate-bad");
+    let bad = Command::new(env!("CARGO_BIN_EXE_nemoclaw-build"))
+        .args(["release-gate", "--inventory"])
+        .arg(&inventory)
+        .arg("--sboms")
+        .arg(&sboms)
+        .arg("--sbom-directory")
+        .arg(&root)
+        .arg("--grype")
+        .arg(&scanner)
+        .arg("--database")
+        .arg(&db)
+        .args([
+            "--max-db-age-hours",
+            "72",
+            "--release-tag",
+            "v0.1.0",
+            "--controller-revision",
+        ])
+        .arg("a".repeat(40))
+        .arg("--ignore-config")
+        .arg(&ignore_path)
+        .arg("--reviewed-policy-sha256")
+        .arg("0".repeat(64))
+        .arg("--output-directory")
+        .arg(&bad_dir)
+        .output()
+        .unwrap();
+    assert_eq!(bad.status.code(), Some(3));
+    assert!(!bad_dir.join("gate.json").exists());
 }
 
 #[test]
@@ -466,8 +643,8 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
     );
     let root = tempfile::tempdir().unwrap();
     let mut reports = Vec::new();
-    let exceptions = root.path().join("exceptions.json");
-    let policy = br#"{"schema_version":1,"exceptions":[]}"#;
+    let exceptions = root.path().join("grype-ignore.yaml");
+    let policy = b"ignore: []\n";
     fs::write(&exceptions, policy).unwrap();
     let policy_sha256 = nemoclaw_build::hex(&Sha256::digest(policy));
     for variant in ["vulnerable", "fixed", "safe"] {
@@ -562,7 +739,7 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
                 "72",
                 "--format",
                 "json",
-                "--exception-policy",
+                "--ignore-config",
             ])
             .arg(&exceptions)
             .output()
@@ -596,7 +773,7 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
                 "--controller-revision",
             ])
             .arg("a".repeat(40))
-            .arg("--exceptions")
+            .arg("--ignore-config")
             .arg(&exceptions)
             .arg("--reviewed-policy-sha256")
             .arg(&policy_sha256)
@@ -627,7 +804,7 @@ fn real_image_catalogs_retain_four_ecosystems_and_targeted_fixes() {
             receipt["sboms_sha256"],
             nemoclaw_build::hex(&Sha256::digest(fs::read(&sboms).unwrap()))
         );
-        assert_eq!(receipt["policy"]["policy_sha256"], policy_sha256);
+        assert_eq!(receipt["ignore_config_sha256"], policy_sha256);
         let sarif: Value =
             serde_json::from_slice(&fs::read(gate_directory.join("assessment.sarif")).unwrap())
                 .unwrap();

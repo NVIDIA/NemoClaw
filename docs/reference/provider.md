@@ -339,7 +339,6 @@ It is empty for a registration without a credential or with a `credential_source
 When a plan's environment holds the variable `credential_env` names and its value doesn't match the digest, the plan updates the registration in place and leaves `credential_digest` unknown, and apply registers the value and records its digest.
 A plan whose environment doesn't hold the variable keeps the digest and plans no change.
 A changed `credential_env` also leaves the digest unknown.
-A registration that an earlier provider release created has no digest; its first observation that can read the variable records the digest of the value it holds then, without updating the registration.
 
 The provider never replaces a sandbox for a new credential.
 NemoClaw's deployment graph lists the digest of each registration a sandbox attaches in the sandbox's `lifecycle.replace_triggered_by`, so a new value, or a recreated registration, replaces that sandbox and its agent.

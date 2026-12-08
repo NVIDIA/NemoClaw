@@ -10,6 +10,7 @@ The procedure starts containers and sends a request that can incur inference cha
 
 If you already run a gateway and model endpoint, [use those services](#using-an-existing-gateway-and-inference-endpoint).
 To build the CLI and agent image yourself, [deploy Hermes from a checkout](from-source.md) on Apple silicon or WSL2.
+For context before deploying, read the [Agent Configs overview](../about/overview.md) or [repository README](../../README.md).
 
 ## Preparing the Tools and Services
 
@@ -17,6 +18,8 @@ Use a shell on Linux or Apple silicon macOS with `curl`, `jq`, and `uuidgen`.
 On Windows AMD64 or ARM64, [prepare Ubuntu under WSL2](prerequisites.md#preparing-windows-with-wsl2) and run every command in that Linux shell.
 
 1. [Install the v0.1.0 CLI bundle](install.md).
+   Complete the shared download-verification preparation and only the installation procedure for your platform, then return here to verify the CLI version.
+   The source-build guide is an alternative to this release-bundle tutorial, not another prerequisite.
    In WSL2, use the [Linux archive](install.md?language=linux#installing-on-linux-or-macos) in Ubuntu, not the native Windows installer.
    The Linux and macOS bundles include OpenShell. A local Docker deployment needs no standalone client.
 2. Verify the version.
@@ -40,9 +43,6 @@ On Windows AMD64 or ARM64, [prepare Ubuntu under WSL2](prerequisites.md#preparin
 
    Run the rest of the tutorial from this directory. Stop if `cd` fails.
 
-5. Find the OpenClaw `NAME@sha256:DIGEST` in the **Images** table of the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0).
-   Use the digest from the same release as the CLI bundle.
-
 ## Configuring One Deployment
 
 The default walkthrough uses a local engine and NVIDIA Endpoints. For an external deployment, [configure your existing services](#using-an-existing-gateway-and-inference-endpoint) instead.
@@ -52,9 +52,16 @@ The default walkthrough uses a local engine and NVIDIA Endpoints. For an externa
 The managed example creates a gateway on the same Docker engine that runs the sandbox.
 
 1. Start Docker Engine on Linux or inside WSL2, or [Docker Desktop](https://docs.docker.com/desktop/) on Apple silicon.
-2. Check access to the selected engine.
-   On Linux or WSL2, use `unix:///var/run/docker.sock`.
-   On macOS, use the local socket shown by `docker context inspect desktop-linux --format '{{.Endpoints.docker.Host}}'`.
+2. Check access to the selected engine with the commands for your platform.
+
+   On Apple silicon macOS with Docker Desktop:
+
+   ```sh
+   DOCKER_ENGINE=$(docker context inspect desktop-linux --format '{{.Endpoints.docker.Host}}')
+   docker --host "$DOCKER_ENGINE" version
+   ```
+
+   On Linux or inside Ubuntu on Windows using WSL2:
 
    ```sh
    DOCKER_ENGINE=unix:///var/run/docker.sock
@@ -62,7 +69,10 @@ The managed example creates a gateway on the same Docker engine that runs the sa
    ```
 
    Expect both a Docker client and server.
-3. Pull the OpenClaw image by its release digest on that engine.
+3. Open the **Images** table in the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0) and copy the full **Reference** value from the `openclaw` row, including its name and `@sha256:` digest.
+   Replace `REPLACE_WITH_RELEASE_IMAGE_AND_DIGEST` in the following command with that value, keeping the quotes, then run both lines to download the image.
+   Keep the reference for the `image.ref` edit in this section's YAML table.
+   Use the image from the same release as the CLI bundle.
 
    ```sh
    OPENCLAW_IMAGE='REPLACE_WITH_RELEASE_IMAGE_AND_DIGEST'
@@ -110,7 +120,14 @@ Use a new state directory for this deployment.
    nemoclaw plan -o json --progress off --state-dir .nemoclaw-first deployment.yaml
    ```
 
-3. Check the exit status. If the preview failed, stop before reviewing or applying it.
+3. Check the exit status immediately after the plan command, before running another command.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   If the result is nonzero, the preview failed; stop before reviewing or applying it.
    If the first plan failed because the Docker gateway port is occupied or the subnet overlaps, follow these steps:
 
    1. Set the target's `port` to a free port or its `networkCIDR` to a non-overlapping private `/24`, depending on the error.
@@ -141,7 +158,14 @@ Apply only the YAML you reviewed.
    nemoclaw apply -o json --progress off --state-dir .nemoclaw-first deployment.yaml > apply.json
    ```
 
-2. Check the exit status. On failure, stop and keep the YAML, bundle, and entire state directory for [recovery](../build-deploy/usage.md#recovering-an-interrupted-operation).
+2. Check the exit status immediately after apply.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   On failure, stop and keep the YAML, bundle, and entire state directory for [recovery](../build-deploy/usage.md#recovering-an-interrupted-operation).
 3. Verify that `apply.json` reports `"outcome": "succeeded"`. Stop if it does not. This result confirms deployment, not inference.
 
 ## Sending a Verification Request
@@ -171,7 +195,14 @@ If you configured an [existing gateway](#using-an-existing-gateway-and-inference
    )
    ```
 
-3. Check the command's exit status. Stop on failure and consult [native diagnostics](../observability/troubleshooting.md#reading-native-service-logs).
+3. Check the command's exit status immediately after it returns.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   Stop on failure and consult [native diagnostics](../observability/troubleshooting.md#reading-native-service-logs).
 4. Check both Fabric statuses. Expect `true`: the outer `status` and the agent's `result.status` must both be `succeeded`.
 
    ```sh
@@ -208,7 +239,14 @@ If the external gateway configuration references a credential or TLS files, set 
    nemoclaw plan --destroy -o json --state-dir .nemoclaw-first
    ```
 
-3. Check the preview's exit status. On failure, stop, keep the state directory, and consult [deployment troubleshooting](../observability/troubleshooting.md#identifying-the-failure).
+3. Check the preview's exit status immediately after it returns.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   On failure, stop, keep the state directory, and consult [deployment troubleshooting](../observability/troubleshooting.md#identifying-the-failure).
 4. Verify that the preview reports `"complete": true"`.
    If it is incomplete, stop and resolve the reported blockers before continuing.
 5. Review the planned removals and any retained resources.
@@ -269,7 +307,7 @@ Use the service settings you verified to prepare the external example.
    | `spec.gateway.target.docker.engine` | The engine that runs the gateway's sandboxes. For Podman, replace `target.docker` with `target.podman` and name that engine. |
    | `spec.inferenceProviders.local.endpoint` | The inference base URL reachable from OpenShell, not just from your client. |
    | `spec.inferenceProviders.local.provider` and `.api` | The endpoint's provider and request API. The example uses `openai` with `openai-responses`. |
-   | `spec.sandboxes.assistant.image.ref` | The OpenClaw digest reference from the release. |
+   | `spec.sandboxes.assistant.image.ref` | Copy the full `NAME@sha256:DIGEST` from the `openclaw` row in the **Images** table of the [v0.1.0 release notes](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0). |
    | `spec.sandboxes.assistant.agent.inference.routes[0].overrides.model` | The exact model ID the endpoint serves. |
    | `spec.sandboxes.assistant.agent.inference.routes[0].overrides.maxTokens` | A limit the model supports. You can omit this override. |
 
@@ -311,5 +349,8 @@ After any required setup, return to the shared walkthrough:
 2. Follow [Previewing and Removing the Deployment](#previewing-and-removing-the-deployment) when you are done. Teardown leaves the external gateway and inference endpoint intact.
 
 ## Next Steps
+
+Choose a [shipped example](../../examples/README.md) to try another deployment feature, or explore [community recipes](https://github.com/NVIDIA/nemoclaw-community) for use cases that combine agents, skills, and supporting services.
+The [NV Tech Assistant recipe](https://github.com/NVIDIA/nemoclaw-community/tree/main/examples/recipes/nvidia/nv-tech-assistant-agent-configs) is one Agent Configs example; check its version, credential, and setup requirements before running it.
 
 For your own deployment, [author deployment YAML](onboard.md) or choose another [inference setup](../agents-inference/inference.md). For an existing deployment, use the [operation and recovery guide](../build-deploy/usage.md#updates-and-recovery).

@@ -26,9 +26,27 @@ The verification commands check both the file checksum and the GitHub build atte
 Use an empty download directory for each attempt.
 The macOS and Linux commands require `curl`.
 
-1. Install the [GitHub CLI](https://cli.github.com/).
-2. Sign in to GitHub CLI.
-3. Check `release-evidence.json` in the release assets for signing, macOS notarization, and unsigned exceptions.
+1. Check whether GitHub CLI is installed.
+
+   ```sh
+   gh --version
+   ```
+
+   Expect a GitHub CLI version.
+   If the command is not found, follow the [GitHub CLI installation instructions](https://cli.github.com/).
+   On macOS with Homebrew already installed, run `brew install gh`, then repeat the check.
+2. Check whether you are signed in.
+
+   ```sh
+   gh auth status
+   ```
+
+   Expect a signed-in account for `github.com`.
+   If you are not signed in, run the following command, complete its prompts, and repeat the status check.
+
+   ```sh
+   gh auth login --hostname github.com
+   ```
 
 <Tabs>
 <Tab title="macOS" id="macos" language="macos">
@@ -267,6 +285,9 @@ Keep the package's installation directory or the archive's `dist/PLATFORM` direc
 Run deployment commands from the deployment directory. The default state path is `.nemoclaw` in that directory.
 
 ### Next Steps
+
+If you came from [Deploying Your First OpenClaw Agent](first-deployment.md#preparing-the-tools-and-services), return there after checking the installed CLI path and version, then create the tutorial's private working directory.
+You do not need to follow another platform's installation procedure or build the CLI from source.
 
 The CLI sends NVIDIA a usage record after `apply` or `destroy` finishes or `onboard` saves a configuration.
 To disable records, set `NEMOCLAW_DISABLE_TELEMETRY=1` before running those commands.

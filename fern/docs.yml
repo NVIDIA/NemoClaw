@@ -44,7 +44,7 @@ js:
     strategy: beforeInteractive
 
 css:
-  - ./_main/fern/main.css
+  - ./_v0/fern/main.css
 
 navbar-links:
   - type: github
@@ -52,8 +52,8 @@ navbar-links:
 
 experimental:
   mdx-components:
-    - ./_main/docs/_components
-    - ./_main/fern/components
+    - ./_v0/docs/_components
+    - ./_v0/fern/components
 
 versions:
   - display-name: Latest

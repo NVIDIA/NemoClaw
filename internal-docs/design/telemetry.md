@@ -239,7 +239,6 @@ When NemoClaw manages the gateway, the gateway's telemetry follows NemoClaw's: i
 NemoClaw sets `OPENSHELL_TELEMETRY_ENABLED` for Docker and Podman, and `server.telemetryEnabled` on Kubernetes.
 NemoClaw decides the setting when it plans the deployment and records it with the gateway, so the provider never reads the caller's environment for it.
 A plan run with the other switch value replaces a Docker or Podman gateway, keeping its storage, and upgrades a Kubernetes gateway's release; it never reports the gateway as drifted.
-A gateway recorded before NemoClaw set it keeps whatever setting its container has until such a plan replaces it.
 NemoClaw leaves an external gateway's telemetry alone.
 The OpenShell library inside the CLI is built without telemetry.
 

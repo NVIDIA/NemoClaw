@@ -19,8 +19,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
-    # The shared planner also reads the per-commit image package.
+    # The shared planner also reads Actions runs and the per-commit image package.
     permissions:
+      actions: read
       contents: read
       packages: read
     uses: ./.github/workflows/validation-plan.yml
@@ -45,13 +46,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           git cat-file -e "$BASE^{commit}"
-          revision=$BASE
-          # The base of the PR introducing the gate lacks its planner and driver.
-          # Pin that first implementation until the base contains the controller.
-          if ! git cat-file -e "$BASE:.github/scripts/assess-pr-images.sh" 2>/dev/null; then
-            revision=7970213aa925996bb592e0d9059f4b0991eb0a85
-          fi
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "revision=$BASE" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.controller.outputs.revision }}

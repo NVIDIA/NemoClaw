@@ -295,18 +295,6 @@ pub(crate) async fn read(
             for field in registration_fields(kind).iter().chain(&["id"]) {
                 observed.insert((*field).into(), value(&registration, field).into());
             }
-            // OpenShell can't report the value a registration holds. One
-            // recorded before NemoClaw kept digests is taken to hold the value
-            // its variable holds now: its first observation that can read the
-            // variable records that value's digest, without registering the
-            // value again or replacing the sandboxes that attach it.
-            if !removing
-                && value(&observed, CREDENTIAL_DIGEST).is_empty()
-                && credential::from_variable(&observed)
-                && let Some(current) = credential::current(value(&observed, "credential_env"))
-            {
-                observed.insert(CREDENTIAL_DIGEST.into(), credential::digest(&current)?);
-            }
             Ok(Some(observed))
         }
         (None, None) => Ok(None),
