@@ -18,6 +18,7 @@ They are implementation details for identifying retained state, not a manual edi
 | Location under the state directory | Purpose |
 |---|---|
 | `intent.json` | Desired document, ownership generations, digest, and operation progress |
+| `intent.json.backup` | `intent.json` from before the last operation that changed it; NemoClaw never reads it |
 | `deployment.lock` | Excludes concurrent NemoClaw operations on this state directory |
 | `terraform.tfstate` | OpenTofu resource state and durable bindings |
 | `main.tf.json`, `providers.tfrc` | SDK-generated graph and provider configuration |

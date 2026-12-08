@@ -51,8 +51,16 @@ mod macos_signatures;
 mod release_bundles;
 #[cfg(unix)]
 mod release_gate;
+#[path = "release_notes.rs"]
+mod release_notes;
 #[path = "release_pins.rs"]
 mod release_pins;
+#[cfg(all(unix, feature = "sdk"))]
+#[path = "release_preflight.rs"]
+mod release_preflight;
+#[cfg(all(unix, feature = "sdk"))]
+#[path = "release_staging.rs"]
+mod release_staging;
 #[path = "schema.rs"]
 mod schema;
 #[cfg(target_os = "linux")]

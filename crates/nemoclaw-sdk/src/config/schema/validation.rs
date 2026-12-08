@@ -253,7 +253,7 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
     property(
         &mut defs["Spec"],
         "sandboxes",
-        json!({"minProperties":1,"propertyNames": {"pattern": c::SLUG}}),
+        json!({"propertyNames": {"pattern": c::SLUG}}),
     );
     defs["Sandbox"]["allOf"] = json!([]);
     // No published agent image exists to default to, so every runtime needs an

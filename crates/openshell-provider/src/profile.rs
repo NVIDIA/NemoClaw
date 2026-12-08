@@ -11,11 +11,12 @@ const CLUSTER_SOURCE: &str = "nemoclaw.nvidia.com/cluster-source";
 const CLUSTER_ADDRESSES: &str = "nemoclaw.nvidia.com/cluster-addresses";
 const AUTH_STYLE: &str = "nemoclaw.nvidia.com/auth-style";
 const HEADER_NAME: &str = "nemoclaw.nvidia.com/header-name";
+const PATH_TEMPLATE: &str = "nemoclaw.nvidia.com/path-template";
 const SANDBOX_ENV: &str = "nemoclaw.nvidia.com/sandbox-env";
 const ENDPOINTS: &str = "nemoclaw.nvidia.com/endpoints";
 
 /// Each ownership and definition field, and the profile annotation that carries it.
-const FIELDS: [(&str, &str); 14] = [
+const FIELDS: [(&str, &str); 15] = [
     ("owner", OWNER),
     ("generation", GENERATION),
     ("binaries_json", BINARIES),
@@ -27,6 +28,7 @@ const FIELDS: [(&str, &str); 14] = [
     ("cluster_addresses", CLUSTER_ADDRESSES),
     ("auth_style", AUTH_STYLE),
     ("header_name", HEADER_NAME),
+    ("path_template", PATH_TEMPLATE),
     ("sandbox_env", SANDBOX_ENV),
     (MCP_POLICY, "nemoclaw.nvidia.com/mcp-policy"),
     (REST_POLICY, "nemoclaw.nvidia.com/rest-policy"),
@@ -190,11 +192,16 @@ pub(super) fn api_definition(want: &Row) -> Result<proto::ProviderProfile, Obser
         .get("sandbox_env")
         .map(String::as_str)
         .unwrap_or_default();
+    let path_template = want
+        .get("path_template")
+        .map(String::as_str)
+        .unwrap_or_default();
     let mut profile = nemoclaw_openshell::api::definition(
         name,
         &nemoclaw_openshell::api::endpoints(&want["endpoints_json"])?,
         &want["auth_style"],
         &want["header_name"],
+        path_template,
         nemoclaw_openshell::api::Rules::from_fields(mcp, rest)?,
         sandbox_env,
     )?;
@@ -213,6 +220,8 @@ pub(super) fn api_definition(want: &Row) -> Result<proto::ProviderProfile, Obser
     .chain((!mcp.is_empty()).then(|| (MCP_POLICY.into(), mcp.into())))
     .chain((!rest.is_empty()).then(|| (REST_POLICY.into(), rest.into())))
     .chain((!sandbox_env.is_empty()).then(|| ("sandbox_env".into(), sandbox_env.into())))
+    // A profile without a path placement records no annotation, as before.
+    .chain((!path_template.is_empty()).then(|| ("path_template".into(), path_template.into())))
     .collect();
     profile.annotations = annotations(metadata)?;
     Ok(profile)
@@ -278,11 +287,13 @@ fn row(
                 fields.insert(policy.into(), rules.clone());
             }
         }
-        // Empty means the derived variable name.
-        fields.insert(
-            "sandbox_env".into(),
-            metadata.get("sandbox_env").cloned().unwrap_or_default(),
-        );
+        // Empty means the derived variable name, or no path placement.
+        for field in ["sandbox_env", "path_template"] {
+            fields.insert(
+                field.into(),
+                metadata.get(field).cloned().unwrap_or_default(),
+            );
+        }
         fields.remove("endpoint");
         for field in ["endpoints_json", "auth_style", "header_name"] {
             fields.insert(
@@ -505,10 +516,8 @@ impl ConnectedOpenShellGateway {
                 serde_json::to_string(&addresses).map_err(|_| ObservationError::Incomplete)?,
             );
         }
-        let response = self
-            .client
-            .raw_grpc()
-            .import_provider_profiles(self.request(proto::ImportProviderProfilesRequest {
+        let response = crate::creation::create(
+            proto::ImportProviderProfilesRequest {
                 workspace_scope: Some(proto::workspace_selector(&want["workspace"])),
                 profiles: vec![proto::ProviderProfileImportItem {
                     profile: Some(if api {
@@ -519,10 +528,15 @@ impl ConnectedOpenShellGateway {
                     source: "NemoClaw".into(),
                 }],
                 ..Default::default()
-            }))
-            .await
-            .map_err(|e| remote_error(&e))?
-            .into_inner();
+            },
+            self.retry_window,
+            remote_error,
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.import_provider_profiles(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         if !response.imported || response.profiles.len() != 1 {
             return Err(ObservationError::Incomplete);
         }

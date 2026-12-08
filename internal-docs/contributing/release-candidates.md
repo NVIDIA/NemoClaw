@@ -20,6 +20,8 @@ Refer to [the overview](../../docs/about/overview.md) for implemented boundaries
 
 - Agent images, the SDK, and providers use [NeMo Fabric v0.7.1](https://github.com/NVIDIA/NeMo-Fabric/releases/tag/v0.7.1), with its updated adapter dependencies and catalog.
 - The OpenClaw image runs OpenClaw 2026.11.13, so channel plugins loaded from a mounted folder, such as `@openclaw/discord`, can use OpenClaw's plugin state APIs ([#15032](https://github.com/NVIDIA/NemoClaw/issues/15032)). OpenClaw 2026.11.13 rejects `agents.defaults.heartbeat`.
+- The managed llama.cpp runtime image builds on llama.cpp's CUDA 13.5 server image from release v1.1.1, with the same GPU architectures and retained notices ([#14968](https://github.com/NVIDIA/NemoClaw/issues/14968)). Rebuild it to use it.
+- The bundle upgrades OpenTofu to 1.13.11, and the agent image build upgrades uv to 0.13.13 and refreshes the `python:3.14.10-slim-trixie` and `rust:1.100.0-slim-trixie` index digests.
 
 ### Changes in v0.1.0-rc.7
 

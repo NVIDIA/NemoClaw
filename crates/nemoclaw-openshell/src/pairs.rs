@@ -46,6 +46,7 @@ pub fn api_rows(row: &Row) -> (Row, Row) {
         "binaries_json",
         "auth_style",
         "header_name",
+        "path_template",
         "sandbox_env",
     ] {
         profile_row.insert(field.into(), value(row, field).into());

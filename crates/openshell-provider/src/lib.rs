@@ -5,11 +5,14 @@
 mod fake_gateway_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tls_tests;
 
 pub mod agent;
 mod client;
 mod composite;
 mod connected;
+mod creation;
 mod credential;
 mod driver_config;
 mod gateway_source;
@@ -629,6 +632,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
                 "binaries_json",
                 "auth_style",
                 "header_name",
+                "path_template",
                 "sandbox_env",
                 POLICY_AUTHORITY,
                 MCP_POLICY,
@@ -642,6 +646,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
             "binaries_json",
             "auth_style",
             "header_name",
+            "path_template",
             "sandbox_env",
             POLICY_AUTHORITY,
             MCP_POLICY,
@@ -654,6 +659,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
             "binaries_json",
             "auth_style",
             "header_name",
+            "path_template",
             "sandbox_env",
             POLICY_AUTHORITY,
         ])

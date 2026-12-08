@@ -36,7 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: candidate
-          fetch-depth: 2
+          fetch-depth: 0
           persist-credentials: false
       - name: Select the assessment controller revision
         id: controller
@@ -108,12 +108,13 @@ jobs:
     permissions:
       packages: write
     steps:
-      # Keep the images of the latest commits, which releases promote from.
-      # Releases copy promoted images into their own packages, so older
-      # per-commit images aren't needed. Untagged platform manifests go only
-      # when they predate every kept commit, so no kept image loses a child.
-      # Deleting needs the workflow's admin role on the package; without it
-      # this warns and stops.
+      # Keep the images of the latest commits, which releases promote from,
+      # and keep every staged release index (*-vX.Y.Z*) along with its child
+      # platform manifests and SBOM records so active RCs and pending final
+      # promotions never lose a child. Untagged platform manifests go only
+      # when they predate every kept commit and aren't referenced by a staged
+      # release index. Deleting needs the workflow's admin role on the package;
+      # without it this warns and stops.
       - name: Delete per-commit images older than the latest commits
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,7 +122,7 @@ jobs:
           KEEP: "10"
         run: |
           gh api --paginate "$PACKAGE/versions?per_page=100" \
-            --jq '.[] | {id, created_at, tags: .metadata.container.tags}' | jq -s . > versions.json
+            --jq '.[] | {id, name, created_at, tags: .metadata.container.tags}' | jq -s . > versions.json
           keep=$(jq -c --argjson count "$KEEP" '
             [.[] | .created_at as $created | .tags[]
               | capture("-(?<commit>[0-9a-f]{40})-(arm64|amd64)$") | {commit, created: $created}]
@@ -134,9 +135,40 @@ jobs:
             echo "No per-commit images to keep yet"
             exit 0
           fi
-          jq -r --argjson keep "$keep" --arg cutoff "$cutoff" '
+          staged_digests=$(jq -r '
+            .[] | select(any(.tags[]; test("-v[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?$")))
+            | .name' versions.json)
+          protected_digests='[]'
+          protected_sbom_tags='[]'
+          if [ -n "$staged_digests" ]; then
+            if ! printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin > /dev/null 2>&1; then
+              echo "::warning::Cannot sign in to ghcr.io to resolve staged release manifests; skipping prune."
+              exit 0
+            fi
+            trap 'docker logout ghcr.io > /dev/null 2>&1 || true' EXIT
+            while IFS= read -r index_digest; do
+              [ -n "$index_digest" ] || continue
+              if ! children=$(docker buildx imagetools inspect "ghcr.io/nvidia/nemoclaw/v1-ci@$index_digest" --raw 2> error \
+                | jq -ce '[.manifests[]?.digest | select(type == "string" and startswith("sha256:"))]'); then
+                echo "::warning::Cannot inspect staged release index $index_digest: $(head -c 200 error); skipping prune."
+                exit 0
+              fi
+              protected_digests=$(jq -cn --argjson current "$protected_digests" --arg idx "$index_digest" --argjson children "$children" \
+                '($current + [$idx] + $children) | unique')
+              protected_sbom_tags=$(jq -cn --argjson current "$protected_sbom_tags" --argjson children "$children" \
+                '($current + ($children | map("sbom-" + ltrimstr("sha256:")))) | unique')
+            done <<< "$staged_digests"
+          fi
+          jq -r --argjson keep "$keep" --arg cutoff "$cutoff" \
+            --argjson protected_digests "$protected_digests" \
+            --argjson protected_sbom_tags "$protected_sbom_tags" '
             .[] | select(.created_at < $cutoff)
-            | select(all(.tags[]; . != "provision" and (. as $tag | all($keep[]; . as $commit | $tag | contains($commit) | not))))
+            | select((.name as $digest | any($protected_digests[]; . == $digest)) | not)
+            | select(all(.tags[];
+                . != "provision"
+                and (test("-v[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9.-]+)?$") | not)
+                and (. as $tag | all($protected_sbom_tags[]; . != $tag))
+                and (. as $tag | all($keep[]; . as $commit | $tag | contains($commit) | not))))
             | .id' versions.json > stale
           deleted=0
           while read -r id; do
