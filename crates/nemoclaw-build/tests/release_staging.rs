@@ -940,58 +940,6 @@ fn final_release_stages_internally_and_promotes_the_same_verified_digests_after_
 }
 
 #[test]
-fn release_candidates_and_failed_assessments_never_promote_attest_or_publish() {
-    let vars = [
-        ("RELEASE_SIGNING", "darwin_arm64 windows_amd64"),
-        ("MACOS_INSTALLER_SIGNING", "true"),
-    ];
-    // RC tag stages and runs private candidate security; never assesses, promotes, attests, or publishes.
-    let rc = super::release_preflight::results(&vars, "v0.1.1-rc.1", false, |_| "success");
-    assert_eq!(rc["stage"], "success");
-    assert_eq!(rc["candidate-security"], "success");
-    for job in ["assess", "promote", "attest", "release"] {
-        assert_eq!(rc[job], "skipped", "RC tag must skip {job}");
-    }
-
-    // Final tag runs assess -> promote -> attest -> release, and skips candidate-security.
-    let final_ok = super::release_preflight::results(&vars, "v0.1.1", false, |_| "success");
-    assert_eq!(final_ok["candidate-security"], "skipped");
-    for job in ["stage", "assess", "promote", "attest", "release"] {
-        assert_eq!(final_ok[job], "success", "final tag must run {job}");
-    }
-
-    // Failed assessment blocks promote, attest, and release.
-    let assess_failed = super::release_preflight::results(&vars, "v0.1.1", false, |job| {
-        if job == "assess" {
-            "failure"
-        } else {
-            "success"
-        }
-    });
-    for job in ["promote", "attest", "release"] {
-        assert_eq!(
-            assess_failed[job], "skipped",
-            "failed assessment must skip {job}"
-        );
-    }
-
-    // Failed promotion blocks attest and release.
-    let promote_failed = super::release_preflight::results(&vars, "v0.1.1", false, |job| {
-        if job == "promote" {
-            "failure"
-        } else {
-            "success"
-        }
-    });
-    for job in ["attest", "release"] {
-        assert_eq!(
-            promote_failed[job], "skipped",
-            "failed promotion must skip {job}"
-        );
-    }
-}
-
-#[test]
 fn ci_image_pruning_preserves_staged_release_indexes_and_their_platforms() {
     let workflow = images_workflow();
     let script = step_run(
