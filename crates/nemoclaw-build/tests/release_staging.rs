@@ -265,7 +265,6 @@ impl StagingFixture {
         )
         .unwrap();
         fs::write(cli_bundles.join("nemoclaw-test.tar.gz"), b"archive").unwrap();
-        fs::write(cli_bundles.join("release-evidence.json"), b"{}").unwrap();
         fs::write(root.path().join("cli-signing.md"), "Signed.\n").unwrap();
 
         // Pre-seed per-platform manifests and cached SBOMs in reg-state for CI_PACKAGE.

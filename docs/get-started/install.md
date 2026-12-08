@@ -28,7 +28,6 @@ The macOS and Linux commands require `curl`.
 
 1. Install the [GitHub CLI](https://cli.github.com/).
 2. Sign in to GitHub CLI.
-3. Check `release-evidence.json` in the release assets for signing, macOS notarization, and unsigned exceptions.
 
 <Tabs>
 <Tab title="macOS" id="macos" language="macos">
