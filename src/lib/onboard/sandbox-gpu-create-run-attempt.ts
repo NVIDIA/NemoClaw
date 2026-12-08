@@ -917,7 +917,9 @@ export function createSandboxGpuCreateAttemptRunner(
     if (createResult && !state.firstCreateOutput) state.firstCreateOutput = createResult.output;
     if (!deferPostCreateEffects) await runtimePatch.exitOnPatchError();
     const createSubmissionAmbiguous =
-      createResult !== null && "ambiguous" in createResult && createResult.ambiguous === true;
+      createResult !== null &&
+      (("ambiguous" in createResult && createResult.ambiguous === true) ||
+        readyCheckCreatedIdentityFailure !== null);
     const settledAmbiguousSandboxId = settleAmbiguousCreateResult(
       createResult,
       createSubmissionAmbiguous,

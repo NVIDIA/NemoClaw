@@ -274,4 +274,48 @@ describe("sandbox create Ready and failure reporting (#14813)", () => {
     expect(exitSpy).toHaveBeenCalledWith(1);
     expect(patch.ensureApplied).not.toHaveBeenCalled();
   });
+
+  it("persists attempt-bound recovery when createSandbox returns non-ambiguous failure after readyCheck identity error", async () => {
+    let nonce = "";
+    const exitSpy = vi.spyOn(process, "exit").mockImplementation((code) => {
+      throw new Error(`process.exit:${String(code)}`);
+    });
+    const input = noGpuInput();
+    input.verifyCreatedSandboxBeforeEffects = vi.fn();
+    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
+    const patch = createGpuPatchFixture();
+    mocks.createDockerGpuSandboxCreatePatch.mockReturnValue(patch);
+    const deps = createGpuFlowDeps();
+    deps.createSandbox = vi.fn(async (request, options) => {
+      nonce = request.labels?.[NEMOCLAW_CREATE_ATTEMPT_LABEL] ?? "";
+      expect(options?.readyCheck?.()).toBe(false);
+      return {
+        status: 1,
+        output: String(options?.failureCheck?.() ?? ""),
+        sawProgress: true,
+        ambiguous: false,
+        diagnostic: "identity failure",
+      };
+    });
+    vi.mocked(deps.runCaptureOpenshell)
+      .mockReturnValueOnce("alpha Ready")
+      .mockReturnValueOnce(
+        sandboxListJson("foreign-id", {
+          [NEMOCLAW_CREATE_ATTEMPT_LABEL]: "0".repeat(NEMOCLAW_CREATE_ATTEMPT_NONCE_HEX_LENGTH),
+        }),
+      );
+
+    await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow(
+      "selector-identity-mismatch",
+    );
+
+    expect(exitSpy).not.toHaveBeenCalled();
+    expect(input.persistRetainedSandboxRecovery).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining(`${NEMOCLAW_CREATE_ATTEMPT_LABEL}=${nonce}`),
+      undefined,
+      nonce,
+    );
+    expect(input.verifyCreatedSandboxBeforeEffects).not.toHaveBeenCalled();
+    expect(patch.ensureApplied).not.toHaveBeenCalled();
+  });
 });
