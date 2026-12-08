@@ -438,6 +438,16 @@ async function resolveBlueprintPolicyAdditionHosts(
   return resolved;
 }
 
+const INFERENCE_CREDENTIAL_ENV = new Set([
+  "NVIDIA_INFERENCE_API_KEY",
+  "NIM_API_KEY",
+  "OPENAI_API_KEY",
+]);
+
+function isInferenceCredentialEnv(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && INFERENCE_CREDENTIAL_ENV.has(value));
+}
+
 function isInferenceProfile(value: unknown): value is InferenceProfile {
   if (!isPlainObject(value)) {
     return false;
@@ -448,7 +458,7 @@ function isInferenceProfile(value: unknown): value is InferenceProfile {
     isOptionalString(value.provider_name) &&
     isOptionalString(value.endpoint) &&
     isOptionalString(value.model) &&
-    isOptionalString(value.credential_env) &&
+    isInferenceCredentialEnv(value.credential_env) &&
     isOptionalString(value.credential_default) &&
     isOptionalFiniteNumber(value.timeout_secs)
   );
@@ -1680,6 +1690,11 @@ export async function actionApply(
   const endpoint = inferenceCfg.endpoint ?? "";
   const model = inferenceCfg.model ?? "";
   const credentialEnv = inferenceCfg.credential_env;
+  if (!isInferenceCredentialEnv(credentialEnv)) {
+    throw new Error(
+      "Blueprint credential_env must name a supported inference credential variable.",
+    );
+  }
   const credentialDefault = inferenceCfg.credential_default ?? "";
   let credential = "";
   if (credentialEnv) {

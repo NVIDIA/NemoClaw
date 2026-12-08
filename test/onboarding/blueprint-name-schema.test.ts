@@ -18,6 +18,7 @@ interface BlueprintFixture {
           provider_type: string;
           endpoint: string;
           provider_name?: string;
+          credential_env?: string;
         };
       };
     };
@@ -86,6 +87,23 @@ describe("blueprint name schema", () => {
     const blueprint = createBlueprint();
     blueprint.components.inference.profiles.default.provider_name = providerName;
     expect(validate(blueprint)).toBe(expected);
+  });
+
+  it("accepts an omitted inference credential_env", () => {
+    expect(validate(createBlueprint())).toBe(true);
+  });
+
+  it.each([
+    ["NVIDIA_INFERENCE_API_KEY", true],
+    ["NIM_API_KEY", true],
+    ["OPENAI_API_KEY", true],
+    ["GH_TOKEN", false],
+    ["HOME", false],
+    ["", false],
+  ] as const)("validates inference credential_env %s as %s", (value, expected) => {
+    const blueprint = createBlueprint();
+    blueprint.components.inference.profiles.default.credential_env = value;
+    expect(validate(blueprint), JSON.stringify(validate.errors)).toBe(expected);
   });
 
   it("accepts blueprint with an exact 19-character sandbox name (#8497)", () => {

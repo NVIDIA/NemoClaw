@@ -8,6 +8,7 @@ import {
   type PublicationRun,
   selectPublicationRun,
   validateBoundRun,
+  validateWorkflow,
   waitForBaseImagePublication,
 } from "../../../tools/e2e/base-image-publication.mts";
 
@@ -32,7 +33,7 @@ function history(): FirstParentHistory {
   };
 }
 
-function workflowMetadata(): Record<string, unknown> {
+function workflowMetadata(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: WORKFLOW_ID,
     name: "Images / Publish Base and Managed Images",
@@ -40,6 +41,7 @@ function workflowMetadata(): Record<string, unknown> {
     state: "active",
     html_url: "https://github.com/NVIDIA/NemoClaw/blob/main/.github/workflows/base-image.yaml",
     url: `https://api.github.com/repos/NVIDIA/NemoClaw/actions/workflows/${WORKFLOW_ID}`,
+    ...overrides,
   };
 }
 
@@ -244,5 +246,62 @@ describe("base-image publication multi-branch selection", () => {
         pollMs: 10,
       }),
     ).rejects.toThrow(/queried branch must be v0/u);
+  });
+
+  it("accepts default-branch workflow URLs across main, v0, and v1 without permitting v1 runs", () => {
+    expect(
+      validateWorkflow(
+        workflowMetadata({
+          html_url:
+            "https://github.com/NVIDIA/NemoClaw/blob/main/.github/workflows/base-image.yaml",
+        }),
+      ),
+    ).toBe(WORKFLOW_ID);
+    expect(
+      validateWorkflow(
+        workflowMetadata({
+          html_url: "https://github.com/NVIDIA/NemoClaw/blob/v0/.github/workflows/base-image.yaml",
+        }),
+      ),
+    ).toBe(WORKFLOW_ID);
+    expect(
+      validateWorkflow(
+        workflowMetadata({
+          html_url: "https://github.com/NVIDIA/NemoClaw/blob/v1/.github/workflows/base-image.yaml",
+        }),
+      ),
+    ).toBe(WORKFLOW_ID);
+
+    expect(() =>
+      validateWorkflow(
+        workflowMetadata({
+          html_url:
+            "https://github.com/NVIDIA/NemoClaw/blob/untrusted/.github/workflows/base-image.yaml",
+        }),
+      ),
+    ).toThrow(/base-image workflow URL must be one of/u);
+    expect(() =>
+      validateWorkflow(
+        workflowMetadata({
+          html_url: "https://github.com/other/NemoClaw/blob/v1/.github/workflows/base-image.yaml",
+        }),
+      ),
+    ).toThrow(/base-image workflow URL must be one of/u);
+    expect(() =>
+      validateWorkflow(
+        workflowMetadata({
+          html_url: "https://github.com/NVIDIA/NemoClaw/blob/v1/.github/workflows/other.yaml",
+        }),
+      ),
+    ).toThrow(/base-image workflow URL must be one of/u);
+
+    expect(() =>
+      selectPublicationRun(
+        runsPayload([workflowRun({ head_branch: "v1" })]),
+        history(),
+        WORKFLOW_ID,
+        { preferredBranches: ["v0", "main"] },
+      ),
+    ).toThrow(/branch must be v0 or main/u);
   });
 });
