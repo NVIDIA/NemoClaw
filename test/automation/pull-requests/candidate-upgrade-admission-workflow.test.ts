@@ -102,13 +102,13 @@ function fixture() {
           outputs[name] = value;
         },
       }),
-    finish: (outcome: string) =>
+    finish: (outcome: string, baseRef = "main") =>
       new AsyncFunction("github", "context", "process", finish)(github, context, {
         env: {
           UPGRADE_PR_NUMBER: "123",
           UPGRADE_CANDIDATE_SHA: head,
           UPGRADE_BASE_SHA: base,
-          UPGRADE_BASE_REF: "main",
+          UPGRADE_BASE_REF: baseRef,
           UPGRADE_OUTCOME: outcome,
         },
       }),
@@ -116,6 +116,89 @@ function fixture() {
 }
 
 describe("candidate upgrade admission status", () => {
+  it.each(["main", "v0"])(
+    "denies direct %s admission when the branch has multiple open PRs",
+    async (baseRef) => {
+      const f = fixture();
+      f.pr.base.ref = baseRef;
+      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      await expect(f.start()).rejects.toThrow(/Ambiguous candidate upgrade PR/);
+      expect(f.status).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
+      );
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it.each([
+    ["pull_request_target", "main"],
+    ["pull_request_target", "v0"],
+    ["workflow_run", "main"],
+    ["workflow_run", "v0"],
+  ])(
+    "denies %s admission for %s when another PR appears during verification",
+    async (event, baseRef) => {
+      const f = fixture();
+      f.context.eventName = event;
+      f.pr.base.ref = baseRef;
+      await f.start();
+      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      await expect(f.finish("success", baseRef)).rejects.toThrow(/Ambiguous candidate upgrade PR/);
+      expect(f.status).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
+      );
+      expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+    },
+  );
+
+  it.each([
+    { label: "no PR", prs: [] },
+    { label: "another PR", prs: [{ number: 124 }] },
+  ])("denies direct admission when the branch listing identifies $label", async ({ prs }) => {
+    const f = fixture();
+    f.list.mockResolvedValueOnce({ data: prs });
+    await expect(f.start()).rejects.toThrow(/Ambiguous candidate upgrade PR/);
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+    expect(f.outputs).toEqual({});
+  });
+
+  it("keeps admission pending without outputs when initial PR discovery fails", async () => {
+    const f = fixture();
+    f.list.mockRejectedValueOnce(new Error("PR discovery failed"));
+    await expect(f.start()).rejects.toThrow("PR discovery failed");
+    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
+    expect(f.outputs).toEqual({});
+  });
+
+  it("invalidates admission when final PR discovery fails", async () => {
+    const f = fixture();
+    await f.start();
+    f.list.mockRejectedValueOnce(new Error("PR discovery failed"));
+    await expect(f.finish("success")).rejects.toThrow("PR discovery failed");
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+    expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+  });
+
+  it.each([
+    { label: "no PR", prs: [] },
+    { label: "another PR", prs: [{ number: 124 }] },
+  ])("denies final admission when the branch listing identifies $label", async ({ prs }) => {
+    const f = fixture();
+    await f.start();
+    f.list.mockResolvedValueOnce({ data: prs });
+    await expect(f.finish("success")).rejects.toThrow(/Ambiguous candidate upgrade PR/);
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+    expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+  });
+
+  it("does not release direct admission outputs when ambiguous status invalidation fails", async () => {
+    const f = fixture();
+    f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+    f.status.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("status write failed"));
+    await expect(f.start()).rejects.toThrow("status write failed");
+    expect(f.outputs).toEqual({});
+  });
+
   it.each(["pull_request_target", "workflow_run"])(
     "refreshes v0 admission for %s",
     async (event) => {
@@ -392,10 +475,11 @@ describe("candidate upgrade admission status", () => {
     expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "failure" }));
   });
 
-  it("reports success only for a completed check on the current open PR", async () => {
+  it.each(["main", "v0"])("reports success only for the unique current %s PR", async (baseRef) => {
     const f = fixture();
+    f.pr.base.ref = baseRef;
     await f.start();
-    await f.finish("success");
+    await f.finish("success", baseRef);
     expect(f.status.mock.calls.map(([value]) => value)).toEqual([
       expect.objectContaining({ sha: head, context: "check-hash", state: "pending" }),
       expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),

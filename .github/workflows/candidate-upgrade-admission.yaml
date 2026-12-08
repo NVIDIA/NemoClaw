@@ -77,6 +77,19 @@ jobs:
               description: "Candidate upgrade trust is being checked",
               target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
             });
+            if (context.eventName === "pull_request_target") {
+              // A commit-wide status cannot represent two independent PR approvals.
+              const { data: prs } = await github.rest.pulls.list({ ...context.repo,
+                head: context.repo.owner + ":" + pr.head.ref, state: "open", per_page: 2 });
+              if (!Array.isArray(prs) || prs.length !== 1 || prs[0]?.number !== number) {
+                await github.rest.repos.createCommitStatus({
+                  ...context.repo, sha: pr.head.sha, context: "check-hash", state: "failure",
+                  description: "Candidate branch must identify one open PR",
+                  target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+                });
+                throw new Error("Ambiguous candidate upgrade PR");
+              }
+            }
             core.setOutput("pr_number", String(number));
             core.setOutput("head_sha", pr.head.sha);
             core.setOutput("base_sha", pr.base.sha);
@@ -116,13 +129,24 @@ jobs:
           script: |
             const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.UPGRADE_PR_NUMBER) });
             const current = pr.state === "open" && pr.head.sha === process.env.UPGRADE_CANDIDATE_SHA && pr.base.sha === process.env.UPGRADE_BASE_SHA && pr.base.ref === process.env.UPGRADE_BASE_REF;
-            const passed = current && process.env.UPGRADE_OUTCOME === "success";
+            let unique = false;
+            let discoveryError;
+            try {
+              const { data: prs } = await github.rest.pulls.list({ ...context.repo,
+                head: context.repo.owner + ":" + pr.head.ref, state: "open", per_page: 2 });
+              unique = Array.isArray(prs) && prs.length === 1 && prs[0]?.number === Number(process.env.UPGRADE_PR_NUMBER);
+            } catch (error) {
+              discoveryError = error;
+            }
+            const passed = current && unique && process.env.UPGRADE_OUTCOME === "success";
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha: process.env.UPGRADE_CANDIDATE_SHA, context: "check-hash",
               state: passed ? "success" : "failure",
               description: passed ? "Current candidate upgrade admission passed" : "Upgrade admission failed or did not complete",
               target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
             });
+            if (discoveryError) throw discoveryError;
+            if (!unique) throw new Error("Ambiguous candidate upgrade PR");
 
   candidate-sdk-package:
     needs: candidate-upgrade-admission

@@ -610,7 +610,12 @@ When `check-hash` is required, both that status and the native hash check must p
 Review events refresh the commit status. Candidate SDK packaging runs only when admission
 succeeds and the PR requires a new SDK archive. Rejected admission produces no candidate
 SDK artifact. If the native hash check failed before approval, rerun that job after approval.
-An interrupted refresh remains pending or fails; it cannot reuse an earlier success.
+Admission rejects multiple open PRs from the same upstream branch because `check-hash` is commit-wide.
+The controller checks that identity before releasing admission outputs and again before reporting success.
+After invalidation succeeds, an interrupted refresh remains pending or fails.
+If GitHub identity reads or status writes fail before invalidation, an earlier success can remain visible.
+Do not use that stale status as admission. Resolve the API failure and confirm a successful refresh for the intended PR.
+Privileged consumers must retain their live, PR-bound admission checks.
 
 For a new OpenShell TypeScript SDK version, the same approval also binds the root
 and plugin manifests, lockfiles, and SDK archive identity in `ci/reviewed-npm-audit.json`.
@@ -2246,6 +2251,7 @@ it does not substitute port 8080 or prevent workspace cleanup.
 ### Hosted-Runner Recovery
 
 `Automation / Recover Platform CI Runner` can request one full rerun for an eligible `CI / Platform Compatibility` push.
+Recovery queues are separate for each source workflow and branch; newer runs on the same branch remain serialized.
 It does not handle `E2E main`.
 The complete non-passing job listing must contain only authenticated hosted-runner-loss evidence for the workflow's approved runner labels.
 An ordinary assertion failure, mixed failure set, incomplete listing, custom or self-hosted label, changed evidence, or ambiguous pagination prevents recovery.

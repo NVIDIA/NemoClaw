@@ -465,7 +465,7 @@ export function validateWorkflow(payload: unknown, allowDeleted = false): number
   trustedWorkflowName(workflow.name, "base-image workflow name");
   exactString(workflow.path, WORKFLOW_PATH, "base-image workflow path");
   // GitHub marks workflows absent from the default branch as deleted.
-  // Historical publications still require verified runs and publisher jobs.
+  // Publications still require verified runs and publisher jobs.
   if (!(allowDeleted && workflow.state === "deleted")) {
     exactString(workflow.state, "active", "base-image workflow state");
   }
@@ -905,7 +905,7 @@ export async function waitForBaseImagePublication(
   }
   const workflowId = validateWorkflow(
     await request(`/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}`),
-    branches[0] === "v0" && options.selectNearestSuccessfulRun === true,
+    branches[0] === "v0",
   );
   while (true) {
     const workflowRuns: unknown[] = [];

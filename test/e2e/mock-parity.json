@@ -167,7 +167,10 @@
     },
     {
       "live": "test/e2e/live/native-runtime-qualification-case.test.ts",
-      "liveSources": ["test/e2e/live/native-runtime-qualification-case-executor.ts"],
+      "liveSources": [
+        "test/e2e/live/native-runtime-qualification-case-executor.ts",
+        "test/e2e/live/native-runtime-qualification-case-helpers.ts"
+      ],
       "fast": [
         "src/lib/onboard/runtime-provider/docker.test.ts",
         "test/e2e/support/native-runtime-qualification-case-helpers.test.ts",

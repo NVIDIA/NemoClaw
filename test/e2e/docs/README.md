@@ -330,6 +330,9 @@ every receipt to the same branch and immutable base commit. A workflow marked `d
 because it is absent from the new default branch can supply successful authenticated `v0`
 evidence; disabled workflows cannot. llama.cpp publication uses a `v0` signing identity,
 while historical `main` signatures remain verifiable.
+Ordinary `v0` push E2E also accepts this metadata state while retaining publisher-job,
+run-provenance, and whole-workflow success checks. It does not select only completed
+successful runs before verification, so a newer failed publication cannot be hidden.
 
 GitHub schedules `workflow_run` controllers from the repository default branch (`v1`
 after the migration). Updating `v0` alone does not deploy those controllers on `v1`.

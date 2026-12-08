@@ -2,6 +2,11 @@
   "maxSourceShapeCases": 0,
   "sourceShapeContractExceptions": [
     {
+      "file": "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
+      "test": "subscribes only to completed platform-evidence runs (#7140)",
+      "category": "security"
+    },
+    {
       "file": "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
       "test": "is a dispatch-only trusted-main collector with least-privilege permissions",
       "category": "security"

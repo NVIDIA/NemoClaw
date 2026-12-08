@@ -49,8 +49,9 @@ function collectStrings(value: unknown): string[] {
 }
 
 describe("hosted-runner recovery workflow boundary", () => {
+  // source-shape-contract: security -- Recovery must accept only authenticated platform completions and serialize each trusted source branch without cancelling its active controller.
   it("subscribes only to completed platform-evidence runs (#7140)", () => {
-    const value = workflow();
+    const value = readYaml<RecoveryWorkflow>(".github/workflows/hosted-runner-recovery.yaml");
     expect(value.name).toBe("Automation / Recover Platform CI Runner");
     expect(value.on).toEqual({
       workflow_run: {
@@ -61,11 +62,27 @@ describe("hosted-runner recovery workflow boundary", () => {
     expect(value.permissions).toEqual({});
     expect(value).not.toHaveProperty("concurrency");
     expect(value.jobs.recover.concurrency).toEqual({
-      group: "hosted-runner-recovery-${{ github.event.workflow_run.workflow_id }}",
+      group:
+        "hosted-runner-recovery-${{ github.event.workflow_run.workflow_id }}-${{ github.event.workflow_run.head_branch }}",
       "cancel-in-progress": false,
     });
     expect(value.jobs.recover.concurrency).not.toHaveProperty("queue");
     expect(Object.keys(value.jobs)).toEqual(["recover"]);
+  });
+
+  it("queues recovery separately for each source workflow and branch", () => {
+    const template = workflow().jobs.recover.concurrency!.group;
+    const group = (branch: string, workflowId = 304268429, runId = 111) =>
+      template.replace(/\$\{\{([\s\S]+?)\}\}/gu, (_match, expression: string) =>
+        String(
+          new Function("github", `return (${expression});`)({
+            event: { workflow_run: { head_branch: branch, workflow_id: workflowId, id: runId } },
+          }),
+        ),
+      );
+    expect(group("main")).not.toBe(group("v0"));
+    expect(group("v0")).not.toBe(group("v0", 304268430));
+    expect(group("v0")).toBe(group("v0", 304268429, 112));
   });
 
   it.each([
