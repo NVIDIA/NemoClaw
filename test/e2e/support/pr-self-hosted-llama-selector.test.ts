@@ -635,7 +635,7 @@ describe.concurrent("generic NVIDIA GPU PR selection", () => {
     expect(publication?.run).toContain("candidate-catalog)");
     expect(publication?.run).toContain("base-cohort)");
     expect(publication?.run).toContain("sleep 30");
-    expect(publication?.run).toContain("export GITHUB_REF=refs/heads/main");
+    expect(publication?.run).toContain("export GITHUB_REF=refs/heads/v0");
     expect(publication?.run).toContain('export GITHUB_SHA="$EXPECTED_SHA"');
     expect(publication?.run).toContain(
       "node --no-warnings tools/e2e/base-image-publication.mts \\",

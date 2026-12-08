@@ -257,7 +257,7 @@ jobs:
               ;;
             base-cohort)
               export EXPECTED_SHA="$BASE_SHA"
-              export GITHUB_REF=refs/heads/main
+              export GITHUB_REF=refs/heads/v0
               export GITHUB_SHA="$EXPECTED_SHA"
               export PUBLICATION_HISTORY_ALLOW_NON_HEAD=1
               export REQUIRE_MANAGED_IMAGE_PUBLICATION=1
