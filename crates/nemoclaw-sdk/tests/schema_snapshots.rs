@@ -33,6 +33,19 @@ const EXTERNAL_PROVIDERS: &[&str] = &["docker", "helm"];
 
 const BUILTIN_RESOURCES: &[&str] = &["terraform_data"];
 
+const RESERVED_REFERENCE_ROOTS: &[&str] = &[
+    "count",
+    "data",
+    "each",
+    "local",
+    "module",
+    "path",
+    "provider",
+    "self",
+    "terraform",
+    "var",
+];
+
 #[derive(Clone, Debug, Default)]
 struct ProviderSchemas {
     known_providers: BTreeSet<String>,
@@ -253,13 +266,20 @@ fn parse_block(
                 .ok_or_else(|| format!("line {}: unknown block mode `{mode_str}`", *index + 1))?;
             *index += 1;
             let nested = parse_block(lines, index, expected_indent + 2)?;
-            block.blocks.insert(
-                name.to_owned(),
-                NestedBlockSchema {
-                    mode,
-                    block: nested,
-                },
-            );
+            if block
+                .blocks
+                .insert(
+                    name.to_owned(),
+                    NestedBlockSchema {
+                        mode,
+                        block: nested,
+                    },
+                )
+                .is_some()
+                || block.attributes.contains_key(name)
+            {
+                return Err(format!("duplicate nested block `{name}`"));
+            }
             continue;
         }
         let (name, rest) = trimmed
@@ -288,13 +308,20 @@ fn parse_block(
             skip_descriptions(lines, index, expected_indent + 2);
             parse_type(type_str)?
         };
-        block.attributes.insert(
-            name.to_owned(),
-            AttributeSchema {
-                attr_type,
-                constraint,
-            },
-        );
+        if block
+            .attributes
+            .insert(
+                name.to_owned(),
+                AttributeSchema {
+                    attr_type,
+                    constraint,
+                },
+            )
+            .is_some()
+            || block.blocks.contains_key(name)
+        {
+            return Err(format!("duplicate attribute `{name}`"));
+        }
     }
     Ok(block)
 }
@@ -429,7 +456,15 @@ fn parse_type(input: &str) -> Result<AttrType, String> {
             let (name, field_type) = field
                 .split_once('=')
                 .ok_or_else(|| format!("malformed object field `{field}` in `{trimmed}`"))?;
-            fields.insert(name.trim().to_owned(), parse_type(field_type)?);
+            let field_name = name.trim();
+            if fields
+                .insert(field_name.to_owned(), parse_type(field_type)?)
+                .is_some()
+            {
+                return Err(format!(
+                    "duplicate object field `{field_name}` in `{trimmed}`"
+                ));
+            }
         }
         return Ok(AttrType::Object(fields));
     }
@@ -450,6 +485,13 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
     let mut errors = Vec::new();
     if let Some(providers) = graph.get("provider").and_then(Value::as_object) {
         for (name, config) in providers {
+            check_value_references(
+                &format!("provider.{name}"),
+                config,
+                schemas,
+                None,
+                &mut errors,
+            );
             if EXTERNAL_PROVIDERS.contains(&name.as_str()) {
                 continue;
             }
@@ -485,6 +527,17 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
     if let Some(resources) = graph.get("resource").and_then(Value::as_object) {
         for (kind, instances) in resources {
             if BUILTIN_RESOURCES.contains(&kind.as_str()) || is_external_kind(kind) {
+                if let Some(instances) = instances.as_object() {
+                    for (name, body) in instances {
+                        check_block_references(
+                            &format!("resource.{kind}.{name}"),
+                            body,
+                            schemas,
+                            None,
+                            &mut errors,
+                        );
+                    }
+                }
                 continue;
             }
             let Some(schema) = schemas.resources.get(kind) else {
@@ -498,19 +551,26 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
                 continue;
             };
             for (name, body) in instances {
-                check_block(
-                    &format!("resource.{kind}.{name}"),
-                    schema,
-                    body,
-                    RESOURCE_META_ARGUMENTS,
-                    &mut errors,
-                );
+                let context = format!("resource.{kind}.{name}");
+                check_block(&context, schema, body, RESOURCE_META_ARGUMENTS, &mut errors);
+                check_block_references(&context, body, schemas, Some(schema), &mut errors);
             }
         }
     }
     if let Some(data_sources) = graph.get("data").and_then(Value::as_object) {
         for (kind, instances) in data_sources {
             if is_external_kind(kind) {
+                if let Some(instances) = instances.as_object() {
+                    for (name, body) in instances {
+                        check_block_references(
+                            &format!("data.{kind}.{name}"),
+                            body,
+                            schemas,
+                            None,
+                            &mut errors,
+                        );
+                    }
+                }
                 continue;
             }
             let Some(schema) = schemas.data_sources.get(kind) else {
@@ -524,15 +584,19 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
                 continue;
             };
             for (name, body) in instances {
-                check_block(
-                    &format!("data.{kind}.{name}"),
-                    schema,
-                    body,
-                    DATA_META_ARGUMENTS,
-                    &mut errors,
-                );
+                let context = format!("data.{kind}.{name}");
+                check_block(&context, schema, body, DATA_META_ARGUMENTS, &mut errors);
+                check_block_references(&context, body, schemas, Some(schema), &mut errors);
             }
         }
+    }
+    if let Some(outputs) = graph.get("output").and_then(Value::as_object) {
+        for (name, body) in outputs {
+            check_value_references(&format!("output.{name}"), body, schemas, None, &mut errors);
+        }
+    }
+    if let Some(locals) = graph.get("locals") {
+        check_value_references("locals", locals, schemas, None, &mut errors);
     }
     errors
 }
@@ -612,9 +676,6 @@ fn check_nested_block(
         }
         return;
     }
-    if is_whole_interpolation(value) {
-        return;
-    }
     match mode {
         BlockMode::Single | BlockMode::Optional | BlockMode::Group => match value {
             Value::Object(_) => check_block(context, block, value, &[], errors),
@@ -622,7 +683,7 @@ fn check_nested_block(
                 if mode == BlockMode::Single && items.is_empty() {
                     errors.push(format!("{context}: required single block is empty"));
                 }
-                if matches!(mode, BlockMode::Single | BlockMode::Optional) && items.len() > 1 {
+                if items.len() > 1 {
                     errors.push(format!("{context}: expected at most one nested block"));
                 }
                 for (idx, item) in items.iter().enumerate() {
@@ -751,37 +812,552 @@ fn is_whole_interpolation(value: &Value) -> bool {
 }
 
 fn is_whole_interpolation_str(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix("${") else {
-        return false;
-    };
+    text.starts_with("${")
+        && template_sequence_end(text, 0) == Some(text.len())
+        && !text[2..text.len() - 1].trim().is_empty()
+}
+
+fn template_sequence_end(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
     let mut depth = 1usize;
-    let mut in_quotes = false;
-    let mut escaped = false;
-    for (offset, ch) in rest.char_indices() {
-        if in_quotes {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_quotes = false;
+    let mut index = start + 2;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                index = template_string_end(source, index + 1)?;
+                continue;
             }
-            continue;
-        }
-        match ch {
-            '"' => in_quotes = true,
-            '{' => depth += 1,
-            '}' => {
+            b'{' => depth += 1,
+            b'}' => {
                 depth -= 1;
                 if depth == 0 {
-                    return !rest[..offset].trim().is_empty()
-                        && offset + ch.len_utf8() == rest.len();
+                    return Some(index + 1);
                 }
             }
             _ => {}
         }
+        index += 1;
     }
-    false
+    None
+}
+
+fn template_string_end(source: &str, start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let mut index = start;
+    while index < bytes.len() {
+        let rest = &source[index..];
+        if rest.starts_with("$${") || rest.starts_with("%%{") {
+            index += 3;
+        } else if rest.starts_with("${") || rest.starts_with("%{") {
+            index = template_sequence_end(source, index)?;
+        } else if bytes[index] == b'\\' {
+            index += 1;
+            if index < source.len() {
+                index += source[index..].chars().next().map_or(1, char::len_utf8);
+            }
+        } else if bytes[index] == b'"' {
+            return Some(index + 1);
+        } else {
+            index += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    None
+}
+
+fn check_block_references(
+    context: &str,
+    body: &Value,
+    schemas: &ProviderSchemas,
+    self_schema: Option<&BlockSchema>,
+    errors: &mut Vec<String>,
+) {
+    let Some(object) = body.as_object() else {
+        return;
+    };
+    for (key, val) in object {
+        match key.as_str() {
+            "lifecycle" => {
+                check_lifecycle_references(
+                    &format!("{context}.lifecycle"),
+                    val,
+                    schemas,
+                    self_schema,
+                    errors,
+                );
+            }
+            "depends_on" => {
+                if let Some(items) = val.as_array() {
+                    for (idx, item) in items.iter().enumerate() {
+                        if let Some(entry) = item.as_str() {
+                            check_address_reference(
+                                &format!("{context}.depends_on[{idx}]"),
+                                entry,
+                                schemas,
+                                self_schema,
+                                false,
+                                errors,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {
+                check_value_references(&format!("{context}.{key}"), val, schemas, None, errors);
+            }
+        }
+    }
+}
+
+fn check_lifecycle_references(
+    context: &str,
+    value: &Value,
+    schemas: &ProviderSchemas,
+    self_schema: Option<&BlockSchema>,
+    errors: &mut Vec<String>,
+) {
+    if let Some(items) = value.as_array() {
+        for (idx, item) in items.iter().enumerate() {
+            check_lifecycle_references(
+                &format!("{context}[{idx}]"),
+                item,
+                schemas,
+                self_schema,
+                errors,
+            );
+        }
+        return;
+    }
+    let Some(object) = value.as_object() else {
+        check_value_references(context, value, schemas, self_schema, errors);
+        return;
+    };
+    for (key, val) in object {
+        let field_context = format!("{context}.{key}");
+        match key.as_str() {
+            "replace_triggered_by" => {
+                if let Some(items) = val.as_array() {
+                    for (idx, item) in items.iter().enumerate() {
+                        if let Some(entry) = item.as_str() {
+                            check_address_reference(
+                                &format!("{field_context}[{idx}]"),
+                                entry,
+                                schemas,
+                                self_schema,
+                                true,
+                                errors,
+                            );
+                        }
+                    }
+                }
+            }
+            "ignore_changes" => {
+                if let Some(items) = val.as_array() {
+                    for (idx, item) in items.iter().enumerate() {
+                        let Some(entry) = item.as_str() else {
+                            continue;
+                        };
+                        let trimmed = entry.trim();
+                        if trimmed.is_empty()
+                            || trimmed == "all"
+                            || !is_ident_start(trimmed.as_bytes()[0])
+                        {
+                            continue;
+                        }
+                        let item_context = format!("{field_context}[{idx}]");
+                        let mut segments = Vec::new();
+                        let mut nested_indices = Vec::new();
+                        let _ = parse_traversal(trimmed, 0, &mut segments, &mut |inner| {
+                            nested_indices.push(inner);
+                        });
+                        for inner in nested_indices {
+                            check_expression_references(
+                                &item_context,
+                                inner,
+                                schemas,
+                                self_schema,
+                                errors,
+                            );
+                        }
+                        if let Some(schema) = self_schema
+                            && !segments.is_empty()
+                        {
+                            check_referenced_path(
+                                &item_context,
+                                trimmed,
+                                schema,
+                                &segments,
+                                errors,
+                            );
+                        }
+                    }
+                }
+            }
+            _ => {
+                check_value_references(&field_context, val, schemas, self_schema, errors);
+            }
+        }
+    }
+}
+
+fn check_value_references(
+    context: &str,
+    value: &Value,
+    schemas: &ProviderSchemas,
+    self_schema: Option<&BlockSchema>,
+    errors: &mut Vec<String>,
+) {
+    match value {
+        Value::String(text) => {
+            check_template_references(context, text, schemas, self_schema, errors);
+        }
+        Value::Array(items) => {
+            for (idx, item) in items.iter().enumerate() {
+                check_value_references(
+                    &format!("{context}[{idx}]"),
+                    item,
+                    schemas,
+                    self_schema,
+                    errors,
+                );
+            }
+        }
+        Value::Object(entries) => {
+            for (key, val) in entries {
+                check_value_references(
+                    &format!("{context}.{key}"),
+                    val,
+                    schemas,
+                    self_schema,
+                    errors,
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+fn check_template_references(
+    context: &str,
+    source: &str,
+    schemas: &ProviderSchemas,
+    self_schema: Option<&BlockSchema>,
+    errors: &mut Vec<String>,
+) {
+    let mut index = 0usize;
+    while index < source.len() {
+        let rest = &source[index..];
+        if rest.starts_with("$${") || rest.starts_with("%%{") {
+            index += 3;
+        } else if rest.starts_with("${") || rest.starts_with("%{") {
+            let Some(end) = template_sequence_end(source, index) else {
+                break;
+            };
+            check_expression_references(
+                context,
+                &source[index + 2..end - 1],
+                schemas,
+                self_schema,
+                errors,
+            );
+            index = end;
+        } else {
+            index += rest.chars().next().map_or(1, char::len_utf8);
+        }
+    }
+}
+
+fn check_expression_references(
+    context: &str,
+    expr: &str,
+    schemas: &ProviderSchemas,
+    self_schema: Option<&BlockSchema>,
+    errors: &mut Vec<String>,
+) {
+    let bytes = expr.as_bytes();
+    let mut index = 0usize;
+    let mut prev_non_ws: Option<u8> = None;
+    let mut prev_prev_non_ws: Option<u8> = None;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'"' {
+            let Some(end) = template_string_end(expr, index + 1) else {
+                break;
+            };
+            check_template_references(
+                context,
+                &expr[index + 1..end - 1],
+                schemas,
+                self_schema,
+                errors,
+            );
+            prev_prev_non_ws = prev_non_ws;
+            prev_non_ws = Some(b'"');
+            index = end;
+            continue;
+        }
+        if is_ident_start(byte) {
+            let preceded_by_dot = prev_non_ws == Some(b'.');
+            let preceded_by_double_colon =
+                prev_non_ws == Some(b':') && prev_prev_non_ws == Some(b':');
+            let mut segments = Vec::new();
+            let mut nested_indices = Vec::new();
+            let end = parse_traversal(expr, index, &mut segments, &mut |inner| {
+                nested_indices.push(inner);
+            });
+            for inner in nested_indices {
+                check_expression_references(context, inner, schemas, self_schema, errors);
+            }
+            if !preceded_by_dot && !preceded_by_double_colon && !segments.is_empty() {
+                check_reference_segments(context, &segments, schemas, self_schema, false, errors);
+            }
+            prev_prev_non_ws = prev_non_ws;
+            prev_non_ws = Some(bytes[end - 1]);
+            index = end;
+            continue;
+        }
+        if !byte.is_ascii_whitespace() {
+            prev_prev_non_ws = prev_non_ws;
+            prev_non_ws = Some(byte);
+        }
+        index += 1;
+    }
+}
+
+fn parse_traversal<'a>(
+    expr: &'a str,
+    start: usize,
+    segments: &mut Vec<&'a str>,
+    on_index: &mut impl FnMut(&'a str),
+) -> usize {
+    let bytes = expr.as_bytes();
+    let mut index = scan_ident(bytes, start);
+    segments.push(&expr[start..index]);
+    loop {
+        if index < bytes.len() && bytes[index] == b'[' {
+            if let Some(close) = matching_bracket(expr, index) {
+                on_index(&expr[index + 1..close]);
+                index = close + 1;
+                continue;
+            }
+            break;
+        }
+        if index + 1 < bytes.len() && bytes[index] == b'.' && is_ident_start(bytes[index + 1]) {
+            let seg_start = index + 1;
+            index = scan_ident(bytes, seg_start);
+            segments.push(&expr[seg_start..index]);
+            continue;
+        }
+        break;
+    }
+    index
+}
+
+fn scan_ident(bytes: &[u8], start: usize) -> usize {
+    let mut index = start + 1;
+    while index < bytes.len() && is_ident_continue(bytes[index]) {
+        index += 1;
+    }
+    index
+}
+
+fn is_ident_start(byte: u8) -> bool {
+    byte.is_ascii_alphabetic() || byte == b'_'
+}
+
+fn is_ident_continue(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+fn matching_bracket(expr: &str, open: usize) -> Option<usize> {
+    let bytes = expr.as_bytes();
+    let mut depth = 1usize;
+    let mut index = open + 1;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                index = template_string_end(expr, index + 1)?;
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+fn check_address_reference(
+    context: &str,
+    entry: &str,
+    schemas: &ProviderSchemas,
+    self_schema: Option<&BlockSchema>,
+    allow_attribute: bool,
+    errors: &mut Vec<String>,
+) {
+    let trimmed = entry.trim();
+    if trimmed.is_empty() || !is_ident_start(trimmed.as_bytes()[0]) {
+        return;
+    }
+    let mut segments = Vec::new();
+    let mut nested_indices = Vec::new();
+    let _ = parse_traversal(trimmed, 0, &mut segments, &mut |inner| {
+        nested_indices.push(inner);
+    });
+    for inner in nested_indices {
+        check_expression_references(context, inner, schemas, self_schema, errors);
+    }
+    check_reference_segments(
+        context,
+        &segments,
+        schemas,
+        self_schema,
+        !allow_attribute,
+        errors,
+    );
+    if allow_attribute && segments.len() == 2 {
+        check_resource_kind_exists(context, segments[0], schemas, errors);
+    }
+}
+
+fn check_reference_segments(
+    context: &str,
+    segments: &[&str],
+    schemas: &ProviderSchemas,
+    self_schema: Option<&BlockSchema>,
+    address_only: bool,
+    errors: &mut Vec<String>,
+) {
+    match segments[0] {
+        "data" if segments.len() >= 3 => {
+            let kind = segments[1];
+            if is_external_kind(kind) {
+                return;
+            }
+            let Some(schema) = schemas.data_sources.get(kind) else {
+                errors.push(format!(
+                    "{context}: referenced data source `data.{kind}` is not declared in any provider schema snapshot"
+                ));
+                return;
+            };
+            if segments.len() >= 4 {
+                let ref_desc = segments.join(".");
+                check_referenced_path(context, &ref_desc, schema, &segments[3..], errors);
+            }
+        }
+        "self" if segments.len() >= 2 => {
+            if let Some(schema) = self_schema {
+                let ref_desc = segments.join(".");
+                check_referenced_path(context, &ref_desc, schema, &segments[1..], errors);
+            }
+        }
+        kind if RESERVED_REFERENCE_ROOTS.contains(&kind) => {}
+        kind if address_only && segments.len() >= 2 => {
+            check_resource_kind_exists(context, kind, schemas, errors);
+        }
+        kind if segments.len() >= 3 => {
+            if BUILTIN_RESOURCES.contains(&kind) || is_external_kind(kind) {
+                return;
+            }
+            if let Some(schema) = schemas.resources.get(kind) {
+                let ref_desc = segments.join(".");
+                check_referenced_path(context, &ref_desc, schema, &segments[2..], errors);
+            } else if is_known_or_unmapped_provider_kind(kind, schemas) {
+                errors.push(format!(
+                    "{context}: referenced resource `{kind}` is not declared in any provider schema snapshot"
+                ));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn check_resource_kind_exists(
+    context: &str,
+    kind: &str,
+    schemas: &ProviderSchemas,
+    errors: &mut Vec<String>,
+) {
+    if BUILTIN_RESOURCES.contains(&kind)
+        || is_external_kind(kind)
+        || RESERVED_REFERENCE_ROOTS.contains(&kind)
+    {
+        return;
+    }
+    if !schemas.resources.contains_key(kind) && is_known_or_unmapped_provider_kind(kind, schemas) {
+        errors.push(format!(
+            "{context}: referenced resource `{kind}` is not declared in any provider schema snapshot"
+        ));
+    }
+}
+
+fn is_known_or_unmapped_provider_kind(kind: &str, schemas: &ProviderSchemas) -> bool {
+    kind.split_once('_')
+        .is_some_and(|(prefix, _)| schemas.known_providers.contains(prefix) || prefix == "nemoclaw")
+}
+
+fn check_referenced_path(
+    context: &str,
+    ref_desc: &str,
+    schema: &BlockSchema,
+    path: &[&str],
+    errors: &mut Vec<String>,
+) {
+    let field = path[0];
+    if let Some(attr) = schema.attributes.get(field) {
+        if path.len() > 1 {
+            check_referenced_attr_path(context, ref_desc, &attr.attr_type, &path[1..], errors);
+        }
+    } else if let Some(nested) = schema.blocks.get(field) {
+        if path.len() > 1 {
+            check_referenced_path(context, ref_desc, &nested.block, &path[1..], errors);
+        }
+    } else {
+        errors.push(format!(
+            "{context}: referenced attribute `{ref_desc}` (`{field}`) is not declared in provider schema"
+        ));
+    }
+}
+
+fn check_referenced_attr_path(
+    context: &str,
+    ref_desc: &str,
+    attr_type: &AttrType,
+    path: &[&str],
+    errors: &mut Vec<String>,
+) {
+    match attr_type {
+        AttrType::Object(fields) => {
+            let field = path[0];
+            let Some(field_type) = fields.get(field) else {
+                errors.push(format!(
+                    "{context}: referenced object field `{ref_desc}` (`{field}`) is not declared in provider schema"
+                ));
+                return;
+            };
+            if path.len() > 1 {
+                check_referenced_attr_path(context, ref_desc, field_type, &path[1..], errors);
+            }
+        }
+        AttrType::Nested(_, block) => {
+            check_referenced_path(context, ref_desc, block, path, errors);
+        }
+        AttrType::List(inner) | AttrType::Set(inner) => {
+            check_referenced_attr_path(context, ref_desc, inner, path, errors);
+        }
+        AttrType::Map(_) | AttrType::Any => {}
+        AttrType::String | AttrType::Number | AttrType::Bool | AttrType::Tuple(_) => {
+            errors.push(format!(
+                "{context}: referenced field `{ref_desc}` (`{}`) traverses non-object attribute",
+                path[0]
+            ));
+        }
+    }
 }
 
 fn all_generations() -> Generations {
@@ -883,9 +1459,10 @@ fn compiled_graphs_match_provider_schema_snapshots() {
         );
     }
 
-    // Cover optional OpenShell resource attributes (managed and external APF
-    // policy authority, gateway mTLS + bearer credentials, and REST/web-search
-    // integrations) in case no single checked-in example combines them.
+    // Cover optional OpenShell resource attributes (managed APF policy
+    // authority on sandbox and API resources, sandbox compute limits,
+    // path-templated API auth, gateway mTLS + bearer credentials, and
+    // web-search integrations) in case no checked-in example combines them.
     let mut managed_apf: Value = serde_saphyr::from_str(include_str!(
         "../../../examples/platforms/docker/ollama/dgx-spark/managed-hermes.yaml"
     ))
@@ -897,7 +1474,38 @@ fn compiled_graphs_match_provider_schema_snapshots() {
             "tls": {"ca": {"env": "APF_CA_FILE"}}
         }
     });
+    managed_apf["spec"]["sandboxes"]["assistant"]["gpus"] = json!(1);
+    managed_apf["spec"]["sandboxes"]["assistant"]["cpu"] = json!("2");
+    managed_apf["spec"]["sandboxes"]["assistant"]["memory"] = json!("4Gi");
+    managed_apf["spec"]["sandboxes"]["assistant"]["integrations"] = json!({
+        "telegram": {
+            "kind": "api",
+            "endpoints": ["https://api.telegram.org"],
+            "credential": {"env": "TELEGRAM_BOT_TOKEN"},
+            "sandboxEnv": "TELEGRAM_BOT_TOKEN",
+            "authStyle": "path",
+            "pathTemplate": "/bot{credential}"
+        }
+    });
+    managed_apf["spec"]["sandboxes"]["assistant"]["agent"]["integrationRefs"] = json!(["telegram"]);
     let managed_apf_doc = Document::parse(managed_apf.to_string().as_bytes()).unwrap();
+    let managed_apf_graph = compile(&managed_apf_doc, &generations, "0.1.0").unwrap();
+    let sandbox_body = &managed_apf_graph["resource"]["openshell_sandbox"]["assistant"];
+    for attr in ["gpu_count", "cpu", "memory", "policy_authority"] {
+        assert!(
+            sandbox_body.get(attr).is_some(),
+            "synthetic-managed-apf must exercise openshell_sandbox.{attr}"
+        );
+    }
+    let api_bodies = managed_apf_graph["resource"]["openshell_api"]
+        .as_object()
+        .expect("synthetic-managed-apf must compile an openshell_api resource");
+    for attr in ["path_template", "policy_authority"] {
+        assert!(
+            api_bodies.values().any(|body| body.get(attr).is_some()),
+            "synthetic-managed-apf must exercise openshell_api.{attr}"
+        );
+    }
     check_document(
         &schemas,
         "synthetic-managed-apf",
@@ -933,6 +1541,141 @@ fn compiled_graphs_match_provider_schema_snapshots() {
         &generations,
         &mut failures,
     );
+
+    // Cover optional Podman gateway attributes (`image_pull_policy` on both
+    // storage and gateway, plus `gateway_config`).
+    let mut managed_podman: Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/platforms/podman/managed-podman.yaml"
+    ))
+    .unwrap();
+    managed_podman["spec"]["gateway"]["target"]["podman"]["imagePullPolicy"] =
+        json!("IfNotPresent");
+    managed_podman["spec"]["gateway"]["config"] = json!({
+        "openshell.gateway": {"log_level": "debug"}
+    });
+    let managed_podman_doc = Document::parse(managed_podman.to_string().as_bytes()).unwrap();
+    let managed_podman_runtime =
+        compile_runtime(&managed_podman_doc, &generations, "0.1.0").unwrap();
+    for attr in ["image_pull_policy", "gateway_config"] {
+        assert!(
+            managed_podman_runtime["resource"]["openshell_podman_gateway"]["runtime"]
+                .get(attr)
+                .is_some(),
+            "synthetic-managed-podman must exercise openshell_podman_gateway.{attr}"
+        );
+    }
+    assert!(
+        managed_podman_runtime["resource"]["openshell_gateway_storage"]["runtime"]
+            .get("image_pull_policy")
+            .is_some(),
+        "synthetic-managed-podman must exercise openshell_gateway_storage.image_pull_policy"
+    );
+    check_document(
+        &schemas,
+        "synthetic-managed-podman",
+        &managed_podman_doc,
+        &generations,
+        &mut failures,
+    );
+
+    // Cover optional Kubernetes `environment` across storage, auth, and gateway.
+    let mut managed_k8s: Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/platforms/kubernetes/managed-development.yaml"
+    ))
+    .unwrap();
+    managed_k8s["spec"]["gateway"]["target"]["kubernetes"]["environment"] = json!(["AWS_PROFILE"]);
+    let managed_k8s_doc = Document::parse(managed_k8s.to_string().as_bytes()).unwrap();
+    let managed_k8s_runtime = compile_runtime(&managed_k8s_doc, &generations, "0.1.0").unwrap();
+    for kind in [
+        "openshell_kubernetes_storage",
+        "openshell_kubernetes_auth",
+        "openshell_kubernetes_gateway",
+    ] {
+        assert!(
+            managed_k8s_runtime["resource"][kind]["runtime"]
+                .get("environment")
+                .is_some(),
+            "synthetic-managed-k8s-env must exercise {kind}.environment"
+        );
+    }
+    check_document(
+        &schemas,
+        "synthetic-managed-k8s-env",
+        &managed_k8s_doc,
+        &generations,
+        &mut failures,
+    );
+
+    // Cover optional `host_container_health.runtime_status`.
+    let mut container_runtime_status: Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/features/application-container.yaml"
+    ))
+    .unwrap();
+    container_runtime_status["spec"]["services"]["application"]["readiness"] = json!({
+        "runtimeStatus": "/ready",
+        "timeoutSeconds": 120
+    });
+    let container_runtime_status_doc =
+        Document::parse(container_runtime_status.to_string().as_bytes()).unwrap();
+    let container_runtime_graph =
+        compile(&container_runtime_status_doc, &generations, "0.1.0").unwrap();
+    assert!(
+        container_runtime_graph["data"]["host_container_health"]
+            .as_object()
+            .is_some_and(|instances| instances
+                .values()
+                .any(|body| body.get("runtime_status").is_some())),
+        "synthetic-container-runtime-status must exercise host_container_health.runtime_status"
+    );
+    check_document(
+        &schemas,
+        "synthetic-container-runtime-status",
+        &container_runtime_status_doc,
+        &generations,
+        &mut failures,
+    );
+
+    // Cover optional `gpu_count` on each container-based inference runtime data source.
+    for (label, source, service_name, data_source) in [
+        (
+            "synthetic-vllm-gpu-devices",
+            include_str!("fixtures/config/spark.yaml"),
+            "qwen",
+            "vllm_runtime",
+        ),
+        (
+            "synthetic-ollama-gpu-devices",
+            include_str!("fixtures/config/managed-ollama.yaml"),
+            "ollama-server",
+            "ollama_runtime",
+        ),
+        (
+            "synthetic-nim-gpu-devices",
+            include_str!("../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml"),
+            "local-nim",
+            "vllm_nim_runtime",
+        ),
+        (
+            "synthetic-llama-cpp-gpu-devices",
+            include_str!("../../nemoclaw-e2e/cases/docker-openclaw-llama-cpp.yaml"),
+            "qwen",
+            "vllm_llama_cpp_runtime",
+        ),
+    ] {
+        let mut config: Value = serde_saphyr::from_str(source).unwrap();
+        config["spec"]["services"][service_name]["container"] = json!({"gpuDevices": ["0"]});
+        let doc = Document::parse(config.to_string().as_bytes()).unwrap();
+        let runtime_graph = compile_runtime(&doc, &generations, "0.1.0").unwrap();
+        assert!(
+            runtime_graph["data"][data_source]
+                .as_object()
+                .is_some_and(|instances| instances
+                    .values()
+                    .any(|body| body.get("gpu_count").is_some())),
+            "{label} must exercise data.{data_source}.gpu_count"
+        );
+        check_document(&schemas, label, &doc, &generations, &mut failures);
+    }
 
     assert!(
         failures.is_empty(),
@@ -1158,6 +1901,9 @@ fn empty_single_block_and_unmapped_provider_prefix_fail_check() {
             "openshell_single_block_fixture": {
                 "empty": {
                     "only": []
+                },
+                "interpolated": {
+                    "only": "${local.block}"
                 }
             },
             "nemoclaw_unmapped": {
@@ -1174,6 +1920,7 @@ fn empty_single_block_and_unmapped_provider_prefix_fail_check() {
     for needle in [
         "provider.nemoclaw",
         "openshell_single_block_fixture.empty.only",
+        "openshell_single_block_fixture.interpolated.only",
         "resource.nemoclaw_unmapped",
         "data.nemoclaw_unmapped_data",
     ] {
@@ -1182,4 +1929,151 @@ fn empty_single_block_and_unmapped_provider_prefix_fail_check() {
             "expected error for `{needle}`, got: {errors:?}"
         );
     }
+}
+
+#[test]
+fn renamed_computed_attribute_referenced_in_templates_lifecycle_or_output_fails_check() {
+    let mut schemas = load_provider_schemas();
+    let gateway = schemas.data_sources.get_mut("openshell_gateway").unwrap();
+    for attr in ["compatible", "observation_json"] {
+        let schema = gateway.attributes.remove(attr).unwrap();
+        gateway.attributes.insert(format!("renamed_{attr}"), schema);
+    }
+    let harnesses = schemas.data_sources.get_mut("fabric_harnesses").unwrap();
+    let launch_json = harnesses.attributes.remove("launch_json").unwrap();
+    harnesses
+        .attributes
+        .insert("renamed_launch_json".into(), launch_json);
+    let inference = schemas.resources.get_mut("openshell_inference").unwrap();
+    let digest = inference.attributes.remove("credential_digest").unwrap();
+    inference
+        .attributes
+        .insert("renamed_credential_digest".into(), digest);
+    let storage = schemas
+        .resources
+        .get_mut("openshell_gateway_storage")
+        .unwrap();
+    let data_path = storage.attributes.remove("data_path").unwrap();
+    storage
+        .attributes
+        .insert("renamed_data_path".into(), data_path);
+
+    let document = Document::parse(
+        include_bytes!("../../../examples/platforms/docker/ollama/dgx-spark/managed-hermes.yaml")
+            .as_slice(),
+    )
+    .unwrap();
+    let graph = compile(&document, &all_generations(), "0.1.0").unwrap();
+    let errors = check_graph(&schemas, &graph);
+
+    for (context, attr) in [
+        ("lifecycle.postcondition", "compatible"),
+        ("lifecycle.precondition", "compatible"),
+        ("output.discovery", "observation_json"),
+        ("openshell_sandbox", "launch_json"),
+        ("docker_container", "data_path"),
+    ] {
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.contains(context) && error.contains(attr)),
+            "expected error for `{context}` referencing `{attr}`, got: {errors:?}"
+        );
+    }
+
+    // Also verify lifecycle.replace_triggered_by catches renamed computed attributes.
+    let mut with_key: Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/agents/fabric-openclaw.yaml"
+    ))
+    .unwrap();
+    with_key["spec"]["inferenceProviders"]["local"]["credential"] =
+        json!({"env": "OPENAI_API_KEY"});
+    let with_key_doc = Document::parse(with_key.to_string().as_bytes()).unwrap();
+    let with_key_graph = compile(&with_key_doc, &all_generations(), "0.1.0").unwrap();
+    let key_errors = check_graph(&schemas, &with_key_graph);
+    assert!(
+        key_errors
+            .iter()
+            .any(|error| error.contains("replace_triggered_by")
+                && error.contains("credential_digest")),
+        "expected error for replace_triggered_by referencing credential_digest, got: {key_errors:?}"
+    );
+}
+
+#[test]
+fn snapshot_parser_rejects_duplicate_attributes_and_blocks() {
+    let duplicate_attr = "\
+provider test (version 0)
+resource test_widget (version 0)
+  name: string, required
+  name: string, optional
+";
+    let mut schemas = ProviderSchemas::default();
+    assert!(
+        parse_snapshot(duplicate_attr, &mut schemas).is_err(),
+        "duplicate attribute in snapshot must fail parsing"
+    );
+
+    let duplicate_block = "\
+provider test (version 0)
+resource test_widget (version 0)
+  block spec: single
+    name: string, required
+  block spec: single
+    name: string, required
+";
+    let mut schemas = ProviderSchemas::default();
+    assert!(
+        parse_snapshot(duplicate_block, &mut schemas).is_err(),
+        "duplicate nested block in snapshot must fail parsing"
+    );
+
+    assert!(
+        parse_type("object({a=string, a=number})").is_err(),
+        "duplicate object field in attribute type must fail parsing"
+    );
+}
+
+#[test]
+fn lifecycle_ignore_changes_handles_edge_cases_and_array_form() {
+    let schemas = load_provider_schemas();
+    let graph = json!({
+        "resource": {
+            "openshell_workspace": {
+                "edge": {
+                    "gateway": "${data.openshell_gateway.current.ref}",
+                    "name": "ws",
+                    "owner": "owner",
+                    "generation": "gen",
+                    "lifecycle": [{
+                        "ignore_changes": [
+                            "",
+                            "é",
+                            " all",
+                            "nonexistent_attr",
+                            "name[data.openshell_gateway.current.bad_idx]"
+                        ]
+                    }]
+                }
+            }
+        }
+    });
+    let errors = check_graph(&schemas, &graph);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("ignore_changes[3]") && error.contains("nonexistent_attr")),
+        "expected error for nonexistent_attr in ignore_changes, got: {errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("ignore_changes[4]") && error.contains("bad_idx")),
+        "expected error for bad_idx inside ignore_changes index, got: {errors:?}"
+    );
+    assert_eq!(
+        errors.len(),
+        2,
+        "expected only nonexistent_attr and bad_idx errors, got: {errors:?}"
+    );
 }
