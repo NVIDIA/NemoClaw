@@ -178,7 +178,14 @@ Use the saved YAML to preview the deployment before applying it.
    nemoclaw plan -o json --progress off --state-dir .local/first/state deployment.yaml
    ```
 
-3. Check the exit status. Stop on an error.
+3. Check the exit status immediately after the plan command, before running another command.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   Stop on a nonzero result.
 4. Review the planned changes and `complete` field. A successful plan can still be incomplete.
 5. Review `deferred` checks separately from `unverified` advisories. Advisories alone do not make the plan incomplete.
 6. Proceed only if the planned changes are expected and you understand how every remaining deferral will resolve during apply. An incomplete initial plan is acceptable when, for example, apply must start the new gateway or prompt for the inference key.
@@ -194,7 +201,14 @@ Use the same YAML and state directory you used for the preview.
    nemoclaw apply -o json --progress off --state-dir .local/first/state deployment.yaml > apply.json
    ```
 
-2. Check the exit status. On failure, stop and keep the bundle, YAML, and entire state directory for [operation recovery](../build-deploy/usage.md#recovering-an-interrupted-operation).
+2. Check the exit status immediately after apply.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   On failure, stop and keep the bundle, YAML, and entire state directory for [operation recovery](../build-deploy/usage.md#recovering-an-interrupted-operation).
 3. Verify that `apply.json` reports `"outcome": "succeeded"`. Stop if it does not. Apply success does not verify inference.
 
 ## Verifying a Reply
@@ -220,7 +234,14 @@ The request can incur inference charges and affect conversation history.
    )
    ```
 
-3. Check the exit status. Stop on failure and consult [native diagnostics](../observability/troubleshooting.md#reading-native-service-logs).
+3. Check the exit status immediately after the request command returns.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   Stop on failure and consult [native diagnostics](../observability/troubleshooting.md#reading-native-service-logs).
 4. Check both Fabric statuses. Expect `true`: the outer `status` and the agent's `result.status` must both be `succeeded`.
 
    ```sh
@@ -237,6 +258,15 @@ The request can incur inference charges and affect conversation history.
 
    Expect `READY`. If it is absent or unexpected, stop and consult [inference and agent readiness](../observability/troubleshooting.md#inference-and-agent-readiness).
    A matching reply verifies this request, not general compatibility.
+
+## Continuing With Hermes
+
+To chat after verifying `READY`, follow [Hermes's terminal UI](../agents-inference/interfaces.md#hermess-terminal-ui) or [browser chat](../agents-inference/interfaces.md#hermess-browser-chat) instructions before removing the deployment.
+These interfaces belong to Hermes; NemoClaw configures and deploys the agent.
+Use sandbox `assistant` and state directory `.local/first/state` for this tutorial instead of the interface guide's example names.
+Enable the chosen interface in the YAML, then review a new plan and apply it as the interface guide describes.
+Changing harness settings replaces the sandbox and deletes its writable files and conversations, so preserve anything you need first.
+After apply succeeds, follow the interface's access instructions and send a greeting to check the model replies.
 
 ## Checking an Unchanged Reapply
 
@@ -256,7 +286,14 @@ You lose sandbox writable files and conversations. Local state, images, and exte
    nemoclaw plan --destroy -o json --state-dir .local/first/state
    ```
 
-3. Check the preview's exit status. Stop on an error.
+3. Check the preview's exit status immediately after it returns.
+
+   ```sh
+   echo $?
+   ```
+
+   Expect `0`.
+   Stop on a nonzero result.
 4. Verify that the preview reports `"complete": true`. If it is incomplete, stop and follow [destroy troubleshooting](../build-deploy/usage.md#destroying).
 5. Review planned removals and any retained resources.
 6. Destroy the deployment only if you accept the removals.
@@ -268,3 +305,9 @@ You lose sandbox writable files and conversations. Local state, images, and exte
 7. Check the destroy result. On failure, keep the entire state directory for [resuming teardown](../build-deploy/usage.md#destroying).
 8. Review [retention and explicit cleanup](../build-deploy/usage.md#removing-retained-resources) before deleting local state.
 9. Clear any caller-owned credential variables you no longer need. This does not revoke upstream credentials.
+
+## Next Steps
+
+Browse [shipped examples](../../examples/README.md) for agent configurations, deployment features, and platform setups.
+For use cases that combine agents with skills and services, explore [community recipes](https://github.com/NVIDIA/nemoclaw-community), such as [Deep Research Worker for Agent Configs](https://github.com/NVIDIA/nemoclaw-community/tree/main/examples/recipes/community/deep-research-worker/agent-configs).
+Check each recipe's version, credentials, and setup requirements before starting a separate deployment.

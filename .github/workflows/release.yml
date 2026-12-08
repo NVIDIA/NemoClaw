@@ -1257,7 +1257,7 @@ jobs:
               --title "NemoClaw $TAG" --notes-file "$notes"
           fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$bundles"/*.metadata.json
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$cli"/nemoclaw-* "$cli/SHA256SUMS" "$cli/release-evidence.json" "$pins"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$cli"/nemoclaw-* "$cli/SHA256SUMS" "$pins"
           cp "$inventory" "$sboms/inventory.json"
           echo "inventory_sha256=$(sha256sum "$inventory" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "sboms_sha256=$(sha256sum "$sboms/sboms.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
@@ -1288,7 +1288,7 @@ jobs:
           test "$(git rev-parse "$TAG^{commit}")" = "$CANDIDATE_REVISION"
           git merge-base --is-ancestor "$CANDIDATE_REVISION" HEAD
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          policy=.github/security/v1-vulnerability-exceptions.json
+          policy=.github/security/grype-ignore.yaml
           echo "policy_sha256=$(sha256sum "$policy" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
   candidate-security:
     name: Assess the release candidate privately
@@ -1616,8 +1616,7 @@ jobs:
       attestations: read
       contents: write
     steps:
-      # The draft's archives and SHA256SUMS must be the attested ones; the
-      # checks' output joins the release's evidence.
+      # The draft's archives, installers, and SHA256SUMS must be the attested ones.
       - name: Verify the CLI archives' attestations
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1626,22 +1625,18 @@ jobs:
           test "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
           cli="$RUNNER_TEMP/cli"
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$cli" \
-            --pattern 'nemoclaw-*' --pattern SHA256SUMS --pattern release-evidence.json
+            --pattern 'nemoclaw-*' --pattern SHA256SUMS
           cd "$cli"
           sha256sum --check --strict SHA256SUMS
           # A release without an installer has no .pkg or .msi file.
           shopt -s nullglob
           for file in nemoclaw-*.tar.gz nemoclaw-*.pkg nemoclaw-*.msi SHA256SUMS; do
-            if ! gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --format json > "$RUNNER_TEMP/attestation.json"; then
+            if ! gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --format json > /dev/null; then
               echo "::error::$file has no valid build provenance attestation from this repository."
               exit 1
             fi
             echo "$file: attestation verified"
-            jq --arg command "gh attestation verify $file --repo $GITHUB_REPOSITORY --format json" --slurpfile output "$RUNNER_TEMP/attestation.json" \
-              '.verification += [{command: $command, output: $output[0]}]' release-evidence.json > evidence.next
-            mv evidence.next release-evidence.json
           done
-          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber release-evidence.json
       - name: Publish the draft
         env:
           GH_TOKEN: ${{ github.token }}
