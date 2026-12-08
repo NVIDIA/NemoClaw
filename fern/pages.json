@@ -246,10 +246,9 @@
           "slug": "community-contributions"
         },
         {
-          "title": "Engineer Documentation for AI Agents (NemoClaw v0 Example)",
-          "source": "docs/resources/engineer-agentic-documentation.mdx",
-          "slug": "resources/engineer-agentic-documentation",
-          "from-main": true
+          "title": "Engineering Documentation for AI Agents",
+          "source": "docs/resources/engineer-agentic-documentation.md",
+          "slug": "resources/engineer-agentic-documentation"
         },
         {
           "title": "License and Source Notices",
