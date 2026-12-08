@@ -203,7 +203,7 @@ Rerunning the staging workflow restores the notes.
 ## Documentation Release Notes
 
 A final release also needs its entry in the documentation's [release notes](../../docs/changelog/overview.md): exactly one `## vX.Y.Z` heading across the dated `docs/changelog/YYYY-MM-DD.md` files, as [the documentation build](documentation-build.md#release-notes) describes.
-For a final tag, `nemoclaw-build release-notes` fails without that entry, so staging fails before it drafts the release, and the [documentation workflow](../../.github/workflows/docs.yml) doesn't publish the tag's guides.
+For a final tag, `nemoclaw-build release-notes` fails without that entry, so the pre-signing check fails before anything is signed, staging fails before it drafts the release, and the [documentation workflow](../../.github/workflows/docs.yml) doesn't publish the tag's guides.
 Release candidates don't need the entry; merge it before the final tag.
 
 Version tags are permanent, so run the [preview](#support-matrix-and-known-issues) from the commit you plan to tag before you push a final tag.

@@ -4,7 +4,7 @@
 //! ships, what has run it, and where its known issues are. A final release
 //! also needs its entry in the documentation's release notes.
 use crate::docs;
-use pulldown_cmark::{Event, HeadingLevel, LinkType, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Tag};
 use std::{fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -93,50 +93,50 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
     Ok(format!("{}\n", rendered.trim()))
 }
 
-/// Require exactly one `## <tag>` heading across the dated changelog entries.
+/// Require exactly one `## <tag>` heading across `docs/changelog/YYYY-MM-DD.md`.
 fn changelog_entry(root: &Path, tag: &str) -> Result<()> {
-    let mut entries = Vec::new();
+    let heading = format!("## {tag}");
+    let mut count = 0usize;
     for entry in fs::read_dir(root.join(CHANGELOG))? {
         let path = entry?.path();
-        if path.extension().is_none_or(|ext| ext != "md")
-            || path.file_name().is_some_and(|name| name == "overview.md")
+        if !path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_dated_entry)
         {
             continue;
         }
-        let text = fs::read_to_string(&path)?;
-        let mut heading = None;
-        for event in docs::parser(&text) {
-            match event {
-                Event::Start(Tag::Heading {
-                    level: HeadingLevel::H2,
-                    ..
-                }) => heading = Some(String::new()),
-                Event::Text(t) | Event::Code(t) => {
-                    if let Some(heading) = &mut heading {
-                        heading.push_str(&t);
-                    }
-                }
-                Event::End(TagEnd::Heading(HeadingLevel::H2))
-                    if heading.take().is_some_and(|h| h.trim() == tag) =>
-                {
-                    entries.push(path.clone());
-                }
-                _ => {}
+        let mut in_fence = false;
+        for line in fs::read_to_string(&path)?.lines() {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+            } else if !in_fence && line.trim() == heading {
+                count += 1;
             }
         }
     }
-    match entries.len() {
+    match count {
         1 => Ok(()),
         0 => Err(format!(
             "{tag} has no release notes entry: add `## {tag}` to {CHANGELOG}/YYYY-MM-DD.md before the final tag"
         )
         .into()),
         _ => Err(format!(
-            "{tag} has {} release notes entries in {CHANGELOG}; keep one `## {tag}` heading",
-            entries.len()
+            "{tag} has {count} release notes entries in {CHANGELOG}; keep one `## {tag}` heading"
         )
         .into()),
     }
+}
+
+fn is_dated_entry(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 13
+        && b.ends_with(b".md")
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && [0, 1, 2, 3, 5, 6, 8, 9]
+            .into_iter()
+            .all(|i| b[i].is_ascii_digit())
 }
 
 /// Require a release's notes to carry the section that [`support`] rendered.

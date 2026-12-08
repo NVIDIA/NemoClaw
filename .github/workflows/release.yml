@@ -283,6 +283,15 @@ jobs:
           } > "$dir/identity"
           identity=$(sha256sum < "$dir/identity" | cut -d ' ' -f1)
           echo "identity=$identity" >> "$GITHUB_OUTPUT"
+      - name: Check the tag's release notes before signing
+        env:
+          CANDIDATE_REVISION: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          dir="$RUNNER_TEMP/preflight/candidate"
+          git worktree add --detach "$dir" "$CANDIDATE_REVISION"
+          unset PROTOC
+          cargo run --locked -q -p nemoclaw-build -- release-notes --tag "$TAG" --root "$dir" > /dev/null
       # Revisions and checksums only: a release candidate's digests stay private.
       - name: Record what the preflight checked
         if: always()

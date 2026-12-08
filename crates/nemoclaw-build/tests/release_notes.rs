@@ -163,6 +163,11 @@ fn a_final_release_needs_exactly_one_release_notes_entry() {
     )
     .unwrap();
     fs::write(
+        missing.path().join("docs/changelog/notes.md"),
+        "## v0.1.0\n",
+    )
+    .unwrap();
+    fs::write(
         missing.path().join("docs/changelog/2026-12-01.md"),
         "## v0.1.1\n\n```\n## v0.1.0\n```\n",
     )
