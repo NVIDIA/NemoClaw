@@ -46,7 +46,7 @@ For the initial inventory, replace each new team's UID placeholder once and comm
 ```bash
 for team in team-a team-b; do
   uid=$(TEAM="$team" yq -er '.tenants[] | select(.team == strenv(TEAM)) | .uid' "$config_repo/tenants.yaml")
-  if [[ $uid == REPLACE_WITH_* ]]; then
+  if [[ $uid == '<REPLACE_WITH_'*'>' || $uid == REPLACE_WITH_* ]]; then
     uid=$(uuidgen)
     TEAM="$team" DEPLOYMENT_UID="$uid" yq -i \
       '(.tenants[] | select(.team == strenv(TEAM)) | .uid) = strenv(DEPLOYMENT_UID)' "$config_repo/tenants.yaml"
@@ -74,7 +74,7 @@ run_inventory() (
     .tenants | if type == "array" and length > 0 and all(.[];
       (.team | type == "string" and test("^[a-z][a-z0-9-]{0,39}\\z")) and
       (.uid | type == "string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z"; "i")) and
-      (.subject | type == "string" and test("\\S") and (test("[[:cntrl:]]|^REPLACE_WITH_") | not))) and
+      (.subject | type == "string" and test("\\S") and (test("[[:cntrl:]]|^<?REPLACE_WITH_") | not))) and
       distinct(.team) and distinct(.uid | ascii_downcase) and distinct(.subject)
     then .[] else error("each team needs a unique key, deployment UUID, and OIDC subject") end')
   template=$(git -C "$config_repo" show "$revision:deployment.yaml" | yq -o=json '.' -)

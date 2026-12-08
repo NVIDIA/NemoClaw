@@ -5,8 +5,8 @@
 # Keep the UID on every reconciliation. NemoClaw uses it to derive the workspace name at plan time.
 tenants:
   - team: team-a
-    uid: REPLACE_WITH_TEAM_A_DEPLOYMENT_UUID
-    subject: REPLACE_WITH_TEAM_A_OIDC_SUBJECT
+    uid: <REPLACE_WITH_TEAM_A_DEPLOYMENT_UUID>
+    subject: <REPLACE_WITH_TEAM_A_OIDC_SUBJECT>
   - team: team-b
-    uid: REPLACE_WITH_TEAM_B_DEPLOYMENT_UUID
-    subject: REPLACE_WITH_TEAM_B_OIDC_SUBJECT
+    uid: <REPLACE_WITH_TEAM_B_DEPLOYMENT_UUID>
+    subject: <REPLACE_WITH_TEAM_B_OIDC_SUBJECT>
