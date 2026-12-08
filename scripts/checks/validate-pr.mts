@@ -26,6 +26,9 @@ export function validatePr(
   });
   if (status.error || status.status !== 0 || status.stdout.length !== 0)
     throw new Error("Commit all changes before publication validation");
+  const baseRef = `origin/${process.env.GITHUB_BASE_REF?.trim() || "main"}`;
+  if (spawnSync("git", ["check-ref-format", baseRef], { cwd: root }).status !== 0)
+    throw new Error("GITHUB_BASE_REF must name a valid branch");
   const temporary = mkdtempSync(path.join(os.tmpdir(), "nemoclaw-validation-"));
   try {
     const config = path.join(temporary, "hooks.yaml");
@@ -33,19 +36,10 @@ export function validatePr(
       config,
       readOnlyHookConfiguration(readFileSync(path.join(root, ".pre-commit-config.yaml"), "utf8")),
     );
-    const prek = [
-      "prek",
-      "--config",
-      config,
-      "run",
-      "--from-ref",
-      "origin/main",
-      "--to-ref",
-      "HEAD",
-    ];
+    const prek = ["prek", "--config", config, "run", "--from-ref", baseRef, "--to-ref", "HEAD"];
     const checks = [
       [...prek, "--stage", "pre-commit"],
-      ["commitlint", "--from", "origin/main", "--to", "HEAD"],
+      ["commitlint", "--from", baseRef, "--to", "HEAD"],
     ];
     for (const args of checks) {
       const result = execute("npx", ["--no-install", ...args]);

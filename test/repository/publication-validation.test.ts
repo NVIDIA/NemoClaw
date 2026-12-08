@@ -12,6 +12,7 @@ import { fixtureGit, validationFixture, writeFixture } from "./validation-fixtur
 
 let root: string;
 beforeEach(() => {
+  vi.stubEnv("GITHUB_BASE_REF", undefined);
   root = validationFixture();
   writeFixture(
     root,
@@ -24,6 +25,7 @@ beforeEach(() => {
   fixtureGit(root, "commit", "-m", "test: hook configuration");
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -179,6 +181,74 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
     expect(existsSync(args[1][3])).toBe(false);
     expect(fixtureGit(root, "status", "--porcelain")).toBe("");
   });
+
+  it.each(["v0", "release/stable"])("uses selected base %s for every comparison", (branch) => {
+    vi.stubEnv("GITHUB_BASE_REF", branch);
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
+    expect(validatePr(root, execute)).toBe(0);
+    expect(execute).toHaveBeenCalledTimes(5);
+    expect(execute).toHaveBeenNthCalledWith(
+      1,
+      "npx",
+      expect.arrayContaining(["--from-ref", `origin/${branch}`, "--to-ref", "HEAD", "pre-commit"]),
+    );
+    expect(execute).toHaveBeenNthCalledWith(2, "npx", [
+      "--no-install",
+      "commitlint",
+      "--from",
+      `origin/${branch}`,
+      "--to",
+      "HEAD",
+    ]);
+    expect(execute).toHaveBeenNthCalledWith(
+      5,
+      "npx",
+      expect.arrayContaining(["--from-ref", `origin/${branch}`, "--to-ref", "HEAD", "pre-push"]),
+    );
+  });
+
+  it("compares the candidate with v0 when main has unrelated history", () => {
+    const unrelated = fixtureGit(
+      root,
+      "commit-tree",
+      "HEAD^{tree}",
+      "-m",
+      "test: unrelated main",
+    ).trim();
+    fixtureGit(root, "update-ref", "refs/remotes/origin/main", unrelated);
+    fixtureGit(root, "update-ref", "refs/remotes/origin/v0", "HEAD");
+    writeFixture(root, "src/example.ts", "export const example = 2;\n");
+    fixtureGit(root, "add", ".");
+    fixtureGit(root, "commit", "-m", "fix: candidate");
+    const compare = (_command: string, args: string[]) => {
+      const index = args.indexOf("--from-ref");
+      return (
+        spawnSync("git", ["diff", `${args[index + 1]}...HEAD`, "--name-only"], {
+          cwd: root,
+        }).status ?? 1
+      );
+    };
+    const execute = vi.fn((_command: string, _args: string[]) => 0).mockImplementationOnce(compare);
+    expect(validatePr(root, execute)).not.toBe(0);
+    expect(execute).toHaveBeenCalledTimes(1);
+    execute.mockClear().mockImplementationOnce(compare);
+    vi.stubEnv("GITHUB_BASE_REF", "v0");
+    expect(validatePr(root, execute)).toBe(0);
+    expect(execute).toHaveBeenCalledTimes(5);
+    expect(fixtureGit(root, "diff", "origin/v0...HEAD", "--name-only").trim()).toBe(
+      "src/example.ts",
+    );
+  });
+
+  it.each(["v0...HEAD", "v0^", "v0:other", "v0 name"])(
+    "rejects invalid base %s before running validation",
+    (branch) => {
+      vi.stubEnv("GITHUB_BASE_REF", branch);
+      const execute = vi.fn(() => 0);
+      expect(() => validatePr(root, execute)).toThrow("GITHUB_BASE_REF must name a valid branch");
+      expect(execute).not.toHaveBeenCalled();
+    },
+  );
 
   it("leaves compiler checks to the outer pre-push hook", () => {
     const execute = vi.fn((_command: string, _args: string[]) => 0);

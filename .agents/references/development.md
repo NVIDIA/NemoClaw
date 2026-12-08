@@ -164,6 +164,10 @@ All hooks managed by [prek](https://prek.j178.dev/) (installed via `npm install`
 The installed pre-push hook runs publication validation with `scripts/checks/validate-pr.mts --pre-push`.
 This mode requires a clean committed tree and runs read-only formatting checks without invoking pre-push hooks recursively.
 The outer hook runs the applicable compiler checks separately.
+Publication validation uses `origin/${GITHUB_BASE_REF}` when `GITHUB_BASE_REF` is set,
+and defaults to `origin/main`. Fetch the canonical target branch before publication.
+For a `v0` PR, run Git hooks with `GITHUB_BASE_REF=v0 NEMOCLAW_GROWTH_BASE_REF=origin/v0`
+so publication validation and the growth guard compare against the same target.
 Follow the [publication procedure](../skills/nemoclaw-contributor-create-pr/references/validation.md)
 for hook repair, execution isolation, and publication; a standalone command does not replace the hook.
 The repository-check runner reports durations and selects checks from changed paths, including deletions.
