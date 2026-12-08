@@ -8,17 +8,23 @@ description: Find revision-matched NemoClaw guidance for deployment, inference, 
 
 # NemoClaw User Guide
 
-This skill is a single file. It links only to published pages, so it works without a NemoClaw checkout.
+This skill is a single file.
+It links only to published pages, so it works without a NemoClaw checkout.
 
 ## Select the Version
 
 Establish which NemoClaw the user runs before suggesting commands: their stated version, the checkout's README and revision if they have one, and the executable's `--help` or `--version`.
 A branch name doesn't identify an installed executable.
-The NemoClaw Agent Configs CLI has `onboard`, `plan`, `apply`, `export`, and `destroy`. The `onboard` command writes deployment YAML without applying it. npm onboarding, `launch`, `backup-all`, and `inference get` belong to NemoClaw v0.
+The NemoClaw Agent Configs CLI has `onboard`, `plan`, `apply`, `export`, and `destroy`.
+The `onboard` command writes deployment YAML without applying it.
+npm onboarding, `launch`, `backup-all`, and `inference get` belong to NemoClaw v0.
 
-For NemoClaw Agent Configs, fetch the Markdown pages in the table below. For other pages, start at the [NemoClaw Agent Configs Markdown index](https://docs.nvidia.com/nemoclaw/v1/llms.txt) and append `.md` to a page URL.
+For NemoClaw Agent Configs, fetch the Markdown pages in the table below.
+For other pages, start at the [NemoClaw Agent Configs Markdown index](https://docs.nvidia.com/nemoclaw/v1/llms.txt) and append `.md` to a page URL.
 For NemoClaw v0, use the [parent NemoClaw Markdown index](https://docs.nvidia.com/nemoclaw/llms.txt).
-The hosted guide follows the `v1` branch. For a tagged release, read the guide at that tag on GitHub instead. Its `docs/README.md` lists each guide's file, such as `https://raw.githubusercontent.com/NVIDIA/NemoClaw/v0.1.0/docs/README.md`.
+The hosted guide matches the latest NemoClaw Agent Configs release.
+For another release, read the guide at that release's tag on GitHub.
+Its `docs/README.md` lists each guide's file, such as `https://raw.githubusercontent.com/NVIDIA/NemoClaw/v0.1.0/docs/README.md`.
 If the user has a checkout, prefer its `docs/` directory, which matches its revision.
 Confirm that the guide matches the installed version before suggesting commands.
 If the matching documentation isn't available, say so instead of substituting another version's commands.
@@ -40,8 +46,9 @@ If the executable and the documentation disagree, establish which deployment the
 | Unsupported or untested capabilities | [Current limits](https://docs.nvidia.com/nemoclaw/v1/limits.md) |
 
 Read only the sources for the task, and follow their verification and recovery steps.
-Copy commands, flags, and field names exactly from the page text. If your fetch tool returns a summary instead of the page, fetch the page with a tool that returns it unchanged, or tell the user that you couldn't confirm the exact text.
-Check each command against the [CLI reference](https://docs.nvidia.com/nemoclaw/v1/reference/cli.md).
+Copy commands, flags, and field names exactly from the page text.
+If your fetch tool returns a summary instead of the page, fetch the page with a tool that returns it unchanged, or tell the user that you couldn't confirm the exact text.
+Check each command against the CLI reference for the user's release, such as the hosted [CLI reference](https://docs.nvidia.com/nemoclaw/v1/reference/cli.md) for the latest release.
 **TBD** marks something not yet verified.
 Keep client, sandbox engine, and inference host requirements separate.
 Cite the pages you used.

@@ -100,7 +100,10 @@ Use these sources to find help, development status, currently documented limits,
 | Reader goal | Guide |
 |---|---|
 | Find version-matched documentation and reporting channels | [Project Resources](resources/resources.md) |
+| Give a coding agent the documentation or install the user-guide skill | [Using NemoClaw Docs With Coding Agents](resources/agent-skills.md) |
+| Choose where to contribute a solution | [Sharing Community Solutions](resources/community-contributions.md) |
 | See how NemoClaw v0 builds documentation for coding agents | [Engineer Documentation for AI Agents (NemoClaw v0 Example)](https://github.com/NVIDIA/NemoClaw/blob/9e197055938fde927ed5d57ba5e00f200d74b626/docs/resources/engineer-agentic-documentation.mdx) |
+| Read the license and source notices | [License and Source Notices](resources/license.md) |
 | Find unimplemented or unqualified paths | [Current Limits](resources/limits.md) |
 | Find what Agent Configs leaves to other components by design | [Out of Scope](resources/out-of-scope.md) |
 
