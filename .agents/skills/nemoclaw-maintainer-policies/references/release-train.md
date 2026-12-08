@@ -70,7 +70,7 @@ order, not the candidate evidence or maintainer decisions required below.
 2. Confirm each is intended for the release.
 3. List open PRs and issues still carrying the target label as post-tag stragglers.
 4. Complete [Release-Prep Docs](#release-prep-docs) for the intended release range.
-5. Generate the immutable release plan with the `--version vX.Y.Z` to capture `origin/main`.
+5. Generate the immutable release plan with the `--version vX.Y.Z` to capture `origin/v0`.
    For accepted urgent QA qualification, select an historical ancestor with `--candidate` and
    bind a nonblank `--exception` reason.
 6. Show the candidate's documentation coverage and required image evidence. If the maintainer
@@ -81,7 +81,7 @@ order, not the candidate evidence or maintainer decisions required below.
 9. Cut the release tag only with the plan's explicit maintainer confirmation.
 
 Merges may continue after planning. Keep the planned candidate when it remains an ancestor of
-`origin/main`, the previous release has not changed, and its own required evidence remains valid.
+`origin/v0`, the previous release has not changed, and its own required evidence remains valid.
 Regenerate the plan only when the intended range, version, or candidate changes.
 
 ## Required Image Evidence
