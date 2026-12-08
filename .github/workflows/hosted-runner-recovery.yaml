@@ -65,5 +65,5 @@ jobs:
         shell: bash
         run: >-
           printf '%s\n'
-          'Hosted-runner recovery evaluated the fail-closed latest-eligible main-run policy.'
+          'Hosted-runner recovery evaluated the fail-closed latest-eligible source-branch-run policy.'
           >> "$GITHUB_STEP_SUMMARY"

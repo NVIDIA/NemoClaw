@@ -146,7 +146,7 @@ describe("hosted-runner recovery workflow boundary", () => {
     const summary = step(workflow().jobs.recover, "Record static recovery policy");
     expect(summary.if).toBe("${{ always() }}");
     expect(summary.run).toBe(
-      "printf '%s\\n' 'Hosted-runner recovery evaluated the fail-closed latest-eligible main-run policy.' >> \"$GITHUB_STEP_SUMMARY\"",
+      "printf '%s\\n' 'Hosted-runner recovery evaluated the fail-closed latest-eligible source-branch-run policy.' >> \"$GITHUB_STEP_SUMMARY\"",
     );
     expect(summary.run).not.toContain("${{");
     expect(summary.run).not.toContain("SOURCE_RUN");

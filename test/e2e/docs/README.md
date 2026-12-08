@@ -326,9 +326,13 @@ superseded by a newer push on the same source branch.
 
 The application now lives on `v0`; `main` identities are retained for historical evidence.
 Native qualification binds the dispatch ref, current PR base branch, producer run, and
-every receipt to the same branch and immutable base commit. A workflow marked `deleted`
-because it is absent from the new default branch can supply successful authenticated `v0`
-evidence; disabled workflows cannot. llama.cpp publication uses a `v0` signing identity,
+every receipt to the same branch and immutable base commit. For a `v0` consumer, base-image
+publication may use workflow metadata marked `deleted` because the workflow is absent
+from the new default branch. Both `v0` publications and eligible historical `main`
+publications remain selectable in ordinary push verification and historical lookup.
+Commit ancestry determines proximity before the `v0` preference breaks a tie.
+This metadata exception does not apply to a `main` consumer or disabled workflows.
+llama.cpp publication uses a `v0` signing identity,
 while historical `main` signatures remain verifiable.
 Ordinary `v0` push E2E also accepts this metadata state while retaining publisher-job,
 run-provenance, and whole-workflow success checks. It does not select only completed

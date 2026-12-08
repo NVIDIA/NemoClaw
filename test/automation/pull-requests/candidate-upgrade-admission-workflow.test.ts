@@ -60,6 +60,7 @@ function packagingFixture() {
 
 function fixture() {
   const pr = {
+    number: 123,
     state: "open",
     head: { sha: head, ref: "codex/candidate", repo: { full_name: "NVIDIA/NemoClaw" } },
     base: { sha: base, ref: "main", repo: { full_name: "NVIDIA/NemoClaw" } },
@@ -83,7 +84,9 @@ function fixture() {
   const outputs: Record<string, string> = {};
   const status = vi.fn(async (_value: unknown) => ({}));
   const get = vi.fn(async () => ({ data: pr }));
-  const list = vi.fn(async () => ({ data: [{ number: 123 }] }));
+  const list = vi.fn(async (_query: Record<string, unknown>): Promise<{ data: unknown[] }> => ({
+    data: [{ ...pr }],
+  }));
   const getBranch = vi.fn(async () => ({ data: { commit: { sha: head } } }));
   const github = {
     rest: { pulls: { get, list }, repos: { createCommitStatus: status, getBranch } },
@@ -116,12 +119,176 @@ function fixture() {
 }
 
 describe("candidate upgrade admission status", () => {
+  it.each([
+    "non-array",
+    "null item",
+    "invalid number",
+    "oversized page",
+    "duplicate number",
+    "invalid state",
+    "missing head",
+  ])("does not admit malformed PR discovery: %s", async (kind) => {
+    const f = fixture();
+    const invalid = new Map<string, unknown>([
+      ["non-array", null],
+      ["null item", [null]],
+      ["invalid number", [{ ...f.pr, number: 0 }]],
+      ["oversized page", Array.from({ length: 101 }, () => f.pr)],
+      ["duplicate number", [f.pr, f.pr]],
+      ["invalid state", [{ ...f.pr, state: "unknown" }]],
+      ["missing head", [{ ...f.pr, head: null }]],
+    ]);
+    f.list.mockResolvedValueOnce({ data: invalid.get(kind) as unknown[] });
+    await expect(f.start()).rejects.toThrow(/Ambiguous/);
+    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
+    expect(f.outputs).toEqual({});
+  });
+
+  it.each(["start", "finish"] as const)(
+    "scans later PR pages before %s can accept a unique commit",
+    async (phase) => {
+      const f = fixture();
+      const unrelated = Array.from({ length: 99 }, (_, index) => ({
+        ...f.pr,
+        number: 200 + index,
+        head: { ...f.pr.head, sha: "c".repeat(40) },
+      }));
+      f.list
+        .mockResolvedValueOnce({ data: [f.pr, ...unrelated] })
+        .mockResolvedValueOnce({ data: [] });
+      await { start: () => f.start(), finish: () => f.finish("success") }[phase]();
+      expect(f.list).toHaveBeenCalledTimes(2);
+      expect(f.list).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2, per_page: 100 }));
+      expect(f.status).toHaveBeenLastCalledWith(
+        expect.objectContaining({ state: { start: "pending", finish: "success" }[phase] }),
+      );
+    },
+  );
+
+  it.each(["start", "finish"] as const)(
+    "rejects a same-commit PR on a later page during %s",
+    async (phase) => {
+      const f = fixture();
+      const unrelated = Array.from({ length: 99 }, (_, index) => ({
+        ...f.pr,
+        number: 200 + index,
+        head: { ...f.pr.head, sha: "c".repeat(40) },
+      }));
+      f.list.mockResolvedValueOnce({ data: [f.pr, ...unrelated] }).mockResolvedValueOnce({
+        data: [{ ...f.pr, number: 124, head: { ...f.pr.head, ref: "other-branch" } }],
+      });
+      await expect(
+        { start: () => f.start(), finish: () => f.finish("success") }[phase](),
+      ).rejects.toThrow(/Ambiguous/);
+      expect(f.list).toHaveBeenCalledTimes(2);
+      expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it.each(["start", "finish"] as const)(
+    "fails closed on the PR scan limit during %s",
+    async (phase) => {
+      const f = fixture();
+      f.list.mockImplementation(async (query) => ({
+        data: Array.from({ length: 100 }, (_, index) => ({
+          ...f.pr,
+          number: Number(query.page) * 100 + index,
+          head: { ...f.pr.head, sha: "c".repeat(40) },
+        })),
+      }));
+      await expect(
+        { start: () => f.start(), finish: () => f.finish("success") }[phase](),
+      ).rejects.toThrow(/safety limit/);
+      expect(f.list).toHaveBeenCalledTimes(20);
+      expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it.each(["start", "finish"] as const)(
+    "rejects malformed commit identity during %s",
+    async (phase) => {
+      const f = fixture();
+      f.list.mockResolvedValueOnce({
+        data: [f.pr, { ...f.pr, number: 124, head: { sha: "bad" } }],
+      });
+      await expect(
+        { start: () => f.start(), finish: () => f.finish("success") }[phase](),
+      ).rejects.toThrow(/Ambiguous/);
+      expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it("rejects duplicate PR identities across pages", async () => {
+    const f = fixture();
+    const unrelated = Array.from({ length: 99 }, (_, index) => ({
+      ...f.pr,
+      number: 200 + index,
+      head: { ...f.pr.head, sha: "c".repeat(40) },
+    }));
+    f.list
+      .mockResolvedValueOnce({ data: [f.pr, ...unrelated] })
+      .mockResolvedValueOnce({ data: [f.pr] });
+    await expect(f.start()).rejects.toThrow(/Ambiguous/);
+    expect(f.outputs).toEqual({});
+  });
+
+  it("does not ignore a fork PR sharing the commit status", async () => {
+    const f = fixture();
+    f.list.mockResolvedValueOnce({
+      data: [
+        f.pr,
+        { ...f.pr, number: 124, head: { ...f.pr.head, repo: { full_name: "other/NemoClaw" } } },
+      ],
+    });
+    await expect(f.start()).rejects.toThrow(/Ambiguous/);
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+    expect(f.outputs).toEqual({});
+  });
+
+  it.each(["pull_request_target", "workflow_run"])(
+    "denies %s admission when different upstream branches share the commit",
+    async (event) => {
+      const f = fixture();
+      f.context.eventName = event;
+      const other = { ...f.pr, number: 124, head: { ...f.pr.head, ref: "other-branch" } };
+      const listings = new Map([
+        ["NVIDIA:codex/candidate", [f.pr]],
+        ["all", [f.pr, other]],
+      ]);
+      f.list.mockImplementation(async (query) => ({
+        data: listings.get(String(query.head ?? "all"))!,
+      }));
+      await expect(f.start()).rejects.toThrow(/Ambiguous candidate upgrade PR/);
+      expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it("denies final success when another branch starts using the commit", async () => {
+    const f = fixture();
+    await f.start();
+    const other = { ...f.pr, number: 124, head: { ...f.pr.head, ref: "other-branch" } };
+    const listings = new Map([
+      ["NVIDIA:codex/candidate", [f.pr]],
+      ["all", [f.pr, other]],
+    ]);
+    f.list.mockImplementation(async (query) => ({
+      data: listings.get(String(query.head ?? "all"))!,
+    }));
+    await expect(f.finish("success")).rejects.toThrow(/Ambiguous candidate upgrade PR/);
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+    expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+  });
+
   it.each(["main", "v0"])(
     "denies direct %s admission when the branch has multiple open PRs",
     async (baseRef) => {
       const f = fixture();
       f.pr.base.ref = baseRef;
-      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      f.list.mockResolvedValueOnce({ data: [f.pr, { ...f.pr, number: 124 }] });
       await expect(f.start()).rejects.toThrow(/Ambiguous candidate upgrade PR/);
       expect(f.status).toHaveBeenLastCalledWith(
         expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
@@ -142,7 +309,7 @@ describe("candidate upgrade admission status", () => {
       f.context.eventName = event;
       f.pr.base.ref = baseRef;
       await f.start();
-      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      f.list.mockResolvedValueOnce({ data: [f.pr, { ...f.pr, number: 124 }] });
       await expect(f.finish("success", baseRef)).rejects.toThrow(/Ambiguous candidate upgrade PR/);
       expect(f.status).toHaveBeenLastCalledWith(
         expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
@@ -156,7 +323,7 @@ describe("candidate upgrade admission status", () => {
     { label: "another PR", prs: [{ number: 124 }] },
   ])("denies direct admission when the branch listing identifies $label", async ({ prs }) => {
     const f = fixture();
-    f.list.mockResolvedValueOnce({ data: prs });
+    f.list.mockResolvedValueOnce({ data: prs.map((item) => ({ ...f.pr, ...item })) });
     await expect(f.start()).rejects.toThrow(/Ambiguous candidate upgrade PR/);
     expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
     expect(f.outputs).toEqual({});
@@ -185,7 +352,7 @@ describe("candidate upgrade admission status", () => {
   ])("denies final admission when the branch listing identifies $label", async ({ prs }) => {
     const f = fixture();
     await f.start();
-    f.list.mockResolvedValueOnce({ data: prs });
+    f.list.mockResolvedValueOnce({ data: prs.map((item) => ({ ...f.pr, ...item })) });
     await expect(f.finish("success")).rejects.toThrow(/Ambiguous candidate upgrade PR/);
     expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
     expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
@@ -193,7 +360,7 @@ describe("candidate upgrade admission status", () => {
 
   it("does not release direct admission outputs when ambiguous status invalidation fails", async () => {
     const f = fixture();
-    f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+    f.list.mockResolvedValueOnce({ data: [f.pr, { ...f.pr, number: 124 }] });
     f.status.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("status write failed"));
     await expect(f.start()).rejects.toThrow("status write failed");
     expect(f.outputs).toEqual({});
@@ -304,12 +471,21 @@ describe("candidate upgrade admission status", () => {
         base_sha: base,
         base_ref: "main",
       });
-      expect(f.list).toHaveBeenCalledExactlyOnceWith({
+      expect(f.list).toHaveBeenNthCalledWith(1, {
         owner: "NVIDIA",
         repo: "NemoClaw",
         head: "NVIDIA:codex/candidate",
         state: "open",
         per_page: 2,
+      });
+      expect(f.list).toHaveBeenNthCalledWith(2, {
+        owner: "NVIDIA",
+        repo: "NemoClaw",
+        state: "open",
+        sort: "created",
+        direction: "asc",
+        per_page: 100,
+        page: 1,
       });
     },
   );
@@ -480,6 +656,9 @@ describe("candidate upgrade admission status", () => {
     f.pr.base.ref = baseRef;
     await f.start();
     await f.finish("success", baseRef);
+    expect(f.get.mock.invocationCallOrder.at(-1)).toBeGreaterThan(
+      f.list.mock.invocationCallOrder.at(-1)!,
+    );
     expect(f.status.mock.calls.map(([value]) => value)).toEqual([
       expect.objectContaining({ sha: head, context: "check-hash", state: "pending" }),
       expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),

@@ -99,14 +99,19 @@ function successfulJobs(runId = RUN_ID): Record<string, unknown>[] {
 }
 
 describe("base-image publication multi-branch selection", () => {
-  it.each(["active", "deleted"])(
-    "verifies ordinary v0 push publication with workflow state %s",
-    async (state) => {
-      const run = workflowRun({ head_branch: "v0" });
+  it.each([
+    ["v0", "active"],
+    ["v0", "deleted"],
+    ["main", "active"],
+    ["main", "deleted"],
+  ] as const)(
+    "verifies ordinary v0 push using %s publication with workflow state %s",
+    async (branch, state) => {
+      const run = workflowRun({ head_branch: branch });
       const responses = [
         workflowMetadata({ state }),
-        runsPayload([run]),
-        runsPayload([]),
+        runsPayload(branch === "v0" ? [run] : []),
+        runsPayload(branch === "main" ? [run] : []),
         { total_count: 3, jobs: successfulJobs() },
         run,
       ];
@@ -120,7 +125,7 @@ describe("base-image publication multi-branch selection", () => {
           waitMs: 100,
           pollMs: 10,
         }),
-      ).resolves.toEqual(selectedRun({ branch: "v0" }));
+      ).resolves.toEqual(selectedRun({ branch }));
       expect(responses).toEqual([]);
     },
   );

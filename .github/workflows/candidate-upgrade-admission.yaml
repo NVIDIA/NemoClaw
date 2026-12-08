@@ -77,18 +77,35 @@ jobs:
               description: "Candidate upgrade trust is being checked",
               target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
             });
-            if (context.eventName === "pull_request_target") {
-              // A commit-wide status cannot represent two independent PR approvals.
-              const { data: prs } = await github.rest.pulls.list({ ...context.repo,
-                head: context.repo.owner + ":" + pr.head.ref, state: "open", per_page: 2 });
-              if (!Array.isArray(prs) || prs.length !== 1 || prs[0]?.number !== number) {
-                await github.rest.repos.createCommitStatus({
-                  ...context.repo, sha: pr.head.sha, context: "check-hash", state: "failure",
-                  description: "Candidate branch must identify one open PR",
-                  target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
-                });
-                throw new Error("Ambiguous candidate upgrade PR");
+            // Statuses are shared by SHA, including across different source branches.
+            async function uniqueCandidatePr(candidateSha, expectedNumber) {
+              const seen = new Set();
+              let match;
+              for (let page = 1; page <= 20; page++) {
+                const { data: prs } = await github.rest.pulls.list({ ...context.repo,
+                  state: "open", sort: "created", direction: "asc", per_page: 100, page });
+                if (!Array.isArray(prs) || prs.length > 100) throw new Error("Ambiguous candidate upgrade PR listing");
+                for (const item of prs) {
+                  if (!Number.isSafeInteger(item?.number) || item.number <= 0 || seen.has(item.number) ||
+                      !["open", "closed"].includes(item.state) || typeof item.head?.sha !== "string" ||
+                      !/^[a-f0-9]{40}$/.test(item.head.sha)) throw new Error("Ambiguous candidate upgrade PR listing");
+                  seen.add(item.number);
+                  if (item.state === "open" && item.head.sha === candidateSha) {
+                    if (match !== undefined) return false;
+                    match = item.number;
+                  }
+                }
+                if (prs.length < 100) return match === expectedNumber;
               }
+              throw new Error("Candidate upgrade PR listing exceeds safety limit");
+            }
+            if (!await uniqueCandidatePr(pr.head.sha, number)) {
+              await github.rest.repos.createCommitStatus({
+                ...context.repo, sha: pr.head.sha, context: "check-hash", state: "failure",
+                description: "Candidate commit must identify one open PR",
+                target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+              });
+              throw new Error("Ambiguous candidate upgrade PR");
             }
             core.setOutput("pr_number", String(number));
             core.setOutput("head_sha", pr.head.sha);
@@ -127,17 +144,36 @@ jobs:
           UPGRADE_OUTCOME: ${{ steps.admission.outcome }}
         with:
           script: |
-            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.UPGRADE_PR_NUMBER) });
-            const current = pr.state === "open" && pr.head.sha === process.env.UPGRADE_CANDIDATE_SHA && pr.base.sha === process.env.UPGRADE_BASE_SHA && pr.base.ref === process.env.UPGRADE_BASE_REF;
+            async function uniqueCandidatePr(candidateSha, expectedNumber) {
+              const seen = new Set();
+              let match;
+              for (let page = 1; page <= 20; page++) {
+                const { data: prs } = await github.rest.pulls.list({ ...context.repo,
+                  state: "open", sort: "created", direction: "asc", per_page: 100, page });
+                if (!Array.isArray(prs) || prs.length > 100) throw new Error("Ambiguous candidate upgrade PR listing");
+                for (const item of prs) {
+                  if (!Number.isSafeInteger(item?.number) || item.number <= 0 || seen.has(item.number) ||
+                      !["open", "closed"].includes(item.state) || typeof item.head?.sha !== "string" ||
+                      !/^[a-f0-9]{40}$/.test(item.head.sha)) throw new Error("Ambiguous candidate upgrade PR listing");
+                  seen.add(item.number);
+                  if (item.state === "open" && item.head.sha === candidateSha) {
+                    if (match !== undefined) return false;
+                    match = item.number;
+                  }
+                }
+                if (prs.length < 100) return match === expectedNumber;
+              }
+              throw new Error("Candidate upgrade PR listing exceeds safety limit");
+            }
             let unique = false;
             let discoveryError;
             try {
-              const { data: prs } = await github.rest.pulls.list({ ...context.repo,
-                head: context.repo.owner + ":" + pr.head.ref, state: "open", per_page: 2 });
-              unique = Array.isArray(prs) && prs.length === 1 && prs[0]?.number === Number(process.env.UPGRADE_PR_NUMBER);
+              unique = await uniqueCandidatePr(process.env.UPGRADE_CANDIDATE_SHA, Number(process.env.UPGRADE_PR_NUMBER));
             } catch (error) {
               discoveryError = error;
             }
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.UPGRADE_PR_NUMBER) });
+            const current = pr.state === "open" && pr.head.sha === process.env.UPGRADE_CANDIDATE_SHA && pr.base.sha === process.env.UPGRADE_BASE_SHA && pr.base.ref === process.env.UPGRADE_BASE_REF;
             const passed = current && unique && process.env.UPGRADE_OUTCOME === "success";
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha: process.env.UPGRADE_CANDIDATE_SHA, context: "check-hash",
@@ -146,7 +182,7 @@ jobs:
               target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
             });
             if (discoveryError) throw discoveryError;
-            if (!unique) throw new Error("Ambiguous candidate upgrade PR");
+            if (current && !unique) throw new Error("Ambiguous candidate upgrade PR");
 
   candidate-sdk-package:
     needs: candidate-upgrade-admission
