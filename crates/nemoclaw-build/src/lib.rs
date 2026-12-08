@@ -19,10 +19,12 @@ pub mod release_assessment;
 #[cfg(feature = "sdk")]
 pub mod release_notes;
 pub mod release_pins;
+pub mod release_qualification;
 pub mod scenarios;
 #[cfg(feature = "sdk")]
 pub mod schema;
 mod source;
+pub mod verify_bundle;
 mod version;
 pub use source::{SOURCE_ROOTS, hex, source_inputs, source_version};
 pub use version::{BUNDLE_VERSION_FILE, Run, build_kind, bundle_version, stamped_version};

@@ -9,7 +9,9 @@
 # for it to finish.
 #
 # Writes to GITHUB_OUTPUT the run's ID (run) and URL (source), each platform's
-# artifact ID (<platform>), and all four IDs separated by commas (ids).
+# artifact ID (<platform>), all four IDs separated by commas (ids), and the
+# qualification mode (qualification_mode: full or reused) with any non-expired
+# qualification-evidence artifact ID (qualification_evidence).
 set -euo pipefail
 
 errors=$(mktemp)
@@ -87,16 +89,16 @@ if [ "$conclusion" != success ]; then
 fi
 read_github "the artifacts of $source" api --paginate \
   "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts?per_page=100" \
-  --jq '.artifacts[] | select(.expired | not) | "\(.name) \(.id)"'
+  --jq '.artifacts[] | "\(.name) \(.id) \(.expired)"'
 artifacts=$answer
 ids=
 missing=
 for platform in linux_arm64 linux_amd64 darwin_arm64 windows_amd64; do
   # A rerun bundle job uploads its own attempt's bundle, named after the
-  # attempt; take the latest.
+  # attempt; take the latest non-expired one.
   prefix="bundle-$platform-$GITHUB_SHA-"
   id=$(printf '%s\n' "$artifacts" | awk -v prefix="$prefix" '
-    index($1, prefix) == 1 && substr($1, length(prefix) + 1) ~ /^[0-9]+$/ {
+    $3 == "false" && index($1, prefix) == 1 && substr($1, length(prefix) + 1) ~ /^[0-9]+$/ {
       print substr($1, length(prefix) + 1), $2
     }' | sort -n | tail -n 1 | cut -d ' ' -f 2)
   if [ -z "$id" ]; then
@@ -110,8 +112,28 @@ if [ -n "$missing" ]; then
   echo "::error::$source no longer has the bundle for:$missing. CI keeps a run's bundles for 7 days. $retry"
   exit 1
 fi
+qual_prefix="qualification-evidence-$GITHUB_SHA-"
+qual_id=$(printf '%s\n' "$artifacts" | awk -v prefix="$qual_prefix" '
+  $3 == "false" && index($1, prefix) == 1 && substr($1, length(prefix) + 1) ~ /^[0-9]+$/ {
+    print substr($1, length(prefix) + 1), $2
+  }' | sort -n | tail -n 1 | cut -d ' ' -f 2)
+if [ -n "$qual_id" ]; then
+  qual_mode=reused
+else
+  qual_expired=$(printf '%s\n' "$artifacts" | awk -v prefix="$qual_prefix" '
+    $3 == "true" && index($1, prefix) == 1 && substr($1, length(prefix) + 1) ~ /^[0-9]+$/ {
+      print $2
+    }')
+  if [ -n "$qual_expired" ]; then
+    echo "::error::$source has only expired qualification-evidence artifacts. CI keeps a run's artifacts for 7 days. $retry"
+    exit 1
+  fi
+  qual_mode=full
+fi
 {
   echo "run=$run"
   echo "source=$source"
   echo "ids=$ids"
+  echo "qualification_mode=$qual_mode"
+  echo "qualification_evidence=$qual_id"
 } >> "$GITHUB_OUTPUT"

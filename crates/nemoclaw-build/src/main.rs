@@ -43,6 +43,22 @@ enum Action {
         #[arg(long)]
         actual: PathBuf,
     },
+    /// Plan or verify release-candidate qualification reuse for final promotion.
+    ReleaseQualification {
+        #[command(subcommand)]
+        action: ReleaseQualificationAction,
+    },
+    /// Verify a built bundle's version, manifest integrity, CLI, and providers.
+    VerifyBundle {
+        #[arg(long)]
+        bundle: PathBuf,
+        #[arg(long)]
+        expected_version: String,
+        #[arg(long)]
+        require_release_build: bool,
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
     /// Select the latest published stable v0.1 patch for monitoring.
     ReleaseMonitorPlan {
         #[arg(long)]
@@ -289,6 +305,26 @@ enum FernAction {
     Staging,
     /// Publish only the v1 Product from a final v1 release tag; needs FERN_TOKEN.
     Public,
+}
+#[derive(Subcommand)]
+enum ReleaseQualificationAction {
+    /// Evaluate whether a final tag push can reuse RC qualification evidence.
+    Plan {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        evidence_output: Option<PathBuf>,
+    },
+    /// Verify reused RC qualification evidence under the trusted controller.
+    Verify {
+        #[arg(long)]
+        input: PathBuf,
+    },
+    /// Verify a final tag push that ran full qualification without RC reuse.
+    VerifyFull {
+        #[arg(long)]
+        input: PathBuf,
+    },
 }
 #[derive(Subcommand)]
 enum ImageAction {
@@ -773,6 +809,80 @@ async fn main() -> Result<()> {
         );
         std::process::exit(if valid { 0 } else { 3 });
     }
+    if let Action::ReleaseQualification { action } = &cli.command {
+        use nemoclaw_build::release_qualification as rq;
+        let root = Path::new(".");
+        match action {
+            ReleaseQualificationAction::Plan {
+                input,
+                evidence_output,
+            } => {
+                let bytes = fs::read(input)?;
+                let plan = rq::plan_from_json(root, &bytes)?;
+                if let Some(evidence) = &plan.evidence
+                    && let Some(output_path) = evidence_output
+                {
+                    if let Some(parent) = output_path.parent()
+                        && !parent.as_os_str().is_empty()
+                    {
+                        fs::create_dir_all(parent)?;
+                    }
+                    fs::write(output_path, serde_json::to_vec_pretty(evidence)?)?;
+                }
+                serde_json::to_writer_pretty(std::io::stdout().lock(), &plan)?;
+                println!();
+                return Ok(());
+            }
+            ReleaseQualificationAction::Verify { input } => {
+                let bytes = fs::read(input)?;
+                match rq::verify_from_json(root, &bytes) {
+                    Ok(evidence) => {
+                        serde_json::to_writer_pretty(std::io::stdout().lock(), &evidence)?;
+                        println!();
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        std::process::exit(3);
+                    }
+                }
+            }
+            ReleaseQualificationAction::VerifyFull { input } => {
+                let bytes = fs::read(input)?;
+                match rq::verify_full_from_json(&bytes) {
+                    Ok(summary) => {
+                        serde_json::to_writer_pretty(std::io::stdout().lock(), &summary)?;
+                        println!();
+                        return Ok(());
+                    }
+                    Err(error) => {
+                        eprintln!("{error}");
+                        std::process::exit(3);
+                    }
+                }
+            }
+        }
+    }
+    if let Action::VerifyBundle {
+        bundle,
+        expected_version,
+        require_release_build,
+        root,
+    } = &cli.command
+    {
+        nemoclaw_build::verify_bundle::verify(
+            root,
+            bundle,
+            expected_version,
+            *require_release_build,
+        )?;
+        println!(
+            "Verified bundle {} (version {})",
+            bundle.display(),
+            expected_version
+        );
+        return Ok(());
+    }
     if let Action::ReleaseAssess { inputs, format } = cli.command {
         use nemoclaw_build::release_assessment::{self, Assessment};
         let result = inputs.assess().map(|(_, assessment)| assessment);
@@ -1134,6 +1244,8 @@ async fn main() -> Result<()> {
         Action::Ci { .. }
         | Action::ReleaseGate(..)
         | Action::ReleaseVerifyPromotion { .. }
+        | Action::ReleaseQualification { .. }
+        | Action::VerifyBundle { .. }
         | Action::ReleaseMonitorPlan { .. }
         | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }

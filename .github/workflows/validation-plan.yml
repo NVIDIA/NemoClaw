@@ -37,6 +37,9 @@ on:
           With the hardware suite, the analyzed commit, the selected cases with their
           reasons, and the cases by where they run, for the pull request's comment.
         value: ${{ jobs.plan.outputs.recommendations }}
+      unit:
+        description: Whether the ci suite runs unit tests, formatting, lints, and schema checks.
+        value: ${{ jobs.plan.outputs.unit }}
       bundle:
         value: ${{ jobs.plan.outputs.bundle }}
       lifecycle:
@@ -44,6 +47,12 @@ on:
       installer:
         description: Whether darwin_arm64 and windows_amd64 test their installers.
         value: ${{ jobs.plan.outputs.installer }}
+      verify_bundle:
+        description: Whether each platform runs focused final-bundle verification after building its bundle.
+        value: ${{ jobs.plan.outputs.verify_bundle }}
+      qualification_reuse:
+        description: Whether a final tag push is reusing qualified release-candidate evidence.
+        value: ${{ jobs.plan.outputs.qualification_reuse }}
       images:
         value: ${{ jobs.plan.outputs.images }}
       scan_images:
@@ -66,6 +75,7 @@ jobs:
     timeout-minutes: 15
     # Reads the per-commit image package to find live images to reuse.
     permissions:
+      actions: read
       contents: read
       packages: read
     outputs:
@@ -74,9 +84,12 @@ jobs:
       arm64: ${{ steps.cases.outputs.arm64 }}
       gpu: ${{ steps.cases.outputs.gpu }}
       recommendations: ${{ steps.cases.outputs.recommendations }}
+      unit: ${{ steps.plan.outputs.unit }}
       bundle: ${{ steps.plan.outputs.bundle }}
       lifecycle: ${{ steps.plan.outputs.lifecycle }}
       installer: ${{ steps.plan.outputs.installer }}
+      verify_bundle: ${{ steps.plan.outputs.verify_bundle }}
+      qualification_reuse: ${{ steps.plan.outputs.qualification_reuse }}
       images: ${{ steps.plan.outputs.images }}
       scan_images: ${{ steps.plan.outputs.scan_images }}
       live: ${{ steps.plan.outputs.live }}
@@ -131,7 +144,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: ${{ steps.suite.outputs.suite == 'hardware' && '0' || '2' }}
+          fetch-depth: ${{ (steps.suite.outputs.suite == 'hardware' || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v0.1.') && !contains(github.ref_name, '-'))) && '0' || '2' }}
       - name: Keep only the pinned Rust toolchain
         uses: ./.github/actions/pinned-rust-toolchain
       # The planner has no SDK dependency and needs no protoc or nextest.
@@ -148,19 +161,26 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           SUITE: ${{ steps.suite.outputs.suite }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Another suite builds Linux bundles and test executables for its live cases only.
           if [ "$SUITE" != ci ]; then
             live=true
             if [ "$SUITE" = none ]; then live=false; fi
-            printf 'bundle=%s\nlifecycle=false\nimages=false\nlive=%s\ninstaller=false\n' "$live" "$live" >> "$GITHUB_OUTPUT"
+            printf 'unit=false\nbundle=%s\nlifecycle=false\nimages=false\nlive=%s\ninstaller=false\nverify_bundle=false\nqualification_reuse=false\n' "$live" "$live" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [ "$FULL" = true ]; then
-            for check in bundle lifecycle images live installer; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            if [ "$EVENT" = push ] && [[ $GITHUB_REF == refs/tags/v0.1.* ]] && [[ $GITHUB_REF_NAME != *-* ]]; then
+              bash .github/scripts/plan-release-qualification.sh
+              exit 0
+            fi
+            for check in unit bundle lifecycle images live installer; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            printf 'verify_bundle=false\nqualification_reuse=false\n' >> "$GITHUB_OUTPUT"
             echo 'All expensive checks selected for this event.' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          printf 'unit=true\nverify_bundle=false\nqualification_reuse=false\n' >> "$GITHUB_OUTPUT"
           case "$EVENT" in
             pull_request) base=$(git rev-parse HEAD^1) ;;
             push) base=$BEFORE ;;
@@ -178,6 +198,14 @@ jobs:
           jq -er 'del(.scan_images) | to_entries[] | "\(.key)=\(.value.run)"' "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_OUTPUT"
           jq -r 'del(.scan_images) | to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
             "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload qualification evidence
+        if: steps.plan.outputs.qualification_reuse == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-evidence-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/qualification-evidence.json
+          retention-days: 7
+          if-no-files-found: error
       # The live HCL cases to run, and where: on a pull request, those its
       # changes affect, and for the hardware cases, those the copied pull
       # request's changes affect; otherwise every case. Outside the ci suite,

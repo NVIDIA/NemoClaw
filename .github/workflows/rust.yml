@@ -37,6 +37,7 @@ on:
 # images to reuse. GitHub checks a reusable workflow's job permissions for every
 # caller, including platforms whose live jobs never run, so grant it here.
 permissions:
+  actions: read
   contents: read
   packages: read
 # A new pull request commit cancels the run for the commit it replaces, and a
@@ -85,7 +86,8 @@ jobs:
       platform: linux_arm64
       bundle: ${{ needs.plan.outputs.bundle == 'true' }}
       lifecycle: ${{ needs.plan.outputs.lifecycle == 'true' }}
-      unit: ${{ needs.plan.outputs.suite == 'ci' }}
+      unit: ${{ needs.plan.outputs.unit == 'true' }}
+      verify-bundle: ${{ needs.plan.outputs.verify_bundle == 'true' }}
       e2e: ${{ needs.plan.outputs.live == 'true' }}
       live-suites: ${{ needs.plan.outputs.suite == 'ci' }}
       live-images-commit: ${{ needs.plan.outputs.live_images }}
@@ -106,7 +108,8 @@ jobs:
       platform: linux_amd64
       bundle: ${{ needs.plan.outputs.bundle == 'true' }}
       lifecycle: ${{ needs.plan.outputs.lifecycle == 'true' }}
-      unit: ${{ needs.plan.outputs.suite == 'ci' }}
+      unit: ${{ needs.plan.outputs.unit == 'true' }}
+      verify-bundle: ${{ needs.plan.outputs.verify_bundle == 'true' }}
       e2e: ${{ needs.plan.outputs.live == 'true' }}
       live-suites: ${{ needs.plan.outputs.suite == 'ci' }}
       live-images-commit: ${{ needs.plan.outputs.live_images }}
@@ -127,7 +130,9 @@ jobs:
       platform: darwin_arm64
       bundle: ${{ needs.plan.outputs.bundle == 'true' }}
       lifecycle: ${{ needs.plan.outputs.lifecycle == 'true' }}
+      unit: ${{ needs.plan.outputs.unit == 'true' }}
       installer: ${{ needs.plan.outputs.installer == 'true' }}
+      verify-bundle: ${{ needs.plan.outputs.verify_bundle == 'true' }}
   windows_amd64:
     needs: plan
     if: needs.plan.outputs.suite == 'ci'
@@ -137,7 +142,9 @@ jobs:
       platform: windows_amd64
       bundle: ${{ needs.plan.outputs.bundle == 'true' }}
       lifecycle: ${{ needs.plan.outputs.lifecycle == 'true' }}
+      unit: ${{ needs.plan.outputs.unit == 'true' }}
       installer: ${{ needs.plan.outputs.installer == 'true' }}
+      verify-bundle: ${{ needs.plan.outputs.verify_bundle == 'true' }}
       # One 4-vCPU Windows runner takes about 7 minutes to compile the bundle,
       # longer than the unit job, so four runners compile its parts and the
       # build tool.

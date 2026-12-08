@@ -95,6 +95,13 @@ on:
           installed release and that an older installer doesn't replace it.
         type: boolean
         default: false
+      verify-bundle:
+        description: >-
+          Run focused final-artifact verification against this run's newly built
+          bundle: manifest integrity, release version stamp, CLI version and
+          compile behavior, and OpenTofu provider handshakes.
+        type: boolean
+        default: false
     # The caller reports the macOS and Windows suites' timings from these.
     outputs:
       lifecycle-artifact:
@@ -130,6 +137,7 @@ env:
 jobs:
   build:
     name: Unit build and test
+    if: inputs.unit || inputs.lifecycle || inputs.e2e
     runs-on: ${{ inputs.build-runner || inputs.runner }}
     timeout-minutes: 60
     outputs:
@@ -511,6 +519,39 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 1 || 7 }}
           if-no-files-found: error
 
+  # Focused fresh verification of newly built final-version bundles: checks
+  # manifest integrity, release version stamp, `nemoclaw --version`,
+  # `nemoclaw compile`, and bundled OpenTofu initialization, validation, and
+  # provider schema handshakes for every NemoClaw provider. Runs on inputs.runner
+  # so Linux also verifies the Ubuntu 22.04-built bundle on Ubuntu 24.04.
+  verify-bundle:
+    name: Verify final bundle
+    needs: bundle
+    if: ${{ !cancelled() && inputs.verify-bundle && needs.bundle.result == 'success' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          platform: ${{ inputs.platform }}
+          tools: "false"
+          save-cache: "false"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.bundle.outputs.artifact }}
+          path: .build/ci
+      - name: Extract the bundle
+        run: tar -xf .build/ci/bundle.tar
+      - name: Verify final bundle version, integrity, CLI, and providers
+        env:
+          TAG: ${{ github.ref_name }}
+        run: >-
+          cargo run --locked --quiet -p nemoclaw-build --no-default-features --
+          verify-bundle --bundle "dist/${TEST_PLATFORM}" --expected-version "${TAG#v}" --require-release-build
+
   # The macOS installer tests in tools/release/macos-installer.rs: its unit
   # tests, then a build from this run's bundle that is installed, upgraded with
   # a second build, and uninstalled, as root on this disposable runner. They
@@ -544,7 +585,7 @@ jobs:
   # installer from a stand-in bundle, so these jobs start at once.
   installer-refusal:
     name: Installer refusal on ${{ matrix.mac }}
-    if: inputs.installer && inputs.platform == 'darwin_arm64'
+    if: inputs.installer && inputs.unit && inputs.platform == 'darwin_arm64'
     strategy:
       fail-fast: false
       matrix:

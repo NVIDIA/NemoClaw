@@ -58,6 +58,9 @@ mod release_pins;
 #[cfg(all(unix, feature = "sdk"))]
 #[path = "release_preflight.rs"]
 mod release_preflight;
+#[cfg(unix)]
+#[path = "release_qualification.rs"]
+mod release_qualification;
 #[path = "schema.rs"]
 mod schema;
 #[cfg(target_os = "linux")]

@@ -21,6 +21,7 @@ jobs:
   plan:
     # The shared planner also reads the per-commit image package.
     permissions:
+      actions: read
       contents: read
       packages: read
     uses: ./.github/workflows/validation-plan.yml

@@ -227,10 +227,57 @@ Local assessment does not authorize publication.
 Deploy with the CLI archive for your platform and the digests the draft lists.
 Docker deployments pull private images through `spec.registries`; Kubernetes deployments use pull Secrets named in `image_pull_secrets` in the `openshell.drivers.kubernetes` table of `spec.gateway.config`.
 
+## Reusing Candidate Qualification on Final Promotion
+
+When a final tag `v0.1.<patch>` is pushed at the exact commit of a qualified release candidate `v0.1.<patch>-rc.<N>`, [CI / Bundle](../../.github/workflows/rust.yml) always builds fresh final-version binaries reporting `0.1.<patch>` and verifies those final artifacts, without repeating unchanged qualification suites that already passed for that candidate ([#15090](https://github.com/NVIDIA/NemoClaw/issues/15090)).
+Release candidates (`v0.1.<patch>-rc.<N>`) always run full qualification.
+
+### Qualification Evidence Contract
+
+[`plan-release-qualification.sh`](../../.github/scripts/plan-release-qualification.sh) and `nemoclaw-build release-qualification plan` evaluate candidate eligibility during `CI / Bundle`'s validation plan and record `qualification-evidence.json` (uploaded as `qualification-evidence-<sha>-<attempt>`, retained 7 days).
+The evidence binds:
+
+- `final_tag` and `candidate_tag` (`v0.1.<patch>-rc.<N>` for the same `v0.1.<patch>` version).
+- `candidate_commit`, which must equal the final tag's commit and be an ancestor of the trusted `v1` controller revision.
+- `controller_revision` and (during final assessment) `controller_policy_sha256`, kept distinct from `candidate_commit`.
+- `image_source_commit`, `image_inventory_sha256`, and each image's canonical sorted Linux `amd64` and `arm64` manifest digests from the candidate release's staged `inventory.json`.
+- `build_test_inputs_sha256`, hashed across the tracked build, dependency, toolchain, Bake, test-budget, determinator, and CI workflow files at `candidate_commit`.
+- `candidate_ci_run`: the originating `CI / Bundle` `push` run ID, attempt, URL, completion timestamp, all four required `Test / <platform>` gates, and every executed full-qualification job.
+- Freshness window (`max_age_hours`: 168 hours / 7 days).
+
+### Check Reuse Matrix
+
+| Check or suite | Final promotion | Reason | Invalidation rules |
+|---|---|---|---|
+| `Build bundle` (all 4 platforms, plus Linux `check-glibc --minimum 2.35`) | Runs fresh | Final tags set `NEMOCLAW_BUNDLE_VERSION=0.1.<patch>`, changing `nemoclaw --version`, telemetry `build_kind` (`dev` → `release`), provider binary paths (`_v0.1.<patch>`), and `manifest.json` hashes. Candidate binaries are never substituted. | Always runs on every final tag. |
+| `Verify final bundle` (`nemoclaw-build verify-bundle`, all 4 platforms) | Runs fresh | Verifies the newly built final bundle's `manifest.json` hashes, release `build_kind`, `nemoclaw --version`, `nemoclaw compile`, and bundled OpenTofu `init`, `validate`, and `providers schema -json` handshakes against all five final-version NemoClaw providers. On Linux, executes the Ubuntu 22.04-built bundle on Ubuntu 24.04. | Always runs on every final tag. |
+| `Installer` (`darwin_arm64`) and `E2E installer` (`windows_amd64`) | Runs fresh | Verifies `.pkg` and `.msi` packaging, install, upgrade, downgrade refusal, and uninstall using the newly built final bundle, including final MSI version mapping (`0.1.<patch>` → `0.1.999` vs RC `0.1.<N>`). | Always runs on every final tag. |
+| `Unit build and test`, `Unit tests`, `Fabric diagnostic retention qualification`, `Installer refusal` | Reused from RC | Compiles and tests `candidate_commit` without `NEMOCLAW_BUNDLE_VERSION` (or uses a synthetic stand-in bundle for `Installer refusal`). Source and test inputs are identical at the same commit. | Requalified in full if any invalidation rule below triggers. |
+| `Contract`, `Integration`, `Contract/Integration (Terraform)`, timing reports | Reused from RC | Provider and SDK behavior against mocked fixtures at `candidate_commit` does not vary between `0.1.<patch>-rc.<N>` and `0.1.<patch>`; final provider wiring and protocol handshakes are freshly checked by `Verify final bundle`. | Requalified in full if any invalidation rule below triggers. |
+| `E2E build images`, `E2E Docker`, `E2E Kubernetes (kind)`, `E2E HCL` (hosted), `E2E GPU` | Reused from RC | Runtime behavior against the exact same source commit and immutable container image digests was qualified in the candidate's `CI / Bundle` run. | Requalified in full if `v1-ci` images changed, need rebuilding, or differ from the candidate `inventory.json`, or if any invalidation rule triggers. |
+| `Release / Stage`: `preflight`, signing, notarization, installers, `SHA256SUMS`, `version-pins.json`, support matrix check, Grype release-policy gate, registry digest recheck, Sigstore provenance attestations | Runs fresh | Final publication gates, security assessment, checksums, signatures, notarization, and public attestations always execute freshly against the final artifacts and the trusted `v1` controller. | Always runs on every final tag. |
+
+### Invalidation and Enforcement Rules
+
+`CI / Bundle` falls back to **full qualification** whenever any requirement fails:
+
+- No `v0.1.<patch>-rc.<N>` tag points at the exact final commit, or the candidate release is missing `inventory.json` or is not a prerelease.
+- No completed, successful `CI / Bundle` `push` run exists for that candidate tag and commit (manual `workflow_dispatch` and `pull_request` runs are rejected).
+- Any required platform gate (`Test / linux_arm64`, `Test / linux_amd64`, `Test / darwin_arm64`, `Test / windows_amd64`) or full-qualification job (unit, bundle, contract, integration, installer, live Docker, live kind, hosted HCL, GPU HCL) is missing, skipped, cancelled, or failed.
+- The candidate CI run completed more than 168 hours before evaluation (or has a future timestamp).
+- `v1-ci` agent or proxy images require rebuilding or any `linux/amd64` or `linux/arm64` digest differs from the candidate's `inventory.json`.
+- The candidate commit is not an ancestor of `origin/v1`, or the controller revision modified controller-executed packaging inputs (`tools/release/windows-installer.rs` or `tools/release/windows-installer/**`).
+
+Controller changes to security exception policy (`.github/security/v1-vulnerability-exceptions.json`), release-controller workflows or scripts, or unrelated `v1` commits merged after `candidate_commit` do **not** invalidate candidate qualification because those controller checks run fresh at `controller_revision` and unrelated `v1` product commits are not shipped in `candidate_commit`.
+
+During `Release / Stage`, [`find-cli-bundles.sh`](../../.github/scripts/find-cli-bundles.sh) records `qualification_mode` (`reused` or `full`) and fails early if a `qualification-evidence` artifact expired.
+In `assess`, the trusted `v1` controller runs [`verify-release-qualification.sh`](../../.github/scripts/verify-release-qualification.sh) (`nemoclaw-build release-qualification verify` or `verify-full`) to independently re-verify the candidate CI run, freshness, `build_test_inputs_sha256`, exact image platform-digest parity between the final and candidate `inventory.json` (covering agents, proxy, and runtimes), controller-change compatibility, and fresh final-artifact verification (`Build bundle`, `Verify final bundle`, `Installer`, `E2E installer`, and all four `Test / <platform>` gates) before authorizing attestations or publication.
+
+
 ## Publishing
 
 Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and packages stay private.
-The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, its notes carry the tag's [support matrix](#support-matrix-and-known-issues), the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and the [provenance](#verifying-provenance) of every image, CLI archive, and `SHA256SUMS` is attested.
+The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, its [qualification evidence](#reusing-candidate-qualification-on-final-promotion) (or a full final-tag CI run) verifies under the trusted controller, the draft's [version pins](#version-pins) match the tag and those images, its notes carry the tag's [support matrix](#support-matrix-and-known-issues), the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and the [provenance](#verifying-provenance) of every image, CLI archive, and `SHA256SUMS` is attested.
 Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag.
 Publishing a draft by hand and package-administrator privileges bypass the workflow.
 An administrator handles package visibility changes; making a package public cannot be undone.
