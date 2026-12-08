@@ -178,9 +178,8 @@ The following documentation site limits apply:
 
 | Limit | Issue | Last Verified |
 |---|---|---|
-| Public publication of the combined documentation site, with a check of its legacy routes | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Search and docs MCP scoped to the Agent Configs guides | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Packaged installation of the documentation skill for assistant clients | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
+| A docs MCP server that answers and returns only Agent Configs pages: the hosted server returns HTTP 404, and staging results include NemoClaw v0 pages | [#15073](https://github.com/NVIDIA/NemoClaw/issues/15073) | [`cb8ef25`][v1-cb8ef25]: issue |
+| A rehearsed installation of the user-guide skill in each assistant client | [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072) | [`cb8ef25`][v1-cb8ef25]: issue |
 
 Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
 General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
