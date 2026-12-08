@@ -42,10 +42,6 @@ serde_json.workspace = true
 tf-provider.workspace = true
 tokio = { workspace = true, features = ["process"] }
 rustls.workspace = true
-openshell-core.workspace = true
-openshell-sdk.workspace = true
-openshell-policy.workspace = true
-tonic.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
@@ -55,7 +51,8 @@ rustix = { workspace = true, features = ["fs"] }
 openshell-provider = { path = "../openshell-provider", default-features = false }
 fabric-provider = { path = "../fabric-provider" }
 nemoclaw-test-fixtures = { path = "../nemoclaw-test-fixtures" }
-prost.workspace = true
+openshell-sdk.workspace = true
+tonic.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 
