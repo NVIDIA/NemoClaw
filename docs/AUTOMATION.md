@@ -93,7 +93,7 @@ recovery identity. Recover without deleting the branch:
 The [post-merge automation guide](../tools/post-merge-docs/README.md) owns its credential boundary.
 
 At release cutoff, follow the canonical maintainer
-[release-train policy](https://github.com/NVIDIA/NemoClaw/blob/main/.agents/skills/nemoclaw-maintainer-policies/references/release-train.md#release-prep-docs).
+[release-train policy](https://github.com/NVIDIA/NemoClaw/blob/v0/.agents/skills/nemoclaw-maintainer-policies/references/release-train.md#release-prep-docs).
 That policy owns the documentation coverage evidence, maintainer decision, and tag procedure.
 
 ## v1 Post-Merge Documentation Catch-Up
