@@ -13,8 +13,9 @@ use nemoclaw_backend::{ObservationError, Row};
 use openshell_sdk::raw::proto;
 use serde_json::{Map, Value};
 
-pub(crate) const FIELD: &str = "services_json";
-pub(crate) const URLS: &str = "service_urls_json";
+pub(crate) use nemoclaw_openshell::fields::sandbox::{
+    SERVICE_URLS_JSON as URLS, SERVICES_JSON as FIELD,
+};
 
 /// One exposure as written.
 pub(crate) struct Exposure {

@@ -86,6 +86,7 @@ fn service_input() -> nemoclaw_tofu::shape::Fields {
 
 /// The typed inputs of an object kind, and its typed observations.
 pub fn structured_inputs(kind: &str) -> Vec<Structured> {
+    use crate::fields::{self, api, sandbox};
     let input = |attribute, field, shape| Structured {
         attribute,
         field,
@@ -93,27 +94,31 @@ pub fn structured_inputs(kind: &str) -> Vec<Structured> {
     };
     match kind {
         "api" => vec![
-            input("binaries", "binaries_json", strings()),
-            input("endpoints", "endpoints_json", strings()),
-            input("mcp", crate::api::MCP_POLICY, mcp_input()),
-            input("rest", crate::api::REST_POLICY, rest_input()),
+            input(fields::BINARIES, fields::BINARIES_JSON, strings()),
+            input(api::ENDPOINTS, api::ENDPOINTS_JSON, strings()),
+            input(api::MCP, api::MCP_POLICY, mcp_input()),
+            input(api::REST, api::REST_POLICY, rest_input()),
         ],
         "inference" => {
-            vec![input("binaries", "binaries_json", strings())]
+            vec![input(fields::BINARIES, fields::BINARIES_JSON, strings())]
         }
         "sandbox" => vec![
-            input("policy", "policy_json", policy_input()),
-            input("driver_config", "driver_config_json", Shape::Json),
-            input("gpu_count", "gpu_count", Shape::Number),
+            input(sandbox::POLICY, sandbox::POLICY_JSON, policy_input()),
             input(
-                "service",
-                "services_json",
+                sandbox::DRIVER_CONFIG,
+                sandbox::DRIVER_CONFIG_JSON,
+                Shape::Json,
+            ),
+            input(sandbox::GPU_COUNT, sandbox::GPU_COUNT, Shape::Number),
+            input(
+                sandbox::SERVICE,
+                sandbox::SERVICES_JSON,
                 Shape::ObjectList(service_input()),
             ),
             // Computed: the URLs the gateway reports, by service name.
             input(
-                "service_urls",
-                "service_urls_json",
+                sandbox::SERVICE_URLS,
+                sandbox::SERVICE_URLS_JSON,
                 Shape::Map(Box::new(Shape::String)),
             ),
         ],
@@ -123,18 +128,25 @@ pub fn structured_inputs(kind: &str) -> Vec<Structured> {
 
 /// The identity an object kind exports as its `ref`.
 pub fn export(kind: &str) -> Option<Export> {
+    use crate::fields;
     let fields: &[&'static str] = match kind {
-        "workspace" => &["name", "owner", "generation", "id"],
+        "workspace" => &[fields::NAME, fields::OWNER, fields::GENERATION, fields::ID],
         // Registrations name what sandboxes attach: `registration`.
         "inference" | "api" => &[
-            "workspace",
-            "name",
-            "registration",
-            "owner",
-            "generation",
-            "id",
+            fields::WORKSPACE,
+            fields::NAME,
+            fields::REGISTRATION,
+            fields::OWNER,
+            fields::GENERATION,
+            fields::ID,
         ],
-        "sandbox" => &["workspace", "name", "owner", "generation", "id"],
+        "sandbox" => &[
+            fields::WORKSPACE,
+            fields::NAME,
+            fields::OWNER,
+            fields::GENERATION,
+            fields::ID,
+        ],
         _ => return None,
     };
     Some(Export {
@@ -178,7 +190,7 @@ pub fn without_gateway(
 /// The `gateway` input every object reached through a gateway takes.
 pub fn gateway_reference() -> Reference {
     Reference {
-        attribute: "gateway",
+        attribute: crate::fields::GATEWAY,
         kind: GATEWAY_TYPE,
         fields: GATEWAY_FIELDS.to_vec(),
         list: false,
@@ -195,36 +207,43 @@ pub fn references(kind: &str) -> Vec<Reference> {
 }
 
 fn object_references(kind: &str) -> Vec<Reference> {
+    use crate::fields::{self, inference, sandbox};
     let workspace = Reference {
-        attribute: "workspace",
+        attribute: fields::WORKSPACE,
         kind: "openshell_workspace",
-        fields: vec![("name", "workspace")],
+        fields: vec![(fields::NAME, fields::WORKSPACE)],
         list: false,
     };
     match kind {
         // An API registration belongs to its workspace's owner.
         "api" => vec![Reference {
-            attribute: "workspace",
+            attribute: fields::WORKSPACE,
             kind: "openshell_workspace",
-            fields: vec![("name", "workspace"), ("owner", "owner")],
+            fields: vec![
+                (fields::NAME, fields::WORKSPACE),
+                (fields::OWNER, fields::OWNER),
+            ],
             list: false,
         }],
         // An inference registration belongs to its workspace's owner and
         // reaches the server a readiness read confirmed.
         "inference" => vec![
             Reference {
-                attribute: "workspace",
+                attribute: fields::WORKSPACE,
                 kind: "openshell_workspace",
-                fields: vec![("name", "workspace"), ("owner", "owner")],
+                fields: vec![
+                    (fields::NAME, fields::WORKSPACE),
+                    (fields::OWNER, fields::OWNER),
+                ],
                 list: false,
             },
             Reference {
-                attribute: "server",
+                attribute: inference::SERVER,
                 kind: INFERENCE_SERVER_TYPE,
                 fields: vec![
-                    ("endpoint", "endpoint"),
-                    ("credential_env", "credential_env"),
-                    ("credential_source", "credential_source"),
+                    (inference::ENDPOINT, inference::ENDPOINT),
+                    (fields::CREDENTIAL_ENV, fields::CREDENTIAL_ENV),
+                    (fields::CREDENTIAL_SOURCE, fields::CREDENTIAL_SOURCE),
                 ],
                 list: false,
             },
@@ -232,9 +251,9 @@ fn object_references(kind: &str) -> Vec<Reference> {
         "sandbox" => vec![
             workspace,
             Reference {
-                attribute: "providers",
+                attribute: sandbox::PROVIDERS,
                 kind: crate::PROVIDER_TYPE,
-                fields: vec![("registration", "provider_names_json")],
+                fields: vec![(fields::REGISTRATION, sandbox::PROVIDER_NAMES_JSON)],
                 list: true,
             },
         ],

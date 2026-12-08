@@ -8,6 +8,7 @@ mod capabilities;
 mod connection;
 pub mod credential_metadata;
 mod driver;
+pub mod fields;
 mod inputs;
 mod lifecycle;
 mod names;

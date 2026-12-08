@@ -362,14 +362,15 @@ fn sandbox_row(
     }
     let ready = phase == proto::SandboxPhase::Ready && meta.deletion_time.is_none();
     let mut row = base(sandbox.metadata.clone(), name, removing)?;
-    row.insert("provider_names_json".into(), inference);
-    row.insert("image".into(), image);
-    row.insert("driver_config_json".into(), driver_config);
-    row.insert("gpu_count".into(), gpu_count);
-    row.insert("cpu".into(), cpu);
-    row.insert("memory".into(), memory);
-    row.insert("policy_json".into(), policy_input);
-    row.insert("launch_json".into(), launch_json);
+    use nemoclaw_openshell::fields::sandbox as sb;
+    row.insert(sb::PROVIDER_NAMES_JSON.into(), inference);
+    row.insert(sb::IMAGE.into(), image);
+    row.insert(sb::DRIVER_CONFIG_JSON.into(), driver_config);
+    row.insert(sb::GPU_COUNT.into(), gpu_count);
+    row.insert(sb::CPU.into(), cpu);
+    row.insert(sb::MEMORY.into(), memory);
+    row.insert(sb::POLICY_JSON.into(), policy_input);
+    row.insert(sb::LAUNCH_JSON.into(), launch_json);
     row.insert(POLICY_AUTHORITY.into(), authority.into());
     row.insert(POLICY_PROVENANCE.into(), provenance);
     // Empty until the loaded policy is observed.
@@ -381,7 +382,7 @@ fn sandbox_row(
 }
 /// The sandbox attribute naming who authors its policy: empty for NemoClaw,
 /// `apf` for APF's admission interceptor.
-pub(crate) const POLICY_AUTHORITY: &str = "policy_authority";
+pub(crate) use nemoclaw_openshell::fields::POLICY_AUTHORITY;
 /// The sandbox annotation recording [`POLICY_AUTHORITY`] at creation.
 pub(crate) const POLICY_AUTHORITY_ANNOTATION: &str = "nemoclaw.nvidia.com/policy-authority";
 /// The provenance APF records on each sandbox whose policy it admitted.
@@ -436,16 +437,16 @@ fn reissue_when_unproven(
     }
 }
 
-/// The state attribute recording the loaded policy revision's hash.
-pub(crate) const POLICY_HASH: &str = "policy_hash";
-/// The state attribute recording APF's provenance token for an APF-governed
-/// sandbox's loaded policy. Empty when that policy is not the one APF issued,
-/// which plans asking APF to issue it again.
-pub(crate) const POLICY_PROVENANCE: &str = "policy_provenance";
 /// The state attribute recording why OpenShell reports the sandbox exited:
 /// its terminal phase, reason, and exit code. A sandbox that exited plans a
 /// replacement.
-pub(crate) const EXITED: &str = "exited";
+pub(crate) use nemoclaw_openshell::fields::sandbox::EXITED;
+/// The state attribute recording the loaded policy revision's hash.
+pub(crate) use nemoclaw_openshell::fields::sandbox::POLICY_HASH;
+/// The state attribute recording APF's provenance token for an APF-governed
+/// sandbox's loaded policy. Empty when that policy is not the one APF issued,
+/// which plans asking APF to issue it again.
+pub(crate) use nemoclaw_openshell::fields::sandbox::POLICY_PROVENANCE;
 
 /// Why a sandbox's latest policy revision isn't in force: the sandbox
 /// refused it.
@@ -530,7 +531,7 @@ pub fn verify_identity(expected: &Row, observed: &Row) -> Result<(), Observation
 /// resource.
 fn binaries_changes(field: &str, prior: &nemoclaw_tofu::State, _: &nemoclaw_tofu::State) -> bool {
     use tf_provider::value::Value;
-    field == "binaries_json"
+    field == nemoclaw_openshell::fields::BINARIES_JSON
         && !matches!(prior.get(field), Some(Value::Null) | None)
         && !matches!(prior.get(field), Some(Value::Value(value)) if value.is_empty() || value == "[]")
 }
@@ -552,13 +553,15 @@ fn authentication_mode_changes(
     prior: &nemoclaw_tofu::State,
     proposed: &nemoclaw_tofu::State,
 ) -> bool {
-    field == "credential_env" && authentication_mode(prior) != authentication_mode(proposed)
+    field == nemoclaw_openshell::fields::CREDENTIAL_ENV
+        && authentication_mode(prior) != authentication_mode(proposed)
 }
 
 fn authentication_mode(state: &nemoclaw_tofu::State) -> Option<bool> {
+    use nemoclaw_openshell::fields;
     use tf_provider::value::Value;
     let mut authenticated = false;
-    for field in ["credential_env", "credential_source"] {
+    for field in [fields::CREDENTIAL_ENV, fields::CREDENTIAL_SOURCE] {
         match state.get(field) {
             Some(Value::Unknown) => return None,
             Some(Value::Value(value)) => authenticated |= !value.is_empty(),
@@ -570,23 +573,33 @@ fn authentication_mode(state: &nemoclaw_tofu::State) -> Option<bool> {
 
 /// The registration a provider row registers: its name.
 fn provider_registration(known: &Row, unknown: &[&str]) -> Option<String> {
-    (!unknown.contains(&"name")).then(|| known.get("name").cloned().unwrap_or_default())
+    (!unknown.contains(&nemoclaw_openshell::fields::NAME)).then(|| {
+        known
+            .get(nemoclaw_openshell::fields::NAME)
+            .cloned()
+            .unwrap_or_default()
+    })
 }
 
 /// The variable sandboxes see an inference registration's key in; empty for
 /// a server that needs none.
 fn inference_sandbox_env(known: &Row, unknown: &[&str]) -> Option<String> {
-    if ["name", "credential_env", "credential_source"]
-        .iter()
-        .any(|field| unknown.contains(field))
+    use nemoclaw_openshell::fields;
+    if [
+        fields::NAME,
+        fields::CREDENTIAL_ENV,
+        fields::CREDENTIAL_SOURCE,
+    ]
+    .iter()
+    .any(|field| unknown.contains(field))
     {
         return None;
     }
     let value = |field: &str| known.get(field).map(String::as_str).unwrap_or_default();
     let authenticated =
-        !value("credential_env").is_empty() || !value("credential_source").is_empty();
+        !value(fields::CREDENTIAL_ENV).is_empty() || !value(fields::CREDENTIAL_SOURCE).is_empty();
     Some(if authenticated {
-        nemoclaw_openshell::profile::inference_key_env(value("name"))
+        nemoclaw_openshell::profile::inference_key_env(value(fields::NAME))
     } else {
         String::new()
     })
@@ -607,7 +620,10 @@ impl CredentialDigest for nemoclaw_tofu::Definition {
     fn credential_digest(self) -> Self {
         use credential::CREDENTIAL_DIGEST;
         self.computed(CREDENTIAL_DIGEST, credential::plan)
-            .unknown_when_changed(CREDENTIAL_DIGEST, "credential_env")
+            .unknown_when_changed(
+                CREDENTIAL_DIGEST,
+                nemoclaw_openshell::fields::CREDENTIAL_ENV,
+            )
             .optional(&[CREDENTIAL_DIGEST])
             .sensitive(&[CREDENTIAL_DIGEST])
     }
@@ -615,56 +631,60 @@ impl CredentialDigest for nemoclaw_tofu::Definition {
 
 /// OpenShell objects and their planning rules.
 pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
-    use nemoclaw_openshell::api::{MCP_POLICY, REST_POLICY};
+    use nemoclaw_openshell::fields::{self, api, inference, sandbox};
     use nemoclaw_tofu::Definition;
     [
-        Definition::new("workspace", &["name", "owner", "generation"], &[]),
+        Definition::new(
+            "workspace",
+            &[fields::NAME, fields::OWNER, fields::GENERATION],
+            &[],
+        ),
         Definition::new(
             composite::API,
             &[
-                "workspace",
-                "name",
-                "owner",
-                "generation",
-                "endpoints_json",
-                "credential_env",
-                "binaries_json",
-                "auth_style",
-                "header_name",
-                "path_template",
-                "sandbox_env",
+                fields::WORKSPACE,
+                fields::NAME,
+                fields::OWNER,
+                fields::GENERATION,
+                api::ENDPOINTS_JSON,
+                fields::CREDENTIAL_ENV,
+                fields::BINARIES_JSON,
+                api::AUTH_STYLE,
+                api::HEADER_NAME,
+                api::PATH_TEMPLATE,
+                fields::SANDBOX_ENV,
                 POLICY_AUTHORITY,
-                MCP_POLICY,
-                REST_POLICY,
+                api::MCP_POLICY,
+                api::REST_POLICY,
             ],
-            &["credential_env", "binaries_json"],
+            &[fields::CREDENTIAL_ENV, fields::BINARIES_JSON],
         )
         .optional(&[
-            "endpoints_json",
-            "credential_env",
-            "binaries_json",
-            "auth_style",
-            "header_name",
-            "path_template",
-            "sandbox_env",
+            api::ENDPOINTS_JSON,
+            fields::CREDENTIAL_ENV,
+            fields::BINARIES_JSON,
+            api::AUTH_STYLE,
+            api::HEADER_NAME,
+            api::PATH_TEMPLATE,
+            fields::SANDBOX_ENV,
             POLICY_AUTHORITY,
-            MCP_POLICY,
-            REST_POLICY,
+            api::MCP_POLICY,
+            api::REST_POLICY,
         ])
         // Omission selects the default, not the previous value.
         .reset_when_omitted(&[
-            "endpoints_json",
-            "credential_env",
-            "binaries_json",
-            "auth_style",
-            "header_name",
-            "path_template",
-            "sandbox_env",
+            api::ENDPOINTS_JSON,
+            fields::CREDENTIAL_ENV,
+            fields::BINARIES_JSON,
+            api::AUTH_STYLE,
+            api::HEADER_NAME,
+            api::PATH_TEMPLATE,
+            fields::SANDBOX_ENV,
             POLICY_AUTHORITY,
         ])
         .validate_inputs(composite::validate_api)
         .replaces(binaries_changes)
-        .derived("registration", provider_registration)
+        .derived(fields::REGISTRATION, provider_registration)
         .credential_digest(),
         // An inference server's profile and registration, as one resource
         // whose owner is its workspace's and whose endpoint and credential
@@ -677,75 +697,75 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
         Definition::new(
             composite::INFERENCE,
             &[
-                "workspace",
-                "name",
-                "owner",
-                "generation",
-                "endpoint",
-                "credential_env",
-                "credential_source",
-                "api",
-                "binaries_json",
-                "cluster_source",
+                fields::WORKSPACE,
+                fields::NAME,
+                fields::OWNER,
+                fields::GENERATION,
+                inference::ENDPOINT,
+                fields::CREDENTIAL_ENV,
+                fields::CREDENTIAL_SOURCE,
+                inference::API,
+                fields::BINARIES_JSON,
+                inference::CLUSTER_SOURCE,
                 POLICY_AUTHORITY,
             ],
-            &["credential_env", "binaries_json"],
+            &[fields::CREDENTIAL_ENV, fields::BINARIES_JSON],
         )
         .optional(&[
-            "endpoint",
-            "credential_env",
-            "credential_source",
-            "binaries_json",
-            "cluster_source",
+            inference::ENDPOINT,
+            fields::CREDENTIAL_ENV,
+            fields::CREDENTIAL_SOURCE,
+            fields::BINARIES_JSON,
+            inference::CLUSTER_SOURCE,
             POLICY_AUTHORITY,
         ])
         // Omission selects the default, not the previous value.
         .reset_when_omitted(&[
-            "credential_env",
-            "credential_source",
-            "binaries_json",
-            "cluster_source",
+            fields::CREDENTIAL_ENV,
+            fields::CREDENTIAL_SOURCE,
+            fields::BINARIES_JSON,
+            inference::CLUSTER_SOURCE,
             POLICY_AUTHORITY,
         ])
         .validate_inputs(composite::validate_inference)
         .replaces(inference_changes)
-        .derived("registration", provider_registration)
-        .derived("sandbox_env", inference_sandbox_env)
+        .derived(fields::REGISTRATION, provider_registration)
+        .derived(fields::SANDBOX_ENV, inference_sandbox_env)
         .credential_digest(),
         Definition::new(
             "sandbox",
             &[
-                "workspace",
-                "name",
-                "owner",
-                "generation",
-                "image",
-                "launch_json",
-                "policy_json",
-                "provider_names_json",
-                "driver_config_json",
-                "gpu_count",
-                "cpu",
-                "memory",
+                fields::WORKSPACE,
+                fields::NAME,
+                fields::OWNER,
+                fields::GENERATION,
+                sandbox::IMAGE,
+                sandbox::LAUNCH_JSON,
+                sandbox::POLICY_JSON,
+                sandbox::PROVIDER_NAMES_JSON,
+                sandbox::DRIVER_CONFIG_JSON,
+                sandbox::GPU_COUNT,
+                sandbox::CPU,
+                sandbox::MEMORY,
                 POLICY_AUTHORITY,
                 services::FIELD,
             ],
             // Service exposures change on the live sandbox, as `openshell
             // service expose` and `openshell service delete` change them, and
             // so do its network rules, as `openshell policy set` changes them.
-            &[services::FIELD, "policy_json"],
+            &[services::FIELD, sandbox::POLICY_JSON],
         )
         // Any other policy change replaces the sandbox.
         .replaces(network::policy_changes)
         // The policy hash is empty until the loaded policy is observed.
         .optional(&[
             POLICY_AUTHORITY,
-            "policy_json",
-            "provider_names_json",
-            "driver_config_json",
-            "gpu_count",
-            "cpu",
-            "memory",
+            sandbox::POLICY_JSON,
+            sandbox::PROVIDER_NAMES_JSON,
+            sandbox::DRIVER_CONFIG_JSON,
+            sandbox::GPU_COUNT,
+            sandbox::CPU,
+            sandbox::MEMORY,
             services::FIELD,
             POLICY_HASH,
             POLICY_PROVENANCE,
@@ -762,7 +782,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
         // observations must find the same one. Network rules changed in place
         // load as a new revision, whose hash is known once applied.
         .computed(POLICY_HASH, reissue_when_unproven)
-        .unknown_when_changed(POLICY_HASH, "policy_json")
+        .unknown_when_changed(POLICY_HASH, sandbox::POLICY_JSON)
         // APF's token for an APF-governed sandbox's loaded policy; a policy APF
         // did not issue is planned to be issued again in place, with a new
         // token and hash.

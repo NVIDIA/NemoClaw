@@ -12,7 +12,7 @@ use tf_provider::value::Value;
 
 /// The state attribute holding the digest. Empty when the registration takes
 /// no credential from a variable.
-pub(crate) const CREDENTIAL_DIGEST: &str = "credential_digest";
+pub(crate) use nemoclaw_openshell::fields::CREDENTIAL_DIGEST;
 /// A registration row field that registers the credential value again, even
 /// when the registration already names the same variable. It is an
 /// instruction to the mutation, not a field OpenShell reports.

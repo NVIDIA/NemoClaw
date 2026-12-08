@@ -7,6 +7,7 @@
 //! creates retain the established profile or registration binding for recovery.
 use nemoclaw_backend::{Backend, Error, Mutation, ObservationError, Row};
 use nemoclaw_openshell::api::{MCP_POLICY, REST_POLICY, Rules};
+use nemoclaw_openshell::fields::{self, api, inference};
 use nemoclaw_openshell::pairs::{api_rows, inference_provider_type, inference_rows};
 
 use crate::credential::{self, CREDENTIAL_DIGEST};
@@ -60,8 +61,8 @@ fn rows(kind: &str, row: &Row) -> Result<(Row, Row), ObservationError> {
 /// created with, and the resource keeps the variable its state records.
 fn registration_fields(kind: &str) -> &'static [&'static str] {
     match kind {
-        INFERENCE => &["endpoint", "credential_source"],
-        API => &["endpoints_json"],
+        INFERENCE => &[inference::ENDPOINT, fields::CREDENTIAL_SOURCE],
+        API => &[api::ENDPOINTS_JSON],
         _ => &[],
     }
 }
@@ -70,9 +71,9 @@ fn registration_fields(kind: &str) -> &'static [&'static str] {
 /// the plan shows drift.
 fn registration_marker(kind: &str) -> &'static str {
     match kind {
-        INFERENCE => "endpoint",
-        API => "endpoints_json",
-        _ => "credential_env",
+        INFERENCE => inference::ENDPOINT,
+        API => api::ENDPOINTS_JSON,
+        _ => fields::CREDENTIAL_ENV,
     }
 }
 
@@ -82,7 +83,7 @@ const INFERENCE_API: &str =
 const INFERENCE_SERVER: &str = "server must be the ref of an inference server's readiness read";
 
 fn no_binaries(row: &Row) -> bool {
-    value(row, "binaries_json").is_empty() || value(row, "binaries_json") == "[]"
+    value(row, fields::BINARIES_JSON).is_empty() || value(row, fields::BINARIES_JSON) == "[]"
 }
 
 /// Inputs plans require that the schema lists as optional, because an
@@ -93,22 +94,22 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
     }
     match kind {
         API => {
-            nemoclaw_openshell::api::endpoints(value(desired, "endpoints_json"))
+            nemoclaw_openshell::api::endpoints(value(desired, api::ENDPOINTS_JSON))
                 .and_then(|endpoints| {
                     nemoclaw_openshell::api::definition(
-                        value(desired, "name"),
+                        value(desired, fields::NAME),
                         &endpoints,
-                        value(desired, "auth_style"),
-                        value(desired, "header_name"),
-                        value(desired, "path_template"),
+                        value(desired, api::AUTH_STYLE),
+                        value(desired, api::HEADER_NAME),
+                        value(desired, api::PATH_TEMPLATE),
                         Rules::from_fields(value(desired, MCP_POLICY), value(desired, REST_POLICY))?,
-                        value(desired, "sandbox_env"),
+                        value(desired, fields::SANDBOX_ENV),
                     )
                 })
                 .map_err(|_| Error::Conflict(
                 "API credentials require one or more valid HTTP(S) or WSS endpoints and an authentication style. Set at most one of mcp and rest, each with exactly one HTTP(S) endpoint: mcp needs a canonical endpoint path and rules with at most one tool selector each; rest needs an endpoint without a path and rules that each name a method and a path",
             ))?;
-            if value(desired, "credential_env").is_empty() {
+            if value(desired, fields::CREDENTIAL_ENV).is_empty() {
                 return Err(Error::Conflict(
                     "credential_env must name the variable holding the API credential",
                 ));
@@ -124,10 +125,10 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
             }
         }
         _ => {
-            if inference_provider_type(value(desired, "api")).is_none() {
+            if inference_provider_type(value(desired, inference::API)).is_none() {
                 return Err(Error::Conflict(INFERENCE_API));
             }
-            if value(desired, "endpoint").is_empty() {
+            if value(desired, inference::ENDPOINT).is_empty() {
                 return Err(Error::Conflict(INFERENCE_SERVER));
             }
         }
@@ -139,14 +140,14 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
 /// depends on an object that OpenTofu has not created yet.
 pub(crate) fn validate_api(known: &Row, unknown: &[&str]) -> Result<(), nemoclaw_tofu::InputError> {
     if [
-        "name",
-        "endpoints_json",
-        "sandbox_env",
-        "auth_style",
-        "header_name",
-        "path_template",
-        "credential_env",
-        "binaries_json",
+        fields::NAME,
+        api::ENDPOINTS_JSON,
+        fields::SANDBOX_ENV,
+        api::AUTH_STYLE,
+        api::HEADER_NAME,
+        api::PATH_TEMPLATE,
+        fields::CREDENTIAL_ENV,
+        fields::BINARIES_JSON,
         MCP_POLICY,
         REST_POLICY,
         crate::POLICY_AUTHORITY,
@@ -168,14 +169,14 @@ pub(crate) fn validate_inference(
 ) -> Result<(), nemoclaw_tofu::InputError> {
     use nemoclaw_tofu::InputError;
     let checked = |field| !unknown.contains(&field);
-    if checked("binaries_json") && no_binaries(known) {
-        return Err(InputError::at("binaries_json", BINARIES));
+    if checked(fields::BINARIES_JSON) && no_binaries(known) {
+        return Err(InputError::at(fields::BINARIES_JSON, BINARIES));
     }
-    if checked("api") && inference_provider_type(value(known, "api")).is_none() {
-        return Err(InputError::at("api", INFERENCE_API));
+    if checked(inference::API) && inference_provider_type(value(known, inference::API)).is_none() {
+        return Err(InputError::at(inference::API, INFERENCE_API));
     }
-    if checked("endpoint") && value(known, "endpoint").is_empty() {
-        return Err(InputError::at("endpoint", INFERENCE_SERVER));
+    if checked(inference::ENDPOINT) && value(known, inference::ENDPOINT).is_empty() {
+        return Err(InputError::at(inference::ENDPOINT, INFERENCE_SERVER));
     }
     Ok(())
 }

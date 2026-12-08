@@ -192,6 +192,8 @@ mod runtime_boundaries;
 mod runtime_compile;
 #[path = "sandbox_admission.rs"]
 mod sandbox_admission;
+#[path = "schema_snapshots.rs"]
+mod schema_snapshots;
 #[path = "service_references.rs"]
 mod service_references;
 #[path = "service_urls.rs"]
