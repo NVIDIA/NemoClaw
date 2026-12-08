@@ -10,7 +10,8 @@ To start from a YAML configuration with a Docker, Podman, or external gateway, [
 For a managed gateway on Docker Desktop, use `nemoclaw compile FILE --output DIR --docker-desktop` so managed model services publish on loopback and sandboxes reach them through `host.openshell.internal`.
 Compilation does not detect the engine; without this option, those services use the bridge address that Docker Desktop cannot publish.
 
-The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and [`examples/features/travel-team/hcl`](../../examples/features/travel-team/hcl/README.md), six agents with their own sandboxes, models, and grants.
+The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and the [travel-team HCL variants](../../examples/features/travel-team/README.md), six agents with their own sandboxes, models, and grants.
+The travel-team overview compares the single-root project with the version split into gateway, inference, and agents modules, and explains when to choose each layout.
 An integration test applies each example unchanged with the bundle's providers, a mocked Docker provider, and a fixture gateway, image engine, and model server.
 As the [provider reference](../reference/provider.md#resource-and-state-ownership) states, no test qualifies a complete deployment from hand-written HCL on live resources.
 The steps use OpenTofu: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and CI runs the providers under Terraform only as an advisory check, as [compatibility](../reference/compatibility.md#hand-written-hcl) states ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
@@ -194,12 +195,12 @@ The command keeps the checksums already in `.terraform.lock.hcl`.
 Set each secret in the environment of the process that runs OpenTofu, and name the variable in `credential_env`.
 The provider reads the value during apply and sends it to OpenShell's credential store.
 OpenTofu state and the resource's `ref` hold only the variable's name.
-The travel team passes its booking service's key this way, in [`registrations.tf`](../../examples/features/travel-team/hcl/registrations.tf):
+The travel team passes its booking service's key this way, in [`modules/agents/integrations.tf`](../../examples/features/travel-team/hcl/modules/agents/integrations.tf):
 
 ```hcl
 resource "openshell_api" "bookings" {
-  gateway        = local.gateway
-  workspace      = openshell_workspace.team.ref
+  gateway        = var.gateway
+  workspace      = var.workspace
   name           = "bookings"
   endpoints      = [var.bookings.url]
   credential_env = var.bookings.credential_env
@@ -216,7 +217,7 @@ Without `kubeconfig_env`, the provider uses the service account of the pod that 
 The Helm provider takes the same kubeconfig as `config_path` in its `kubernetes` attribute, and `data.openshell_gateway` names the variable in `settings.target.kubernetes.kubeconfig.env` of its `kubernetes` specification, as in [the Kubernetes HCL example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.tf).
 
 A model server's key reaches `openshell_inference` through its `server` object, and the provider reads the key during apply.
-For a server NemoClaw does not run, such as the travel team's hosted model in [`models.tf`](../../examples/features/travel-team/hcl/models.tf), the literal `inference_server` object names the key's variable in `credential_env`.
+For a server NemoClaw does not run, such as the travel team's hosted model in [`modules/inference/main.tf`](../../examples/features/travel-team/hcl/modules/inference/main.tf), the literal `inference_server` object names the key's variable in `credential_env`.
 A readiness read's `ref` for a server NemoClaw runs names no variable.
 When that server requires its generated key, as vLLM with `authentication` and every Ollama proxy do, the ref's `credential_source` names where the key lives, as [Runtime Capacity and Readiness](../reference/provider.md#runtime-capacity-and-readiness) describes.
 

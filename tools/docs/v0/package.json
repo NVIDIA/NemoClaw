@@ -1,6 +1,6 @@
 {
   "$comment": "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.\nSPDX-License-Identifier: Apache-2.0",
-  "name": "nemoclaw-main-docs",
+  "name": "nemoclaw-v0-docs",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",

@@ -387,17 +387,91 @@ fn nothing_is_signed_packaged_or_staged_until_the_preflight_passes() {
                         "{case}: {ran:?} ran after the preflight failed"
                     );
                     let passed = results(&vars, tag, rebuild, |_| "success");
+                    let windows = signing.contains("windows_amd64");
+                    let macos = signing.contains("darwin_arm64");
+                    let macos_installer_signing = installer == "true";
                     for (job, runs) in [
                         ("preflight", true),
-                        ("sign-windows", signing.contains("windows_amd64")),
-                        ("sign-macos", signing.contains("darwin_arm64")),
+                        ("sign-windows", windows),
+                        ("windows-installer-bundle", windows),
+                        ("windows-installer", windows),
+                        ("sign-macos-3s", macos),
+                        ("sign-macos", macos),
                         ("macos-installer", true),
+                        ("sign-macos-installer-3s", macos_installer_signing),
+                        ("sign-macos-installer", macos_installer_signing),
+                        ("stage", true),
                     ] {
                         assert_eq!(passed[job] == "success", runs, "{case}: {job}");
                     }
                 }
             }
         }
+    }
+}
+
+#[test]
+fn signing_and_windows_installer_block_on_direct_failures_and_cancellation() {
+    let all_signing = [
+        ("RELEASE_SIGNING", "darwin_arm64 windows_amd64"),
+        ("MACOS_INSTALLER_SIGNING", "true"),
+    ];
+
+    // Direct prerequisite failures block downstream signing, installers, and stage even when build is skipped.
+    let failure_cases: &[(&str, &[&str])] = &[
+        (
+            "bundles",
+            &[
+                "sign-windows",
+                "windows-installer-bundle",
+                "windows-installer",
+                "sign-macos-3s",
+                "stage",
+            ],
+        ),
+        (
+            "security-controller",
+            &[
+                "preflight",
+                "sign-windows",
+                "windows-installer-bundle",
+                "windows-installer",
+                "sign-macos-3s",
+                "stage",
+            ],
+        ),
+        (
+            "sign-windows",
+            &["windows-installer-bundle", "windows-installer", "stage"],
+        ),
+        ("windows-installer-bundle", &["windows-installer", "stage"]),
+        ("sign-macos-3s", &["sign-macos", "macos-installer", "stage"]),
+    ];
+    for &(failed, blocked) in failure_cases {
+        let outcome = results(&all_signing, TAG, false, |job| {
+            if job == failed { "failure" } else { "success" }
+        });
+        for &job in blocked {
+            assert_eq!(outcome[job], "skipped", "failed {failed} must block {job}");
+        }
+    }
+
+    // Cancellation stops each changed job even after all its direct prerequisites succeed.
+    for target in [
+        "sign-windows",
+        "windows-installer-bundle",
+        "windows-installer",
+        "sign-macos-3s",
+    ] {
+        let canceled = results_when(&all_signing, TAG, false, |job| job == target, |_| "success");
+        assert_eq!(
+            canceled[target], "skipped",
+            "canceled workflow must skip {target}"
+        );
+        assert_eq!(
+            canceled["stage"], "skipped",
+            "canceled {target} must block stage"
+        );
     }
 }
 
@@ -409,9 +483,24 @@ pub(super) fn results(
     rebuild: bool,
     ended: impl Fn(&str) -> &'static str,
 ) -> BTreeMap<String, &'static str> {
+    results_when(vars, tag, rebuild, |_| false, ended)
+}
+
+/// Evaluate the release workflow DAG using GitHub Actions' implicit `success()`
+/// semantics: without an explicit status check function, a job skips whenever
+/// the workflow is canceled or any direct or transitive ancestor did not
+/// succeed (including a skipped ancestor behind a job that opted into running).
+fn results_when(
+    vars: &[(&str, &str)],
+    tag: &str,
+    rebuild: bool,
+    cancelled: impl Fn(&str) -> bool,
+    ended: impl Fn(&str) -> &'static str,
+) -> BTreeMap<String, &'static str> {
     let workflow = workflow();
     let jobs = workflow["jobs"].as_object().unwrap();
     let mut results = BTreeMap::new();
+    let mut ancestors: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     while results.len() < jobs.len() {
         let decided = results.len();
         for (name, job) in jobs {
@@ -426,25 +515,39 @@ pub(super) fn results(
             if results.contains_key(name) || !needs.iter().all(|need| results.contains_key(need)) {
                 continue;
             }
+            let mut job_ancestors = BTreeSet::new();
+            for need in &needs {
+                job_ancestors.insert(need.clone());
+                job_ancestors.extend(ancestors[need].iter().cloned());
+            }
             let condition = job["if"].as_str().unwrap_or("true").trim();
             let condition = condition
                 .strip_prefix("${{")
                 .and_then(|condition| condition.strip_suffix("}}"))
                 .unwrap_or(condition);
-            // Without a status function, a job runs only once all it needs succeeded.
+            // Without a status function, GitHub wraps the condition in implicit
+            // success(), which is false if any direct or transitive ancestor
+            // failed, was canceled, or was skipped.
             let status = ["always()", "cancelled()", "success()", "failure()"]
                 .iter()
                 .any(|function| condition.contains(function));
+            let is_cancelled = cancelled(name);
+            let all_ancestors_succeeded = !is_cancelled
+                && job_ancestors
+                    .iter()
+                    .all(|ancestor| results[ancestor] == "success");
             let context = Context {
                 needs: &needs,
+                ancestors: &job_ancestors,
                 results: &results,
                 vars,
                 tag,
                 rebuild,
+                cancelled: is_cancelled,
             };
-            let runs = (status || needs.iter().all(|need| results[need] == "success"))
-                && context.evaluate(condition);
+            let runs = (status || all_ancestors_succeeded) && context.evaluate(condition);
             results.insert(name.clone(), if runs { ended(name) } else { "skipped" });
+            ancestors.insert(name.clone(), job_ancestors);
         }
         assert!(
             results.len() > decided,
@@ -536,10 +639,12 @@ impl Expression {
 
 struct Context<'a> {
     needs: &'a [String],
+    ancestors: &'a BTreeSet<String>,
     results: &'a BTreeMap<String, &'static str>,
     vars: &'a [(&'a str, &'a str)],
     tag: &'a str,
     rebuild: bool,
+    cancelled: bool,
 }
 
 fn eat(tokens: &[Token], at: &mut usize, token: &Token) -> bool {
@@ -615,7 +720,14 @@ impl Context<'_> {
     fn call(&self, name: &str, arguments: &[Expression]) -> Expression {
         Expression::Bool(match (name, arguments) {
             ("always", []) => true,
-            ("cancelled", []) => false,
+            ("cancelled", []) => self.cancelled,
+            ("success", []) => {
+                !self.cancelled
+                    && self
+                        .ancestors
+                        .iter()
+                        .all(|ancestor| self.results[ancestor] == "success")
+            }
             ("contains", [text, part]) => text
                 .text()
                 .to_lowercase()
