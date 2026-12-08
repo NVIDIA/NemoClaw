@@ -61,21 +61,22 @@ fn service_input() -> nemoclaw_tofu::shape::Fields {
             },
         )
     };
+    use crate::fields::sandbox::service;
     [
         field(
-            "name",
+            service::NAME,
             Shape::String,
             true,
             "Service name within the sandbox; empty is OpenShell's unnamed endpoint.",
         ),
         field(
-            "target_port",
+            service::TARGET_PORT,
             Shape::Number,
             true,
             "Loopback TCP port the service listens on inside the sandbox.",
         ),
         field(
-            "authorization_mode",
+            service::AUTHORIZATION_MODE,
             Shape::String,
             false,
             "STRIP or BEARER_PASSTHROUGH; OpenShell uses STRIP when omitted.",
@@ -167,12 +168,18 @@ pub const INFERENCE_SERVER_TYPE: &str = "inference_server";
 /// Kubernetes gateway's `kubernetes` specification replaces the credential
 /// variables: providers connect to it themselves.
 pub const GATEWAY_FIELDS: [(&str, &str); 6] = [
-    ("endpoint", "gateway_endpoint"),
-    ("credential_env", "gateway_credential_env"),
-    ("tls_ca_env", "gateway_tls_ca_env"),
-    ("tls_certificate_env", "gateway_tls_certificate_env"),
-    ("tls_key_env", "gateway_tls_key_env"),
-    ("kubernetes", "gateway_kubernetes"),
+    (crate::fields::gateway::ENDPOINT, "gateway_endpoint"),
+    (
+        crate::fields::gateway::CREDENTIAL_ENV,
+        "gateway_credential_env",
+    ),
+    (crate::fields::gateway::TLS_CA_ENV, "gateway_tls_ca_env"),
+    (
+        crate::fields::gateway::TLS_CERTIFICATE_ENV,
+        "gateway_tls_certificate_env",
+    ),
+    (crate::fields::gateway::TLS_KEY_ENV, "gateway_tls_key_env"),
+    (crate::fields::gateway::KUBERNETES, "gateway_kubernetes"),
 ];
 
 /// A row without the gateway connection it carries. Gateways never observe

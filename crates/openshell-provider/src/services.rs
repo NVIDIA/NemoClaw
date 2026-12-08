@@ -56,10 +56,11 @@ pub(crate) fn exposures(json: &str) -> Result<Vec<Exposure>, ObservationError> {
     let Ok(Value::Array(services)) = serde_json::from_str(json) else {
         return Err(ObservationError::Query);
     };
+    use nemoclaw_openshell::fields::sandbox::service;
     services
         .iter()
-        .map(|service| {
-            let mode = match &service["authorization_mode"] {
+        .map(|service_entry| {
+            let mode = match &service_entry[service::AUTHORIZATION_MODE] {
                 Value::Null => None,
                 Value::String(mode) => Some(
                     proto::ServiceAuthorizationMode::from_str_name(&format!(
@@ -70,11 +71,11 @@ pub(crate) fn exposures(json: &str) -> Result<Vec<Exposure>, ObservationError> {
                 _ => return Err(ObservationError::Query),
             };
             Ok(Exposure {
-                name: service["name"]
+                name: service_entry[service::NAME]
                     .as_str()
                     .ok_or(ObservationError::Query)?
                     .to_owned(),
-                target_port: service["target_port"]
+                target_port: service_entry[service::TARGET_PORT]
                     .as_u64()
                     .and_then(|port| u32::try_from(port).ok())
                     .ok_or(ObservationError::Query)?,
@@ -128,16 +129,17 @@ pub(crate) fn observed(
                 && written
                     .iter()
                     .any(|exposure| exposure.name == endpoint.name && exposure.mode.is_none());
+            use nemoclaw_openshell::fields::sandbox::service as fields;
             if !omitted {
                 let mode = endpoint.mode.as_str_name();
                 service.insert(
-                    "authorization_mode".into(),
+                    fields::AUTHORIZATION_MODE.into(),
                     mode.trim_start_matches("SERVICE_AUTHORIZATION_MODE_")
                         .into(),
                 );
             }
-            service.insert("name".into(), endpoint.name.clone().into());
-            service.insert("target_port".into(), endpoint.target_port.into());
+            service.insert(fields::NAME.into(), endpoint.name.clone().into());
+            service.insert(fields::TARGET_PORT.into(), endpoint.target_port.into());
             Value::Object(service)
         })
         .collect();
@@ -162,8 +164,14 @@ pub(crate) fn endpoint(
     sandbox: &Row,
 ) -> Result<Endpoint, ObservationError> {
     let endpoint = response.endpoint.ok_or(ObservationError::Incomplete)?;
-    let id = sandbox.get("id").map(String::as_str).unwrap_or_default();
-    let name = sandbox.get("name").map(String::as_str).unwrap_or_default();
+    let id = sandbox
+        .get(nemoclaw_openshell::fields::ID)
+        .map(String::as_str)
+        .unwrap_or_default();
+    let name = sandbox
+        .get(nemoclaw_openshell::fields::NAME)
+        .map(String::as_str)
+        .unwrap_or_default();
     if id.is_empty()
         || endpoint.sandbox != name
         || endpoint.sandbox_id != id

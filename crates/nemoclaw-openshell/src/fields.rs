@@ -41,6 +41,16 @@ pub mod inference {
     pub const CLUSTER_SOURCE: &str = "cluster_source";
 }
 
+/// Fields of the `openshell_gateway` ref object and gateway data source connection.
+pub mod gateway {
+    pub const ENDPOINT: &str = "endpoint";
+    pub const CREDENTIAL_ENV: &str = "credential_env";
+    pub const TLS_CA_ENV: &str = "tls_ca_env";
+    pub const TLS_CERTIFICATE_ENV: &str = "tls_certificate_env";
+    pub const TLS_KEY_ENV: &str = "tls_key_env";
+    pub const KUBERNETES: &str = "kubernetes";
+}
+
 /// Fields specific to `openshell_sandbox`.
 pub mod sandbox {
     pub const IMAGE: &str = "image";
@@ -61,4 +71,11 @@ pub mod sandbox {
     pub const SERVICES_JSON: &str = "services_json";
     pub const SERVICE_URLS: &str = "service_urls";
     pub const SERVICE_URLS_JSON: &str = "service_urls_json";
+
+    /// Fields of each `openshell_sandbox` `service` entry.
+    pub mod service {
+        pub const NAME: &str = "name";
+        pub const TARGET_PORT: &str = "target_port";
+        pub const AUTHORIZATION_MODE: &str = "authorization_mode";
+    }
 }

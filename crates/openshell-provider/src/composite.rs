@@ -44,9 +44,9 @@ fn rows(kind: &str, row: &Row) -> Result<(Row, Row), ObservationError> {
         INFERENCE => inference_rows(row),
         API => {
             let (mut profile, mut registration) = api_rows(row);
-            if let Some(id) = value(row, "id").strip_prefix(PENDING_PROFILE) {
-                profile.insert("id".into(), id.into());
-                registration.remove("id");
+            if let Some(id) = value(row, fields::ID).strip_prefix(PENDING_PROFILE) {
+                profile.insert(fields::ID.into(), id.into());
+                registration.remove(fields::ID);
             }
             Some((profile, registration))
         }
@@ -239,7 +239,7 @@ pub(crate) async fn read(
             }
         }
     }
-    if kind == API && value(prior, "id").starts_with(PENDING_PROFILE) {
+    if kind == API && value(prior, fields::ID).starts_with(PENDING_PROFILE) {
         if profile.is_none() && registration.is_none() {
             return Ok(None);
         }
@@ -254,7 +254,7 @@ pub(crate) async fn read(
         (Some(profile), Some(registration)) => {
             if kind == API
                 && !apf
-                && ["endpoints_json", "sandbox_env"]
+                && [api::ENDPOINTS_JSON, fields::SANDBOX_ENV]
                     .iter()
                     .any(|field| value(&profile, field) != value(&registration, field))
             {
@@ -265,27 +265,27 @@ pub(crate) async fn read(
             // profile carries no NemoClaw identity, and its executables and
             // credential delivery are APF's to choose.
             if !apf
-                && ["owner", "generation"]
+                && [fields::OWNER, fields::GENERATION]
                     .iter()
                     .any(|field| value(&profile, field) != value(&registration, field))
             {
                 return Err(ObservationError::BindingMismatch);
             }
             let mut observed = prior.clone();
-            for field in ["owner", "generation"] {
+            for field in [fields::OWNER, fields::GENERATION] {
                 observed.insert(field.into(), value(&registration, field).into());
             }
             if !apf {
                 observed.insert(
-                    "binaries_json".into(),
-                    value(&profile, "binaries_json").into(),
+                    fields::BINARIES_JSON.into(),
+                    value(&profile, fields::BINARIES_JSON).into(),
                 );
                 if kind == API {
                     for field in [
-                        "auth_style",
-                        "header_name",
-                        "path_template",
-                        "sandbox_env",
+                        api::AUTH_STYLE,
+                        api::HEADER_NAME,
+                        api::PATH_TEMPLATE,
+                        fields::SANDBOX_ENV,
                         MCP_POLICY,
                         REST_POLICY,
                     ] {
@@ -293,7 +293,7 @@ pub(crate) async fn read(
                     }
                 }
             }
-            for field in registration_fields(kind).iter().chain(&["id"]) {
+            for field in registration_fields(kind).iter().chain(&[fields::ID]) {
                 observed.insert((*field).into(), value(&registration, field).into());
             }
             Ok(Some(observed))
@@ -306,7 +306,7 @@ pub(crate) async fn read(
         (profile, _) => {
             let mut observed = prior.clone();
             let missing = if profile.is_none() {
-                "binaries_json"
+                fields::BINARIES_JSON
             } else {
                 registration_marker(kind)
             };
@@ -337,7 +337,7 @@ pub(crate) async fn update(
     desired: &Row,
     prior: &Row,
 ) -> Mutation {
-    let changed = [CREDENTIAL_DIGEST, "credential_env"]
+    let changed = [CREDENTIAL_DIGEST, fields::CREDENTIAL_ENV]
         .iter()
         .any(|field| value(desired, field) != value(prior, field));
     let register =
@@ -383,11 +383,11 @@ async fn establish(
     };
     let partial = |registration: Option<Row>, error| {
         let mut state = desired.clone();
-        if kind == API && value(&state, "id").is_empty() {
-            if let Some(id) = registration.as_ref().and_then(|row| row.get("id")) {
-                state.insert("id".into(), id.clone());
-            } else if let Some(id) = profile_state.as_ref().and_then(|row| row.get("id")) {
-                state.insert("id".into(), format!("{PENDING_PROFILE}{id}"));
+        if kind == API && value(&state, fields::ID).is_empty() {
+            if let Some(id) = registration.as_ref().and_then(|row| row.get(fields::ID)) {
+                state.insert(fields::ID.into(), id.clone());
+            } else if let Some(id) = profile_state.as_ref().and_then(|row| row.get(fields::ID)) {
+                state.insert(fields::ID.into(), format!("{PENDING_PROFILE}{id}"));
             }
         }
         Mutation::partial(state, error)
@@ -404,7 +404,7 @@ async fn establish(
         (state, Some(error)) => partial(state, error),
         (Some(established), None) => {
             let mut state = desired.clone();
-            state.insert("id".into(), value(&established, "id").into());
+            state.insert(fields::ID.into(), value(&established, fields::ID).into());
             if register.is_some() {
                 // The registration records the digest of the value it took.
                 match established
@@ -429,7 +429,7 @@ pub(crate) async fn remove(
     prior: &Row,
     destroying: bool,
 ) -> Result<(), ObservationError> {
-    if kind == API && value(prior, "id").starts_with(PENDING_PROFILE) {
+    if kind == API && value(prior, fields::ID).starts_with(PENDING_PROFILE) {
         read(backend, kind, prior, true).await?;
     }
     let (profile, registration) = rows(kind, prior)?;

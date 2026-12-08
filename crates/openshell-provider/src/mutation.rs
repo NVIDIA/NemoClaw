@@ -4,6 +4,7 @@
 use super::*;
 use async_trait::async_trait;
 use nemoclaw_backend::{Backend, Mutation};
+use nemoclaw_openshell::fields::{self, api, inference, sandbox};
 use nemoclaw_openshell::{OpenShellLifecycle, openshell_lifecycle};
 use std::time::Duration;
 
@@ -45,7 +46,7 @@ fn settled(
             // A provider records no policy authority; its profile does.
             if want.iter().any(|(key, v)| {
                 ![
-                    "id",
+                    fields::ID,
                     services::URLS,
                     crate::POLICY_HASH,
                     crate::POLICY_PROVENANCE,
@@ -145,7 +146,7 @@ impl OpenShell {
             for name in services::names(value(reference, services::FIELD))? {
                 if let Some(endpoint) = self
                     .gateway
-                    .service(value(row, "workspace"), row, &name)
+                    .service(value(row, fields::WORKSPACE), row, &name)
                     .await?
                 {
                     endpoints.push(endpoint);
@@ -171,7 +172,7 @@ impl OpenShell {
         sandbox: &Row,
         prior: Option<&Row>,
     ) -> Result<(), ObservationError> {
-        let workspace = value(want, "workspace");
+        let workspace = value(want, fields::WORKSPACE);
         let wanted = services::exposures(value(want, services::FIELD))?;
         for exposure in &wanted {
             let served = self
@@ -239,8 +240,8 @@ impl OpenShell {
             let observed = self
                 .observe(
                     "sandbox",
-                    value(want, "workspace"),
-                    value(want, "name"),
+                    value(want, fields::WORKSPACE),
+                    value(want, fields::NAME),
                     false,
                 )
                 .await;
@@ -287,21 +288,21 @@ impl OpenShell {
         want: &Row,
         prior: Option<&Row>,
     ) -> Result<Mutation, ObservationError> {
-        let name = value(want, "name");
-        let workspace = value(want, "workspace");
+        let name = value(want, fields::NAME);
+        let workspace = value(want, fields::WORKSPACE);
         if kind != "workspace" {
             let parent = self
                 .observe("workspace", "", workspace, false)
                 .await?
                 .ok_or(ObservationError::BindingMismatch)?;
-            if value(&parent, "owner") != value(want, "owner") {
+            if value(&parent, fields::OWNER) != value(want, fields::OWNER) {
                 return Err(ObservationError::BindingMismatch);
             }
         }
         let live = self.observe(kind, workspace, name, false).await?;
         if let Some(row) = &live {
             verify_identity(want, row)?;
-        } else if !value(want, "id").is_empty() {
+        } else if !value(want, fields::ID).is_empty() {
             return Err(ObservationError::BindingMismatch);
         }
         let created = live.is_none();
@@ -316,7 +317,7 @@ impl OpenShell {
                 if kind == "sandbox"
                     && value(want, crate::POLICY_AUTHORITY) == "apf"
                     && value(want, crate::POLICY_PROVENANCE).is_empty()
-                    && !value(want, "id").is_empty()
+                    && !value(want, fields::ID).is_empty()
                 {
                     return self.reissue(want, &row, prior.unwrap_or(want)).await;
                 }
@@ -324,7 +325,7 @@ impl OpenShell {
                 if kind == "sandbox"
                     && prior.is_some()
                     && value(want, crate::POLICY_AUTHORITY).is_empty()
-                    && value(&row, "policy_json") != value(want, "policy_json")
+                    && value(&row, sandbox::POLICY_JSON) != value(want, sandbox::POLICY_JSON)
                 {
                     return self.change_policy(want, &row).await;
                 }
@@ -333,7 +334,7 @@ impl OpenShell {
             None => {
                 let id = self.gateway.create(kind, want).await?;
                 let mut row = want.clone();
-                row.insert("id".into(), id);
+                row.insert(fields::ID.into(), id);
                 if kind == "sandbox" {
                     // Until readback, the binding records no URLs or policy.
                     row.insert(services::URLS.into(), "{}".into());
@@ -354,8 +355,8 @@ impl OpenShell {
             // provider, so the registration still names the variable it was
             // created with.
             expected.insert(
-                "credential_env".into(),
-                value(&established, "credential_env").into(),
+                fields::CREDENTIAL_ENV.into(),
+                value(&established, fields::CREDENTIAL_ENV).into(),
             );
         }
         let settled = settled(kind, established, &expected, readback);
@@ -390,7 +391,10 @@ impl OpenShell {
         // Until the sandbox loads it, the binding records the new policy
         // without a hash.
         let mut established = live.clone();
-        established.insert("policy_json".into(), value(want, "policy_json").into());
+        established.insert(
+            sandbox::POLICY_JSON.into(),
+            value(want, sandbox::POLICY_JSON).into(),
+        );
         established.insert(crate::POLICY_HASH.into(), String::new());
         let readback = self
             .read_back_sandbox(&established, want, true, STARTUP_DEADLINE)
@@ -422,9 +426,9 @@ impl OpenShell {
         )
     }
     async fn delete_bound(&self, kind: &str, want: &Row) -> Result<(), ObservationError> {
-        let name = value(want, "name");
-        let workspace = value(want, "workspace");
-        if value(want, "id").is_empty() {
+        let name = value(want, fields::NAME);
+        let workspace = value(want, fields::WORKSPACE);
+        if value(want, fields::ID).is_empty() {
             return Err(ObservationError::BindingMismatch);
         }
         if kind == "sandbox" {
@@ -463,14 +467,14 @@ impl Backend for OpenShell {
         let mut observed = self
             .observe(
                 kind,
-                value(prior, "workspace"),
-                value(prior, "name"),
+                value(prior, fields::WORKSPACE),
+                value(prior, fields::NAME),
                 removing,
             )
             .await?;
         if kind == "sandbox"
             && let Some(row) = &observed
-            && prior.get("launch_json") != row.get("launch_json")
+            && prior.get(sandbox::LAUNCH_JSON) != row.get(sandbox::LAUNCH_JSON)
         {
             return Err(ObservationError::BindingMismatch);
         }
@@ -490,7 +494,7 @@ impl Backend for OpenShell {
             // observation has checked the loaded rules against that input.
             if !policy_unchanged(prior, row) {
                 if value(row, crate::POLICY_AUTHORITY) != "apf" {
-                    if value(prior, "policy_json") == value(row, "policy_json") {
+                    if value(prior, sandbox::POLICY_JSON) == value(row, sandbox::POLICY_JSON) {
                         return Err(ObservationError::BindingMismatch);
                     }
                 } else {
@@ -569,20 +573,35 @@ impl OpenShell {
     async fn converge(&self, kind: &str, desired: &Row, prior: Option<&Row>) -> Mutation {
         let desired = &nemoclaw_openshell::without_gateway(desired);
         let fields: &[&str] = match kind {
-            "workspace" => &["name", "owner", "generation"],
-            "provider_profile" => &["name", "owner", "generation", "workspace"],
+            "workspace" => &[fields::NAME, fields::OWNER, fields::GENERATION],
+            "provider_profile" => &[
+                fields::NAME,
+                fields::OWNER,
+                fields::GENERATION,
+                fields::WORKSPACE,
+            ],
             // An API registration records its endpoint list instead of one server.
-            "provider" if value(desired, "provider_type") == "api" => {
-                &["name", "owner", "generation", "workspace", "endpoints_json"]
-            }
-            "provider" => &["name", "owner", "generation", "workspace", "endpoint"],
+            "provider" if value(desired, "provider_type") == "api" => &[
+                fields::NAME,
+                fields::OWNER,
+                fields::GENERATION,
+                fields::WORKSPACE,
+                api::ENDPOINTS_JSON,
+            ],
+            "provider" => &[
+                fields::NAME,
+                fields::OWNER,
+                fields::GENERATION,
+                fields::WORKSPACE,
+                inference::ENDPOINT,
+            ],
             "sandbox" => &[
-                "name",
-                "owner",
-                "generation",
-                "workspace",
-                "image",
-                "launch_json",
+                fields::NAME,
+                fields::OWNER,
+                fields::GENERATION,
+                fields::WORKSPACE,
+                sandbox::IMAGE,
+                sandbox::LAUNCH_JSON,
             ],
             _ => return Mutation::failed(ObservationError::Query),
         };

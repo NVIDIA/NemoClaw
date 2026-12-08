@@ -218,11 +218,11 @@ fn targets_with_plans(
                 .iter()
                 .map(|(name, service)| {
                     let mut exposure = serde_json::json!({
-                        "name": name,
-                        "target_port": service.target_port,
+                        sb_fields::service::NAME: name,
+                        sb_fields::service::TARGET_PORT: service.target_port,
                     });
                     if let Some(mode) = service.authorization_mode {
-                        exposure["authorization_mode"] =
+                        exposure[sb_fields::service::AUTHORIZATION_MODE] =
                             serde_json::to_value(mode).expect("authorization mode");
                     }
                     exposure
@@ -327,7 +327,9 @@ fn targets_with_plans(
                 "apf".into(),
             );
             // APF's profile sets an API's endpoint rules, a search's included.
-            target.values.remove(nemoclaw_openshell::api::REST_POLICY);
+            target
+                .values
+                .remove(nemoclaw_openshell::fields::api::REST_POLICY);
         }
         if nemoclaw_openshell::references(&target.kind)
             .iter()
@@ -644,28 +646,30 @@ pub(crate) fn gateway_connection(
     document: &Document,
     generations: &Generations,
 ) -> Result<Value, ConfigError> {
+    use nemoclaw_openshell::fields::gateway as gw_fields;
     let gateway = &document.spec.gateway;
     // A managed cluster gateway without `expose` has no endpoint: providers
     // reach it through its specification's port forward.
     let mut provider = json!({});
     if let Some(endpoint) = gateway.endpoint() {
-        provider["endpoint"] = json!(endpoint);
+        provider[gw_fields::ENDPOINT] = json!(endpoint);
     }
     let invalid = || ConfigError::new("invalid managed Kubernetes gateway");
     if let Some(spec) =
         crate::kubernetes::gateway_spec(document, generations).map_err(|_| invalid())?
     {
-        provider["kubernetes"] = json!(serde_json::to_string(&spec).map_err(|_| invalid())?);
+        provider[gw_fields::KUBERNETES] =
+            json!(serde_json::to_string(&spec).map_err(|_| invalid())?);
         return Ok(provider);
     }
     if let Some(c) = gateway.credential() {
-        provider["credential_env"] = json!(c.env);
+        provider[gw_fields::CREDENTIAL_ENV] = json!(c.env);
     }
     if let Some(tls) = gateway.tls() {
-        provider["tls_ca_env"] = json!(tls.ca.env);
+        provider[gw_fields::TLS_CA_ENV] = json!(tls.ca.env);
         if let (Some(certificate), Some(key)) = (&tls.certificate, &tls.key) {
-            provider["tls_certificate_env"] = json!(certificate.env);
-            provider["tls_key_env"] = json!(key.env);
+            provider[gw_fields::TLS_CERTIFICATE_ENV] = json!(certificate.env);
+            provider[gw_fields::TLS_KEY_ENV] = json!(key.env);
         }
     }
     Ok(provider)
@@ -947,7 +951,11 @@ fn compile_with_plans(
                                 .as_deref()
                                     == Some(name)
                             } else {
-                                candidate.values.get("name").map(String::as_str) == Some(name)
+                                candidate
+                                    .values
+                                    .get(nemoclaw_openshell::fields::NAME)
+                                    .map(String::as_str)
+                                    == Some(name)
                             }
                     })
                     .map(|candidate| format!("${{{}.ref}}", candidate.address))
@@ -1037,7 +1045,7 @@ fn compile_with_plans(
             let mut dependencies = Vec::new();
             if let Some(selected) = providers
                 .iter()
-                .find(|provider| provider.key == target.values["name"])
+                .find(|provider| provider.key == target.values[nemoclaw_openshell::fields::NAME])
                 && let Some(service) = crate::services::resolve(document, selected.definition)?
             {
                 dependencies.extend(service.resource_dependencies);

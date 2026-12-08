@@ -54,8 +54,9 @@ fn current(name: &str) -> Option<String> {
 /// Whether a registration takes its credential from the variable it names,
 /// rather than from a credential source or not at all.
 pub(crate) fn from_variable(row: &nemoclaw_backend::Row) -> bool {
+    use nemoclaw_openshell::fields;
     let text = |field: &str| row.get(field).map(String::as_str).unwrap_or_default();
-    !text("credential_env").is_empty() && text("credential_source").is_empty()
+    !text(fields::CREDENTIAL_ENV).is_empty() && text(fields::CREDENTIAL_SOURCE).is_empty()
 }
 
 /// The planning rule for [`CREDENTIAL_DIGEST`], with the provider's
@@ -73,13 +74,14 @@ pub(crate) fn planned(
     prior: &nemoclaw_tofu::State,
     read: impl Fn(&str) -> Option<String>,
 ) -> Option<Value<String>> {
+    use nemoclaw_openshell::fields;
     let text = |field: &str| match prior.get(field) {
         Some(Value::Value(text)) => text.as_str(),
         _ => "",
     };
-    let (recorded, variable) = (text(CREDENTIAL_DIGEST), text("credential_env"));
+    let (recorded, variable) = (text(CREDENTIAL_DIGEST), text(fields::CREDENTIAL_ENV));
     if !variable.is_empty()
-        && text("credential_source").is_empty()
+        && text(fields::CREDENTIAL_SOURCE).is_empty()
         && read(variable).is_some_and(|value| !verifies(recorded, &value))
     {
         return Some(Value::Unknown);

@@ -141,12 +141,16 @@ fn base(
     if meta.name != name || (!removing && meta.deletion_time.is_some()) {
         return Err(ObservationError::BindingMismatch);
     }
+    use nemoclaw_openshell::fields;
     let row: Row = [
-        ("id", meta.id),
-        ("name", meta.name),
-        ("owner", meta.labels.get(OWNER).cloned().unwrap_or_default()),
+        (fields::ID, meta.id),
+        (fields::NAME, meta.name),
         (
-            "generation",
+            fields::OWNER,
+            meta.labels.get(OWNER).cloned().unwrap_or_default(),
+        ),
+        (
+            fields::GENERATION,
             meta.labels.get(GENERATION).cloned().unwrap_or_default(),
         ),
     ]
@@ -208,14 +212,15 @@ fn provider_row(
             [key] if *key != nemoclaw_openshell::api::credential_key(name) => key.clone(),
             _ => String::new(),
         };
+        use nemoclaw_openshell::fields::{self, api};
         let mut row = base(provider.metadata, name, removing)?;
         row.extend([
-            ("sandbox_env".into(), sandbox_env),
-            ("endpoints_json".into(), endpoints),
-            ("credential_env".into(), credential),
+            (fields::SANDBOX_ENV.into(), sandbox_env),
+            (api::ENDPOINTS_JSON.into(), endpoints),
+            (fields::CREDENTIAL_ENV.into(), credential),
             ("provider_type".into(), "api".into()),
             ("profile_name".into(), provider.r#type),
-            ("credential_source".into(), String::new()),
+            (fields::CREDENTIAL_SOURCE.into(), String::new()),
         ]);
         return Ok(row);
     }
@@ -252,16 +257,17 @@ fn provider_row(
         .get(key)
         .filter(|v| !v.is_empty())
         .ok_or(ObservationError::Incomplete)?;
+    use nemoclaw_openshell::fields::{self, inference};
     if !source.is_empty() {
         if !credential.is_empty() {
             return Err(ObservationError::BindingMismatch);
         }
-        services.validate_credential_source(&source, &row["owner"], endpoint)?;
+        services.validate_credential_source(&source, &row[fields::OWNER], endpoint)?;
     }
     row.insert("profile_name".into(), String::new());
-    row.insert("credential_source".into(), source);
-    row.insert("endpoint".into(), endpoint.clone());
-    row.insert("credential_env".into(), credential);
+    row.insert(fields::CREDENTIAL_SOURCE.into(), source);
+    row.insert(inference::ENDPOINT.into(), endpoint.clone());
+    row.insert(fields::CREDENTIAL_ENV.into(), credential);
     row.insert(
         "provider_type".into(),
         if provider.config.contains_key("ANTHROPIC_BASE_URL") {
@@ -501,7 +507,10 @@ where
     F: std::future::Future<Output = Result<network::ClusterGrants, ObservationError>>,
 {
     let (mut row, ready, grants) = sandbox_row(response, name, removing, current)?;
-    row.insert("workspace".into(), workspace.into());
+    row.insert(
+        nemoclaw_openshell::fields::WORKSPACE.into(),
+        workspace.into(),
+    );
     if !removing && check(row.clone()).await? != grants {
         return Err(ObservationError::BindingMismatch);
     }
@@ -510,15 +519,16 @@ where
 
 mod mutation;
 pub fn verify_identity(expected: &Row, observed: &Row) -> Result<(), ObservationError> {
-    for field in ["owner", "generation"] {
+    use nemoclaw_openshell::fields;
+    for field in [fields::OWNER, fields::GENERATION] {
         if expected.get(field).is_none_or(String::is_empty)
             || expected.get(field) != observed.get(field)
         {
             return Err(ObservationError::BindingMismatch);
         }
     }
-    if expected.get("id").is_some_and(|id| !id.is_empty())
-        && expected.get("id") != observed.get("id")
+    if expected.get(fields::ID).is_some_and(|id| !id.is_empty())
+        && expected.get(fields::ID) != observed.get(fields::ID)
     {
         return Err(ObservationError::BindingMismatch);
     }
@@ -809,14 +819,14 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
         // launch instead of a Fabric runtime binding. Earlier state is rejected.
         let definition = definition
             .schema_version(2)
-            .generated("generation", nemoclaw_backend::generate_generation);
+            .generated(fields::GENERATION, nemoclaw_backend::generate_generation);
         // A sandbox belongs to its workspace's owner, which the provider
         // can't generate, so it's required. The workspace and credential
         // resources generate theirs or take their workspace's.
         if definition.kind == "sandbox" {
             definition
         } else {
-            definition.generated("owner", nemoclaw_backend::generate_owner)
+            definition.generated(fields::OWNER, nemoclaw_backend::generate_owner)
         }
     })
 }

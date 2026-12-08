@@ -29,6 +29,10 @@ const DATA_META_ARGUMENTS: &[&str] = &["count", "depends_on", "for_each", "lifec
 
 const PROVIDER_META_ARGUMENTS: &[&str] = &["alias"];
 
+const EXTERNAL_PROVIDERS: &[&str] = &["docker", "helm"];
+
+const BUILTIN_RESOURCES: &[&str] = &["terraform_data"];
+
 #[derive(Clone, Debug, Default)]
 struct ProviderSchemas {
     known_providers: BTreeSet<String>,
@@ -59,7 +63,10 @@ enum Constraint {
 
 #[derive(Clone, Debug)]
 enum AttrType {
-    Primitive,
+    String,
+    Number,
+    Bool,
+    Any,
     List(Box<AttrType>),
     Set(Box<AttrType>),
     Map(Box<AttrType>),
@@ -389,7 +396,10 @@ fn split_top_level_list(input: &str) -> Vec<&str> {
 fn parse_type(input: &str) -> Result<AttrType, String> {
     let trimmed = input.trim();
     match trimmed {
-        "string" | "number" | "bool" | "any" => return Ok(AttrType::Primitive),
+        "string" => return Ok(AttrType::String),
+        "number" => return Ok(AttrType::Number),
+        "bool" => return Ok(AttrType::Bool),
+        "any" => return Ok(AttrType::Any),
         _ => {}
     }
     if let Some(inner) = trimmed
@@ -440,7 +450,13 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
     let mut errors = Vec::new();
     if let Some(providers) = graph.get("provider").and_then(Value::as_object) {
         for (name, config) in providers {
+            if EXTERNAL_PROVIDERS.contains(&name.as_str()) {
+                continue;
+            }
             let Some(schema) = schemas.providers.get(name) else {
+                errors.push(format!(
+                    "provider.{name}: not declared in any provider schema snapshot"
+                ));
                 continue;
             };
             match config {
@@ -468,7 +484,7 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
     }
     if let Some(resources) = graph.get("resource").and_then(Value::as_object) {
         for (kind, instances) in resources {
-            if !belongs_to_snapshot_provider(schemas, kind) {
+            if BUILTIN_RESOURCES.contains(&kind.as_str()) || is_external_kind(kind) {
                 continue;
             }
             let Some(schema) = schemas.resources.get(kind) else {
@@ -494,7 +510,7 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
     }
     if let Some(data_sources) = graph.get("data").and_then(Value::as_object) {
         for (kind, instances) in data_sources {
-            if !belongs_to_snapshot_provider(schemas, kind) {
+            if is_external_kind(kind) {
                 continue;
             }
             let Some(schema) = schemas.data_sources.get(kind) else {
@@ -521,9 +537,9 @@ fn check_graph(schemas: &ProviderSchemas, graph: &Value) -> Vec<String> {
     errors
 }
 
-fn belongs_to_snapshot_provider(schemas: &ProviderSchemas, kind: &str) -> bool {
+fn is_external_kind(kind: &str) -> bool {
     kind.split_once('_')
-        .is_some_and(|(prefix, _)| schemas.known_providers.contains(prefix))
+        .is_some_and(|(prefix, _)| EXTERNAL_PROVIDERS.contains(&prefix))
 }
 
 fn check_block(
@@ -570,12 +586,12 @@ fn check_block(
         }
     }
     for (name, attr) in &schema.attributes {
-        if attr.constraint == Constraint::Required && object.get(name).is_none_or(Value::is_null) {
+        if attr.constraint == Constraint::Required && !object.contains_key(name) {
             errors.push(format!("{context}.{name}: required attribute is missing"));
         }
     }
     for (name, nested) in &schema.blocks {
-        if nested.mode == BlockMode::Single && object.get(name).is_none_or(Value::is_null) {
+        if nested.mode == BlockMode::Single && !object.contains_key(name) {
             errors.push(format!(
                 "{context}.{name}: required single block is missing"
             ));
@@ -596,13 +612,16 @@ fn check_nested_block(
         }
         return;
     }
-    if is_interpolation(value) {
+    if is_whole_interpolation(value) {
         return;
     }
     match mode {
         BlockMode::Single | BlockMode::Optional | BlockMode::Group => match value {
             Value::Object(_) => check_block(context, block, value, &[], errors),
             Value::Array(items) => {
+                if mode == BlockMode::Single && items.is_empty() {
+                    errors.push(format!("{context}: required single block is empty"));
+                }
                 if matches!(mode, BlockMode::Single | BlockMode::Optional) && items.len() > 1 {
                     errors.push(format!("{context}: expected at most one nested block"));
                 }
@@ -643,11 +662,29 @@ fn check_nested_block(
 }
 
 fn check_attr_value(context: &str, attr_type: &AttrType, value: &Value, errors: &mut Vec<String>) {
-    if value.is_null() || is_interpolation(value) {
+    if value.is_null() {
+        return;
+    }
+    if !matches!(attr_type, AttrType::String | AttrType::Any) && is_whole_interpolation(value) {
         return;
     }
     match attr_type {
-        AttrType::Primitive => {}
+        AttrType::String => {
+            if !value.is_string() {
+                errors.push(format!("{context}: expected string"));
+            }
+        }
+        AttrType::Number => {
+            if !value.is_number() {
+                errors.push(format!("{context}: expected number"));
+            }
+        }
+        AttrType::Bool => {
+            if !value.is_boolean() {
+                errors.push(format!("{context}: expected boolean"));
+            }
+        }
+        AttrType::Any => {}
         AttrType::List(inner) | AttrType::Set(inner) => match value {
             Value::Array(items) => {
                 for (idx, item) in items.iter().enumerate() {
@@ -709,10 +746,42 @@ fn check_attr_value(context: &str, attr_type: &AttrType, value: &Value, errors: 
     }
 }
 
-fn is_interpolation(value: &Value) -> bool {
-    value
-        .as_str()
-        .is_some_and(|text| text.contains("${") && text.contains('}'))
+fn is_whole_interpolation(value: &Value) -> bool {
+    value.as_str().is_some_and(is_whole_interpolation_str)
+}
+
+fn is_whole_interpolation_str(text: &str) -> bool {
+    let Some(rest) = text.strip_prefix("${") else {
+        return false;
+    };
+    let mut depth = 1usize;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (offset, ch) in rest.char_indices() {
+        if in_quotes {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_quotes = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_quotes = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return !rest[..offset].trim().is_empty()
+                        && offset + ch.len_utf8() == rest.len();
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn all_generations() -> Generations {
@@ -928,13 +997,13 @@ fn writing_computed_attribute_or_unknown_resource_fails_check() {
             "openshell_workspace": {
                 "runtime": {
                     "gateway": {
-                        "type": "managed",
+                        "type": "openshell_gateway",
                         "endpoint": "https://127.0.0.1:8080",
-                        "gateway_name": "gw",
-                        "token_env": "",
-                        "token_file": "",
-                        "ca_file": "",
-                        "kubeconfig": ""
+                        "credential_env": "",
+                        "kubernetes": "",
+                        "tls_ca_env": "",
+                        "tls_certificate_env": "",
+                        "tls_key_env": ""
                     },
                     "name": "ws",
                     "owner": "owner",
@@ -948,6 +1017,11 @@ fn writing_computed_attribute_or_unknown_resource_fails_check() {
         }
     });
     let errors = check_graph(&schemas, &graph);
+    assert_eq!(
+        errors.len(),
+        2,
+        "expected only computed-attribute and unknown-resource errors, got: {errors:?}"
+    );
     assert!(
         errors
             .iter()
@@ -961,4 +1035,151 @@ fn writing_computed_attribute_or_unknown_resource_fails_check() {
             .any(|error| error.contains("resource.openshell_nonexistent")),
         "expected unknown-resource error, got: {errors:?}"
     );
+}
+
+#[test]
+fn wrong_scalar_type_or_escaped_literal_fails_check() {
+    let schemas = load_provider_schemas();
+    let graph = json!({
+        "resource": {
+            "openshell_workspace": {
+                "bad_types": {
+                    "gateway": "$${openshell_gateway.escaped}",
+                    "name": ["not-a-string"],
+                    "owner": {"not": "a-string"},
+                    "generation": "gen"
+                }
+            }
+        },
+        "data": {
+            "openshell_gateway": {
+                "bad_scalars": {
+                    "endpoint": "https://127.0.0.1:8080",
+                    "required_compute_drivers": ["docker"],
+                    "wait_timeout_seconds": "not-a-number",
+                    "read_trigger": "not-a-bool"
+                }
+            }
+        }
+    });
+    let errors = check_graph(&schemas, &graph);
+    for needle in [
+        "openshell_workspace.bad_types.gateway",
+        "openshell_workspace.bad_types.name",
+        "openshell_workspace.bad_types.owner",
+        "data.openshell_gateway.bad_scalars.wait_timeout_seconds",
+        "data.openshell_gateway.bad_scalars.read_trigger",
+    ] {
+        assert!(
+            errors.iter().any(|error| error.contains(needle)),
+            "expected error for `{needle}`, got: {errors:?}"
+        );
+    }
+
+    // A mixed string template or empty interpolation does not evaluate to an object,
+    // whereas a whole interpolation (even with nested braces or quoted braces) does.
+    let templates = json!({
+        "resource": {
+            "openshell_workspace": {
+                "mixed_prefix": {
+                    "gateway": "prefix-${data.openshell_gateway.current.ref}",
+                    "name": "ws",
+                    "owner": "owner",
+                    "generation": "gen"
+                },
+                "two_interpolations": {
+                    "gateway": "${a}-${b}",
+                    "name": "ws",
+                    "owner": "owner",
+                    "generation": "gen"
+                },
+                "empty_interpolation": {
+                    "gateway": "${}",
+                    "name": "ws",
+                    "owner": "owner",
+                    "generation": "gen"
+                },
+                "nested_braces": {
+                    "gateway": "${merge(data.openshell_gateway.current.ref, { note = \"}\" })}",
+                    "name": "ws",
+                    "owner": "owner",
+                    "generation": "gen"
+                }
+            }
+        }
+    });
+    let template_errors = check_graph(&schemas, &templates);
+    for needle in [
+        "openshell_workspace.mixed_prefix.gateway",
+        "openshell_workspace.two_interpolations.gateway",
+        "openshell_workspace.empty_interpolation.gateway",
+    ] {
+        assert!(
+            template_errors.iter().any(|error| error.contains(needle)),
+            "expected template error for `{needle}`, got: {template_errors:?}"
+        );
+    }
+    assert!(
+        !template_errors
+            .iter()
+            .any(|error| error.contains("nested_braces")),
+        "expected whole interpolation with nested/quoted braces to pass, got: {template_errors:?}"
+    );
+}
+
+#[test]
+fn empty_single_block_and_unmapped_provider_prefix_fail_check() {
+    let mut schemas = load_provider_schemas();
+    let mut single_block_schema = BlockSchema::default();
+    let mut inner = BlockSchema::default();
+    inner.attributes.insert(
+        "name".into(),
+        AttributeSchema {
+            attr_type: parse_type("string").unwrap(),
+            constraint: Constraint::Required,
+        },
+    );
+    single_block_schema.blocks.insert(
+        "only".into(),
+        NestedBlockSchema {
+            mode: BlockMode::Single,
+            block: inner,
+        },
+    );
+    schemas
+        .resources
+        .insert("openshell_single_block_fixture".into(), single_block_schema);
+
+    let graph = json!({
+        "provider": {
+            "nemoclaw": {}
+        },
+        "resource": {
+            "openshell_single_block_fixture": {
+                "empty": {
+                    "only": []
+                }
+            },
+            "nemoclaw_unmapped": {
+                "fallback": {}
+            }
+        },
+        "data": {
+            "nemoclaw_unmapped_data": {
+                "fallback": {}
+            }
+        }
+    });
+    let errors = check_graph(&schemas, &graph);
+    for needle in [
+        "provider.nemoclaw",
+        "openshell_single_block_fixture.empty.only",
+        "resource.nemoclaw_unmapped",
+        "data.nemoclaw_unmapped_data",
+    ] {
+        assert!(
+            errors.iter().any(|error| error.contains(needle)),
+            "expected error for `{needle}`, got: {errors:?}"
+        );
+    }
 }
