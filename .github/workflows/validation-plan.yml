@@ -117,7 +117,6 @@ jobs:
             suite=none
             if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw ]]; then suite=brev; fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == brev ]]; then
-            # GitHub accepts this workflow's dispatches on v1, which isn't the default branch.
             suite=none
             if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw && $GITHUB_REF == refs/heads/v1 ]]; then suite=brev; fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == hcl ]]; then

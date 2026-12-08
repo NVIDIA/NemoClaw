@@ -195,26 +195,6 @@ async fn standalone_registrations_preserve_bindings_on_failed_or_foreign_observa
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires NEMOCLAW_TEST_BUNDLE; isolated OpenShell fixture"]
-async fn standalone_registrations_recover_lost_create_response_without_duplicate_creation() {
-    let fixture = Fixture::start().await;
-    let tofu = Standalone::new(&fixture.endpoint);
-    tofu.registrations_only();
-    fixture.state.lock().unwrap().lose_create = true;
-    tofu.run(&["apply", "-auto-approve", "-input=false"], false);
-    let profiles = fixture.state.lock().unwrap().profiles.clone();
-    assert_eq!(profiles.len(), 1);
-    assert!(fixture.state.lock().unwrap().providers.is_empty());
-    let effects = fixture.state.lock().unwrap().effects;
-    tofu.apply();
-    tofu.noop();
-    let state = fixture.state.lock().unwrap();
-    assert_eq!(state.profiles, profiles);
-    assert_eq!(state.providers.len(), 1);
-    assert_eq!(state.effects, effects + 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "requires NEMOCLAW_TEST_BUNDLE; isolated OpenShell fixture"]
 async fn standalone_hcl_recovers_partial_creation_after_untaint_and_retains_workspace() {
     let fixture = Fixture::start().await;
     let tofu = Standalone::new(&fixture.endpoint);
@@ -624,20 +604,26 @@ async fn standalone_registrations_recover_after_absence_was_committed_by_refresh
     assert_eq!(state.providers.len(), 1);
 }
 
+/// A create whose reply is lost is sent again with its request ID, and the
+/// gateway answers with the object the first attempt created, so the apply
+/// records it without creating another. Removing the declaration then deletes
+/// it: nothing is left outside the state.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires NEMOCLAW_TEST_BUNDLE; isolated OpenShell fixture"]
-async fn standalone_lost_create_reply_requires_original_intent_to_recover_untracked_registration() {
+async fn standalone_lost_create_reply_is_recorded_so_removing_the_declaration_deletes_it() {
     let fixture = Fixture::start().await;
     let tofu = Standalone::new(&fixture.endpoint);
     tofu.registrations_only();
     fixture.state.lock().unwrap().lose_create = true;
-    tofu.run(&["apply", "-auto-approve", "-input=false"], false);
-    let profiles = fixture.state.lock().unwrap().profiles.clone();
-    assert_eq!(profiles.len(), 1);
-    let effects = fixture.state.lock().unwrap().effects;
-    // Core cannot refresh an identity it never received. Removing this intent
-    // succeeds but leaves the remote profile untracked; the SDK must retain its
-    // ambiguous-creation guard until the API supplies a stronger contract.
+    tofu.apply();
+    tofu.noop();
+    {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(
+            (state.profiles.len(), state.providers.len(), state.replays),
+            (1, 1, 1)
+        );
+    }
     tofu.run(
         &[
             "apply",
@@ -647,12 +633,6 @@ async fn standalone_lost_create_reply_requires_original_intent_to_recover_untrac
         ],
         true,
     );
-    assert_eq!(fixture.state.lock().unwrap().profiles, profiles);
-    assert_eq!(fixture.state.lock().unwrap().effects, effects);
-    // Replaying the original declaration observes and verifies that profile.
-    tofu.apply();
-    tofu.noop();
     let state = fixture.state.lock().unwrap();
-    assert_eq!(state.profiles, profiles);
-    assert_eq!(state.effects, effects + 1);
+    assert!(state.profiles.is_empty() && state.providers.is_empty());
 }

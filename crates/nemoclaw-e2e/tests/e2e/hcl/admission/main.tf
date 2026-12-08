@@ -8,7 +8,7 @@
 # resources the deployment's state binds.
 
 terraform {
-  required_version = "= 1.13.10"
+  required_version = "= 1.13.11"
 }
 
 variable "context" {

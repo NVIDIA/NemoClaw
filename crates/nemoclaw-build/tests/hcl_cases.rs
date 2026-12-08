@@ -150,6 +150,17 @@ fn a_spark_row_runs_only_on_the_manual_spark_runner() {
 }
 
 #[test]
+fn selecting_hermes_on_spark_returns_the_spark_hermes_deployment() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let selected = on(&root, Runner::DgxSpark, Some(&["spark-hermes".into()])).unwrap();
+    assert_eq!(selected, ["spark-hermes"]);
+    assert_eq!(
+        nemoclaw_build::hcl_cases::files(&root, &selected[0]).unwrap()[0],
+        "examples/platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml"
+    );
+}
+
+#[test]
 fn a_paused_row_or_one_without_a_ci_runner_is_not_a_live_case() {
     let root = page(&[
         ("⏸️", "STATION-HERMES", document("docker", VLLM)),

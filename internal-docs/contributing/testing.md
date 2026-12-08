@@ -88,8 +88,8 @@ Put each test in the cheapest layer that can check its behavior, and assert only
 | Layer | Checks | Test binaries | `cargo ci` step |
 |---|---|---|---|
 | Unit | One crate's rules, with in-process fakes | Each crate's library tests and `integration` binary, and every other test not marked `#[ignore]` | `test` |
-| Contract | Each provider type through pinned OpenTofu | The ignored tests in `nemoclaw-provider::contract`, `openshell-provider::contract`, and `fabric-provider::contract` | `contract` |
-| Integration | The SDK-compiled graph, and SDK and CLI orchestration over a bundle | The ignored tests in `nemoclaw-e2e::integration`, which the `integration` profile selects | `integration` |
+| Contract | One provider type through pinned OpenTofu: its interface and its own logic | The ignored tests in `nemoclaw-provider::contract`, `openshell-provider::contract`, and `fabric-provider::contract` | `contract` |
+| Integration | The SDK-compiled graph across providers, and the SDK and CLI over a bundle, with upstream dependencies mocked | The ignored tests in `nemoclaw-e2e::integration`, which the `integration` profile selects | `integration` |
 | Live | Real Docker engines, kind clusters, and owned remote hosts | Ignored tests that the `live-docker` and `live-kind` profiles select, and the other opt-in tests in `nemoclaw-e2e::e2e` and [live tests](live-tests.md) | `live-docker`, `live-kind`, or none |
 
 ### Unit
@@ -112,6 +112,7 @@ A test that needs OpenTofu, a bundle, Docker, or a cluster must be marked `#[ign
 ### Contract
 
 A contract test applies one provider type through the OpenTofu that `NEMOCLAW_TEST_BUNDLE` supplies, against fake engines, gateways, model servers, or Kubernetes APIs, and checks what OpenTofu plans, applies, refreshes, and tears down, including after failures.
+It also checks the provider's own logic, which only unit and contract tests check.
 Each production provider has one `contract` binary under `tests/contract`.
 It runs the provider Cargo built from the checkout, so it tests the change without a new bundle; OpenTofu and the other providers it needs come from the bundle.
 Write a scenario that passes as a native `tofu test` file in `tests/contract/hcl/`; put a test of a command that must fail in `tests/contract/failures/`, and keep other Rust tests only for what `tofu test` cannot check, such as a saved plan or the state file.
@@ -121,6 +122,7 @@ A coverage test in each binary requires a contract test for every type the provi
 ### Integration
 
 An integration test checks the SDK-compiled graph across providers, or runs the SDK or the bundled CLI through a whole lifecycle over a bundle: export, unchanged reapply, interrupted creation, failed readiness, and destroy with retained storage.
+Its upstream dependencies are mocked, and it covers most cases, both successful and failing.
 Integration tests live in `nemoclaw-e2e`'s `integration` binary, `crates/nemoclaw-e2e/tests/integration`, which holds only tests against local fixtures; the `integration` profile in [`.config/nextest.toml`](../../.config/nextest.toml) selects the whole binary.
 Its `hcl/` directory holds the `tofu test` scenarios, which the `hcl_integration` module in `tofu_test/` runs: shared NemoClaw documents, unchanged examples, and authored HCL examples.
 Its `rust/` directory holds the `container_service`, `deployment`, `export_observations`, `fabric_deployment`, `multi_agent`, `remote_service`, and `helm_recovery` modules, which keep the SDK and CLI behavior that `tofu test` cannot observe. [Run integration tests](integration-tests.md#integration-tests) says which a check belongs in.
@@ -429,12 +431,12 @@ Documentation previews publish only for PRs targeting `v1`.
 |---|---|
 | CI / Bundle | `Test / linux_arm64`, `Test / linux_amd64`, `Test / darwin_arm64`, `Test / windows_amd64`; each platform's jobs start with their test layer, such as `linux_amd64 / Contract tests 1 of 1` or `linux_amd64 / E2E / E2E Docker tests` |
 | CI / Images | The required `Build / linux_arm64` and `Build / linux_amd64` checks cover native builds and the image assessment. Each `Build / <target> runtime / <platform>` job builds one selected runtime. The llama.cpp jobs also run the server's and supervisor's version commands. |
-| CI / Dependencies | `Policy`, `Python scripts` |
+| CI / Dependencies | `Policy` |
 | CD / Documentation | `Validate`, then PR preview, staging, or release publication |
 | Live / Brev | In CI / Bundle's `brev` suite: image build and VM preparation alongside Linux AMD64's bundle build, then lifecycle qualification and verified VM deletion |
 | E2E / Colossus runner connectivity | Manual, on `v1` only: runs `true` without credentials on `runner_label` (default `colossus-gb300`) |
 
-The `v1` ruleset requires the four `Test /` checks, the two `Build /` checks, `Policy`, and `Validate`; `Python scripts` isn't required.
+The `v1` ruleset requires the four `Test /` checks, the two `Build /` checks, `Policy`, and `Validate`.
 Keep the ruleset's check names aligned when renaming jobs; workflow display names do not identify required checks.
 A `Test / PLATFORM` check succeeds only when every job of that platform that runs succeeds: its unit, contract, and integration tests, and, on Linux, its selected live suites. A job the plan doesn't select is skipped.
 
@@ -467,8 +469,9 @@ When a pull request changes no image input since a `v1` commit that pushed the l
 
 Each platform starts its jobs after its own build; it does not wait for the other platforms.
 Superseded pull request runs are cancelled, and their checks report as cancelled rather than failed.
+CI / Bundle also cancels a copied pull request branch's run when `copy-pr-bot` pushes a newer head to that branch, including a hardware job that waits for a runner or runs on one; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).
 In CI / Bundle and the image workflow, each `v1` push runs in its own concurrency group: it starts without waiting for an earlier push and is never cancelled, so every `v1` commit gets its checks and pushed images.
-GPU case jobs from several pushes wait in the GPU runner queue; none cancels another.
+GPU case jobs from `v1` pushes, manual runs, and different pull requests wait in the GPU runner queue; none cancels another.
 Manual runs are not cancelled; documentation and dependency pushes finish.
 
 ### Partitions
@@ -574,7 +577,7 @@ The Brev workflow remains opt-in; see [live prerequisites and cleanup](live-test
 ## Dependency Policy
 
 The [dependency workflow](../../.github/workflows/dependencies.yml) runs on every pull request, including stacked PRs, so its check is available even when no dependencies change.
-Pushes to `v1` run it only when Rust manifests, lockfiles, the toolchain, the policy, the scripts in `tools/ci`, or the workflow change.
+Pushes to `v1` run it only when Rust manifests, lockfiles, the toolchain, the policy, or the workflow change.
 It runs once on Linux, outside the native build matrix, without compiling the workspace or caching build artifacts.
 The [policy](../../deny.toml) permits the current license inventory and the explicitly listed Git sources; dependency revisions remain pinned in the manifests and lockfile.
 
@@ -587,7 +590,7 @@ cargo deny --locked check advisories
 ```
 
 Advisories use the current advisory database and are a manual check, separate from the required license and source checks.
-The workflow runs the advisory step only on a manual run, such as `gh workflow run dependencies.yml --ref v1`. GitHub's documentation requires a dispatched workflow on the default branch, but GitHub has accepted dispatches of this one from other branches.
+The workflow runs the advisory step only on a manual run, such as `gh workflow run dependencies.yml --ref v1`.
 There is no scheduled advisory run on this branch.
 A denied license or source requires reviewing the dependency and policy; do not add blanket exceptions to make the check pass.
 
@@ -724,7 +727,6 @@ Bundle assembly still verifies every archive checksum and builds a fresh bundle;
 The [shared Rust setup](../../.github/actions/setup-rust/action.yml) runs `cargo ci tools` for native and documentation builds and for `E2E build images`, and exports the installed `PROTOC` to later steps; the `CI / Images` jobs skip it with `tools: "false"`, because `cargo images` needs neither protoc nor nextest.
 On a runner without rustup, such as a leased Colossus machine, it first installs the `rustup-init` that `versions.json` pins, checked against its SHA-256, for the runner user without changing shell profiles, and then the toolchain that `rust-toolchain.toml` names.
 That runner compiles without the SDK in `target/ci-runner`, so it can install the compiler before anything needs it.
-GitHub restricts cache access by branch: temporary Brev branches may start cold because `v1` is not the default branch.
 Parallel VM preparation reduces the build's contribution to elapsed time even on a cold run.
 
 ## Local Coverage
@@ -767,7 +769,7 @@ There is no coverage threshold or CI coverage job.
 Put each test at the layer that owns its behavior, and don't repeat a check that a lower layer covers:
 
 1. Unit: one crate's rule, with in-process fakes.
-2. Contract: one provider type through OpenTofu, in its `tests/contract/hcl/` scenarios.
+2. Contract: one provider type through OpenTofu, and the provider's own logic, in its `tests/contract/hcl/` scenarios.
 3. Integration: the compiled graph across providers in a `tests/integration/hcl/` scenario, or, in `tests/integration/rust/`, what `tofu test` cannot observe: the SDK and CLI, expected provider errors, saved plans, and interrupted or cancelled operations.
 4. Live E2E: successful paths that need a real engine, cluster, image, model, or host.
 
@@ -776,7 +778,11 @@ At each layer, prefer a `tofu test` scenario to a Rust test. The [`write-tests` 
 Write each test as input, operation, and expected result, and name the observable behavior and its conditions in its title.
 Assert what the system does, not what its code, configuration, workflows, or documentation look like.
 A test that restates a workflow's jobs, conditions, or inputs, a file's strings, help text, or a golden copy of current output breaks on harmless edits and passes on real bugs; run the workflow, or test the behavior at its owner's layer, instead.
-Reading such files is acceptable only for a rule over every file of a kind, such as the [workflow rules](#workflow-rules), and for checking generated files against their generator.
+A test may read such files only in these cases:
+
+- To apply a rule to every file of a kind that a run cannot reveal, such as the [workflow rules](#workflow-rules).
+- To compare a checked-in file with the generator that writes it, such as the [provider schema snapshots](#provider-schema-snapshots), which show a schema change in review, and the OpenShell contract fixtures that `nemoclaw-e2e`'s `openshell_contract_fixtures` test writes from the examples.
+
 For deployment tests, keep the YAML and expected plan and apply resource actions easy to find.
 Use assertions and the test runner's output for failures; do not add separate reports, host inventories, or project-tracking metadata to tests.
 Keep inference requests, fault injection, and recovery checks in explicitly named scenarios.

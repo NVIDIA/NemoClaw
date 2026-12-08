@@ -165,7 +165,7 @@ Afterward, run `nemoclaw destroy --state-dir /absolute/path/to/new-run/deploymen
 
 CI / Bundle also runs on `copy-pr-bot`'s pushes to `pull-request/<number>`, as its `hardware` suite. Like main, it uses the bot's trusted-author admission rather than a maintainer/admin-only actor gate. Its plan verifies that the PR is open, non-draft, targets `v1`, and still has the copied head SHA, then uses `changes cases --base` to select affected GPU, Station, and qualified Spark cases. It builds only the Linux platforms those cases need, Linux AMD64 for the GPU cases and Linux ARM64 for Station and Spark, without their unit, contract, integration, and live suites, and calls Live / HCL with their artifacts. The Station and Spark cases are the rows of [`examples/scenarios.md`](../../examples/scenarios.md) that are on and whose platform is `STATION` or `SPARK`: the registry names each by its deployment ID in lowercase, such as `station-hermes`, deploys the row's example, and runs it on its platform's runner. A row's example selects only its case; the page and the scenario that the rows share select all of them, and shared changes select them through the existing dependency rules. Paused rows stay excluded, and selected Station and Spark jobs share one ARM64 build. A PR based on v1 before this suite was introduced must pick up the workflow change before its copied branch can trigger it.
 
-These runs report no `Test /` checks and are not merge requirements. Running jobs are not automatically cancelled. Hardware jobs recheck PR eligibility after queueing and before deployment. GitLab/Colorunner continues to own leases and replacement; CI does not provision hosts.
+These runs report no `Test /` checks and are not merge requirements. When `copy-pr-bot` pushes a newer head to a `pull-request/<number>` branch, CI / Bundle cancels that branch's earlier run, including a hardware job that waits for a runner or runs on one. A draft conversion, a close, or a merge starts no run, so hardware jobs also recheck PR eligibility after queueing and before deployment. Runs for other pull requests, `v1` pushes, and manual runs are not cancelled. GitLab/Colorunner continues to own leases and replacement; CI does not provision hosts.
 
 The hardware suite refreshes one PR selection comment for the analyzed commit, including when no hardware case is selected. It explains automatic, non-gating execution and groups case IDs under fixed selection reasons. For a case that a row of [`examples/scenarios.md`](../../examples/scenarios.md) registers, it also shows the row's Scenario text and links the row's example at the analyzed commit; it shows that text only when it is short plain text and the example a path under `examples/`, and otherwise the case keeps its bare ID, since the page is part of the pull request. Execution links, outcomes, timing, artifacts, runner identities and raw diagnostics stay out of that comment; Actions evidence retains its existing visibility. Comment-write permission belongs to a separate job that neither checks out candidate code nor runs its executables.
 
@@ -192,9 +192,13 @@ gh workflow run rust.yml --repo NVIDIA/NemoClaw --ref "pull-request/<number>" \
   -f suite=hcl -f hcl-target=dgx-spark -f hcl-hosted=false -f hcl-jobs=spark-openclaw
 ```
 
+For Spark Hermes alone, use `-f hcl-jobs=spark-hermes`. For both harnesses,
+use `-f hcl-jobs=spark-openclaw,spark-hermes`. Both cases use the catalog's
+Spark examples and the shared inference and cleanup scenario; dispatch remains manual.
+
 For a reviewer-requested extra case, dispatch CI / Bundle with `suite=hcl` on the PR's current admitted `pull-request/<number>` branch with that case ID in `hcl-jobs`. This starts an additional selection and leaves automatic selections intact. To preview an additive selection locally, use `changes cases --base origin/v1 --add CASE`; reviewed additions do not require an Advisor service.
 
-Build, inference, and cleanup failures fail the run visibly. An offline runner leaves its hardware job queued. A queued PR revision that becomes draft, closes, or is superseded cannot deploy when it reaches a runner.
+Build, inference, and cleanup failures fail the run visibly. An offline runner leaves its hardware job queued. A queued PR revision that becomes draft, closes, or is superseded cannot deploy when it reaches a runner; copying the newer head also cancels the superseded revision's automatic run.
 
 Colorunner must prepare Ubuntu 24.04 ARM64, the intended GPU (GB300 for Station or GB10 for Spark), Docker/Buildx, NVIDIA Container Toolkit, container GPU access, and the containerd image store. CI does not provision the host or manage its lease.
 Before Spark dispatch, complete the capacity checks in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934): record the SSA owner, admitted lease window, limits and recovery procedure; verify host identity and GPU access; and qualify the persistent runner with a manual smoke on its unique label. Keep the exact smoke commit, runner ID and run URL. Smoke runs `true` and proves job delivery only; capacity, inference and cleanup need their own evidence.
@@ -204,7 +208,7 @@ The shared HCL workflow downloads CI / Bundle's Linux ARM64 bundle, test executa
 | Target | Runner label | Example and model |
 |---|---|---|
 | Station | `colossus-gb300` | `openclaw-dgx-station.yaml` or `hermes-dgx-station.yaml`, which select Nemotron 3.5 Super VL |
-| Spark | `colossus-gb10` | `openclaw-dgx-spark.yaml`, retaining its pinned Nemotron 3 Super NVFP4 model and Spark memory settings |
+| Spark | `colossus-gb10` | `openclaw-dgx-spark.yaml` or `hermes-dgx-spark.yaml`, retaining their pinned Nemotron 3 Super NVFP4 model and Spark memory settings |
 
 Each case runs the QA plan's 005-DEPLOY as `005-DEPLOY-E2E`: a plan that adds no Docker object, apply, `READY` and then `391` from the agent, and destroy; independent Docker observations verify owned runtime cleanup. The uploaded reports include `results.json`, the QA team's run record for each deployment: test ID, run ID such as `STATION-HERMES-005-E2E`, commit, result, and run link. Record the E2E commit, job URL, actual runner identity, and uploaded identity, inference and cleanup outcomes. A successful run establishes that case on that host; it does not establish renewal or replacement readiness. Leave #13934 open until its remaining capacity acceptance criteria have evidence.
 
@@ -368,7 +372,6 @@ A separate cleanup job runs after success, failure, or cancellation and requires
 The check list shows bundle build, image build, preparation, image loading, lifecycle, and deletion times separately; VM deletion remains part of successful qualification.
 The workflow requires repository secrets named `BREV_API_KEY` and `NVIDIA_API_KEY`.
 Run it on `v1` with `gh workflow run rust.yml --ref v1 -f suite=brev`, or by pushing the candidate to an intentionally named `run-brev-v1-e2e/*` branch in `NVIDIA/NemoClaw`; a dispatch from any other branch skips every job.
-GitHub's documentation requires a dispatched workflow on the default branch, but GitHub has accepted dispatches of this one on `v1`.
 
 The reviewed Brev startup script installs the required host packages, enables Docker, and waits on a readiness sentinel before candidate transfer.
 The VM must be AMD64, expose a working Docker daemon with Buildx and a Landlock kernel ABI, and have at least 80 GiB free during the initial fresh-host check.
