@@ -122,7 +122,7 @@ function resolveLocalComparisonBase(baseRef: string): string {
 }
 
 function loadLocalDiff(): GrowthGuardrailDiff {
-  const baseRef = process.env.NEMOCLAW_GROWTH_BASE_REF ?? "origin/main";
+  const baseRef = process.env.NEMOCLAW_GROWTH_BASE_REF ?? "origin/v0";
   execFileSync("git", ["rev-parse", "--verify", baseRef], {
     cwd: REPO_ROOT,
     stdio: "ignore",

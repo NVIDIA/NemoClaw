@@ -33,19 +33,12 @@ export function validatePr(
       config,
       readOnlyHookConfiguration(readFileSync(path.join(root, ".pre-commit-config.yaml"), "utf8")),
     );
-    const prek = [
-      "prek",
-      "--config",
-      config,
-      "run",
-      "--from-ref",
-      "origin/main",
-      "--to-ref",
-      "HEAD",
-    ];
+    const baseBranch = process.env.GITHUB_BASE_REF?.trim();
+    const baseRef = baseBranch ? `origin/${baseBranch}` : "origin/v0";
+    const prek = ["prek", "--config", config, "run", "--from-ref", baseRef, "--to-ref", "HEAD"];
     const checks = [
       [...prek, "--stage", "pre-commit"],
-      ["commitlint", "--from", "origin/main", "--to", "HEAD"],
+      ["commitlint", "--from", baseRef, "--to", "HEAD"],
     ];
     for (const args of checks) {
       const result = execute("npx", ["--no-install", ...args]);

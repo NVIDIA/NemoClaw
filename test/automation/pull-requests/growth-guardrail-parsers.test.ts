@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
@@ -19,8 +20,18 @@ import {
 } from "../../helpers/growth-guardrail-checks";
 import {
   type GrowthGuardrailDiff,
+  loadGrowthGuardrailDiff,
   testOnly as diffTestOnly,
 } from "../../helpers/growth-guardrail-diff";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:child_process")>();
+  return {
+    ...original,
+    execFileSync: vi.fn(original.execFileSync),
+    spawnSync: vi.fn(original.spawnSync),
+  };
+});
 
 /** Build an in-memory PR diff so guardrail tests do not read repository files. */
 function fixtureDiff(
@@ -57,6 +68,44 @@ function fixtureDiff(
 
 /** Register synthetic cases for the growth guardrail parsers and diagnostics. */
 function defineCodebaseGrowthGuardrailTestSupport(): void {
+  it("loads the local diff from v0 when no comparison override is supplied", async () => {
+    vi.stubEnv("PR_NUMBER", undefined);
+    vi.stubEnv("NEMOCLAW_GROWTH_BASE_REF", undefined);
+    vi.mocked(execFileSync)
+      .mockReturnValueOnce("")
+      .mockReturnValueOnce("base-revision\n")
+      .mockReturnValueOnce("A\0test/example.test.ts\0")
+      .mockReturnValueOnce("");
+    vi.mocked(spawnSync).mockReturnValueOnce({
+      pid: 0,
+      output: [],
+      stdout: "",
+      stderr: "",
+      status: 1,
+      signal: null,
+    });
+    const diff = await loadGrowthGuardrailDiff();
+    expect(diff.files).toEqual([{ filename: "test/example.test.ts", status: "added" }]);
+    expect(execFileSync).toHaveBeenNthCalledWith(
+      1,
+      "git",
+      ["rev-parse", "--verify", "origin/v0"],
+      expect.any(Object),
+    );
+    expect(execFileSync).toHaveBeenNthCalledWith(
+      2,
+      "git",
+      ["merge-base", "origin/v0", "HEAD"],
+      expect.any(Object),
+    );
+    expect(execFileSync).toHaveBeenNthCalledWith(
+      3,
+      "git",
+      ["diff", "--name-status", "-z", "-M", "base-revision", "--"],
+      expect.any(Object),
+    );
+  });
+
   it.each([
     ["pull_request", "head"],
     ["pull_request_target", "base"],
