@@ -40,6 +40,8 @@ mod images;
 #[cfg(unix)]
 mod pinned_rust_toolchain;
 mod protoc_environment;
+#[path = "provider_dependencies.rs"]
+mod provider_dependencies;
 #[path = "qualify.rs"]
 mod qualify;
 #[path = "registry_metadata.rs"]

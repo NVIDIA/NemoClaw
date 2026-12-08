@@ -31,6 +31,9 @@ OpenTofu executes the graph with its default parallelism.
 The provider implements resource operations against SDK desired-state and observation contracts.
 Pure policy compilation stays in SDK configuration; OpenShell transport and mutation code belong to the provider.
 
+Provider crates (`nemoclaw-provider`, `openshell-provider`, and `fabric-provider`), `nemoclaw-discovery`, and the crates below them (`nemoclaw-backend`, `nemoclaw-tofu`, `nemoclaw-docker`, `nemoclaw-openshell`, `nemoclaw-fabric`, and `nemoclaw-runtime`) must not depend on `nemoclaw-sdk`; their `dev-dependencies` may.
+The SDK and providers meet at the lower crates and resource schemas instead of linking the SDK into provider binaries, and [`provider_dependencies.rs`](../../crates/nemoclaw-build/tests/provider_dependencies.rs) rejects new normal dependency paths to `nemoclaw-sdk` while existing paths are removed.
+
 The [provider reference](../../docs/reference/provider.md) owns resource-specific contracts and protocol details.
 Implementation starts at [Deployment](../../crates/nemoclaw-sdk/src/deployment/mod.rs), [graph compilation](../../crates/nemoclaw-sdk/src/compile.rs), and [backend contracts](../../crates/nemoclaw-backend/src/contract.rs).
 
