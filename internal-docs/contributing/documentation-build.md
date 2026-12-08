@@ -164,7 +164,6 @@ To roll back or correct the published v1 documentation, use one of these paths:
 
   The command applies the same tag and `v1` ancestry checks as the workflow. Fern uses `FERN_TOKEN` when it is set and the CLI login otherwise.
 
-The v0.1.0 tag published through the workflow on 2026-12-04 ([run 47240147326](https://github.com/NVIDIA/NemoClaw/actions/runs/47240147326)), so a separate rollback rehearsal is not planned ([#15071](https://github.com/NVIDIA/NemoClaw/issues/15071)).
 Legacy routes on the hosted site have not been checked.
 Main's separate post-merge documentation-authoring bot is not part of this publishing workflow.
 
@@ -175,21 +174,8 @@ For a publication candidate, verify the rendered overview, a code-heavy guide, a
 Fetch the v1 overview's `.md` URL and version-specific `llms.txt`; confirm they identify v1 and retain its qualification limits.
 Repeat the Markdown checks on the hosted site to verify the published routes.
 
-The [staging build for c7e8e116c8](https://github.com/NVIDIA/NemoClaw/actions/runs/35035121361) was checked on 2026-09-15:
-
-| Hosted output | Observed result |
-|---|---|
-| `/nemoclaw/v1/overview` and main's `/nemoclaw/user-guide/openclaw/home` | HTTP 200 with the expected page titles |
-| `/nemoclaw/v1/overview.md` and `/nemoclaw/v1/get-started.md` | Markdown includes the v1 procedure, qualification TBDs, and revision-pinned source links |
-| `/nemoclaw/v1/reference/configuration.md` | Markdown includes configuration fields and tables, with source links pinned to `c7e8e116c8cb81ed64a0625f5b632398607c1d96` |
-| `/nemoclaw/v1/llms.txt` | Identifies `v1 (Agent Configs)` and lists v1 page links under `/nemoclaw/v1/`, including `onboard` |
-| Unversioned `/nemoclaw/llms.txt` | Indexes the default main version; use the version-specific index for v1 discovery |
-
-The preview moves with successful publication; repeat these checks for the release candidate.
 The generic header on a v1 Markdown page can link to the unversioned index and advertise MCP.
 Use the version-specific index explicitly; header text alone does not verify MCP availability or version-scoped search.
-Checks of every rendered page, every legacy route and the public switch-over are tracked in [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644).
 
 Fern's [docs MCP server](https://buildwithfern.com/learn/docs/ai-features/mcp-server) requires Ask Fern to be enabled for the destination.
-Provisioning, search indexing, MCP access and v1-scoped results are tracked in [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644).
 Do not advertise a working v1 search or MCP endpoint based only on a successful local build.
