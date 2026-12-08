@@ -50,6 +50,7 @@ A checkout built before the rename may also hold an ignored `fern/_main/` direct
 The v1 [changelog overview](../../docs/changelog/overview.md) introduces the release series.
 Fern displays each `docs/changelog/YYYY-MM-DD.md` file as a searchable entry.
 Use the version as its heading, for example `## v0.1.0`.
+Merge each final release's entry before its tag: [staging and the public documentation workflow refuse a final tag without exactly one entry](releases.md#documentation-release-notes).
 Keep changes between release candidates in the [maintainer notes](release-candidates.md).
 
 Before publishing the 0.1.0 entry, verify the changes against the release tag and confirm the date in the filename.
