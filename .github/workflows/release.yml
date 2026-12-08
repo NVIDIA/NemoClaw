@@ -1288,7 +1288,7 @@ jobs:
           test "$(git rev-parse "$TAG^{commit}")" = "$CANDIDATE_REVISION"
           git merge-base --is-ancestor "$CANDIDATE_REVISION" HEAD
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          policy=.github/security/v1-vulnerability-exceptions.json
+          policy=.github/security/grype-ignore.yaml
           echo "policy_sha256=$(sha256sum "$policy" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
   candidate-security:
     name: Assess the release candidate privately
