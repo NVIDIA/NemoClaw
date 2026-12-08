@@ -57,7 +57,7 @@ function assertPullRequest(
     pr.state !== "open" ||
     head.sha !== identity.candidateSha ||
     base.sha !== identity.baseSha ||
-    base.ref !== "main" ||
+    (base.ref !== "main" && base.ref !== "v0") ||
     record(head.repo).full_name !== REPOSITORY ||
     record(base.repo).full_name !== REPOSITORY ||
     typeof author.login !== "string" ||

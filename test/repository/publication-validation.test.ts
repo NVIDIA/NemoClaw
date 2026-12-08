@@ -169,7 +169,7 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
       "--no-install",
       "commitlint",
       "--from",
-      "origin/main",
+      "origin/v0",
       "--to",
       "HEAD",
     ]);

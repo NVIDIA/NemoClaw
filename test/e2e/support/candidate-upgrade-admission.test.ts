@@ -392,6 +392,24 @@ describe("candidate upgrade admission", () => {
     expect(f.request.mock.calls.filter(([path]) => path.endsWith("/pulls/123"))).toHaveLength(2);
   });
 
+  it("accepts v0 only with current human approval and matching immutable commits", async () => {
+    const f = fixture();
+    f.pr.base.ref = "v0";
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).resolves.toEqual({
+      sources: { [sourcePath]: f.source },
+      reviewer: "reviewer",
+      reviewId: 50,
+    });
+    f.records.length = 0;
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).rejects.toThrow(
+      /independent maintainer/,
+    );
+    f.pr.base.sha = "c".repeat(40);
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).rejects.toThrow(
+      /open upstream PR/,
+    );
+  });
+
   it("accepts a bot-authored PR only with an independent human maintainer's approval", async () => {
     const f = fixture();
     f.pr.user.login = "nvidia-nemopatch-writer[bot]";
