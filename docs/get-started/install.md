@@ -48,20 +48,6 @@ The macOS and Linux commands require `curl`.
    gh auth login --hostname github.com
    ```
 
-3. Open [release-evidence.json](https://github.com/NVIDIA/NemoClaw/releases/download/v0.1.0/release-evidence.json) from the v0.1.0 release's **Assets** list.
-   If the browser downloads the file, open it in a text editor.
-   This file records the release's signing checks; it does not verify the copy you download later.
-
-   | Field | What to check |
-   |---|---|
-   | `version` | It matches the release you are installing, `v0.1.0` for this guide. |
-   | `signing.unsigned` and `signing.exception` | An empty list and `null` mean no unsigned macOS or Windows executable exception was recorded. Linux archives do not use OS code signing. If your platform is listed, read the exception and release notes before continuing. |
-   | `installers` | Find your package's `file` entry. For a macOS package or Windows MSI, expect `signed: true` and a `signature_verification` result. The macOS package's result includes `accepted` and `source=Notarized Developer ID`. |
-   | `archives` | If using a macOS or Windows archive, find its `archive` entry and review its `signed` file list and `signature_verification` output. Linux entries have an empty signed-file list and no OS signature output. |
-
-   Stop and contact the maintainers if the evidence is missing, identifies another release, or reports a failed signing check for your download.
-   Then follow your platform's installation procedure to verify the downloaded file's checksum and GitHub attestations.
-
 <Tabs>
 <Tab title="macOS" id="macos" language="macos">
 
