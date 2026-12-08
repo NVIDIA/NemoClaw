@@ -166,7 +166,17 @@ To roll back or correct the published v1 documentation, use one of these paths:
 
 The v0.1.0 tag published through the workflow on 2026-12-04 ([run 47240147326](https://github.com/NVIDIA/NemoClaw/actions/runs/47240147326)), so a separate rollback rehearsal is not planned ([#15071](https://github.com/NVIDIA/NemoClaw/issues/15071)).
 Legacy routes on the hosted site have not been checked.
-Main's separate post-merge documentation-authoring bot is not part of this publishing workflow.
+
+### Post-Merge Documentation Catch-Up
+
+After `CD / Documentation` succeeds for a push to `v1`, the [post-merge writer workflow](../../.github/workflows/post-merge-docs.yml) drafts documentation for the merged changes and opens or updates a draft PR from an `automation/post-merge-docs-v1-<commit>` branch.
+It skips pushes that change only `docs/` or `fern/pages.json`.
+The draft publishes nothing; a maintainer reviews and merges it like any other PR.
+
+GitHub starts `workflow_run` workflows only from the default branch, so this workflow lives on `v1`.
+The writer, `tools/post-merge-docs`, is Node tooling that stays on `v0`; the workflow checks it out at the reviewed commit in `WRITER_REVISION`.
+Jobs that receive `POST_MERGE_DOCS_API_KEY` run only that pinned writer, and a separate job without secrets validates the candidate with `fern check`.
+To take writer changes from `v0`, update `WRITER_REVISION` to a reviewed `v0` commit.
 
 ## Hosted Outputs and Release Verification
 
