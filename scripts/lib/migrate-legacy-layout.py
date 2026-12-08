@@ -170,8 +170,14 @@ def finish_directories(source, target, owner, depth=0):
             destination = os.open(name, DIR_FLAGS, dir_fd=target)
             try:
                 finish_directories(child, destination, owner, depth + 1)
+                mode = stat.S_IMODE(os.fstat(child).st_mode) & 0o3777
+                # Install access bits before handing off a private staging
+                # directory. A restart must not encounter sandbox-owned 0700
+                # when the source grants shared-group access.
+                os.fchmod(destination, mode)
                 os.fchown(destination, *owner)
-                os.fchmod(destination, stat.S_IMODE(os.fstat(child).st_mode) & 0o3777)
+                # chown may clear setgid; restore the validated source mode.
+                os.fchmod(destination, mode)
             finally:
                 os.close(destination)
         finally:
@@ -224,11 +230,17 @@ def migrate(config_path, data_path, agent="openclaw"):
                 os.close(config_parent)
             assert_no_bridge(config, data_path, config_path)
             return
-        config = open_directory(config_path)
         if os.geteuid() != 0:
             raise ValueError("legacy data requires migration by a root entrypoint before non-root startup")
         account = pwd.getpwnam("sandbox")
         owner = (account.pw_uid, account.pw_gid)
+        # Docker's direct-root process can lack the sandbox group after DAC
+        # override is dropped. Only this migration helper joins the shared
+        # group; the parent entrypoint's credentials remain unchanged.
+        groups = os.getgroups()
+        if account.pw_gid not in groups and os.getegid() != account.pw_gid:
+            os.setgroups([*groups, account.pw_gid])
+        config = open_directory(config_path)
         source = os.open(os.path.basename(data_path), DIR_FLAGS, dir_fd=parent)
         try:
             if os.fstat(source).st_uid == owner[0] and not any(

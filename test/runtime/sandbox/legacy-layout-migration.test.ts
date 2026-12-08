@@ -94,6 +94,7 @@ describe("NC-2227-01: legacy migration behavior", () => {
       fakeRoot?: boolean;
       fakeSandboxOwner?: boolean;
       fakeRootConfigOwner?: boolean;
+      missingSandboxGroup?: boolean;
       entrypoint?: "openclaw" | "hermes";
     } = {},
   ) {
@@ -108,6 +109,11 @@ pwd.getpwnam = lambda name: types.SimpleNamespace(pw_uid=uid, pw_gid=gid)
 os.geteuid = lambda: 0
 fchown = os.fchown
 os.fchown = lambda fd, user, group: fchown(fd, uid if user == 0 else user, group)
+groups = [424242]
+if ${opts.missingSandboxGroup ? "True" : "False"}:
+    os.getgroups = lambda: groups[:]
+    os.getegid = lambda: 424242
+    os.setgroups = lambda requested: groups.__setitem__(slice(None), requested)
 script = sys.argv.pop(1)
 module = runpy.run_path(script)
 publish = module["publish"]
@@ -119,6 +125,8 @@ try:
     module["migrate"](sys.argv[1], sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "openclaw")
 except (OSError, ValueError) as error:
     sys.exit(f"cannot safely migrate: {error}")
+if ${opts.missingSandboxGroup ? "True" : "False"}:
+    assert groups == [424242, gid], groups
 `;
     const prelude = [
       "#!/usr/bin/env bash",
@@ -329,6 +337,79 @@ except (OSError, ValueError) as error:
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   });
+
+  it("acquires missing shared-group access for the root migration helper", () => {
+    const { fixture, config, data, runtime } = runtimeFixture();
+    try {
+      const result = runMigration(config, data, {
+        entrypoint: "hermes",
+        missingSandboxGroup: true,
+      });
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(path.join(runtime, "state.db"), "utf8")).toBe("legacy database");
+      expect(fs.existsSync(data)).toBe(false);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it.each([0o770, 0o2770, 0o3770])(
+    "retains group access when directory ownership handoff is interrupted [%s]",
+    (mode) => {
+      const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-handoff-")));
+      try {
+        const result = spawnSync(
+          "python3",
+          [
+            "-I",
+            "-c",
+            `
+import os, pathlib, runpy, stat, sys
+root = pathlib.Path(sys.argv[2])
+mode = int(sys.argv[3])
+source, target = root / "source", root / "target"
+source.mkdir()
+target.mkdir()
+(source / "workspace").mkdir()
+(source / "workspace").chmod(mode)
+source_mode = stat.S_IMODE((source / "workspace").stat().st_mode)
+(target / "workspace").mkdir(mode=0o700)
+finish = runpy.run_path(sys.argv[1])["finish_directories"]
+original_chown = os.fchown
+def interrupted_chown(fd, uid, gid):
+    original_chown(fd, uid, gid)
+    assert stat.S_IMODE(os.fstat(fd).st_mode) & 0o777 == mode & 0o777
+    raise InterruptedError("handoff interrupted")
+a = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
+b = os.open(target, os.O_RDONLY | os.O_DIRECTORY)
+try:
+    os.fchown = interrupted_chown
+    try:
+        finish(a, b, (os.geteuid(), os.getegid()))
+    except InterruptedError:
+        pass
+    else:
+        raise AssertionError("missing interruption")
+    os.fchown = original_chown
+    finish(a, b, (os.geteuid(), os.getegid()))
+    assert stat.S_IMODE((target / "workspace").stat().st_mode) == source_mode
+finally:
+    os.fchown = original_chown
+    os.close(a)
+    os.close(b)
+`,
+            path.join(APPROVAL_POLICY_DIR, "migrate-legacy-layout.py"),
+            fixture,
+            String(mode),
+          ],
+          { encoding: "utf8", timeout: 5000 },
+        );
+        expect(result.status, result.stderr).toBe(0);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("removes an unpublished payload after a partial copy and permits retry", () => {
     const fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "migration-copy-")));
