@@ -163,7 +163,7 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
 
   it("builds artifacts, runs all validation stages, and removes its temporary configuration", () => {
     vi.stubEnv("GITHUB_BASE_REF", undefined);
-    const execute = vi.fn(() => 0);
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
     expect(validatePr(root, execute)).toBe(0);
     expect(execute.mock.calls).toHaveLength(5);
     expect(execute.mock.calls[0]![1].slice(-6)).toEqual([
@@ -192,7 +192,7 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
     ]);
     expect(execute).toHaveBeenNthCalledWith(3, "npm", ["run", "build:cli"]);
     expect(execute).toHaveBeenNthCalledWith(4, "npm", ["--prefix", "nemoclaw", "run", "build"]);
-    const args = execute.mock.calls[0] as unknown as [string, string[]];
+    const args = execute.mock.calls[0]!;
     expect(existsSync(args[1][3])).toBe(false);
     expect(fixtureGit(root, "status", "--porcelain")).toBe("");
   });
