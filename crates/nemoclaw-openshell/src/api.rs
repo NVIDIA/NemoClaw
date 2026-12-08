@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! Endpoint-bound credentials for APIs that are not inference or web search.
+//! Endpoint-bound credentials for APIs other than inference.
 use nemoclaw_backend::ObservationError;
 use openshell_sdk::raw::proto;
 use serde_json::json;
@@ -16,12 +16,44 @@ pub fn endpoints(json: &str) -> Result<Vec<String>, ObservationError> {
 /// Row field for an API's optional MCP policy.
 pub const MCP_POLICY: &str = "mcp_json";
 
+/// Row field for an API's optional REST policy.
+pub const REST_POLICY: &str = "rest_json";
+
 /// An enforced MCP policy for the API's exact path.
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct McpPolicy {
     /// The only MCP requests this endpoint admits.
     rules: Vec<crate::policy::PolicyAllowRule>,
+}
+
+/// An enforced REST policy for the API's host. OpenShell validates the rules.
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RestPolicy {
+    /// The only requests this endpoint admits, by method and path glob.
+    rules: Vec<crate::policy::PolicyAllowRule>,
+}
+
+/// What an API's endpoints admit: full access to each URL's path subtree, or
+/// the requests one policy lists, as JSON. A policy takes exactly one endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rules<'a> {
+    Subtree,
+    Mcp(&'a str),
+    Rest(&'a str),
+}
+
+impl<'a> Rules<'a> {
+    /// The rules a row's policy fields select; at most one may be set.
+    pub fn from_fields(mcp: &'a str, rest: &'a str) -> Result<Self, ObservationError> {
+        match (mcp.is_empty(), rest.is_empty()) {
+            (true, true) => Ok(Self::Subtree),
+            (false, true) => Ok(Self::Mcp(mcp)),
+            (true, false) => Ok(Self::Rest(rest)),
+            (false, false) => Err(ObservationError::Query),
+        }
+    }
 }
 
 /// The variable a sandbox sees an API's key in when none is chosen: a stable
@@ -34,9 +66,10 @@ pub fn credential_key(name: &str) -> String {
 }
 
 /// Project a declared API into OpenShell's profile: one credential, sent to
-/// each endpoint's host, port and path subtree. OpenShell owns credential
-/// injection and destination authorization when the sandbox connects, and
-/// rejects two providers on one sandbox that claim the same variable.
+/// each endpoint's host, port and path subtree, or only with the requests
+/// `rules` admit. OpenShell owns credential injection and destination
+/// authorization when the sandbox connects, and rejects two providers on one
+/// sandbox that claim the same variable.
 /// `sandbox_env` names the variable the sandbox sees the key in; empty
 /// selects a name derived from `name`.
 pub fn definition(
@@ -44,21 +77,23 @@ pub fn definition(
     endpoints: &[String],
     auth_style: &str,
     header_name: &str,
-    mcp_policy: &str,
+    path_template: &str,
+    rules: Rules<'_>,
     sandbox_env: &str,
 ) -> Result<proto::ProviderProfile, ObservationError> {
     if !crate::valid_name(name) || endpoints.is_empty() {
         return Err(ObservationError::Query);
     }
-    // NemoClaw's MCP projection enforces one tool allowlist on one path.
-    if !mcp_policy.is_empty() && endpoints.len() != 1 {
+    // A policy lists the requests of one endpoint.
+    if rules != Rules::Subtree && endpoints.len() != 1 {
         return Err(ObservationError::Query);
     }
-    // NemoClaw's MCP projection enforces one tool allowlist on one path.
     let (auth_style, header_name) = match (auth_style, header_name) {
         ("" | "bearer", "") => ("bearer", "Authorization"),
         ("" | "bearer", header) => ("bearer", header),
         ("header", header) if !header.is_empty() => ("header", header),
+        // OpenShell validates the path template.
+        (style @ ("path" | "path_subtree"), "") => (style, ""),
         _ => return Err(ObservationError::Query),
     };
     // An HTTP field name is a token, never a value containing whitespace or
@@ -72,7 +107,7 @@ pub fn definition(
     let id = format!("nemoclaw-api-{name}");
     let policy_endpoints = endpoints
         .iter()
-        .map(|endpoint| policy_endpoint(endpoint, mcp_policy))
+        .map(|endpoint| policy_endpoint(endpoint, rules))
         .collect::<Result<Vec<_>, _>>()?;
     let policy = openshell_policy::parse_sandbox_policy(
         &json!({"version": 1, "network_policies": {&id: {
@@ -81,6 +116,10 @@ pub fn definition(
         .to_string(),
     )
     .map_err(|_| ObservationError::Query)?;
+    // OpenShell owns rule validation: apply its policy validation so a plan
+    // fails on rules it rejects, before any change.
+    openshell_policy::validate_and_canonicalize_sandbox_policy(policy.clone())
+        .map_err(|_| ObservationError::Query)?;
     let key = if sandbox_env.is_empty() {
         credential_key(name)
     } else {
@@ -96,6 +135,7 @@ pub fn definition(
             required: true,
             auth_style: auth_style.into(),
             header_name: header_name.into(),
+            path_template: path_template.into(),
             ..Default::default()
         }],
         endpoints: policy.network_policies[&id].endpoints.clone(),
@@ -103,24 +143,27 @@ pub fn definition(
     })
 }
 
-/// One endpoint's policy rule: the URL's path subtree, or with an MCP policy
-/// its exact path and allowed requests.
+/// One endpoint's policy rule: the URL's path subtree, with an MCP policy its
+/// exact path and allowed requests, or with a REST policy its host's allowed
+/// requests. A `wss://` URL is a WebSocket path subtree whose client text
+/// messages OpenShell resolves the key in.
 fn policy_endpoint(
     endpoint: &str,
-    mcp_policy: &str,
+    rules: Rules<'_>,
 ) -> Result<serde_json::Value, ObservationError> {
-    nemoclaw_backend::validate_endpoint_url(endpoint).map_err(|_| ObservationError::Query)?;
-    let url = url::Url::parse(endpoint).map_err(|_| ObservationError::Query)?;
-    let host = url.host_str().ok_or(ObservationError::Query)?;
+    // A WebSocket URL must meet an HTTPS URL's rules: OpenShell admits the
+    // same host, port and path, and terminates TLS to inspect its messages.
+    let websocket = endpoint.strip_prefix("wss://");
+    let checked = websocket.map_or_else(|| endpoint.to_owned(), |rest| format!("https://{rest}"));
+    nemoclaw_backend::validate_endpoint_url(&checked).map_err(|_| ObservationError::Query)?;
+    let url = url::Url::parse(&checked).map_err(|_| ObservationError::Query)?;
+    let (host, ip) = crate::profile::policy_host(&url).ok_or(ObservationError::Query)?;
     if host.contains(['*', '?', '{', '}']) || url.path().contains(['*', '?', '[', ']']) {
         return Err(ObservationError::Query);
     }
     // Match inference profiles: authorize only a selected literal IP, never
     // its surrounding private network. DNS destinations remain OpenShell's.
-    let allowed_ips: Vec<String> = host
-        .trim_matches(['[', ']'])
-        .parse::<std::net::IpAddr>()
-        .ok()
+    let allowed_ips: Vec<String> = ip
         .into_iter()
         .map(|ip| format!("{ip}/{}", if ip.is_ipv4() { 32 } else { 128 }))
         .collect();
@@ -129,17 +172,47 @@ fn policy_endpoint(
         .filter(|port| *port != 0)
         .ok_or(ObservationError::Query)?;
     let mut policy_endpoint = json!({ "host": host, "port": port, "allowed_ips": allowed_ips });
-    if mcp_policy.is_empty() {
+    if websocket.is_some() {
+        // MCP and REST rules name HTTP requests, never WebSocket messages.
+        if rules != Rules::Subtree {
+            return Err(ObservationError::Query);
+        }
         policy_endpoint["path"] = json!(format!("{}/**", url.path().trim_end_matches('/')));
-        policy_endpoint["protocol"] = json!("rest");
+        policy_endpoint["protocol"] = json!("websocket");
         policy_endpoint["access"] = json!("full");
+        policy_endpoint["websocket_credential_rewrite"] = json!(true);
         return Ok(policy_endpoint);
     }
+    let mcp_policy = match rules {
+        Rules::Subtree => {
+            policy_endpoint["path"] = json!(format!("{}/**", url.path().trim_end_matches('/')));
+            policy_endpoint["protocol"] = json!("rest");
+            policy_endpoint["access"] = json!("full");
+            return Ok(policy_endpoint);
+        }
+        Rules::Rest(rest_policy) => {
+            // The rules name whole request paths, so the URL names only a host.
+            if !matches!(url.path(), "" | "/") {
+                return Err(ObservationError::Query);
+            }
+            let rest: RestPolicy =
+                serde_json::from_str(rest_policy).map_err(|_| ObservationError::Query)?;
+            policy_endpoint["protocol"] = json!("rest");
+            policy_endpoint["enforcement"] = json!("enforce");
+            policy_endpoint["rules"] = json!(rest.rules);
+            return Ok(policy_endpoint);
+        }
+        Rules::Mcp(mcp_policy) => mcp_policy,
+    };
     let path = url.path();
+    // The url crate percent-encodes '^' in a path, so look for it in the URL
+    // as written, before its query.
+    let written = endpoint.split(['?', '#']).next().unwrap_or(endpoint);
     // OpenShell matches the selector against the canonical request path.
     // Reject paths it would rewrite or refuse instead of installing an unusable rule.
     if path.contains("//")
-        || path.contains([';', '^', '|'])
+        || path.contains([';', '|'])
+        || written.contains('^')
         || endpoint.bytes().any(|byte| byte.is_ascii_control())
     {
         return Err(ObservationError::Query);
@@ -176,12 +249,41 @@ mod tests {
     fn mcp_rules_reject_two_selectors_for_the_same_tool_name() {
         let policy = r#"{"rules":[{"allow":{"method":"tools/call","tool":"get_quote","params":{"name":"*"}}}]}"#;
         let url = "https://booking.example.com/mcp";
-        assert!(definition("booking", &[url.to_string()], "", "", policy, "").is_err());
+        assert!(
+            definition(
+                "booking",
+                &[url.to_string()],
+                "",
+                "",
+                "",
+                Rules::Mcp(policy),
+                ""
+            )
+            .is_err()
+        );
 
         let policy =
             r#"{"rules":[{"allow":{"method":"tools/call","params":{"name":"get_quote"}}}]}"#;
-        let explicit_name = definition("booking", &[url.to_string()], "", "", policy, "").unwrap();
-        let tool = definition("booking", &[url.to_string()], "", "", MCP_RULE, "").unwrap();
+        let explicit_name = definition(
+            "booking",
+            &[url.to_string()],
+            "",
+            "",
+            "",
+            Rules::Mcp(policy),
+            "",
+        )
+        .unwrap();
+        let tool = definition(
+            "booking",
+            &[url.to_string()],
+            "",
+            "",
+            "",
+            Rules::Mcp(MCP_RULE),
+            "",
+        )
+        .unwrap();
         assert_eq!(explicit_name.endpoints, tool.endpoints);
     }
 
@@ -197,19 +299,45 @@ mod tests {
         ] {
             let url = format!("https://booking.example.com{path}");
             assert!(
-                definition("booking", std::slice::from_ref(&url), "", "", MCP_RULE, "").is_err(),
+                definition(
+                    "booking",
+                    std::slice::from_ref(&url),
+                    "",
+                    "",
+                    "",
+                    Rules::Mcp(MCP_RULE),
+                    ""
+                )
+                .is_err(),
                 "{url}"
             );
             assert!(
-                definition("booking", std::slice::from_ref(&url), "", "", "", "").is_ok(),
+                definition(
+                    "booking",
+                    std::slice::from_ref(&url),
+                    "",
+                    "",
+                    "",
+                    Rules::Subtree,
+                    ""
+                )
+                .is_ok(),
                 "{url}"
             );
         }
 
         for path in ["/", "/mcp", "/mcp/", "/team/mcp"] {
             let url = format!("https://booking.example.com{path}");
-            let profile =
-                definition("booking", std::slice::from_ref(&url), "", "", MCP_RULE, "").unwrap();
+            let profile = definition(
+                "booking",
+                std::slice::from_ref(&url),
+                "",
+                "",
+                "",
+                Rules::Mcp(MCP_RULE),
+                "",
+            )
+            .unwrap();
             assert_eq!(profile.endpoints[0].path, path);
         }
     }
@@ -223,12 +351,7 @@ mod tests {
                 8080,
                 vec!["10.42.0.7/32"],
             ),
-            (
-                "https://[fd00::7]/mcp",
-                "[fd00::7]",
-                443,
-                vec!["fd00::7/128"],
-            ),
+            ("https://[fd00::7]/mcp", "fd00::7", 443, vec!["fd00::7/128"]),
             (
                 "https://booking.example.com/mcp",
                 "booking.example.com",
@@ -236,7 +359,8 @@ mod tests {
                 vec![],
             ),
         ] {
-            let profile = definition("booking", &[url.to_string()], "", "", "", "").unwrap();
+            let profile =
+                definition("booking", &[url.to_owned()], "", "", "", Rules::Subtree, "").unwrap();
             assert_eq!(profile.endpoints.len(), 1);
             let endpoint = &profile.endpoints[0];
             assert_eq!(endpoint.host, host);
@@ -251,7 +375,16 @@ mod tests {
             "https://integrate.api.nvidia.com/v1".to_string(),
             "https://ai.api.nvidia.com/v1".to_string(),
         ];
-        let profile = definition("nvidia", &endpoints, "", "", "", "NVIDIA_API_KEY").unwrap();
+        let profile = definition(
+            "nvidia",
+            &endpoints,
+            "",
+            "",
+            "",
+            Rules::Subtree,
+            "NVIDIA_API_KEY",
+        )
+        .unwrap();
         let bound: Vec<_> = profile
             .endpoints
             .iter()
@@ -274,23 +407,158 @@ mod tests {
         assert_eq!(profile.credentials.len(), 1, "one key for every endpoint");
         assert_eq!(profile.credentials[0].env_vars, ["NVIDIA_API_KEY"]);
 
-        let derived = definition("nvidia", &endpoints, "", "", "", "").unwrap();
+        let derived = definition("nvidia", &endpoints, "", "", "", Rules::Subtree, "").unwrap();
         assert_eq!(
             derived.credentials[0].env_vars,
             ["NEMOCLAW_API_NVIDIA_KEY"],
             "without a chosen name the sandbox sees the derived one"
         );
         assert!(
-            definition("nvidia", &[], "", "", "", "").is_err(),
+            definition("nvidia", &[], "", "", "", Rules::Subtree, "").is_err(),
             "an API needs an endpoint"
         );
     }
 
     #[test]
+    fn one_key_reaches_a_rest_api_and_its_websocket_gateway() {
+        let endpoints = [
+            "https://discord.com/api".to_string(),
+            "wss://gateway.discord.gg".to_string(),
+        ];
+        let profile = definition(
+            "discord",
+            &endpoints,
+            "",
+            "",
+            "",
+            Rules::Subtree,
+            "DISCORD_BOT_TOKEN",
+        )
+        .unwrap();
+        assert_eq!(profile.credentials.len(), 1, "one key for both endpoints");
+        let [rest, gateway] = profile.endpoints.as_slice() else {
+            panic!("expected the REST and gateway endpoints");
+        };
+        assert_eq!(
+            (rest.host.as_str(), rest.port, rest.path.as_str()),
+            ("discord.com", 443, "/api/**")
+        );
+        assert_eq!(rest.protocol, "rest");
+        assert!(
+            !rest.websocket_credential_rewrite,
+            "an HTTPS endpoint must not rewrite WebSocket messages"
+        );
+        assert_eq!(
+            (gateway.host.as_str(), gateway.port, gateway.path.as_str()),
+            ("gateway.discord.gg", 443, "/**"),
+            "a wss URL binds its host, TLS port and path subtree"
+        );
+        assert_eq!(
+            gateway.protocol, "websocket",
+            "OpenShell must inspect the gateway as a WebSocket"
+        );
+        assert!(
+            gateway.websocket_credential_rewrite,
+            "the key must be resolved in the client's text messages"
+        );
+        assert!(
+            !gateway.allow_uninspected_credentials,
+            "binary frames carrying the key must stay refused"
+        );
+    }
+
+    #[test]
+    fn websocket_endpoints_require_tls_and_subtree_access() {
+        let subtree =
+            |url: &str| definition("chat", &[url.to_string()], "", "", "", Rules::Subtree, "");
+        assert!(subtree("wss://gateway.example.com:8443/socket").is_ok());
+        for url in [
+            "ws://gateway.example.com",
+            "wss://*.example.com",
+            "wss://user:password@gateway.example.com",
+            "wss://gateway.example.com/?v=10",
+        ] {
+            assert!(subtree(url).is_err(), "{url}");
+        }
+        let gateway = ["wss://gateway.example.com".to_string()];
+        assert!(
+            definition("chat", &gateway, "", "", "", Rules::Rest(REST_RULES), "").is_err(),
+            "REST rules don't apply to a WebSocket"
+        );
+        assert!(
+            definition("chat", &gateway, "", "", "", Rules::Mcp(MCP_RULE), "").is_err(),
+            "MCP rules don't apply to a WebSocket"
+        );
+    }
+
+    const REST_RULES: &str = r#"{"rules":[{"allow":{"method":"POST","path":"/search"}},{"allow":{"method":"POST","path":"/extract"}}]}"#;
+
+    #[test]
+    fn rest_rules_enforce_only_the_listed_requests_on_the_endpoint_host() {
+        let profile = definition(
+            "search",
+            &["https://api.tavily.com".to_string()],
+            "",
+            "",
+            "",
+            Rules::Rest(REST_RULES),
+            "TAVILY_API_KEY",
+        )
+        .unwrap();
+        assert_eq!(profile.endpoints.len(), 1);
+        let endpoint = &profile.endpoints[0];
+        assert_eq!(endpoint.host, "api.tavily.com");
+        assert_eq!(endpoint.port, 443);
+        assert_eq!(endpoint.protocol, "rest");
+        assert_eq!(
+            endpoint.enforcement,
+            proto::NetworkEnforcementMode::Enforce as i32
+        );
+        assert_eq!(
+            endpoint.access,
+            proto::NetworkAccessPreset::Unspecified as i32,
+            "rules replace full access"
+        );
+        assert_eq!(endpoint.path, "", "the rules carry the request paths");
+        let allowed: Vec<_> = endpoint
+            .rules
+            .iter()
+            .map(|rule| {
+                let allow = rule.allow.as_ref().unwrap();
+                (allow.method.as_str(), allow.path.as_str())
+            })
+            .collect();
+        assert_eq!(allowed, [("POST", "/search"), ("POST", "/extract")]);
+    }
+
+    #[test]
+    fn rest_rules_take_one_host_endpoint_and_openshell_validates_them() {
+        let host = ["https://api.tavily.com".to_string()];
+        let rest = |rules: &str| definition("search", &host, "", "", "", Rules::Rest(rules), "");
+        assert!(rest(REST_RULES).is_ok());
+        // OpenShell decides which rules admit traffic: it accepts a method or a
+        // path alone, and refuses rules that admit nothing.
+        for rules in [
+            r#"{"rules":[{"allow":{"method":"POST"}}]}"#,
+            r#"{"rules":[{"allow":{"path":"/search"}}]}"#,
+        ] {
+            assert!(rest(rules).is_ok(), "{rules}");
+        }
+        for rules in [r#"{"rules":[]}"#, r#"{"rules":[{"allow":{}}]}"#, "not JSON"] {
+            assert!(rest(rules).is_err(), "{rules}");
+        }
+        // The rules name request paths, so the endpoint names only a host.
+        let pathed = ["https://api.tavily.com/v1".to_string()];
+        assert!(definition("search", &pathed, "", "", "", Rules::Rest(REST_RULES), "").is_err());
+        let two = [host[0].clone(), "https://api.example.com".to_string()];
+        assert!(definition("search", &two, "", "", "", Rules::Rest(REST_RULES), "").is_err());
+    }
+
+    #[test]
     fn an_mcp_policy_takes_exactly_one_endpoint() {
         let one = ["https://booking.example.com/mcp".to_string()];
-        assert!(definition("booking", &one, "", "", MCP_RULE, "").is_ok());
+        assert!(definition("booking", &one, "", "", "", Rules::Mcp(MCP_RULE), "").is_ok());
         let two = [one[0].clone(), "https://quotes.example.com/mcp".to_string()];
-        assert!(definition("booking", &two, "", "", MCP_RULE, "").is_err());
+        assert!(definition("booking", &two, "", "", "", Rules::Mcp(MCP_RULE), "").is_err());
     }
 }

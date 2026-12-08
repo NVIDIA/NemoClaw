@@ -7,6 +7,8 @@ mod apf_policy_authority;
 mod api_integration;
 #[path = "support/bundle.rs"]
 mod bundle;
+mod docker_desktop_publication;
+mod documentation_revision;
 #[path = "support/examples.rs"]
 mod examples;
 #[cfg(unix)]
@@ -69,10 +71,10 @@ mod engine_endpoint;
 mod error;
 #[path = "explicit_hardware.rs"]
 mod explicit_hardware;
-#[path = "fabric_capabilities.rs"]
-mod fabric_capabilities;
 #[path = "fabric_compatibility.rs"]
 mod fabric_compatibility;
+#[path = "gateway_only.rs"]
+mod gateway_only;
 #[path = "gpu_inventory.rs"]
 mod gpu_inventory;
 #[path = "hardware_discovery.rs"]
@@ -91,6 +93,8 @@ mod inference_references;
 mod inference_settings;
 #[path = "inline_recipe.rs"]
 mod inline_recipe;
+#[path = "intent_backup.rs"]
+mod intent_backup;
 #[path = "interface_access.rs"]
 mod interface_access;
 #[path = "interfaces.rs"]
@@ -117,6 +121,8 @@ mod kubernetes_expired_authentication;
 mod kubernetes_exposure;
 #[path = "kubernetes_gateway.rs"]
 mod kubernetes_gateway;
+#[path = "kubernetes_gateway_settings.rs"]
+mod kubernetes_gateway_settings;
 #[path = "kubernetes_inference.rs"]
 mod kubernetes_inference;
 #[path = "kubernetes_interruption.rs"]
@@ -135,6 +141,8 @@ mod kubernetes_receipt;
 mod kubernetes_storage;
 #[path = "managed_auth.rs"]
 mod managed_auth;
+#[path = "managed_engine_socket.rs"]
+mod managed_engine_socket;
 mod managed_gateway_config;
 #[path = "managed_hermes.rs"]
 mod managed_hermes;
@@ -162,6 +170,8 @@ mod network_references;
 mod observability;
 #[path = "ollama_proxy.rs"]
 mod ollama_proxy;
+#[path = "plan_credentials.rs"]
+mod plan_credentials;
 #[path = "provider_references.rs"]
 mod provider_references;
 #[path = "reference_combinations.rs"]
@@ -174,6 +184,8 @@ mod refresh;
 mod replacement_cleanup;
 #[path = "resource_management.rs"]
 mod resource_management;
+#[path = "retargeting.rs"]
+mod retargeting;
 #[path = "runtime_boundaries.rs"]
 mod runtime_boundaries;
 #[path = "runtime_compile.rs"]

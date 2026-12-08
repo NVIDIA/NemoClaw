@@ -18,7 +18,7 @@ pub const KUBECONFIG_ENV: &str = "TF_VAR_nemoclaw_kubeconfig";
 /// separately owned files and Kubernetes objects, never in Helm values/state.
 pub fn values(spec: &Spec) -> Result<Value, Error> {
     spec.validate()?;
-    let target = spec.settings.kubernetes.as_ref().ok_or(Error::State(
+    let target = spec.settings.cluster().ok_or(Error::State(
         "managed Kubernetes gateway settings are missing",
     ))?;
     let image = |reference: &str| {
@@ -34,7 +34,8 @@ pub fn values(spec: &Spec) -> Result<Value, Error> {
         "supervisor": {"image": image(pins::SUPERVISOR_IMAGE)},
         "sandbox": {"image": image(pins::SANDBOX_RUNTIME_IMAGE)},
         "server": {
-            "telemetryEnabled": false,
+            // The chart sets OPENSHELL_TELEMETRY_ENABLED from this value.
+            "telemetryEnabled": crate::managed::gateway_telemetry_enabled(),
             "disableTls": false,
             "tls": {
                 "enableMtls": true,
@@ -58,18 +59,28 @@ pub fn values(spec: &Spec) -> Result<Value, Error> {
         "pkiInitJob": {"enabled": true},
         // The gateway's memory grows about 4 MiB per sandbox; at 1Gi it ran
         // out of memory before a document reached 256 sandboxes, and at 2Gi
-        // 256 peaked near 1.2 GiB (#14403).
+        // 256 peaked near 1.2 GiB (#14403). Authored resources replace these
+        // as written.
         "resources": {
             "requests": {"cpu": "250m", "memory": "256Mi"},
             "limits": {"cpu": "1", "memory": "2Gi"},
         },
     });
+    if let Some(resources) = &target.resources {
+        values["resources"] = serde_json::to_value(resources)
+            .map_err(|_| Error::State("cannot encode gateway resources"))?;
+    }
+    // Without a class, the chart omits storageClassName, so the claim takes
+    // the cluster's default.
+    if let Some(class) = &target.data_storage_class {
+        values["server"]["dataStorageClass"] = json!(class);
+    }
     // An exposed gateway's own Service or Route publishes the endpoint and
     // forwards to the gateway's TLS listener, so TLS and client certificates
     // pass through unchanged. The certificate names the endpoint host clients
     // dial; the chart's always names 127.0.0.1 and in-cluster names.
     if let Some(expose) = &target.expose {
-        let endpoint = url::Url::parse(&spec.settings.endpoint)
+        let endpoint = url::Url::parse(&expose.endpoint)
             .map_err(|_| Error::State("invalid managed Kubernetes endpoint"))?;
         // The Service publishes the endpoint's port on every node. The
         // plaintext metrics port stays unpublished: with metrics disabled, the
@@ -103,23 +114,21 @@ pub fn values(spec: &Spec) -> Result<Value, Error> {
             _ => {}
         }
     }
-    // On OpenShift, unset the gateway's UID and fsGroup as the chart's own
-    // OpenShift install does, so restricted-v2 assigns the namespace's first
-    // UID and group.
-    if spec.settings.runtime.provider == crate::config::ComputeDriver::OpenShift {
+    // On OpenShift, unset the gateway's UID and fsGroup, and the shared
+    // supervisor's UID, group, and fsGroup, as the chart's OpenShift overlay
+    // (ci/values-openshift-scc.yaml) does, so restricted-v2 assigns the
+    // namespace's first UID and group. The chart renders the shared
+    // supervisor only when spec.gateway.config selects
+    // supervisor_topology = "gateway". Once the chart handles OpenShift's IDs
+    // itself (NVIDIA/OpenShell#5483), these values go and the target stays.
+    if matches!(
+        spec.settings.target,
+        crate::config::ManagedTarget::OpenShift(_)
+    ) {
         values["securityContext"] = json!({"runAsUser": null});
         values["podSecurityContext"] = json!({"fsGroup": null});
-    }
-    if !target.image_pull_secrets.is_empty() {
-        values["imagePullSecrets"] = json!(
-            target
-                .image_pull_secrets
-                .iter()
-                .map(|name| json!({"name": name}))
-                .collect::<Vec<_>>()
-        );
-        values["gatewayConfig"]["openshell.drivers.kubernetes"]["image_pull_secrets"] =
-            json!(target.image_pull_secrets);
+        values["supervisor"]["podSecurityContext"] =
+            json!({"runAsUser": null, "runAsGroup": null, "fsGroup": null});
     }
     // An existing issuer's settings are authored in OpenShell's OIDC table,
     // which passes through below; its CA comes from the user's ConfigMap.
@@ -158,7 +167,7 @@ pub(crate) fn literal(value: &str) -> String {
 }
 
 pub(crate) fn configure(graph: &mut Value, spec: &Spec) -> Result<(), Error> {
-    let target = spec.settings.kubernetes.as_ref().ok_or(Error::State(
+    let target = spec.settings.cluster().ok_or(Error::State(
         "managed Kubernetes gateway settings are missing",
     ))?;
     graph["terraform"]["required_providers"]["helm"] = json!({

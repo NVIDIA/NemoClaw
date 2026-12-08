@@ -5,7 +5,7 @@ use super::{FileRef, SecretRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Existing-cluster target for a managed development gateway: an explicit kubeconfig and context, or, with both omitted, the service account of the pod that runs NemoClaw. The SDK does not create a cluster or select an ambient context. Agent Sandbox and a default StorageClass are platform prerequisites that the SDK does not check. `runtime.provider: openshift` selects the OpenShift profile.
+/// An existing cluster for a managed gateway, reached with an explicit kubeconfig and context or, with both omitted, the service account of the pod that runs NemoClaw. The SDK does not create a cluster or select an ambient context. Agent Sandbox, and a default StorageClass unless dataStorageClass names another, are platform prerequisites that the SDK does not check. Without expose, NemoClaw reaches the gateway through a port forward on a free local port for each command, so the document names no port.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ManagedKubernetes {
@@ -34,25 +34,84 @@ pub struct ManagedKubernetes {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(length(max = 32))]
     pub environment: Vec<String>,
-    /// Names of caller-managed registry Secrets in this deployment's namespace, used by gateway/helper and sandbox pods. Values stay in Kubernetes; NemoClaw does not create, read, rotate, or remove these Secrets. Provision them in the namespace before the first apply, or after the SDK creates it, before its pods need to pull images.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[schemars(length(max = 32))]
-    pub image_pull_secrets: Vec<String>,
-    /// How clients outside the cluster reach the gateway. With it, `endpoint` is the address they dial and the gateway certificate names its host. NemoClaw's own commands still forward a free local port to the gateway pod. Whether a Service or a Route publishes the gateway, and the Service's type, are fixed after the first successful plan.
+    /// How clients outside the cluster reach the gateway: the endpoint they dial, and the Service or Route that publishes it. The gateway certificate names the endpoint's host. NemoClaw's own commands still forward a free local port to the gateway pod. The endpoint, whether a Service or a Route publishes the gateway, and the Service's type are fixed after the first plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "KubernetesExpose")]
     pub expose: Option<KubernetesExpose>,
+    /// StorageClass of the gateway's data volume, which holds its SQLite database; omit to use the cluster's default StorageClass. Use a block-backed class: SQLite runs in write-ahead-log mode, which NFS and other network filesystems do not support. The SDK does not check that the class exists: with a missing class, the volume's claim stays pending and apply fails when Helm's wait times out. Fixed after the first plan, because the claim keeps the class it was created with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String", length(min = 1, max = 253))]
+    pub data_storage_class: Option<String>,
+    /// CPU and memory for the gateway container, which the chart's resources take as written. Omitted, the gateway requests 250m CPU and 256Mi and is limited to 1 CPU and 2Gi, which fit 256 sandboxes. Set, it replaces all four, and a quantity it leaves out takes Kubernetes' default: a namespace LimitRange's, or for a request, its limit. A change restarts the gateway, and its sandboxes keep running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "GatewayResources")]
+    pub resources: Option<GatewayResources>,
 }
 
-/// Publication of a managed Kubernetes gateway's endpoint, through exactly one of `service` and `route`.
+/// A Kubernetes container's CPU and memory requests and limits.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GatewayResources {
+    /// What the scheduler reserves for the gateway on its node. Each request must not exceed its limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "GatewayResourceList")]
+    pub requests: Option<GatewayResourceList>,
+    /// The most the gateway may use: Kubernetes throttles its CPU at the CPU limit, and restarts it after it exceeds the memory limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "GatewayResourceList")]
+    pub limits: Option<GatewayResourceList>,
+}
+
+/// Quantities of CPU and memory.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GatewayResourceList {
+    /// CPU in cores with up to three decimals, such as "1" or "0.5", or in millicores, such as 250m. Quote cores: YAML reads an unquoted 1 or 0.5 as a number.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
+    pub cpu: Option<String>,
+    /// Memory in whole mebibytes or gibibytes, such as 512Mi or 2Gi. Kubernetes reads a lowercase m as thousandths of a byte.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "String")]
+    pub memory: Option<String>,
+}
+
+impl GatewayResourceList {
+    /// Millicores of a CPU quantity the schema accepted.
+    pub(crate) fn millicores(&self) -> Option<u64> {
+        let cpu = self.cpu.as_deref()?;
+        if let Some(millicores) = cpu.strip_suffix('m') {
+            return millicores.parse().ok();
+        }
+        let (cores, fraction) = cpu.split_once('.').unwrap_or((cpu, ""));
+        let fraction: u64 = format!("{fraction:0<3}").parse().ok()?;
+        cores
+            .parse::<u64>()
+            .ok()?
+            .checked_mul(1000)?
+            .checked_add(fraction)
+    }
+    /// Mebibytes of a memory quantity the schema accepted.
+    pub(crate) fn mebibytes(&self) -> Option<u64> {
+        let memory = self.memory.as_deref()?;
+        match memory.strip_suffix("Gi") {
+            Some(gibibytes) => gibibytes.parse::<u64>().ok()?.checked_mul(1024),
+            None => memory.strip_suffix("Mi")?.parse().ok(),
+        }
+    }
+}
+
+/// Publication of a managed cluster gateway's endpoint, through exactly one of `service` and `route`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KubernetesExpose {
+    /// The address clients outside the cluster dial: `https://HOST:PORT`, with a lowercase DNS name or IPv4 address and an explicit nonzero port, and no path. The gateway certificate names its host.
+    pub endpoint: String,
     /// The gateway chart's own Service, which publishes the endpoint's port and forwards it to the gateway pod. TLS and client certificates pass through to the gateway unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "ExposureService")]
     pub service: Option<ExposureService>,
-    /// The gateway chart's own OpenShift Route, which publishes the endpoint's host through the cluster's router and passes TLS through to the gateway by SNI, so TLS and client certificates reach the gateway unchanged. The endpoint's host is a DNS name, since clients send no SNI host name for an IP address, and its port is the one the router serves. Requires `runtime.provider: openshift`.
+    /// The gateway chart's own OpenShift Route, which publishes the endpoint's host through the cluster's router and passes TLS through to the gateway by SNI, so TLS and client certificates reach the gateway unchanged. The endpoint's host is a DNS name, since clients send no SNI host name for an IP address, and its port is the one the router serves. Only the openshift target takes it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "ExposureRoute")]
     pub route: Option<ExposureRoute>,
@@ -77,7 +136,7 @@ pub struct ExposureRoute {
     pub annotations: BTreeMap<String, String>,
 }
 
-/// The Service that publishes a managed Kubernetes gateway.
+/// The Service that publishes a managed cluster gateway.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExposureService {
@@ -103,7 +162,7 @@ impl ExposureServiceType {
     }
 }
 
-/// Authentication provisioned for a managed Kubernetes gateway.
+/// Authentication provisioned for a managed cluster gateway.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct KubernetesAuthentication {

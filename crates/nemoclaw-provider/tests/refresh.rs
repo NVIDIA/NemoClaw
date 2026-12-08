@@ -21,6 +21,13 @@ impl Backend for Fixture {
         panic!("refresh cannot delete")
     }
 }
+/// The inputs an inference registration checks when planning, besides the
+/// server's endpoint.
+const INFERENCE_INPUTS: [(&str, &str); 2] = [
+    ("api", "openai-completions"),
+    ("binaries_json", r#"["/usr/bin/curl"]"#),
+];
+
 fn row() -> Row {
     [
         ("id", "physical"),
@@ -73,7 +80,8 @@ async fn kubernetes_storage_absence_and_destroy_preserve_its_binding() {
 async fn teardown_does_not_resume_incomplete_retained_kubernetes_storage() {
     use nemoclaw_sdk::{compile, config::Document};
     let document = Document::parse(
-        include_bytes!("../../../examples/kubernetes/managed-development.yaml").as_slice(),
+        include_bytes!("../../../examples/platforms/kubernetes/managed-development.yaml")
+            .as_slice(),
     )
     .unwrap();
     let generations = ["kubernetes_storage", "kubernetes_gateway"]
@@ -131,13 +139,18 @@ async fn omitted_optional_computed_values_get_defaults_when_the_proposed_value_i
     let resource = ResourceAdapter::new(
         support::definition(
             "inference",
-            &["name", "endpoint", "credential_env"],
+            &["name", "endpoint", "credential_env", "api", "binaries_json"],
             &["endpoint", "credential_env"],
         ),
         Arc::new(Fixture(Ok(None))),
     );
     let config = State::from([
         ("name".into(), Value::Value("inference".into())),
+        ("api".into(), Value::Value(INFERENCE_INPUTS[0].1.into())),
+        (
+            "binaries_json".into(),
+            Value::Value(INFERENCE_INPUTS[1].1.into()),
+        ),
         (
             "endpoint".into(),
             Value::Value("https://example.test/v1".into()),
@@ -202,7 +215,7 @@ async fn failed_and_partial_observations_retain_protocol_state() {
     partial.remove("id");
     let mut foreign = row();
     foreign.insert("owner".into(), "someone-else".into());
-    for kind in ["workspace", "inference", "web_search", "sandbox", "agent"] {
+    for kind in ["workspace", "inference", "api", "sandbox", "agent"] {
         for observation in [
             Err(ObservationError::Transport),
             Ok(Some(partial.clone())),
@@ -225,7 +238,7 @@ async fn failed_and_partial_observations_retain_protocol_state() {
 
 #[tokio::test]
 async fn confirmed_absence_reconciles_reconstructible_objects_but_preserves_retained_bindings() {
-    for kind in ["workspace", "inference", "web_search", "sandbox", "agent"] {
+    for kind in ["workspace", "inference", "api", "sandbox", "agent"] {
         for destroying in [false, true] {
             let resource = ResourceAdapter::new(
                 support::definition(kind, &["name", "owner", "generation"], &[]),
@@ -240,7 +253,7 @@ async fn confirmed_absence_reconciles_reconstructible_objects_but_preserves_reta
                 .read(&mut diagnostics, prior.clone(), Value::Null, Value::Null)
                 .await;
             // Explicit teardown accepts a confirmed-absent workspace.
-            if matches!(kind, "inference" | "web_search" | "sandbox" | "agent")
+            if matches!(kind, "inference" | "api" | "sandbox" | "agent")
                 || (destroying && kind == "workspace")
             {
                 assert!(result.is_none());
@@ -373,12 +386,30 @@ async fn immediate_exit_establishes_state_and_restart_preserves_identity() {
 
 #[tokio::test]
 async fn reconstructible_resources_plan_replacement_and_deletion_without_teardown_mode() {
-    for kind in ["workspace", "inference", "web_search", "sandbox", "agent"] {
+    for kind in ["workspace", "inference", "api", "sandbox", "agent"] {
+        // Credential resources plan only with the inputs they validate.
+        let inputs: &[(&'static str, &str)] = match kind {
+            "api" => &[
+                ("endpoints_json", r#"["https://api.example.com"]"#),
+                ("credential_env", "EXAMPLE_KEY"),
+                ("binaries_json", r#"["/usr/bin/curl"]"#),
+            ],
+            "inference" => &[
+                INFERENCE_INPUTS[0],
+                INFERENCE_INPUTS[1],
+                ("endpoint", "https://example.test/v1"),
+            ],
+            _ => &[],
+        };
+        let mut fields = vec!["name", "owner", "generation"];
+        fields.extend(inputs.iter().map(|(field, _)| *field));
         let resource = ResourceAdapter::new(
-            support::definition(kind, &["name", "owner", "generation"], &[]),
+            support::definition(kind, &fields, &[]),
             Arc::new(Fixture(Ok(None))),
         );
-        let prior = state(row());
+        let mut prior = row();
+        prior.extend(inputs.iter().map(|(k, v)| ((*k).into(), (*v).into())));
+        let prior = state(prior);
         let mut changed = prior.clone();
         changed.insert("name".into(), Value::Value("replacement".into()));
         let mut diagnostics = Diagnostics::default();
@@ -392,7 +423,7 @@ async fn reconstructible_resources_plan_replacement_and_deletion_without_teardow
                 Value::Null,
             )
             .await;
-        let reconstructible = matches!(kind, "inference" | "web_search" | "sandbox" | "agent");
+        let reconstructible = matches!(kind, "inference" | "api" | "sandbox" | "agent");
         assert_eq!(result.is_some(), reconstructible, "{kind}");
         assert_eq!(diagnostics.errors.is_empty(), reconstructible, "{kind}");
         if let Some((_, _, replacements)) = result {
@@ -456,11 +487,17 @@ async fn retained_replacement_refusal_names_the_resource_and_changed_fields() {
 #[tokio::test]
 async fn changing_from_cluster_to_external_inference_replaces_the_owned_profile() {
     let resource = ResourceAdapter::new(
-        support::definition("inference", &["endpoint", "cluster_source"], &[]),
+        support::definition(
+            "inference",
+            &["endpoint", "cluster_source", "api", "binaries_json"],
+            &[],
+        ),
         Arc::new(Fixture(Ok(None))),
     );
     let prior = state(Row::from([
         ("id".into(), "owned/profile/1".into()),
+        ("api".into(), INFERENCE_INPUTS[0].1.into()),
+        ("binaries_json".into(), INFERENCE_INPUTS[1].1.into()),
         ("endpoint".into(), "http://model.agents.svc:8000/v1".into()),
         ("cluster_source".into(), "owned-cluster-storage".into()),
     ]));
@@ -509,11 +546,12 @@ async fn changing_from_cluster_to_external_inference_replaces_the_owned_profile(
         .await
         .unwrap();
     assert!(diagnostics.errors.is_empty(), "{diagnostics:?}");
-    // The derived registration name and sandbox variable are computed, not
-    // configured.
+    // The derived registration name and sandbox variable, and the credential
+    // digest, are computed, not configured.
     let mut planned = planned;
     planned.remove("registration");
     planned.remove("sandbox_env");
+    planned.remove("credential_digest");
     assert_eq!(
         planned, prior,
         "an explicit unchanged cluster source remains bound"
@@ -526,13 +564,22 @@ async fn removing_credential_reference_plans_unauthenticated_replacement() {
     let resource = ResourceAdapter::new(
         support::definition(
             "inference",
-            &["credential_env", "credential_source"],
+            &[
+                "credential_env",
+                "credential_source",
+                "endpoint",
+                "api",
+                "binaries_json",
+            ],
             &["credential_env"],
         ),
         Arc::new(Fixture(Ok(None))),
     );
     let prior = state(Row::from([
         ("id".into(), "registration".into()),
+        ("endpoint".into(), "https://example.test/v1".into()),
+        ("api".into(), INFERENCE_INPUTS[0].1.into()),
+        ("binaries_json".into(), INFERENCE_INPUTS[1].1.into()),
         ("credential_env".into(), "API_KEY".into()),
         ("credential_source".into(), String::new()),
     ]));

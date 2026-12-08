@@ -43,10 +43,23 @@ enum Action {
         #[arg(long)]
         actual: PathBuf,
     },
-    /// Select explicitly supported release tags for a monitoring matrix.
+    /// Select the latest published stable v0.1 patch for monitoring.
     ReleaseMonitorPlan {
         #[arg(long)]
-        supported: PathBuf,
+        releases: PathBuf,
+    },
+    /// Print the versions and digests that a deployment of the release uses.
+    ReleasePins {
+        #[arg(long)]
+        versions: PathBuf,
+        #[arg(long)]
+        inventory: PathBuf,
+        #[arg(long)]
+        tag: String,
+        /// Directory of the release's verified agent .metadata.json bundles.
+        #[cfg(feature = "sdk")]
+        #[arg(long)]
+        agent_metadata: Option<PathBuf>,
     },
     /// Validate the candidate's inert image catalog with the trusted controller.
     ReleaseCatalog {
@@ -60,7 +73,10 @@ enum Action {
     /// Check public release metadata and immutable monitoring inputs.
     ReleaseMonitorVerify {
         #[arg(long)]
-        supported: PathBuf,
+        release_id: u64,
+        /// Local gate.json after verification of the tag workflow attestation.
+        #[arg(long)]
+        receipt: PathBuf,
         #[arg(long)]
         tag: String,
         #[arg(long)]
@@ -69,6 +85,19 @@ enum Action {
         inventory: PathBuf,
         #[arg(long)]
         sboms: PathBuf,
+    },
+    /// Print the support section that opens the release notes of TAG, with
+    /// repository links at the tag, or check that a release body carries it.
+    #[cfg(feature = "sdk")]
+    ReleaseNotes {
+        #[arg(long)]
+        tag: String,
+        /// The checkout of the tagged revision.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// A release body to check for the section instead of printing it.
+        #[arg(long)]
+        check: Option<PathBuf>,
     },
     /// Render repository Markdown into Fern pages and check local links.
     #[cfg(feature = "sdk")]
@@ -102,6 +131,13 @@ enum Action {
         #[arg(long)]
         prebuilt: bool,
     },
+    /// Record the hashes of a bundle's files in its manifest after signing
+    /// changed them, leaving the rest of the manifest as it was.
+    #[cfg(feature = "sdk")]
+    Reseal {
+        /// The bundle directory, such as `dist/PLATFORM`.
+        directory: PathBuf,
+    },
     /// Run this platform's `CI / Bundle` steps, or one named step.
     ///
     /// Build this command without default features (`cargo ci`), so it can
@@ -120,7 +156,7 @@ enum Action {
         /// Print the selected steps and their plan as JSON without running checks.
         #[arg(long, conflicts_with_all = ["step", "partition", "archive_file", "images", "images_commit", "hcl_cases"])]
         dry_run: bool,
-        /// Nextest partition for an explicitly selected contract or integration run (for example slice:1/2).
+        /// Nextest partition for an explicitly selected test, contract, or integration run (for example slice:1/2).
         #[arg(long)]
         partition: Option<String>,
         /// Run contract, integration, or live tests from a nextest archive instead of compiling them.
@@ -249,7 +285,9 @@ enum FernAction {
         #[arg(long)]
         url: String,
     },
-    /// Publish main and v1 from a tagged v1 release; needs FERN_TOKEN.
+    /// Publish only the v1 Product to official staging; needs FERN_TOKEN.
+    Staging,
+    /// Publish only the v1 Product from a final v1 release tag; needs FERN_TOKEN.
     Public,
 }
 #[derive(Subcommand)]
@@ -295,6 +333,11 @@ enum ImageAction {
         /// answer the registry's token challenge.
         #[arg(long)]
         registry: bool,
+        /// With --registry, the exact bytes of IMAGE's index when the registry
+        /// holds only the platforms it lists, as `docker buildx imagetools
+        /// create --dry-run` prints it, without the final newline.
+        #[arg(long, requires = "registry")]
+        root: Option<PathBuf>,
         /// Where to write the bundle; refuses an existing file.
         #[arg(long)]
         output: PathBuf,
@@ -313,6 +356,9 @@ struct Pins {
     #[cfg(feature = "sdk")]
     #[serde(rename = "helmProvider")]
     helm_provider: String,
+    #[cfg(feature = "sdk")]
+    #[serde(rename = "openshellNotices")]
+    openshell_notices: BTreeMap<String, Artifact>,
     platforms: std::collections::BTreeMap<String, std::collections::BTreeMap<String, Artifact>>,
     /// Pinned OpenShell images; the Docker live tests pull these.
     #[serde(default)]
@@ -400,7 +446,12 @@ fn target(platform: &str) -> Result<&'static str> {
 /// resolves features for every bundle package either way, so that a part of
 /// the bundle compiles its dependencies as the whole bundle does and reuses
 /// their cached builds.
-fn build(executables: &[&str], target: &str, configure: &dyn Fn(&mut Command)) -> Result<()> {
+fn build(
+    executables: &[&str],
+    target: &str,
+    version: &str,
+    configure: &dyn Fn(&mut Command),
+) -> Result<()> {
     let root = std::env::current_dir()?;
     let mut command = cargo();
     configure(&mut command);
@@ -421,6 +472,7 @@ fn build(executables: &[&str], target: &str, configure: &dyn Fn(&mut Command)) -
     command
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env("CARGO_TARGET_DIR", root.join("target"))
+        .env("NEMOCLAW_BUNDLE_VERSION", version)
         .env(
             "RUSTFLAGS",
             format!("--remap-path-prefix={}=/workspace", root.display()),
@@ -460,29 +512,44 @@ async fn bundle(pins: &Pins, platform: &str, prebuilt: bool) -> Result<()> {
             .ok_or("missing Helm provider platform pin")?,
     )
     .await?;
-    let version = nemoclaw_build::BUILDER_SOURCE_VERSION.to_owned();
-    nemoclaw_build::verify_source_version(&version, &sources()?)?;
+    let source = nemoclaw_build::BUILDER_SOURCE_VERSION;
+    nemoclaw_build::verify_source_version(source, &sources()?)?;
+    // Prebuilt parts carry the version compiled into their CLI, which a later
+    // attempt of the run that assembles them keeps.
+    let version = match fs::read_to_string(nemoclaw_build::BUNDLE_VERSION_FILE) {
+        Ok(recorded) if prebuilt => {
+            let recorded = recorded.trim().to_owned();
+            if recorded.is_empty()
+                || !recorded
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            {
+                return Err(format!("invalid recorded bundle version {recorded:?}").into());
+            }
+            recorded
+        }
+        _ => nemoclaw_build::bundle_version(Path::new("."), source)?,
+    };
     let target = target(platform)?;
     if !prebuilt {
-        build(&[], target, &|_| {})?;
+        build(&[], target, &version, &|_| {})?;
     }
-    nemoclaw_build::verify_source_version(&version, &sources()?)?;
+    nemoclaw_build::verify_source_version(source, &sources()?)?;
     fs::create_dir_all("dist")?;
     let temporary = tempfile::tempdir_in("dist")?;
     let root = temporary.path();
     fs::create_dir_all(root.join("bin"))?;
     fs::create_dir_all(root.join("libexec"))?;
-    let openshell =
-        format!("providers/registry.opentofu.org/nvidia/openshell/{version}/{platform}");
+    let openshell = format!("providers/nvidia.github.io/nemoclaw/openshell/{version}/{platform}");
     fs::create_dir_all(root.join(&openshell))?;
-    let fabric = format!("providers/registry.opentofu.org/nvidia/fabric/{version}/{platform}");
+    let fabric = format!("providers/nvidia.github.io/nemoclaw/fabric/{version}/{platform}");
     fs::create_dir_all(root.join(&fabric))?;
     // The vllm, ollama, and host providers build from the nemoclaw-provider package.
-    let vllm = format!("providers/registry.opentofu.org/nvidia/vllm/{version}/{platform}");
+    let vllm = format!("providers/nvidia.github.io/nemoclaw/vllm/{version}/{platform}");
     fs::create_dir_all(root.join(&vllm))?;
-    let ollama = format!("providers/registry.opentofu.org/nvidia/ollama/{version}/{platform}");
+    let ollama = format!("providers/nvidia.github.io/nemoclaw/ollama/{version}/{platform}");
     fs::create_dir_all(root.join(&ollama))?;
-    let host = format!("providers/registry.opentofu.org/nvidia/host/{version}/{platform}");
+    let host = format!("providers/nvidia.github.io/nemoclaw/host/{version}/{platform}");
     fs::create_dir_all(root.join(&host))?;
     let extension = if platform.starts_with("windows") {
         ".exe"
@@ -538,6 +605,29 @@ async fn bundle(pins: &Pins, platform: &str, prebuilt: bool) -> Result<()> {
         .files
         .insert(tofu.clone(), bundle::hash_file(&root.join(tofu))?);
     fs::create_dir_all(root.join("licenses"))?;
+    // OpenShell publishes its CLI only for the platforms versions.json pins it on.
+    if let Some(pin) = pins
+        .platforms
+        .get(platform)
+        .and_then(|p| p.get("openshell"))
+    {
+        let archive = download(pin).await?;
+        // Extract apart from libexec, so the archive cannot replace libexec/tofu.
+        let unpacked = tempfile::tempdir()?;
+        let binary = nemoclaw_build::ci::install_openshell(&archive, &unpacked.path().join("cli"))?;
+        let name = "libexec/openshell";
+        fs::copy(binary, root.join(name))?;
+        manifest
+            .files
+            .insert(name.into(), bundle::hash_file(&root.join(name))?);
+        for (name, pin) in &pins.openshell_notices {
+            let path = format!("licenses/{name}");
+            fs::write(root.join(&path), download(pin).await?)?;
+            manifest
+                .files
+                .insert(path.clone(), bundle::hash_file(&root.join(path))?);
+        }
+    }
     let license = "licenses/OpenTofu-LICENSE";
     fs::write(
         root.join(license),
@@ -567,7 +657,7 @@ async fn bundle(pins: &Pins, platform: &str, prebuilt: bool) -> Result<()> {
             platform,
         )?);
     nemoclaw_build::schema::add_to_bundle(root, &mut manifest)?;
-    nemoclaw_build::verify_source_version(&version, &sources()?)?;
+    nemoclaw_build::verify_source_version(source, &sources()?)?;
     fs::write(
         root.join("manifest.json"),
         serde_json::to_vec_pretty(&manifest)?,
@@ -583,9 +673,40 @@ async fn bundle(pins: &Pins, platform: &str, prebuilt: bool) -> Result<()> {
     );
     Ok(())
 }
+/// Signing changes a bundle's executables, and `Bundle::open` refuses files
+/// whose hashes differ from the manifest's.
+#[cfg(feature = "sdk")]
+fn reseal(directory: &Path) -> Result<()> {
+    let path = directory.join("manifest.json");
+    let mut manifest: Manifest = serde_json::from_slice(&fs::read(&path)?)?;
+    for (name, digest) in &mut manifest.files {
+        *digest = bundle::hash_file(&directory.join(name))?;
+    }
+    fs::write(&path, serde_json::to_vec_pretty(&manifest)?)?;
+    Ok(())
+}
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Action::ReleasePins {
+        versions,
+        inventory,
+        tag,
+        #[cfg(feature = "sdk")]
+        agent_metadata,
+    } = &cli.command
+    {
+        let pins =
+            nemoclaw_build::release_pins::pins(&fs::read(versions)?, &fs::read(inventory)?, tag)?;
+        #[cfg(feature = "sdk")]
+        let pins = if let Some(directory) = agent_metadata {
+            nemoclaw_build::release_pins::with_agent_metadata(&pins, directory)?
+        } else {
+            pins
+        };
+        println!("{pins}");
+        return Ok(());
+    }
     if let Action::ReleaseCatalog {
         catalog,
         candidate_revision,
@@ -596,8 +717,8 @@ async fn main() -> Result<()> {
         println!("{}", serde_json::to_string(&catalog)?);
         return Ok(());
     }
-    if let Action::ReleaseMonitorPlan { supported } = &cli.command {
-        match assessment_cli::monitor_plan(supported) {
+    if let Action::ReleaseMonitorPlan { releases } = &cli.command {
+        match assessment_cli::monitor_plan(releases) {
             Ok(releases) => println!("{}", serde_json::json!({"include":releases})),
             Err(error) => {
                 eprintln!("{error}");
@@ -607,16 +728,26 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if let Action::ReleaseMonitorVerify {
-        supported,
+        release_id,
+        receipt,
         tag,
         release_metadata,
         inventory,
         sboms,
     } = &cli.command
     {
-        let verified =
-            assessment_cli::monitor_verify(supported, tag, release_metadata, inventory, sboms)
-                .is_ok();
+        let verification = assessment_cli::monitor_verify(
+            *release_id,
+            tag,
+            release_metadata,
+            receipt,
+            inventory,
+            sboms,
+        );
+        if let Err(error) = &verification {
+            eprintln!("{error}");
+        }
+        let verified = verification.is_ok();
         println!(
             "{}",
             serde_json::json!({"verified":verified,"publication_authorized":false})
@@ -665,6 +796,16 @@ async fn main() -> Result<()> {
         std::process::exit(assessment_cli::exit_code(assessment.status));
     }
     #[cfg(feature = "sdk")]
+    if let Action::ReleaseNotes { tag, root, check } = &cli.command {
+        use nemoclaw_build::release_notes;
+        let section = release_notes::support(root, tag)?;
+        match check {
+            Some(body) => release_notes::check(&fs::read_to_string(body)?, &section, tag)?,
+            None => print!("{section}"),
+        }
+        return Ok(());
+    }
+    #[cfg(feature = "sdk")]
     if let Action::Docs { check, revision } = cli.command {
         return nemoclaw_build::docs::generate(Path::new("."), check, revision.as_deref());
     }
@@ -685,9 +826,14 @@ async fn main() -> Result<()> {
                 pull_request,
                 url,
             } => fern::comment(&repository, pull_request, &url),
+            FernAction::Staging => fern::staging(root),
             FernAction::Public => fern::public(root, &fern::Release::from_environment()),
         }
         .map_err(Into::into);
+    }
+    #[cfg(feature = "sdk")]
+    if let Action::Reseal { directory } = &cli.command {
+        return reseal(directory);
     }
     #[cfg(feature = "sdk")]
     if let Action::Schema { check } = cli.command {
@@ -709,6 +855,7 @@ async fn main() -> Result<()> {
                 targets,
             } => {
                 nemoclaw_build::images::fetch_sources(root).await?;
+                nemoclaw_build::images::check_image_store()?;
                 let cache = gha_cache.map(|scope| nemoclaw_build::images::GhaCache {
                     scope,
                     save: save_gha_cache,
@@ -731,16 +878,30 @@ async fn main() -> Result<()> {
                 image,
                 registry: false,
                 output,
+                ..
             } => nemoclaw_build::images::export_metadata(&image, &output),
             ImageAction::ExportMetadata {
                 image,
                 registry: true,
+                root,
                 output,
             } => {
                 let credentials = std::env::var("NEMOCLAW_REGISTRY_USERNAME")
                     .ok()
                     .zip(std::env::var("NEMOCLAW_REGISTRY_PASSWORD").ok());
-                let bundle = nemoclaw_build::images::registry_metadata(&image, credentials).await?;
+                let bundle = match root {
+                    Some(root) => {
+                        let root = std::fs::read(&root)
+                            .map_err(|error| format!("cannot read {}: {error}", root.display()))?;
+                        nemoclaw_build::images::unpushed_registry_metadata(
+                            &image,
+                            &root,
+                            credentials,
+                        )
+                        .await?
+                    }
+                    None => nemoclaw_build::images::registry_metadata(&image, credentials).await?,
+                };
                 nemoclaw_build::images::write_bundle(&bundle, &output)
             }
         }
@@ -859,8 +1020,10 @@ async fn main() -> Result<()> {
                 .map(str::to_owned)
                 .collect()
         });
-        if partition.is_some() && !matches!(step.as_deref(), Some("contract" | "integration")) {
-            return Err("--partition requires ci contract or integration".into());
+        if partition.is_some()
+            && !matches!(step.as_deref(), Some("test" | "contract" | "integration"))
+        {
+            return Err("--partition requires ci test, contract, or integration".into());
         }
         if archive_file.is_some()
             && !matches!(
@@ -960,13 +1123,19 @@ async fn main() -> Result<()> {
     }
     match cli.command {
         #[cfg(feature = "sdk")]
-        Action::Schema { .. } | Action::Docs { .. } | Action::Fern { .. } => {
+        Action::Schema { .. }
+        | Action::Docs { .. }
+        | Action::Fern { .. }
+        | Action::ReleaseNotes { .. } => {
             unreachable!("documentation generation returned before build tool checks")
         }
+        #[cfg(feature = "sdk")]
+        Action::Reseal { .. } => unreachable!("resealing returned before build tool checks"),
         Action::Ci { .. }
         | Action::ReleaseGate(..)
         | Action::ReleaseVerifyPromotion { .. }
         | Action::ReleaseMonitorPlan { .. }
+        | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }
         | Action::ReleaseMonitorVerify { .. }
         | Action::ReleaseAssess { .. }

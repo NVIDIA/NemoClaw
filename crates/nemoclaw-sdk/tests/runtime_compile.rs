@@ -235,6 +235,8 @@ fn omitted_docker_model_limits_use_independent_defaults() {
 #[test]
 fn docker_model_update_policy_does_not_change_runtime_resources() {
     for input in [
+        include_str!("../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml"),
+        include_str!("../../nemoclaw-e2e/cases/docker-openclaw-llama-cpp.yaml"),
         include_str!("fixtures/config/spark.yaml"),
         include_str!("fixtures/config/managed-ollama.yaml"),
     ] {
@@ -263,9 +265,11 @@ fn docker_model_update_policy_does_not_change_runtime_resources() {
 
 #[test]
 fn multiple_services_share_image_acquisition_without_custom_capacity_gates() {
-    let document =
-        Document::parse(include_bytes!("../../../examples/spark/two-models.yaml").as_slice())
-            .unwrap();
+    let document = Document::parse(
+        include_bytes!("../../../examples/platforms/docker/vllm/dgx-spark/two-models.yaml")
+            .as_slice(),
+    )
+    .unwrap();
     let generations: Generations = [
         "workspace",
         "provider",
@@ -433,6 +437,8 @@ fn caller_volumes_remain_external_through_changes_restore_and_recreation() {
     ]}});
     let mut value = serde_json::to_value(baseline).unwrap();
     value["spec"]["sandboxes"]["assistant"]["driverConfig"] = mounts.clone();
+    value["spec"]["gateway"]["config"]["openshell.drivers.docker"] =
+        json!({"allow_driver_config": true});
     let baseline = Document::parse(value.to_string().as_bytes()).unwrap();
     value["spec"]["sandboxes"]["assistant"]["agent"]["tools"] =
         json!({"enabled": ["fixture-shell"]});
@@ -513,8 +519,8 @@ fn remote_service_is_independent_of_the_external_sandbox_gateway() {
     let document =
         Document::parse(include_bytes!("fixtures/config/spark.yaml").as_slice()).unwrap();
     let mut value = serde_json::to_value(document).unwrap();
-    value["spec"]["gateway"] = json!({"management":"external","endpoint":"http://127.0.0.1:17670"});
-    value["spec"]["gateway"]["runtime"]["provider"] = json!("podman");
+    value["spec"]["gateway"] = json!({"management":"external","endpoint":"http://127.0.0.1:17670",
+        "target":{"podman":{}}});
     value["spec"]["services"]["qwen"]["placement"] =
         json!({"engine":"ssh://operator@gpu-box","networkCIDR":"172.30.119.0/24"});
     value["spec"]["services"]["qwen"]["publication"] =
@@ -548,7 +554,10 @@ fn remote_service_is_independent_of_the_external_sandbox_gateway() {
         "http://10.0.0.8:18888/v1"
     );
     let mut changed_gateway = document.clone();
-    *changed_gateway.spec.gateway.endpoint_mut() = "http://127.0.0.1:17999".into();
+    let nemoclaw_sdk::config::Gateway::External(gateway) = &mut changed_gateway.spec.gateway else {
+        panic!("expected an external gateway");
+    };
+    gateway.endpoint = "http://127.0.0.1:17999".into();
     let original_targets = runtime_targets(&document, &generations).unwrap();
     let changed_targets = runtime_targets(&changed_gateway, &generations).unwrap();
     let by_address = |targets: Vec<nemoclaw_sdk::compile::Target>| {
@@ -695,9 +704,10 @@ fn gateway_readiness_observes_the_exact_docker_provider_container() {
             .starts_with("http://127.0.0.1:")
     );
     assert_eq!(readiness["owner"], document.metadata.uid);
-    let podman =
-        Document::parse(include_bytes!("../../../examples/managed-podman.yaml").as_slice())
-            .unwrap();
+    let podman = Document::parse(
+        include_bytes!("../../../examples/platforms/podman/managed-podman.yaml").as_slice(),
+    )
+    .unwrap();
     let graph = compile_runtime(&podman, &generations, "0.1.0").unwrap();
     assert!(
         graph["data"]
@@ -723,9 +733,10 @@ fn local_gateway_specifications_carry_the_sdk_image_pin() {
             .unwrap()
             .values
     };
+    let name = format!("{}-gateway", document.workspace());
     let mut gateway: nemoclaw_sdk::backend::Row = [
-        ("name", "nc-68d203b0c7e6083f-gateway"),
-        ("owner", "302ff5e1-088d-42ce-959f-4ff4c3570c13"),
+        ("name", name.as_str()),
+        ("owner", document.metadata.uid.as_str()),
         ("generation", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
         ("compute_driver", "docker"),
         ("engine", "unix:///var/run/docker.sock"),
@@ -736,17 +747,30 @@ fn local_gateway_specifications_carry_the_sdk_image_pin() {
     .into_iter()
     .map(|(name, value)| (name.into(), value.into()))
     .collect();
+    // The gateway records the OpenShell telemetry setting this compilation decided.
+    let telemetry = managed::gateway_telemetry_enabled();
+    gateway.insert(managed::TELEMETRY_ATTRIBUTE.into(), telemetry.to_string());
     assert_eq!(values(managed::GATEWAY_KIND), &gateway);
-    let settings = r#""gateway":{"runtime":{"provider":"docker"},"endpoint":"http://127.0.0.1:17681","engine":"unix:///var/run/docker.sock","networkCIDR":"172.30.110.0/24"}"#;
+    let settings = r#""gateway":{"target":{"docker":{"engine":"unix:///var/run/docker.sock","port":17681,"networkCIDR":"172.30.110.0/24"}}}"#;
     let spec = managed::Spec::from_gateway_row(managed::GATEWAY_KIND, &gateway).unwrap();
+    let spec: Value = serde_json::from_str(&spec.json().unwrap()).unwrap();
+    let target: Value = serde_json::from_str(&format!("{{{settings}}}")).unwrap();
     assert_eq!(
-        spec.json().unwrap(),
-        format!(
-            r#"{{"layout":2,"kind":"managed_gateway","name":"nc-68d203b0c7e6083f-gateway","owner":"302ff5e1-088d-42ce-959f-4ff4c3570c13","generation":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",{settings},"image":"{DEFAULT_GATEWAY_IMAGE}"}}"#
-        )
+        spec,
+        json!({
+            "layout": 2,
+            "kind": managed::GATEWAY_KIND,
+            "name": name,
+            "owner": document.metadata.uid,
+            "generation": "b".repeat(32),
+            "gateway": target["gateway"],
+            "image": DEFAULT_GATEWAY_IMAGE,
+            "telemetry": telemetry,
+        })
     );
-    // Docker gateway data does not depend on the listen endpoint.
+    // Docker gateway data depends on neither the listen endpoint nor telemetry.
     gateway.remove("endpoint");
+    gateway.remove(managed::TELEMETRY_ATTRIBUTE);
     assert_eq!(values(managed::GATEWAY_STORAGE_KIND), &gateway);
     // A service placed on the gateway's engine embeds the same settings.
     assert!(values("inference_service")["spec"].contains(settings));
@@ -759,7 +783,7 @@ fn local_gateways_compile_the_sdk_image_pin_their_documents_do_not_name() {
         .into();
     for source in [
         include_str!("fixtures/config/spark.yaml"),
-        include_str!("../../../examples/managed-podman.yaml"),
+        include_str!("../../../examples/platforms/podman/managed-podman.yaml"),
     ] {
         let document = Document::parse(source.as_bytes()).unwrap();
         let intent = serde_json::to_value(&document).unwrap();
@@ -775,8 +799,8 @@ fn local_gateways_compile_the_sdk_image_pin_their_documents_do_not_name() {
 #[test]
 fn portable_container_memory_limits_cover_shared_memory_and_recipe_preparation_on_docker() {
     for source in [
-        include_str!("../../../examples/spark/vllm.yaml"),
-        include_str!("../../../examples/managed-ollama-gpu.yaml"),
+        include_str!("../../../examples/platforms/docker/vllm/dgx-spark/vllm.yaml"),
+        include_str!("../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama-gpu.yaml"),
         include_str!("fixtures/config/inline-recipe.yaml"),
     ] {
         let mut input: Value = serde_saphyr::from_str(source).unwrap();
@@ -909,8 +933,8 @@ fn an_image_pin_or_gateway_port_change_reaches_only_replaceable_processes() {
         json!(format!("fixture-runtime@sha256:{}", "c".repeat(64))),
     );
     let port = changed(
-        &["spec", "gateway", "endpoint"],
-        json!("http://127.0.0.1:17682"),
+        &["spec", "gateway", "target", "docker", "port"],
+        json!(17682),
     );
     let images = |graph: &Value| -> BTreeSet<String> {
         graph["resource"]["docker_image"]

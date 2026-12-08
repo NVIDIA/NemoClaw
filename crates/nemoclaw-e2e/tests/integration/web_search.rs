@@ -21,14 +21,15 @@ async fn search_preserves_credentials_on_unchanged_ensure_and_removes_owned_regi
     }
 }
 
-/// The profile and registration an `openshell_web_search` resource owns,
-/// exercised through the OpenShell client directly.
+/// The profile and registration the `openshell_api` resource a web search
+/// compiles to owns, exercised through the OpenShell client directly.
 async fn search_credential_lifecycle(provider_type: &str, credential_env: &str) {
     let fixture = Fixture::start().await;
-    let mut doc =
-        Document::parse(include_str!("../../../../examples/fabric-openclaw.yaml").as_bytes())
-            .unwrap();
-    *doc.spec.gateway.endpoint_mut() = fixture.endpoint.clone();
+    let mut doc = Document::parse(
+        include_str!("../../../../examples/agents/fabric-openclaw.yaml").as_bytes(),
+    )
+    .unwrap();
+    nemoclaw_e2e::point_gateway_at(&mut doc, &fixture.endpoint);
     doc.spec.integrations = serde_json::from_value(serde_json::json!({
         "search":{"kind":"webSearch","provider":provider_type,"credential":{"env":"SEARCH_KEY"}}
     }))
@@ -57,21 +58,19 @@ async fn search_credential_lifecycle(provider_type: &str, credential_env: &str) 
     );
     let search = &targets
         .iter()
-        .find(|t| t.kind == "web_search" && t.values["provider_type"] == provider_type)
+        .find(|t| {
+            t.kind == "api" && t.values["name"].starts_with(&format!("{provider_type}-search-"))
+        })
         .unwrap()
         .values;
-    let (profile, target) = openshell_provider::web_search_rows(search).unwrap();
+    let (profile, target) = nemoclaw_openshell::pairs::api_rows(search);
     let profile = &profile;
     fixture.state.lock().unwrap().lose_create = true;
-    assert!(
-        client
-            .ensure("provider_profile", profile)
-            .await
-            .error()
-            .is_some()
-    );
+    // The import is sent again with its request ID, and the gateway answers
+    // with the profile the first attempt imported.
     let recovered = client.ensure("provider_profile", profile).await;
     assert!(recovered.error().is_none(), "{:?}", recovered.error());
+    assert_eq!(fixture.state.lock().unwrap().replays, 1);
     let profile = recovered.into_parts().0.unwrap();
     let target = &target;
     let result = client.ensure("provider", target).await;
@@ -87,7 +86,10 @@ async fn search_credential_lifecycle(provider_type: &str, credential_env: &str) 
         let state = fixture.state.lock().unwrap();
         let stored = &state.providers[&key];
         assert_eq!(stored.credentials[credential_env], "owned-search-key");
-        assert!(stored.config.is_empty());
+        assert_eq!(
+            stored.config[nemoclaw_openshell::api::ENDPOINTS_CONFIG],
+            search["endpoints_json"]
+        );
         assert_eq!(stored.profile_workspace, doc.workspace());
     }
     let effects = fixture.state.lock().unwrap().effects;
@@ -159,10 +161,11 @@ async fn separate_search_credentials_reach_only_their_selected_sandbox_attachmen
         }
     }
     let fixture = Fixture::start().await;
-    let mut doc =
-        Document::parse(include_str!("../../../../examples/fabric-openclaw.yaml").as_bytes())
-            .unwrap();
-    *doc.spec.gateway.endpoint_mut() = fixture.endpoint.clone();
+    let mut doc = Document::parse(
+        include_str!("../../../../examples/agents/fabric-openclaw.yaml").as_bytes(),
+    )
+    .unwrap();
+    nemoclaw_e2e::point_gateway_at(&mut doc, &fixture.endpoint);
     let other = doc.spec.sandboxes["assistant"].clone();
     doc.spec.sandboxes.insert("other".into(), other);
     for (sandbox, reference) in doc
@@ -179,18 +182,18 @@ async fn separate_search_credentials_reach_only_their_selected_sandbox_attachmen
         .into();
     let targets = targets(&doc, &generations).unwrap();
     let client = OpenShell::connect(&doc.spec.gateway.connection(), Arc::new(Keys)).unwrap();
-    // Web search targets expand to the profile and registration they own.
+    // API targets, web search included, expand to the profile and
+    // registration they own.
     for kind in [
         "workspace",
         "provider_profile",
         "provider",
-        "web_search",
+        "api",
         "sandbox",
     ] {
         for target in targets.iter().filter(|t| t.kind == kind) {
-            let rows = if kind == "web_search" {
-                let (profile, registration) =
-                    openshell_provider::web_search_rows(&target.values).unwrap();
+            let rows = if kind == "api" {
+                let (profile, registration) = nemoclaw_openshell::pairs::api_rows(&target.values);
                 vec![("provider_profile", profile), ("provider", registration)]
             } else {
                 vec![(kind, target.values.clone())]
@@ -205,12 +208,9 @@ async fn separate_search_credentials_reach_only_their_selected_sandbox_attachmen
     for (sandbox, reference) in doc.sandboxes().zip(["SEARCH_A", "SEARCH_B"]) {
         let search = targets
             .iter()
-            .find(|t| t.kind == "web_search" && t.values["credential_env"] == reference)
+            .find(|t| t.kind == "api" && t.values["credential_env"] == reference)
             .unwrap();
-        let registration = openshell_provider::web_search_rows(&search.values)
-            .unwrap()
-            .1["name"]
-            .clone();
+        let registration = search.values["name"].clone();
         let stored = &state.providers[&format!("{}/{}", doc.workspace(), registration)];
         assert_eq!(
             stored.credentials["BRAVE_API_KEY"],

@@ -35,13 +35,14 @@ fn stage(executable: &Path, staged: &Path) {
     fs::copy(executable, staged).unwrap();
 }
 
-/// A provider's registry address: `nvidia/NAME` unless `name` names its
-/// namespace.
+/// A provider's address: `nvidia.github.io/nemoclaw/NAME`, or
+/// `registry.opentofu.org/NAME` when `name` names a namespace, such as
+/// `kreuzwerker/docker`.
 pub(crate) fn provider_address(name: &str) -> String {
     if name.contains('/') {
         format!("registry.opentofu.org/{name}")
     } else {
-        format!("registry.opentofu.org/nvidia/{name}")
+        format!("nvidia.github.io/nemoclaw/{name}")
     }
 }
 
@@ -58,7 +59,7 @@ impl TofuWorkspace {
     }
 
     /// A workspace like [`Self::new`] that also serves a test fixture
-    /// provider, `fixture`, as `registry.opentofu.org/nvidia/nemoclaw`.
+    /// provider, `fixture`, as `nvidia.github.io/nemoclaw/nemoclaw`.
     pub fn with_fixture(bundle: &Bundle, fixture: impl AsRef<Path>) -> Self {
         Self::bundled(bundle, Some(fixture.as_ref()))
     }
@@ -78,12 +79,13 @@ impl TofuWorkspace {
         if let Some(fixture) = fixture {
             providers.push(("nemoclaw", fixture));
         }
-        Self::with_providers(bundle.tofu(), &providers)
+        Self::with_providers(bundle.test_engine(), &providers)
     }
 
     /// A workspace whose OpenTofu uses only the given `(name, executable)`
-    /// providers: `registry.opentofu.org/nvidia/NAME`, or another namespace's
-    /// when `name` names it, such as `kreuzwerker/docker`.
+    /// providers: `nvidia.github.io/nemoclaw/NAME`, or
+    /// `registry.opentofu.org/NAME` when `name` names a namespace, such as
+    /// `kreuzwerker/docker`.
     pub fn with_providers(tofu: impl AsRef<Path>, providers: &[(&str, &Path)]) -> Self {
         let directory = tempfile::tempdir().unwrap();
         for (name, executable) in providers {
@@ -199,18 +201,78 @@ impl TofuWorkspace {
 
 /// The text of every file under `directory`: a contract binary's Rust
 /// tests, authored modules, and generated fixtures, for its coverage test.
+/// The binary's own `main.rs` is left out: it holds the coverage test, whose
+/// type names and comments would otherwise count as tests of those types.
+/// Escaped quotes are unescaped, so HCL and JSON in Rust strings read as
+/// written.
 #[must_use]
 pub fn contract_sources(directory: impl AsRef<Path>) -> String {
-    let mut sources = String::new();
-    for entry in fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            sources += &contract_sources(&path);
-        } else {
-            sources += &fs::read_to_string(&path).unwrap_or_default();
+    fn read(directory: &Path, top: bool, sources: &mut String) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                read(&path, false, sources);
+            } else if !(top && path.file_name().is_some_and(|name| name == "main.rs")) {
+                *sources += &fs::read_to_string(&path).unwrap_or_default();
+            }
         }
     }
-    sources
+    let mut sources = String::new();
+    read(directory.as_ref(), true, &mut sources);
+    sources.replace("\\\"", "\"")
+}
+
+/// Whether `sources` declare a block of the type `kind`, as a configuration
+/// does: `data "kind" "name"` in HCL, or a `"kind":` key in JSON. A bare
+/// substring would let `openshell_gateway` match inside
+/// `openshell_gateway_storage`, and a value such as a reference's
+/// `type = "fabric_harness"` declares nothing.
+#[must_use]
+pub fn declares(sources: &str, kind: &str) -> bool {
+    sources.contains(&format!("\"{kind}\" \"")) || sources.contains(&format!("\"{kind}\":"))
+}
+
+#[cfg(test)]
+mod coverage_tests {
+    use super::*;
+
+    #[test]
+    fn a_type_counts_only_where_a_test_outside_main_rs_declares_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(root.join("main.rs"), r#"data "example_agent" "x" {}"#).unwrap();
+        fs::create_dir_all(root.join("hcl/storage")).unwrap();
+        fs::write(
+            root.join("hcl/storage/main.tf"),
+            "resource \"example_gateway_storage\" \"kept\" {}\nref = { type = \"example_ref\" }\n",
+        )
+        .unwrap();
+        fs::write(
+            root.join("failures.rs"),
+            r#"let graph = json!({"data": {"example_capacity": {}}}); let hcl = "resource \"example_sandbox\" \"x\" {}";"#,
+        )
+        .unwrap();
+        let sources = contract_sources(root);
+        for declared in [
+            "example_gateway_storage",
+            "example_capacity",
+            "example_sandbox",
+        ] {
+            assert!(declares(&sources, declared), "{declared}");
+        }
+        assert!(
+            !declares(&sources, "example_gateway"),
+            "a type name inside a longer one counted"
+        );
+        assert!(
+            !declares(&sources, "example_ref"),
+            "a reference's type value counted"
+        );
+        assert!(
+            !declares(&sources, "example_agent"),
+            "the coverage test's own file counted"
+        );
+    }
 }
 
 #[cfg(all(test, unix))]
@@ -242,7 +304,7 @@ mod tests {
             assert_eq!(output.stdout, selected.as_bytes());
             assert_eq!(fs::read_to_string(&provider).unwrap(), script);
             let config = fs::read_to_string(workspace.path().join("tofu.rc")).unwrap();
-            assert!(config.contains("registry.opentofu.org/nvidia/nemoclaw"));
+            assert!(config.contains("nvidia.github.io/nemoclaw/nemoclaw"));
             assert!(config.contains(&serde_json::to_string(workspace.path()).unwrap()));
             workspaces.push(workspace);
         }

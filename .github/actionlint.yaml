@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+self-hosted-runner:
+  labels:
+    - nemoclaw-release-signing
+    # GitHub-hosted, but newer than actionlint's list of labels.
+    - macos-15-intel

@@ -13,6 +13,7 @@ provider openshell (version 0)
 resource openshell_api (version 2)
   auth_style: string, optional, computed
   binaries: list(string), optional
+  credential_digest: string, computed, sensitive
   credential_env: string, optional, computed
   endpoints: list(string), optional
   gateway: object({ credential_env = string, endpoint = string, kubernetes = string, tls_ca_env = string, tls_certificate_env = string, tls_key_env = string, type = string }), required
@@ -20,6 +21,7 @@ resource openshell_api (version 2)
   header_name: string, optional, computed
   id: string, computed
   name: string, required
+  path_template: string, optional, computed
   policy_authority: string, optional, computed
   ref: object({ generation = string, id = string, name = string, owner = string, registration = string, type = string, workspace = string }), computed
   registration: string, computed
@@ -28,6 +30,27 @@ resource openshell_api (version 2)
   block mcp: optional
     block rules: list
       > The only MCP requests this endpoint admits.
+      block allow: single
+        > Request matcher.
+        method: string, optional
+          > HTTP or RPC method.
+        path: string, optional
+          > HTTP path glob.
+        block params: map
+          > MCP parameters; only name is supported by the pinned protocol.
+          any: list(string), optional
+            > Nonempty list of nonempty glob strings.
+          value: string, optional
+            > The value itself, instead of the other attributes.
+        block tool: optional
+          > MCP tool-name selector.
+          any: list(string), optional
+            > Nonempty list of nonempty glob strings.
+          value: string, optional
+            > The value itself, instead of the other attributes.
+  block rest: optional
+    block rules: list
+      > The only requests this endpoint admits, by method and path glob.
       block allow: single
         > Request matcher.
         method: string, optional
@@ -64,6 +87,7 @@ resource openshell_inference (version 2)
   api: string, required
   binaries: list(string), optional
   cluster_source: string, optional, computed
+  credential_digest: string, computed, sensitive
   gateway: object({ credential_env = string, endpoint = string, kubernetes = string, tls_ca_env = string, tls_certificate_env = string, tls_key_env = string, type = string }), required
   generation: string, optional, computed
   id: string, computed
@@ -79,7 +103,6 @@ resource openshell_kubernetes_auth (version 0)
   authentication_profile: string, required
   compute_driver: string, required
   context: string, optional, computed
-  endpoint: string, required
   environment: list(string), optional
   generation: string, optional, computed
   id: string, computed
@@ -95,7 +118,6 @@ resource openshell_kubernetes_gateway (version 0)
   authentication_profile: string, required
   compute_driver: string, required
   context: string, optional, computed
-  endpoint: string, required
   environment: list(string), optional
   generation: string, optional, computed
   id: string, computed
@@ -110,7 +132,6 @@ resource openshell_kubernetes_storage (version 0)
   authentication_profile: string, required
   compute_driver: string, required
   context: string, optional, computed
-  endpoint: string, required
   environment: list(string), optional
   generation: string, optional, computed
   id: string, computed
@@ -132,19 +153,23 @@ resource openshell_podman_gateway (version 0)
   image_pull_policy: string, optional, computed
   name: string, required
   network_cidr: string, required
+  openshell_telemetry: string, optional, computed
   owner: string, optional, computed
   running: string, computed
 
 resource openshell_sandbox (version 2)
+  cpu: string, optional, computed
   driver_config: string, optional
   exited: string, computed
   gateway: object({ credential_env = string, endpoint = string, kubernetes = string, tls_ca_env = string, tls_certificate_env = string, tls_key_env = string, type = string }), required
   generation: string, optional, computed
+  gpu_count: number, optional
   id: string, computed
   image: string, required
   launch_json: string, required
+  memory: string, optional, computed
   name: string, required
-  owner: string, optional, computed
+  owner: string, required
   policy_authority: string, optional, computed
   policy_hash: string, computed
   policy_provenance: string, computed
@@ -374,20 +399,6 @@ resource openshell_sandbox (version 2)
     target_port: number, required
       > Loopback TCP port the service listens on inside the sandbox.
 
-resource openshell_web_search (version 2)
-  binaries: list(string), optional
-  credential_env: string, optional, computed
-  gateway: object({ credential_env = string, endpoint = string, kubernetes = string, tls_ca_env = string, tls_certificate_env = string, tls_key_env = string, type = string }), required
-  generation: string, optional, computed
-  id: string, computed
-  name: string, required
-  policy_authority: string, optional, computed
-  provider_type: string, required
-  ref: object({ generation = string, id = string, name = string, owner = string, registration = string, type = string, workspace = string }), computed
-  registration: string, computed
-  sandbox_env: string, optional, computed
-  workspace: object({ name = string, owner = string, type = string }), required
-
 resource openshell_workspace (version 2)
   gateway: object({ credential_env = string, endpoint = string, kubernetes = string, tls_ca_env = string, tls_certificate_env = string, tls_key_env = string, type = string }), required
   generation: string, optional, computed
@@ -439,13 +450,15 @@ data openshell_docker_gateway_runtime (version 0)
     > The container's environment.
   name: string, required
     > Gateway name: nc-, 16 lowercase hexadecimal characters, a hyphen, and a lowercase name.
+  openshell_telemetry: string, optional
+    > Whether the gateway sends OpenShell telemetry, true or false, as the deployment decided when it was compiled; omitted, the container keeps OpenShell's default.
 
 data openshell_gateway (version 0)
   compatible: bool, computed
   compute_driver_count: number, computed
   compute_drivers: set(string), computed
   credential_env: string, optional
-  endpoint: string, required
+  endpoint: string, optional
   gateway_version: string, computed
   incompatibility: string, computed
   kubernetes: string, optional

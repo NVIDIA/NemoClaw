@@ -160,6 +160,7 @@ async fn gateway_validation_rejections_preserve_details_for_credential_free_muta
         ("CreateSandbox", "sandbox", true),
         ("DeleteProvider", "provider", false),
         ("DeleteProviderProfile", "provider_profile", false),
+        ("DeleteWorkspace", "workspace", false),
     ] {
         let fixture = Fixture::start().await;
         let client = client(&fixture, Arc::new(Keys));
@@ -344,6 +345,7 @@ async fn credential_requests_reads_and_exec_keep_backend_rejection_text_private(
             "UpdateProvider" => {
                 let mut provider = bindings["provider"].clone();
                 provider.insert("credential_env".into(), "SECOND_KEY".into());
+                provider.insert(crate::credential::REGISTER.into(), "true".into());
                 client.ensure("provider", &provider).await.error().unwrap()
             }
             "GetSandbox" => client
@@ -372,6 +374,95 @@ async fn credential_requests_reads_and_exec_keep_backend_rejection_text_private(
     }
 }
 
+/// Every create carries its own request ID. A gateway without the key
+/// material to admit them gets each create again without one.
+#[tokio::test]
+async fn creates_carry_request_ids_unless_the_gateway_cannot_admit_them() {
+    for refused in [false, true] {
+        let fixture = Fixture::start().await;
+        fixture.state.lock().unwrap().refuse_request_ids = refused;
+        let client = client(&fixture, Arc::new(EnvironmentSecrets));
+        create_sandbox(&client, "local").await;
+        let state = fixture.state.lock().unwrap();
+        let ids = &state.request_ids;
+        let methods: std::collections::BTreeSet<_> = ids.iter().map(|(rpc, _)| *rpc).collect();
+        assert_eq!(
+            methods,
+            [
+                "CreateProvider",
+                "CreateSandbox",
+                "CreateWorkspace",
+                "ImportProviderProfiles"
+            ]
+            .into()
+        );
+        let (with, without): (Vec<_>, Vec<_>) = ids.iter().partition(|(_, id)| !id.is_empty());
+        let distinct: std::collections::BTreeSet<_> = with.iter().map(|(_, id)| id).collect();
+        assert_eq!(distinct.len(), with.len());
+        if refused {
+            // The gateway refuses each sandbox, provider, and profile create's
+            // ID before any work, so that create is sent again without one.
+            // Workspace creates need no key material.
+            assert!(without.iter().all(|(rpc, _)| *rpc != "CreateWorkspace"));
+            let protected = with
+                .iter()
+                .filter(|(rpc, _)| *rpc != "CreateWorkspace")
+                .count();
+            assert_eq!(protected, without.len());
+        } else {
+            assert!(without.is_empty());
+        }
+        assert_eq!(state.sandboxes.len(), 1);
+    }
+}
+
+/// A create whose replies keep getting lost fails without saying that it
+/// created nothing, and applying the same row again binds the object it
+/// created instead of creating another.
+#[tokio::test]
+async fn a_create_the_gateway_never_confirms_is_bound_by_the_next_apply() {
+    let fixture = Fixture::start().await;
+    let connection = nemoclaw_openshell::Connection {
+        endpoint: fixture.endpoint.clone(),
+        credential_env: None,
+        tls: None,
+    };
+    let mut gateway = ConnectedOpenShellGateway::connect(
+        &connection,
+        &EnvironmentSecrets,
+        Arc::new(EnvironmentSecrets),
+        Arc::new(DockerServices),
+    )
+    .unwrap();
+    gateway.retry_window = std::time::Duration::from_secs(1);
+    let client = OpenShell::with_gateway(Arc::new(gateway));
+    let rows = fixture_rows("local");
+    let (_, workspace) = &rows[0];
+    fixture.state.lock().unwrap().lose_create_replies = true;
+    let unconfirmed = client.ensure("workspace", workspace).await;
+    assert_eq!(
+        unconfirmed.error(),
+        Some(ObservationError::Backend(crate::creation::UNCONFIRMED))
+    );
+    assert!(unconfirmed.state().is_none());
+    let effects = {
+        let mut state = fixture.state.lock().unwrap();
+        state.lose_create_replies = false;
+        assert!(state.replays > 0);
+        assert_eq!(state.workspaces.len(), 1);
+        state.effects
+    };
+    let bound = client.ensure("workspace", workspace).await;
+    assert!(bound.error().is_none(), "{:?}", bound.error());
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.effects, effects);
+    let created = state.workspaces.values().next().unwrap();
+    assert_eq!(
+        bound.into_parts().0.unwrap()["id"],
+        created.metadata.as_ref().unwrap().id
+    );
+}
+
 #[tokio::test]
 async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates() {
     let fixture = Fixture::start().await;
@@ -392,13 +483,27 @@ async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates(
             .is_none()
     );
     fixture.state.lock().unwrap().lose_create = true;
+    let effects = fixture.state.lock().unwrap().effects;
+    // The create is sent again with its request ID, and the gateway answers
+    // with the registration the first attempt created.
     let first = client.ensure("provider", registration).await;
-    assert!(first.error().is_some());
+    assert!(first.error().is_none(), "{:?}", first.error());
+    {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!((state.effects, state.replays), (effects + 1, 1));
+        let creates: Vec<_> = state
+            .request_ids
+            .iter()
+            .filter(|(rpc, _)| *rpc == "CreateProvider")
+            .collect();
+        assert!(matches!(creates.as_slice(), [first, again] if first == again));
+    }
     let effects = fixture.state.lock().unwrap().effects;
     let recovered = client.ensure("provider", registration).await;
     assert!(recovered.error().is_none());
     assert_eq!(fixture.state.lock().unwrap().effects, effects);
     let mut provider = recovered.into_parts().0.unwrap();
+    assert_eq!(provider["id"], first.into_parts().0.unwrap()["id"]);
     let id = provider["id"].clone();
     let mut changed_endpoint = provider.clone();
     changed_endpoint.insert("endpoint".into(), "https://changed.example/v1".into());
@@ -411,9 +516,15 @@ async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates(
             .is_some()
     );
     assert_eq!(fixture.state.lock().unwrap().effects, effects);
+    // A new variable alone sends nothing: the resource asks to register the
+    // credential whenever its variable changes.
     provider.insert("credential_env".into(), "SECOND_KEY".into());
+    let unregistered = client.ensure("provider", &provider).await;
+    assert!(unregistered.error().is_none(), "{:?}", unregistered.error());
+    assert_eq!(fixture.state.lock().unwrap().conditional_updates, 0);
+    provider.insert(crate::credential::REGISTER.into(), "true".into());
     let updated = client.ensure("provider", &provider).await;
-    assert!(updated.error().is_none());
+    assert!(updated.error().is_none(), "{:?}", updated.error());
     assert_eq!(updated.into_parts().0.unwrap()["id"], id);
     assert_eq!(fixture.state.lock().unwrap().conditional_updates, 1);
     fixture.state.lock().unwrap().fail_read = Some(("provider", tonic::Code::Unauthenticated));
@@ -1279,13 +1390,23 @@ async fn an_apf_governed_api_resource_adopts_the_profile_apf_serves() {
             ],
         )
         .await;
-        // APF's profile sets the endpoint's rules, so an MCP policy has no effect.
+        // APF's profile sets the endpoint's rules, so neither policy has an effect.
         let mut mcp = row.clone();
         mcp.insert(
             nemoclaw_openshell::api::MCP_POLICY.into(),
             r#"{"rules":[{"allow":{"method":"tools/call","tool":"get_quote"}}]}"#.into(),
         );
         assert!(crate::composite::validate_api(&mcp, &[]).is_err());
+        let mut rest = row.clone();
+        rest.insert(
+            "endpoints_json".into(),
+            r#"["https://booking.example.com"]"#.into(),
+        );
+        rest.insert(
+            nemoclaw_openshell::api::REST_POLICY.into(),
+            r#"{"rules":[{"allow":{"method":"GET","path":"/quotes"}}]}"#.into(),
+        );
+        assert!(crate::composite::validate_api(&rest, &[]).is_err());
         adopts_the_apf_profile(
             &fixture,
             &client,
@@ -1306,43 +1427,6 @@ async fn an_apf_governed_api_resource_adopts_the_profile_apf_serves() {
         )
         .await;
     }
-}
-
-#[tokio::test]
-async fn an_apf_governed_web_search_resource_adopts_the_profile_apf_serves() {
-    let fixture = Fixture::start().await;
-    let client = client(&fixture, Arc::new(Keys));
-    let row = apf_credential_row(
-        &client,
-        &[
-            ("name", "brave"),
-            ("provider_type", "brave"),
-            ("credential_env", "NEMOCLAW_TEST_BRAVE_KEY"),
-            ("sandbox_env", "BRAVE_SEARCH_API_KEY"),
-        ],
-    )
-    .await;
-    let (profile, registration) = nemoclaw_openshell::search::web_search_names(
-        nemoclaw_openshell::search::SearchProvider::Brave,
-        "NEMOCLAW_TEST_BRAVE_KEY",
-        "brave",
-    );
-    adopts_the_apf_profile(
-        &fixture,
-        &client,
-        "web_search",
-        &row,
-        (&profile, "BRAVE_SEARCH_API_KEY", &registration),
-        &[
-            "id",
-            "owner",
-            "generation",
-            "binaries_json",
-            "sandbox_env",
-            "credential_env",
-        ],
-    )
-    .await;
 }
 
 #[tokio::test]
@@ -1436,6 +1520,290 @@ async fn explicit_policy_reaches_the_gateway_and_detects_drift() {
     // A sandbox is replaceable: removing it needs no teardown.
     assert!(client.remove("sandbox", &sandbox, false).await.is_ok());
     assert!(!fixture.state.lock().unwrap().sandboxes.contains_key(&key));
+}
+
+/// `bound` with its policy input changed by `edit`.
+fn with_policy(bound: &Row, edit: impl FnOnce(&mut Value)) -> Row {
+    let mut policy: Value = serde_json::from_str(&bound["policy_json"]).unwrap();
+    edit(&mut policy);
+    let mut row = bound.clone();
+    row.insert("policy_json".into(), policy.to_string());
+    row
+}
+
+/// The explicit-policy fixture's documentation rule.
+fn documentation(policy: &mut Value) -> &mut Value {
+    &mut policy["explicit"]["network_policies"]["documentation"]
+}
+
+/// What OpenTofu plans when `bound`'s policy input becomes `desired`'s: the
+/// planned state, the row the provider then receives, and whether the change
+/// replaces the sandbox.
+fn plan_policy(bound: &Row, desired: &Row) -> (nemoclaw_tofu::State, Row, bool) {
+    use tf_provider::value::Value;
+    let definition = definitions()
+        .into_iter()
+        .find(|definition| definition.kind == "sandbox")
+        .unwrap();
+    let state = |row: &Row| -> nemoclaw_tofu::State {
+        row.iter()
+            .map(|(name, value)| (name.clone(), Value::Value(value.clone())))
+            .collect()
+    };
+    let (planned, replacements) =
+        nemoclaw_tofu::plan_update(&definition, &state(bound), state(desired));
+    let row = planned
+        .iter()
+        .filter_map(|(name, value)| match value {
+            Value::Value(value) => Some((name.clone(), value.clone())),
+            _ => None,
+        })
+        .collect();
+    (planned, row, !replacements.is_empty())
+}
+
+/// OpenShell changes a running sandbox's network rules and middleware, but
+/// applies its filesystem, Landlock, and process settings only when it
+/// starts. So a change to the rules, a binding, or a managed grant plans an
+/// in-place update whose new revision's hash is unknown, and any other policy
+/// change, or one to a policy APF governs, plans a replacement.
+#[test]
+fn only_network_rule_changes_update_a_sandbox_in_place() {
+    let (_, mut bound) = fixture_rows("explicit-policy")
+        .into_iter()
+        .find(|(kind, _)| *kind == "sandbox")
+        .unwrap();
+    bound.insert(POLICY_HASH.into(), "sha256:recorded".into());
+    let in_place: [fn(&mut Value); 4] = [
+        |policy| {
+            documentation(policy)["endpoints"][0]["rules"][0]["allow"]["path"] =
+                "/reference/**".into()
+        },
+        |policy| {
+            policy["explicit"]["network_policies"]["search"] = serde_json::json!({
+                "name": "search",
+                "endpoints": [{"host": "search.example.com", "port": 443}],
+                "binaries": [{"path": "/usr/bin/curl"}]
+            })
+        },
+        |policy| {
+            policy["explicit"]["network_middlewares"] = serde_json::json!({"guard": {
+                "middleware": "decision-guard", "order": 10, "config": {"mode": "block"},
+                "endpoints": {"include": ["docs.example.com"]}
+            }})
+        },
+        |policy| policy["managed"][0]["endpoints"][0]["path"] = "/v2/**".into(),
+    ];
+    for edit in in_place {
+        let desired = with_policy(&bound, edit);
+        let (planned, _, replaced) = plan_policy(&bound, &desired);
+        assert!(!replaced, "{}", desired["policy_json"]);
+        assert_eq!(
+            planned.get(POLICY_HASH),
+            Some(&tf_provider::value::Value::Unknown)
+        );
+    }
+    let replacing: [fn(&mut Value); 4] = [
+        |policy| {
+            policy["explicit"]["filesystem_policy"]["read_write"]
+                .as_array_mut()
+                .unwrap()
+                .push("/data".into())
+        },
+        |policy| {
+            policy["explicit"]["filesystem_policy"]["read_only"]
+                .as_array_mut()
+                .unwrap()
+                .pop();
+        },
+        |policy| policy["explicit"]["landlock"]["compatibility"] = "hard_requirement".into(),
+        |policy| policy["explicit"]["process"]["run_as_user"] = "10002".into(),
+    ];
+    for edit in replacing {
+        let desired = with_policy(&bound, edit);
+        assert!(
+            plan_policy(&bound, &desired).2,
+            "{}",
+            desired["policy_json"]
+        );
+    }
+    // APF issues a governed sandbox's policy, so NemoClaw changes none in place.
+    let mut governed = bound.clone();
+    governed.insert(POLICY_AUTHORITY.into(), "apf".into());
+    let desired = with_policy(&governed, in_place[0]);
+    assert!(plan_policy(&governed, &desired).2);
+}
+
+/// A changed network rule reaches the running sandbox as its next policy
+/// revision, which keeps the paths OpenShell added when it started, and the
+/// sandbox records the new policy input. The binding keeps the sandbox and
+/// records the new revision's hash, the next observation finds it unchanged,
+/// a later revision with other rules is drift, and teardown needs only the
+/// sandbox's identity.
+#[tokio::test]
+async fn a_changed_network_rule_updates_the_running_sandbox() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let bound = create_sandbox(&client, "explicit-policy").await;
+    let key = key(&bound);
+    let changed = with_policy(&bound, |policy| {
+        documentation(policy)["endpoints"][0]["rules"][0]["allow"]["path"] = "/reference/**".into()
+    });
+    let (_, desired, replaced) = plan_policy(&bound, &changed);
+    assert!(!replaced);
+    let result = client.update("sandbox", &desired, &bound).await;
+    assert!(result.error().is_none(), "{:?}", result.error());
+    let updated = result.into_parts().0.unwrap();
+    assert_eq!(updated["id"], bound["id"]);
+    assert_eq!(updated["policy_json"], changed["policy_json"]);
+    assert!(!updated[POLICY_HASH].is_empty());
+    assert_ne!(updated[POLICY_HASH], bound[POLICY_HASH]);
+    {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!(
+            state.created_sandboxes.len(),
+            1,
+            "the change replaced the sandbox"
+        );
+        assert_eq!(state.delete_calls, 0);
+        let sent = state.config_updates.last().unwrap().policy.clone().unwrap();
+        let rule = &sent.network_policies["documentation"].endpoints[0].rules[0];
+        assert_eq!(rule.allow.as_ref().unwrap().path, "/reference/**");
+        assert!(
+            sent.filesystem
+                .unwrap()
+                .read_only
+                .contains(&"/var/log".to_owned()),
+            "the revision dropped a path OpenShell added"
+        );
+        let annotations = &state.sandboxes[&key].metadata.as_ref().unwrap().annotations;
+        assert_eq!(annotations[agent::POLICY], changed["policy_json"]);
+    }
+    assert_eq!(
+        client
+            .read("sandbox", &updated, false)
+            .await
+            .unwrap()
+            .unwrap(),
+        updated
+    );
+    // Another revision, as `openshell policy set` would store, is drift.
+    let external = {
+        let mut state = fixture.state.lock().unwrap();
+        let id = updated["id"].clone();
+        let revisions = state.policy_revisions.get_mut(&id).unwrap();
+        let mut revision = revisions.last().unwrap().clone();
+        revision.version += 1;
+        revision.policy_hash = "fixture:external".into();
+        revision.policy.as_mut().unwrap().network_policies.clear();
+        revisions.push(revision);
+        id
+    };
+    assert!(matches!(
+        client.read("sandbox", &updated, false).await,
+        Err(ObservationError::BindingMismatch)
+    ));
+    // Teardown reads the sandbox's identity, not its policy.
+    assert!(
+        client
+            .read("sandbox", &updated, true)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    client.remove("sandbox", &updated, true).await.unwrap();
+    let state = fixture.state.lock().unwrap();
+    assert!(!state.sandboxes.contains_key(&key));
+    assert!(state.policy_revisions.contains_key(&external));
+}
+
+/// A sandbox that fails to load the changed policy gets the one it ran
+/// before back, so the binding stays as recorded, the next observation finds
+/// it so, and the next plan proposes the change again.
+#[tokio::test]
+async fn a_policy_the_sandbox_cannot_load_is_restored() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let bound = create_sandbox(&client, "explicit-policy").await;
+    let changed = with_policy(&bound, |policy| {
+        documentation(policy)["endpoints"][0]["rules"][0]["allow"]["path"] = "/reference/**".into()
+    });
+    let (_, desired, _) = plan_policy(&bound, &changed);
+    fixture.state.lock().unwrap().policy_loads = [proto::PolicyStatus::Failed].into();
+    let (state, error) = client
+        .update("sandbox", &desired, &bound)
+        .await
+        .into_parts();
+    assert!(
+        matches!(
+            error,
+            Some(ObservationError::SandboxConfigurationRejected { .. })
+        ),
+        "{error:?}"
+    );
+    let recorded = state.unwrap();
+    assert_eq!(recorded, bound);
+    {
+        let state = fixture.state.lock().unwrap();
+        let sent: Vec<_> = state
+            .config_updates
+            .iter()
+            .map(|update| update.annotations[agent::POLICY].clone())
+            .collect();
+        assert_eq!(
+            sent,
+            [changed["policy_json"].clone(), bound["policy_json"].clone()]
+        );
+    }
+    assert_eq!(
+        client
+            .read("sandbox", &recorded, false)
+            .await
+            .unwrap()
+            .unwrap(),
+        bound
+    );
+    assert!(!plan_policy(&recorded, &changed).2);
+}
+
+/// An update whose reply is lost after the gateway stored the new policy
+/// fails, and OpenTofu keeps the binding as it was. The next observation
+/// finds the new policy input and the revision the sandbox loaded for it
+/// together, so it records them instead of reporting drift, and the change
+/// then plans nothing more.
+#[tokio::test]
+async fn an_update_whose_reply_was_lost_reads_back_as_applied() {
+    let fixture = Fixture::start().await;
+    let client = client(&fixture, Arc::new(EnvironmentSecrets));
+    let bound = create_sandbox(&client, "explicit-policy").await;
+    let changed = with_policy(&bound, |policy| {
+        documentation(policy)["endpoints"][0]["rules"][0]["allow"]["path"] = "/reference/**".into()
+    });
+    let (_, desired, _) = plan_policy(&bound, &changed);
+    fixture.state.lock().unwrap().lose_policy_update = true;
+    let (state, error) = client
+        .update("sandbox", &desired, &bound)
+        .await
+        .into_parts();
+    assert!(error.is_some());
+    assert!(state.is_none(), "{state:?}");
+    let observed = client
+        .read("sandbox", &bound, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(observed["id"], bound["id"]);
+    assert_eq!(observed["policy_json"], changed["policy_json"]);
+    assert!(!observed[POLICY_HASH].is_empty());
+    assert_ne!(observed[POLICY_HASH], bound[POLICY_HASH]);
+    let (planned, _, replaced) = plan_policy(&observed, &changed);
+    assert!(!replaced);
+    assert_eq!(
+        planned.get(POLICY_HASH),
+        Some(&tf_provider::value::Value::Value(
+            observed[POLICY_HASH].clone()
+        ))
+    );
 }
 
 /// A sandbox that is still starting when it is created records its loaded
@@ -1569,6 +1937,16 @@ impl crate::transport::OpenShellGateway for PhaseUnavailable {
     }
     async fn reissue_policy(&self, want: &Row) -> Result<(), ObservationError> {
         self.inner.reissue_policy(want).await
+    }
+    async fn update_policy(&self, want: &Row) -> Result<proto::SandboxPolicy, ObservationError> {
+        self.inner.update_policy(want).await
+    }
+    async fn set_policy(
+        &self,
+        row: &Row,
+        policy: proto::SandboxPolicy,
+    ) -> Result<(), ObservationError> {
+        self.inner.set_policy(row, policy).await
     }
     async fn service(
         &self,

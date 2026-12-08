@@ -12,7 +12,7 @@ use crate::docker_engine::{self, DATA_ROOT};
 /// The fixed engine socket on Unix, which managed Docker gateways name.
 const MANAGED_ENGINE: &str = "unix:///tmp/nemoclaw-integration/engine.sock";
 use nemoclaw_e2e::{http_fixture, openshell};
-use nemoclaw_sdk::config::{Document, Gateway};
+use nemoclaw_sdk::config::{Document, ExternalTarget, Gateway};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -30,6 +30,8 @@ pub struct Shared {
     /// The images and containers a case declares.
     images: Mutex<Vec<Value>>,
     containers: Mutex<Vec<Value>>,
+    /// Whether the engine reports itself as Podman, for a managed Podman gateway.
+    podman: Mutex<bool>,
     upstream_endpoint: OnceLock<String>,
     upstream_requests: Mutex<Vec<String>>,
     /// The model IDs the upstream lists.
@@ -106,9 +108,38 @@ impl Shared {
                     "Architecture":"arm64", "OSType":"linux", "ServerVersion":"28.0"}));
             }
             (true, ["version"]) => {
-                return json(
-                    json!({"ApiVersion":"1.47", "Version":"28.0", "Os":"linux", "Arch":"arm64"}),
-                );
+                let mut version =
+                    json!({"ApiVersion":"1.47", "Version":"28.0", "Os":"linux", "Arch":"arm64"});
+                if *self.podman.lock().unwrap() {
+                    version["Components"] = json!([{"Name":"Podman Engine", "Version":"5.4.0"}]);
+                }
+                return json(version);
+            }
+            // A managed Podman gateway's storage pulls the gateway image itself,
+            // which then reports as present, as on a real engine. Docker
+            // scenarios pull only through the mocked Docker provider.
+            (false, ["images", "create"]) if *self.podman.lock().unwrap() => {
+                let reference = url
+                    .query_pairs()
+                    .find(|(key, _)| key == "fromImage")
+                    .map(|(_, value)| value.into_owned())
+                    .unwrap_or_default();
+                self.images
+                    .lock()
+                    .unwrap()
+                    .push(json!({"reference": reference, "id": format!("sha256:{:064}", 1)}));
+                return json(json!({"status": "Pull complete"}));
+            }
+            // Podman's native API, which a Podman gateway's prerequisites
+            // read, and which reports a container's capabilities.
+            (true, [_, "libpod", "info"]) if *self.podman.lock().unwrap() => {
+                return json(json!({"host":{"security":{"rootless":false}}}));
+            }
+            (true, [_, "libpod", "containers", id, "json"]) if *self.podman.lock().unwrap() => {
+                return match self.engine.lock().unwrap().container(id) {
+                    Some(_) => json(json!({"Id": id, "EffectiveCaps": [], "BoundingCaps": []})),
+                    None => missing(),
+                };
             }
             (true, ["containers", reference, operation]) => {
                 if let Some(container) = self.container(reference) {
@@ -122,7 +153,17 @@ impl Shared {
                         .next()
                         .unwrap_or_default();
                     return match (request.method.as_str(), *operation, content) {
-                        (_, "json", _) => json(container_inspect(&container)),
+                        (_, "json", _) => {
+                            let mut inspected = container_inspect(&container);
+                            if let Some(port) = container["upstream_port"].as_u64() {
+                                let endpoint =
+                                    url::Url::parse(self.upstream_endpoint.get().unwrap()).unwrap();
+                                inspected["HostConfig"]["PortBindings"][format!("{port}/tcp")] = json!([{
+                                    "HostIp":endpoint.host_str(), "HostPort":endpoint.port().unwrap().to_string()
+                                }]);
+                            }
+                            json(inspected)
+                        }
                         // Docker reports a file's metadata in a header.
                         ("HEAD", "archive", Some(content)) => {
                             use base64::Engine as _;
@@ -175,6 +216,8 @@ impl Shared {
             let list = |key: &str| declared[key].as_array().cloned().unwrap_or_default();
             *self.images.lock().unwrap() = list("images");
             *self.containers.lock().unwrap() = list("containers");
+            *self.podman.lock().unwrap() = declared["podman"] == true;
+            self.engine.lock().unwrap().podman = declared["podman"] == true;
             *self.models.lock().unwrap() = list("models");
             self.gateway.lock().unwrap().declare(&declared);
         }
@@ -282,8 +325,7 @@ impl Fixtures {
     /// provider alias and image addresses, which test files name. Elsewhere
     /// the engine is `ssh://127.0.0.1:PORT`, which the `nemoclaw-fixture-ssh`
     /// relay that the integration step puts on `PATH` as `ssh` forwards; only
-    /// image reads use it there, because managed Docker gateway storage needs
-    /// a local engine socket.
+    /// image reads use it there, because a managed gateway needs a local engine.
     pub async fn start() -> Self {
         let gateway = openshell::Fixture::start().await;
         let mut shared = Shared {
@@ -330,6 +372,11 @@ impl Fixtures {
             let models = serving.models.lock().unwrap();
             let name = |model: &Value| model.as_str().or(model["name"].as_str()).map(str::to_owned);
             if request.method == "GET" && request.path.ends_with("/models") && !models.is_empty() {
+                if let Some(key) = models.iter().find_map(|model| model["credential"].as_str())
+                    && request.header("authorization") != Some(format!("Bearer {key}").as_str())
+                {
+                    return Some((401, Vec::new()));
+                }
                 let data: Vec<Value> = models
                     .iter()
                     .filter_map(name)
@@ -376,19 +423,28 @@ impl Fixtures {
         // gateway read waits for installation; plan-only scenarios mock Helm
         // and do not connect to a cluster or the gateway.
         if document.spec.gateway.as_kubernetes().is_none() {
-            *document.spec.gateway.endpoint_mut() = shared.gateway_endpoint.clone();
+            nemoclaw_e2e::point_gateway_at(document, &shared.gateway_endpoint);
         }
         let (engine, endpoint) = match &mut document.spec.gateway {
             Gateway::External(gateway) => {
                 gateway.credential = None;
                 gateway.tls = None;
-                (Some(&mut gateway.engine), shared.engine_endpoint.as_str())
+                let engine = match &mut gateway.target {
+                    ExternalTarget::Docker(engine) | ExternalTarget::Podman(engine) => {
+                        Some(&mut engine.engine)
+                    }
+                    ExternalTarget::Kubernetes(_) | ExternalTarget::OpenShift(_) => None,
+                };
+                (engine, shared.engine_endpoint.as_str())
             }
-            // Managed gateway storage takes only a local engine socket. Every
-            // platform compiles the Unix socket, so the Docker alias a test
-            // file names stays the same; these scenarios run only on Unix.
+            // A managed gateway needs a local engine. Every platform compiles
+            // the Unix socket, so the Docker alias a test file names stays the
+            // same; these scenarios run only on Unix.
             gateway => (
-                gateway.as_managed_mut().map(|managed| &mut managed.engine),
+                gateway
+                    .as_managed_mut()
+                    .and_then(|managed| managed.target.local_mut())
+                    .map(|local| &mut local.engine),
                 MANAGED_ENGINE,
             ),
         };
@@ -427,6 +483,26 @@ impl Fixtures {
         }
     }
 
+    /// Substitute only the publication probe's HTTP transport. The compiled
+    /// Docker bindings and the address registered with OpenShell stay intact;
+    /// declared proxy inspections expose the fixture listener at this address.
+    pub fn redirect_publication_probes(&self, graph: &mut Value) {
+        if let Some(reads) = graph
+            .get_mut("data")
+            .and_then(|data| data.get_mut("vllm_readiness"))
+            .and_then(Value::as_object_mut)
+        {
+            for read in reads.values_mut() {
+                if read.get("publication_endpoint").is_some() {
+                    read["publication_endpoint"] = json!(format!(
+                        "{}/v1",
+                        self.shared.upstream_endpoint.get().unwrap()
+                    ));
+                }
+            }
+        }
+    }
+
     /// Clear every fixture for the next scenario, which supplies these credentials.
     pub fn reset(&self, credentials: BTreeMap<String, String>) {
         let shared = &self.shared;
@@ -435,6 +511,7 @@ impl Fixtures {
         shared.engine_requests.lock().unwrap().clear();
         shared.images.lock().unwrap().clear();
         shared.containers.lock().unwrap().clear();
+        *shared.podman.lock().unwrap() = false;
         shared.upstream_requests.lock().unwrap().clear();
         shared.models.lock().unwrap().clear();
         *shared.credentials.lock().unwrap() = credentials;

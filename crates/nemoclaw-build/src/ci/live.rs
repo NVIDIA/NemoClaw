@@ -18,6 +18,40 @@ pub fn docker_lines(command: &mut std::process::Command) -> Option<Vec<String>> 
     })
 }
 
+/// Remove the test deployment objects that `filter` selects. Only `force`, for
+/// a cancelled deployment, removes a running container; it leaves volumes and
+/// networks until the model cache is released.
+pub fn remove_retained(
+    docker: impl Fn() -> std::process::Command,
+    filter: &str,
+    force: bool,
+) -> Result<(), String> {
+    for kind in ["container", "volume", "network"] {
+        if force && kind != "container" {
+            break;
+        }
+        let mut list = docker();
+        list.args([kind, "ls", "--quiet"]);
+        if kind == "container" {
+            list.arg("--all");
+        }
+        list.args(["--filter", filter]);
+        let ids = docker_lines(&mut list).ok_or_else(|| format!("cannot list {kind}s"))?;
+        for id in ids {
+            let removed = docker()
+                .args([kind, "rm"])
+                .args(force.then_some("--force"))
+                .arg(&id)
+                .status()
+                .map_err(|error| error.to_string())?;
+            if !removed.success() {
+                return Err(format!("cannot remove {kind} {id}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// A random version 4 UUID, as deployment metadata requires.
 pub fn uuid() -> Result<String, String> {
     let mut bytes = [0u8; 16];
@@ -124,11 +158,11 @@ metadata:
 spec:
   gateway:
     management: managed
-    runtime:
-      provider: docker
-    engine: unix:///var/run/docker.sock
-    endpoint: http://127.0.0.1:{port}
-    networkCIDR: {subnet}
+    target:
+      docker:
+        engine: unix:///var/run/docker.sock
+        port: {port}
+        networkCIDR: {subnet}
   inferenceProviders:
     hosted:
       provider: openai

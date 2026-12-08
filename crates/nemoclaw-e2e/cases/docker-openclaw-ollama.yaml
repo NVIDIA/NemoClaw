@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# examples/managed-ollama.yaml: a managed Ollama service on the Docker gateway
+# examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml: a managed Ollama service on the Docker gateway
 # network serving one OpenClaw agent. The integration runner points the
 # gateway and engine at its fixtures.
 apiVersion: nemoclaw.nvidia.com/v1alpha1
@@ -12,11 +12,11 @@ metadata:
 spec:
   gateway:
     management: managed
-    runtime:
-      provider: docker
-    endpoint: http://127.0.0.1:17671
-    engine: unix:///var/run/docker.sock
-    networkCIDR: 172.20.0.0/24
+    target:
+      docker:
+        port: 17671
+        engine: unix:///var/run/docker.sock
+        networkCIDR: 172.20.0.0/24
   services:
     ollama-server:
       kind: ollama

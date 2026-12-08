@@ -11,11 +11,14 @@ use nemoclaw_provider::docker::Engine;
 use nemoclaw_sdk::{
     compile::runtime_targets,
     config::{ComputeDriver, DEFAULT_GATEWAY_IMAGE, Document},
-    managed::{GENERATION_LABEL, OWNER_LABEL, SANDBOX_RUNTIME_IMAGE, SUPERVISOR_IMAGE, Spec},
+    managed::{
+        GENERATION_LABEL, OPENSHELL_TELEMETRY_ENV, OWNER_LABEL, SANDBOX_RUNTIME_IMAGE,
+        SUPERVISOR_IMAGE, Spec, gateway_telemetry_enabled,
+    },
 };
 use openshell_sdk::{
     DeleteOptions, EdgeAuthInterceptor, ExecOptions, OpenShellClient, SandboxPhase, SandboxRef,
-    SandboxSpec,
+    SandboxSpec, raw::proto,
 };
 use std::{fs, path::PathBuf, time::Duration};
 use tonic::transport::Channel;
@@ -27,7 +30,7 @@ fn gateway_spec(variable: &str) -> Spec {
     assert!(document.spec.gateway.as_managed().is_some());
     assert!(document.spec.services.is_empty());
     assert_eq!(
-        document.spec.gateway.runtime().provider,
+        document.spec.gateway.compute_driver(),
         ComputeDriver::Docker
     );
     let mut random = [0_u8; 16];
@@ -41,12 +44,20 @@ fn gateway_spec(variable: &str) -> Spec {
         .unwrap();
     let mut spec = Spec::from_gateway_row(&storage.kind, &storage.values).unwrap();
     spec.layout = 2;
-    spec.gateway.endpoint = document.spec.gateway.endpoint().into();
+    spec.telemetry = Some(gateway_telemetry_enabled());
+    spec.gateway.target.local_mut().unwrap().port = document
+        .spec
+        .gateway
+        .as_local_managed()
+        .unwrap()
+        .local()
+        .unwrap()
+        .port;
     spec
 }
 
 fn client(spec: &Spec) -> OpenShellClient {
-    let channel = Channel::from_shared(spec.gateway.endpoint.clone())
+    let channel = Channel::from_shared(spec.endpoint())
         .unwrap()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(30))
@@ -83,7 +94,7 @@ async fn start(api: &Docker, engine: &Engine, spec: &Spec) -> OpenShellClient {
     );
     let mut storage = spec.clone();
     storage.layout = 1;
-    storage.gateway.endpoint = "http://127.0.0.1:8080".into();
+    storage.gateway.target.local_mut().unwrap().port = 8080;
     let binding = engine
         .gateway_storage(&storage, "", true)
         .await
@@ -111,6 +122,16 @@ async fn start(api: &Docker, engine: &Engine, spec: &Spec) -> OpenShellClient {
         )
         .await
         .unwrap();
+    let env = api
+        .inspect_container(&created.id, None)
+        .await
+        .unwrap()
+        .config
+        .unwrap()
+        .env
+        .unwrap_or_default();
+    let telemetry = format!("{OPENSHELL_TELEMETRY_ENV}={}", gateway_telemetry_enabled());
+    assert!(env.contains(&telemetry), "gateway lacks {telemetry}");
     api.start_container(&created.id, None).await.unwrap();
     let client = client(spec);
     ready(api, spec, &client).await;
@@ -163,7 +184,7 @@ async fn pinned_docker_gateways_reach_ready_without_interfering_with_other_sandb
     assert!(image.contains("@sha256:"));
     assert_ne!(specs[0].owner, specs[1].owner);
     assert_ne!(specs[0].name, specs[1].name);
-    assert_ne!(specs[0].gateway.endpoint, specs[1].gateway.endpoint);
+    assert_ne!(specs[0].endpoint(), specs[1].endpoint());
     assert_ne!(specs[0].network_cidr(), specs[1].network_cidr());
     assert_eq!(specs[0].engine(), specs[1].engine());
     let engine = Engine::connect(specs[0].engine()).unwrap();
@@ -184,10 +205,7 @@ async fn pinned_docker_gateways_reach_ready_without_interfering_with_other_sandb
         );
         assert!(engine.volume(&spec.volume()).await.unwrap().is_none());
         assert!(engine.network(&spec.network()).await.unwrap().is_none());
-        eprintln!(
-            "owned test gateway: {} ({})",
-            spec.name, spec.gateway.endpoint
-        );
+        eprintln!("owned test gateway: {} ({})", spec.name, spec.endpoint());
     }
     for image in [
         DEFAULT_GATEWAY_IMAGE,
@@ -203,6 +221,31 @@ async fn pinned_docker_gateways_reach_ready_without_interfering_with_other_sandb
     let mut running = Vec::new();
     for spec in &specs {
         let client = start(&api, &engine, spec).await;
+        // NemoClaw drops a pending creation when OpenShell rejects it as an
+        // invalid argument, which is safe only while OpenShell stores nothing
+        // before that rejection: the create below then reuses the name.
+        let mut policy = proto::SandboxPolicy::default();
+        policy.network_policies.insert(
+            "_provider_reserved".into(),
+            proto::NetworkPolicyRule {
+                name: "_provider_reserved".into(),
+                ..Default::default()
+            },
+        );
+        let rejected = client
+            .raw_grpc()
+            .create_sandbox(proto::CreateSandboxRequest {
+                workspace_scope: Some(proto::workspace_selector("default")),
+                name: "isolation-check".into(),
+                spec: Some(proto::SandboxSpec {
+                    policy: Some(policy),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .await
+            .expect_err("OpenShell accepted a reserved policy key");
+        assert_eq!(rejected.code(), tonic::Code::InvalidArgument, "{rejected}");
         let sandbox = client
             .create_sandbox(SandboxSpec {
                 name: Some("isolation-check".into()),

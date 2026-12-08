@@ -3,8 +3,8 @@
 #![cfg(unix)]
 use crate::transport;
 use nemoclaw_discovery::{
-    Direct, observe_agent_images, observe_engine, observe_engine_facts, observe_fabric,
-    observe_gateway_prerequisites, observe_hardware,
+    Direct, docker_desktop, observe_agent_images, observe_engine, observe_engine_facts,
+    observe_fabric, observe_gateway_prerequisites, observe_hardware,
 };
 use nemoclaw_sdk::{
     config::ComputeDriver, discovery::DiscoveryRequest, discovery::ObservationStatus,
@@ -45,6 +45,58 @@ async fn engine_facts_read_only_engine_info() {
     assert_eq!(observed.status, ObservationStatus::Available);
     assert_eq!(observed.architecture.as_deref(), Some("arm64"));
     assert_eq!(observed.operating_system.as_deref(), Some("linux"));
+}
+
+/// Docker Desktop names itself in `/info`'s `OperatingSystem`. Another reported
+/// name identifies a different engine, and a failed read leaves it unknown.
+#[tokio::test]
+async fn docker_desktop_is_recognized_from_engine_info() {
+    for (operating_system, expected) in [
+        ("Docker Desktop", true),
+        ("Docker Desktop (containerized)", true),
+        ("Ubuntu 24.04.3 LTS", false),
+    ] {
+        let fixture = transport::Fixture::start(move |request| {
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.path, "/info");
+            Some((
+                200,
+                serde_json::to_vec(
+                    &json!({"ID":"engine", "OSType":"linux", "OperatingSystem":operating_system}),
+                )
+                .unwrap(),
+            ))
+        })
+        .await;
+        assert_eq!(
+            docker_desktop(&Direct, &fixture.endpoint).await,
+            Some(expected),
+            "{operating_system}"
+        );
+    }
+    let fixture = transport::Fixture::start(|_| Some((500, b"{}".to_vec()))).await;
+    assert_eq!(docker_desktop(&Direct, &fixture.endpoint).await, None);
+}
+
+#[tokio::test]
+async fn docker_desktop_is_unknown_until_the_engine_reports_its_operating_system() {
+    let mut replies = [
+        json!({"ID":"engine", "OSType":"linux"}),
+        json!({"ID":"engine", "OSType":"linux", "OperatingSystem":"Docker Desktop (containerized)"}),
+    ]
+    .into_iter();
+    let fixture = transport::Fixture::start(move |request| {
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path, "/info");
+        let reply = replies
+            .next()
+            .expect("unexpected engine information request");
+        Some((200, serde_json::to_vec(&reply).unwrap()))
+    })
+    .await;
+
+    assert_eq!(docker_desktop(&Direct, &fixture.endpoint).await, None);
+    assert_eq!(docker_desktop(&Direct, &fixture.endpoint).await, Some(true));
 }
 
 /// A Podman gateway needs a Podman engine, and rootless Podman needs pasta
@@ -173,9 +225,9 @@ async fn agent_images_install_the_adapter_and_have_a_digest_newest_first() {
         serde_json::to_string(&catalog).unwrap()
     };
     let image = |created: i64, digest: &str, catalog: String| {
-        json!({"Id": "sha256:id", "ParentId": "", "RepoTags": [], "RepoDigests": [digest],
+        json!({"Id": "sha256:id", "ParentId": "", "RepoTags": ["hermes:local"], "RepoDigests": [digest],
                "Created": created, "Size": 1, "SharedSize": -1, "Containers": -1,
-               "Labels": {IMAGE_CATALOG_LABEL: catalog}})
+               "Labels": {IMAGE_CATALOG_LABEL: catalog, "org.opencontainers.image.revision": "abc123"}})
     };
     let older = format!("old@sha256:{}", "1".repeat(64));
     let newer = format!("new@sha256:{}", "2".repeat(64));
@@ -208,7 +260,34 @@ async fn agent_images_install_the_adapter_and_have_a_digest_newest_first() {
         "{:?}",
         observed.reason
     );
-    assert_eq!(observed.references, [newer, older]);
+    assert_eq!(observed.references, [newer.clone(), older]);
+    let details = serde_json::to_value(&observed).unwrap();
+    assert_eq!(details["details"][&newer]["tags"], json!(["hermes:local"]));
+    assert_eq!(details["details"][&newer]["created"], 2);
+    assert_eq!(details["details"][&newer]["revision"], "abc123");
+}
+
+#[tokio::test]
+async fn matching_images_without_repository_digests_are_not_reported_as_missing_harnesses() {
+    use nemoclaw_sdk::fabric_catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
+    let mut catalog = FabricCatalog::bundled().for_adapter("nvidia.fabric.hermes");
+    let mut runtime: serde_json::Value =
+        serde_json::from_str(include_str!("../../../image/fabric/runtime.json")).unwrap();
+    runtime["binaries"] = json!({"nvidia.fabric.hermes": ["/usr/local/bin/python3.99"]});
+    catalog.runtime = Some(serde_json::from_value(runtime).unwrap());
+    let images = json!([{
+        "Id": "sha256:local", "ParentId": "", "RepoTags": ["hermes:local"], "RepoDigests": [],
+        "Created": 1, "Size": 1, "SharedSize": -1, "Containers": -1,
+        "Labels": {IMAGE_CATALOG_LABEL: serde_json::to_string(&catalog).unwrap()}
+    }]);
+    let fixture =
+        transport::Fixture::start(move |_| Some((200, serde_json::to_vec(&images).unwrap()))).await;
+    let observed = observe_agent_images(&Direct, &fixture.endpoint, "nvidia.fabric.hermes").await;
+    assert_eq!(observed.status, ObservationStatus::Available);
+    assert!(observed.references.is_empty());
+    let reason = observed.reason.unwrap_or_default();
+    assert!(reason.contains("repository digest"), "{reason}");
+    assert!(reason.contains("containerd"), "{reason}");
 }
 
 #[tokio::test]

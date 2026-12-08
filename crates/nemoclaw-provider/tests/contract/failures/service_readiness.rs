@@ -118,13 +118,18 @@ async fn standalone_readiness(proxy: bool) {
     // fails only when the wait expires, so its wait stays short; every expected
     // proxy failure is immediate, so the proxy wait can be generous.
     let wait = if proxy { 30 } else { 3 };
+    let model = json!({"model":{"engine":"ssh://operator@gpu-box","name":name,"contract":contract,"container_id":"owned","wait_timeout_seconds":wait,"read_trigger":"${timestamp() != \"\"}"}});
     // The proxy's readiness belongs to the ollama provider, vLLM's to vllm.
-    let (provider, readiness) = if proxy {
-        ("ollama", "ollama_proxy_readiness")
+    let (provider, readiness, data) = if proxy {
+        (
+            "ollama",
+            "ollama_proxy_readiness",
+            json!({"ollama_proxy_readiness": model}),
+        )
     } else {
-        ("vllm", "vllm_readiness")
+        ("vllm", "vllm_readiness", json!({"vllm_readiness": model}))
     };
-    let graph = json!({"terraform":{"required_providers":{provider:{"source":format!("registry.opentofu.org/nvidia/{provider}")}}},"provider":{provider:{}},"data":{readiness:{"model":{"engine":"ssh://operator@gpu-box","name":name,"contract":contract,"container_id":"owned","wait_timeout_seconds":wait,"read_trigger":"${timestamp() != \"\"}"}}},"resource":{"terraform_data":{"consumer":{"input":format!("${{data.{readiness}.model.ready}}")}}}});
+    let graph = json!({"terraform":{"required_providers":{provider:{"source":format!("nvidia.github.io/nemoclaw/{provider}")}}},"provider":{provider:{}},"data":data,"resource":{"terraform_data":{"consumer":{"input":format!("${{data.{readiness}.model.ready}}")}}}});
     fs::write(root.join("main.tf.json"), graph.to_string()).unwrap();
     let run = |args: &[&str], success: bool| {
         let output = directory

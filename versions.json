@@ -1,7 +1,7 @@
 {
-  "opentofu": "1.13.9",
-  "openshell": "0.1.9",
-  "ollama": "0.40.16",
+  "opentofu": "1.13.11",
+  "openshell": "0.1.10",
+  "ollama": "0.40.21",
   "platforms": {
     "linux_arm64": {
       "rustupInit": {
@@ -13,8 +13,8 @@
         "sha256": "20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2"
       },
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.9/tofu_1.13.9_linux_arm64.zip",
-        "sha256": "04f7c93828b859d420269ed30f923ffebf09157b5d7fb95bf8d88a4d208b7fa3"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_arm64.zip",
+        "sha256": "9ac9aba534832edfa9d667a818841374ec04c3355dd22d746fc3ca66a50f4c6a"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-aarch_64.zip",
@@ -33,8 +33,8 @@
         "sha256": "77515e5576f4ea3d8d9e404237882de62518950ccd7b312371f5c03580f22fb0"
       },
       "openshell": {
-        "url": "https://github.com/NVIDIA/OpenShell/releases/download/v0.1.9/openshell-aarch64-unknown-linux-musl.tar.gz",
-        "sha256": "cb923d08703b966f7e0e6b1483ed4ba6ed77bc10812c5502bcc1fb6ee0f6ad59"
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.10/openshell-aarch64-unknown-linux-musl.tar.gz",
+        "sha256": "a6ad4833ca22a077d844e8405eae4092b32c9ae1e53b1b2151d77374117ff4c0"
       }
     },
     "linux_amd64": {
@@ -47,8 +47,8 @@
         "sha256": "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
       },
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.9/tofu_1.13.9_linux_amd64.zip",
-        "sha256": "bc44eb6b06446ba83bd4072114891987f590f66cca712737a7f1147c50c539ce"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.zip",
+        "sha256": "3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip",
@@ -67,14 +67,18 @@
         "sha256": "24a942352667cf49bed467c51a951f17a6c13e0cdf1c505b01b41f75a1a60d0f"
       },
       "openshell": {
-        "url": "https://github.com/NVIDIA/OpenShell/releases/download/v0.1.9/openshell-x86_64-unknown-linux-musl.tar.gz",
-        "sha256": "3856ac7b6b2e33d6c8ab72a1036444156516e7303da85a9b13f661a2aa63bd2d"
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.10/openshell-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "2467a09d839bb9af43bf1d649d72e77e596578cbd8e567b6e55a0c504c222f5f"
       }
     },
     "darwin_arm64": {
+      "openshell": {
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.10/openshell-aarch64-apple-darwin.tar.gz",
+        "sha256": "52ec0b11a183e69086d048c1dfd921a424e2c23617647d9df3e5938df3bf3caa"
+      },
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.9/tofu_1.13.9_darwin_arm64.zip",
-        "sha256": "29ba2f4c78556a8d25476e5070fe4745495ef649c4a3b827170eb7436d23feb3"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_darwin_arm64.zip",
+        "sha256": "4566b9368d342ea4761705f2b617a05af78fac37970aa9e7b572bd5027c50449"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-osx-aarch_64.zip",
@@ -95,8 +99,8 @@
     },
     "darwin_amd64": {
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.9/tofu_1.13.9_darwin_amd64.zip",
-        "sha256": "ac5505dd19d896f327d0ab727d4b853413c694931a7602b31f93c3a3e9d46d00"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_darwin_amd64.zip",
+        "sha256": "52cb9745f7d2c0c60429afa2f775c5462345baed6888168c1df42b8ac32d873e"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-osx-x86_64.zip",
@@ -117,8 +121,8 @@
     },
     "windows_amd64": {
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.9/tofu_1.13.9_windows_amd64.zip",
-        "sha256": "b23a811741911baa829aa7d3d3718626c549e8934546822b0e9b99b9fba75e4e"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_windows_amd64.zip",
+        "sha256": "69c12bbd6b32a1f65bf7450a81085beae105ba40a06fc9d71f3009eac91182f0"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-win64.zip",
@@ -141,20 +145,112 @@
   "rust": "1.100.0",
   "protobuf": "36.2",
   "nextest": "0.9.152",
-  "openshellRevision": "ce58cf8e9b953281352d98a637e41616295b1318",
+  "openshellRevision": "152c59d3178039e3fbb4a5595f9fff7216a6be92",
   "images": {
-    "gateway": "ghcr.io/nvidia/openshell/gateway@sha256:1fd9e1e807990e66c9486a28d3ce9d649fd7528df48d0e830d2de2148b52dfe5",
-    "supervisor": "ghcr.io/nvidia/openshell/supervisor@sha256:f1ec231b5dbe5b6a40c33acb2ac847995aabb959a56134ef6d7d7aa4f43199d3",
-    "sandboxRuntime": "ghcr.io/nvidia/openshell/sandbox@sha256:e57d07cd6cc1fc314b80368d6b51ec6fbf825fb62cd8f081312941180846866f",
-    "gatewayChart": "oci://ghcr.io/nvidia/openshell/helm-chart@sha256:fbec11e7c70b896ff10d1e898c1749ab1f7ca306ebb98bd3101daad813e11c26",
+    "gateway": "quay.io/ai-openshell/gateway@sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d",
+    "supervisor": "quay.io/ai-openshell/supervisor@sha256:3bfb2f5a145a9e93495870682bf5fda242df76e0f3017a9279355e7606fbf3f2",
+    "sandboxRuntime": "quay.io/ai-openshell/sandbox@sha256:32464032861d3efa30259099a6a9c5541f6b3a5b6bef4eb273d70a7e5d7e994d",
+    "gatewayChart": "oci://quay.io/ai-openshell/charts/openshell@sha256:b6f9327acd42c9f4628628c76c33b4264b5b7445c34eaaf57b9256b5e0c1fa5f",
     "developmentIssuer": "docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03",
     "kindNode": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
   },
   "imageSources": {
     "fabric": {
+      "boringssl-4c9de21ff614bd65.tar.gz": {
+        "url": "https://github.com/oven-sh/boringssl/archive/fe703e9faa3bfd22b04eb192066856557b7e015c.tar.gz",
+        "sha256": "a528428eca361764a60a3f82f637239bf46dc36b7d5b03500ad870675e3cd02f"
+      },
+      "brotli-27f9ec806f9750c6.tar.gz": {
+        "url": "https://github.com/google/brotli/archive/db24a98aed38a16de78cc05ca15cdd8dc2a0d92d.tar.gz",
+        "sha256": "113b9685dfc14dd2f3360d077283266eec2fbdfb0fe3e5600f11be151da0d68e"
+      },
+      "bun.tar.gz": {
+        "url": "https://codeload.github.com/oven-sh/bun/tar.gz/a7733435cf40429e3b35c36072769df2052b80f1",
+        "sha256": "f9815b6fbf8459d39936cf42cfd1f632b0e90eb5cd56af7437cac4b540bb6cf8"
+      },
+      "cares-8567906d09282a91.tar.gz": {
+        "url": "https://github.com/c-ares/c-ares/archive/0b88066f79ac9745d6819899f1794df91b73c873.tar.gz",
+        "sha256": "3707c13c56a164ca84d18d7800c7efb5fc23ab73b74a67a34063667ebfbae96e"
+      },
+      "hdrhistogram-89207ecaa5b6a22f.tar.gz": {
+        "url": "https://github.com/HdrHistogram/HdrHistogram_c/archive/18c7a324383dded1451d15621cd018b0048057d0.tar.gz",
+        "sha256": "427290c2067ec4c919632f9ba372ec2aac9005418578f32ef392db5f98a12a32"
+      },
+      "highway-b2dcc6002e95cc47.tar.gz": {
+        "url": "https://github.com/google/highway/archive/2607d3b5b0113992fe84d3848859eae13b3b52c1.tar.gz",
+        "sha256": "741d705781e0b3e406beda8f1f994fbae01321237ce8023a1ad90fbaf7940c25"
+      },
+      "libarchive-1a3a126350c6e47f.tar.gz": {
+        "url": "https://github.com/libarchive/libarchive/archive/27cbc7827172698143e440801fc0ba39ccb4f1f5.tar.gz",
+        "sha256": "81e981eff4746da4c80e6622dc827b232e6333ff2e27320a6ee8fde86c891b92"
+      },
+      "libdeflate-9113bd7317ae5193.tar.gz": {
+        "url": "https://github.com/ebiggers/libdeflate/archive/92e6a0db9fa848d742f9eb286c92afc60f2c3dda.tar.gz",
+        "sha256": "af56498149827f5a5e3f1ffb653c79c8c75557f3dc2caf6002cac38a59b844b7"
+      },
+      "libjpeg-turbo-a7b6d7c73979a459.tar.gz": {
+        "url": "https://github.com/libjpeg-turbo/libjpeg-turbo/archive/c85e6b905bf237038faa936dab160ebfc5da0344.tar.gz",
+        "sha256": "45209a3f315ed6156dac8d7fa451b8be62d83f2daa5581cb6b94ee9f3f82cf6f"
+      },
+      "libspng-e6aca86c593b51ad.tar.gz": {
+        "url": "https://github.com/randy408/libspng/archive/fb768002d4288590083a476af628e51c3f1d47cd.tar.gz",
+        "sha256": "d656813290d70a750b69e768323ff3b3875adf8c2e8c2fdb4e57ca1467abf86a"
+      },
+      "libwebp-2ced709f169b40bd.tar.gz": {
+        "url": "https://github.com/webmproject/libwebp/archive/b7e29b9d75bd31422b00c2a446d49d7af06c328d.tar.gz",
+        "sha256": "76fb89b4454ff2161bb0cca2cf832e19b8b4001b0ef42fbcc2b4a437c945b2b6"
+      },
+      "lolhtml-d63099fc6ce4f6e5.tar.gz": {
+        "url": "https://github.com/oven-sh/lol-html/archive/725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e.tar.gz",
+        "sha256": "afd83edbe1a2d4accb72e869cd4218bb8665fda2b7cb2c5106fc4be80001a748"
+      },
+      "lshpack-57f11d39f91979cb.tar.gz": {
+        "url": "https://github.com/litespeedtech/ls-hpack/archive/cf0f70dd10b352194c97448eb5d00b4aa484f531.tar.gz",
+        "sha256": "b138d8fc71e5f7f353b5784942cf08ad57050d7b321121f095627f696757f9f8"
+      },
+      "lsqpack-24fd48c0f630f603.tar.gz": {
+        "url": "https://github.com/litespeedtech/ls-qpack/archive/91567706c41c0d97ab8dc576873ecd472d7869fa.tar.gz",
+        "sha256": "1e8f7a69a9aee3970cb3fa8fbc22e2df00b7daf8f2b51daf35f50001e6c6943c"
+      },
+      "lsquic-acb3719353df8d2c.tar.gz": {
+        "url": "https://github.com/litespeedtech/lsquic/archive/f52c00172e04f9b889ab9e28d21e5d1805133cfb.tar.gz",
+        "sha256": "c569b3c48b59f3dfa0b8e8efde181c599317b7b969e9818ad7b7c37931e3b514"
+      },
+      "mimalloc-139477488b3dc239.tar.gz": {
+        "url": "https://github.com/oven-sh/mimalloc/archive/92ef6587c57b262f6e6abf513f7776a2f8d12aeb.tar.gz",
+        "sha256": "1e708b1730b96b21b9daad43cd67b10cb4af138a73daf549db5fdc0caac69510"
+      },
+      "picohttpparser-f0abcbe6c6083ef3.tar.gz": {
+        "url": "https://github.com/h2o/picohttpparser/archive/f4d94b48b31e0abae029ebeafcfd9ca0680ede58.tar.gz",
+        "sha256": "bd773fad1e2c6532b7a65ef6b60dec3612a3e566e3c844272cc2cbab89dc7e9c"
+      },
+      "rust-argon2-87c5404c7fc9aa9c.tar.gz": {
+        "url": "https://github.com/sru-systems/rust-argon2/archive/ed81866f163f0c7026aa6fd8388adf37242eb32a.tar.gz",
+        "sha256": "e77c797444f191faf488d49c76c4f45c10b3d9275e0364ee10b6d05cfbe57baf"
+      },
+      "tinycc-e715321533b32b83.tar.gz": {
+        "url": "https://github.com/oven-sh/tinycc/archive/05f0fafaa3be31e31d7b4b5c17dc60f62c991171.tar.gz",
+        "sha256": "50750680312923a59fdd36ae41f7091d8e35e51909d0e0b25b0b33ea9534bc08"
+      },
+      "zlib-655c6ecdb6fc9cd5.tar.gz": {
+        "url": "https://github.com/zlib-ng/zlib-ng/archive/12731092979c6d07f42da27da673a9f6c7b13586.tar.gz",
+        "sha256": "a0d2a5d122c84b56a793a1553a9c3327fb2eb7469bf7a86b79e3c7be5d92e8d6"
+      },
+      "zstd-e010993a24072468.tar.gz": {
+        "url": "https://github.com/facebook/zstd/archive/f8745da6ff1ad1e7bab384bd1f9d742439278e99.tar.gz",
+        "sha256": "4b0bd1f0cfb25e61b9103c35f27395530ff5b4c0d2513a00fd745849e85ea52c"
+      },
+      "icu4c-78.3-sources.tgz": {
+        "url": "https://github.com/unicode-org/icu/releases/download/release-78.3/icu4c-78.3-sources.tgz",
+        "sha256": "3a2e7a47604ba702f345878308e6fefeca612ee895cf4a5f222e7955fabfe0c0"
+      },
+      "bun-rust-src.tar.xz": {
+        "url": "https://static.rust-lang.org/dist/2026-09-15/rust-src-nightly.tar.xz",
+        "sha256": "dee5c574fab79b4b45aa24f7260613977d820e62013a7923647c066c10bdaec5"
+      },
       "fabric.tar.gz": {
-        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/135147a0fe6ce6bc2ebf21fa1068d1bd5af71780",
-        "sha256": "ef8d058019151e4d51f456020432005d46b632cf4b8bda1f431559298bf92e84"
+        "url": "https://codeload.github.com/NVIDIA/NeMo-Fabric/tar.gz/1b200fa125a43168538a234be079c8510d75ccfb",
+        "sha256": "bc16f2e71a93172951257b5fa5bf2f19aa3d7265321618fa653ab272ee210c9d"
       },
       "hermes.tar.gz": {
         "url": "https://codeload.github.com/NousResearch/hermes-agent/tar.gz/b200f5bc60e31588ba2cb60e288029c4a54ba5fa",
@@ -169,19 +265,517 @@
         "sha256": "a8eb7876ce677eb7f779fa5509c706dc39e9d34e0b647a9e5ec19c8d075066ca"
       },
       "openclaw-LICENSE": {
-        "url": "https://raw.githubusercontent.com/openclaw/openclaw/f123d430a7dea78c9d78e05606c4cad621c0e2c8/LICENSE",
-        "sha256": "73571b25326281d369087f469842c02444fe39faaecebda4d82ed21ff3a1c29d"
+        "url": "https://raw.githubusercontent.com/openclaw/openclaw/4325eea797d92cc7782964e0c4a6f1c48a9b0ab0/LICENSE",
+        "sha256": "9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4"
       },
       "bun-LICENSE.md": {
-        "url": "https://raw.githubusercontent.com/oven-sh/bun/38afee6c84fcf48c0edb2466aa4b27d287a59c30/LICENSE.md",
+        "url": "https://raw.githubusercontent.com/oven-sh/bun/a7733435cf40429e3b35c36072769df2052b80f1/LICENSE.md",
         "sha256": "362fe32c954ec829240bd7429c53d705eef08c6bfa45ffc2d02005f857cba4dd"
+      },
+      "codex-LICENSE": {
+        "url": "https://raw.githubusercontent.com/openai/codex/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/LICENSE",
+        "sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"
+      },
+      "codex-NOTICE": {
+        "url": "https://raw.githubusercontent.com/openai/codex/6b9826e3aa83b1a5947db50f4332cb9c65f1b340/NOTICE",
+        "sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915"
+      },
+      "anydoc-LICENSE": {
+        "url": "https://raw.githubusercontent.com/firecrawl/anydoc/42bf1c5ecdde9eb0d96d6bd75a9e6698cf93b14c/LICENSE",
+        "sha256": "03a9e7657aac6536fb6458bd220347c4e7f85bd0a51d8d9e8528530b7a682ade"
+      },
+      "langsmith-LICENSE": {
+        "url": "https://raw.githubusercontent.com/langchain-ai/langsmith-sdk/930be18058789110d7d9883d7b7d481f10fa1830/LICENSE",
+        "sha256": "34e0b9842c7a31d34e53bc7eb224e81e07a34996106e029bbc72dea2d449f496"
+      },
+      "sqlite-vec-LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/asg017/sqlite-vec/e9f598abfa0c06b328d8fe5da9c3760cce74be10/LICENSE-MIT",
+        "sha256": "6ce72bbe12d975bd5286e5ab0a064c069693300c47bccbc57bec18485f1621ea"
+      },
+      "xterm-LICENSE": {
+        "url": "https://raw.githubusercontent.com/xtermjs/xterm.js/f447274f430fd22513f6adbf9862d19524471c04/LICENSE",
+        "sha256": "b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd"
+      },
+      "ubrn-source.tgz": {
+        "url": "https://registry.npmjs.org/uniffi-bindgen-react-native/-/uniffi-bindgen-react-native-0.31.0-3.tgz",
+        "sha256": "fc26ac2ac4d3a7010b988d5b8621a33a26881be0413d9c73088f2231ca086640"
+      },
+      "cua-source.tar.gz": {
+        "url": "https://codeload.github.com/trycua/cua/tar.gz/601c55558b5e298b6a11643f2c2efe20f7af48fd",
+        "sha256": "fb541e2f7b16f3b79f2bb18569ec5323c5da94be02460f4012e1e6f5dc185994"
+      },
+      "jetbrains-mono-OFL.txt": {
+        "url": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/19371302b95d218af43299bce79ddbddd0bc364d/OFL.txt",
+        "sha256": "a76abf002c49097d146e86740a3105a5d00450b1592e820a1109a8c5680cd697"
+      },
+      "codex-source.tar.gz": {
+        "url": "https://codeload.github.com/openai/codex/tar.gz/6b9826e3aa83b1a5947db50f4332cb9c65f1b340",
+        "sha256": "848c7ffac62e21b14edc2048d2e5b7c82b31c556afa4b0d305da0f7d5aa794f4"
+      },
+      "codex-symphonia-source.tar.gz": {
+        "url": "https://codeload.github.com/pdeljanov/Symphonia/tar.gz/980bf5830a90e069fd64641d9c38f067ab772a24",
+        "sha256": "3cbc98a8fcf42d4f9159a46818f0d9b222ea30938202425729d5e3f2420c64c6"
+      },
+      "codex-nucleo-source.tar.gz": {
+        "url": "https://codeload.github.com/helix-editor/nucleo/tar.gz/4253de9faabb4e5c6d81d946a5e35a90f87347ee",
+        "sha256": "d1676ac33a82c5903ffede68ce73c9d924666aa8a102bb649a8fb926a7a61ce1"
+      },
+      "colored-source.crate": {
+        "url": "https://static.crates.io/crates/colored/colored-3.1.1.crate",
+        "sha256": "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
+      },
+      "option-ext-source.crate": {
+        "url": "https://static.crates.io/crates/option-ext/option-ext-0.2.0.crate",
+        "sha256": "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+      },
+      "codex-rg-LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/BurntSushi/ripgrep/e89fff89ac9af12e8d4ce9d5fd07beb408ca730f/LICENSE-MIT",
+        "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+      },
+      "codex-zsh-LICENCE": {
+        "url": "https://raw.githubusercontent.com/zsh-users/zsh/77045ef899e53b9598bebc5a41db93a548a40ca6/LICENCE",
+        "sha256": "d06fdf3ef9b1ec69d6b9e170b0a9516fbad3523261ff1668bde3bfea6e0ef5f5"
+      },
+      "codex-rust-notices.tar.xz": {
+        "url": "https://static.rust-lang.org/dist/2026-04-16/rustc-1.95.0-x86_64-unknown-linux-gnu.tar.xz",
+        "sha256": "8426a3d170a5879f5682f5fbdd024a1779b3951e7baba685af2d6dc32a6dfc15"
+      },
+      "codex-rg-arm64-rust-notices.tar.xz": {
+        "url": "https://static.rust-lang.org/dist/2026-07-09/rustc-1.97.0-x86_64-unknown-linux-gnu.tar.xz",
+        "sha256": "0a8787303c88b018af61b5c53a0c7024d516d175e623eeab35a35eab11dbcad0"
+      },
+      "codex-rg-amd64-rust-notices.tar.xz": {
+        "url": "https://static.rust-lang.org/dist/2026-07-15/rustc-nightly-x86_64-unknown-linux-gnu.tar.xz",
+        "sha256": "dad49ece98c6d0e5f3bfd7c532b5111f55319a0e2a880ef1a87379643348cf8e"
+      },
+      "hermes-libheif-source.tar.gz": {
+        "url": "https://github.com/strukturag/libheif/releases/download/v1.23.6/libheif-1.23.6.tar.gz",
+        "sha256": "4484346dc5995319dbc11e3a1c35d0a2ec46511ce370900869337fd2c7033125"
+      },
+      "hermes-libde265-source.tar.gz": {
+        "url": "https://github.com/strukturag/libde265/releases/download/v1.1.3/libde265-1.1.3.tar.gz",
+        "sha256": "554228bd17788c99a7e63b37ab5634722190e6e2bf60c1dcb01cef328e133905"
+      },
+      "hermes-x265-source.tar.gz": {
+        "url": "https://github.com/Multicorewareinc/x265/releases/download/4.3/x265_4.3.tar.gz",
+        "sha256": "83c53e4c8bbb8f1e33ed59e10a7d621d1d7801ca853910c3eb41f038b8ffb121"
+      },
+      "hermes-pillow-heif-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/44/c1/82145984920ca055675af2c2795bd30da6f7461215c41f3c1eacb3d66353/pillow_heif-1.8.1.tar.gz",
+        "sha256": "521ebffb8a181d56c3904e5a61f20903edee0d9d3275967b8fb345f866215c06"
+      },
+      "codex-libcap-source.tar.xz": {
+        "url": "https://www.kernel.org/pub/linux/libs/security/linux-privs/libcap2/libcap-2.75.tar.xz",
+        "sha256": "de4e7e064c9ba451d5234dd46e897d7c71c96a9ebf9a0c445bc04f4742d83632"
+      },
+      "codex-v8-source.tar.gz": {
+        "url": "https://github.com/v8/v8/archive/refs/tags/15.0.245.2.tar.gz",
+        "sha256": "164f3d3e0a8b4c02a386d3a88d1b1133d37e5c20be0239fecdcdde414a4340d5"
+      },
+      "codex-rusty-v8-LICENSE": {
+        "url": "https://raw.githubusercontent.com/denoland/rusty_v8/5c15a6995c9bb4bacd3e341b59fff32c909c80bf/LICENSE",
+        "sha256": "1c6356fb751d45f0c53093ebf8a7f5e580e802f51999178e19d60f3ec39e147d"
+      },
+      "codex-icu-LICENSE.base64": {
+        "url": "https://chromium.googlesource.com/chromium/deps/icu/+/a86a32e67b8d1384b33f8fa48c83a6079b86f8cd/LICENSE?format=TEXT",
+        "sha256": "c5a4698576c4195d3b5869d409cb3d4be7fca00201a5f15ecb5b03aae07b2e2e"
+      },
+      "codex-libcxx-LICENSE.base64": {
+        "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxx.git/+/5abc7f839700f0f17338434e1c1c6a8c87c00c11/LICENSE.TXT?format=TEXT",
+        "sha256": "2df883eed85d488ef641ac22f3ce8afb495508b6f87c38847af95ddbf94aea70"
+      },
+      "codex-libcxxabi-LICENSE.base64": {
+        "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libcxxabi.git/+/8f11bb1d4438d0239d0dfc1bd9456a9f31629dda/LICENSE.TXT?format=TEXT",
+        "sha256": "8d3456e92a31955fdaea9c32634e2e2d5abf87e32e862ca28f40b979e68ea612"
+      },
+      "codex-llvm-libc-LICENSE.base64": {
+        "url": "https://chromium.googlesource.com/external/github.com/llvm/llvm-project/libc.git/+/9309c117ebae84dd2f9df1ef99de4782162527d5/LICENSE.TXT?format=TEXT",
+        "sha256": "0cced642a3b6d411a42ad6e8ebd7942b4768a530c6e063fa41455a3600a82887"
+      },
+      "deepagents-orjson-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/7e/0c/964746fcafbd16f8ff53219ad9f6b412b34f345c75f384ad434ceaadb538/orjson-3.11.9.tar.gz",
+        "sha256": "4fef17e1f8722c11587a6ef18e35902450221da0028e65dbaaa543619e68e48f"
+      },
+      "python-fastuuid-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/c3/7d/d9daedf0f2ebcacd20d599928f8913e9d2aea1d56d2d355a93bfa2b611d7/fastuuid-0.14.0.tar.gz",
+        "sha256": "178947fc2f995b38497a74172adee64fdeb8b7ec18f2a5934d037641ba265d26"
+      },
+      "python-litellm-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/71/63/28fb5696e52f40f4bafd096a3d0ed2c8679a24311ed89c200a280ee3b68a/litellm-1.100.4.tar.gz",
+        "sha256": "c031cbc63848be16403725594f6060fe002dc2e65f0866878285d72923ac27ab"
+      },
+      "python-tiktoken-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/e4/e5/5f3cb2159769d0f4324c0e9e87f9de3c4b1cd45848a96b2eb3566ad5ca77/tiktoken-0.13.0.tar.gz",
+        "sha256": "c9435714c3a84c2319499de9a300c0e604449dd0799ff246458b3bb6a7f433c1"
+      },
+      "python-ormsgpack-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/12/0c/f1761e21486942ab9bb6feaebc610fa074f7c5e496e6962dea5873348077/ormsgpack-1.12.2.tar.gz",
+        "sha256": "944a2233640273bee67521795a73cf1e959538e0dfb7ac635505010455e53b33"
+      },
+      "rust-notice-whatisinternet--inflector--a4a95eac75043f4bffb127c7c8ec886b5b106053--LICENSE.md": {
+        "url": "https://raw.githubusercontent.com/whatisinternet/inflector/a4a95eac75043f4bffb127c7c8ec886b5b106053/LICENSE.md",
+        "sha256": "03d1bd5bfbee8d44651e7f57faf9e5b4eda4233f0d4eda36a716f2f0533d230b"
+      },
+      "rust-notice-str4d--rage--1465e602c83c5e4d3db8f58d9bdfc2a10063f90d--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/str4d/rage/1465e602c83c5e4d3db8f58d9bdfc2a10063f90d/LICENSE-APACHE",
+        "sha256": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026"
+      },
+      "rust-notice-str4d--rage--1465e602c83c5e4d3db8f58d9bdfc2a10063f90d--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/str4d/rage/1465e602c83c5e4d3db8f58d9bdfc2a10063f90d/LICENSE-MIT",
+        "sha256": "fe56c030c2d8c3404a37fe711cebb27ebea13d0aacf7e3524db4198335ad8cd1"
+      },
+      "rust-notice-str4d--rage--17446612f865c705e44fe392d9d41dd102fed137--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/str4d/rage/17446612f865c705e44fe392d9d41dd102fed137/LICENSE-APACHE",
+        "sha256": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026"
+      },
+      "rust-notice-str4d--rage--17446612f865c705e44fe392d9d41dd102fed137--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/str4d/rage/17446612f865c705e44fe392d9d41dd102fed137/LICENSE-MIT",
+        "sha256": "fe56c030c2d8c3404a37fe711cebb27ebea13d0aacf7e3524db4198335ad8cd1"
+      },
+      "rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/rusticata/asn1-rs/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-APACHE",
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      "rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/rusticata/asn1-rs/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-MIT",
+        "sha256": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+      },
+      "rust-notice-nugine--simd--d74c030d9dc4f3cae02146d1f497ff62726ef09a--LICENSE": {
+        "url": "https://raw.githubusercontent.com/Nugine/simd/d74c030d9dc4f3cae02146d1f497ff62726ef09a/LICENSE",
+        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d"
+      },
+      "rust-notice-rust-bakery--cookie-factory--d36b805dbd7dd65f2df947235c5bcc573afe2c76--LICENSES__MIT.txt": {
+        "url": "https://raw.githubusercontent.com/rust-bakery/cookie-factory/d36b805dbd7dd65f2df947235c5bcc573afe2c76/LICENSES/MIT.txt",
+        "sha256": "d09216dc1ea5f273997667935a8d6514d80f00b89fb6954ecc3a43e0a6e360de"
+      },
+      "rust-notice-akhilles--crc-catalog--b500ea693c552f8d946e290722a7b3ee8b9a7ee2--LICENSES__Apache-2.0.txt": {
+        "url": "https://raw.githubusercontent.com/akhilles/crc-catalog/b500ea693c552f8d946e290722a7b3ee8b9a7ee2/LICENSES/Apache-2.0.txt",
+        "sha256": "d3cdb764b98283ee7c3a3cea8d374e2a2957322374378d1f3263f4d512741fc3"
+      },
+      "rust-notice-akhilles--crc-catalog--b500ea693c552f8d946e290722a7b3ee8b9a7ee2--LICENSES__MIT.txt": {
+        "url": "https://raw.githubusercontent.com/akhilles/crc-catalog/b500ea693c552f8d946e290722a7b3ee8b9a7ee2/LICENSES/MIT.txt",
+        "sha256": "5ef8fcfb6cccec8fcae043c834099a60c8b7406408db576e026d2b7e67dc5cf5"
+      },
+      "rust-notice-projectfluent--fluent-langneg-rs--7fdc590466ea63ca2367ac10fb1b881fe561f1a8--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/projectfluent/fluent-langneg-rs/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-APACHE",
+        "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1"
+      },
+      "rust-notice-projectfluent--fluent-langneg-rs--7fdc590466ea63ca2367ac10fb1b881fe561f1a8--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/projectfluent/fluent-langneg-rs/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-MIT",
+        "sha256": "016fcc02048817d628b04b140c54db290fd9d29a5e8a55b77871194e810716ac"
+      },
+      "rust-notice-michael-f-bryan--include_dir--d742c6fffce99ee89da91b934e7ce6fb2a82680c--LICENSE": {
+        "url": "https://raw.githubusercontent.com/Michael-F-Bryan/include_dir/d742c6fffce99ee89da91b934e7ce6fb2a82680c/LICENSE",
+        "sha256": "9369f62987b3a116111f2edfdc4cc72633e44ddc94d5d0c68659cf537b76a31f"
+      },
+      "rust-notice-zbraniecki--pluralrules--d0715d5b7cca72e228d6e6c4de154bd30dfdd06a--intl_pluralrules__LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/zbraniecki/pluralrules/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-APACHE",
+        "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+      },
+      "rust-notice-zbraniecki--pluralrules--d0715d5b7cca72e228d6e6c4de154bd30dfdd06a--intl_pluralrules__LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/zbraniecki/pluralrules/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-MIT",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      },
+      "rust-notice-open-telemetry--opentelemetry-rust--285dc925f98403ff426acc70968f104dc820d4f2--LICENSE": {
+        "url": "https://raw.githubusercontent.com/open-telemetry/opentelemetry-rust/285dc925f98403ff426acc70968f104dc820d4f2/LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      },
+      "rust-notice-open-telemetry--opentelemetry-rust--00f97c948e95beb7b2c966fcdb5f946c2a89baeb--LICENSE": {
+        "url": "https://raw.githubusercontent.com/open-telemetry/opentelemetry-rust/00f97c948e95beb7b2c966fcdb5f946c2a89baeb/LICENSE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      },
+      "rust-notice-facebook--starlark-rust--8978f3cd91b2908e1e61f6b58f84293097abf8f1--LICENSE": {
+        "url": "https://raw.githubusercontent.com/facebook/starlark-rust/8978f3cd91b2908e1e61f6b58f84293097abf8f1/LICENSE",
+        "sha256": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "rust-notice-plabayo--rama--4733273a10a791762e2b7727850032b0c9b8536d--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/plabayo/rama/4733273a10a791762e2b7727850032b0c9b8536d/LICENSE-APACHE",
+        "sha256": "95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc"
+      },
+      "rust-notice-plabayo--rama--4733273a10a791762e2b7727850032b0c9b8536d--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/plabayo/rama/4733273a10a791762e2b7727850032b0c9b8536d/LICENSE-MIT",
+        "sha256": "1fa7e078de3f9165a1c6742359307711e91652f035dc37a32376ca0023483e63"
+      },
+      "rust-notice-modelcontextprotocol--rust-sdk--51ccb42993d6eb5075399672ce7a0c21a0e55eea--LICENSE": {
+        "url": "https://raw.githubusercontent.com/modelcontextprotocol/rust-sdk/51ccb42993d6eb5075399672ce7a0c21a0e55eea/LICENSE",
+        "sha256": "0382b0057770ca05e9c350a50aa3b1c1fea84da0bc81d723bf00b9aa841be58a"
+      },
+      "rust-notice-marwes--schemafy--5f835025d16d691f168315dda93efc52ae1e4e5e--LICENSE": {
+        "url": "https://raw.githubusercontent.com/Marwes/schemafy/5f835025d16d691f168315dda93efc52ae1e4e5e/LICENSE",
+        "sha256": "a11232911aa0d746688b560af367728021184084eeb6328a1922d60925c5eda0"
+      },
+      "rust-notice-facebookexperimental--rust-shed--756ae7daba100d194aa0260131937b7d96672549--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/facebookexperimental/rust-shed/756ae7daba100d194aa0260131937b7d96672549/LICENSE-APACHE",
+        "sha256": "bb28c48e3e078166e91cfc2b6db7ffebb8a0973b9e23b3df060561292d8d69ec"
+      },
+      "rust-notice-facebookexperimental--rust-shed--756ae7daba100d194aa0260131937b7d96672549--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/facebookexperimental/rust-shed/756ae7daba100d194aa0260131937b7d96672549/LICENSE-MIT",
+        "sha256": "52412d7bc7ce4157ea628bbaacb8829e0a9cb3c58f57f99176126bc8cf2bfc85"
+      },
+      "rust-notice-facebook--starlark-rust--0c8d107ab963362ba47ee3ab9e0173bc39bd101d--LICENSE": {
+        "url": "https://raw.githubusercontent.com/facebook/starlark-rust/0c8d107ab963362ba47ee3ab9e0173bc39bd101d/LICENSE",
+        "sha256": "50e6751797c50dedd75ef1b8a0d9e42f5f8472e9fbce91f34718e9f97b0c780a"
+      },
+      "rust-notice-hyperium--tonic--ed4bafc35af7a284357cf4e77e26b9c3eb0266ca--LICENSE": {
+        "url": "https://raw.githubusercontent.com/hyperium/tonic/ed4bafc35af7a284357cf4e77e26b9c3eb0266ca/LICENSE",
+        "sha256": "e24a56698aa6feaf3a02272b3624f9dc255d982970c5ed97ac4525a95056a5b3"
+      },
+      "rust-notice-aleph-alpha--ts-rs--1dce5297090804082e9639d2b7d851ba815aa359--LICENSE": {
+        "url": "https://raw.githubusercontent.com/Aleph-Alpha/ts-rs/1dce5297090804082e9639d2b7d851ba815aa359/LICENSE",
+        "sha256": "db7f7f8e7236a2d0b41b855b2501b7b913caebbcda6ce498637a304ad1706ce1"
+      },
+      "python-nemo-relay-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/96/22/7d1b069ea917b058a1a2954b279f46ddec618a3111b66e9db6bb8a8e87e8/nemo_relay-0.11.0.tar.gz",
+        "sha256": "c9d022948901a19a22851f2cf717140c5b8c48d39c188799148d1ef1c878c531"
+      },
+      "codex-rg-source.tar.gz": {
+        "url": "https://codeload.github.com/BurntSushi/ripgrep/tar.gz/e89fff89ac9af12e8d4ce9d5fd07beb408ca730f",
+        "sha256": "af40d0f4cb7a55994906c009a7ba865047f0d487c95bceb8db59ffc4f2173d20"
+      },
+      "tokenizers-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/c1/60/21f715d9faba5f5407ff759472ade058ec4a507ad62bcea47cb847239a73/tokenizers-0.23.1.tar.gz",
+        "sha256": "1feeeadf865a7915adc25445dea30e9933e593c31bb96c277cee36de227c8bfa"
+      },
+      "pi-LICENSE": {
+        "url": "https://raw.githubusercontent.com/earendil-works/pi/d78dc83d633229d12f8b79631384c4c2717c399f/LICENSE",
+        "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      },
+      "managed-tar8.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/managed-tar8.mts",
+        "sha256": "bd190337064c93a83901e83f4a7fd9ab181198c7062b928f05d21f462da6cc91"
+      },
+      "managed-archive.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/managed-archive.mts",
+        "sha256": "b88bac15bea938940781f62cabbb3996a4508cc469b97944320c7c0ebd747d14"
+      },
+      "npm-tar8-migration.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/npm-tar8-migration.mts",
+        "sha256": "51cd7c61f52612fcc6c27e2441f2d7f7e18cd8be726d01fd78a2bbfefeea6c18"
+      },
+      "patch-npm-archive-ingress.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/patch-npm-archive-ingress.mts",
+        "sha256": "e583c3869017249d3714bd5e42ea7a62525d451112884046d0401d6517b64809"
+      },
+      "validate-managed-archive.py": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/validate-managed-archive.py",
+        "sha256": "80148f60a381c1025882158bd0fa4c761ca16a90adb523967cdaf572a891886b"
+      },
+      "managed-npm-archive-proof.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/test/helpers/managed-npm-archive-proof.mts",
+        "sha256": "91fca19a1c5316188626479aa4c3f302adf722143dc8b5ab26832a47c1c4189a"
+      },
+      "backup-archive-fixture.ts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/test/helpers/backup-archive-fixture.ts",
+        "sha256": "ba84e28df73371541665576ebeeefba06b5b2b82f271aaf4bc2f7dad00b55ac4"
+      },
+      "npm-12.2.1.tgz": {
+        "url": "https://registry.npmjs.org/npm/-/npm-12.2.1.tgz",
+        "sha256": "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67"
+      },
+      "tar-8.1.0.tgz": {
+        "url": "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz",
+        "sha256": "025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba"
+      },
+      "undici-6.29.1.tgz": {
+        "url": "https://registry.npmjs.org/undici/-/undici-6.29.1.tgz",
+        "sha256": "29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f"
       }
     },
     "ollama": {
       "ollama-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ollama/ollama/d63b702609c4300a2ca07be2bdb0adb9834725e5/LICENSE",
+        "url": "https://raw.githubusercontent.com/ollama/ollama/e0e730131950d51c7a75b4381237212d9d1652e1/LICENSE",
         "sha256": "5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226"
       }
+    },
+    "llama-cpp": {
+      "llama.cpp-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/LICENSE",
+        "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+      },
+      "nlohmann-json-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/licenses/LICENSE-jsonhpp",
+        "sha256": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86"
+      },
+      "cpp-httplib-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/vendor/cpp-httplib/LICENSE",
+        "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
+      },
+      "rotate-bits-LICENSE.md": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/vendor/hash/rotate-bits/LICENSE.md",
+        "sha256": "ca0b44aec101afb6b46f4c39b23369fa06a64fb9c0add37c2689d702156fee55"
+      },
+      "xxhash-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/vendor/hash/xxhash/LICENSE",
+        "sha256": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+      },
+      "llama-brand-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama-brand/9e91eb167731ae69a3f2108b3b577b6baf32dede/LICENSE",
+        "sha256": "41003d4a74749c0220e33dd415042164b5a1093ed401f36277234f772d22d3d0"
+      },
+      "llama-brand-BRAND-USAGE.md": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama-brand/9e91eb167731ae69a3f2108b3b577b6baf32dede/BRAND-USAGE.md",
+        "sha256": "71e81c434c2f8aeece90ce170ba436b43f22237dc0eed52ac193dffccd0cfd61"
+      },
+      "llama-brand-fonts-OFL.txt": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama-brand/9e91eb167731ae69a3f2108b3b577b6baf32dede/fonts/OFL.txt",
+        "sha256": "c683bfbcc7e087f5d37a54ef628f10387c451a83ddc459b151403a164ac46c90"
+      },
+      "llama-brand-css-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama-brand/9e91eb167731ae69a3f2108b3b577b6baf32dede/css/LICENSE",
+        "sha256": "9173a66e9f845b996727b4f2afc3a3c5b7cb4f19969e3d5c46707e1b0d63d8b0"
+      },
+      "llama-ui-big-integer-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/ui/apps/chat/src/lib/vendors/big-integer/LICENSE",
+        "sha256": "e9b0e94f628e00b5ed98046cfa041696ff89eebbbdd54108ee350625bc6d0363"
+      },
+      "llama-ui-nerdamer-LICENSE": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/ui/apps/chat/src/lib/vendors/nerdamer-prime/LICENSE",
+        "sha256": "c9f52548869a0a2e63a7100055c54cebf36b9327c8fc2da7cf9ca8dddc2f1cca"
+      },
+      "llama-ui-decimal-js-LICENCE.md": {
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/ui/apps/chat/src/lib/vendors/decimal.js/LICENCE.md",
+        "sha256": "3108b546bcff5d346923a82f48b2d252ca722f9088076db6d145f6b67757ad6c"
+      },
+      "llama-source.tar.gz": {
+        "url": "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/1579b02545274244eb159d204218d8dfab37baf0",
+        "sha256": "4dbb399c78926173db017bf6305c2293193d6701def327ecb886790ec8016862"
+      }
+    },
+    "vllm": {
+      "uv-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/96/82/54c00536a763dfb8a6d8d6cf7841cf234a290f4f79ee37189d933f656cb0/uv-0.13.8.tar.gz",
+        "sha256": "55c0b405e75dea1d1c53efc9a8e0725f4031be0e219ec2a08b15d78ece9a616a"
+      },
+      "rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/072c722cbe4632ac4e938fa53bf15ce27ad4d5df/LICENSE-APACHE",
+        "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+      },
+      "rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/072c722cbe4632ac4e938fa53bf15ce27ad4d5df/LICENSE-MIT",
+        "sha256": "860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c"
+      },
+      "rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/rusticata/asn1-rs/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-APACHE",
+        "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+      },
+      "rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/rusticata/asn1-rs/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-MIT",
+        "sha256": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+      },
+      "rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4/LICENSE-APACHE",
+        "sha256": "4fa01c2031933992a1f9b40bd8ecf6d0ecf5b702d8b2f3cd770b7f9a2aca048e"
+      },
+      "rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4/LICENSE-MIT",
+        "sha256": "46ef3b7986a58a36be4e559b9fcb7db2a9b0556705718e74e98efd692467b0eb"
+      },
+      "rust-notice-knurling-rs--defmt--4a8cdb44891ed57b8ff5a023b6bec7137c48708f--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-APACHE",
+        "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+      },
+      "rust-notice-knurling-rs--defmt--4a8cdb44891ed57b8ff5a023b6bec7137c48708f--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/knurling-rs/defmt/4a8cdb44891ed57b8ff5a023b6bec7137c48708f/LICENSE-MIT",
+        "sha256": "2710a622a896bba67356913d4d0492cab5465f61b2ecce6d880aeb483834fb50"
+      },
+      "tokenizers-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/e0/7c/2cabb2174e772636683008f2c5621949b645da7d303c596589e84516a184/tokenizers-0.23.3.tar.gz",
+        "sha256": "cded33237c77caeef62944d32aa9a7ef42bdce2b3497e18d137e072a8c4be438"
+      },
+      "mooncake-LICENSE": {
+        "url": "https://raw.githubusercontent.com/kvcache-ai/Mooncake/e1ea5d31bb5e46ff2df9f90e7c2fbaf52fcdee8c/LICENSE-APACHE",
+        "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+      },
+      "mooncake-go-github.com--coreos--go-semver--v0.3.0.zip": {
+        "url": "https://proxy.golang.org/github.com/coreos/go-semver/@v/v0.3.0.zip",
+        "sha256": "b2fc075395ffc34cff4b964681d0ae3cd22096cfcadd2970eeaa877596ceb210"
+      },
+      "mooncake-go-github.com--coreos--go-systemd--v22--v22.3.2.zip": {
+        "url": "https://proxy.golang.org/github.com/coreos/go-systemd/v22/@v/v22.3.2.zip",
+        "sha256": "01134ae89bf4a91c17eeb1f8425e1064f9bde64cf3ce0c9cf546a9fa1ee25e64"
+      },
+      "mooncake-go-github.com--gogo--protobuf--v1.3.2.zip": {
+        "url": "https://proxy.golang.org/github.com/gogo/protobuf/@v/v1.3.2.zip",
+        "sha256": "dd2b73f163c8183941626360196c8f844addd95423d341a0412e1b22d0104ff7"
+      },
+      "mooncake-go-github.com--golang--protobuf--v1.5.4.zip": {
+        "url": "https://proxy.golang.org/github.com/golang/protobuf/@v/v1.5.4.zip",
+        "sha256": "9a2f43d3eac8ceda506ebbeb4f229254b87235ce90346692a0e233614182190b"
+      },
+      "mooncake-go-go.etcd.io--etcd--api--v3--v3.5.34.zip": {
+        "url": "https://proxy.golang.org/go.etcd.io/etcd/api/v3/@v/v3.5.34.zip",
+        "sha256": "ae8ed4217704e37dd75fd88e613ef04e14aef92590ef62e02fe7b6aae52ac0c1"
+      },
+      "mooncake-go-go.etcd.io--etcd--client--pkg--v3--v3.5.34.zip": {
+        "url": "https://proxy.golang.org/go.etcd.io/etcd/client/pkg/v3/@v/v3.5.34.zip",
+        "sha256": "286abfa001027ca15714c30e833c04e04a9930ca36590575b16a08bf6cacd74e"
+      },
+      "mooncake-go-go.etcd.io--etcd--client--v3--v3.5.34.zip": {
+        "url": "https://proxy.golang.org/go.etcd.io/etcd/client/v3/@v/v3.5.34.zip",
+        "sha256": "59fba3bfafb55fb6b7522bedf715a4d56627c33749e09054251c6288b08324c8"
+      },
+      "mooncake-go-go.uber.org--atomic--v1.7.0.zip": {
+        "url": "https://proxy.golang.org/go.uber.org/atomic/@v/v1.7.0.zip",
+        "sha256": "0417b4203eb1454a0eeda59e79f426c27fcfb9e3c74077060303429cc16db307"
+      },
+      "mooncake-go-go.uber.org--multierr--v1.6.0.zip": {
+        "url": "https://proxy.golang.org/go.uber.org/multierr/@v/v1.6.0.zip",
+        "sha256": "5238ef4df5394e9b69cc2062592476ab5d8bafa4b876e2aff5413de9b5c05a27"
+      },
+      "mooncake-go-go.uber.org--zap--v1.17.0.zip": {
+        "url": "https://proxy.golang.org/go.uber.org/zap/@v/v1.17.0.zip",
+        "sha256": "5c8df9933344fa8418b7fa2c2e591c79db1b47f7c770bf92b3797abc32932d1d"
+      },
+      "mooncake-go-golang.org--x--net--v0.60.0.zip": {
+        "url": "https://proxy.golang.org/golang.org/x/net/@v/v0.60.0.zip",
+        "sha256": "052e0453db47a96ae9567503e7c95ea925ab52682cb1cec31250541f7160107e"
+      },
+      "mooncake-go-golang.org--x--sys--v0.48.0.zip": {
+        "url": "https://proxy.golang.org/golang.org/x/sys/@v/v0.48.0.zip",
+        "sha256": "3a47e06431ba1e24d5b2aca3a7ce31fd13faff34df3e5d8e63f105ff9d0c1786"
+      },
+      "mooncake-go-golang.org--x--text--v0.42.0.zip": {
+        "url": "https://proxy.golang.org/golang.org/x/text/@v/v0.42.0.zip",
+        "sha256": "a7b64e003056b6470303f408202098d8f3714a115f23091b8cac85edeb265476"
+      },
+      "mooncake-go-google.golang.org--genproto--googleapis--api--v0.0.0-20260526163538-3dc84a4a5aaa.zip": {
+        "url": "https://proxy.golang.org/google.golang.org/genproto/googleapis/api/@v/v0.0.0-20260526163538-3dc84a4a5aaa.zip",
+        "sha256": "358fa722934401c762695c29893bb0f35e5e90545f6a1d6208df3207d63c11fd"
+      },
+      "mooncake-go-google.golang.org--genproto--googleapis--rpc--v0.0.0-20260526163538-3dc84a4a5aaa.zip": {
+        "url": "https://proxy.golang.org/google.golang.org/genproto/googleapis/rpc/@v/v0.0.0-20260526163538-3dc84a4a5aaa.zip",
+        "sha256": "55f932b106d6f4f8cb76ae869e44f5d6d8400965fa441ee3532d09c96d64aac1"
+      },
+      "mooncake-go-google.golang.org--grpc--v1.83.2.zip": {
+        "url": "https://proxy.golang.org/google.golang.org/grpc/@v/v1.83.2.zip",
+        "sha256": "84292905a694e17862d15abc123a6f7f7efa9e1e3a77e80120982ff95b2605ea"
+      },
+      "mooncake-go-google.golang.org--protobuf--v1.36.12.zip": {
+        "url": "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12.zip",
+        "sha256": "68f8a3174aff42950fd9bd02c11b45c6986eb8060508d124d1c3dd6bf86b9be6"
+      },
+      "rust-notice-dimakudosh--difflib--f035fb8e656f27119e23eca9d5b996df14f3885e--LICENSE": {
+        "url": "https://raw.githubusercontent.com/DimaKudosh/difflib/f035fb8e656f27119e23eca9d5b996df14f3885e/LICENSE",
+        "sha256": "6725d1437fc6c77301f2ff0e7d52914cf4f9509213e1078dc77d9356dbe6eac5"
+      },
+      "rust-notice-redox-os--seahash--74c02182146d1edd7c91a9e6eddefc7390682a70--LICENSE": {
+        "url": "https://raw.githubusercontent.com/redox-unofficial-mirrors/seahash/74c02182146d1edd7c91a9e6eddefc7390682a70/LICENSE",
+        "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+      },
+      "orjson-source.tar.gz": {
+        "url": "https://files.pythonhosted.org/packages/f2/72/380b97dc45bd162d23afe5194721ef678d9eac7cfaa549fe2873f7f0a518/orjson-3.13.0.tar.gz",
+        "sha256": "d1de5eb04485110c5da4c657e49168995d55e076b1ce60f1a042e254f4186c4f"
+      }
+    }
+  },
+  "openshellNotices": {
+    "openshell-LICENSE": {
+      "url": "https://raw.githubusercontent.com/ai-openshell/openshell/152c59d3178039e3fbb4a5595f9fff7216a6be92/LICENSE",
+      "sha256": "d07c0367e2861e7fe70fa1b679f879f4fa2f9138ade4457d44ecf8b2e135bb45"
+    },
+    "openshell-THIRD-PARTY-NOTICES": {
+      "url": "https://raw.githubusercontent.com/ai-openshell/openshell/152c59d3178039e3fbb4a5595f9fff7216a6be92/THIRD-PARTY-NOTICES",
+      "sha256": "38553317c4658e42d36b5a59ec7a580a03efe830842eab84cefa2bf35234ac05"
     }
   },
   "dockerProvider": "4.7.0",

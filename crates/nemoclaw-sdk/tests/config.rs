@@ -15,6 +15,9 @@ fn ownership_identity_depends_on_uid_while_intent_tracks_configuration() {
     renamed.validate().unwrap();
     assert_ne!(renamed.digest(), document.digest());
     assert_eq!(renamed.workspace(), document.workspace());
+    // A deployment's objects are named after its workspace, so the name a uid
+    // derives must stay the same across releases.
+    assert_eq!(document.workspace(), "nc-8bb56695710753e3");
     let mut independent = document.clone();
     independent.metadata.uid.pop();
     independent
@@ -50,7 +53,7 @@ fn unsafe_yaml_and_secret_values_are_rejected_without_echoing_input() {
             "model: qwen3.5:0.8b",
             "model: '${file(\"secret-do-not-print\")}'",
         ),
-        ("provider: docker", "provider: unsupported"),
+        ("docker: {}", "unsupported: {}"),
         ("kind: nvidia.fabric.openclaw", "kind: ' '"),
     ];
     for (from, to) in changes {
@@ -103,7 +106,15 @@ fn managed_gateway_network_is_written_without_leading_zeros() {
     let mut document =
         Document::parse(include_str!("fixtures/config/spark.yaml").as_bytes()).unwrap();
     // Docker rejects the leading zero when it creates the network.
-    document.spec.gateway.as_managed_mut().unwrap().network_cidr = "172.030.110.0/24".into();
+    document
+        .spec
+        .gateway
+        .as_managed_mut()
+        .unwrap()
+        .target
+        .local_mut()
+        .unwrap()
+        .network_cidr = "172.030.110.0/24".into();
     assert!(document.validate().is_err());
 }
 
@@ -153,20 +164,21 @@ fn inference_endpoints_leave_destination_checks_to_openshell() {
 fn managed_defaults_and_safety_bounds_match_the_qualified_recipe() {
     let original = Document::parse(include_str!("fixtures/config/spark.yaml").as_bytes()).unwrap();
     let mut defaulted = original.clone();
-    defaulted.spec.gateway.endpoint_mut().clear();
-    defaulted
+    let local = defaulted
         .spec
         .gateway
         .as_managed_mut()
         .unwrap()
-        .engine
-        .clear();
+        .target
+        .local_mut()
+        .unwrap();
+    local.port = 0;
+    local.engine.clear();
     let ServiceDefinition::Vllm(service) = defaulted.spec.services.get_mut("qwen").unwrap() else {
         panic!("expected vLLM service");
     };
     service.serving = Default::default();
     service.memory = Default::default();
-    *defaulted.spec.gateway.runtime_mut() = Default::default();
     defaulted
         .spec
         .sandboxes
@@ -467,7 +479,7 @@ fn harness_selection_does_not_determine_service_ownership() {
         "opencode",
     ] {
         for fixture in [
-            include_str!("../../../examples/spark/vllm.yaml"),
+            include_str!("../../../examples/platforms/docker/vllm/dgx-spark/vllm.yaml"),
             include_str!("fixtures/config/managed-ollama.yaml"),
         ] {
             let mut document = Document::parse(fixture.as_bytes()).unwrap();
@@ -487,8 +499,10 @@ fn harness_selection_does_not_determine_service_ownership() {
             );
         }
     }
-    let mut claude =
-        Document::parse(include_str!("../../../examples/spark/vllm.yaml").as_bytes()).unwrap();
+    let mut claude = Document::parse(
+        include_str!("../../../examples/platforms/docker/vllm/dgx-spark/vllm.yaml").as_bytes(),
+    )
+    .unwrap();
     claude
         .spec
         .sandboxes
@@ -606,7 +620,7 @@ fn fabric_harness_identifiers_are_extensible_and_validated() {
 #[test]
 fn arbitrary_adapter_features_are_preserved_for_fabric_validation() {
     let mut tree: Value = serde_saphyr::from_str(include_str!(
-        "../../../examples/full-featured-openclaw.yaml"
+        "../../../examples/platforms/docker/vllm/remote/amd64/full-featured-openclaw.yaml"
     ))
     .unwrap();
     // The selected image's Fabric schema, not a compiled name list, owns these

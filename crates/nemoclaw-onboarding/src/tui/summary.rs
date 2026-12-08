@@ -5,10 +5,12 @@
 //! SDK document the review saves, so the summary cannot disagree with it.
 
 use super::labels;
-use nemoclaw_authoring::{CompatibilityStatus, ProviderPreset};
+use nemoclaw_authoring::{BUILD_AGENT_IMAGES, CompatibilityStatus, ProviderPreset};
 use nemoclaw_sdk::{
-    config::{Document, InferenceTarget, Integration, NamedSandbox, NetworkPolicy},
-    discovery::{CredentialRequest, DiscoveryObservations, ObservationStatus},
+    config::{Document, InferenceTarget, Integration, NamedSandbox},
+    discovery::{
+        CredentialRequest, DiscoveryObservations, DiscoveryQuery, ObservationStatus, plan_queries,
+    },
 };
 use std::path::Path;
 
@@ -63,6 +65,7 @@ pub(super) struct Facts<'a> {
 
 pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
     let mut rows = Vec::new();
+    let plan_credentials = document.plan_credential_names();
     // Credentials shown in a row of their own, so the rest are listed once.
     let mut shown = Vec::<String>::new();
     for sandbox in document.sandboxes() {
@@ -95,6 +98,11 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
                     value.push_str(&format!(" · {source}"));
                 }
                 rows.push(Row::plain("Model", value));
+                if let Some(InferenceTarget::External { endpoint, .. }) =
+                    provider.and_then(|provider| provider.target().ok())
+                {
+                    rows.push(Row::plain("Inference URL", endpoint.to_owned()));
+                }
                 if let Some(credential) = provider.and_then(|provider| provider.credential.as_ref())
                     && !keys.contains(&credential.env)
                 {
@@ -103,7 +111,12 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
             }
         }
         for key in keys {
-            rows.push(credential_row("API key", &key, facts.observations));
+            rows.push(credential_row(
+                "API key",
+                &key,
+                facts.observations,
+                plan_credentials.contains(&key.as_str()),
+            ));
             shown.push(key);
         }
         let integrations = sandbox
@@ -116,7 +129,12 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
                 Integration::WebSearch(definition) => {
                     search = true;
                     let reference = &definition.credential.env;
-                    let mut row = credential_row("Search", reference, facts.observations);
+                    let mut row = credential_row(
+                        "Search",
+                        reference,
+                        facts.observations,
+                        plan_credentials.contains(&reference.as_str()),
+                    );
                     let provider = labels::field_value(
                         "/spec/integrations/*/provider",
                         &serde_json::to_value(definition.provider).unwrap_or_default(),
@@ -129,12 +147,24 @@ pub(super) fn rows(document: &Document, facts: &Facts<'_>) -> Vec<Row> {
             }
         }
         rows.push(Row::plain("Runs on", runs_on(document)));
-        rows.push(image_row(sandbox, facts.target));
-        rows.push(Row::plain("Network", network(sandbox, search, apis)));
+        rows.push(image_row(
+            sandbox,
+            facts.target,
+            image_absent(document, sandbox, facts.observations),
+        ));
+        rows.push(Row::plain(
+            "Network",
+            network(document, sandbox, search, apis),
+        ));
     }
     for reference in document.credential_names() {
         if !shown.iter().any(|shown| shown == reference) {
-            rows.push(credential_row("Credential", reference, facts.observations));
+            rows.push(credential_row(
+                "Credential",
+                reference,
+                facts.observations,
+                plan_credentials.contains(&reference),
+            ));
         }
     }
     if let Some(output) = facts.output {
@@ -176,9 +206,14 @@ fn credential_row(
     label: &'static str,
     reference: &str,
     observations: &DiscoveryObservations,
+    needed_by_plan: bool,
 ) -> Row {
-    let export = format!("export {reference}=...");
-    let run = || format!("Run {export} before nemoclaw plan, or plan asks for it.");
+    let stage = if needed_by_plan { "plan" } else { "apply" };
+    let run = || {
+        format!(
+            "Interactive nemoclaw {stage} asks for this value with hidden input. Keep it out of shell history and YAML."
+        )
+    };
     let observed = observations.get(&CredentialRequest {
         reference: reference.into(),
     });
@@ -187,19 +222,23 @@ fn credential_row(
         Some(ObservationStatus::Available) => (Some(Status::fine("set")), None),
         // Only an unset key points at where to get a new one.
         Some(ObservationStatus::Unavailable) => (
-            Some(Status::attention("not set (plan will ask for it)")),
+            Some(Status::attention(if needed_by_plan {
+                "not set (plan will ask for it)"
+            } else {
+                "not set (apply will ask for it)"
+            })),
             Some(
                 ProviderPreset::for_credential_reference(reference)
                     .and_then(ProviderPreset::key_url)
-                    .map_or_else(run, |url| {
-                        format!("Get a key at {url}, then run {export} before nemoclaw plan.")
-                    }),
+                    .map_or_else(run, |url| format!("Get a key at {url}. {}", run())),
             ),
         ),
         Some(ObservationStatus::Unknown) => (
-            Some(Status::attention(
-                "could not be read (plan will ask for it)",
-            )),
+            Some(Status::attention(if needed_by_plan {
+                "could not be read (plan will ask for it)"
+            } else {
+                "could not be read (apply will ask for it)"
+            })),
             Some(run()),
         ),
     };
@@ -216,8 +255,8 @@ fn credential_row(
 fn runs_on(document: &Document) -> String {
     let gateway = &document.spec.gateway;
     let runtime = labels::field_value(
-        "/spec/gateway/runtime/provider",
-        &serde_json::to_value(gateway.runtime().provider).unwrap_or_default(),
+        "/spec/gateway/target",
+        &serde_json::Value::String(gateway.compute_driver().as_str().into()),
     );
     if gateway.as_kubernetes().is_some() {
         format!("{runtime} cluster, with a gateway NemoClaw manages")
@@ -226,21 +265,49 @@ fn runs_on(document: &Document) -> String {
     } else {
         format!(
             "{runtime} through the gateway at {}",
-            host(gateway.endpoint())
+            host(&gateway.endpoint().unwrap_or_default())
         )
     }
 }
 
-/// The image and the target's verdict on it and its engine.
-fn image_row(sandbox: NamedSandbox<'_>, target: Option<CompatibilityStatus>) -> Row {
+/// Whether plan's read of the sandbox's image found that the engine doesn't hold it.
+fn image_absent(
+    document: &Document,
+    sandbox: NamedSandbox<'_>,
+    observations: &DiscoveryObservations,
+) -> bool {
+    plan_queries(document)
+        .unwrap_or_default()
+        .iter()
+        .any(|query| match query {
+            DiscoveryQuery::Fabric(request) if request.image == sandbox.image.ref_ => observations
+                .get(request)
+                .is_some_and(|observed| observed.status == ObservationStatus::Unavailable),
+            _ => false,
+        })
+}
+
+/// The image and the target's verdict on it and its engine. An image the
+/// engine doesn't hold says where to get one, since apply can't start without it.
+fn image_row(sandbox: NamedSandbox<'_>, target: Option<CompatibilityStatus>, absent: bool) -> Row {
     let image = &sandbox.image.ref_;
     let value = if image.is_empty() {
         "none".to_owned()
     } else {
         image.clone()
     };
+    if absent && target != Some(CompatibilityStatus::Conflict) {
+        let build_guide = nemoclaw_sdk::documentation_url(BUILD_AGENT_IMAGES);
+        return Row {
+            status: Some(Status::attention("not present")),
+            detail: Some(format!(
+                "Apply pulls it from its registry; to build one instead, see {build_guide}"
+            )),
+            ..Row::plain("Image", value)
+        };
+    }
     let status = match target {
-        Some(CompatibilityStatus::Compatible) => Status::fine("compatible"),
+        Some(CompatibilityStatus::Compatible) => Status::fine("metadata compatible"),
         Some(CompatibilityStatus::Conflict) => Status::attention("conflict"),
         Some(CompatibilityStatus::Unverified) => Status::attention("not checked"),
         // Onboarding did not read the target, so there is nothing to act on.
@@ -248,15 +315,26 @@ fn image_row(sandbox: NamedSandbox<'_>, target: Option<CompatibilityStatus>) -> 
     };
     Row {
         status: Some(status),
+        detail: (target == Some(CompatibilityStatus::Compatible)).then(||
+            "Onboarding checks metadata, not the live runtime or inference. Apply, then invoke the agent to test a reply.".into()
+        ),
         ..Row::plain("Image", value)
     }
 }
 
 /// What the agent can reach. The isolated preset adds grants for the model,
-/// search, and API endpoints the document declares, and the named grants;
-/// an explicit policy states everything itself.
-fn network(sandbox: NamedSandbox<'_>, search: bool, apis: bool) -> String {
-    if let NetworkPolicy::Explicit(_) = sandbox.network.policy {
+/// search, and API endpoints the document declares, and the named grants,
+/// written inline or selected by `grantRefs`; an explicit policy, written
+/// inline or selected by `policyRef`, states everything itself. On a gateway
+/// with a policy authority, APF replaces the policy NemoClaw would submit.
+fn network(document: &Document, sandbox: NamedSandbox<'_>, search: bool, apis: bool) -> String {
+    if document.spec.gateway.policy_authority().is_some() {
+        return "Policy that APF authors on the gateway".into();
+    }
+    let Ok(network) = document.sandbox_network(sandbox) else {
+        return "unknown".into();
+    };
+    if network.explicit.is_some() {
         return "Explicit policy from the configuration file".into();
     }
     let endpoints = std::iter::once("model")
@@ -264,12 +342,7 @@ fn network(sandbox: NamedSandbox<'_>, search: bool, apis: bool) -> String {
         .chain(apis.then_some("API"))
         .collect::<Vec<_>>();
     let mut text = format!("Isolated: only the {}", listed(&endpoints, "endpoint"));
-    let grants = sandbox
-        .network
-        .grants
-        .keys()
-        .map(String::as_str)
-        .collect::<Vec<_>>();
+    let grants = network.grants.keys().copied().collect::<Vec<_>>();
     if !grants.is_empty() {
         text.push_str(&format!(", and the {}", listed(&grants, "grant")));
     }

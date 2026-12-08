@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 use std::{env, fs, path::PathBuf};
 
+#[path = "build/revision.rs"]
+mod revision;
+
 fn main() {
+    revision::documentation_revision(
+        &PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../.."),
+    );
     validate_fabric_catalog();
     let path =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../versions.json");

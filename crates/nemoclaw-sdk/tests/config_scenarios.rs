@@ -6,9 +6,11 @@ use serde_json::{Value, json};
 
 #[test]
 fn anthropic_with_claude_should_work() {
-    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/fabric-claude.yaml"))
-        .provider_endpoint("https://api.anthropic.com/v1")
-        .provider_credential("ANTHROPIC_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!(
+        "../../../examples/agents/fabric-claude.yaml"
+    ))
+    .provider_endpoint("https://api.anthropic.com/v1")
+    .provider_credential("ANTHROPIC_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -28,9 +30,11 @@ fn anthropic_with_claude_should_work() {
 
 #[test]
 fn anthropic_compatible_endpoint_should_work() {
-    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/fabric-claude.yaml"))
-        .provider_endpoint("https://anthropic.example.com/v1")
-        .provider_credential("COMPATIBLE_ANTHROPIC_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!(
+        "../../../examples/agents/fabric-claude.yaml"
+    ))
+    .provider_endpoint("https://anthropic.example.com/v1")
+    .provider_credential("COMPATIBLE_ANTHROPIC_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -49,9 +53,10 @@ fn anthropic_compatible_endpoint_should_work() {
 
 #[test]
 fn openai_compatible_endpoint_with_tuning_should_work() {
-    let desired =
-        DesiredState::from_yaml(include_bytes!("../../../examples/inference-tuning.yaml"))
-            .provider_credential("COMPATIBLE_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!(
+        "../../../examples/features/inference-tuning.yaml"
+    ))
+    .provider_credential("COMPATIBLE_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     let overrides =
@@ -70,10 +75,11 @@ fn openai_compatible_endpoint_with_tuning_should_work() {
 
 #[test]
 fn openai_endpoint_should_work() {
-    let desired =
-        DesiredState::from_yaml(include_bytes!("../../../examples/inference-tuning.yaml"))
-            .provider_endpoint("https://api.openai.com/v1")
-            .provider_credential("OPENAI_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!(
+        "../../../examples/features/inference-tuning.yaml"
+    ))
+    .provider_endpoint("https://api.openai.com/v1")
+    .provider_credential("OPENAI_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -85,10 +91,11 @@ fn openai_endpoint_should_work() {
 
 #[test]
 fn openrouter_endpoint_should_work() {
-    let desired =
-        DesiredState::from_yaml(include_bytes!("../../../examples/inference-tuning.yaml"))
-            .provider_endpoint("https://openrouter.ai/api/v1")
-            .provider_credential("OPENROUTER_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!(
+        "../../../examples/features/inference-tuning.yaml"
+    ))
+    .provider_endpoint("https://openrouter.ai/api/v1")
+    .provider_credential("OPENROUTER_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -100,7 +107,7 @@ fn openrouter_endpoint_should_work() {
 
 #[test]
 fn deep_agents_should_work() {
-    let yaml = include_bytes!("../../../examples/fabric.yaml");
+    let yaml = include_bytes!("../../../examples/agents/fabric.yaml");
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -111,7 +118,9 @@ fn deep_agents_should_work() {
 
 #[test]
 fn multiple_openclaw_sandboxes_with_policy_tools_and_observability_should_work() {
-    let yaml = include_bytes!("../../../examples/full-featured-openclaw.yaml");
+    let yaml = include_bytes!(
+        "../../../examples/platforms/docker/vllm/remote/amd64/full-featured-openclaw.yaml"
+    );
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
     let sandboxes = desired["spec"]["sandboxes"].as_object().unwrap();
@@ -131,7 +140,7 @@ fn multiple_openclaw_sandboxes_with_policy_tools_and_observability_should_work()
 
 #[test]
 fn pi_should_work() {
-    let yaml = include_bytes!("../../../examples/fabric-pi.yaml");
+    let yaml = include_bytes!("../../../examples/agents/fabric-pi.yaml");
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -142,7 +151,8 @@ fn pi_should_work() {
 
 #[test]
 fn managed_ollama_should_work() {
-    let yaml = include_bytes!("../../../examples/managed-ollama.yaml");
+    let yaml =
+        include_bytes!("../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml");
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
     let service = desired["spec"]["inferenceProviders"]["local"]["serviceRef"]
@@ -153,7 +163,8 @@ fn managed_ollama_should_work() {
 
 #[test]
 fn managed_vllm_should_work() {
-    let yaml = include_bytes!("../../../examples/nemotron-amd64.yaml");
+    let yaml =
+        include_bytes!("../../../examples/platforms/podman/vllm/remote/amd64/nemotron-amd64.yaml");
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
     let service = desired["spec"]["inferenceProviders"]["nemotron"]["serviceRef"]
@@ -168,8 +179,10 @@ fn managed_vllm_should_work() {
 
 #[test]
 fn external_ollama_proxy_should_work() {
-    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/managed-ollama.yaml"))
-        .external_ollama_proxy();
+    let desired = DesiredState::from_yaml(include_bytes!(
+        "../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml"
+    ))
+    .external_ollama_proxy();
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     let service = desired["spec"]["inferenceProviders"]["local"]["serviceRef"]
@@ -187,25 +200,30 @@ fn external_ollama_proxy_should_work() {
 
 #[test]
 fn managed_podman_with_an_explicit_gateway_port_should_work() {
-    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/managed-podman.yaml"))
-        .gateway_endpoint("http://127.0.0.1:17891");
+    let desired = DesiredState::from_yaml(include_bytes!(
+        "../../../examples/platforms/podman/managed-podman.yaml"
+    ))
+    .gateway_port(17891);
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     assert_eq!(desired["spec"]["gateway"]["management"], "managed");
     assert_eq!(
-        desired["spec"]["gateway"]["engine"],
+        desired["spec"]["gateway"]["target"]["podman"]["engine"],
         "unix:///run/user/1000/podman/podman.sock"
     );
     assert_eq!(
-        desired["spec"]["gateway"]["endpoint"],
-        "http://127.0.0.1:17891"
+        desired["spec"]["gateway"]["target"]["podman"]["port"],
+        17891
     );
-    assert_eq!(desired["spec"]["gateway"]["runtime"]["provider"], "podman");
+    assert_eq!(
+        document.spec.gateway.endpoint().as_deref(),
+        Some("http://127.0.0.1:17891")
+    );
 }
 
 #[test]
 fn openclaw_should_work() {
-    let yaml = include_bytes!("../../../examples/openclaw.yaml");
+    let yaml = include_bytes!("../../../examples/agents/openclaw.yaml");
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -216,7 +234,7 @@ fn openclaw_should_work() {
 
 #[test]
 fn brave_web_search_should_work() {
-    let yaml = include_bytes!("../../../examples/web-search.yaml");
+    let yaml = include_bytes!("../../../examples/features/web-search.yaml");
     let document = Document::parse(yaml.as_slice()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -261,13 +279,98 @@ fn gemini_is_not_supported_yet() {
 }
 
 #[test]
-fn llama_cpp_is_not_supported_yet() {
-    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/nemotron-amd64.yaml"))
-        .service_backend("llamacpp");
-    let result = Document::parse(desired.yaml().as_bytes());
+fn llama_cpp_accepts_a_pinned_gguf_and_rejects_a_mutable_revision() {
+    let text = include_bytes!("../../nemoclaw-e2e/cases/docker-openclaw-llama-cpp.yaml");
+    let document = Document::parse(text.as_slice()).expect("managed llama.cpp configuration");
+    let desired = normalized(&document);
+    assert_eq!(desired["spec"]["services"]["qwen"]["kind"], "llamaCpp");
+    let mut bad = desired;
+    bad["spec"]["services"]["qwen"]["model"]["revision"] = json!("main");
+    assert!(Document::parse(serde_json::to_vec(&bad).unwrap().as_slice()).is_err());
+}
+
+#[test]
+fn nim_accepts_an_operator_file_reference_without_loading_the_credential() {
+    let document = Document::parse(
+        include_bytes!("../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml").as_slice(),
+    )
+    .expect("native NIM configuration with a Docker-host credential file reference");
+    let desired = normalized(&document);
+    assert_eq!(
+        desired["spec"]["services"]["local-nim"]["ngcCredential"]["file"],
+        "/etc/nemoclaw/secrets/ngc-key-v1"
+    );
+    assert_eq!(
+        Document::parse(document.yaml().unwrap().as_bytes()).unwrap(),
+        document
+    );
+}
+
+#[test]
+fn nim_preserves_native_chat_template_arguments_and_rejects_a_nonobject() {
+    let mut input: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml"
+    ))
+    .unwrap();
+    let arguments = json!({"tools_in_user_message": false});
+    input["spec"]["services"]["local-nim"]["model"]["chatTemplateKwargs"] = arguments.clone();
+    let document = Document::parse(serde_json::to_vec(&input).unwrap().as_slice()).unwrap();
+    assert_eq!(
+        normalized(&document)["spec"]["services"]["local-nim"]["model"]["chatTemplateKwargs"],
+        arguments
+    );
+    input["spec"]["services"]["local-nim"]["model"]["chatTemplateKwargs"] = false.into();
+    assert!(Document::parse(serde_json::to_vec(&input).unwrap().as_slice()).is_err());
+}
+
+#[test]
+fn nim_rejects_literal_credentials_unsupported_engines_and_shared_backend_networks() {
+    let document = Document::parse(
+        include_bytes!("../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml").as_slice(),
+    )
+    .unwrap();
+    let desired = normalized(&document);
+    for (field, value) in [
+        ("ngcCredential", json!({"value":"a-literal-key"})),
+        ("ngcCredential", json!({"file":"relative/key"})),
+        ("backend", json!("tensorrt")),
+        ("backendNetworkCIDR", json!("172.30.121.0/24")),
+        ("backendNetworkCIDR", json!("172.30.122.1/24")),
+    ] {
+        let mut bad = desired.clone();
+        bad["spec"]["services"]["local-nim"][field] = value;
+        assert!(
+            Document::parse(bad.to_string().as_bytes()).is_err(),
+            "must reject invalid NIM {field}"
+        );
+    }
+    let mut collision = desired;
+    let mut second = collision["spec"]["services"]["local-nim"].clone();
+    second["serving"]["port"] = json!(18890);
+    collision["spec"]["services"]["another-nim"] = second;
     assert!(
-        result.is_err(),
-        "configuration must reject unsupported llama.cpp services"
+        Document::parse(collision.to_string().as_bytes()).is_err(),
+        "two NIM models cannot share a private backend bridge"
+    );
+}
+
+#[test]
+fn nim_rejects_a_backend_subnet_that_contains_its_publication_host() {
+    let mut desired = normalized(
+        &Document::parse(
+            include_bytes!("../../nemoclaw-e2e/cases/docker-openclaw-nim.yaml").as_slice(),
+        )
+        .unwrap(),
+    );
+    let service = &mut desired["spec"]["services"]["local-nim"];
+    service["placement"] =
+        json!({"engine":"ssh://operator@gpu-box", "networkCIDR":"172.30.123.0/24"});
+    service["publication"] =
+        json!({"endpoint":"http://10.0.0.8:18888/v1", "bindAddress":"10.0.0.8"});
+    service["backendNetworkCIDR"] = json!("10.0.0.0/24");
+    assert!(
+        Document::parse(desired.to_string().as_bytes()).is_err(),
+        "backend subnet must not overlap the published host address"
     );
 }
 
@@ -298,16 +401,6 @@ fn serving_profile_provenance_is_not_supported_yet() {
     assert!(
         result.is_err(),
         "configuration must reject unsupported serving-profile provenance"
-    );
-}
-
-#[test]
-fn sandbox_gpu_selection_is_not_supported_yet() {
-    let desired = DesiredState::openclaw().sandbox_gpu();
-    let result = Document::parse(desired.yaml().as_bytes());
-    assert!(
-        result.is_err(),
-        "configuration must reject unsupported sandbox GPU selection"
     );
 }
 
@@ -343,8 +436,9 @@ fn trusted_private_hosts_are_not_supported_yet() {
 
 #[test]
 fn tavily_search_preserves_the_selected_provider_and_credential_reference() {
-    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/web-search.yaml"))
-        .search_provider("tavily", "TAVILY_API_KEY");
+    let desired =
+        DesiredState::from_yaml(include_bytes!("../../../examples/features/web-search.yaml"))
+            .search_provider("tavily", "TAVILY_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).expect("Tavily intent must parse");
     assert!(document.credential_names().contains(&"TAVILY_API_KEY"));
     let normalized = serde_json::to_value(&document).unwrap();
@@ -378,7 +472,9 @@ struct DesiredState {
 
 impl DesiredState {
     fn openclaw() -> Self {
-        Self::from_yaml(include_bytes!("../../../examples/fabric-openclaw.yaml"))
+        Self::from_yaml(include_bytes!(
+            "../../../examples/agents/fabric-openclaw.yaml"
+        ))
     }
 
     fn from_yaml(yaml: &[u8]) -> Self {
@@ -430,12 +526,6 @@ impl DesiredState {
         self
     }
 
-    fn service_backend(mut self, backend: &str) -> Self {
-        let service = self.provider()["serviceRef"].as_str().unwrap().to_owned();
-        self.value["spec"]["services"][service]["kind"] = json!(backend);
-        self
-    }
-
     fn model_router(mut self) -> Self {
         self.value["spec"]["modelRouter"] =
             json!({"profile": "balanced", "routes": ["hosted", "local"]});
@@ -453,14 +543,15 @@ impl DesiredState {
         self
     }
 
-    fn sandbox_gpu(mut self) -> Self {
-        self.value["spec"]["gateway"]["runtime"]["gpu"] =
-            json!({"required": true, "device": "nvidia.com/gpu=0"});
-        self
+    /// The settings of the gateway's target, whichever it is.
+    fn target(&mut self) -> &mut Value {
+        let target = &mut self.value["spec"]["gateway"]["target"];
+        let key = target.as_object().unwrap().keys().next().unwrap().clone();
+        &mut target[key]
     }
 
     fn host_mount(mut self) -> Self {
-        self.value["spec"]["gateway"]["runtime"]["hostMounts"] = json!([{
+        self.target()["hostMounts"] = json!([{
             "source": "/home/user/project",
             "target": "/sandbox/project",
             "readOnly": true
@@ -508,8 +599,8 @@ impl DesiredState {
         self
     }
 
-    fn gateway_endpoint(mut self, endpoint: &str) -> Self {
-        self.value["spec"]["gateway"]["endpoint"] = json!(endpoint);
+    fn gateway_port(mut self, port: u16) -> Self {
+        self.target()["port"] = json!(port);
         self
     }
 

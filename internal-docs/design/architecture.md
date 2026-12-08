@@ -31,7 +31,7 @@ OpenTofu executes the graph with its default parallelism.
 The provider implements resource operations against SDK desired-state and observation contracts.
 Pure policy compilation stays in SDK configuration; OpenShell transport and mutation code belong to the provider.
 
-The [provider reference](../../docs/references/provider.md) owns resource-specific contracts and protocol details.
+The [provider reference](../../docs/reference/provider.md) owns resource-specific contracts and protocol details.
 Implementation starts at [Deployment](../../crates/nemoclaw-sdk/src/deployment/mod.rs), [graph compilation](../../crates/nemoclaw-sdk/src/compile.rs), and [backend contracts](../../crates/nemoclaw-backend/src/contract.rs).
 
 Ollama, vLLM, and explicit containers use one internal [container base](../../crates/nemoclaw-sdk/src/services/installers/container/base.rs) to assemble owned specifications, storage, process targets, and dependencies.
@@ -54,21 +54,21 @@ The native bundle includes the pinned Helm provider; no Helm CLI is required.
 | OpenTofu | Execute dependencies and retain each provider's resource state |
 | OpenShell provider | Bind or create and retain the namespace, and create and retain the encryption key; prepare and remove the development issuer; verify object identities and gateway readiness |
 | Helm provider | Install, upgrade, and remove the pinned OpenShell chart release, using the prepared namespace and credentials |
-| Platform operator | Install and maintain Agent Sandbox, the default StorageClass, and OpenShift security prerequisites |
+| Platform operator | Install and maintain Agent Sandbox, the gateway volume's StorageClass, and OpenShift security prerequisites |
 
 The OpenShell provider does not install or remove the chart, and the Helm release cannot create or adopt the namespace or take ownership of existing resources.
 Before Helm can change the release, NemoClaw verifies retained Kubernetes identities; after installation, it records the StatefulSet identity and observes readiness.
-For OpenShift, the chart values leave the gateway's UID and `fsGroup` unset, so OpenShift's security context constraint assigns them from the namespace's range.
+For OpenShift, the chart values leave the gateway's UID and `fsGroup`, and a shared supervisor's UID, group, and `fsGroup`, unset, so OpenShift's security context constraint assigns them from the namespace's range.
 Teardown reverses that order, removes the release before the issuer, and retains the namespace, encryption key, and persistent volumes.
 Before teardown accepts a missing release, the authentication resource must independently confirm that its Helm release records are absent.
 The SDK also checkpoints an established release binding before removal because the pinned Helm provider can forget it after a failed lookup.
 Recovery validates the original bundle, intent, generations, state lineage and serial, and resource identities, then uses OpenTofu's state operations to restore only a missing Helm binding.
 It preserves the latest state of other resources; a fresh checked plan must authorize subsequent deletion.
 Confirmed authentication cleanup prevents restoration after successful release removal.
-The [Helm removal recovery procedure](../../docs/build-deploy/usage.md#recover-an-interrupted-helm-removal) describes the required retained evidence and retry command.
+The [Helm removal recovery procedure](../../docs/build-deploy/usage.md#recovering-an-interrupted-helm-removal) describes the required retained evidence and retry command.
 Issuer private material stays outside Helm values and OpenTofu state.
 The provider receives the explicit kubeconfig and context, or, when the deployment names neither, uses the service account of the pod that runs NemoClaw; ambient Helm and Kubernetes provider settings are excluded.
-OpenTofu and its providers inherit only platform variables, so a kubeconfig exec plugin gets the caller variables listed in `gateway.kubernetes.environment` and nothing else; without a kubeconfig, they get `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` instead.
+OpenTofu and its providers inherit only platform variables, so a kubeconfig exec plugin gets the caller variables listed in the gateway target's `environment` and nothing else; without a kubeconfig, they get `KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT` instead.
 
 ## OpenShell SDK Boundary
 
@@ -83,7 +83,7 @@ The connected implementation retains the SDK's raw API only for operations or fi
 The Rust SDK uses gRPC; adopting it does not remove the gateway RPC boundary.
 NemoClaw supplies the channel to preserve mutual TLS, lazy connection, and timeout settings that the pinned SDK configuration cannot express.
 
-At the pinned OpenShell revision `ce58cf8e9b953281352d98a637e41616295b1318`, the SDK has these integration limits:
+At the pinned OpenShell revision `152c59d3178039e3fbb4a5595f9fff7216a6be92`, the SDK has these integration limits:
 
 | Requirement | SDK limit | Consequence |
 |---|---|---|
@@ -97,7 +97,7 @@ At the pinned OpenShell revision `ce58cf8e9b953281352d98a637e41616295b1318`, the
 | Bounded exec against a verified identity | High-level exec addresses the sandbox by name, buffers output without a size cap, and does not reject every malformed event sequence | Verify identity before workspace-scoped exec; retain the local deadline, output limits, and event validation |
 | Secret-safe diagnostics | SDK bearer construction does not mark metadata sensitive; SDK errors can retain upstream diagnostic text | Preserve sensitive metadata and NemoClaw's redacted error mapping |
 
-These limits are verified against the pinned [SDK manifest](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/Cargo.toml), [configuration](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/config.rs), [client](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/client.rs), [types](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/types.rs), and [authentication interceptor](https://github.com/NVIDIA/OpenShell/blob/ce58cf8e9b953281352d98a637e41616295b1318/crates/openshell-sdk/src/auth.rs).
+These limits are verified against the pinned [SDK manifest](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/Cargo.toml), [configuration](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/config.rs), [client](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/client.rs), [types](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/types.rs), and [authentication interceptor](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-sdk/src/auth.rs).
 The supported raw escape hatch provides an SDK integration point but still exposes protobuf compatibility risk.
 NemoClaw constructs the client without a token refresher; neither the selected high-level operations nor raw calls automatically retry mutations.
 A [telemetry test](../../crates/nemoclaw-sdk/tests/telemetry.rs) proves telemetry remains disabled even when the process environment requests it.
@@ -113,7 +113,7 @@ OpenTofu supplies resource operations and identities, while readiness and health
 The renderer tracks active work and elapsed time without treating animation as evidence of progress.
 It finishes before the CLI writes the final text or JSON result.
 Unsupported health, incomplete plans, and unconfirmed state after failure remain explicit in both formats.
-See [CLI output](../../docs/references/cli.md#output-and-failure) for the user contract.
+See [CLI output](../../docs/reference/cli.md#output-and-failure) for the user contract.
 
 ## Configuration
 
@@ -162,7 +162,7 @@ Onboarding does not use hardware advertisements yet.
 Gateway checks and existing-resource refresh retain their existing owners and failure rules.
 Credential availability and explicit host collectors remain direct operations; neither introduces a second provider-state owner.
 Observed model identifiers supplement suggestions without replacing accepted intent or proving inference behavior.
-See [provider discovery](../../docs/references/provider.md#engine-and-fabric-discovery) for observation status and planning policy.
+See [provider discovery](../../docs/reference/provider.md#engine-and-fabric-discovery) for observation status and planning policy.
 
 Native interface, tool-disclosure, and reasoning settings are authored through Fabric's configuration and adapter settings.
 Managed search credentials, endpoint protocols, and network grants remain SDK deployment behavior.
@@ -174,7 +174,7 @@ Native model or agent probes with no Fabric contract remain unavailable.
 Authoring question resolution and the OpenTofu execution graph have different jobs.
 The former chooses questions and reopens dependent answers; the latter schedules provider reads and resource operations for concrete desired state.
 
-The native [bundle](../../docs/build-deploy/build.md#build-a-native-bundle) ships the matching CLI, schema, OpenTofu, and providers; source-derived provider versions prevent stale installations from being reused.
+The native [bundle](../../docs/build-deploy/build.md#building-a-native-bundle) ships the matching CLI, schema, OpenTofu, and providers; source-derived provider versions prevent stale installations from being reused.
 
 ## Why Each Deployment Is One OpenTofu Root
 
@@ -232,7 +232,8 @@ A mutation can return an established binding together with an error; the caller 
 Automatic rollback could destroy useful data or repeat an operation whose response was lost.
 
 Before an apply, the SDK records the OpenShell and Fabric targets it may create or replace; OpenTofu saves every other resource's ID.
-A lost creation response can leave an object outside OpenTofu state, so retries must retain those targets' original configuration until reconciliation succeeds.
+Each OpenShell create carries a request ID, with which OpenShell runs the create at most once, so the provider sends a create whose response is lost again and records the object the first attempt created.
+A create that OpenShell never confirms, because the gateway does not answer within the provider's retry window or OpenTofu stops during the create, and a Fabric start whose response is lost can still leave an object outside OpenTofu state, so retries must retain those targets' original configuration until reconciliation succeeds.
 Unrelated settings can change, and retries preserve earlier pending targets.
 When an apply fails, the SDK forgets the targets it added that OpenTofu never started, because a failure stops OpenTofu before the resources that depend on it.
 
@@ -240,7 +241,7 @@ Failures involving only observations, established updates or deletions, or dispo
 They cannot clear earlier unresolved OpenShell creations; those must be reconciled before teardown.
 An apply without non-disposable OpenShell creations does not start a pending-creation guard; export can verify its established bindings through OpenTofu even after that apply fails.
 Teardown recovery validates current bindings and fresh plans; the failed apply's saved plan file and hash do not authorize the next operation.
-The [recovery guide](../../docs/build-deploy/usage.md#recover-an-interrupted-operation) describes the caller's next steps.
+The [recovery guide](../../docs/build-deploy/usage.md#recovering-an-interrupted-operation) describes the caller's next steps.
 
 ## Storage and Resource Lifetimes
 

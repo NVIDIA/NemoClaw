@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use nemoclaw_openshell::{RejectableOperation, remote_rejection, search::SearchProvider};
+use nemoclaw_openshell::{RejectableOperation, remote_rejection};
 use std::{collections::HashMap, time::Duration};
 
 fn value<'a>(row: &'a Row, field: &str) -> &'a str {
@@ -41,8 +41,10 @@ pub(super) fn create_sandbox_request(
             template: Some(proto::SandboxTemplate {
                 image: value(want, "image").into(),
                 driver_config: crate::driver_config::request(value(want, "driver_config_json"))?,
+                resources: crate::limits::request(value(want, "cpu"), value(want, "memory")),
                 ..Default::default()
             }),
+            resource_requirements: crate::gpu::request(value(want, "gpu_count"))?,
             command: launch.command,
             providers: inference::provider_names(value(want, "provider_names_json"))?,
             environment: inference_environment(want)?.into_iter().collect(),
@@ -62,12 +64,7 @@ impl ConnectedOpenShellGateway {
     }
 
     async fn provider(&self, want: &Row) -> Result<proto::Provider, ObservationError> {
-        let search = SearchProvider::from_name(value(want, "provider_type"));
         let api = value(want, "provider_type") == "api";
-        // The variable sandboxes see a search key in.
-        let search_key = search
-            .map(|provider| profile::sandbox_env(provider, want))
-            .unwrap_or_default();
         let (kind, endpoint_key, secret_key) = match value(want, "provider_type") {
             "api"
                 if value(want, "profile_name")
@@ -78,27 +75,9 @@ impl ConnectedOpenShellGateway {
             }
             "" => ("openai", "OPENAI_BASE_URL", "OPENAI_API_KEY"),
             "anthropic" => ("anthropic", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"),
-            "brave" | "tavily"
-                if search.is_some_and(|provider| {
-                    value(want, "name")
-                        == nemoclaw_openshell::search::search_provider_name(
-                            provider,
-                            value(want, "credential_env"),
-                            value(want, "profile_name"),
-                        )
-                        && nemoclaw_openshell::search::SearchProvider::from_profile(value(
-                            want,
-                            "profile_name",
-                        )) == Some(provider)
-                        && value(want, "endpoint") == provider.endpoint()
-                        && !value(want, "credential_env").is_empty()
-                }) =>
-            {
-                (value(want, "profile_name"), "", search_key.as_str())
-            }
             _ => return Err(ObservationError::Query),
         };
-        let native = search.is_none() && !api;
+        let native = !api;
         let source = value(want, "credential_source");
         let profile = if value(want, crate::POLICY_AUTHORITY) == "apf" {
             // The registration takes APF's profile as its type and gives the
@@ -218,17 +197,20 @@ impl ConnectedOpenShellGateway {
 
     pub(crate) async fn create_workspace(&self, want: &Row) -> Result<String, ObservationError> {
         let name = value(want, "name");
-        let response = self
-            .client
-            .raw_grpc()
-            .create_workspace(self.request(proto::CreateWorkspaceRequest {
+        let response = crate::creation::create(
+            proto::CreateWorkspaceRequest {
                 name: name.into(),
                 labels: labels(want),
                 ..Default::default()
-            }))
-            .await
-            .map_err(|error| remote_rejection(RejectableOperation::CreateWorkspace, &error))?
-            .into_inner();
+            },
+            self.retry_window,
+            |status| remote_rejection(RejectableOperation::CreateWorkspace, status),
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.create_workspace(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         let row = base(response.workspace.and_then(|w| w.metadata), name, false)?;
         verify_identity(want, &row)?;
         Ok(row["id"].clone())
@@ -237,17 +219,20 @@ impl ConnectedOpenShellGateway {
     pub(crate) async fn create_provider(&self, want: &Row) -> Result<String, ObservationError> {
         let name = value(want, "name");
         let workspace = value(want, "workspace");
-        let response = self
-            .client
-            .raw_grpc()
-            .create_provider(self.request(proto::CreateProviderRequest {
+        let response = crate::creation::create(
+            proto::CreateProviderRequest {
                 provider: Some(self.provider(want).await?),
                 workspace_scope: Some(proto::workspace_selector(workspace)),
                 ..Default::default()
-            }))
-            .await
-            .map_err(|error| remote_error(&error))?
-            .into_inner();
+            },
+            self.retry_window,
+            remote_error,
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.create_provider(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         let row = base(response.provider.and_then(|p| p.metadata), name, false)?;
         verify_identity(want, &row)?;
         Ok(row["id"].clone())
@@ -256,13 +241,16 @@ impl ConnectedOpenShellGateway {
     pub(crate) async fn create_sandbox(&self, want: &Row) -> Result<String, ObservationError> {
         let name = value(want, "name");
         let grants = self.sandbox_cluster_grants(want).await?;
-        let response = self
-            .client
-            .raw_grpc()
-            .create_sandbox(self.request(create_sandbox_request(want, &grants)?))
-            .await
-            .map_err(|error| remote_rejection(RejectableOperation::CreateSandbox, &error))?
-            .into_inner();
+        let response = crate::creation::create(
+            create_sandbox_request(want, &grants)?,
+            self.retry_window,
+            |status| remote_rejection(RejectableOperation::CreateSandbox, status),
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.create_sandbox(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         let row = base(response.sandbox.and_then(|s| s.metadata), name, false)?;
         verify_identity(want, &row)?;
         Ok(row["id"].clone())
@@ -356,9 +344,12 @@ impl ConnectedOpenShellGateway {
         {
             return Err(ObservationError::BindingMismatch);
         }
-        if ["endpoint", "credential_env"]
-            .iter()
-            .any(|key| value(live, key) != value(want, key))
+        // The resource asks to register the credential when its variable or
+        // that variable's value changes. The registration's label doesn't
+        // follow the variable: OpenShell keeps a provider's labels when it
+        // updates the provider.
+        if value(want, crate::credential::REGISTER) == "true"
+            || value(live, "endpoint") != value(want, "endpoint")
         {
             // This direct read supplies the version used for the conditional write.
             let current = self
@@ -412,6 +403,75 @@ impl ConnectedOpenShellGateway {
             }))
             .await
             .map_err(|error| remote_error(&error))?;
+        Ok(())
+    }
+
+    /// A sandbox's latest policy revision, with its policy; none before it
+    /// has one.
+    pub(crate) async fn policy_status(
+        &self,
+        workspace: &str,
+        sandbox: &str,
+    ) -> Result<Option<proto::GetSandboxPolicyStatusResponse>, ObservationError> {
+        authoritative(
+            self.client
+                .raw_grpc()
+                .get_sandbox_policy_status(self.request(proto::GetSandboxPolicyStatusRequest {
+                    sandbox: sandbox.into(),
+                    workspace_scope: Some(proto::workspace_selector(workspace)),
+                    ..Default::default()
+                }))
+                .await,
+        )
+    }
+
+    /// Change the bound sandbox's network rules and middleware bindings to
+    /// `want`'s, keeping the settings it started with, as `openshell policy
+    /// set` does. The new revision keeps the filesystem paths of the policy
+    /// the sandbox holds now, so it keeps those OpenShell added when it
+    /// started. Returns that policy.
+    pub(crate) async fn update_policy(
+        &self,
+        want: &Row,
+    ) -> Result<proto::SandboxPolicy, ObservationError> {
+        let grants = self.sandbox_cluster_grants(want).await?;
+        let declared = network::granted_row_policy(want, &grants)?;
+        let current = self
+            .policy_status(value(want, "workspace"), value(want, "name"))
+            .await?
+            .and_then(|status| status.revision)
+            .and_then(|revision| revision.policy)
+            .ok_or(ObservationError::Incomplete)?;
+        self.set_policy(want, network::updated_policy(&current, declared)?)
+            .await?;
+        Ok(current)
+    }
+
+    /// Make `policy` the bound sandbox's policy, as `openshell policy set`
+    /// does, and record `row`'s policy input with the new revision.
+    pub(crate) async fn set_policy(
+        &self,
+        row: &Row,
+        policy: proto::SandboxPolicy,
+    ) -> Result<(), ObservationError> {
+        let input = value(row, "policy_json");
+        let response = self
+            .client
+            .raw_grpc()
+            .update_config(self.request(proto::UpdateConfigRequest {
+                sandbox: value(row, "name").into(),
+                workspace_scope: Some(proto::workspace_selector(value(row, "workspace"))),
+                policy: Some(policy),
+                annotations: [(agent::POLICY.into(), input.into())].into(),
+                ..Default::default()
+            }))
+            .await
+            .map_err(|error| remote_rejection(RejectableOperation::UpdateConfig, &error))?
+            .into_inner();
+        // The sandbox records the policy input with its policy.
+        if response.annotations.get(agent::POLICY).map(String::as_str) != Some(input) {
+            return Err(ObservationError::Incomplete);
+        }
         Ok(())
     }
 
@@ -495,104 +555,13 @@ impl ConnectedOpenShellGateway {
         if let Err(status) = result
             && status.code() != tonic::Code::NotFound
         {
-            let operation = if kind == "provider_profile" {
-                RejectableOperation::DeleteProviderProfile
-            } else {
-                RejectableOperation::DeleteProvider
+            let operation = match kind {
+                "provider_profile" => RejectableOperation::DeleteProviderProfile,
+                "workspace" => RejectableOperation::DeleteWorkspace,
+                _ => RejectableOperation::DeleteProvider,
             };
             return Err(remote_rejection(operation, &status));
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::Arc;
-
-    struct SearchSecrets;
-    impl Secrets for SearchSecrets {
-        fn resolve(&self, reference: &str) -> Result<String, ObservationError> {
-            if reference == "SEARCH_KEY" {
-                Ok("fixture-secret".into())
-            } else {
-                Err(ObservationError::Authentication)
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn search_creation_resolves_only_the_reference_and_observation_drops_the_value() {
-        let connection = nemoclaw_openshell::Connection {
-            endpoint: "http://127.0.0.1:1".into(),
-            ..Default::default()
-        };
-        let client = ConnectedOpenShellGateway::connect(
-            &connection,
-            &SearchSecrets,
-            Arc::new(SearchSecrets),
-            Arc::new(crate::DockerServices),
-        )
-        .unwrap();
-        for provider in [SearchProvider::Brave, SearchProvider::Tavily] {
-            let name = nemoclaw_openshell::search::search_provider_name(
-                provider,
-                "SEARCH_KEY",
-                provider.profile(),
-            );
-            let want: Row = [
-                ("name", name.as_str()),
-                ("workspace", "workspace"),
-                ("owner", "deployment"),
-                ("generation", "generation"),
-                ("provider_type", provider.name()),
-                ("profile_name", provider.profile()),
-                ("endpoint", provider.endpoint()),
-                ("credential_env", "SEARCH_KEY"),
-            ]
-            .into_iter()
-            .map(|(key, value)| (key.into(), value.into()))
-            .collect();
-            let mut message = client.provider(&want).await.unwrap();
-            assert_eq!(message.r#type, provider.profile());
-            assert_eq!(message.credentials.len(), 1);
-            assert_eq!(
-                message.credentials[provider.credential_env()],
-                "fixture-secret"
-            );
-            assert!(message.config.is_empty());
-            let metadata = message.metadata.as_mut().unwrap();
-            metadata.id = "physical".into();
-            metadata.workspace = "workspace".into();
-            let observed = super::super::provider_row(
-                proto::ProviderResponse {
-                    provider: Some(message.clone()),
-                    ..Default::default()
-                },
-                &name,
-                false,
-                &crate::DockerServices,
-            )
-            .unwrap();
-            assert_eq!(observed["credential_env"], "SEARCH_KEY");
-            assert_eq!(observed["provider_type"], provider.name());
-            assert!(
-                !observed
-                    .values()
-                    .any(|value| value.contains("fixture-secret"))
-            );
-            for (key, value) in [
-                ("name", "other"),
-                ("endpoint", "https://other.example"),
-                ("credential_env", ""),
-            ] {
-                let mut changed = want.clone();
-                changed.insert(key.into(), value.into());
-                assert!(client.provider(&changed).await.is_err());
-            }
-            message.r#type = "nemoclaw-other".into();
-            assert!(profile::provider_row(message, &name, false).is_err());
-        }
     }
 }

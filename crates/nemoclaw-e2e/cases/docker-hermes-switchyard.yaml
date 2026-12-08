@@ -11,11 +11,11 @@ metadata:
 spec:
   gateway:
     management: managed
-    runtime:
-      provider: docker
-    engine: unix:///var/run/docker.sock
-    endpoint: http://127.0.0.1:17703
-    networkCIDR: 172.30.124.0/24
+    target:
+      docker:
+        engine: unix:///var/run/docker.sock
+        port: 17703
+        networkCIDR: 172.30.124.0/24
   inferenceProviders:
     model:
       provider: openai

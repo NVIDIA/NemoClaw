@@ -152,6 +152,28 @@ impl RuntimeDataSource {
             },
         })
     }
+    pub(crate) fn llama_cpp() -> Result<Self, nemoclaw_tofu::shape::Unmappable> {
+        Ok(Self {
+            fields: nemoclaw_sdk::services::installers::llama_cpp::runtime_fields()?,
+            kind: "llamaCpp",
+            encode: |settings| {
+                Some(nemoclaw_runtime::RuntimeSpec::LlamaCpp(Box::new(
+                    serde_json::from_value(settings).ok()?,
+                )))
+            },
+        })
+    }
+    pub(crate) fn nim() -> Result<Self, nemoclaw_tofu::shape::Unmappable> {
+        Ok(Self {
+            fields: nemoclaw_sdk::services::installers::nim::runtime_fields()?,
+            kind: "nim",
+            encode: |settings| {
+                Some(nemoclaw_runtime::RuntimeSpec::Nim(Box::new(
+                    serde_json::from_value(settings).ok()?,
+                )))
+            },
+        })
+    }
     pub(crate) fn ollama() -> Result<Self, nemoclaw_tofu::shape::Unmappable> {
         Ok(Self {
             fields: nemoclaw_sdk::services::installers::ollama::runtime_fields()?,
@@ -428,7 +450,7 @@ mod tests {
             (
                 "inference_service",
                 "vllm_runtime",
-                include_str!("../../../examples/spark/vllm.yaml"),
+                include_str!("../../../examples/platforms/docker/vllm/dgx-spark/vllm.yaml"),
                 None,
             ),
             (
@@ -446,13 +468,17 @@ mod tests {
             (
                 "ollama_service",
                 "ollama_runtime",
-                include_str!("../../../examples/managed-ollama.yaml"),
+                include_str!(
+                    "../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml"
+                ),
                 None,
             ),
             (
                 "ollama_service",
                 "ollama_runtime",
-                include_str!("../../../examples/managed-ollama.yaml"),
+                include_str!(
+                    "../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml"
+                ),
                 Some(UUID),
             ),
         ] {

@@ -62,7 +62,7 @@ pub(crate) fn constrain_schema(
         proxy,
         "engine",
         serde_json::json!({
-            "x-nemoclaw-error": "proxy engine must be a local Unix socket"
+            "x-nemoclaw-error": "proxy engine must be a local Unix socket or named pipe"
         }),
     );
 }
@@ -88,18 +88,17 @@ impl OllamaProxy {
     ) -> Result<&'a str, crate::config::ConfigError> {
         self.engine
             .as_deref()
-            .map_or_else(|| Ok(document.spec.gateway.managed()?.engine.as_str()), Ok)
+            .map_or_else(|| Ok(document.spec.gateway.managed()?.engine()), Ok)
     }
 
     pub(crate) fn validate_definition(&self) -> Result<(), crate::config::ConfigError> {
         use crate::config::validation::require;
         crate::config::schema::validate_service("ollamaProxy", self)?;
         require(
-            self.engine.as_ref().is_none_or(|engine| {
-                engine.starts_with("unix:///")
-                    && crate::config::validate_engine_endpoint(engine).is_ok()
-            }),
-            "proxy engine must be a local Unix socket",
+            self.engine
+                .as_deref()
+                .is_none_or(|engine| crate::config::engine_socket(engine).is_some()),
+            "proxy engine must be a local Unix socket or named pipe",
         )?;
         // Sandboxes reach the proxy's endpoint, which OpenShell checks; the
         // proxy itself connects to its upstream.
@@ -121,9 +120,12 @@ impl OllamaProxy {
                 && endpoint.scheme() == "http"
                 && endpoint.path() == "/v1"
                 && endpoint.port().is_some()
-                && matches!(endpoint.host(), Some(url::Host::Ipv4(_)))
-                && self.endpoint != self.upstream.endpoint,
+                && matches!(endpoint.host(), Some(url::Host::Ipv4(_))),
             "Ollama proxy requires a local external daemon, pinned installed model, private endpoint, and local Docker runner",
+        )?;
+        require(
+            !ProxySettings::has_unsafe_port_binding(&endpoint, &upstream),
+            "Ollama proxy endpoint cannot share its upstream daemon's port unless both bind to distinct loopback addresses",
         )
     }
 }

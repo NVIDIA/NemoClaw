@@ -10,16 +10,12 @@ use std::{
 
 use nemoclaw_sdk::config::{
     Document, parse_yaml_value,
-    schema::{input_schema_ref, select_variant},
+    schema::{input_schema_ref, input_validator, select_variant},
 };
 use serde_json::Value;
 
 use crate::{Diagnostics, diagnostics::diagnostic};
 use jsonschema::error::ValidationErrorKind as Kind;
-
-static INPUT_VALIDATOR: LazyLock<jsonschema::Validator> = LazyLock::new(|| {
-    jsonschema::validator_for(input_schema_ref()).expect("SDK input schema must compile")
-});
 
 /// Authored values before SDK defaults or required-field validation.
 #[derive(Clone, Debug, PartialEq)]
@@ -33,6 +29,9 @@ pub enum PartialIssueKind {
     Missing,
     Invalid,
     Deferred,
+    /// A rule the SDK checks after the schema, often across fields, so no
+    /// single answer is known to fix it.
+    Semantic,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,6 +50,8 @@ impl PartialIssue {
         self.kind
     }
 
+    /// The schema keyword the input breaks or, for a semantic issue, the
+    /// SDK's reason.
     pub fn rule(&self) -> &str {
         &self.rule
     }
@@ -113,7 +114,7 @@ impl PartialDocument {
     }
 
     fn assess_text(&self, text: &str) -> PartialAssessment {
-        let issues = schema_issues(input_schema_ref(), &INPUT_VALIDATOR, &self.supplied);
+        let issues = schema_issues(input_schema_ref(), input_validator(), &self.supplied);
         if !issues.is_empty() {
             return PartialAssessment {
                 issues,
@@ -125,12 +126,16 @@ impl PartialDocument {
                 issues,
                 document: Some(document),
             },
-            Err(_) => PartialAssessment {
-                issues: vec![PartialIssue {
-                    path: String::new(),
-                    kind: PartialIssueKind::Invalid,
-                    rule: "sdk-semantic".into(),
-                }],
+            Err(error) => PartialAssessment {
+                issues: error
+                    .diagnostics()
+                    .iter()
+                    .map(|diagnostic| PartialIssue {
+                        path: diagnostic.pointer.clone().unwrap_or_default(),
+                        kind: PartialIssueKind::Semantic,
+                        rule: diagnostic.message.clone(),
+                    })
+                    .collect(),
                 document: None,
             },
         }

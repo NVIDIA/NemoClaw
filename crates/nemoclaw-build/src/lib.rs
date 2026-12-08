@@ -17,9 +17,15 @@ pub mod helm_provider;
 pub mod images;
 pub mod release_assessment;
 #[cfg(feature = "sdk")]
+pub mod release_notes;
+pub mod release_pins;
+pub mod scenarios;
+#[cfg(feature = "sdk")]
 pub mod schema;
 mod source;
-pub use source::{hex, source_inputs, source_version};
+mod version;
+pub use source::{SOURCE_ROOTS, hex, source_inputs, source_version};
+pub use version::{BUNDLE_VERSION_FILE, Run, build_kind, bundle_version, stamped_version};
 #[cfg(feature = "sdk")]
 pub const BUILDER_SOURCE_VERSION: &str = env!("NEMOCLAW_BUILD_SOURCE_VERSION");
 pub fn extract_tofu(bytes: &[u8], windows: bool) -> Result<Vec<u8>, String> {

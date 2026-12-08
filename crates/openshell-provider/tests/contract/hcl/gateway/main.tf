@@ -5,7 +5,7 @@
 # Kubernetes resources, planned without a cluster.
 terraform {
   required_providers {
-    openshell = { source = "registry.opentofu.org/nvidia/openshell" }
+    openshell = { source = "nvidia.github.io/nemoclaw/openshell" }
   }
 }
 variable "engine" { type = string }
@@ -19,6 +19,9 @@ data "openshell_docker_gateway_runtime" "gateway" {
   endpoint  = var.gateway_endpoint
   data_path = var.data_path
   config    = jsonencode({ "openshell.gateway" = { log_level = "debug" } })
+  # Recorded when the deployment was compiled; the provider never reads the
+  # caller's environment for it.
+  openshell_telemetry = "false"
 }
 
 # The managed Docker gateway's storage: its volume, key, and certificates.
@@ -30,7 +33,7 @@ resource "openshell_gateway_storage" "docker" {
   generation     = "0123456789abcdef0123456789abcdef"
   compute_driver = "docker"
   engine         = var.engine
-  image          = "ghcr.io/nvidia/openshell/gateway@sha256:1fd9e1e807990e66c9486a28d3ce9d649fd7528df48d0e830d2de2148b52dfe5"
+  image          = "quay.io/ai-openshell/gateway@sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d"
   network_cidr   = "172.30.110.0/24"
 }
 
@@ -47,7 +50,6 @@ locals {
   cluster = {
     name                   = "nc-0123456789abcdef-gateway"
     compute_driver         = "openshift"
-    endpoint               = "https://127.0.0.1:17671"
     kubeconfig_env         = "TEST_CLUSTER_KUBECONFIG"
     context                = "selected"
     namespace              = var.namespace
@@ -58,7 +60,6 @@ locals {
 resource "openshell_kubernetes_storage" "platform" {
   name                   = local.cluster.name
   compute_driver         = local.cluster.compute_driver
-  endpoint               = local.cluster.endpoint
   kubeconfig_env         = local.cluster.kubeconfig_env
   context                = local.cluster.context
   namespace              = local.cluster.namespace
@@ -68,7 +69,6 @@ resource "openshell_kubernetes_storage" "platform" {
 resource "openshell_kubernetes_auth" "platform" {
   name                   = local.cluster.name
   compute_driver         = local.cluster.compute_driver
-  endpoint               = local.cluster.endpoint
   kubeconfig_env         = local.cluster.kubeconfig_env
   context                = local.cluster.context
   namespace              = local.cluster.namespace
@@ -80,7 +80,6 @@ resource "openshell_kubernetes_auth" "platform" {
 resource "openshell_kubernetes_gateway" "platform" {
   name                   = local.cluster.name
   compute_driver         = local.cluster.compute_driver
-  endpoint               = local.cluster.endpoint
   kubeconfig_env         = local.cluster.kubeconfig_env
   context                = local.cluster.context
   namespace              = local.cluster.namespace

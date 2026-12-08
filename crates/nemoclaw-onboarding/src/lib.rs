@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Shared terminal onboarding frontend for the native CLI and standalone example.
+#[cfg(test)]
+#[path = "../../test-support/http.rs"]
+mod http;
+mod release_images;
 mod tui;
 use nemoclaw_authoring::{Capabilities, new_deployment_uid};
 use nemoclaw_authoring::{JourneyDefinition, JourneyScope, JourneyState, PartialDocument};
@@ -21,23 +25,34 @@ pub enum Source<'a> {
 /// With `discover`, the target's engines, image, gateway, model catalog, and
 /// credential references are read; without it, they remain explicitly
 /// unverified. Reads never create deployment state or apply resources.
+/// A release `version` adds its release's agent images as suggestions.
 pub async fn author(
     source: Source<'_>,
     output: &Path,
     discover: bool,
     cancel: &CancellationToken,
+    version: Option<&str>,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     if cancel.is_cancelled() {
         return Err(Error::Cancelled.into());
     }
-    let capabilities = Capabilities::available();
-    let state = load_journey(source, &capabilities)?;
     if output.try_exists()? {
         return Err("output already exists; choose a new path with --output".into());
     }
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return Err("onboarding requires a terminal on stdin and stderr".into());
     }
+    let (capabilities, warning) = release_images::load(
+        Capabilities::available(),
+        version,
+        release_images::RELEASES,
+        cancel,
+    )
+    .await?;
+    if let Some(warning) = warning {
+        eprintln!("{warning}");
+    }
+    let state = load_journey(source, &capabilities)?;
     let Some(yaml) = tui::run(capabilities, state, cancel, discover, output).await? else {
         return Ok(false);
     };
@@ -85,7 +100,7 @@ fn load_journey(
         // Only these run as full agents in a deployment today; a template that
         // names another harness keeps it.
         .offer_harnesses(["nvidia.fabric.openclaw", "nvidia.fabric.hermes"])
-        .ask(["/spec/gateway/runtime/provider", "inference:preset"])
+        .ask(["/spec/gateway/target", "inference:preset"])
         .ask([JourneyScope::InferenceApi])
         .ask([JourneyScope::RouteModels])
         // Adapter settings keep their defaults, including messaging channels
@@ -93,7 +108,12 @@ fn load_journey(
         // keep theirs too; Fabric-required and invalid ones are still asked.
         .omit([JourneyScope::ActiveAdapterSettings])
         .ask([JourneyScope::DeploymentFields])
-        .omit(["/spec/gateway/endpoint", "/spec/gateway/networkCIDR"])
+        .omit([
+            "/spec/gateway/target/docker/port",
+            "/spec/gateway/target/docker/networkCIDR",
+            "/spec/gateway/target/podman/port",
+            "/spec/gateway/target/podman/networkCIDR",
+        ])
         .omit(tier)
         .start(capabilities)
         .map_err(Into::into)
@@ -135,11 +155,7 @@ mod tests {
         let resolution = journey.resolve(&capabilities).unwrap();
         assert!(resolution.question("/metadata/name").is_some());
         assert!(resolution.question("inference:preset").is_some());
-        assert!(
-            resolution
-                .question("/spec/gateway/runtime/provider")
-                .is_some()
-        );
+        assert!(resolution.question("/spec/gateway/target").is_some());
     }
 
     #[test]
@@ -252,11 +268,13 @@ mod tests {
         let template =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/onboarding/openclaw.yaml");
         let state = load_journey(Source::Template(&template), &capabilities).unwrap();
-        assert_eq!(
-            state
-                .values()
-                .pointer("/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model"),
-            Some(&serde_json::json!("nvidia/nemotron-3.5-super-vl-120b-a12b"))
+        let written: serde_json::Value =
+            serde_saphyr::from_str(&std::fs::read_to_string(&template).unwrap()).unwrap();
+        let model = "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model";
+        assert!(
+            written.pointer(model).is_some(),
+            "the template names no model"
         );
+        assert_eq!(state.values().pointer(model), written.pointer(model));
     }
 }

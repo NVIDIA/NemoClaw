@@ -18,7 +18,6 @@ use std::{collections::BTreeSet, fs, path::Path, process::Output};
 
 /// A fake Docker engine with volumes, containers, and files, shared with
 /// nemoclaw-e2e's `tofu test` integration case.
-#[cfg(unix)]
 #[path = "../../../test-support/docker_engine.rs"]
 mod docker_engine;
 #[path = "../../../test-support/http.rs"]
@@ -114,7 +113,6 @@ async fn tool_credentials() {
 }
 
 /// A Docker engine that answers reads only.
-#[cfg(unix)]
 pub(crate) async fn read_only_engine() -> http_fixture::Fixture {
     http_fixture::Fixture::engine(|request| {
         assert_eq!(request.method, "GET", "a prerequisite read mutated the engine");
@@ -145,7 +143,6 @@ pub(crate) async fn read_only_engine() -> http_fixture::Fixture {
 
 /// `hcl/gateway`: the Docker gateway launch, engine prerequisites, and the
 /// Kubernetes resources plan from typed settings.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires NEMOCLAW_TEST_BUNDLE; isolated Docker fixture"]
 async fn gateway_settings_plan_without_contacting_a_host() {
@@ -170,10 +167,10 @@ pub fn assert_same_managed_resources(actual: &[u8], expected: &[u8]) {
     assert_eq!(managed(actual), managed(expected));
 }
 
-/// Credential variables the fixture's registrations, inference servers, and
-/// web search resources name, with fixture values.
+/// Credential variables the fixture's API credentials and inference servers
+/// name, with fixture values.
 fn credentials(fixture: &Value) -> BTreeSet<String> {
-    let direct = ["openshell_provider_registration", "openshell_web_search"]
+    let direct = ["openshell_api"]
         .into_iter()
         .filter_map(|kind| fixture["resource"][kind].as_object())
         .flat_map(|registrations| registrations.values())
@@ -285,11 +282,12 @@ fn every_type_has_a_contract_test() {
                 .unwrap()
                 .into_keys(),
         )
+        .map(|kind| format!("openshell_{kind}"))
         .collect();
     let sources = nemoclaw_test_fixtures::tofu::contract_sources(CONTRACT);
     let missing: Vec<_> = types
         .iter()
-        .filter(|kind| !sources.contains(&format!("openshell_{kind}")))
+        .filter(|kind| !nemoclaw_test_fixtures::tofu::declares(&sources, kind))
         .collect();
     assert!(
         missing.is_empty(),
@@ -391,7 +389,7 @@ fn every_compiled_type_has_a_fixture() {
     for kind in [
         "openshell_workspace",
         "openshell_inference",
-        "openshell_web_search",
+        "openshell_api",
         "openshell_sandbox",
         "openshell_gateway",
     ] {

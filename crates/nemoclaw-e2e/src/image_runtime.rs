@@ -28,7 +28,7 @@ pub fn targets(
 ) -> Result<Vec<Target>, nemoclaw_sdk::config::ConfigError> {
     let mut targets = nemoclaw_sdk::compile::targets(document, generations)?;
     for target in &mut targets {
-        if target.kind == "provider_profile" || target.kind == "web_search" {
+        if target.kind == "provider_profile" || target.kind == "api" {
             target.values.insert(
                 "binaries_json".into(),
                 serde_json::json!(["/usr/local/bin/python3.99"]).to_string(),
@@ -159,6 +159,9 @@ pub async fn engine(document: &mut Document) -> transport::Fixture {
     let nemoclaw_sdk::config::Gateway::External(gateway) = &mut document.spec.gateway else {
         panic!("fixture requires an external gateway")
     };
-    gateway.engine = fixture.endpoint.clone();
+    gateway.target =
+        nemoclaw_sdk::config::ExternalTarget::Docker(nemoclaw_sdk::config::ExternalEngine {
+            engine: fixture.endpoint.clone(),
+        });
     fixture
 }

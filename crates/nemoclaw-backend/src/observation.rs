@@ -76,6 +76,7 @@ pub enum ObservationError {
         detail: Box<str>,
     },
     Hardware(nemoclaw_runtime::hardware::HardwareDiagnostic),
+    Metadata(nemoclaw_runtime::snapshot::MetadataDiagnostic),
     FabricConfiguration {
         stage: &'static str,
         code: &'static str,
@@ -131,6 +132,7 @@ impl fmt::Display for ObservationError {
                 f.write_str("; resources retained")
             }
             Self::Hardware(diagnostic) => diagnostic.fmt(f),
+            Self::Metadata(diagnostic) => diagnostic.fmt(f),
             Self::Backend(message) => f.write_str(message),
             Self::Authentication => f.write_str("observation authentication failed"),
             Self::Permission => f.write_str("observation permission denied"),
@@ -164,6 +166,10 @@ static CREDENTIALS: LazyLock<Regex> = LazyLock::new(|| {
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[A-Za-z0-9_+/=-]{32,}").expect("constant diagnostic token pattern")
 });
+
+/// The summary of the OpenTofu error a provider reports for a create that
+/// left nothing behind; the SDK reads it to drop the pending creation.
+pub const CREATED_NOTHING_SUMMARY: &str = "Create rejected; nothing created";
 
 impl ObservationError {
     /// Bound backend diagnostics and remove credentials before they enter public errors.

@@ -219,7 +219,9 @@ pub fn platform() -> Result<String, Error> {
         _ => return Err(Error::Bundle("unsupported bundle architecture")),
     };
     if os == "windows" && arch != "amd64" {
-        return Err(Error::Bundle("unsupported Windows architecture"));
+        return Err(Error::Bundle(
+            "native Windows ARM64 is unavailable; use Linux ARM64 inside WSL2 (docs/get-started/from-source.md)",
+        ));
     }
     Ok(format!("{os}_{arch}"))
 }
@@ -230,7 +232,7 @@ pub fn required_files(version: &str) -> Result<Vec<String>, Error> {
     {
         return Err(Error::Bundle("invalid provider version"));
     }
-    Ok(vec![
+    let mut files = vec![
         format!("bin/{}", executable("nemoclaw")),
         format!("libexec/{}", executable("tofu")),
         format!(
@@ -271,7 +273,23 @@ pub fn required_files(version: &str) -> Result<Vec<String>, Error> {
         helm_provider_path(&platform()?)?,
         "licenses/helm-provider-LICENSE".into(),
         crate::config::schema::SCHEMA_PATH.into(),
-    ])
+    ];
+    if openshell_available() {
+        files.extend([
+            "libexec/openshell".into(),
+            "licenses/openshell-LICENSE".into(),
+            "licenses/openshell-THIRD-PARTY-NOTICES".into(),
+        ]);
+    }
+    Ok(files)
+}
+
+/// Platforms for which the pinned OpenShell release publishes its CLI.
+pub fn openshell_available() -> bool {
+    cfg!(any(
+        target_os = "linux",
+        all(target_os = "macos", target_arch = "aarch64")
+    ))
 }
 
 pub fn helm_provider_path(platform: &str) -> Result<String, Error> {

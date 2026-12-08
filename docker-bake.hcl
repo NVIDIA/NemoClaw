@@ -17,11 +17,11 @@ variable "AGENT_PLATFORM" {
 
 variable "HARNESSES" {
   default = {
-    deepagents     = { stage = "generic", adapter = "deepagents", adapter_id = "nvidia.fabric.langchain.deepagents", extra = "deepagents" }
+    deepagents     = { stage = "deepagents", adapter = "deepagents", adapter_id = "nvidia.fabric.langchain.deepagents", extra = "deepagents" }
     claude         = { stage = "generic", adapter = "claude", adapter_id = "nvidia.fabric.claude", extra = "claude" }
-    codex          = { stage = "generic", adapter = "codex", adapter_id = "nvidia.fabric.codex", extra = "codex" }
-    mini-swe-agent = { stage = "generic", adapter = "mini-swe-agent", adapter_id = "nvidia.fabric.mini-swe-agent", extra = "mini-swe-agent" }
-    nooa           = { stage = "generic", adapter = "nooa", adapter_id = "nvidia.fabric.nooa", extra = "nooa" }
+    codex          = { stage = "codex", adapter = "codex", adapter_id = "nvidia.fabric.codex", extra = "codex" }
+    mini-swe-agent = { stage = "mini-swe-agent", adapter = "mini-swe-agent", adapter_id = "nvidia.fabric.mini-swe-agent", extra = "mini-swe-agent" }
+    nooa           = { stage = "generic", adapter = "nooa", adapter_id = "nvidia.fabric.nooa", extra = "nooa", targets = "nvidia.nooa.arc-solver nvidia.nooa.coding-agent" }
     nooa-bench     = { stage = "generic", adapter = "nooa", adapter_id = "nvidia.fabric.nooa.bench-agent", extra = "nooa" }
     remote-agent   = { stage = "generic", adapter = "remote-agent", adapter_id = "nvidia.fabric.remote-agent", extra = "remote-agent" }
     openclaw       = { stage = "openclaw", adapter = "openclaw", adapter_id = "nvidia.fabric.openclaw", extra = "openclaw" }
@@ -42,6 +42,11 @@ target "_fabric" {
   contexts = { sources = ".build/image-sources/fabric" }
   dockerfile = "image/fabric/Dockerfile"
   platforms = [AGENT_PLATFORM]
+  # Docker's containerd image store would otherwise push each platform's
+  # image as an index with a provenance attestation, whose manifest a node
+  # that pulls one platform doesn't hold. Release attestations come from
+  # release-attest.yml instead.
+  attest = ["type=provenance,disabled=true"]
 }
 
 target "agents" {
@@ -55,10 +60,20 @@ target "agents" {
     # The Fabric extra whose locked dependencies the image installs.
     EXTRA = HARNESSES[harness].extra
     ADAPTER_ID = HARNESSES[harness].adapter_id
+    # The workflow targets the generic stage declares for the adapter.
+    TARGET_IDS = lookup(HARNESSES[harness], "targets", "")
     # The stage that `cargo images build` catalogs and labels.
     STAGE = HARNESSES[harness].stage
   }
   tags = ["${IMAGE_PREFIX}:${harness}"]
+}
+
+# The agent images a release stages. claude stays out: its claude-agent-sdk
+# wheels bundle Anthropic's proprietary Claude Code CLI, which NVIDIA has no
+# permission to redistribute (#13524). CI still builds and checks it with the
+# other agents, and users build it locally.
+group "release-agents" {
+  targets = [for harness in keys(HARNESSES) : harness if harness != "claude"]
 }
 
 target "ollama-proxy" {
@@ -97,6 +112,7 @@ target "_runtime" {
 
 target "vllm" {
   inherits = ["_runtime"]
+  contexts = { supervisor = "target:supervisor", sources = ".build/image-sources/vllm" }
   dockerfile = "image/vllm/Dockerfile"
   tags = ["nc-prototype-vllm:rust-v1"]
 }
@@ -108,8 +124,21 @@ target "ollama" {
   tags = ["nc-prototype-ollama:rust-v1"]
 }
 
+target "llama-cpp" {
+  inherits = ["_runtime"]
+  contexts = { supervisor = "target:supervisor", sources = ".build/image-sources/llama-cpp" }
+  dockerfile = "image/llama-cpp/Dockerfile"
+  tags = ["nc-prototype-llama-cpp:rust-v1"]
+}
+
+target "nim" {
+  inherits = ["_runtime"]
+  dockerfile = "image/nim/Dockerfile"
+  tags = ["nc-prototype-nim:rust-v1"]
+}
+
 group "runtimes" {
-  targets = ["vllm", "ollama"]
+  targets = ["vllm", "ollama", "llama-cpp"]
 }
 
 # Checks use disposable build stages and never start deployed resources.

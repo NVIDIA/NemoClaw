@@ -11,14 +11,14 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Registry address of the provider that reconciles OpenShell objects.
-pub const OPENSHELL_PROVIDER_ADDRESS: &str = "registry.opentofu.org/nvidia/openshell";
+pub const OPENSHELL_PROVIDER_ADDRESS: &str = "nvidia.github.io/nemoclaw/openshell";
 /// Registry address of the provider that configures Fabric agents in sandboxes.
-pub const FABRIC_PROVIDER_ADDRESS: &str = "registry.opentofu.org/nvidia/fabric";
-pub const VLLM_PROVIDER_ADDRESS: &str = "registry.opentofu.org/nvidia/vllm";
-pub const OLLAMA_PROVIDER_ADDRESS: &str = "registry.opentofu.org/nvidia/ollama";
+pub const FABRIC_PROVIDER_ADDRESS: &str = "nvidia.github.io/nemoclaw/fabric";
+pub const VLLM_PROVIDER_ADDRESS: &str = "nvidia.github.io/nemoclaw/vllm";
+pub const OLLAMA_PROVIDER_ADDRESS: &str = "nvidia.github.io/nemoclaw/ollama";
 /// Registry address of the provider that observes container engines; it has
 /// no settings, so it is not one of [`NEMOCLAW_PROVIDERS`].
-pub const HOST_PROVIDER_ADDRESS: &str = "registry.opentofu.org/nvidia/host";
+pub const HOST_PROVIDER_ADDRESS: &str = "nvidia.github.io/nemoclaw/host";
 /// This repository's providers that take `destroy`.
 pub const NEMOCLAW_PROVIDERS: [&str; 4] = ["openshell", "fabric", "vllm", "ollama"];
 
@@ -58,6 +58,50 @@ pub struct Target {
     pub kind: String,
     pub address: String,
     pub values: Row,
+}
+
+/// The `openshell_api` resource that registers `api` under `registration`,
+/// with an optional REST policy as JSON.
+fn api_target(
+    workspace: &str,
+    owner: &str,
+    generation: &str,
+    registration: String,
+    api: &crate::config::Api,
+    rest: Option<String>,
+) -> Target {
+    let mut values: Row = [
+        ("workspace".into(), workspace.into()),
+        ("name".into(), registration.clone()),
+        ("owner".into(), owner.into()),
+        ("generation".into(), generation.into()),
+        (
+            "endpoints_json".into(),
+            serde_json::to_string(&api.endpoints).expect("endpoint list"),
+        ),
+        ("credential_env".into(), api.credential.env.clone()),
+    ]
+    .into();
+    if let Some(style) = api.auth_style {
+        values.insert("auth_style".into(), style.name().into());
+    }
+    if let Some(header) = &api.header_name {
+        values.insert("header_name".into(), header.clone());
+    }
+    if let Some(template) = &api.path_template {
+        values.insert("path_template".into(), template.clone());
+    }
+    if let Some(name) = &api.sandbox_env {
+        values.insert("sandbox_env".into(), name.clone());
+    }
+    if let Some(rest) = rest {
+        values.insert(nemoclaw_openshell::api::REST_POLICY.into(), rest);
+    }
+    Target {
+        kind: "api".into(),
+        address: format!("openshell_api.{}", registration.replace('-', "_")),
+        values,
+    }
 }
 
 fn generation<'a>(generations: &'a Generations, kind: &str) -> Result<&'a str, ConfigError> {
@@ -146,6 +190,15 @@ fn targets_with_plans(
             serde_json::to_string(&crate::image_runtime::policy_input(document, sandbox)?)
                 .expect("policy input"),
         );
+        if let Some(gpus) = sandbox.gpus {
+            values.insert("gpu_count".into(), gpus.to_string());
+        }
+        if let Some(cpu) = &sandbox.cpu {
+            values.insert("cpu".into(), cpu.clone());
+        }
+        if let Some(memory) = &sandbox.memory {
+            values.insert("memory".into(), memory.clone());
+        }
         if let Some(config) = &sandbox.driver_config {
             values.insert(
                 "driver_config_json".into(),
@@ -212,77 +265,25 @@ fn targets_with_plans(
             address: format!("openshell_sandbox.{}", sandbox.name),
             values,
         });
-        // One web search resource per provider, credential reference, and
-        // image: sandboxes sharing all three share it.
-        if let Some(search) = web_search {
-            let mut target = Target {
-                kind: "web_search".into(),
-                address: format!(
-                    "openshell_web_search.{}_{}_{}",
-                    search.provider.name(),
-                    image_scope,
-                    search.credential.env.to_ascii_lowercase()
-                ),
-                values: [
-                    ("workspace".into(), workspace.clone()),
-                    ("name".into(), image_scope.clone()),
-                    ("owner".into(), document.metadata.uid.clone()),
-                    (
-                        "generation".into(),
-                        generation(generations, "provider")?.into(),
-                    ),
-                    ("provider_type".into(), search.provider.name().into()),
-                    ("credential_env".into(), search.credential.env.clone()),
-                ]
-                .into(),
-            };
-            if let Some(name) = &search.sandbox_env {
-                target.values.insert("sandbox_env".into(), name.clone());
-            }
-            if let Some(previous) = result.iter().find(|t| t.address == target.address) {
-                if previous != &target {
-                    return Err(ConfigError::new(
-                        "web search provider registration conflicts with an existing target",
-                    ));
-                }
-            } else {
-                result.push(target);
-            }
-        }
-        // One API resource per definition and image: sandboxes sharing both
-        // share it.
-        for api in apis {
-            let registration = api.registration(&image_scope);
-            let mut target = Target {
-                kind: "api".into(),
-                address: format!("openshell_api.{}", registration.replace('-', "_")),
-                values: [
-                    ("workspace".into(), workspace.clone()),
-                    ("name".into(), registration),
-                    ("owner".into(), document.metadata.uid.clone()),
-                    (
-                        "generation".into(),
-                        generation(generations, "provider")?.into(),
-                    ),
-                    (
-                        "endpoints_json".into(),
-                        serde_json::to_string(&api.api.endpoints).expect("endpoint list"),
-                    ),
-                    ("credential_env".into(), api.api.credential.env.clone()),
-                ]
-                .into(),
-            };
-            if let Some(style) = api.api.auth_style {
-                target
-                    .values
-                    .insert("auth_style".into(), style.name().into());
-            }
-            if let Some(header) = &api.api.header_name {
-                target.values.insert("header_name".into(), header.clone());
-            }
-            if let Some(name) = &api.api.sandbox_env {
-                target.values.insert("sandbox_env".into(), name.clone());
-            }
+        // One API resource per registration: sandboxes sharing it share the
+        // resource. A web search is an API with its provider's host, key and
+        // REST policy.
+        let search = web_search.map(|search| {
+            let (api, rest) = search.api();
+            (search.registration(&image_scope), api, Some(rest))
+        });
+        let apis = apis
+            .into_iter()
+            .map(|api| (api.registration(&image_scope), api.api, None));
+        for (registration, api, rest) in search.into_iter().chain(apis) {
+            let target = api_target(
+                &workspace,
+                &document.metadata.uid,
+                generation(generations, "provider")?,
+                registration,
+                &api,
+                rest,
+            );
             if let Some(previous) = result.iter().find(|t| t.address == target.address) {
                 if previous != &target {
                     return Err(ConfigError::new(
@@ -312,15 +313,12 @@ fn targets_with_plans(
     let gateway = gateway_values(document, generations)?;
     let apf = document.spec.gateway.policy_authority().is_some();
     for target in &mut result {
-        if apf
-            && matches!(
-                target.kind.as_str(),
-                "sandbox" | "web_search" | "api" | "inference"
-            )
-        {
+        if apf && matches!(target.kind.as_str(), "sandbox" | "api" | "inference") {
             target
                 .values
                 .insert("policy_authority".into(), "apf".into());
+            // APF's profile sets an API's endpoint rules, a search's included.
+            target.values.remove(nemoclaw_openshell::api::REST_POLICY);
         }
         if nemoclaw_openshell::references(&target.kind)
             .iter()
@@ -406,11 +404,46 @@ pub(crate) fn deployment_graph(
     } else {
         Vec::new()
     };
+    sandbox_images_first(&mut graph, document);
     Ok(Compiled {
         graph,
         objects,
         runtime,
     })
+}
+
+/// Make every resource except the image pulls wait for each pulled sandbox
+/// image's read, which fails when the pull fails or the image doesn't fit its
+/// sandbox. A rejected image then leaves no gateway, storage, or agent
+/// configuration to destroy. Pulls still run side by side.
+fn sandbox_images_first(graph: &mut Value, document: &Document) {
+    let gates: Vec<Value> = sandbox_image_pulls(document)
+        .into_keys()
+        .map(|sandbox| {
+            json!(format!(
+                "data.fabric_harnesses.{}_acquired",
+                crate::discovery_graph::harness_read(&sandbox)
+            ))
+        })
+        .collect();
+    if gates.is_empty() {
+        return;
+    }
+    let Some(resources) = graph["resource"].as_object_mut() else {
+        return;
+    };
+    for (kind, instances) in resources {
+        if kind == "docker_image" {
+            continue;
+        }
+        for attrs in instances
+            .as_object_mut()
+            .into_iter()
+            .flat_map(|map| map.values_mut())
+        {
+            crate::docker_compute::add_dependencies(attrs, &gates);
+        }
+    }
 }
 
 /// Add the runtime graph to the objects graph. Objects change only after the
@@ -602,7 +635,12 @@ pub(crate) fn gateway_connection(
     generations: &Generations,
 ) -> Result<Value, ConfigError> {
     let gateway = &document.spec.gateway;
-    let mut provider = json!({"endpoint":gateway.endpoint()});
+    // A managed cluster gateway without `expose` has no endpoint: providers
+    // reach it through its specification's port forward.
+    let mut provider = json!({});
+    if let Some(endpoint) = gateway.endpoint() {
+        provider["endpoint"] = json!(endpoint);
+    }
     let invalid = || ConfigError::new("invalid managed Kubernetes gateway");
     if let Some(spec) =
         crate::kubernetes::gateway_spec(document, generations).map_err(|_| invalid())?
@@ -651,7 +689,7 @@ fn graph_base(
     version: &str,
 ) -> Result<Value, ConfigError> {
     let connection = gateway_connection(document, generations)?;
-    let drivers = [document.spec.gateway.runtime().provider.openshell_driver()];
+    let drivers = [document.spec.gateway.compute_driver().openshell_driver()];
     let mut graph = json!({
         "terraform":{"required_providers":{
             "openshell":{"source":OPENSHELL_PROVIDER_ADDRESS,"version":format!("= {version}")},
@@ -673,11 +711,10 @@ fn graph_base(
 /// sandbox name. A Kubernetes sandbox, or one with a metadata bundle, reads
 /// verified metadata instead and pulls nothing.
 pub(crate) fn sandbox_image_pulls(document: &Document) -> BTreeMap<String, Target> {
-    let engine = match &document.spec.gateway {
-        _ if document.spec.gateway.runtime().provider.is_kubernetes() => return BTreeMap::new(),
-        crate::config::Gateway::Managed(gateway) => gateway.engine.clone(),
-        crate::config::Gateway::External(gateway) => gateway.engine.clone(),
-    };
+    if document.spec.gateway.compute_driver().is_kubernetes() {
+        return BTreeMap::new();
+    }
+    let engine = document.spec.gateway.engine().to_owned();
     document
         .sandboxes()
         .filter(|sandbox| sandbox.image.metadata.is_none() && !engine.is_empty())
@@ -757,9 +794,12 @@ fn compile_with_plans(
                 .entry(format!("nemoclaw-inference-{}", provider.key))
                 .or_insert_with(|| source.clone());
         }
-        if document.web_search(sandbox)?.is_some() {
+        if let Some(search) = document.web_search(sandbox)? {
             profile_sources
-                .entry(format!("web_search:{}", document.image_scope(sandbox)?))
+                .entry(format!(
+                    "api:{}",
+                    search.registration(&document.image_scope(sandbox)?)
+                ))
                 .or_insert_with(|| source.clone());
         }
         for api in document.apis(sandbox)? {
@@ -794,6 +834,7 @@ fn compile_with_plans(
             continue;
         }
         let mut attributes = serde_json::to_value(&target.values).expect("string map");
+        let mut credential_triggers = Vec::new();
         if let Some(value) = attributes["credential_source"].as_str() {
             attributes["credential_source"] =
                 json!(value.replace("${", "$${").replace("%{", "%%{"));
@@ -925,12 +966,6 @@ fn compile_with_plans(
                 profile_sources[&format!("nemoclaw-inference-{}", target.values["name"])]
             ));
         }
-        if target.kind == "web_search" {
-            attributes["binaries"] = json!(format!(
-                "${{jsondecode({}.binaries_json)}}",
-                profile_sources[&format!("web_search:{}", target.values["name"])]
-            ));
-        }
         if target.kind == "api" {
             attributes["binaries"] = json!(format!(
                 "${{jsondecode({}.binaries_json)}}",
@@ -952,19 +987,25 @@ fn compile_with_plans(
                 .into_iter()
                 .map(|provider| provider_dependencies[&provider.key].clone())
                 .collect();
-            if let Some(search) = document.web_search(sandbox)? {
-                let name = nemoclaw_openshell::search::web_search_names(
-                    search.provider,
-                    &search.credential.env,
-                    &document.image_scope(sandbox)?,
-                )
-                .1;
-                dependencies.push(provider_dependencies[&name].clone());
-            }
             let image_scope = document.image_scope(sandbox)?;
+            if let Some(search) = document.web_search(sandbox)? {
+                dependencies
+                    .push(provider_dependencies[&search.registration(&image_scope)].clone());
+            }
             for api in document.apis(sandbox)? {
                 dependencies.push(provider_dependencies[&api.registration(&image_scope)].clone());
             }
+            // Agents keep the credential they started with, so a
+            // registration that takes another credential value replaces the
+            // sandboxes that attach it, and their agents start with the value.
+            credential_triggers = dependencies
+                .iter()
+                .filter(|address| {
+                    address.starts_with("openshell_inference.")
+                        || address.starts_with("openshell_api.")
+                })
+                .map(|address| format!("{address}.credential_digest"))
+                .collect();
             attributes["depends_on"] = json!(dependencies);
         }
         if let Some(dependencies) = service_plans.dependencies(&target.address) {
@@ -1003,8 +1044,9 @@ fn compile_with_plans(
                 .address
                 .split_once('.')
                 .expect("internal resource address");
-            attributes["lifecycle"]["replace_triggered_by"] =
-                json!([agent_configuration_address(name)]);
+            let mut triggers = vec![agent_configuration_address(name)];
+            triggers.append(&mut credential_triggers);
+            attributes["lifecycle"]["replace_triggered_by"] = json!(triggers);
         }
         let (kind, name) = target
             .address

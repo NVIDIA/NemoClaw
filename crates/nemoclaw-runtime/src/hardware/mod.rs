@@ -7,13 +7,17 @@
 use crate::Error;
 use std::{collections::BTreeMap, io::Read};
 mod diagnostic;
+pub mod firmware;
+mod single_gpu;
 pub use diagnostic::HardwareDiagnostic;
 pub use diagnostic::{GpuLabel, architecture, at_least, on_gpu};
+pub use single_gpu::SingleGpuMemory;
 pub const GIB: u64 = 1 << 30;
 /// Host measurements. The single-GPU fields describe the observed GPU only
 /// when `gpus` holds exactly one; otherwise they keep their defaults.
 #[derive(Clone, Debug, Default)]
 pub struct Capacity {
+    pub firmware: firmware::FirmwareIdentity,
     pub architecture: String,
     pub gpu: String,
     pub driver_major: u32,
@@ -30,6 +34,19 @@ pub struct Capacity {
     pub gpus: Vec<Gpu>,
 }
 impl Capacity {
+    /// Keep the observed name; only Spark firmware can qualify a GB10 placeholder.
+    pub fn matches_gpu_name(&self, gpu: &Gpu, required: &str) -> bool {
+        gpu.name == required
+            || (required == "NVIDIA GB10"
+                && self.firmware == firmware::FirmwareIdentity::DgxSpark
+                && self.gpus.len() == 1
+                && gpu
+                    .name
+                    .strip_prefix("NVIDIA JMJWOA-Generic-")
+                    .is_some_and(|suffix| !suffix.is_empty())
+                // This identifies GB10; higher capability alone does not establish its identity.
+                && gpu.compute_capability == 121)
+    }
     /// Managed inference serves a model on one GPU, so it refuses a host or
     /// container that shows any other number.
     pub fn require_one_gpu(&self) -> Result<(), Error> {
@@ -76,6 +93,7 @@ pub struct Gpu {
     /// Framebuffer counters; None means the device reports them as unsupported.
     pub memory: Option<GpuMemory>,
 }
+
 /// GPU framebuffer memory counters in bytes, independent of compute capability.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GpuMemory {

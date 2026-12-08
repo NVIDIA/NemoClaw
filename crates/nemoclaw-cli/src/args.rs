@@ -21,7 +21,8 @@ pub(crate) enum ProgressMode {
 #[derive(Parser)]
 #[command(
     name = "nemoclaw",
-    version,
+    // A bundle's CLI reports the bundle's version, which the build tool sets.
+    version = option_env!("NEMOCLAW_BUNDLE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
     about = "Manage an agent deployment from desired state"
 )]
 pub(crate) struct Cli {
@@ -42,6 +43,13 @@ pub(crate) struct Cli {
 }
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    /// Run the bundled OpenShell CLI against this deployment's gateway and workspace.
+    #[command(name = "openshell", visible_alias = "osh")]
+    OpenShell {
+        /// Arguments passed unchanged to OpenShell, optionally after --.
+        #[arg(value_name = "ARGS", num_args = 0.., allow_hyphen_values = true, trailing_var_arg = true)]
+        args: Vec<std::ffi::OsString>,
+    },
     /// Author deployment YAML using a template's choices as questionnaire defaults.
     Onboard {
         /// Complete YAML supported by guided authoring; omission uses built-in defaults.
@@ -82,6 +90,19 @@ pub(crate) enum Command {
         #[arg(long)]
         non_interactive: bool,
     },
+    /// Write a configuration out once as a new OpenTofu project in HCL.
+    #[command(after_help = "Examples:\n  nemoclaw compile spark.yaml --output spark-tofu")]
+    Compile {
+        /// Desired-state YAML path, or - to read standard input.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// New or empty directory for the project.
+        #[arg(short, long, value_name = "DIR")]
+        output: PathBuf,
+        /// Publish managed model services for Docker Desktop without querying the engine.
+        #[arg(long)]
+        docker_desktop: bool,
+    },
     /// Export observed configuration without secret values.
     #[command(after_help = "Examples:\n  nemoclaw export --output spark.yaml\n  nemoclaw export")]
     Export {
@@ -103,7 +124,10 @@ impl Command {
             Self::Plan { output, .. } | Self::Apply { output, .. } | Self::Destroy { output } => {
                 *output
             }
-            Self::Export { .. } | Self::Onboard { .. } => OutputFormat::Text,
+            Self::Compile { .. }
+            | Self::Export { .. }
+            | Self::Onboard { .. }
+            | Self::OpenShell { .. } => OutputFormat::Text,
         }
     }
 }
@@ -120,12 +144,13 @@ mod tests {
         };
 
         let document =
-            Document::parse(include_bytes!("../../../examples/openclaw.yaml").as_slice()).unwrap();
+            Document::parse(include_bytes!("../../../examples/agents/openclaw.yaml").as_slice())
+                .unwrap();
         let nemoclaw_sdk::config::Gateway::External(gateway) = &document.spec.gateway else {
             panic!("the walkthrough uses an operator-owned gateway");
         };
         assert!(
-            !gateway.engine.is_empty(),
+            !gateway.target.engine().is_empty(),
             "supply the engine holding the sandbox image"
         );
         let queries = plan_queries(&document).unwrap();
@@ -137,7 +162,11 @@ mod tests {
             })
             .collect();
         assert_eq!(images.len(), document.spec.sandboxes.len());
-        assert!(images.iter().all(|engine| *engine == &gateway.engine));
+        assert!(
+            images
+                .iter()
+                .all(|engine| *engine == gateway.target.engine())
+        );
     }
 
     #[test]
@@ -221,6 +250,34 @@ mod tests {
         }
         assert!(Cli::try_parse_from(["nemoclaw", "plan", "--destroy"]).is_ok());
         assert!(Cli::try_parse_from(["nemoclaw", "plan", "--destroy", "spark.yaml"]).is_err());
+    }
+
+    #[test]
+    fn compile_requires_a_document_and_an_output_directory() {
+        let cli = Cli::try_parse_from([
+            "nemoclaw",
+            "compile",
+            "spark.yaml",
+            "--output",
+            "spark-tofu",
+        ])
+        .unwrap();
+        assert!(matches!(
+            &cli.command,
+            Command::Compile { file, output, docker_desktop: false }
+                if file.as_path() == std::path::Path::new("spark.yaml")
+                    && output.as_path() == std::path::Path::new("spark-tofu")
+        ));
+        assert_eq!(cli.command.output_format(), OutputFormat::Text);
+        for incomplete in [
+            &["nemoclaw", "compile", "spark.yaml"][..],
+            &["nemoclaw", "compile", "--output", "spark-tofu"][..],
+        ] {
+            assert_eq!(
+                Cli::try_parse_from(incomplete).err().unwrap().kind(),
+                ErrorKind::MissingRequiredArgument
+            );
+        }
     }
 
     #[test]

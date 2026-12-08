@@ -41,6 +41,25 @@ pub(crate) async fn run(
 ) -> Result<Vec<u8>, Error> {
     run_with_progress(directory, binary, args, overrides, cancel, None, None).await
 }
+/// How long a command gets to end, and then to close its output.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    /// After an interrupt, a command other than an apply gets this long to
+    /// exit; after a kill, any command does.
+    stop: Duration,
+    /// After a command exits, its output streams get this long to close.
+    drain: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            stop: Duration::from_secs(5),
+            drain: Duration::from_secs(5),
+        }
+    }
+}
+
 /// Runs `binary` until it exits or `cancel` is cancelled. A cancelled command
 /// is interrupted; see the cancellation branch for how long it may take to
 /// stop, which `force_stop` cuts short.
@@ -52,6 +71,34 @@ pub(crate) async fn run_with_progress(
     cancel: &CancellationToken,
     force_stop: Option<&CancellationToken>,
     progress: Option<std::sync::Arc<dyn Fn(crate::Progress) + Send + Sync>>,
+) -> Result<Vec<u8>, Error> {
+    run_with_limits(
+        directory,
+        binary,
+        args,
+        overrides,
+        cancel,
+        force_stop,
+        progress,
+        Limits::default(),
+    )
+    .await
+}
+
+/// `run_with_progress` with `limits` in place of the default five seconds.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "callers keep the default limits; only tests shorten them"
+)]
+async fn run_with_limits(
+    directory: &Path,
+    binary: &Path,
+    args: &[&str],
+    overrides: &BTreeMap<String, String>,
+    cancel: &CancellationToken,
+    force_stop: Option<&CancellationToken>,
+    progress: Option<std::sync::Arc<dyn Fn(crate::Progress) + Send + Sync>>,
+    limits: Limits,
 ) -> Result<Vec<u8>, Error> {
     if cancel.is_cancelled() {
         return Err(Error::Cancelled);
@@ -113,6 +160,7 @@ pub(crate) async fn run_with_progress(
         operation: args.first().unwrap_or(&"command").to_string(),
         diagnostic: "cannot launch bundled executable".into(),
         postcondition_failures: None,
+        uncreated: None,
     })?;
     // This SDK fact is independent of optional child UI/download events and
     // their redaction or transport. A failed spawn cannot have changed resources.
@@ -150,7 +198,8 @@ pub(crate) async fn run_with_progress(
             // operations and saves the state once those in progress finish,
             // which takes as long as the slowest of them. Ending it sooner can
             // leave a resource without a binding, so an apply gets as long as
-            // it needs unless the caller stops it now. Other commands get 5 s.
+            // it needs unless the caller stops it now. Other commands get
+            // `limits.stop`.
             let apply = cfg!(unix) && args.first() == Some(&"apply");
             if apply && let Some(callback) = &mutation_progress {
                 callback(crate::Progress::Stopping);
@@ -167,17 +216,17 @@ pub(crate) async fn run_with_progress(
                     if apply {
                         Some(child.wait().await)
                     } else {
-                        tokio::time::timeout(Duration::from_secs(5), child.wait()).await.ok()
+                        tokio::time::timeout(limits.stop, child.wait()).await.ok()
                     }
                 } => ended,
                 () = force_stop => None,
             };
             let _=child.start_kill();
-            let _=tokio::time::timeout(Duration::from_secs(5),child.wait()).await;
+            let _=tokio::time::timeout(limits.stop,child.wait()).await;
             let mut diagnostic = Vec::new();
             if matches!(ended, Some(Ok(_))) {
                 // Deliver the events OpenTofu printed while it stopped.
-                let _=tokio::time::timeout(Duration::from_secs(5), async {
+                let _=tokio::time::timeout(limits.drain, async {
                     let _=stdout.await;
                     if let Ok(Ok((bytes, _, _))) = stderr.await {
                         diagnostic = bytes;
@@ -215,7 +264,7 @@ pub(crate) async fn run_with_progress(
     };
     let ((output, overflow, valid_ui), (mut diagnostic, diagnostic_overflow, _)) = tokio::select! {
         ()=cancel.cancelled()=>return Err(Error::Cancelled),
-        result=tokio::time::timeout(Duration::from_secs(5),capture)=>result.map_err(|_|Error::State("child exited but its output streams did not close; retain state for reconciliation"))??,
+        result=tokio::time::timeout(limits.drain,capture)=>result.map_err(|_|Error::State("child exited but its output streams did not close; retain state for reconciliation"))??,
     };
     if status.as_ref().is_ok_and(|status| status.success()) && !overflow {
         if !valid_ui {
@@ -223,7 +272,7 @@ pub(crate) async fn run_with_progress(
         }
         return Ok(output);
     }
-    let postcondition_failures = if args.first() == Some(&"apply")
+    let (postcondition_failures, uncreated) = if args.first() == Some(&"apply")
         && args.contains(&"-json")
         && status.as_ref().is_ok_and(|status| status.code() == Some(1))
         && valid_ui
@@ -231,9 +280,12 @@ pub(crate) async fn run_with_progress(
         && !overflow
         && !diagnostic_overflow
     {
-        observations::postcondition_failures(&output)
+        (
+            observations::postcondition_failures(&output),
+            observations::uncreated_resources(&output),
+        )
     } else {
-        None
+        (None, None)
     };
     let stderr_text = String::from_utf8_lossy(&diagnostic).into_owned();
     diagnostic.fill(0);
@@ -263,6 +315,7 @@ pub(crate) async fn run_with_progress(
         operation: args.first().unwrap_or(&"command").to_string(),
         diagnostic: message.trim().into(),
         postcondition_failures,
+        uncreated,
     })
 }
 
@@ -566,6 +619,7 @@ mod environment_tests {
             ("HTTPS_PROXY", "http://proxy.example:3128"),
             ("SSL_CERT_FILE", "/etc/ssl/ca.pem"),
             ("SSH_AUTH_SOCK", "/run/ssh.sock"),
+            ("NEMOCLAW_DISABLE_TELEMETRY", "1"),
             ("AWS_PROFILE", "dev"),
             ("NVIDIA_INFERENCE_API_KEY", "nvapi-unrelated"),
             ("GITHUB_TOKEN", "x"),
@@ -581,7 +635,7 @@ mod environment_tests {
                 "HOME",
                 "HTTPS_PROXY",
                 "SSL_CERT_FILE",
-                "SSH_AUTH_SOCK"
+                "SSH_AUTH_SOCK",
             ]
         );
     }
@@ -829,13 +883,13 @@ mod tests {
     async fn an_interrupted_apply_waits_until_opentofu_exits() {
         let directory = tempfile::tempdir().unwrap();
         // `sh apply` runs this script from the working directory. On an
-        // interrupt it takes 5.2 s, longer than the former 5 s grace, to
+        // interrupt it takes 0.5 s, longer than the stop limit below, to
         // finish. It waits in short foreground sleeps: a shell that waits for a
         // background child can miss the interrupt. The wait ends after 30 s,
         // because a shell started with interrupts ignored cannot trap them.
         std::fs::write(
             directory.path().join("apply"),
-            "trap 'sleep 5.2; : > finished; exit 1' INT\n: > ready\n\
+            "trap 'sleep 0.5; : > finished; exit 1' INT\n: > ready\n\
              i=0; while [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done\n",
         )
         .unwrap();
@@ -853,7 +907,7 @@ mod tests {
         });
         let events = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded = events.clone();
-        let result = run_with_progress(
+        let result = run_with_limits(
             directory.path(),
             Path::new("/bin/sh"),
             &["apply", "-json"],
@@ -863,6 +917,10 @@ mod tests {
             Some(std::sync::Arc::new(move |event| {
                 recorded.lock().unwrap().push(event)
             })),
+            Limits {
+                stop: Duration::from_millis(100),
+                ..Limits::default()
+            },
         )
         .await;
         assert!(matches!(result, Err(Error::Cancelled)), "{result:?}");
@@ -1021,12 +1079,18 @@ else:
 "#;
     let result = tokio::time::timeout(
         Duration::from_secs(7),
-        run(
+        run_with_limits(
             directory.path(),
             Path::new("/usr/bin/python3"),
             &["-c", script],
             &Default::default(),
             &CancellationToken::new(),
+            None,
+            None,
+            Limits {
+                drain: Duration::from_millis(100),
+                ..Limits::default()
+            },
         ),
     )
     .await;
@@ -1504,6 +1568,7 @@ async fn unrelated_credentials_preserve_native_context_through_json_capture() {
         operation,
         diagnostic,
         postcondition_failures,
+        uncreated,
     } = error
     else {
         panic!("expected the child execution failure");
@@ -1511,6 +1576,7 @@ async fn unrelated_credentials_preserve_native_context_through_json_capture() {
     assert_eq!(operation, "apply");
     assert_eq!(diagnostic, format!("{summary}\n{detail}"));
     assert!(postcondition_failures.is_none());
+    assert!(uncreated.is_none());
     assert!(
         received
             .lock()

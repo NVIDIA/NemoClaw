@@ -12,7 +12,7 @@ use std::{
 };
 
 #[derive(clap::Args)]
-pub struct Inputs {
+pub struct ScanInputs {
     #[arg(long)]
     pub inventory: PathBuf,
     #[arg(long)]
@@ -33,7 +33,7 @@ pub struct Inputs {
 #[derive(clap::Args)]
 pub struct GateArgs {
     #[command(flatten)]
-    pub inputs: Inputs,
+    pub inputs: ScanInputs,
     #[arg(long)]
     pub release_tag: String,
     #[arg(long)]
@@ -52,7 +52,7 @@ fn problem(reason: &str) -> AssessmentError {
     }
 }
 
-impl Inputs {
+impl ScanInputs {
     pub fn assess(&self) -> Result<(Vec<Subject>, Assessment), AssessmentError> {
         let seconds = self
             .max_db_age_hours
@@ -70,6 +70,65 @@ impl Inputs {
                 timeout: Duration::from_secs(self.timeout_seconds.get()),
             },
         )?;
+        Ok((subjects, assessment))
+    }
+}
+
+/// Read-only assessments may apply reviewed exceptions to the raw findings.
+/// Release gates bind their policy and its checksum separately to the staged evidence.
+#[derive(clap::Args)]
+pub struct Inputs {
+    #[command(flatten)]
+    scan: ScanInputs,
+    /// Reviewed exception policy for this assessment.
+    #[arg(long)]
+    exception_policy: Option<PathBuf>,
+    /// Baseline release inventory for differential PR assessment.
+    #[arg(long, requires_all = ["baseline_sboms", "baseline_sbom_directory"])]
+    baseline_inventory: Option<PathBuf>,
+    /// Baseline release SBOM manifest for differential PR assessment.
+    #[arg(long, requires_all = ["baseline_inventory", "baseline_sbom_directory"])]
+    baseline_sboms: Option<PathBuf>,
+    /// Directory containing baseline release SBOMs for differential PR assessment.
+    #[arg(long, requires_all = ["baseline_inventory", "baseline_sboms"])]
+    baseline_sbom_directory: Option<PathBuf>,
+}
+
+impl Inputs {
+    pub fn assess(&self) -> Result<(Vec<Subject>, Assessment), AssessmentError> {
+        let (subjects, mut assessment) = self.scan.assess()?;
+        if let Some(path) = &self.exception_policy {
+            use sha2::{Digest, Sha256};
+            let bytes = read(path, 1 << 20)?;
+            assessment.status = release_assessment::policy::evaluate(
+                &assessment,
+                &bytes,
+                &nemoclaw_build::hex(&Sha256::digest(&bytes)),
+                time::OffsetDateTime::now_utc(),
+            )
+            .map_err(|error| problem(&error.to_string()))?
+            .status;
+        }
+        if assessment.status != Status::Incomplete
+            && let (Some(inventory), Some(sboms), Some(sbom_directory)) = (
+                &self.baseline_inventory,
+                &self.baseline_sboms,
+                &self.baseline_sbom_directory,
+            )
+        {
+            let baseline_scan = ScanInputs {
+                inventory: inventory.clone(),
+                sboms: sboms.clone(),
+                sbom_directory: sbom_directory.clone(),
+                grype: self.scan.grype.clone(),
+                database: self.scan.database.clone(),
+                max_db_age_hours: self.scan.max_db_age_hours,
+                timeout_seconds: self.scan.timeout_seconds,
+            };
+            let (_, baseline) = baseline_scan.assess()?;
+            assessment.status =
+                release_assessment::evaluate_against_baseline(&assessment, &baseline);
+        }
         Ok((subjects, assessment))
     }
 }
@@ -179,9 +238,9 @@ pub fn verify_promotion(expected: &Path, actual: &Path) -> Result<(), Assessment
 }
 
 pub fn monitor_plan(
-    supported: &Path,
-) -> Result<Vec<release_assessment::monitor::SupportedRelease>, AssessmentError> {
-    release_assessment::monitor::plan(&read(supported, 1 << 20)?, time::OffsetDateTime::now_utc())
+    releases: &Path,
+) -> Result<Vec<release_assessment::monitor::SelectedRelease>, AssessmentError> {
+    release_assessment::monitor::plan(&read(releases, 16_000_000)?)
         .map_err(|error| problem(&error.to_string()))
 }
 
@@ -194,19 +253,20 @@ pub fn catalog(
 }
 
 pub fn monitor_verify(
-    supported: &Path,
+    release_id: u64,
     tag: &str,
     metadata: &Path,
+    receipt: &Path,
     inventory: &Path,
     mapping: &Path,
 ) -> Result<(), AssessmentError> {
-    let release = monitor_plan(supported)?
-        .into_iter()
-        .find(|release| release.tag == tag)
-        .ok_or_else(|| problem("release is not in the active supported-release list"))?;
     release_assessment::monitor::verify_public_release(
-        &release,
+        &release_assessment::monitor::SelectedRelease {
+            tag: tag.into(),
+            id: release_id,
+        },
         &read(metadata, 16_000_000)?,
+        &read(receipt, 16_000_000)?,
         &read(inventory, 16_000_000)?,
         &read(mapping, 16_000_000)?,
     )

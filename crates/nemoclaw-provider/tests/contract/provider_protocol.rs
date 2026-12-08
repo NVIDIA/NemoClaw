@@ -11,9 +11,11 @@ struct Experiment {
 impl Experiment {
     fn hardware_config(&self, invalid: bool) {
         use nemoclaw_sdk::{compile, config::Document};
-        let document =
-            Document::parse(include_bytes!("../../../../examples/spark/vllm.yaml").as_slice())
-                .unwrap();
+        let document = Document::parse(
+            include_bytes!("../../../../examples/platforms/docker/vllm/dgx-spark/vllm.yaml")
+                .as_slice(),
+        )
+        .unwrap();
         let generations = [
             ("managed_gateway".into(), "a".repeat(32)),
             ("inference_service".into(), "b".repeat(32)),
@@ -32,7 +34,7 @@ impl Experiment {
             spec["process"]["configuration"] = json!(service.to_string());
         }
         fs::write(self.dir.path().join("main.tf.json"), json!({
-            "terraform":{"required_providers":{"nemoclaw":{"source":"registry.opentofu.org/nvidia/nemoclaw"}}},
+            "terraform":{"required_providers":{"nemoclaw":{"source":"nvidia.github.io/nemoclaw/nemoclaw"}}},
             "provider":{"nemoclaw":{}},
             "resource":{"nemoclaw_inference_service":{"gpu":{"spec":spec.to_string().replace("${", "$${").replace("%{", "%%{")}}}
         }).to_string()).unwrap();
@@ -47,7 +49,7 @@ impl Experiment {
     }
     fn config(&self, endpoint: &str) {
         fs::write(self.dir.path().join("main.tf.json"), json!({
-            "terraform": {"required_providers":{"nemoclaw":{"source":"registry.opentofu.org/nvidia/nemoclaw"}}},
+            "terraform": {"required_providers":{"nemoclaw":{"source":"nvidia.github.io/nemoclaw/nemoclaw"}}},
             "provider":{"nemoclaw":{}},
             "resource":{"nemoclaw_provider":{"inference":{"name":"inference", "owner":"deployment", "generation":"generation", "endpoint":endpoint}}}
         }).to_string()).unwrap();

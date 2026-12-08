@@ -11,11 +11,10 @@ pub(super) fn kubernetes_context() -> (Document, crate::compile::Generations) {
             .unwrap();
     let mut value = serde_json::to_value(original).unwrap();
     value["spec"]["gateway"] = json!({
-        "management":"managed", "runtime":{"provider":"kubernetes"}, "endpoint":"https://127.0.0.1:17671",
-        "kubernetes": {
+        "management":"managed", "target": {"kubernetes": {
             "kubeconfig":{"env":"TEST_KUBECONFIG"}, "context":"test-cluster", "namespace":"test-agents",
             "authentication":{"profile":"development"}
-        }
+        }}
     });
     value["spec"]["sandboxes"]["assistant"]["image"]["metadata"] =
         json!({"env":"TEST_IMAGE_METADATA"});
@@ -29,12 +28,73 @@ pub(super) fn kubernetes_context() -> (Document, crate::compile::Generations) {
 fn pod_document() -> Document {
     let (document, _) = kubernetes_context();
     let mut value = serde_json::to_value(&document).unwrap();
-    let kubernetes = value["spec"]["gateway"]["kubernetes"]
+    let kubernetes = value["spec"]["gateway"]["target"]["kubernetes"]
         .as_object_mut()
         .unwrap();
     kubernetes.remove("kubeconfig");
     kubernetes.remove("context");
     Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap()
+}
+
+/// Only NemoClaw gets a development cluster's tokens, so plan and apply say
+/// why; a cluster with the oidc profile takes the user's own sign-in, and an
+/// external OIDC gateway gets the OpenShell arguments that register it once.
+#[test]
+fn bundled_openshell_access_follows_the_gateway_authentication() {
+    let (cluster, _) = kubernetes_context();
+    if crate::bundle::openshell_available() {
+        let reason = openshell_cli::unavailable(&cluster.spec.gateway).unwrap();
+        assert!(reason.contains("development"), "{reason}");
+        let mut oidc = serde_json::to_value(&cluster.spec.gateway).unwrap();
+        oidc["target"]["kubernetes"]["authentication"]["profile"] = json!("oidc");
+        let reason = openshell_cli::unavailable(&serde_json::from_value(oidc.clone()).unwrap());
+        assert!(reason.unwrap().contains("expose"), "{reason:?}");
+        oidc["target"]["kubernetes"]["expose"] =
+            json!({"endpoint":"https://gateway.example.com:30080", "service":{"type":"NodePort"}});
+        assert_eq!(
+            openshell_cli::unavailable(&serde_json::from_value(oidc).unwrap()),
+            None
+        );
+    }
+    assert_eq!(openshell_cli::registration(&cluster), None);
+    let mut managed = serde_json::to_value(&cluster).unwrap();
+    let kubernetes = &mut managed["spec"]["gateway"]["target"]["kubernetes"];
+    kubernetes["authentication"] = json!({"profile":"oidc", "token":{"env":"GATEWAY_TOKEN"}});
+    kubernetes["expose"] =
+        json!({"endpoint":"https://gateway.example.com:30080", "service":{"type":"NodePort"}});
+    managed["spec"]["gateway"]["config"]["openshell.gateway.oidc"] =
+        json!({"issuer":"https://idp.example.com", "audience":"openshell"});
+    let args = openshell_cli::registration(&serde_json::from_value(managed).unwrap()).unwrap();
+    assert_eq!(
+        args[4..],
+        [
+            "--oidc-issuer=https://idp.example.com",
+            "--oidc-audience=openshell"
+        ]
+    );
+    let local =
+        Document::parse(include_bytes!("../../tests/fixtures/config/local.yaml").as_slice())
+            .unwrap();
+    assert_eq!(openshell_cli::registration(&local), None);
+    let mut value = serde_json::to_value(local).unwrap();
+    value["spec"]["gateway"]["endpoint"] = json!("https://gateway.example.com");
+    value["spec"]["gateway"]["oidc"] = json!({
+        "issuer":"https://idp.example.com/realms/openshell", "clientId":"openshell-cli",
+        "scopes":"openid profile"
+    });
+    let oidc = Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap();
+    assert_eq!(
+        openshell_cli::registration(&oidc),
+        Some(vec![
+            "gateway".to_owned(),
+            "add".to_owned(),
+            "https://gateway.example.com".to_owned(),
+            format!("--name={}", oidc.workspace()),
+            "--oidc-issuer=https://idp.example.com/realms/openshell".to_owned(),
+            "--oidc-client-id=openshell-cli".to_owned(),
+            "--oidc-scopes=openid profile".to_owned(),
+        ])
+    );
 }
 
 /// An applied deployment keeps the cluster access it was applied with: a plan
@@ -230,7 +290,7 @@ fn a_kubernetes_targets_listed_variables_reach_its_providers() {
     }
     let (document, _) = kubernetes_context();
     let mut value = serde_json::to_value(&document).unwrap();
-    value["spec"]["gateway"]["kubernetes"]["environment"] = json!(["AWS_PROFILE"]);
+    value["spec"]["gateway"]["target"]["kubernetes"]["environment"] = json!(["AWS_PROFILE"]);
     let document = Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap();
     let temporary = tempfile::tempdir().unwrap();
     let deployment = Deployment::new(temporary.path(), Path::new("unused-bundle"))
@@ -240,7 +300,8 @@ fn a_kubernetes_targets_listed_variables_reach_its_providers() {
         .unwrap();
     assert_eq!(environment["AWS_PROFILE"], "cluster-admin");
 
-    value["spec"]["gateway"]["kubernetes"]["environment"] = json!(["AWS_PROFILE", "AWS_REGION"]);
+    value["spec"]["gateway"]["target"]["kubernetes"]["environment"] =
+        json!(["AWS_PROFILE", "AWS_REGION"]);
     let unset = Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap();
     assert!(
         deployment
@@ -502,7 +563,7 @@ fn reconstructible_recreation_uses_opentofu_state_after_refresh_only() {
 
 #[test]
 fn reconstructible_resources_support_removal_replacement_and_confirmed_absence() {
-    for kind in ["inference", "web_search", "agent"] {
+    for kind in ["inference", "api", "agent"] {
         let address = format!("{}.example", crate::compile::resource_type(kind));
         let expected = [(address.clone(), Row::new())].into();
         let bindings = [(
@@ -575,7 +636,7 @@ fn reconstructible_resource_plans_keep_scope_without_rechecking_provider_identit
 fn teardown_delegates_reconstructible_and_disposable_recovery_to_opentofu() {
     for address in [
         "openshell_inference.example",
-        "openshell_web_search.example",
+        "openshell_api.example",
         "fabric_agent.example",
         "docker_container.runtime",
     ] {
@@ -776,6 +837,65 @@ async fn schema_commands_do_not_require_inference_credentials() {
         );
     }
     assert_eq!(secrets.0.load(Ordering::SeqCst), 2);
+}
+
+/// A plan that fails while a managed Podman gateway's container is stopped
+/// names the container and the `podman` command that starts it. A gateway
+/// whose container runs keeps OpenTofu's error.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stopped_podman_gateway_container_is_named_with_how_to_start_it() {
+    const NAME: &str = "nc-0123456789abcdef-gateway";
+    let bundle_directory = tempfile::tempdir().unwrap();
+    let bundle = fixture_bundle(bundle_directory.path());
+    fs::create_dir_all(bundle.tofu().parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", bundle.tofu()).unwrap();
+    let state_directory = tempfile::tempdir().unwrap();
+    let store = Store::open(state_directory.path()).unwrap();
+    // The full plan fails reading the gateway's objects through the stopped
+    // gateway; a refresh of the gateway alone succeeds.
+    fs::write(
+        state_directory.path().join("plan"),
+        "case \" $* \" in *' -refresh-only '*) : > gateway.plan; exit 0;; esac\n\
+         echo 'Resource observation: observation transport failed' >&2\nexit 1\n",
+    )
+    .unwrap();
+    let document = Document::parse(
+        include_bytes!("../../../../examples/platforms/podman/managed-podman.yaml").as_slice(),
+    )
+    .unwrap();
+    let engine = document.spec.gateway.as_managed().unwrap().engine();
+    let deployment = Deployment::new(state_directory.path(), bundle_directory.path());
+    let cancel = CancellationToken::new();
+    let plan_with_gateway = |running: &str| {
+        let refreshed = json!({"prior_state": {"values": {"root_module": {"resources": [{
+            "address": "openshell_podman_gateway.runtime",
+            "values": {"name": NAME, "engine": engine, "running": running}
+        }]}}}});
+        fs::write(
+            state_directory.path().join("show"),
+            format!("printf '%s\\n' '{refreshed}'\n"),
+        )
+        .unwrap();
+        deployment.saved_plan(&bundle, &store, &document, "apply.plan", &cancel)
+    };
+
+    let Err(error) = plan_with_gateway("true").await else {
+        panic!("a plan through an unreachable gateway succeeded");
+    };
+    assert!(
+        error.to_string().contains("observation transport failed"),
+        "{error}"
+    );
+
+    let Err(error) = plan_with_gateway("false").await else {
+        panic!("a plan through a stopped gateway succeeded");
+    };
+    let Error::GatewayStopped { name, start } = error else {
+        panic!("expected the stopped gateway's error, got {error}");
+    };
+    assert_eq!(name, NAME);
+    assert_eq!(start, format!("podman --url {engine} start {NAME}"));
 }
 
 fn fixture_bundle(directory: &Path) -> Bundle {
@@ -1040,9 +1160,11 @@ fn destroy_drift_errors_distinguish_undeclared_resources_from_missing_saved_ids(
 
 #[test]
 fn runtime_plans_accept_only_declared_local_image_observations_and_teardown_deletions() {
-    let document =
-        Document::parse(include_bytes!("../../../../examples/spark/two-models.yaml").as_slice())
-            .unwrap();
+    let document = Document::parse(
+        include_bytes!("../../../../examples/platforms/docker/vllm/dgx-spark/two-models.yaml")
+            .as_slice(),
+    )
+    .unwrap();
     let record = Record::new(document.clone()).unwrap();
     let targets = compile::runtime_targets(&document, &record.generations).unwrap();
     let mut allowed = allowed(&targets);
@@ -1176,11 +1298,12 @@ async fn changing_a_gateway_exposure_preserves_saved_state() {
     // OpenShift accepts either exposure.
     let exposed = |endpoint: &str, expose: Option<serde_json::Value>| {
         let mut value = serde_json::to_value(&document).unwrap();
-        value["spec"]["gateway"]["runtime"]["provider"] = json!("openshift");
-        value["spec"]["gateway"]["endpoint"] = json!(endpoint);
-        if let Some(expose) = expose {
-            value["spec"]["gateway"]["kubernetes"]["expose"] = expose;
+        let mut target = value["spec"]["gateway"]["target"]["kubernetes"].take();
+        if let Some(mut expose) = expose {
+            expose["endpoint"] = json!(endpoint);
+            target["expose"] = expose;
         }
+        value["spec"]["gateway"]["target"] = json!({"openshift": target});
         Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap()
     };
     let service = || Some(json!({"service": {"type": "NodePort"}}));
@@ -1244,8 +1367,15 @@ async fn changing_gateway_management_at_the_same_endpoint_preserves_saved_state(
     let external =
         Document::parse(include_str!("../../tests/fixtures/config/local.yaml").as_bytes()).unwrap();
     let mut managed = external.clone();
+    let port = url::Url::parse(&external.spec.gateway.endpoint().unwrap())
+        .unwrap()
+        .port()
+        .unwrap();
     managed.spec.gateway = Gateway::Managed(crate::config::ManagedGateway {
-        endpoint: external.spec.gateway.endpoint().into(),
+        target: crate::config::ManagedTarget::Docker(crate::config::LocalTarget {
+            port,
+            ..Default::default()
+        }),
         ..Default::default()
     });
     managed.defaults();
@@ -1270,6 +1400,187 @@ async fn changing_gateway_management_at_the_same_endpoint_preserves_saved_state(
             assert_eq!(fs::read(&intent).unwrap(), before);
         }
     }
+}
+
+/// The target selects the engine or cluster that holds every resource the
+/// state binds, so plan and apply refuse another target, in both directions,
+/// before they read or change anything.
+#[tokio::test]
+async fn changing_the_gateway_target_preserves_saved_state() {
+    let bundle_directory = guard_bundle();
+    let external =
+        Document::parse(include_str!("../../tests/fixtures/config/local.yaml").as_bytes()).unwrap();
+    let mut local = external.clone();
+    local.spec.gateway = Gateway::Managed(Default::default());
+    local.defaults();
+    local.validate().unwrap();
+    let mut podman = local.clone();
+    let gateway = podman.spec.gateway.as_managed_mut().unwrap();
+    let mut settings = gateway.local().unwrap().clone();
+    settings.engine = "unix:///run/user/1000/podman/podman.sock".into();
+    gateway.target = crate::config::ManagedTarget::Podman(settings);
+    podman.validate().unwrap();
+    let (kubernetes, _) = kubernetes_context();
+    let mut openshift = kubernetes.clone();
+    let gateway = openshift.spec.gateway.as_managed_mut().unwrap();
+    gateway.target =
+        crate::config::ManagedTarget::OpenShift(Box::new(gateway.cluster().unwrap().clone()));
+    openshift.validate().unwrap();
+    let mut external_cluster = external.clone();
+    let Gateway::External(gateway) = &mut external_cluster.spec.gateway else {
+        panic!("expected an external gateway");
+    };
+    gateway.target =
+        crate::config::ExternalTarget::Kubernetes(crate::config::ExternalCluster::default());
+    for sandbox in external_cluster.spec.sandboxes.values_mut() {
+        sandbox.image.metadata = Some(crate::config::FileRef {
+            env: "TEST_IMAGE_METADATA".into(),
+        });
+    }
+    external_cluster.validate().unwrap();
+    for (original, changed) in [
+        (&local, &podman),
+        (&podman, &local),
+        (&kubernetes, &openshift),
+        (&openshift, &kubernetes),
+        (&external, &external_cluster),
+    ] {
+        let state_directory = tempfile::tempdir().unwrap();
+        let store = Store::open(state_directory.path()).unwrap();
+        store.save(&Record::new(original.clone()).unwrap()).unwrap();
+        drop(store);
+        let intent = state_directory.path().join("intent.json");
+        let before = fs::read(&intent).unwrap();
+        let deployment = Deployment::new(state_directory.path(), bundle_directory.path());
+        for apply in [false, true] {
+            let error = deployment
+                .run(changed, &CancellationToken::new(), apply)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, Error::Conflict(message) if message.contains("different gateway target")),
+                "{error:?}"
+            );
+            assert_eq!(fs::read(&intent).unwrap(), before);
+        }
+    }
+}
+
+/// The endpoint is the address clients dial, so plan and apply refuse a
+/// changed port, `expose.endpoint`, or external endpoint, and name the
+/// endpoint, before they read or change anything.
+#[tokio::test]
+async fn changing_the_gateway_endpoint_preserves_saved_state() {
+    let bundle_directory = guard_bundle();
+    let external =
+        Document::parse(include_str!("../../tests/fixtures/config/local.yaml").as_bytes()).unwrap();
+    let mut moved = external.clone();
+    let Gateway::External(gateway) = &mut moved.spec.gateway else {
+        panic!("expected an external gateway");
+    };
+    gateway.endpoint = "http://127.0.0.1:17672".into();
+    moved.validate().unwrap();
+    let mut local = external.clone();
+    local.spec.gateway = Gateway::Managed(Default::default());
+    local.defaults();
+    local.validate().unwrap();
+    let mut ported = local.clone();
+    let gateway = ported.spec.gateway.as_managed_mut().unwrap();
+    gateway.target.local_mut().unwrap().port += 1;
+    ported.validate().unwrap();
+    let (kubernetes, _) = kubernetes_context();
+    let exposed = |endpoint: &str| {
+        let mut value = serde_json::to_value(&kubernetes).unwrap();
+        value["spec"]["gateway"]["target"]["kubernetes"]["expose"] =
+            json!({"endpoint": endpoint, "service": {"type": "NodePort"}});
+        Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap()
+    };
+    let (published, republished) = (
+        exposed("https://127.0.0.1:30851"),
+        exposed("https://127.0.0.1:30852"),
+    );
+    for (original, changed) in [
+        (&external, &moved),
+        (&local, &ported),
+        (&published, &republished),
+    ] {
+        let state_directory = tempfile::tempdir().unwrap();
+        let store = Store::open(state_directory.path()).unwrap();
+        store.save(&Record::new(original.clone()).unwrap()).unwrap();
+        drop(store);
+        let intent = state_directory.path().join("intent.json");
+        let before = fs::read(&intent).unwrap();
+        let deployment = Deployment::new(state_directory.path(), bundle_directory.path());
+        for apply in [false, true] {
+            let error = deployment
+                .run(changed, &CancellationToken::new(), apply)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, Error::Conflict(message) if message.starts_with("state is bound to a different gateway endpoint:")),
+                "{error:?}"
+            );
+            assert_eq!(fs::read(&intent).unwrap(), before);
+        }
+    }
+}
+
+/// The gateway volume's claim keeps the StorageClass it was created with, so
+/// plan and apply refuse an added, removed, or changed `dataStorageClass`
+/// before they read or change anything. Resources aren't bound: Helm restarts
+/// the gateway with new ones.
+#[tokio::test]
+async fn changing_the_gateway_storage_class_preserves_saved_state() {
+    let bundle_directory = guard_bundle();
+    let (document, _) = kubernetes_context();
+    let with = |settings: serde_json::Value| {
+        let mut value = serde_json::to_value(&document).unwrap();
+        value["spec"]["gateway"]["target"]["kubernetes"]
+            .as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
+        Document::parse(serde_json::to_vec(&value).unwrap().as_slice()).unwrap()
+    };
+    let (fast, slow) = (
+        with(json!({"dataStorageClass": "fast"})),
+        with(json!({"dataStorageClass": "slow"})),
+    );
+    for (original, changed) in [(&document, &fast), (&fast, &document), (&fast, &slow)] {
+        let state_directory = tempfile::tempdir().unwrap();
+        let store = Store::open(state_directory.path()).unwrap();
+        store.save(&Record::new(original.clone()).unwrap()).unwrap();
+        drop(store);
+        let intent = state_directory.path().join("intent.json");
+        let before = fs::read(&intent).unwrap();
+        let deployment = Deployment::new(state_directory.path(), bundle_directory.path());
+        for apply in [false, true] {
+            let error = deployment
+                .run(changed, &CancellationToken::new(), apply)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, Error::Conflict(message) if message.starts_with("state is bound to a different gateway StorageClass:")),
+                "{error:?}"
+            );
+            assert_eq!(fs::read(&intent).unwrap(), before);
+        }
+    }
+    let state_directory = tempfile::tempdir().unwrap();
+    let store = Store::open(state_directory.path()).unwrap();
+    store.save(&Record::new(fast.clone()).unwrap()).unwrap();
+    drop(store);
+    let resized = with(json!({
+        "dataStorageClass": "fast",
+        "resources": {"limits": {"cpu": "2", "memory": "4Gi"}}
+    }));
+    let error = Deployment::new(state_directory.path(), bundle_directory.path())
+        .run(&resized, &CancellationToken::new(), false)
+        .await
+        .unwrap_err();
+    assert!(
+        !matches!(error, Error::Conflict(message) if message.starts_with("state is bound")),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -1616,7 +1927,7 @@ fn an_existing_issuers_token_reaches_gateway_only_runs() {
     }
     let (document, _) = kubernetes_context();
     let mut value = serde_json::to_value(&document).unwrap();
-    value["spec"]["gateway"]["kubernetes"]["authentication"] = json!({
+    value["spec"]["gateway"]["target"]["kubernetes"]["authentication"] = json!({
         "profile": "oidc",
         "token": {"env": "OIDC_TOKEN"}
     });
@@ -1627,4 +1938,43 @@ fn an_existing_issuers_token_reaches_gateway_only_runs() {
     let document = Document::parse(value.to_string().as_bytes()).unwrap();
     let environment = gateway_environment(&document, &OidcValues, Path::new("state")).unwrap();
     assert_eq!(environment["OIDC_TOKEN"], "test-OIDC_TOKEN");
+}
+
+/// Plan passes OpenTofu exactly the references `plan_credential_names`
+/// lists, for every example: a credential that only apply reads, including a
+/// kind added later, never becomes one plan requires.
+#[test]
+fn plan_passes_opentofu_only_the_references_plan_reads() {
+    fn yaml_files(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                yaml_files(&path, files);
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "yaml")
+            {
+                files.push(path);
+            }
+        }
+    }
+    let mut files = Vec::new();
+    yaml_files(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples"),
+        &mut files,
+    );
+    let mut deferred = 0;
+    for path in files {
+        let document = Document::parse(std::fs::File::open(&path).unwrap()).unwrap();
+        let passed = super::opentofu::plan_environment(&document);
+        assert_eq!(
+            passed.credential_names(),
+            document.plan_credential_names(),
+            "{}",
+            path.display()
+        );
+        deferred += document.credential_names().len() - document.plan_credential_names().len();
+    }
+    // Some example names a credential that only apply reads.
+    assert!(deferred > 0);
 }

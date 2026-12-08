@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::BUILD_AGENT_IMAGES;
 
 impl JourneyState {
     /// Resolve questions and readiness against the observations gathered so far.
@@ -28,7 +29,7 @@ impl JourneyState {
             && let Some(question) = resolution
                 .questions
                 .iter_mut()
-                .find(|question| question.id == RUNTIME_PROVIDER)
+                .find(|question| question.id == GATEWAY_TARGET)
         {
             question.suggestion = Some(Value::String((*only).into()));
         }
@@ -37,20 +38,20 @@ impl JourneyState {
         {
             resolution.target_assessment = Some(crate::assess_target(document, observations)?);
         }
-        // Without an engine for its runtime, a managed gateway falls back to the
-        // SDK's default socket, whose read reports a mismatch rather than the
-        // cause. That default is Docker's socket, so it is not offered as the
-        // engine either: accepting it would author a socket no engine answered on.
-        if let Some(runtime) = self.runtime_without_local_engine() {
+        // Without an engine for its target, a managed Docker gateway falls back
+        // to the SDK's default socket, whose read reports a mismatch rather
+        // than the cause. So that socket is not offered as the engine either:
+        // accepting it would author a socket no engine answered on.
+        if let Some((target, path)) = self.target_without_local_engine() {
             let reason = format!(
-                "No {runtime} engine answered on this machine. Start it, or set spec.gateway.engine to its socket."
+                "No {target} engine answered on this machine. Start it, or set spec.gateway.target.{target}.engine to its socket."
             );
             // The question states the cause where the user answers; the
             // assessment keeps it for review.
             if let Some(question) = resolution
                 .questions
                 .iter_mut()
-                .find(|question| question.id == GATEWAY_ENGINE_PATH)
+                .find(|question| question.id == path)
             {
                 question.suggestion = None;
                 question.note = Some(reason.clone());
@@ -67,7 +68,7 @@ impl JourneyState {
                 .reasons
                 .insert(0, reason);
         }
-        self.offer_agent_images(&mut resolution.questions, observations);
+        self.offer_agent_images(capabilities, &mut resolution.questions, observations);
         let Some(document) = resolution.assessment.document() else {
             return Ok(resolution);
         };
@@ -173,13 +174,16 @@ impl JourneyState {
     }
 
     /// Offer each sandbox image question the images on the engine that install
-    /// its harness, suggesting the newest unless the suggestion is one of
-    /// them; with none, link the build instructions.
+    /// its harness, suggesting the newest that a read hasn't rejected unless the
+    /// suggestion is one of them; with none, link the build instructions. A
+    /// rejected image is still offered, with why it can't run the configuration.
     fn offer_agent_images(
         &self,
+        capabilities: &Capabilities,
         questions: &mut [JourneyQuestion],
         observations: &DiscoveryObservations,
     ) {
+        let build_guide = nemoclaw_sdk::documentation_url(BUILD_AGENT_IMAGES);
         for question in questions {
             let Some(request) = self.agent_images_request(&question.id) else {
                 continue;
@@ -190,48 +194,179 @@ impl JourneyState {
             else {
                 continue;
             };
-            let references: Vec<Value> = observed
+            let mut references: Vec<Value> = observed
                 .references
                 .iter()
                 .cloned()
                 .map(Value::String)
                 .collect();
+            if observed
+                .references
+                .iter()
+                .all(|reference| observations.image_rejection(reference).is_some())
+                && let Some(published) = capabilities.release_images.get(&request.adapter_id)
+            {
+                for reference in published
+                    .iter()
+                    .filter(|reference| observations.image_rejection(reference).is_none())
+                {
+                    let value = Value::String(reference.clone());
+                    if !references.contains(&value) {
+                        references.push(value);
+                    }
+                }
+                if references.len() > observed.references.len() {
+                    question.note = Some("No usable local image was found. The release image is a suggestion; apply pulls it and checks compatibility.".into());
+                }
+            }
             if references.is_empty() {
-                question.note = Some(format!(
-                    "No image on this engine installs {}; see {BUILD_AGENT_IMAGES}.",
-                    request.adapter_id
+                question.note = Some(observed.reason.as_ref().map_or_else(
+                    || {
+                        format!(
+                            "No image on this engine installs {}; see {build_guide}.",
+                            request.adapter_id
+                        )
+                    },
+                    |reason| format!("{reason} See {build_guide}."),
                 ));
                 continue;
             }
-            if !question
-                .suggestion
-                .as_ref()
-                .is_some_and(|suggestion| references.contains(suggestion))
-            {
-                question.suggestion = references.first().cloned();
+            let rejected = observed.references.iter().find_map(|reference| {
+                observations
+                    .image_rejection(reference)
+                    .map(|reason| (reference, reason))
+            });
+            if let Some((reference, reason)) = rejected {
+                question.note = Some(format!(
+                    "{reference} can't run this configuration: {reason}. Enter another image, or see {build_guide} to build one."
+                ));
+            }
+            let usable = |image: &Value| {
+                image
+                    .as_str()
+                    .is_some_and(|reference| observations.image_rejection(reference).is_none())
+            };
+            let suggestion = question.suggestion.as_ref();
+            if !suggestion.is_some_and(|image| references.contains(image) && usable(image)) {
+                question.suggestion = references
+                    .iter()
+                    .find(|reference| usable(reference))
+                    .or(references.first())
+                    .cloned();
             }
             question.choices = references;
         }
     }
 
-    /// The chosen runtime of a managed gateway without an authored engine, when
-    /// this machine was asked and no engine answered for that runtime.
-    fn runtime_without_local_engine(&self) -> Option<&str> {
+    /// Answer the sandbox image question with the sole usable local or release
+    /// image for the harness, unless the document names another, and say whether
+    /// it answered. Rejected choices remain visible but do not count. The read
+    /// depends on the harness, the target and the engine, so it waits until
+    /// none of their questions is open.
+    pub fn answer_single_agent_images(
+        &mut self,
+        capabilities: &Capabilities,
+        observations: &DiscoveryObservations,
+    ) -> bool {
+        let Ok(resolution) = self.resolve_with_observations(capabilities, observations) else {
+            return false;
+        };
+        let open = |id: &str| resolution.questions().iter().any(|open| open.id() == id);
+        if open(GATEWAY_TARGET)
+            || gateway_engine(&self.authored.values).is_some_and(|(_, engine)| open(&engine))
+            || harness_question(&self.authored.values).is_some_and(|id| open(&id))
+        {
+            return false;
+        }
+        let mut answered = false;
+        for question in resolution.questions() {
+            if !self
+                .agent_images_request(question.id())
+                .and_then(|request| observations.get(&request))
+                .is_some_and(|observed| observed.status == ObservationStatus::Available)
+            {
+                continue;
+            }
+            let mut usable = question
+                .choices()
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|reference| observations.image_rejection(reference).is_none());
+            let Some(only) = usable.next() else {
+                continue;
+            };
+            if usable.next().is_some() {
+                continue;
+            }
+            if self
+                .authored
+                .values
+                .pointer(question.id())
+                .is_some_and(|named| named.as_str() != Some(only))
+            {
+                continue;
+            }
+            // A reference the schema rejects leaves the question to its user.
+            if self
+                .answer(
+                    capabilities,
+                    question.id(),
+                    Some(Value::String(only.to_owned())),
+                )
+                .is_ok()
+            {
+                self.decisions.defaulted.insert(question.id().to_owned());
+                answered = true;
+            }
+        }
+        answered
+    }
+
+    /// Withdraw each image the journey chose itself once a read finds it can't
+    /// run the configuration, so its question asks again, and say whether any
+    /// was withdrawn. An image the user chose stays, and the review reports it.
+    pub fn withdraw_rejected_images(&mut self, observations: &DiscoveryObservations) -> bool {
+        let rejected: Vec<String> = self
+            .decisions
+            .defaulted
+            .iter()
+            .filter(|id| {
+                self.authored
+                    .values
+                    .pointer(id)
+                    .and_then(Value::as_str)
+                    .is_some_and(|image| observations.image_rejection(image).is_some())
+            })
+            .cloned()
+            .collect();
+        for id in &rejected {
+            if self.authored.put_sdk_field(id, None).is_ok() {
+                self.decisions.defaulted.remove(id);
+                self.decisions.accepted.remove(id);
+            }
+        }
+        !rejected.is_empty()
+    }
+
+    /// The chosen local target of a managed gateway without an authored
+    /// engine, and that engine's path, when this machine was asked and no
+    /// engine answered for that target.
+    fn target_without_local_engine(&self) -> Option<(&str, String)> {
         let answered = self.answered_engines.as_deref()?;
         let values = &self.authored.values;
         if values
             .pointer("/spec/gateway/management")
             .and_then(Value::as_str)
             != Some("managed")
-            || values.pointer(GATEWAY_ENGINE_PATH).is_some()
         {
             return None;
         }
-        let runtime = values.pointer(RUNTIME_PROVIDER).and_then(Value::as_str)?;
-        (!answered
-            .iter()
-            .any(|engine| engine.compute_driver.as_str() == runtime))
-        .then_some(runtime)
+        let (target, path) = gateway_engine(values)?;
+        (values.pointer(&path).is_none()
+            && !answered
+                .iter()
+                .any(|engine| engine.compute_driver.as_str() == target))
+        .then_some((target, path))
     }
 
     /// Accept remaining suggestions as one explicit, fact-gated action.
@@ -347,10 +482,6 @@ impl JourneyState {
         Ok(())
     }
 }
-
-/// Where the documentation says how to build an agent image.
-const BUILD_AGENT_IMAGES: &str =
-    "https://github.com/NVIDIA/NemoClaw/blob/v1/docs/build-deploy/build.md#build-agent-images";
 
 /// Only a reachable server's explicit authentication requirement establishes
 /// this condition. A denied key or unreachable catalog remains a real failure.

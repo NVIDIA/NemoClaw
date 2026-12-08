@@ -4,14 +4,14 @@
 //! release identity checks that run before any tool or token is used.
 
 use nemoclaw_build::fern::{
-    Release, adapt_main_snippets, preview_comment, preview_ids_to_delete, preview_url,
+    Release, adapt_v0_snippets, link_v1_home, preview_comment, preview_ids_to_delete, preview_url,
     published_preview, validate_revision,
 };
 use serde_json::json;
 use std::fs;
 
 #[test]
-fn main_docs_pin_must_be_immutable() {
+fn v0_docs_pin_must_be_immutable() {
     for revision in ["main", "origin/main", "abcd", "../outside", &"A".repeat(40)] {
         assert!(validate_revision(revision).is_err(), "{revision}");
     }
@@ -19,17 +19,17 @@ fn main_docs_pin_must_be_immutable() {
 }
 
 #[test]
-fn main_import_adapts_absolute_snippets_without_editing_other_content() {
+fn v0_import_adapts_absolute_snippets_without_editing_other_content() {
     let source = "<Markdown src=\"/../docs/_build/StarterPrompt.generated.mdx\" />\n[legacy](/nemoclaw/latest/home)\n";
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("docs/index.mdx");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, source).unwrap();
     fs::write(root.path().join("docs/other.md"), source).unwrap();
-    adapt_main_snippets(root.path()).unwrap();
+    adapt_v0_snippets(root.path()).unwrap();
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
-        source.replace("/../docs/", "/_main/docs/")
+        source.replace("/../docs/", "/_v0/docs/")
     );
     assert_eq!(
         fs::read_to_string(root.path().join("docs/other.md")).unwrap(),
@@ -37,8 +37,33 @@ fn main_import_adapts_absolute_snippets_without_editing_other_content() {
     );
 }
 
+/// The shared home comes from v0, whose repository links name `main`; that
+/// branch no longer holds the product's files.
 #[test]
-fn preview_ids_cannot_replace_main_previews() {
+fn v1_home_links_repository_files_on_v1() {
+    let home = concat!(
+        "href: \"https://github.com/NVIDIA/NemoClaw/blob/main/LICENSE\",\n",
+        "href: \"https://github.com/NVIDIA/NemoClaw/blob/main/SECURITY.md\",\n",
+        "[Guide](/nemoclaw/v0/user-guide/openclaw/home) <a href=\"/nemoclaw/v0/user-guide/hermes/home\">\n",
+    );
+    let public = link_v1_home(home, None);
+    assert!(!public.contains("/blob/main/"), "{public}");
+    assert!(public.contains("https://github.com/NVIDIA/NemoClaw/blob/v1/LICENSE"));
+    assert!(public.contains("https://github.com/NVIDIA/NemoClaw/blob/v1/SECURITY.md"));
+    assert!(public.contains("[Guide](/nemoclaw/v0/user-guide/openclaw/home)"));
+
+    let staging = link_v1_home(home, Some("https://staging.example/nemoclaw/v0/"));
+    assert!(staging.contains("https://github.com/NVIDIA/NemoClaw/blob/v1/LICENSE"));
+    assert!(
+        staging.contains("[Guide](https://staging.example/nemoclaw/v0/user-guide/openclaw/home)")
+    );
+    assert!(
+        staging.contains("href=\"https://staging.example/nemoclaw/v0/user-guide/hermes/home\"")
+    );
+}
+
+#[test]
+fn preview_ids_cannot_replace_v0_previews() {
     for identifier in [
         "pr-1",
         "main",
@@ -50,28 +75,29 @@ fn preview_ids_cannot_replace_main_previews() {
     }
     assert_eq!(
         preview_url("nemoclaw-v1-pr-12").unwrap(),
-        "https://nvidia-preview-nemoclaw-v1-pr-12.docs.buildwithfern.com/nemoclaw"
+        "https://nvidia-preview-nemoclaw-v1-pr-12.docs.buildwithfern.com/nemoclaw/v1"
     );
     assert!(preview_url("nemoclaw-v1").is_ok());
 }
 
 #[test]
-fn preview_requires_success_and_its_own_url() {
+fn successful_preview_opens_its_product_home() {
     let expected = preview_url("nemoclaw-v1-pr-1").unwrap();
-    let reported = format!("Published docs to {expected}/v1/overview\n");
+    let reported = format!("Published docs to {expected}/overview\n");
     assert_eq!(
         published_preview("nemoclaw-v1-pr-1", true, &reported).unwrap(),
-        format!("{expected}/v1/overview")
+        format!("{expected}/home")
     );
     // Fern colours its output; the URL ends at the escape sequence.
     let coloured = format!("Published docs to {expected}\u{1b}[0m\n");
     assert_eq!(
         published_preview("nemoclaw-v1-pr-1", true, &coloured).unwrap(),
-        expected
+        format!("{expected}/home")
     );
     assert!(published_preview("nemoclaw-v1-pr-1", false, &reported).is_err());
     for output in [
         String::new(),
+        "Published docs to https://nvidia-preview-nemoclaw-v1-pr-1.docs.buildwithfern.com/nemoclaw/latest".to_owned(),
         "Published docs to https://other.example/nemoclaw".to_owned(),
         format!("Published docs to {expected}-other"),
     ] {
@@ -83,41 +109,30 @@ fn preview_requires_success_and_its_own_url() {
 }
 
 #[test]
-fn public_release_requires_enablement_a_v0_1_tag_and_the_tagged_commit() {
-    let release = |enabled: Option<&str>, kind: Option<&str>, tag: Option<&str>| Release {
-        enabled: enabled.map(Into::into),
-        ref_type: kind.map(Into::into),
-        ref_name: tag.map(Into::into),
+fn public_docs_accept_only_final_v0_release_tags_after_v0_0() {
+    let release = |kind: &str, tag: &str| Release {
+        ref_type: Some(kind.into()),
+        ref_name: Some(tag.into()),
     };
-    let ok = release(Some("true"), Some("tag"), Some("v0.1.0"));
-    assert_eq!(ok.tag().unwrap(), "v0.1.0");
-    assert!(
-        release(None, Some("tag"), Some("v0.1.0"))
-            .tag()
-            .unwrap_err()
-            .contains("FERN_V1_PUBLIC_ENABLED")
-    );
-    assert!(
-        release(Some("false"), Some("tag"), Some("v0.1.0"))
-            .tag()
-            .is_err()
-    );
-    assert!(
-        release(Some("true"), Some("branch"), Some("v1"))
-            .tag()
-            .is_err()
-    );
-    for tag in ["v1.0.0", "v0.2.0", "v0.1", "v0.1.0/x", "0.1.0", "v0.1.0-"] {
-        assert!(
-            release(Some("true"), Some("tag"), Some(tag)).tag().is_err(),
-            "{tag}"
-        );
+    for tag in ["v0.1.0", "v0.1.12", "v0.2.0", "v0.10.3"] {
+        assert_eq!(release("tag", tag).tag().unwrap(), tag);
     }
-    assert!(
-        release(Some("true"), Some("tag"), Some("v0.1.3-rc.1"))
-            .tag()
-            .is_ok()
-    );
+    for tag in [
+        "v0.0.123",
+        "v0.1.0-rc.1",
+        "v0.1.0-rc1",
+        "v0.1.0+build",
+        "v0.1.01",
+        "v0.2.0-rc.1",
+        "v0.2.0+build",
+        "v0.02.0",
+        "v0.2",
+        "v1.0.0",
+        "v0.1.",
+    ] {
+        assert!(release("tag", tag).tag().is_err(), "{tag}");
+    }
+    assert!(release("branch", "v0.1.0").tag().is_err());
 }
 
 #[test]

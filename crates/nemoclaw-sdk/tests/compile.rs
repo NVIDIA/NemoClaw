@@ -77,6 +77,9 @@ fn image_pull_policy_reaches_the_engine_without_changing_runtime_identity() {
         .gateway
         .as_managed_mut()
         .unwrap()
+        .target
+        .local_mut()
+        .unwrap()
         .image_pull_policy = Some(ImagePullPolicy::IfNotPresent);
     let nemoclaw_sdk::services::ServiceDefinition::Vllm(service) =
         document.spec.services.values_mut().next().unwrap()
@@ -144,10 +147,10 @@ fn compiled_resources_preserve_ownership_connections_and_dependency_order() {
     use serde_json::json;
     let mut document =
         Document::parse(include_str!("fixtures/config/local.yaml").as_bytes()).unwrap();
-    *document.spec.gateway.endpoint_mut() = "https://gateway.example.test".into();
     let nemoclaw_sdk::config::Gateway::External(gateway) = &mut document.spec.gateway else {
         panic!("expected external gateway");
     };
+    gateway.endpoint = "https://gateway.example.test".into();
     gateway.credential = Some(SecretRef {
         env: "GATEWAY_TOKEN".into(),
     });
@@ -219,10 +222,18 @@ fn compiled_resources_preserve_ownership_connections_and_dependency_order() {
         }
     }
     // A changed agent configuration replaces the sandbox, through a
-    // terraform_data holding the configuration Fabric receives.
-    assert_eq!(
-        sandbox["lifecycle"]["replace_triggered_by"],
-        json!(["terraform_data.agent_worker"])
+    // terraform_data holding the configuration Fabric receives, and so does
+    // a new credential value in the registration the sandbox attaches.
+    let triggers = sandbox["lifecycle"]["replace_triggered_by"]
+        .as_array()
+        .unwrap();
+    assert_eq!(triggers.len(), 2, "{triggers:?}");
+    assert_eq!(triggers[0], "terraform_data.agent_worker");
+    let registration = triggers[1].as_str().unwrap();
+    assert!(
+        registration.starts_with("openshell_inference.")
+            && registration.ends_with(".credential_digest"),
+        "{registration}"
     );
     let configuration = &resources["terraform_data"]["agent_worker"];
     let input: serde_json::Value =
@@ -341,18 +352,18 @@ fn managed_plans_query_selected_engine_and_image_without_probe_resources() {
         // The engine's facts and the gateway's prerequisites are separate
         // reads: the facts serve every reader, and the openshell provider
         // judges whether the engine can host its gateway.
-        let selected = &document.spec.gateway.as_managed().unwrap().engine;
+        let selected = document.spec.gateway.as_managed().unwrap().engine();
         let engine = &graph["data"]["host_engine"]["current"];
-        assert_eq!(engine["engine"], *selected);
+        assert_eq!(engine["engine"], selected);
         assert!(engine.get("compute_driver").is_none());
         assert!(engine.get("lifecycle").is_none());
         let prerequisites = &graph["data"]["openshell_gateway_prerequisites"]["current"];
-        assert_eq!(prerequisites["engine"], *selected);
+        assert_eq!(prerequisites["engine"], selected);
         assert_eq!(prerequisites["compute_driver"], "docker");
         // The read checks that only this deployment's gateway holds the port.
         assert_eq!(
             prerequisites["endpoint"],
-            document.spec.gateway.as_managed().unwrap().endpoint
+            document.spec.gateway.endpoint().unwrap()
         );
         assert_eq!(
             prerequisites["name"],
@@ -402,9 +413,12 @@ fn managed_plans_query_selected_engine_and_image_without_probe_resources() {
                 .kind
                 .as_str()
         );
-        // The pinned Fabric has no per-model API field (#13320); the adapter
-        // selects the protocol from the model's provider.
-        assert!(configuration["models"]["default"].get("api").is_none());
+        // OpenClaw's descriptor declares a model API, so the provider's goes
+        // with the model.
+        assert_eq!(
+            configuration["models"]["default"]["api"],
+            "openai-completions"
+        );
         assert_eq!(configuration["models"]["default"]["provider"], "openai");
         assert!(graph["output"]["discovery"]["value"].is_object());
     }
@@ -538,6 +552,104 @@ fn adding_a_sandbox_that_sorts_first_leaves_existing_sandboxes_unchanged() {
 }
 
 #[test]
+fn sandboxes_request_the_cpu_and_memory_their_author_chose() {
+    let generations: nemoclaw_sdk::compile::Generations = ["workspace", "provider", "sandbox"]
+        .map(|key| (key.into(), "a".repeat(32)))
+        .into();
+    let mut value: serde_json::Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/agents/fabric-openclaw.yaml"
+    ))
+    .unwrap();
+    let doc = nemoclaw_sdk::config::Document::parse(value.to_string().as_bytes()).unwrap();
+    let graph = nemoclaw_sdk::compile::compile(&doc, &generations, "0.1.0").unwrap();
+    let sandbox = &graph["resource"]["openshell_sandbox"]["assistant"];
+    assert!(
+        sandbox.get("cpu").is_none(),
+        "omitted CPU must request none"
+    );
+    assert!(
+        sandbox.get("memory").is_none(),
+        "omitted memory must request none"
+    );
+
+    value["spec"]["sandboxes"]["assistant"]["cpu"] = "1500m".into();
+    value["spec"]["sandboxes"]["assistant"]["memory"] = "4Gi".into();
+    let doc = nemoclaw_sdk::config::Document::parse(value.to_string().as_bytes())
+        .expect("cpu and memory must parse");
+    let graph = nemoclaw_sdk::compile::compile(&doc, &generations, "0.1.0").unwrap();
+    let sandbox = &graph["resource"]["openshell_sandbox"]["assistant"];
+    assert_eq!(
+        sandbox["cpu"], "1500m",
+        "OpenShell must receive the CPU quantity as written"
+    );
+    assert_eq!(
+        sandbox["memory"], "4Gi",
+        "OpenShell must receive the memory quantity as written"
+    );
+    assert_eq!(
+        nemoclaw_sdk::config::Document::parse(doc.yaml().unwrap().as_bytes()).unwrap(),
+        doc,
+        "the document must round-trip with its sizes"
+    );
+}
+
+/// A sandbox restarts for a new credential value only in a registration it
+/// attaches: its replacement triggers list those registrations' digests.
+#[test]
+fn only_sandboxes_that_attach_a_registration_restart_for_its_credential() {
+    let mut document =
+        Document::parse(include_str!("../../../examples/agents/fabric-openclaw.yaml").as_bytes())
+            .unwrap();
+    document.spec.integrations = serde_json::from_value(serde_json::json!({
+        "bookings": {"kind":"api", "endpoints":["https://bookings.example.com/mcp"],
+            "credential":{"env":"BOOKINGS_API_KEY"}}
+    }))
+    .unwrap();
+    let mut reader = document.spec.sandboxes["assistant"].clone();
+    reader.agent.name = "reader".into();
+    document.spec.sandboxes.insert("reader".into(), reader);
+    let assistant = document.spec.sandboxes.get_mut("assistant").unwrap();
+    assistant.agent.integration_refs = vec!["bookings".into()];
+    let graph = compile(&document, &ownership_generations(), "0.1.0").unwrap();
+    let triggers = |sandbox: &str| -> Vec<String> {
+        graph["resource"]["openshell_sandbox"][sandbox]["lifecycle"]["replace_triggered_by"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|trigger| trigger.as_str().unwrap().to_owned())
+            .collect()
+    };
+    let api = graph["resource"]["openshell_api"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap();
+    let inference = graph["resource"]["openshell_inference"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .next()
+        .unwrap();
+    let digest = |kind: &str, name: &str| format!("openshell_{kind}.{name}.credential_digest");
+    assert_eq!(
+        triggers("assistant"),
+        [
+            "terraform_data.agent_assistant".to_owned(),
+            digest("inference", inference),
+            digest("api", api),
+        ]
+    );
+    assert_eq!(
+        triggers("reader"),
+        [
+            "terraform_data.agent_reader".to_owned(),
+            digest("inference", inference)
+        ]
+    );
+}
+
+#[test]
 fn sandboxes_pass_driver_configuration_through() {
     let generations: nemoclaw_sdk::compile::Generations = ["workspace", "provider", "sandbox"]
         .map(|key| (key.into(), "a".repeat(32)))
@@ -556,11 +668,11 @@ fn sandboxes_pass_driver_configuration_through() {
     }});
     for (example, config) in [
         (
-            include_str!("../../../examples/fabric-openclaw.yaml"),
+            include_str!("../../../examples/agents/fabric-openclaw.yaml"),
             docker,
         ),
         (
-            include_str!("../../../examples/kubernetes/external-gateway.yaml"),
+            include_str!("../../../examples/platforms/kubernetes/external-gateway.yaml"),
             kubernetes,
         ),
     ] {
@@ -597,8 +709,10 @@ fn isolated_sandboxes_take_extra_network_grants() {
     let generations: nemoclaw_sdk::compile::Generations = ["workspace", "provider", "sandbox"]
         .map(|key| (key.into(), "a".repeat(32)))
         .into();
-    let mut value: serde_json::Value =
-        serde_saphyr::from_str(include_str!("../../../examples/fabric-openclaw.yaml")).unwrap();
+    let mut value: serde_json::Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/agents/fabric-openclaw.yaml"
+    ))
+    .unwrap();
     let grant = serde_json::json!({"endpoints": [{
         "host": "docs.example.com", "port": 443, "protocol": "rest", "enforcement": "enforce",
         "rules": [{"allow": {"method": "GET", "path": "/**"}}]
@@ -664,8 +778,10 @@ fn docker_providers_authenticate_to_listed_registries() {
     ]
     .map(|key| (key.into(), "a".repeat(32)))
     .into();
-    let mut value: serde_json::Value =
-        serde_saphyr::from_str(include_str!("../../../examples/managed-ollama.yaml")).unwrap();
+    let mut value: serde_json::Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml"
+    ))
+    .unwrap();
     let doc = nemoclaw_sdk::config::Document::parse(value.to_string().as_bytes()).unwrap();
     let graph = nemoclaw_sdk::compile::compile(&doc, &generations, "0.1.0").unwrap();
     let providers = graph["provider"]["docker"]
@@ -723,11 +839,11 @@ fn the_apply_time_gateway_read_waits_for_a_managed_gateway() {
     for (name, source) in [
         (
             "podman",
-            include_str!("../../../examples/managed-podman.yaml"),
+            include_str!("../../../examples/platforms/podman/managed-podman.yaml"),
         ),
         (
             "docker",
-            include_str!("../../../examples/managed-ollama.yaml"),
+            include_str!("../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml"),
         ),
     ] {
         let document = nemoclaw_sdk::config::Document::parse(source.as_bytes()).unwrap();
@@ -745,8 +861,10 @@ fn sandbox_service_exposures_compile_in_openshells_terms() {
     let generations: nemoclaw_sdk::compile::Generations = ["workspace", "provider", "sandbox"]
         .map(|key| (key.into(), "a".repeat(32)))
         .into();
-    let mut value: serde_json::Value =
-        serde_saphyr::from_str(include_str!("../../../examples/fabric-openclaw.yaml")).unwrap();
+    let mut value: serde_json::Value = serde_saphyr::from_str(include_str!(
+        "../../../examples/agents/fabric-openclaw.yaml"
+    ))
+    .unwrap();
     let doc = nemoclaw_sdk::config::Document::parse(value.to_string().as_bytes()).unwrap();
     let graph = nemoclaw_sdk::compile::compile(&doc, &generations, "0.1.0").unwrap();
     assert!(

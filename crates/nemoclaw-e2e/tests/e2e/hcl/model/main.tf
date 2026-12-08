@@ -6,7 +6,7 @@
 # the development issuer runs, on the host network at the port the case's
 # `model` provider names. It lists one model and answers every OpenAI chat
 # completion, and every Anthropic Messages request at /anthropic/v1/messages
-# as Anthropic-compatible gateways serve them, with `reply`, streamed when the
+# as Anthropic-compatible gateways serve them, or at /custom/v1/messages, with `reply`, streamed when the
 # request asks, followed by the name of each of `markers` that the request
 # holds, so a test can see what an agent sent the model. It refuses a
 # Messages request without `x-api-key: KEY`, where Anthropic's API takes the
@@ -14,7 +14,7 @@
 # runner removes it after the case.
 
 terraform {
-  required_version = "= 1.13.9"
+  required_version = "= 1.13.11"
   required_providers {
     docker = {
       source = "kreuzwerker/docker"
@@ -45,6 +45,18 @@ variable "reply" {
   }
 }
 
+variable "port" {
+  description = "The port to serve on, in place of the one the case's `model` provider names."
+  type        = number
+  default     = null
+}
+
+variable "enabled" {
+  description = "Whether to serve the stub, so a scenario that runs for several rows can leave it out."
+  type        = bool
+  default     = true
+}
+
 variable "markers" {
   description = "By name, text to look for in each chat completion or Messages request. The completion or message names each marker its request holds, in name order, after the reply."
   type        = map(string)
@@ -62,7 +74,7 @@ variable "markers" {
 
 locals {
   document = yamldecode(file(var.context.config))
-  port     = tonumber(regex(":([0-9]+)/v1$", local.document.spec.inferenceProviders.model.endpoint)[0])
+  port     = var.port != null ? var.port : tonumber(regex(":([0-9]+)/v1$", local.document.spec.inferenceProviders.model.endpoint)[0])
   image    = jsondecode(file(var.context.versions)).images.developmentIssuer
   # Only the server that reads the request body can match it, so it composes
   # the completion's text from `reply` and one variable per marker, which
@@ -154,7 +166,7 @@ locals {
         server {
             listen ${local.port};
             set $credential $http_authorization;
-            if ($uri = /anthropic/v1/messages) { set $credential "Bearer $http_x_api_key"; }
+            if ($uri ~ ^/(anthropic|custom)/v1/messages$) { set $credential "Bearer $http_x_api_key"; }
             if ($credential != "Bearer ${var.key}") { return 401; }
             location = /v1/models {
                 default_type application/json;
@@ -168,6 +180,13 @@ locals {
                 proxy_pass http://unix:/tmp/stub.sock:/completion;
             }
             location = /anthropic/v1/messages {
+                client_body_buffer_size 1m;
+                client_body_in_single_buffer on;
+                proxy_set_header X-Reply-Kind $reply_kind;
+                proxy_set_header X-Reply "${local.text}";
+                proxy_pass http://unix:/tmp/stub.sock:/message;
+            }
+            location = /custom/v1/messages {
                 client_body_buffer_size 1m;
                 client_body_in_single_buffer on;
                 proxy_set_header X-Reply-Kind $reply_kind;
@@ -202,17 +221,19 @@ locals {
 }
 
 provider "docker" {
-  host = local.document.spec.gateway.engine
+  host = local.document.spec.gateway.target.docker.engine
 }
 
 resource "docker_image" "model" {
+  count        = var.enabled ? 1 : 0
   name         = local.image
   keep_locally = true
 }
 
 resource "docker_container" "model" {
+  count        = var.enabled ? 1 : 0
   name         = "nc-hcl-model-${substr(sha256(local.document.metadata.uid), 0, 12)}"
-  image        = docker_image.model.image_id
+  image        = docker_image.model[0].image_id
   network_mode = "host"
   must_run     = true
   command      = ["nginx", "-c", "/tmp/stub.conf", "-g", "daemon off;"]

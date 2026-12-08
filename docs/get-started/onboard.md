@@ -1,0 +1,86 @@
+<!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Authoring Deployment YAML With Onboarding
+
+Use `nemoclaw onboard` to write YAML for a separate deployment.
+Onboarding assigns a fresh `metadata.uid`, even when you start from a template.
+It does not plan, apply, pull images, or create deployment state.
+
+## Starting Onboarding
+
+After you [install the CLI and verify its version](install.md), run onboarding in an interactive terminal.
+Onboarding requires a terminal on standard input and standard error.
+It does not load OpenTofu or need a deployment state directory.
+
+If you plan to use a managed Docker or Podman gateway, start the engine so onboarding can check it.
+To deploy a release bundle with local Docker and NVIDIA Endpoints, follow [Deploying Your First OpenClaw Agent](first-deployment.md).
+To build from a checkout, follow [Onboarding From Source](from-source.md) on Apple silicon or WSL2.
+
+1. Choose an unused output path in an existing directory.
+   The default is `deployment.yaml` in the current directory.
+   Onboarding never overwrites an existing file.
+2. Start onboarding with one of these commands.
+   Without a template, suggestions start with OpenClaw, a managed Docker gateway, and NVIDIA Endpoints inference.
+
+   ```sh
+   nemoclaw onboard --output my-deployment.yaml
+   ```
+
+   With a template, its values become suggestions for a new deployment.
+   The file must describe exactly one sandbox.
+   Onboarding does not edit the template or preserve its comments and formatting.
+
+   ```sh
+   nemoclaw onboard single-sandbox-template.yaml --output my-deployment.yaml
+   ```
+
+3. Select a harness. The menu offers OpenClaw, Hermes, and any other harness named in your template. A menu entry does not establish qualification.
+4. Answer the remaining questions. Each screen lists its keys: **Enter** accepts suggested text, **Tab** copies it for editing, and **Ctrl+O** omits an optional answer.
+   As an alternative, press **Ctrl+D** after harness selection to try the remaining suggestions. If onboarding cannot confirm them, it explains why and leaves the remaining questions open.
+   **Esc** exits without saving.
+
+## Target Checks
+
+Onboarding checks responding Docker and Podman engines, the selected image and its harness metadata, and the selected route's model catalog.
+For a managed gateway, it also checks engine prerequisites.
+These reads do not change the target.
+If a template uses an external Docker or Podman gateway, specify the image inspection engine in `spec.gateway.target.docker.engine` or `spec.gateway.target.podman.engine`.
+Without it, onboarding cannot verify the image on the selected engine.
+
+When no usable local image fits the harness, release and release candidate CLIs can suggest images from the release's `version-pins.json` on GitHub.
+The suggestions match the selected adapter in the release metadata. Onboarding selects a sole match or lists multiple matches as choices.
+If the pins are unavailable or name another release or Fabric revision, onboarding offers local images and manual entry.
+A suggested release image has not been pulled or validated on your engine. Apply can pull the digest and check it.
+Refer to [provider discovery](../reference/provider.md#engine-and-fabric-discovery) for the read contracts.
+
+## Reviewing and Saving the YAML
+
+Review shows the agent, model and provider per route, credential variable names and availability, placement, image and target checks, network access, any web search, and the output path.
+The file names credential variables, not values.
+
+1. Review the summary for conflicts and unverified checks.
+   A confirmed conflict blocks saving. An unverified check can leave an advisory that allows saving, but does not establish that the deployment will run.
+   If an automatically selected image conflicts with the configuration, onboarding prompts for another image. If you chose the image, the conflict stays in review.
+2. Press **Left Arrow** to return to the questions if an answer needs to change.
+3. Correct any answer that caused a conflict.
+4. Press **Tab** on the review screen to show the complete YAML under **Configuration file**.
+5. Inspect the YAML.
+   Onboarding can omit settings that the deployment uses by default, such as the network tier.
+   The summary describes the resulting default network access.
+6. Press **Enter** on the review screen to save.
+   Saving runs neither `plan` nor `apply`. The CLI prints commands for the saved path so you can run them separately.
+   It repeats missing credential references and names the first operation that needs each one.
+   Interactive apply prompts for missing required values with hidden terminal input; non-interactive runs require them in the environment.
+
+## Planning the Saved Configuration
+
+The new file describes a deployment but does not create it.
+
+1. Choose a state directory that no other deployment uses.
+2. Provide the [credentials that plan requires](../reference/cli.md#credential-resolution) through a protected environment facility.
+   Plan can defer missing credentials that only apply requires.
+   Keep credential values out of YAML.
+3. Follow [planning and applying a deployment](../build-deploy/usage.md#planning-and-applying) with the saved YAML.
+
+For command syntax, refer to the [CLI reference](../reference/cli.md).

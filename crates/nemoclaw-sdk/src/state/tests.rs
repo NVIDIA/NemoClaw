@@ -77,6 +77,51 @@ fn lock_excludes_other_operations_and_atomic_intent_survives_reopen() {
         record
     );
 }
+/// The first save that changes the record an operation loaded keeps that record
+/// as `intent.json.backup`. Saving the loaded record unchanged leaves an earlier
+/// backup, and later saves in the operation leave the backup alone.
+#[test]
+fn the_first_save_that_changes_the_loaded_record_keeps_it_as_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (intent, backup) = (
+        dir.path().join("intent.json"),
+        dir.path().join("intent.json.backup"),
+    );
+    let document = crate::config::Document::parse(
+        include_str!("../../tests/fixtures/config/local.yaml").as_bytes(),
+    )
+    .unwrap();
+    Store::open(dir.path())
+        .unwrap()
+        .save(&Record::new(document).unwrap())
+        .unwrap();
+    std::fs::write(&backup, "earlier backup").unwrap();
+    let loaded = std::fs::read(&intent).unwrap();
+
+    let store = Store::open(dir.path()).unwrap();
+    let mut record = store.load().unwrap().unwrap();
+    store.save(&record).unwrap();
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        b"earlier backup",
+        "saving the loaded record unchanged replaced the earlier backup"
+    );
+    record.mark_succeeded();
+    store.save(&record).unwrap();
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        loaded,
+        "the first change didn't keep the loaded record"
+    );
+    std::fs::write(&backup, "first backup").unwrap();
+    record.begin_destroy();
+    store.save(&record).unwrap();
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        b"first backup",
+        "a later save in the operation rewrote the backup"
+    );
+}
 #[test]
 fn corrupt_intent_is_not_an_empty_deployment() {
     let dir = tempfile::tempdir().unwrap();
@@ -502,12 +547,10 @@ fn a_kubernetes_records_generations_reload_and_stay_stable() {
     )
     .unwrap();
     value["spec"]["gateway"] = serde_json::json!({
-        "management": "managed", "runtime": {"provider": "kubernetes"},
-        "endpoint": "https://127.0.0.1:17671",
-        "kubernetes": {
+        "management": "managed", "target": {"kubernetes": {
             "kubeconfig": {"env": "TEST_KUBECONFIG"}, "context": "test-cluster",
             "namespace": "test-agents", "authentication": {"profile": "development"}
-        }
+        }}
     });
     value["spec"]["sandboxes"]["assistant"]["image"]["metadata"] =
         serde_json::json!({"env": "TEST_IMAGE_METADATA"});
@@ -579,6 +622,37 @@ fn adding_a_service_allocates_one_generation_and_preserves_checkpoint_identity()
     recovered.begin_apply(&document, BTreeMap::new());
     store.save(&recovered).unwrap();
     assert_eq!(store.load().unwrap().unwrap().generations, generations);
+}
+
+/// An unfinished creation compiled on Docker Desktop names the model by
+/// OpenShell's host alias, so reloading the record must compile with the
+/// recorded engine before checking the creation against it (#14903).
+#[test]
+fn an_unfinished_creation_on_docker_desktop_survives_reload() {
+    let mut document =
+        Document::parse(include_bytes!("../../tests/fixtures/config/spark.yaml").as_slice())
+            .unwrap();
+    let mut record = Record::new(document.clone()).unwrap();
+    record.docker_desktop = Some(true);
+    record.engine_facts(&mut document);
+    record.own_engine_facts();
+    let provider = crate::compile::targets(&document, &record.generations)
+        .unwrap()
+        .into_iter()
+        .find(|target| target.values.contains_key("endpoint"))
+        .unwrap();
+    assert_eq!(
+        provider.values["endpoint"],
+        "http://host.openshell.internal:18888/v1"
+    );
+    record.begin_apply(
+        &document,
+        [(provider.address.clone(), provider.values.clone())].into(),
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    store.save(&record).unwrap();
+    assert_eq!(store.load().unwrap().unwrap(), record);
 }
 
 #[test]
@@ -749,14 +823,13 @@ fn kubernetes_bindings_compare_how_they_reach_the_cluster() {
         )
         .unwrap();
         value["spec"]["gateway"] = serde_json::json!({
-            "management": "managed", "runtime": {"provider": "kubernetes"},
-            "endpoint": "https://127.0.0.1:17671",
-            "kubernetes": {"namespace": "test-agents", "authentication": {"profile": "development"}}
+            "management": "managed", "target": {"kubernetes": {"namespace": "test-agents", "authentication": {"profile": "development"}}}
         });
         if kubeconfig {
-            value["spec"]["gateway"]["kubernetes"]["kubeconfig"] =
+            value["spec"]["gateway"]["target"]["kubernetes"]["kubeconfig"] =
                 serde_json::json!({"env": "TEST_KUBECONFIG"});
-            value["spec"]["gateway"]["kubernetes"]["context"] = serde_json::json!("test-cluster");
+            value["spec"]["gateway"]["target"]["kubernetes"]["context"] =
+                serde_json::json!("test-cluster");
         }
         value["spec"]["sandboxes"]["assistant"]["image"]["metadata"] =
             serde_json::json!({"env": "TEST_IMAGE_METADATA"});

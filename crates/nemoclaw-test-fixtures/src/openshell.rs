@@ -41,6 +41,15 @@ pub struct State {
     pub providers: HashMap<String, p::Provider>,
     pub sandboxes: HashMap<String, p::Sandbox>,
     pub active_policy: Option<p::SandboxPolicy>,
+    /// Each sandbox's policy revisions after its first, by sandbox ID, as a
+    /// sandbox-scoped UpdateConfig with a policy stores them. The first is the
+    /// policy the sandbox was created with.
+    pub policy_revisions: HashMap<String, Vec<p::SandboxPolicyRevision>>,
+    /// The statuses sandboxes report for the next revisions UpdateConfig
+    /// stores, in order; once they run out, each revision loads.
+    pub policy_loads: std::collections::VecDeque<p::PolicyStatus>,
+    /// Lose the reply to the next policy UpdateConfig after storing it.
+    pub lose_policy_update: bool,
     /// Sandbox-scoped UpdateConfig requests, in order.
     pub config_updates: Vec<p::UpdateConfigRequest>,
     /// Rewrites a sandbox as an UpdateConfig without a policy reaches it, as
@@ -96,7 +105,21 @@ pub struct State {
     pub effects: usize,
     pub expected_bearer: Option<String>,
     pub conditional_updates: usize,
+    /// Lose the reply to the next provider registration or profile create
+    /// after the create is stored and its admission records its reply.
     pub lose_create: bool,
+    /// Lose every create reply, replays included, until cleared: a gateway
+    /// whose replies stop reaching the client.
+    pub lose_create_replies: bool,
+    /// Refuse request IDs on sandbox, provider, and profile creates before any
+    /// work, as a gateway without JWT or TLS key material does.
+    pub refuse_request_ids: bool,
+    /// The request ID each create carried, by method, in order; empty when it
+    /// carried none.
+    pub request_ids: Vec<(&'static str, String)>,
+    /// Creates answered with the reply their request ID's admission recorded.
+    pub replays: usize,
+    admissions: HashMap<(&'static str, String), Admission>,
     pub substitute_sandbox_after_create: Option<(&'static str, String)>,
     pub fail_after_create: Option<(&'static str, tonic::Code)>,
     pub lose_delete: bool,
@@ -163,6 +186,11 @@ pub struct Fixture {
     task: tokio::task::JoinHandle<()>,
 }
 impl Fixture {
+    /// Stop serving, as a gateway process that exited: new connections are
+    /// refused.
+    pub fn stop(&self) {
+        self.task.abort();
+    }
     pub async fn start() -> Self {
         Self::start_with_tls(None).await
     }
@@ -338,17 +366,18 @@ impl State {
                 "credentials": provider.credentials.iter()
                     .map(|(name, value)| (name.clone(), source(value))).collect::<BTreeMap<_, _>>()})
         }).collect();
-        let sandboxes: Vec<_> = self.created_sandboxes.iter().map(|sandbox| {
-            let meta = sandbox.metadata.clone().unwrap_or_default();
-            let spec = sandbox.spec.clone().unwrap_or_default();
-            let endpoints: Vec<String> = spec.policy.iter()
+        // A policy's endpoints and middleware bindings.
+        let endpoints = |policy: Option<&p::SandboxPolicy>| -> Vec<String> {
+            policy
+                .into_iter()
                 .flat_map(|policy| policy.network_policies.values())
                 .flat_map(|rule| &rule.endpoints)
                 .map(|endpoint| format!("{}:{}{}", endpoint.host, endpoint.port, endpoint.path))
-                .collect();
-            let driver_config = spec.template.as_ref().and_then(|template| template.driver_config.as_ref())
-                .map(openshell_core::proto_struct::struct_to_json_value);
-            let middlewares: BTreeMap<_, _> = spec.policy.iter()
+                .collect()
+        };
+        let middlewares =
+            |policy: Option<&p::SandboxPolicy>| -> BTreeMap<String, serde_json::Value> {
+                policy.into_iter()
                 .flat_map(|policy| &policy.network_middlewares)
                 .map(|(key, entry)| {
                     let selector = entry.endpoints.clone().unwrap_or_default();
@@ -357,11 +386,53 @@ impl State {
                         "config": entry.config.as_ref().map(openshell_core::proto_struct::struct_to_json_value),
                         "include": selector.include, "exclude": selector.exclude}))
                 })
-                .collect();
+                .collect()
+            };
+        let sandboxes: Vec<_> = self.created_sandboxes.iter().map(|sandbox| {
+            let meta = sandbox.metadata.clone().unwrap_or_default();
+            let spec = sandbox.spec.clone().unwrap_or_default();
+            let driver_config = spec.template.as_ref().and_then(|template| template.driver_config.as_ref())
+                .map(openshell_core::proto_struct::struct_to_json_value);
+            let resources = spec.template.as_ref().and_then(|template| template.resources.as_ref())
+                .map(openshell_core::proto_struct::struct_to_json_value);
             json!({"id": meta.id, "name": meta.name, "workspace": meta.workspace, "labels": meta.labels,
-                "providers": spec.providers, "command": spec.command, "policy_endpoints": endpoints,
-                "policy_middlewares": middlewares, "driver_config": driver_config})
+                "providers": spec.providers, "command": spec.command,
+                "policy_endpoints": endpoints(spec.policy.as_ref()),
+                "policy_middlewares": middlewares(spec.policy.as_ref()), "driver_config": driver_config,
+                "resources": resources,
+                "gpu_count": spec.resource_requirements.and_then(|resources| resources.gpu).map(|gpu| gpu.count.unwrap_or(1))})
         }).collect();
+        // The policy each sandbox holds now, by workspace and name: its latest
+        // revision, numbered from the one it was created with.
+        let policies: BTreeMap<_, _> = self
+            .sandboxes
+            .iter()
+            .map(|(key, sandbox)| {
+                let latest = sandbox
+                    .metadata
+                    .as_ref()
+                    .and_then(|metadata| self.policy_revisions.get(&metadata.id))
+                    .and_then(|revisions| revisions.last());
+                let policy = match latest {
+                    Some(revision) => revision.policy.clone(),
+                    None => sandbox
+                        .spec
+                        .as_ref()
+                        .and_then(|spec| spec.policy.as_ref())
+                        .map(started),
+                };
+                let policy = policy.as_ref();
+                let filesystem = policy
+                    .and_then(|policy| policy.filesystem.clone())
+                    .unwrap_or_default();
+                (
+                    key,
+                    json!({"version": latest.map_or(1, |revision| revision.version),
+                "read_only": filesystem.read_only, "read_write": filesystem.read_write,
+                "endpoints": endpoints(policy), "middlewares": middlewares(policy)}),
+                )
+            })
+            .collect();
         let profiles: BTreeMap<_, _> = self
             .profiles
             .values()
@@ -370,9 +441,13 @@ impl State {
                     .credentials
                     .iter()
                     .map(|credential| {
-                        json!({
+                        let mut rendered = json!({
                 "env_vars": credential.env_vars, "auth_style": credential.auth_style,
-                "header_name": credential.header_name})
+                "header_name": credential.header_name});
+                        if !credential.path_template.is_empty() {
+                            rendered["path_template"] = json!(credential.path_template);
+                        }
+                        rendered
                     })
                     .collect();
                 let endpoints: Vec<_> = profile
@@ -386,6 +461,23 @@ impl State {
                     json!({"inference_capable": profile.inference_capable,
                 "credentials": credentials, "endpoints": endpoints, "binaries": binaries}),
                 )
+            })
+            .collect();
+        // Each profile's endpoints whose client WebSocket text messages
+        // OpenShell resolves credential placeholders in.
+        let profile_websocket_rewrites: BTreeMap<_, Vec<_>> = self
+            .profiles
+            .values()
+            .map(|profile| {
+                let endpoints = profile
+                    .endpoints
+                    .iter()
+                    .filter(|endpoint| {
+                        endpoint.protocol == "websocket" && endpoint.websocket_credential_rewrite
+                    })
+                    .map(|endpoint| format!("{}:{}{}", endpoint.host, endpoint.port, endpoint.path))
+                    .collect();
+                (&profile.id, endpoints)
             })
             .collect();
         let profile_mcp_rules: BTreeMap<_, Vec<_>> = self
@@ -480,12 +572,14 @@ impl State {
             "effects": self.effects,
             "peak_sandbox_creates": self.peak_sandbox_creates,
             "sandbox_deletes": self.delete_calls,
-            // What the gateway holds now: sandbox IDs by name, service endpoints
-            // by workspace, sandbox, and name, registration names and their
-            // credentials' sources, and provider profiles by ID.
-            "sandboxes": live, "services": services, "registrations": registrations,
+            // What the gateway holds now: sandbox IDs by name, sandbox policies
+            // and service endpoints by workspace, sandbox, and name, registration
+            // names and their credentials' sources, and provider profiles by ID.
+            "sandboxes": live, "policies": policies, "services": services,
+            "registrations": registrations,
             "registration_credentials": registration_credentials, "profiles": profiles,
             "profile_mcp_rules": profile_mcp_rules,
+            "profile_websocket_rewrites": profile_websocket_rewrites,
         })
     }
 }
@@ -615,7 +709,10 @@ impl tower::Service<http::Request<Body>> for Service {
                         }
                         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
                     }
-                    let response = unary(request, state.clone(), create_sandbox).await;
+                    let response = unary(request, state.clone(), |state, request| {
+                        admitted(state, request, create_sandbox)
+                    })
+                    .await;
                     state.lock().unwrap().active_sandbox_creates -= 1;
                     response
                 }
@@ -656,13 +753,19 @@ impl tower::Service<http::Request<Body>> for Service {
                     .await
                 }
                 "/openshell.v1.OpenShell/CreateWorkspace" => {
-                    unary(request, state, create_workspace).await
+                    unary(request, state, |state, request| {
+                        admitted(state, request, create_workspace)
+                    })
+                    .await
                 }
                 "/openshell.v1.OpenShell/GetProviderProfile" => {
                     unary(request, state, get_profile).await
                 }
                 "/openshell.v1.OpenShell/ImportProviderProfiles" => {
-                    unary(request, state, import_profiles).await
+                    unary(request, state, |state, request| {
+                        admitted(state, request, import_profiles)
+                    })
+                    .await
                 }
                 "/openshell.v1.OpenShell/DeleteProviderProfile" => {
                     unary(request, state, delete_profile).await
@@ -674,7 +777,10 @@ impl tower::Service<http::Request<Body>> for Service {
                     .await
                 }
                 "/openshell.v1.OpenShell/CreateProvider" => {
-                    unary(request, state, create_provider).await
+                    unary(request, state, |state, request| {
+                        admitted(state, request, create_provider)
+                    })
+                    .await
                 }
                 "/openshell.v1.OpenShell/UpdateProvider" => {
                     unary(request, state, update_provider).await
@@ -705,6 +811,119 @@ impl tower::Service<http::Request<Body>> for Service {
             Ok(response)
         })
     }
+}
+/// A create's durable admission: its payload without the request ID, and the
+/// reply it recorded once it succeeded.
+struct Admission {
+    payload: Vec<u8>,
+    reply: Option<Vec<u8>>,
+}
+/// A create request that carries a request ID.
+trait Admitted: prost::Message + Default + PartialEq {
+    const METHOD: &'static str;
+    /// Whether the gateway needs key material to admit its request ID.
+    const PROTECTED: bool;
+    fn request_id(&mut self) -> &mut String;
+}
+macro_rules! admitted {
+    ($($request:ty => $method:literal, $protected:literal;)*) => {$(
+        impl Admitted for $request {
+            const METHOD: &'static str = $method;
+            const PROTECTED: bool = $protected;
+            fn request_id(&mut self) -> &mut String {
+                &mut self.request_id
+            }
+        }
+    )*};
+}
+admitted! {
+    p::CreateWorkspaceRequest => "CreateWorkspace", false;
+    p::ImportProviderProfilesRequest => "ImportProviderProfiles", true;
+    p::CreateProviderRequest => "CreateProvider", true;
+    p::CreateSandboxRequest => "CreateSandbox", true;
+}
+/// Whether `id` is a nonzero, hyphenated UUID, as the gateway requires.
+fn valid_request_id(id: &str) -> bool {
+    id.len() == 36
+        && id.char_indices().all(|(index, c)| {
+            if [8, 13, 18, 23].contains(&index) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+        && id.chars().any(|c| c.is_ascii_hexdigit() && c != '0')
+}
+/// Run a create as the pinned gateway admits one (`mutation_replay`, 152c59d).
+/// With a request ID, the first attempt is admitted before it runs; another
+/// with the same ID gets the reply the admitted one recorded, a mismatch when
+/// its payload differs, or an uncertain outcome while the admitted one has no
+/// reply, which a failed one never gets. A lost reply is lost after the
+/// admission records it.
+fn admitted<Q: Admitted, A: prost::Message + Default>(
+    state: &mut State,
+    mut request: Q,
+    create: fn(&mut State, Q) -> Result<A, Status>,
+) -> Result<A, Status> {
+    use openshell_core::rpc_error::failed_precondition;
+    let id = std::mem::take(request.request_id()).to_ascii_lowercase();
+    state.request_ids.push((Q::METHOD, id.clone()));
+    let deliver = |state: &mut State, reply: A| {
+        // Only registration and profile creates take the next lost reply.
+        let lost = matches!(Q::METHOD, "CreateProvider" | "ImportProviderProfiles")
+            && std::mem::take(&mut state.lose_create);
+        if lost || state.lose_create_replies {
+            return Err(Status::unavailable("lost create reply secret"));
+        }
+        Ok(reply)
+    };
+    if id.is_empty() {
+        let reply = create(state, request)?;
+        return deliver(state, reply);
+    }
+    if !valid_request_id(&id) {
+        return Err(Status::invalid_argument(
+            "request_id must be a nonzero UUID",
+        ));
+    }
+    if Q::PROTECTED && state.refuse_request_ids {
+        return Err(failed_precondition(
+            "REQUEST_REPLAY_UNAVAILABLE",
+            "request_id on this method requires readable, stable gateway JWT or TLS private key material; no work was started by this call",
+        ));
+    }
+    let key = (Q::METHOD, id);
+    let payload = request.encode_to_vec();
+    if let Some(admission) = state.admissions.get(&key) {
+        // Like the gateway's fingerprint, the comparison ignores map order.
+        if Q::decode(admission.payload.as_slice()).ok().as_ref() != Some(&request) {
+            return Err(failed_precondition(
+                "REQUEST_ID_PAYLOAD_MISMATCH",
+                "request_id was already used with a different payload",
+            ));
+        }
+        let Some(reply) = &admission.reply else {
+            return Err(failed_precondition(
+                "REQUEST_OUTCOME_UNCERTAIN",
+                "request is admitted but has no confirmed replayable success; reconcile effects before starting a new request",
+            ));
+        };
+        let reply = A::decode(reply.as_slice()).expect("recorded reply");
+        state.replays += 1;
+        return deliver(state, reply);
+    }
+    state.admissions.insert(
+        key.clone(),
+        Admission {
+            payload,
+            reply: None,
+        },
+    );
+    let reply = create(state, request)?;
+    if let Some(admission) = state.admissions.get_mut(&key) {
+        admission.reply = Some(reply.encode_to_vec());
+    }
+    deliver(state, reply)
 }
 fn get_workspace(
     state: &mut State,
@@ -804,9 +1023,6 @@ fn create_provider(
     state.providers.insert(key, provider.clone());
     state.created_providers.push(provider.clone());
     state.created("provider");
-    if std::mem::take(&mut state.lose_create) {
-        return Err(Status::unavailable("lost create reply secret"));
-    }
     // OpenShell reports credential names with their values redacted.
     for value in provider.credentials.values_mut() {
         *value = "REDACTED".into();
@@ -816,34 +1032,57 @@ fn create_provider(
         ..Default::default()
     })
 }
+/// Update a provider as the pinned OpenShell server does
+/// (`update_provider_record_validating`, 152c59d): the stored provider keeps
+/// its metadata, labels and annotations included, and refuses another type or
+/// profile workspace; the request's credentials and config merge into it, and
+/// an empty value removes its key.
 fn update_provider(
     state: &mut State,
     q: p::UpdateProviderRequest,
 ) -> Result<p::ProviderResponse, Status> {
-    let mut provider = q
+    let update = q
         .provider
         .ok_or_else(|| Status::invalid_argument("missing"))?;
-    let meta = provider
+    let meta = update
         .metadata
-        .as_mut()
+        .as_ref()
         .ok_or_else(|| Status::invalid_argument("missing"))?;
     validate_provider_metadata(meta)?;
     let key = format!("{}/{}", workspace(&q.workspace_scope)?, meta.name);
-    let prior = state
+    let mut provider = state
         .providers
         .get(&key)
         .ok_or_else(|| Status::not_found("absent"))?
-        .metadata
-        .as_ref()
-        .unwrap();
+        .clone();
+    let prior = provider.metadata.as_mut().unwrap();
     if meta.id != prior.id
         || meta.resource_version != prior.resource_version
         || meta.resource_version == 0
     {
         return Err(Status::aborted("version conflict"));
     }
-    meta.workspace = prior.workspace.clone();
-    meta.resource_version += 1;
+    prior.resource_version += 1;
+    if (!update.r#type.is_empty() && update.r#type != provider.r#type)
+        || (!update.profile_workspace.is_empty()
+            && update.profile_workspace != provider.profile_workspace)
+    {
+        return Err(Status::invalid_argument(
+            "provider type and profile workspace cannot be changed",
+        ));
+    }
+    for (stored, changes) in [
+        (&mut provider.credentials, update.credentials),
+        (&mut provider.config, update.config),
+    ] {
+        for (key, value) in changes {
+            if value.is_empty() {
+                stored.remove(&key);
+            } else {
+                stored.insert(key, value);
+            }
+        }
+    }
     state.conditional_updates += 1;
     state.effects += 1;
     state.providers.insert(key, provider.clone());
@@ -1016,7 +1255,8 @@ fn create_sandbox(
     }
     state.created("sandbox");
     // The gateway stores each exposure as ExposeService does and reports each
-    // endpoint's URL.
+    // endpoint's URL. It routes services itself and has no application
+    // origin, so each preferred URL is the gateway-routed one.
     let meta = sandbox.metadata.clone().unwrap();
     let mut service_urls = HashMap::new();
     for exposure in q.service_exposures {
@@ -1032,7 +1272,9 @@ fn create_sandbox(
     }
     Ok(p::SandboxResponse {
         sandbox: Some(sandbox),
+        gateway_service_urls: service_urls.clone(),
         service_urls,
+        application_service_urls: HashMap::new(),
     })
 }
 fn get_sandbox(state: &mut State, q: &p::GetSandboxRequest) -> Result<p::SandboxResponse, Status> {
@@ -1086,9 +1328,12 @@ fn service_response(endpoint: p::ServiceEndpoint) -> p::ServiceEndpointResponse 
     } else {
         format!("{workspace}--{}--{}", endpoint.sandbox, endpoint.name)
     };
+    let url = format!("http://{host}.services.fixture.test/");
     p::ServiceEndpointResponse {
         endpoint: Some(endpoint),
-        url: format!("http://{host}.services.fixture.test/"),
+        gateway_url: url.clone(),
+        url,
+        application_url: String::new(),
     }
 }
 fn get_service(
@@ -1110,17 +1355,20 @@ fn get_service(
         .clone();
     Ok(service_response(endpoint))
 }
-/// A sandbox-scoped configuration update. Only an update without a policy is
-/// modelled: the configured rewrite stands in for the interceptor that fills it.
+/// A sandbox-scoped configuration update: a complete policy, or none. Without
+/// one, the configured rewrite stands in for the interceptor that fills it.
 fn update_config(
     state: &mut State,
     q: p::UpdateConfigRequest,
 ) -> Result<p::UpdateConfigResponse, Status> {
     let key = format!("{}/{}", workspace(&q.workspace_scope)?, q.sandbox);
-    if q.global || q.policy.is_some() || !q.merge_operations.is_empty() {
-        return Err(Status::unimplemented("only a policy-less sandbox update"));
+    if q.global || !q.merge_operations.is_empty() {
+        return Err(Status::unimplemented("only a sandbox-scoped update"));
     }
-    state.config_updates.push(q);
+    state.config_updates.push(q.clone());
+    if let Some(policy) = q.policy {
+        return update_policy(state, &key, policy, q.annotations);
+    }
     let rewrite = state.config_update.clone();
     let sandbox = state
         .sandboxes
@@ -1130,6 +1378,106 @@ fn update_config(
     rewrite(sandbox);
     state.active_policy = None;
     Ok(p::UpdateConfigResponse::default())
+}
+/// A running sandbox's new policy, which keeps the settings it started with,
+/// as OpenShell's check does: it may add filesystem paths, but not remove
+/// any, and may not change Landlock or process settings. The gateway stores
+/// it as the sandbox's next revision with the update's annotations, which it
+/// also records on the sandbox.
+fn update_policy(
+    state: &mut State,
+    key: &str,
+    policy: p::SandboxPolicy,
+    annotations: HashMap<String, String>,
+) -> Result<p::UpdateConfigResponse, Status> {
+    let sandbox = state
+        .sandboxes
+        .get_mut(key)
+        .ok_or_else(|| Status::not_found("absent"))?;
+    let created = sandbox
+        .spec
+        .as_ref()
+        .and_then(|spec| spec.policy.clone())
+        .unwrap_or_default();
+    if created.landlock != policy.landlock {
+        return Err(Status::invalid_argument(
+            "landlock policy cannot be changed on a live sandbox (applied at startup)",
+        ));
+    }
+    if created.process != policy.process {
+        return Err(Status::invalid_argument(
+            "process policy cannot be changed on a live sandbox (applied at startup)",
+        ));
+    }
+    if let Some(started) = &created.filesystem {
+        let kept = policy.filesystem.as_ref().is_some_and(|new| {
+            new.include_workdir == started.include_workdir
+                && started
+                    .read_only
+                    .iter()
+                    .all(|path| new.read_only.contains(path))
+                && started
+                    .read_write
+                    .iter()
+                    .all(|path| new.read_write.contains(path))
+        });
+        if !kept {
+            return Err(Status::invalid_argument(
+                "filesystem paths cannot be removed on a live sandbox",
+            ));
+        }
+    }
+    let metadata = sandbox.metadata.as_mut().unwrap();
+    metadata.annotations.extend(annotations);
+    let annotations = metadata.annotations.clone();
+    let revisions = state
+        .policy_revisions
+        .entry(metadata.id.clone())
+        .or_default();
+    let version = revisions.last().map_or(2, |revision| revision.version + 1);
+    let policy_hash = policy_hash(&policy);
+    revisions.push(p::SandboxPolicyRevision {
+        version,
+        policy_hash: policy_hash.clone(),
+        policy: Some(policy),
+        status: state
+            .policy_loads
+            .pop_front()
+            .unwrap_or(p::PolicyStatus::Loaded) as i32,
+        ..Default::default()
+    });
+    state.effects += 1;
+    if std::mem::take(&mut state.lose_policy_update) {
+        return Err(Status::unavailable("secret-sentinel: update reply lost"));
+    }
+    Ok(p::UpdateConfigResponse {
+        version,
+        policy_hash,
+        annotations,
+        ..Default::default()
+    })
+}
+/// The policy a sandbox loads when it starts: the one it was created with,
+/// plus a baseline path that OpenShell adds when the policy allows network
+/// access.
+fn started(created: &p::SandboxPolicy) -> p::SandboxPolicy {
+    let mut policy = created.clone();
+    if !policy.network_policies.is_empty()
+        && let Some(fs) = &mut policy.filesystem
+        && !fs
+            .read_only
+            .iter()
+            .chain(&fs.read_write)
+            .any(|p| p == "/var/log")
+    {
+        fs.read_only.push("/var/log".into());
+    }
+    policy
+}
+/// OpenShell's hash of a policy's content, which ignores the order of its
+/// maps' entries.
+fn policy_hash(policy: &p::SandboxPolicy) -> String {
+    openshell_core::policy_identity::deterministic_policy_hash(policy)
 }
 /// The gateway exposes a live sandbox's service, or updates an exposed one in
 /// place.
@@ -1233,30 +1581,30 @@ fn policy_status(
         .sandboxes
         .get(&format!("{}/{}", workspace(&q.workspace_scope)?, q.sandbox))
         .ok_or_else(|| Status::not_found("absent"))?;
-    let policy = state.active_policy.clone().or_else(|| {
-        let mut policy = sandbox.spec.as_ref().unwrap().policy.clone()?;
-        if !policy.network_policies.is_empty()
-            && let Some(fs) = &mut policy.filesystem
-            && !fs
-                .read_only
-                .iter()
-                .chain(&fs.read_write)
-                .any(|p| p == "/var/log")
-        {
-            fs.read_only.push("/var/log".into());
-        }
-        Some(policy)
-    });
-    // Like OpenShell's, the hash identifies the loaded policy's content.
-    let policy_hash = policy
-        .as_ref()
-        .map(|policy| {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::hash::DefaultHasher::new();
-            prost::Message::encode_to_vec(policy).hash(&mut hasher);
-            format!("fixture:{:016x}", hasher.finish())
-        })
-        .unwrap_or_default();
+    // The latest revision an update stored, with the last one the sandbox
+    // loaded as its active version.
+    let revisions = state
+        .policy_revisions
+        .get(&sandbox.metadata.as_ref().unwrap().id)
+        .filter(|_| state.active_policy.is_none());
+    if let Some(latest) = revisions.and_then(|revisions| revisions.last()) {
+        let active_version = revisions
+            .into_iter()
+            .flatten()
+            .filter(|revision| revision.status == p::PolicyStatus::Loaded as i32)
+            .map(|revision| revision.version)
+            .max()
+            .unwrap_or(1);
+        return Ok(p::GetSandboxPolicyStatusResponse {
+            active_version,
+            revision: Some(latest.clone()),
+        });
+    }
+    let policy = state
+        .active_policy
+        .clone()
+        .or_else(|| sandbox.spec.as_ref().unwrap().policy.as_ref().map(started));
+    let policy_hash = policy.as_ref().map(policy_hash).unwrap_or_default();
     Ok(p::GetSandboxPolicyStatusResponse {
         active_version: 1,
         revision: Some(p::SandboxPolicyRevision {
@@ -1593,10 +1941,6 @@ fn import_profiles(
         profiles.push(profile);
     }
     state.created("provider_profile");
-    if state.lose_create {
-        state.lose_create = false;
-        return Err(Status::unavailable("lost reply"));
-    }
     Ok(p::ImportProviderProfilesResponse {
         imported: true,
         profiles,
@@ -1659,10 +2003,10 @@ pub fn contract_rows(
         .unwrap_or_default()
         .to_owned();
     let mut rows = Vec::new();
-    // Inference and web search resources expand to the profile and
-    // registration they own; registrations follow every profile.
+    // Inference and API resources expand to the profile and registration
+    // they own; registrations follow every profile.
     let mut registrations = Vec::new();
-    for kind in ["workspace", "inference", "web_search", "sandbox"] {
+    for kind in ["workspace", "inference", "api", "sandbox"] {
         if kind == "sandbox" {
             rows.append(&mut registrations);
         }
@@ -1747,7 +2091,7 @@ pub fn contract_rows(
             }
             let pair = match kind {
                 "inference" => nemoclaw_openshell::pairs::inference_rows(&row),
-                "web_search" => nemoclaw_openshell::pairs::web_search_rows(&row),
+                "api" => Some(nemoclaw_openshell::pairs::api_rows(&row)),
                 _ => {
                     rows.push((kind, row));
                     continue;

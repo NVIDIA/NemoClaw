@@ -1,7 +1,7 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Stage a v1 Release
+# Staging a v1 Release
 
 v1 releases stay private until the installer, onboarding, and QA and product sign-off are ready ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638), [#13516](https://github.com/NVIDIA/NemoClaw/issues/13516)).
 Staging assembles a release privately, so publishing it later is a final switch.
@@ -11,77 +11,227 @@ Staging assembles a release privately, so publishing it later is a final switch.
 On each `v1` push that builds images, the [image workflow](testing.md#image-source-checks) pushes the agent and proxy images it checked, and the reference image the live suites use, to one package, as `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<commit>-<arch>`.
 The package is internal: only members of NVIDIA's enterprise can pull it.
 
-## Provision the Packages
+## Provisioning the Packages
 
-A package that a workflow's token creates inherits this public repository's visibility, so the workflows never create one: they push only to packages that already exist and aren't public.
+A package that a workflow's token creates inherits this public repository's visibility, so the workflows never create one: staging pushes only to the internal `v1-ci` package, and final promotion pushes only to `v1/<image>` packages that already exist.
 Before the first push, a maintainer creates each package as internal, which makes them its administrator, and grants this repository's Actions write access:
 
-- `v1-ci`, which holds every per-commit image. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits.
-- `v1/<image>` for each agent image (`claude`, `codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, and `ollama`.
+- `v1-ci`, which holds per-commit images, recorded SBOMs, and staged release indexes before promotion. It must stay internal. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits while keeping staged release indexes and their platforms.
+- `v1/<image>` for each agent image a release ships (`codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`. Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
 - Create a package by pushing any image to it with a personal token that has `write:packages`; it starts internal.
 - Then, in the package's settings under **Manage Actions access**, add `NVIDIA/NemoClaw` with the **Write** role.
 
 A public package can't be made private again; delete it and create it again.
-Until every package exists, `v1` pushes skip pushing images with a warning, and the staging workflow fails before it pushes anything.
+Until `v1-ci` exists as internal, `v1` pushes skip pushing images with a warning and staging fails before pushing anything; final promotion fails before pushing anything if any `v1/<image>` package is missing.
 
-## Stage From a Tag
+## Staging From a Tag
 
-Push a semver tag on a `v1` commit, starting with `v0.1.0-rc1`; the `v1` branch ships 0.1 releases.
+Push a semver tag on a `v1` commit, starting with `v0.1.0-rc.1`; the `v1` branch ships 0.1 releases.
 Version tags are permanent: a repository rule forbids deleting them.
 
 ```sh
-git tag v0.1.0-rc1 <commit>
-git push origin v0.1.0-rc1
+git tag v0.1.0-rc.1 <commit>
+git push origin v0.1.0-rc.1
 ```
 
 The [staging workflow](../../.github/workflows/release.yml):
 
 1. Finds the latest commit in the tag's `v1` history with per-commit images, and checks with `nemoclaw-build changes images` that nothing since could change them; otherwise it builds and checks the images at the tag.
-2. Builds the vLLM and Ollama runtime images on each native platform; their builds are reproducible.
-3. Joins each image's ARM64 and AMD64 images into one index at `ghcr.io/nvidia/nemoclaw/v1/<image>:<tag>`, without rebuilding.
-4. Creates a draft release listing every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles) and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Rerunning the workflow updates the draft; a published release is never changed.
+2. Builds the vLLM, Ollama, and llama.cpp runtime images on each native platform; their builds are reproducible.
+3. Checks the [version pins](#version-pins) the final release needs, before it signs or packages anything.
+4. Joins each image's ARM64 and AMD64 images into one internal index at `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<tag>`, without rebuilding or pushing to `ghcr.io/nvidia/nemoclaw/v1/<image>`.
+5. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Release candidate notes and `version-pins.json` point to the pullable internal `ghcr.io/nvidia/nemoclaw/v1-ci@<digest>` references; final releases point to the `ghcr.io/nvidia/nemoclaw/v1/<image>@<digest>` references promoted after assessment passes. Rerunning the workflow updates the draft; a published release is never changed.
 
-Only users with push access see a draft release, and the `v1` packages stay internal.
+Only users with push access see a draft release, staged candidate indexes stay internal in `v1-ci`, and public `v1/<image>` packages are preserved.
+
+Staging takes the agent images from the Bake file's `release-agents` group: every harness in `HARNESSES` except `claude`, which bundles Anthropic's proprietary Claude Code CLI ([image licenses](image-licenses.md#images-releases-dont-publish)).
+A release doesn't push, list, assess, attest, or publish the `claude` image, and staging doesn't need a `v1/claude` package.
+CI / Images still builds, checks, and pushes it to `v1-ci` with the other agent images.
 
 ## CLI Bundles
 
-Staging attaches each platform's bundle as the latest passing push or manual run of [CI / Bundle](../../.github/workflows/rust.yml) at the tagged commit built and checked it, gzipped without rebuilding: `nemoclaw-<tag>-<platform>.tar.gz` for `linux_arm64`, `linux_amd64`, `darwin_arm64`, and `windows_amd64`, which extracts to `dist/<platform>`.
+Pushing the tag also starts [CI / Bundle](../../.github/workflows/rust.yml) at the tag, and staging waits for it.
+Staging attaches each platform's bundle as the latest push or manual run of CI / Bundle at the tag built and checked it, without rebuilding: `nemoclaw-<tag>-<platform>.tar.gz` for `linux_arm64`, `linux_amd64`, `darwin_arm64`, and `windows_amd64`, which extracts to `dist/<platform>`.
 `SHA256SUMS` lists their SHA-256 checksums.
-Pull request runs build a merge commit, so they don't count.
-The executables are neither signed nor notarized.
+Each bundle reports its version in `nemoclaw --version` and its `manifest.json`:
 
-CI keeps the bundles of a `v1` push or manual run for 7 days.
-Before tagging a commit, check that CI / Bundle passed at it in a `push` or `workflow_dispatch` run within that window:
+- Every attempt of CI / Bundle's run for the push of a tag `vX.Y.Z` or `vX.Y.Z-rc.N`, at a clean checkout of the tag, reports the tag without its `v`.
+- Any other CI / Bundle run in NVIDIA/NemoClaw reports `X.Y.Z-<run>`, or `X.Y.Z-rc.N.<run>` after `vX.Y.Z-rc.N`, with `.<attempt>` from its second attempt, so no two of its builds share a version.
+- A local build, or a fork's, reports `X.Y.Z-dev.<hash>`, where the hash names its source files.
+
+`X.Y.Z` is the higher of the `Cargo.toml` workspace version and the patch after the highest release tag that the commit reaches; raise `Cargo.toml` to plan a minor or major release.
+Only `rc.N` release candidate tags count, not tags such as `v0.1.0-rc1`.
+Under semver comparison, a version's run-numbered builds sort before its source builds, which sort before its release candidates, and each candidate's builds sort after it.
+Until [signing](#signing) is configured, the executables are neither signed nor notarized ([#14621](https://github.com/NVIDIA/NemoClaw/issues/14621)).
+
+Staging takes the bundles only from CI / Bundle's run for the tag's push, whose attempts all report the tag; a manual run at the tag numbers its bundles.
+If that run fails, staging fails before it pushes release images or drafts the release; rerun the failed jobs, then the staging workflow.
+
+When a final tag `vX.Y.Z` is pushed at the same commit as a `vX.Y.Z-rc.N` tag whose `CI / Bundle` push run already passed, the [validation plan](../../.github/workflows/validation-plan.yml) reuses that candidate's live Docker, Kubernetes, and GPU/HCL E2E results and skips repeating them.
+The final tag's run still builds all four final-version bundles and runs unit, contract, integration, and macOS and Windows installer checks, while `Release / Stage` enforces that a release candidate staged matching images before publication.
+If no matching passing release candidate exists at that commit, or if the GitHub API query fails, the final tag falls back to the full validation run.
+
+CI keeps a run's bundles for 7 days; after that, staging names the missing platforms.
+Rerun all of the push run's jobs, which GitHub allows for 30 days, and rerun the staging workflow once it passes:
 
 ```sh
-gh run list --workflow rust.yml --commit <full commit hash> --status success
+gh run rerun <run-id>
 ```
 
-Without such a run, staging fails before it pushes release images or drafts the release, and names the missing platforms.
-Run CI / Bundle at the tag, and rerun the staging workflow once it passes:
+### Signing
+
+Staging signs a platform's executables only when a repository administrator lists the platform in the `RELEASE_SIGNING` repository variable, such as `windows_amd64`.
+A job's `if:` can't read an environment's variables, so the repository variable turns signing on; the signing jobs run in the `release-signing` environment and read its variables.
+
+| Platform | Signing job |
+|---|---|
+| `windows_amd64` | Signs the programs the [inventory](#program-inventory) assigns to NVIDIA on Windows through Azure Artifact Signing, and checks them and the Helm provider's HashiCorp signature with `signtool verify /pa /all /tw`. Needs the environment's `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `AZURE_ARTIFACT_SIGNING_ENDPOINT`, `AZURE_ARTIFACT_SIGNING_ACCOUNT`, and `AZURE_ARTIFACT_SIGNING_PROFILE` variables. |
+| `darwin_arm64` | Signs the programs the [inventory](#program-inventory) assigns to NVIDIA through 3S, each with its own identifier, `com.nvidia.nemoclaw.<program>`, without a provider's `_v<version>` suffix. When the `MACOS_NOTARIZATION` repository variable is `true`, notarizes them with the environment's `APPLE_NOTARY_ID` and `APPLE_NOTARY_PASSWORD` secrets: an Apple ID on the team in `APPLE_TEAM_ID` and its app-specific password. Checks that every program is signed as the inventory assigns, by the Apple team in `APPLE_TEAM_ID` with that identifier or by HashiCorp's team `D38WU7D763` for the Helm provider, and notarized when notarization is on. The 3S job runs outside the environment, so its Vault identity stays bound to the tag. |
+
+Staging puts the signed executables in their bundles with the bundles' file modes, records their new hashes in `manifest.json` with `nemoclaw-build reseal`, and then writes `SHA256SUMS`.
+When a listed platform's signing job fails, staging stops before it drafts the release.
+Staging stops the same way when the [macOS installer](#macos-installer)'s build fails, or its signing when that's on, and when the [Windows installer](#windows-installer)'s build or signing fails while Windows signing is on.
+
+Linux is out of scope for OS code signing: Linux has no publisher check like Gatekeeper or SmartScreen.
+A final release's [attestations](#verifying-provenance) authenticate the Linux archives, as they do the others.
+
+### macOS Installer
+
+Staging also attaches `nemoclaw-<tag>-darwin_arm64.pkg`, which installs the `darwin_arm64` archive's bundle on macOS, as [installing with the macOS installer](../../docs/get-started/install.md#installing-with-the-macos-installer) describes.
+The `macos-installer` job assembles that bundle on `macos-15` as staging does, from the bundle CI checked and the executables `sign-macos` signed, and builds the installer with [`macos-installer.rs`](../../tools/release/macos-installer.rs).
+`SHA256SUMS` lists the installer, the [evidence record](#evidence-record) describes it, and a final release attests it with the archives.
+
+The `sign-macos-installer-3s` job submits the installer to NVIDIA 3S through the same Vault-issued SSA identity and `SIGNING_MACOS` scope as executable signing.
+The helper submits the `.pkg` directly so the service selects package signing with a Developer ID Installer certificate; wrapping it in a ZIP selects application signing.
+No Installer certificate or private key is stored in GitHub.
+The job runs outside the `release-signing` environment so its Vault identity remains bound to the protected release tag.
+Only the trusted security controller's helper runs with SSA access; the installer is treated as data.
+The helper uses private job scratch storage, revokes the Vault token after fetching the SSA credentials, and removes scratch data when the job ends.
+
+Before setting the `MACOS_INSTALLER_SIGNING` repository variable to `true`, the runner administrator must update both admission checks on the dedicated signing host:
+
+- Compile the merged `tools/release/macos-signing.rs` as the root-owned `/opt/nemoclaw-signing/bin/macos-signing` admission helper.
+- Add `sign-macos-installer-3s` alongside `sign-macos-3s` in the root-owned `runner-admission.py` job allowlist. Preserve its Worker termination on denial and the Vault authorization check.
+
+Keep the existing protected-tag Vault claims and read-only SSA policy.
+A PR job must not be admitted to validate signing.
+The release controller revision must include the package-signing helper before the first signed installer run.
+
+The hosted-Mac `sign-macos-installer` job checks the returned Developer ID Installer identity against `APPLE_TEAM_ID`, notarizes with the existing `release-signing` environment's `APPLE_NOTARY_ID` and `APPLE_NOTARY_PASSWORD` secrets, and staples the ticket.
+It checks the final package with `pkgutil --check-signature`, `spctl --assess --type install`, and `xcrun stapler validate` before staging accepts it.
+Its temporary notary keychain is deleted when the job ends.
+
+While `MACOS_INSTALLER_SIGNING` is not `true`, both jobs are skipped: a release candidate's private draft attaches the unsigned installer, and a final release attaches none.
+To stop installer signing, set the variable to anything else.
+
+### Windows Installer
+
+When `windows_amd64` is signed, staging also attaches `nemoclaw-<tag>-windows_amd64.msi`, a per-user Windows Installer package of the `windows_amd64` archive's bundle, as [installing with the Windows installer](../../docs/get-started/install.md#installing-with-the-windows-installer) describes.
+The `windows-installer-bundle` job assembles that bundle on `ubuntu-24.04` as staging does, from the bundle CI checked and the executables `sign-windows` signed.
+The `windows-installer` job builds the installer from it on `windows-2025` with WiX Toolset v5 and [`windows-installer.rs`](../../tools/release/windows-installer.rs) from [its sources](../../tools/release/windows-installer/README.md).
+It runs in the `release-signing` environment from the v1 controller's checkout, so a change to the installer's sources reaches a release once it merges to `v1`; the bundle is data, which the helper reads but never runs.
+It refuses a bundle whose version isn't the tag's, signs the installer through Azure Artifact Signing with the profile that signs the executables, and checks it with `signtool verify /pa /all /tw`.
+`SHA256SUMS` lists the installer, the [evidence record](#evidence-record) describes it, and a final release attests it with the archives.
+
+Without Windows signing, both jobs are skipped and the release attaches no Windows installer, including a final release staged under `RELEASE_UNSIGNED_EXCEPTION`: an unsigned installer would meet SmartScreen's warning, and the archive serves the same bundle.
+
+The package's UpgradeCode never changes, so each installer replaces the installed version.
+Windows Installer compares only `MAJOR.MINOR.BUILD`, each at most 255, 255, and 65535, and has no prerelease part, so the package version is `MAJOR.MINOR.(PATCH × 1000 + RANK)`: `RANK` is 999 for a final release, `N` for `rc.N` and the CI builds after it, and 0 otherwise.
+For example, `v0.1.0-rc.12` is `0.1.12` and `v0.1.0` is `0.1.999`.
+The helper refuses a version it can't order: a patch above 64, or a candidate above 998.
+The product name carries the bundle's own version, which **Settings** > **Apps** shows beside the package version.
+
+When CI / Bundle selects the installer checks, `E2E installer` builds the package from the Windows bundle, then installs it on the runner, checks that a failed upgrade restores it, upgrades it, refuses a downgrade, and uninstalls it; see [its sources](../../tools/release/windows-installer/README.md#testing-the-package).
+
+
+### Final Releases Require Signing
+
+A final release's tag has no prerelease suffix such as `-rc1`.
+Its `darwin_arm64` and `windows_amd64` executables must be signed: `RELEASE_SIGNING` must list both platforms, and both signing jobs must pass.
+Otherwise staging fails after packing the archives, before it pushes release images or drafts the release, and names the unsigned platforms.
+Release candidates may stay unsigned.
+A final release's macOS installer must be signed and notarized, and its Windows installer signed; a final release attaches neither unsigned.
+Until the macOS signing step lands, a final release needs the exception below.
+
+The only exception is the `RELEASE_UNSIGNED_EXCEPTION` repository variable, set to `<tag>:<reason>`, such as `v0.1.0:<reason>`.
+It applies only to the tag it names and needs a reason.
+Under it, staging publishes the unsigned platforms' archives, and the draft's notes name them and give the reason.
+
+[`record-cli-signing.sh`](../../.github/scripts/record-cli-signing.sh) enforces the signing rule, verifies `SHA256SUMS`, and writes the release notes' signing summary.
+Downstream compliance checks (including nSpect) read the signed release artifacts, `SHA256SUMS`, GitHub build provenance attestations, and workflow logs directly; staging does not attach a separate `release-evidence.json` summary file.
+
+### Program Inventory
+
+Each bundle holds these programs; everything else in it is data: `manifest.json`, the configuration schema, and licenses.
+
+| Program | Bundle path | Built by | Upstream provenance | macOS signature | Windows signature |
+|---|---|---|---|---|---|
+| `nemoclaw` | `bin/` | NVIDIA, from this repository | Not applicable | NVIDIA | NVIDIA |
+| NemoClaw providers `openshell`, `fabric`, `vllm`, `ollama`, `host` | `providers/nvidia.github.io/nemoclaw/` | NVIDIA, from this repository | Not applicable | NVIDIA | NVIDIA |
+| OpenTofu 1.13.11, `tofu` | `libexec/` | OpenTofu | `SHA256SUMS` and each archive have GPG and Sigstore cosign signatures. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
+| Docker provider 4.7.0, `kreuzwerker/docker` | `providers/registry.opentofu.org/kreuzwerker/docker/` | kreuzwerker | `SHA256SUMS` is GPG-signed with key `F31236BA85096E3AE22A8C660DCE698927DAF8EC`. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
+| Helm provider 3.3.0, `hashicorp/helm` | `providers/registry.opentofu.org/hashicorp/helm/` | HashiCorp | `SHA256SUMS` is GPG-signed with key `C874011F0AB405110D02105534365D9472D7468F`. | HashiCorp's Developer ID, team `D38WU7D763`, notarized | HashiCorp's timestamped Authenticode signature |
+
+The build checks each upstream archive against its SHA-256 pin in [`versions.json`](../../versions.json); the Docker and Helm provider pins were checked against their GPG-signed `SHA256SUMS` when they were set.
+The upstream signature details were read from the release files for these versions.
+
+The last two columns are the [signing decision](https://github.com/NVIDIA/NemoClaw/issues/14621): NVIDIA signs the programs it builds on both platforms, and the Helm provider keeps HashiCorp's signatures.
+On macOS, extracting a browser download quarantines every program, and Gatekeeper checks each quarantined program NemoClaw starts, so ad hoc signed programs stall; NVIDIA therefore signs OpenTofu and the Docker provider there too.
+Signing them needs Product Security's approval, after their upstream provenance is checked and they are scanned.
+On Windows, SmartScreen doesn't check programs that another program starts, so OpenTofu and the Docker provider stay unsigned; whether Smart App Control accepts them still needs a Windows host ([#14639](https://github.com/NVIDIA/NemoClaw/issues/14639)).
+
+[`signing-inventory.sh`](../../.github/scripts/signing-inventory.sh) holds this decision: the signing jobs select programs through it, and it fails on a program it doesn't classify, so a new program needs a decision before it can ship.
+
+## Support Matrix and Known Issues
+
+Each release's notes open with a support matrix and a link to its known issues in [Current Limits](../../docs/resources/limits.md), from [`.github/RELEASE_SUPPORT.md`](../../.github/RELEASE_SUPPORT.md) at the tag.
+`nemoclaw-build release-notes --tag <tag>` renders the file: it drops the comments and points each repository link at the tag.
+It fails when a link's file or anchor is missing at the tag, or when the file has no table or no link to Current Limits; staging then fails before it drafts the release.
+Preview the section from a checkout of the commit you plan to tag:
 
 ```sh
-gh workflow run rust.yml --ref v0.1.0-rc1
+cargo run --locked -q -p nemoclaw-build -- release-notes --tag v0.1.1
 ```
 
-## Test a Staged Release
+Before tagging a release, update the file to describe that release: what it ships, the runs recorded with its artifacts, such as a first reply from its archive and images, and what the [live tests in CI](release-candidates.md#support-matrix) cover.
+Keep each claim within that evidence, and name the version it covers, so the matrix stays true when a later release is staged before the file is updated.
+Record a release candidate's results in the file before pushing the final tag, and check the rendered table and its links in the draft.
+
+Before it publishes a final release, the workflow renders the section again with the trusted controller, from the tag's files, and fails when the draft's notes don't contain it, such as after a hand edit changed it.
+Rerunning the staging workflow restores the notes.
+
+## Version Pins
+
+Staging attaches `version-pins.json`, which `nemoclaw-build release-pins` writes from the tag's `versions.json` and the images staging pushed, in the format that [compatibility](../../docs/reference/compatibility.md#using-one-release-together) describes.
+The command selects the components a deployment uses and leaves out what only builds and tests NemoClaw: Rust, Protocol Buffers, cargo-nextest, kind and its node image, and the OpenShell CLI.
+A component added to `versions.json` is listed only after `release-pins` selects it, and the command fails when a selected component is missing or isn't pinned by digest or checksum.
+
+Before it publishes a final release, the workflow writes the pins again with the trusted controller, from the tag's `versions.json` and the `inventory.json` that staging recorded, and fails when the draft's `version-pins.json` differs.
+
+Before anything is signed or packaged, the preflight job runs that command, [`release-pins.sh`](../../.github/scripts/release-pins.sh), with the trusted controller in a fresh checkout.
+It joins the agent and proxy images' platforms as staging will, without pushing them, exports each agent image's metadata, and writes the pins under the final tag, so a release candidate runs the final release's command too.
+It leaves out the runtime images, which are built at the tag while the release is signed and only add pins by digest.
+When the preflight fails, nothing is signed, packaged, or staged; its run summary records the controller, the candidate, the image source, the final tag, and the checksums of what it checked.
+Staging stops before it drafts unless the images and metadata it joins, and its other inputs, are the ones the preflight checked; rerun all of the release's jobs after they change.
+
+## Testing a Staged Release
 
 Use [image assessment](image-assessment.md) to evaluate the saved SPDX inventories.
 Local assessment does not authorize publication.
 
 Deploy with the CLI archive for your platform and the digests the draft lists.
-Docker deployments pull private images through `spec.registries`; Kubernetes deployments use `imagePullSecrets`.
+Docker deployments pull private images through `spec.registries`; Kubernetes deployments use pull Secrets named in `image_pull_secrets` in the `openshell.drivers.kubernetes` table of `spec.gateway.config`.
 
-## Publish
+## Publishing
 
-Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and packages stay private.
-The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and every image's [provenance](#verify-provenance) is attested.
-Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag.
+Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and candidate images stay private in `v1-ci` and `v1/<image>` packages are untouched.
+The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, its notes carry the tag's [support matrix](#support-matrix-and-known-issues), the [security assessment](image-assessment.md#hosted-enforcement) passes, the staged digests in `v1-ci` are unchanged, the `promote` job copies those exact verified digests into existing `v1/<image>:<tag>` packages and confirms them with `release-verify-promotion`, and the [provenance](#verifying-provenance) of every promoted image, CLI archive, and `SHA256SUMS` is attested.
+Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag; they never run promotion, attestation, or publication.
 Publishing a draft by hand and package-administrator privileges bypass the workflow.
-An administrator handles package visibility changes; making a package public cannot be undone.
+An administrator handles package visibility changes for newly added `v1/<image>` packages; making a package public cannot be undone, and already-public stable packages stay public across subsequent release candidates and final promotions.
 Before pushing a final tag, complete the [license review](image-licenses.md) of every image the release publishes.
 
-## Verify Provenance
+## Verifying Provenance
 
 A final release attests each image index's build provenance with a GitHub artifact attestation before it publishes the draft.
 The attestation is signed through Sigstore's public-good instance, whose log is public, so release candidates get none.
@@ -97,9 +247,19 @@ Add `--bundle-from-oci` to read the attestation from the registry instead of Git
 While the packages are internal, sign in with `docker login ghcr.io` first.
 Platform manifests have no attestation of their own: verify the index that lists them.
 
+A final release also attests the build provenance of each CLI archive and of `SHA256SUMS`, for every platform.
+Staging records their digests after it packs the signed executables, and the attestations cover those digests.
+Before it publishes the draft, the workflow downloads the draft's archives and `SHA256SUMS`, verifies each attestation, and adds the output to the [evidence record](#evidence-record).
+Verify a downloaded file the same way:
+
+```sh
+gh attestation verify nemoclaw-<tag>-<platform>.tar.gz --owner NVIDIA
+gh attestation verify SHA256SUMS --owner NVIDIA
+```
+
 ## SBOM Assets
 
-Each image is scanned by the job that pushes it, with Syft 1.57.1: the image workflow scans each agent and proxy image it pushes on `v1`, and staging's runtime jobs scan the vLLM and Ollama images they build.
+Each image is scanned by the job that pushes it, with Syft 1.57.1: the image workflow scans each agent and proxy image it pushes on `v1`, and staging's runtime jobs scan the vLLM, Ollama, and llama.cpp images they build.
 Each scan reads the pushed platform manifest from the registry, so the SPDX document's subject is that manifest's digest; `v1-ci` keeps the document as `sbom-DIGEST`, and an unchanged image is never scanned again.
 Staging copies each release platform's document from there.
 It scans an image only when no recorded document names its digest, and records the result.

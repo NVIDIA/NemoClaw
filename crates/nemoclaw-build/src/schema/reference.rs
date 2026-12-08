@@ -18,6 +18,7 @@ pub fn render_reference(schema: &Value) -> Result<String, String> {
         "<!-- Generated from the SDK schema. Edit Rust field descriptions and constraints, then run cargo run --locked -p nemoclaw-build -- schema. -->\n\n",
         "This reference and the [JSON Schema](../../schemas/nemoclaw-v1alpha1.schema.json) describe authored YAML for this source revision.\n",
         "See [schema maintenance](../../internal-docs/contributing/configuration-schema.md) for generation and validation commands.\n\n",
+        "Types are grouped by the part of the deployment they configure and listed by name within each group.\n",
         "Paths use `[]` for an array element and `{key}` for a map entry.\n",
         "Required fields must appear when their containing object is present; conditional requirements are stated in the table or description.\n",
         "An optional object can contain required fields if you choose to declare it.\n",
@@ -38,28 +39,144 @@ pub fn render_reference(schema: &Value) -> Result<String, String> {
         .unwrap();
     }
     output.push('\n');
-    section(
-        &mut output,
-        "Document",
-        schema,
-        &["document root".into()].into_iter().collect(),
-    )?;
+    let root = ["document root".to_owned()].into_iter().collect();
+    let mut groups = BTreeMap::<Concern, Vec<(&str, &Value, &BTreeSet<String>)>>::new();
+    groups
+        .entry(Concern::Document)
+        .or_default()
+        .push(("Document", schema, &root));
     for (name, definition) in schema["$defs"]
         .as_object()
         .ok_or("schema lacks definitions")?
     {
-        section(
-            &mut output,
-            name,
-            definition,
-            paths
-                .get(name)
-                .ok_or_else(|| format!("unreachable schema definition: {name}"))?,
-        )?;
+        let paths = paths
+            .get(name)
+            .ok_or_else(|| format!("unreachable schema definition: {name}"))?;
+        groups
+            .entry(concern(paths)?)
+            .or_default()
+            .push((name, definition, paths));
+    }
+    for (concern, types) in groups {
+        writeln!(
+            output,
+            "## {}\n\n{}\n",
+            concern.heading(),
+            concern.summary()
+        )
+        .unwrap();
+        if !concern.fields().is_empty() {
+            let fields = concern
+                .fields()
+                .iter()
+                .map(|field| format!("`{field}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(
+                output,
+                "Reached through these fields of `spec` or a sandbox: {fields}.\n"
+            )
+            .unwrap();
+        }
+        for (name, definition, paths) in types {
+            section(&mut output, name, definition, paths)?;
+        }
     }
     output.truncate(output.trim_end().len());
     output.push('\n');
     Ok(output)
+}
+
+/// The part of a deployment a type configures, which groups its reference section.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Concern {
+    Document,
+    Infrastructure,
+    Agent,
+    Runtime,
+    Shared,
+}
+
+impl Concern {
+    /// The fields under `spec` or under a sandbox whose types belong here.
+    fn fields(self) -> &'static [&'static str] {
+        match self {
+            Self::Infrastructure => &["gateway", "services", "registries", "inferenceProviders"],
+            Self::Agent => &[
+                "agent",
+                "inferences",
+                "integrations",
+                "policies",
+                "grants",
+                "network",
+            ],
+            Self::Runtime => &["harnesses", "harness", "image", "serviceExposures"],
+            Self::Document | Self::Shared => &[],
+        }
+    }
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Document => "Document Structure",
+            Self::Infrastructure => "Infrastructure Inputs",
+            Self::Agent => "Agent Definition",
+            Self::Runtime => "Runtime Settings",
+            Self::Shared => "Shared Types",
+        }
+    }
+
+    fn summary(self) -> &'static str {
+        match self {
+            Self::Document => {
+                "The document, its metadata and spec, and each sandbox, which combines settings from the three groups below."
+            }
+            Self::Infrastructure => {
+                "The gateway, managed services, image registries, and inference providers a deployment uses."
+            }
+            Self::Agent => {
+                "Each agent with its inference choices and integrations, and the network policy and grants that apply to its sandbox."
+            }
+            Self::Runtime => {
+                "How each sandbox runs its agent: the Fabric harness, the agent image, and the sandbox services the gateway exposes."
+            }
+            Self::Shared => "Types used by fields in more than one of the groups above.",
+        }
+    }
+}
+
+/// The group of a type reached at `path`, decided by the path's first field
+/// under `spec` or under a sandbox; the document, `spec`, and each sandbox
+/// themselves are its structure.
+fn path_concern(path: &str) -> Result<Concern, String> {
+    let mut fields = path.split('.').map(|field| field.trim_end_matches("[]"));
+    if fields.next() != Some("spec") {
+        return Ok(Concern::Document);
+    }
+    let mut field = fields.next();
+    if field == Some("sandboxes") {
+        field = fields.nth(1);
+    }
+    let Some(field) = field else {
+        return Ok(Concern::Document);
+    };
+    [Concern::Infrastructure, Concern::Agent, Concern::Runtime]
+        .into_iter()
+        .find(|concern| concern.fields().contains(&field))
+        .ok_or_else(|| {
+            format!("{path} is reached through {field}, which belongs to no reference group; add it to Concern::fields")
+        })
+}
+
+/// A type reached from more than one group is listed once, under shared types.
+fn concern(paths: &BTreeSet<String>) -> Result<Concern, String> {
+    let mut concerns = paths
+        .iter()
+        .map(|path| path_concern(path))
+        .collect::<Result<BTreeSet<_>, _>>()?;
+    Ok(match concerns.pop_first() {
+        Some(only) if concerns.is_empty() => only,
+        _ => Concern::Shared,
+    })
 }
 
 fn description<'a>(schema: &'a Value, path: &str) -> Result<&'a str, String> {
@@ -75,7 +192,7 @@ fn section(
     schema: &Value,
     paths: &BTreeSet<String>,
 ) -> Result<(), String> {
-    writeln!(output, "## {name}\n").unwrap();
+    writeln!(output, "### {name}\n").unwrap();
     writeln!(output, "{}\n", description(schema, name)?).unwrap();
     writeln!(output, "Guide: {}.\n", guide(name)).unwrap();
     output.push_str("Paths:\n\n");
@@ -94,7 +211,7 @@ fn section(
                     if variant.get("properties").is_some() {
                         writeln!(
                             output,
-                            "### Alternative {}\n\n{}\n",
+                            "#### Alternative {}\n\n{}\n",
                             index + 1,
                             description(variant, name)?
                         )
@@ -224,7 +341,7 @@ fn guide(name: &str) -> &'static str {
             "[Sandbox policy](../security/sandbox-network.md)"
         }
         "PolicyAuthority" | "ApfPolicyAuthority" | "InterceptorTls" => {
-            "[Let APF author sandbox policy](../build-deploy/usage.md#let-apf-author-sandbox-policy)"
+            "[Letting APF author sandbox policy](../build-deploy/usage.md#letting-apf-author-sandbox-policy)"
         }
         name if name.starts_with("Policy") => "[Sandbox policy](../security/sandbox-network.md)",
         "InlineRecipe" | "Compatibility" | "Tool" | "Resources" | "Settings" | "Compilation"
@@ -237,16 +354,16 @@ fn guide(name: &str) -> &'static str {
             "[Managed models](../agents-inference/models.md)"
         }
         "ServiceContainer" | "ServiceUpdatePolicy" => {
-            "[Container limits and update policy](../agents-inference/inference.md#set-container-limits-and-update-policy)"
+            "[Container limits and update policy](../agents-inference/inference.md#setting-container-limits-and-update-policy)"
         }
         "OllamaModel" | "OllamaServing" | "OllamaMemory" => {
-            "[Managed Ollama](../agents-inference/inference.md#run-managed-ollama)"
+            "[Managed Ollama](../agents-inference/inference.md#running-managed-ollama)"
         }
         "ExternalOllama" | "ExternalOllamaModel" => {
-            "[External Ollama through a managed proxy](../agents-inference/inference.md#use-external-ollama-through-a-managed-proxy)"
+            "[External Ollama through a managed proxy](../agents-inference/inference.md#using-external-ollama-through-a-managed-proxy)"
         }
         "ServiceAuthentication" => {
-            "[Managed vLLM authentication](../agents-inference/inference.md#authenticate-a-managed-vllm-service)"
+            "[Managed vLLM authentication](../agents-inference/inference.md#authenticating-a-managed-vllm-service)"
         }
         "InferenceProvider"
         | "InlineInferenceProvider"
@@ -262,7 +379,7 @@ fn guide(name: &str) -> &'static str {
             "[Agent runtimes](../agents-inference/agents.md)"
         }
         "ServiceExposure" | "AuthorizationMode" => {
-            "[Agent interfaces](../agents-inference/interfaces.md#expose-a-service-through-the-gateway)"
+            "[Agent interfaces](../agents-inference/interfaces.md#exposing-a-service-through-the-gateway)"
         }
         "ImagePullPolicy" => {
             "[Container image downloads](../build-deploy/usage.md#control-container-image-downloads)"
@@ -307,6 +424,28 @@ fn input_type(schema: &Value) -> String {
         .to_owned()
 }
 
+/// Whether a bound only restates the range of a 64-bit integer type, which no
+/// reader needs. A narrower type's limit can be a real bound, such as a port's
+/// 65535, and an unsigned type's minimum of 0 says that negatives are rejected.
+fn type_bound(schema: &Value, key: &str, value: &Value) -> bool {
+    let Some((low, high)) = schema["format"]
+        .as_str()
+        .filter(|format| ["int64", "uint64", "int", "uint"].contains(format))
+        .and_then(nemoclaw_sdk::config::schema::integer_range)
+    else {
+        return false;
+    };
+    let value = value
+        .as_i64()
+        .map(i128::from)
+        .or_else(|| value.as_u64().map(i128::from));
+    match key {
+        "maximum" => value == Some(high),
+        "minimum" => low != 0 && value == Some(low),
+        _ => false,
+    }
+}
+
 fn constraints(schema: &Value) -> String {
     let mut parts = Vec::new();
     if let Some(value) = schema.get("const") {
@@ -334,7 +473,9 @@ fn constraints(schema: &Value) -> String {
         ("minProperties", "minimum entries"),
         ("maxProperties", "maximum entries"),
     ] {
-        if let Some(value) = schema.get(key) {
+        if let Some(value) = schema.get(key)
+            && !type_bound(schema, key, value)
+        {
             parts.push(format!("{label} {value}"));
         }
     }
@@ -444,6 +585,80 @@ mod tests {
         }
     }
 
+    /// Each type section's name with the group heading above it.
+    fn groups(markdown: &str) -> BTreeMap<&str, &str> {
+        let mut group = "";
+        let mut sections = BTreeMap::new();
+        for line in markdown.lines() {
+            if let Some(heading) = line.strip_prefix("## ") {
+                group = heading;
+            } else if let Some(name) = line.strip_prefix("### ") {
+                sections.insert(name, group);
+            }
+        }
+        sections
+    }
+
+    fn deployment(spec: Value, definitions: Value) -> Value {
+        let mut definitions = definitions;
+        definitions["Spec"] = json!({"type":"object", "description":"Deployment settings.",
+            "properties":spec});
+        schema(
+            json!({"spec":{"description":"Deployment settings.", "$ref":"#/$defs/Spec"}}),
+            definitions,
+        )
+    }
+
+    #[test]
+    fn reference_groups_each_type_under_the_concern_of_the_fields_that_reach_it() {
+        let input = deployment(
+            json!({
+                "gateway":{"description":"The gateway.", "$ref":"#/$defs/Gateway"},
+                "inferences":{"type":"object", "description":"Named inferences.",
+                    "additionalProperties":{"$ref":"#/$defs/Inference"}},
+                "sandboxes":{"type":"object", "description":"Named sandboxes.",
+                    "additionalProperties":{"$ref":"#/$defs/Sandbox"}}}),
+            json!({
+                "Gateway":{"type":"object", "description":"Gateway settings.", "properties":{
+                    "token":{"description":"Gateway token.", "$ref":"#/$defs/Secret"}}},
+                "Inference":{"type":"object", "description":"Inference settings.", "properties":{
+                    "key":{"description":"Provider key.", "$ref":"#/$defs/Secret"}}},
+                "Sandbox":{"type":"object", "description":"One sandbox.", "properties":{
+                    "agent":{"description":"The agent.", "$ref":"#/$defs/Agent"},
+                    "harness":{"description":"The harness.", "$ref":"#/$defs/Harness"}}},
+                "Agent":{"type":"object", "description":"Agent settings.", "properties":{
+                    "name":{"type":"string", "description":"Agent name."}}},
+                "Harness":{"type":"string", "description":"Harness implementation."},
+                "Secret":{"type":"string", "description":"A secret reference."}}),
+        );
+        let markdown = render_reference(&input).unwrap();
+        let groups = groups(&markdown);
+        let group = |name: &str| {
+            *groups
+                .get(name)
+                .unwrap_or_else(|| panic!("no section for {name}:\n{markdown}"))
+        };
+        assert!(group("Gateway").contains("Infrastructure"), "{groups:?}");
+        assert!(group("Inference").contains("Agent"), "{groups:?}");
+        assert_eq!(group("Agent"), group("Inference"), "{groups:?}");
+        assert!(group("Harness").contains("Runtime"), "{groups:?}");
+        assert_eq!(group("Spec"), group("Document"), "{groups:?}");
+        assert_eq!(group("Sandbox"), group("Document"), "{groups:?}");
+        for single in ["Document", "Gateway", "Inference", "Harness"] {
+            assert_ne!(group("Secret"), group(single), "{groups:?}");
+        }
+    }
+
+    #[test]
+    fn reference_rejects_a_spec_field_without_a_concern() {
+        let input = deployment(
+            json!({"widgets":{"description":"Widgets.", "$ref":"#/$defs/Widget"}}),
+            json!({"Widget":{"type":"string", "description":"A widget."}}),
+        );
+        let error = render_reference(&input).unwrap_err();
+        assert!(error.contains("spec.widgets"), "{error}");
+    }
+
     #[test]
     fn reference_follows_named_values_through_arrays_and_maps() {
         let input = schema(
@@ -492,6 +707,28 @@ mod tests {
             "string"
         );
         assert!(constraints(&json!({"oneOf":[{"type":"object"},{"type":"array"}]})).is_empty());
+    }
+
+    #[test]
+    fn only_64_bit_type_limits_are_left_out_of_constraints() {
+        assert_eq!(
+            constraints(
+                &json!({"type":"integer", "format":"uint64", "minimum":0, "maximum":u64::MAX})
+            ),
+            "minimum 0"
+        );
+        assert_eq!(
+            constraints(
+                &json!({"type":"integer", "format":"int64", "minimum":i64::MIN, "maximum":12})
+            ),
+            "maximum 12"
+        );
+        assert_eq!(
+            constraints(
+                &json!({"type":"integer", "format":"uint16", "minimum":1024, "maximum":u16::MAX})
+            ),
+            "minimum 1024; maximum 65535"
+        );
     }
 
     #[test]

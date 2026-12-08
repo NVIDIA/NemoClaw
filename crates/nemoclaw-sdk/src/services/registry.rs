@@ -38,6 +38,10 @@ pub enum ServiceDefinition {
     OllamaProxy(OllamaProxy),
     /// Managed vLLM runtime and immutable model snapshot.
     Vllm(Box<installers::vllm::Service>),
+    /// Managed llama.cpp runtime and immutable GGUF.
+    LlamaCpp(Box<installers::llama_cpp::Service>),
+    /// Native vLLM-backed NIM behind a private Docker network and route filter.
+    Nim(Box<installers::nim::Service>),
     /// Image-owned container with explicit launch settings and bounded readiness.
     Container(Box<installers::container::Service>),
 }
@@ -58,13 +62,13 @@ pub struct ResourceSchema {
 }
 
 /// Managed Kubernetes resource fields: the cluster target and identity, the
-/// environment list as JSON, and the observed reconciliation.
-const KUBERNETES_FIELDS: [&str; 12] = [
+/// environment list as JSON, and the observed reconciliation. Each command
+/// forwards a free local port to the gateway, so none names an endpoint.
+const KUBERNETES_FIELDS: [&str; 11] = [
     "name",
     "owner",
     "generation",
     "compute_driver",
-    "endpoint",
     "kubeconfig_env",
     "context",
     "namespace",
@@ -73,12 +77,11 @@ const KUBERNETES_FIELDS: [&str; 12] = [
     crate::kubernetes::OIDC_FIELD,
     "running",
 ];
-const KUBERNETES_AUTH_FIELDS: [&str; 13] = [
+const KUBERNETES_AUTH_FIELDS: [&str; 12] = [
     "name",
     "owner",
     "generation",
     "compute_driver",
-    "endpoint",
     "kubeconfig_env",
     "context",
     "namespace",
@@ -151,6 +154,33 @@ pub(crate) fn constrain_schema(
 ) {
     installers::ollama::constrain_schema(defs, normalized);
     installers::vllm::schema::constrain(defs, normalized);
+    nemoclaw_runtime::llama_cpp::schema::constrain(defs);
+    let llama = defs["ServiceDefinition"]["oneOf"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| v["properties"]["kind"]["const"] == "llamaCpp")
+        .unwrap();
+    crate::config::schema::validation::property(
+        llama,
+        "image",
+        serde_json::json!({"pattern":crate::config::constraints::IMAGE}),
+    );
+    llama["dependentRequired"] =
+        serde_json::json!({"placement":["publication"],"publication":["placement"]});
+    let nim = defs["ServiceDefinition"]["oneOf"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|v| v["properties"]["kind"]["const"] == "nim")
+        .unwrap();
+    crate::config::schema::validation::property(
+        nim,
+        "image",
+        serde_json::json!({"pattern":crate::config::constraints::IMAGE}),
+    );
+    nim["dependentRequired"] =
+        serde_json::json!({"placement":["publication"],"publication":["placement"]});
     installers::container::constrain_schema(defs);
     for service in defs["ServiceDefinition"]["oneOf"].as_array_mut().unwrap() {
         crate::config::schema::validation::property(
@@ -170,7 +200,7 @@ pub(crate) fn constrain_schema(
         );
         if matches!(
             service["properties"]["kind"]["const"].as_str(),
-            Some("vllm" | "ollama")
+            Some("vllm" | "ollama" | "llamaCpp" | "nim")
         ) {
             crate::config::schema::validation::property(
                 service,
@@ -187,6 +217,8 @@ impl ServiceDefinition {
         match self {
             Self::Ollama(service) => Some(service.update_policy),
             Self::Vllm(service) => Some(service.update_policy),
+            Self::LlamaCpp(service) => Some(service.update_policy),
+            Self::Nim(service) => Some(service.update_policy),
             Self::OllamaProxy(_) | Self::Container(_) => None,
         }
     }
@@ -196,13 +228,17 @@ impl ServiceDefinition {
         match self {
             Self::Ollama(_) => Some(installers::ollama::service_address(name)),
             Self::Vllm(_) => Some(installers::vllm::service_address(name)),
+            Self::LlamaCpp(_) => Some(installers::llama_cpp::service_address(name)),
+            Self::Nim(_) => Some(installers::nim::service_address(name)),
             Self::OllamaProxy(_) | Self::Container(_) => None,
         }
     }
 
     fn stage(&self) -> InstallStage {
         match self {
-            Self::Ollama(_) | Self::Vllm(_) => InstallStage::Runtime,
+            Self::Ollama(_) | Self::Vllm(_) | Self::LlamaCpp(_) | Self::Nim(_) => {
+                InstallStage::Runtime
+            }
             Self::OllamaProxy(_) | Self::Container(_) => InstallStage::Deployment,
         }
     }
@@ -212,6 +248,8 @@ impl ServiceDefinition {
             Self::Ollama(service) => service.validate(),
             Self::OllamaProxy(service) => service.validate_definition(),
             Self::Vllm(service) => service.validate(),
+            Self::LlamaCpp(service) => service.validate(),
+            Self::Nim(service) => service.validate(),
             Self::Container(service) => service.validate(),
         }
     }
@@ -222,6 +260,8 @@ impl ServiceDefinition {
                 installers::container::Service::gateway(document)?;
                 return Ok(());
             }
+            Self::LlamaCpp(service) => (service.container.as_ref(), 0),
+            Self::Nim(service) => (service.container.as_ref(), 0),
             Self::Vllm(service) => (
                 service.container.as_ref(),
                 service
@@ -234,13 +274,15 @@ impl ServiceDefinition {
         };
         installers::container::ServiceContainer::validate_memory(container, preparation_memory)?;
         let gateway = &document.spec.gateway;
-        let local_docker = gateway.as_managed().is_some_and(|gateway| {
-            gateway.engine.starts_with("unix:///")
-                && crate::config::validate_engine_endpoint(&gateway.engine).is_ok()
-        }) && gateway.runtime().provider == ComputeDriver::Docker;
+        let local_docker = gateway
+            .as_managed()
+            .is_some_and(|gateway| crate::config::engine_socket(gateway.engine()).is_some())
+            && gateway.compute_driver() == ComputeDriver::Docker;
         let (placement, package) = match self {
             Self::Ollama(service) => (service.published_placement()?, "Ollama"),
             Self::Vllm(service) => (service.published_placement()?, "vLLM"),
+            Self::LlamaCpp(service) => (service.published_placement()?, "llama.cpp"),
+            Self::Nim(service) => (service.published_placement()?, "NIM"),
             Self::OllamaProxy(service) => {
                 return crate::config::validation::require(
                     local_docker || service.engine.is_some(),
@@ -251,7 +293,11 @@ impl ServiceDefinition {
         };
         crate::config::validation::require(
             placement.is_some() || local_docker,
-            if package == "Ollama" {
+            if package == "NIM" {
+                "NIM requires the managed gateway Docker engine or explicit placement"
+            } else if package == "llama.cpp" {
+                "llama.cpp requires the managed gateway Docker engine or explicit placement"
+            } else if package == "Ollama" {
                 "Ollama requires the managed gateway Docker engine or explicit placement"
             } else {
                 "vLLM requires the managed gateway Docker engine or explicit placement"
@@ -264,8 +310,8 @@ impl ServiceDefinition {
         if let Self::Container(service) = self {
             let gateway = gateway.managed()?;
             return Ok(Some(NetworkAllocation {
-                engine: gateway.engine.clone(),
-                network_cidr: gateway.network_cidr.clone(),
+                engine: gateway.engine().to_owned(),
+                network_cidr: gateway.network_cidr().to_owned(),
                 bind_address: service
                     .publication
                     .as_ref()
@@ -279,6 +325,14 @@ impl ServiceDefinition {
         let (placement, port) = match self {
             Self::Ollama(service) => (service.published_placement()?, service.serving.port),
             Self::Vllm(service) => (service.published_placement()?, service.serving.port),
+            Self::LlamaCpp(service) => (
+                service.published_placement()?,
+                i64::from(service.serving.port),
+            ),
+            Self::Nim(service) => (
+                service.published_placement()?,
+                i64::from(service.serving.port),
+            ),
             Self::OllamaProxy(_) => return Ok(None),
             Self::Container(_) => unreachable!(),
         };
@@ -303,6 +357,8 @@ impl Installer for ServiceDefinition {
             Self::Ollama(service) => service.install(document, name, generations),
             Self::OllamaProxy(service) => service.install(document, name, generations),
             Self::Vllm(service) => service.install(document, name, generations),
+            Self::LlamaCpp(service) => service.install(document, name, generations),
+            Self::Nim(service) => service.install(document, name, generations),
             Self::Container(service) => service.install(document, name, generations),
         }
     }
@@ -317,6 +373,8 @@ impl Installer for ServiceDefinition {
             Self::Ollama(service) => service.remove(document, name, generations),
             Self::OllamaProxy(service) => service.remove(document, name, generations),
             Self::Vllm(service) => service.remove(document, name, generations),
+            Self::LlamaCpp(service) => service.remove(document, name, generations),
+            Self::Nim(service) => service.remove(document, name, generations),
             Self::Container(service) => service.remove(document, name, generations),
         }
     }
@@ -377,6 +435,28 @@ impl ServiceDefinition {
                 requires_authentication: service.authentication.is_some(),
                 resource_dependencies: Vec::new(),
             },
+            ServiceDefinition::LlamaCpp(service) => ResolvedInference {
+                endpoint: super::placement::ResolvedPlacement::resolve(
+                    service.published_placement()?,
+                    &document.spec.gateway,
+                    i64::from(service.serving.port),
+                )?
+                .endpoint,
+                served_model: service.served_model().into(),
+                requires_authentication: service.authentication.is_some(),
+                resource_dependencies: Vec::new(),
+            },
+            ServiceDefinition::Nim(service) => ResolvedInference {
+                endpoint: super::placement::ResolvedPlacement::resolve(
+                    service.published_placement()?,
+                    &document.spec.gateway,
+                    i64::from(service.serving.port),
+                )?
+                .endpoint,
+                served_model: service.served_model().into(),
+                requires_authentication: service.authentication.is_some(),
+                resource_dependencies: Vec::new(),
+            },
         })
     }
 
@@ -398,6 +478,14 @@ impl ServiceDefinition {
                 sandbox_runtime == ComputeDriver::Docker || service.placement.is_some(),
                 "vLLM service requires compatible sandbox placement",
             ),
+            ServiceDefinition::LlamaCpp(service) => crate::config::validation::require(
+                sandbox_runtime == ComputeDriver::Docker || service.placement.is_some(),
+                "llama.cpp service requires compatible sandbox placement",
+            ),
+            ServiceDefinition::Nim(service) => crate::config::validation::require(
+                sandbox_runtime == ComputeDriver::Docker || service.placement.is_some(),
+                "NIM service requires compatible sandbox placement",
+            ),
         }
     }
 
@@ -414,6 +502,12 @@ impl ServiceDefinition {
                 .credential_source(document, name, generations)
                 .map(Some),
             ServiceDefinition::Vllm(service) => {
+                service.credential_source(document, name, generations)
+            }
+            ServiceDefinition::LlamaCpp(service) => {
+                service.credential_source(document, name, generations)
+            }
+            ServiceDefinition::Nim(service) => {
                 service.credential_source(document, name, generations)
             }
         }
@@ -448,7 +542,7 @@ pub(crate) fn discovery_engines(document: &Document) -> Result<BTreeSet<String>,
                         .spec
                         .gateway
                         .as_managed()
-                        .map(|gateway| gateway.engine.clone())
+                        .map(|gateway| gateway.engine().to_owned())
                 })
                 .ok_or(ConfigError::new("service engine is not configured"))
         })
@@ -460,6 +554,8 @@ pub(crate) fn defaults(definition: &mut ServiceDefinition) {
         ServiceDefinition::Ollama(service) => {
             service.defaults();
         }
+        ServiceDefinition::LlamaCpp(_) => {}
+        ServiceDefinition::Nim(_) => {}
         ServiceDefinition::OllamaProxy(_) => {}
         ServiceDefinition::Container(_) => {}
         ServiceDefinition::Vllm(service) => {
@@ -481,12 +577,15 @@ fn definition<'a>(
         .get_key_value(name)
         .map(|(name, definition)| Some((name.as_str(), definition)))
         .ok_or_else(|| {
-            crate::config::references::missing_reference(
-                "inferenceProviders.<name>.serviceRef",
+            let error = crate::config::references::missing_reference(
                 "service",
                 name,
                 document.spec.services.keys().map(String::as_str),
-            )
+            );
+            match document.provider_pointer(provider) {
+                Some(pointer) => error.or_at(&format!("{pointer}/serviceRef")),
+                None => error,
+            }
         })
 }
 
@@ -553,16 +652,27 @@ pub(crate) fn has_runtime(document: &Document) -> bool {
 }
 
 pub(crate) fn validate(document: &Document) -> Result<(), ConfigError> {
-    use crate::config::validation::require;
-    for definition in document.spec.services.values() {
-        definition.validate_definition()?;
-        definition.validate_installation(document)?;
+    use crate::config::validation::{Errors, require};
+    // Each service's error names that service, and the others are still
+    // checked. The checks across services rely on every definition's.
+    let mut errors = Errors::default();
+    for (name, definition) in &document.spec.services {
+        errors.check(
+            &format!("/spec/services/{name}"),
+            definition
+                .validate_definition()
+                .and_then(|()| definition.validate_installation(document)),
+        );
     }
+    errors.finish()?;
     let gateway = &document.spec.gateway;
     let mut publications = BTreeSet::new();
     let mut networks = BTreeMap::new();
     if let Gateway::Managed(gateway) = gateway {
-        networks.insert(gateway.engine.clone(), gateway.network_cidr.clone());
+        networks.insert(
+            gateway.engine().to_owned(),
+            gateway.network_cidr().to_owned(),
+        );
     }
     for definition in document.spec.services.values() {
         let Some(allocation) = definition.allocation(gateway)? else {
@@ -583,6 +693,31 @@ pub(crate) fn validate(document: &Document) -> Result<(), ConfigError> {
                 )),
             "managed service publication addresses must be distinct on each engine",
         )?;
+    }
+    let mut backends = BTreeSet::new();
+    for definition in document.spec.services.values() {
+        if let ServiceDefinition::Nim(service) = definition {
+            let allocation = definition.allocation(gateway)?.expect("NIM has placement");
+            let backend = &service.backend_network_cidr;
+            require(
+                networks.get(&allocation.engine) != Some(backend)
+                    && backends.insert((allocation.engine.clone(), backend.clone())),
+                "NIM backend networks must be distinct from gateway, publication and other model networks on each engine",
+            )?;
+            let backend = crate::config::private_network(backend).expect("NIM network validated");
+            for other in document.spec.services.values() {
+                if let Some(publication) = other.allocation(gateway)? {
+                    require(
+                        publication.engine != allocation.engine
+                            || publication
+                                .bind_address
+                                .parse::<std::net::Ipv4Addr>()
+                                .is_ok_and(|ip| !backend.contains(&ip)),
+                        "NIM backend subnet must not contain a service publication host address",
+                    )?;
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -639,7 +774,9 @@ pub(crate) fn generation_kinds(document: &Document) -> Result<Vec<&'static str>,
             ServiceDefinition::OllamaProxy(_) => {
                 kinds.insert(installers::ollama::proxy::PROXY);
             }
-            ServiceDefinition::Vllm(_) => {
+            ServiceDefinition::Vllm(_)
+            | ServiceDefinition::LlamaCpp(_)
+            | ServiceDefinition::Nim(_) => {
                 kinds.insert(installers::vllm::SERVICE_KIND);
             }
             ServiceDefinition::Container(_) => {

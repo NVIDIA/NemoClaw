@@ -1,21 +1,19 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //! Resources that own an OpenShell provider profile and the registration that
-//! imports it: `openshell_api`, `openshell_web_search` and `openshell_inference`.
+//! imports it: `openshell_api` and `openshell_inference`.
 //! They delegate to the profile and registration kinds. Missing profiles are
 //! recreated in place; missing registrations replace the pair. Failed API
 //! creates retain the established profile or registration binding for recovery.
 use nemoclaw_backend::{Backend, Error, Mutation, ObservationError, Row};
-use nemoclaw_openshell::api::MCP_POLICY;
-use nemoclaw_openshell::pairs::{
-    api_rows, inference_provider_type, inference_rows, web_search_rows,
-};
-use nemoclaw_openshell::search::SearchProvider;
+use nemoclaw_openshell::api::{MCP_POLICY, REST_POLICY, Rules};
+use nemoclaw_openshell::pairs::{api_rows, inference_provider_type, inference_rows};
 
-pub(crate) const WEB_SEARCH: &str = "web_search";
+use crate::credential::{self, CREDENTIAL_DIGEST};
+
 pub(crate) const INFERENCE: &str = "inference";
 pub(crate) const API: &str = "api";
-pub(crate) const KINDS: [&str; 3] = [WEB_SEARCH, INFERENCE, API];
+pub(crate) const KINDS: [&str; 2] = [INFERENCE, API];
 const PENDING_PROFILE: &str = "pending-profile:";
 /// The profile half of a credential resource whose profile APF serves.
 pub(crate) const APF_PROFILE: &str = "apf_provider_profile";
@@ -42,7 +40,6 @@ fn value<'a>(row: &'a Row, field: &str) -> &'a str {
 
 fn rows(kind: &str, row: &Row) -> Result<(Row, Row), ObservationError> {
     match kind {
-        WEB_SEARCH => web_search_rows(row),
         INFERENCE => inference_rows(row),
         API => {
             let (mut profile, mut registration) = api_rows(row);
@@ -57,12 +54,15 @@ fn rows(kind: &str, row: &Row) -> Result<(Row, Row), ObservationError> {
     .ok_or(ObservationError::Query)
 }
 
-/// The registration fields an observation reports back to the resource.
+/// The registration fields an observation reports back to the resource. Its
+/// credential variable isn't one: OpenShell keeps a provider's labels when it
+/// updates the provider, so the registration's label names the variable it was
+/// created with, and the resource keeps the variable its state records.
 fn registration_fields(kind: &str) -> &'static [&'static str] {
     match kind {
-        INFERENCE => &["endpoint", "credential_env", "credential_source"],
-        API => &["endpoints_json", "credential_env"],
-        _ => &["credential_env"],
+        INFERENCE => &["endpoint", "credential_source"],
+        API => &["endpoints_json"],
+        _ => &[],
     }
 }
 
@@ -76,13 +76,20 @@ fn registration_marker(kind: &str) -> &'static str {
     }
 }
 
+const BINARIES: &str = "binaries must list the executables allowed to use the provider";
+const INFERENCE_API: &str =
+    "api must be openai-completions, openai-responses, or anthropic-messages";
+const INFERENCE_SERVER: &str = "server must be the ref of an inference server's readiness read";
+
+fn no_binaries(row: &Row) -> bool {
+    value(row, "binaries_json").is_empty() || value(row, "binaries_json") == "[]"
+}
+
 /// Inputs plans require that the schema lists as optional, because an
 /// observation reports them empty when their half of the pair is missing.
 fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
-    if value(desired, "binaries_json").is_empty() || value(desired, "binaries_json") == "[]" {
-        return Err(Error::Conflict(
-            "binaries must list the executables allowed to use the provider",
-        ));
+    if no_binaries(desired) {
+        return Err(Error::Conflict(BINARIES));
     }
     match kind {
         API => {
@@ -93,44 +100,35 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
                         &endpoints,
                         value(desired, "auth_style"),
                         value(desired, "header_name"),
-                        value(desired, MCP_POLICY),
+                        value(desired, "path_template"),
+                        Rules::from_fields(value(desired, MCP_POLICY), value(desired, REST_POLICY))?,
                         value(desired, "sandbox_env"),
                     )
                 })
                 .map_err(|_| Error::Conflict(
-                "API credentials require one or more valid HTTP(S) endpoints and an authentication style. If set, MCP policy requires exactly one endpoint, a canonical endpoint path and rules with at most one tool selector each",
+                "API credentials require one or more valid HTTP(S) or WSS endpoints and an authentication style. Set at most one of mcp and rest, each with exactly one HTTP(S) endpoint: mcp needs a canonical endpoint path and rules with at most one tool selector each; rest needs an endpoint without a path and rules that each name a method and a path",
             ))?;
             if value(desired, "credential_env").is_empty() {
                 return Err(Error::Conflict(
                     "credential_env must name the variable holding the API credential",
                 ));
             }
-            if apf_profile(desired) && !value(desired, MCP_POLICY).is_empty() {
+            if apf_profile(desired)
+                && [MCP_POLICY, REST_POLICY]
+                    .iter()
+                    .any(|policy| !value(desired, policy).is_empty())
+            {
                 return Err(Error::Conflict(
-                    "an API whose profile APF serves must not set an MCP policy: APF's profile sets the endpoint's rules",
-                ));
-            }
-        }
-        WEB_SEARCH => {
-            if SearchProvider::from_name(value(desired, "provider_type")).is_none() {
-                return Err(Error::Conflict("provider_type must be brave or tavily"));
-            }
-            if value(desired, "credential_env").is_empty() {
-                return Err(Error::Conflict(
-                    "credential_env must name the variable that holds the search API key",
+                    "an API whose profile APF serves must not set an mcp or rest policy: APF's profile sets the endpoint's rules",
                 ));
             }
         }
         _ => {
             if inference_provider_type(value(desired, "api")).is_none() {
-                return Err(Error::Conflict(
-                    "api must be openai-completions, openai-responses, or anthropic-messages",
-                ));
+                return Err(Error::Conflict(INFERENCE_API));
             }
             if value(desired, "endpoint").is_empty() {
-                return Err(Error::Conflict(
-                    "server must be the ref of an inference server's readiness read",
-                ));
+                return Err(Error::Conflict(INFERENCE_SERVER));
             }
         }
     }
@@ -139,19 +137,18 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
 
 /// Validate endpoint and authentication even when the workspace or gateway
 /// depends on an object that OpenTofu has not created yet.
-pub(crate) fn validate_api(
-    known: &Row,
-    unknown: &[&str],
-) -> Result<(), std::borrow::Cow<'static, str>> {
+pub(crate) fn validate_api(known: &Row, unknown: &[&str]) -> Result<(), nemoclaw_tofu::InputError> {
     if [
         "name",
         "endpoints_json",
         "sandbox_env",
         "auth_style",
         "header_name",
+        "path_template",
         "credential_env",
         "binaries_json",
         MCP_POLICY,
+        REST_POLICY,
         crate::POLICY_AUTHORITY,
     ]
     .iter()
@@ -160,6 +157,27 @@ pub(crate) fn validate_api(
         return Ok(());
     }
     validate(API, known).map_err(|error| error.to_string().into())
+}
+
+/// Check an inference registration's inputs while planning, even while its
+/// workspace, owner, generation, or gateway are still to be created or
+/// generated, naming the attribute each rejection concerns.
+pub(crate) fn validate_inference(
+    known: &Row,
+    unknown: &[&str],
+) -> Result<(), nemoclaw_tofu::InputError> {
+    use nemoclaw_tofu::InputError;
+    let checked = |field| !unknown.contains(&field);
+    if checked("binaries_json") && no_binaries(known) {
+        return Err(InputError::at("binaries_json", BINARIES));
+    }
+    if checked("api") && inference_provider_type(value(known, "api")).is_none() {
+        return Err(InputError::at("api", INFERENCE_API));
+    }
+    if checked("endpoint") && value(known, "endpoint").is_empty() {
+        return Err(InputError::at("endpoint", INFERENCE_SERVER));
+    }
+    Ok(())
 }
 
 pub(crate) async fn plan(
@@ -262,12 +280,16 @@ pub(crate) async fn read(
                     value(&profile, "binaries_json").into(),
                 );
                 if kind == API {
-                    for field in ["auth_style", "header_name", "sandbox_env", MCP_POLICY] {
+                    for field in [
+                        "auth_style",
+                        "header_name",
+                        "path_template",
+                        "sandbox_env",
+                        MCP_POLICY,
+                        REST_POLICY,
+                    ] {
                         observed.insert(field.into(), value(&profile, field).into());
                     }
-                }
-                if kind == WEB_SEARCH {
-                    observed.insert("sandbox_env".into(), value(&profile, "sandbox_env").into());
                 }
             }
             for field in registration_fields(kind).iter().chain(&["id"]) {
@@ -298,10 +320,49 @@ pub(crate) async fn ensure(
     kind: &str,
     desired: &Row,
 ) -> Mutation {
-    let (profile, registration) = match rows(kind, desired) {
+    let fallback = value(desired, CREDENTIAL_DIGEST);
+    let register = credential::from_variable(desired).then_some(fallback);
+    establish(backend, kind, desired, register).await
+}
+
+/// Update the pair. The plan leaves the credential digest unknown, so it
+/// differs from the prior one, when the registration must hold the value its
+/// variable holds now; the update then registers that value again, even under
+/// the same variable, and records its digest. A failed update keeps the prior
+/// digest, so the next plan tries again.
+pub(crate) async fn update(
+    backend: &(impl Backend + ?Sized),
+    kind: &str,
+    desired: &Row,
+    prior: &Row,
+) -> Mutation {
+    let changed = [CREDENTIAL_DIGEST, "credential_env"]
+        .iter()
+        .any(|field| value(desired, field) != value(prior, field));
+    let register =
+        (credential::from_variable(desired) && changed).then(|| value(prior, CREDENTIAL_DIGEST));
+    establish(backend, kind, desired, register).await
+}
+
+/// Ensure the pair. With `register`, the registration takes the value its
+/// variable holds now and the resource records that value's digest, or the
+/// digest `register` holds when the registration fails.
+async fn establish(
+    backend: &(impl Backend + ?Sized),
+    kind: &str,
+    desired: &Row,
+    register: Option<&str>,
+) -> Mutation {
+    let (profile, mut registration) = match rows(kind, desired) {
         Ok(rows) => rows,
         Err(error) => return Mutation::failed(error),
     };
+    let mut desired = desired.clone();
+    if let Some(fallback) = register {
+        registration.insert(credential::REGISTER.into(), "true".into());
+        desired.insert(CREDENTIAL_DIGEST.into(), fallback.into());
+    }
+    let desired = &desired;
     let (profile_state, profile_error) = if apf_profile(desired) {
         // APF serves the profile; NemoClaw adopts it and never imports one.
         let adopted = backend
@@ -343,6 +404,18 @@ pub(crate) async fn ensure(
         (Some(established), None) => {
             let mut state = desired.clone();
             state.insert("id".into(), value(&established, "id").into());
+            if register.is_some() {
+                // The registration records the digest of the value it took.
+                match established
+                    .get(CREDENTIAL_DIGEST)
+                    .filter(|digest| !digest.is_empty())
+                {
+                    Some(digest) => {
+                        state.insert(CREDENTIAL_DIGEST.into(), digest.clone());
+                    }
+                    None => return Mutation::partial(state, ObservationError::Incomplete),
+                }
+            }
             Mutation::complete(state)
         }
         (None, None) => Mutation::failed(ObservationError::Incomplete),

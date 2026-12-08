@@ -5,6 +5,7 @@
 mod tests;
 
 mod export;
+mod openshell_cli;
 mod opentofu;
 mod plan;
 mod reporting;
@@ -98,23 +99,18 @@ pub struct Change {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentConnection {
-    pub gateway_endpoint: String,
+    /// The address clients dial; absent for a managed cluster gateway
+    /// without `expose`, which clients reach through a port forward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_endpoint: Option<String>,
     pub workspace: String,
-}
-impl DeploymentConnection {
-    /// Whether the OpenShell CLI can select the gateway by its endpoint alone:
-    /// a plaintext loopback endpoint. Others need an authenticated profile.
-    pub fn plaintext_loopback(&self) -> bool {
-        url::Url::parse(&self.gateway_endpoint).is_ok_and(|url| {
-            url.scheme() == "http"
-                && match url.host() {
-                    Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-                    Some(url::Host::Ipv4(address)) => address.is_loopback(),
-                    Some(url::Host::Ipv6(address)) => address.is_loopback(),
-                    None => false,
-                }
-        })
-    }
+    /// Why the bundled CLI cannot access this gateway on this client platform.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openshell_cli_unavailable: Option<String>,
+    /// For an external OIDC gateway, the `openshell` arguments that register
+    /// it with the bundled CLI and sign in, once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub openshell_registration: Option<Vec<String>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -196,6 +192,28 @@ pub struct Deployment {
     /// Reads the caller's variables that locate the API server from a pod;
     /// the process environment outside unit tests.
     pod_environment: fn(&str) -> Option<String>,
+    /// Asks a managed gateway's Docker engine whether it is Docker Desktop.
+    engine_probe: Arc<dyn EngineProbe>,
+}
+/// Facts about a managed gateway's engine that change what a deployment
+/// compiles. The SDK has no engine client; the caller supplies one.
+pub trait EngineProbe: Send + Sync {
+    /// Whether the Docker engine at `engine` is Docker Desktop; `None` when it
+    /// can't be read.
+    fn docker_desktop<'a>(
+        &'a self,
+        engine: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Option<bool>>;
+}
+/// The probe of a caller that supplies none: every engine is unknown.
+struct UnknownEngines;
+impl EngineProbe for UnknownEngines {
+    fn docker_desktop<'a>(
+        &'a self,
+        _engine: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Option<bool>> {
+        Box::pin(async { None })
+    }
 }
 impl Deployment {
     pub fn new(state_directory: &Path, bundle_directory: &Path) -> Self {
@@ -207,6 +225,7 @@ impl Deployment {
             force_stop: CancellationToken::new(),
             bundle: Arc::default(),
             pod_environment: |name| std::env::var(name).ok(),
+            engine_probe: Arc::new(UnknownEngines),
         }
     }
     pub fn with_secrets(mut self, secrets: Arc<dyn Secrets>) -> Self {
@@ -225,6 +244,28 @@ impl Deployment {
     pub fn with_force_stop(mut self, token: CancellationToken) -> Self {
         self.force_stop = token;
         self
+    }
+    /// Answers whether a managed Docker gateway's engine is Docker Desktop.
+    /// Plan asks until the engine answers and records the answer for the
+    /// deployment; without a probe, every engine is treated as another
+    /// Docker engine.
+    pub fn with_engine_probe(mut self, probe: Arc<dyn EngineProbe>) -> Self {
+        self.engine_probe = probe;
+        self
+    }
+    /// Ask a managed Docker gateway's engine whether it is Docker Desktop,
+    /// until it answers, and compile `document` and the record from the answer.
+    /// A recorded answer stands for the deployment's lifetime, so a later
+    /// failed read can't move its services.
+    async fn observe_engine(&self, record: &mut Record, document: &mut Document) {
+        if record.docker_desktop.is_none()
+            && let crate::config::Gateway::Managed(gateway) = &document.spec.gateway
+            && let crate::config::ManagedTarget::Docker(local) = &gateway.target
+        {
+            record.docker_desktop = self.engine_probe.docker_desktop(&local.engine).await;
+        }
+        record.engine_facts(document);
+        record.own_engine_facts();
     }
     fn open(&self) -> Result<(Bundle, Store), Error> {
         let started = std::time::Instant::now();
@@ -276,7 +317,6 @@ impl Deployment {
             ));
         }
         if record.document.metadata.uid != document.metadata.uid
-            || record.document.spec.gateway.endpoint() != document.spec.gateway.endpoint()
             || std::mem::discriminant(&record.document.spec.gateway)
                 != std::mem::discriminant(&document.spec.gateway)
         {
@@ -284,24 +324,46 @@ impl Deployment {
                 "state is bound to a different deployment UID or gateway",
             ));
         }
+        // The target selects the engine or cluster, and the compute driver,
+        // that hold every resource this state binds.
+        if record.document.spec.gateway.compute_driver() != document.spec.gateway.compute_driver() {
+            return Err(Error::Conflict(
+                "state is bound to a different gateway target: the target stays as first planned; create a separate deployment to change it",
+            ));
+        }
         // Like the endpoint, what publishes the gateway selects the address
-        // clients dial and the names the gateway certificate covers.
+        // clients dial and the names the gateway certificate covers. Adding
+        // or removing expose also adds or removes the endpoint, so this
+        // check comes first.
         let exposure = |document: &Document| {
-            let expose = document
-                .spec
-                .gateway
-                .as_managed()?
-                .kubernetes
-                .as_ref()?
-                .expose
-                .as_ref()?;
+            let expose = document.spec.gateway.as_kubernetes()?.expose.as_ref()?;
             Some(expose.publisher())
         };
         if exposure(&record.document) != exposure(&document) {
             return Err(Error::Conflict(
-                "state is bound to a different gateway exposure: kubernetes.expose, its Service type, and whether a Route publishes the gateway stay as first planned; create a separate deployment to change them",
+                "state is bound to a different gateway exposure: expose, its Service type, and whether a Route publishes the gateway stay as first planned; create a separate deployment to change them",
             ));
         }
+        if record.document.spec.gateway.endpoint() != document.spec.gateway.endpoint() {
+            return Err(Error::Conflict(
+                "state is bound to a different gateway endpoint: the target's port, expose.endpoint, or an external gateway's endpoint stays as first planned; create a separate deployment to change it",
+            ));
+        }
+        // The gateway volume's claim keeps the class it was created with, and
+        // a StatefulSet's claim template can't change.
+        let storage_class = |document: &Document| {
+            document
+                .spec
+                .gateway
+                .as_kubernetes()
+                .and_then(|target| target.data_storage_class.clone())
+        };
+        if storage_class(&record.document) != storage_class(&document) {
+            return Err(Error::Conflict(
+                "state is bound to a different gateway StorageClass: dataStorageClass stays as first planned, because the gateway volume keeps the class it was created with; create a separate deployment to change it",
+            ));
+        }
+        self.observe_engine(&mut record, &mut document).await;
         record.allocate_missing_generations(&document)?;
         let bindings = if record.pending() || record.digest != document.digest() {
             self.state_bindings(
@@ -318,8 +380,11 @@ impl Deployment {
         record.reconcile_pending_creations(&bindings);
         record.validate_pending_intent(&document)?;
         let connection = Some(DeploymentConnection {
-            gateway_endpoint: document.spec.gateway.endpoint().into(),
+            gateway_endpoint: document.spec.gateway.endpoint(),
             workspace: document.workspace(),
+            openshell_cli_unavailable: openshell_cli::unavailable(&document.spec.gateway)
+                .map(str::to_owned),
+            openshell_registration: openshell_cli::registration(&document),
         });
         let compiled =
             compile::deployment_graph(&document, &record.generations, &bundle.manifest.version)?;
@@ -329,8 +394,15 @@ impl Deployment {
         let bindings = store.bindings(&bundle.tofu(), cancel).await?;
         let expected = expected_bindings(&compiled, &bindings)?;
         (self.progress)(Progress::Planning);
+        // Apply resolves every credential before it changes anything. Plan
+        // resolves those it reads, and defers a missing other one below.
+        let environment = if apply {
+            document.clone()
+        } else {
+            opentofu::plan_environment(&document)
+        };
         let plan = self
-            .saved_plan(&bundle, &store, &document, "apply.plan", cancel)
+            .saved_plan(&bundle, &store, &environment, "apply.plan", cancel)
             .await?;
         runtime::preserve_docker_models(&document, &plan)?;
         let changes = check_plan(
@@ -429,8 +501,17 @@ impl Deployment {
             .await;
         let mutations_settled = applied.is_ok();
         if !mutations_settled {
-            let (started, unreported) = &*started.lock().expect("started creations");
-            if !unreported {
+            let (started, unreported) = &mut *started.lock().expect("started creations");
+            // A create the provider reports as having made nothing lost no ID,
+            // so it is forgotten like one that never started.
+            if let Err(Error::Execution {
+                uncreated: Some(uncreated),
+                ..
+            }) = &applied
+            {
+                started.retain(|address| !uncreated.contains(address));
+            }
+            if !*unreported {
                 record.forget_unstarted_creations(&earlier, started);
                 store.save(&record)?;
             }

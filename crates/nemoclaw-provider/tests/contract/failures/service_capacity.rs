@@ -19,9 +19,11 @@ fn production_capacity_data_blocks_overcommit_defers_unknowns_and_preserves_stat
     ] {
         fs::write(root.join(file), value.to_string()).unwrap();
     }
-    let document =
-        Document::parse(include_bytes!("../../../../../examples/spark/two-models.yaml").as_slice())
-            .unwrap();
+    let document = Document::parse(
+        include_bytes!("../../../../../examples/platforms/docker/vllm/dgx-spark/two-models.yaml")
+            .as_slice(),
+    )
+    .unwrap();
     let mut value = serde_json::to_value(document).unwrap();
     value["spec"]["gateway"] = json!({"management":"external", "endpoint":"http://127.0.0.1:1"});
     for service in value["spec"]["services"]
@@ -69,7 +71,7 @@ fn production_capacity_data_blocks_overcommit_defers_unknowns_and_preserves_stat
         "condition":format!("${{{capacity}.compatible}}"),
         "error_message":format!("Combined service memory requires ${{{capacity}.required_bytes}} bytes; observed ${{{capacity}.observed_bytes}} bytes.")
     }]});
-    let mut graph = json!({"terraform":{"required_providers":{"vllm":{"source":"registry.opentofu.org/nvidia/vllm"}}}, "provider":{"vllm":{}}, "data":{"vllm_capacity":{"selected":{"engine":"ssh://operator@gpu-box","contracts":contracts}}}, "resource":{"terraform_data":{"consumer":{"input":"capacity checked", "lifecycle":condition}}}});
+    let mut graph = json!({"terraform":{"required_providers":{"vllm":{"source":"nvidia.github.io/nemoclaw/vllm"}}}, "provider":{"vllm":{}}, "data":{"vllm_capacity":{"selected":{"engine":"ssh://operator@gpu-box","contracts":contracts}}}, "resource":{"terraform_data":{"consumer":{"input":"capacity checked", "lifecycle":condition}}}});
     let write_graph =
         |graph: &Value| fs::write(root.join("main.tf.json"), graph.to_string()).unwrap();
     let control = |value: Value| fs::write(root.join("control.json"), value.to_string()).unwrap();
@@ -156,9 +158,11 @@ fn production_capacity_data_blocks_overcommit_defers_unknowns_and_preserves_stat
 #[test]
 #[ignore = "requires NEMOCLAW_TEST_BUNDLE; no live services"]
 fn ollama_reads_reject_a_vllm_contract() {
-    let document =
-        Document::parse(include_bytes!("../../../../../examples/spark/two-models.yaml").as_slice())
-            .unwrap();
+    let document = Document::parse(
+        include_bytes!("../../../../../examples/platforms/docker/vllm/dgx-spark/two-models.yaml")
+            .as_slice(),
+    )
+    .unwrap();
     let mut value = serde_json::to_value(document).unwrap();
     value["spec"]["gateway"] = json!({"management":"external", "endpoint":"http://127.0.0.1:1"});
     // With an external gateway, services name their own engine.
@@ -200,7 +204,7 @@ fn ollama_reads_reject_a_vllm_contract() {
         ),
     ] {
         let graph = json!({
-            "terraform":{"required_providers":{"ollama":{"source":"registry.opentofu.org/nvidia/ollama"}}},
+            "terraform":{"required_providers":{"ollama":{"source":"nvidia.github.io/nemoclaw/ollama"}}},
             "provider":{"ollama":{}},
             "data":{source:{"selected":inputs}}
         });

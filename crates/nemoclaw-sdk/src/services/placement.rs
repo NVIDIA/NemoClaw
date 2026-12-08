@@ -54,6 +54,8 @@ impl<'a> PublishedPlacement<'a> {
     }
 }
 
+use nemoclaw_docker::credentials::OPENSHELL_HOST_ALIAS;
+
 /// Where a managed service runs and how it is reached, resolved once.
 /// Explicit placement wins; otherwise the managed gateway's engine and bridge are inherited.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,11 +83,22 @@ impl ResolvedPlacement {
             },
             None => {
                 let gateway = gateway.managed()?;
-                let bind_address = gateway.bridge()?;
+                // Docker Desktop also opens each published port on macOS or
+                // Windows, which have no address on the engine's bridges, so
+                // the service publishes on loopback there. Sandbox supervisors
+                // share the engine host's network, where OpenShell's host
+                // alias names that loopback.
+                let (bind_address, host) =
+                    if gateway.local().is_some_and(|local| local.docker_desktop) {
+                        ("127.0.0.1".to_owned(), OPENSHELL_HOST_ALIAS.to_owned())
+                    } else {
+                        let bridge = gateway.bridge()?;
+                        (bridge.clone(), bridge)
+                    };
                 Self {
-                    engine: gateway.engine.clone(),
-                    network_cidr: gateway.network_cidr.clone(),
-                    endpoint: format!("http://{bind_address}:{port}/v1"),
+                    engine: gateway.engine().to_owned(),
+                    network_cidr: gateway.network_cidr().to_owned(),
+                    endpoint: format!("http://{host}:{port}/v1"),
                     bind_address,
                     explicit: false,
                 }
@@ -140,12 +153,15 @@ impl ServicePublication {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Gateway, ManagedGateway};
+    use crate::config::{Gateway, LocalTarget, ManagedGateway, ManagedTarget};
 
     fn gateway() -> Gateway {
         Gateway::Managed(ManagedGateway {
-            engine: "unix:///var/run/docker.sock".into(),
-            network_cidr: "10.20.0.0/24".into(),
+            target: ManagedTarget::Docker(LocalTarget {
+                engine: "unix:///var/run/docker.sock".into(),
+                network_cidr: "10.20.0.0/24".into(),
+                ..Default::default()
+            }),
             ..Default::default()
         })
     }

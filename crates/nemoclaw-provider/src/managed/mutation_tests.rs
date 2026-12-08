@@ -17,6 +17,55 @@ struct State {
     /// Archive uploads: the start count at the time, the request path, and the archive.
     writes: Vec<(usize, String, Vec<u8>)>,
 }
+/// A gateway's container environment must carry the exact OpenShell telemetry
+/// setting its specification records, or none when the specification omits it.
+#[test]
+fn a_gateways_telemetry_setting_must_match_its_spec() {
+    let fixtures: Vec<Value> = serde_json::from_str(include_str!("reference.json")).unwrap();
+    let mut spec: Spec = serde_json::from_str(fixtures[0]["spec"].as_str().unwrap()).unwrap();
+    let data = "/var/lib/docker/volumes/fixture/_data";
+    let container = |spec: &Spec, setting: Option<&str>| {
+        let launch = serde_json::to_value(spec.container(data).unwrap()).unwrap();
+        let mut config = launch.clone();
+        config.as_object_mut().unwrap().remove("HostConfig");
+        config.as_object_mut().unwrap().remove("NetworkingConfig");
+        let mut env: Vec<String> = serde_json::from_value(config["Env"].clone()).unwrap();
+        env.retain(|variable| !variable.starts_with("OPENSHELL_TELEMETRY_ENABLED="));
+        env.extend(setting.map(|value| format!("OPENSHELL_TELEMETRY_ENABLED={value}")));
+        config["Env"] = json!(env);
+        serde_json::from_value::<bollard::models::ContainerInspectResponse>(json!({"Id":"container","Name":format!("/{}",spec.name),"Image":"sha256:runtime","Config":config,"HostConfig":launch["HostConfig"],"NetworkSettings":{"Networks":{spec.network():{"IPAddress":spec.gateway_address().unwrap()}}},"State":{"Running":true,"StartedAt":"2026-09-14T00:00:00Z"},"Mounts":[{"Type":"volume","Name":spec.volume(),"Destination":data,"RW":true},{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":true}]})).unwrap()
+    };
+    let verify = |spec: &Spec, setting| {
+        crate::managed::verify_container(
+            spec,
+            &container(spec, setting),
+            data,
+            Some(&[]),
+            "sha256:runtime",
+        )
+    };
+    for (recorded, expected) in [
+        (None, None),
+        (Some(true), Some("true")),
+        (Some(false), Some("false")),
+    ] {
+        spec.telemetry = recorded;
+        for setting in [None, Some("true"), Some("false")] {
+            if setting == expected {
+                assert!(
+                    verify(&spec, setting).is_ok(),
+                    "{recorded:?} vs {setting:?}"
+                );
+            } else {
+                let drift = verify(&spec, setting).unwrap_err().to_string();
+                assert!(
+                    drift.contains("environment drifted"),
+                    "{recorded:?} vs {setting:?}: {drift}"
+                );
+            }
+        }
+    }
+}
 
 #[tokio::test]
 async fn image_pull_policy_controls_registry_requests_and_requires_a_local_image() {
@@ -29,7 +78,7 @@ async fn image_pull_policy_controls_registry_requests_and_requires_a_local_image
                     serde_json::from_str(fixtures[0]["spec"].as_str().unwrap()).unwrap();
                 let mut spec: Spec = serde_json::from_value(value).unwrap();
                 if policy != "default" {
-                    spec.gateway.image_pull_policy =
+                    spec.gateway.target.local_mut().unwrap().image_pull_policy =
                         Some(serde_json::from_value(json!(policy)).unwrap());
                 }
                 let policy = if policy == "default" {
@@ -112,7 +161,7 @@ async fn network_creation_rechecks_conflicts_that_appear_after_planning() {
     assert!(matches!(
         engine.ensure_network(&spec).await,
         Err(Error::Conflict(
-            "managed gateway subnet overlaps an existing Docker network; set spec.gateway.networkCIDR to a free private /24"
+            "managed gateway subnet overlaps an existing Docker network; set the gateway target's networkCIDR to a free private /24"
         ))
     ));
 }
@@ -178,7 +227,7 @@ async fn managed_gateway_accepts_a_native_linux_amd64_image() {
     .await;
 
     fixture
-        .engine_for(&spec.gateway.engine)
+        .engine_for(spec.gateway.engine())
         .ensure_image(&spec)
         .await
         .unwrap();
@@ -213,7 +262,7 @@ async fn managed_gateway_rejects_an_image_for_a_different_engine_architecture() 
 
     assert!(matches!(
         fixture
-            .engine_for(&spec.gateway.engine)
+            .engine_for(spec.gateway.engine())
             .ensure_image(&spec)
             .await,
         Err(Error::Conflict(
@@ -237,7 +286,7 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
     config.as_object_mut().unwrap().remove("NetworkingConfig");
     let container = json!({"Id":"container","Name":format!("/{}",spec.name),"Image":"sha256:runtime","Config":config,"HostConfig":launch["HostConfig"],"NetworkSettings":{"Networks":{spec.network():{"IPAddress":spec.gateway_address().unwrap()}}},"State":{"Running":false,"StartedAt":"2026-09-14T00:00:00Z"},"Mounts":[{"Type":"volume","Name":spec.volume(),"Destination":"/var/lib/docker/volumes/fixture/_data","RW":true},{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":true}]});
     let volume = json!({"Name":spec.volume(),"Driver":"local","Scope":"local","Mountpoint":"/var/lib/docker/volumes/fixture/_data","CreatedAt":"2026-09-14T00:00:00Z","Labels":spec.labels().unwrap(),"Options":{}});
-    let network = json!({"Id":"network","Name":spec.network(),"Driver":"bridge","Internal":false,"EnableIPv6":false,"Labels":spec.labels().unwrap(),"IPAM":{"Driver":"default","Config":[{"Subnet":spec.gateway.network_cidr,"Gateway":spec.gateway.bridge().unwrap()}]}});
+    let network = json!({"Id":"network","Name":spec.network(),"Driver":"bridge","Internal":false,"EnableIPv6":false,"Labels":spec.labels().unwrap(),"IPAM":{"Driver":"default","Config":[{"Subnet":spec.gateway.network_cidr(),"Gateway":spec.gateway.bridge().unwrap()}]}});
     let state = Arc::new(Mutex::new(State {
         container: Some(container.clone()),
         volume: Some(volume),
@@ -289,7 +338,7 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
             _=>panic!("unexpected runtime mutation {} {}",request.method,request.path),
         };Some((status,if status==204 {Vec::new()} else {serde_json::to_vec(&value).unwrap()}))
     }).await;
-    let engine = fixture.engine_for(&spec.gateway.engine);
+    let engine = fixture.engine_for(spec.gateway.engine());
     let first = engine.ensure_gateway(&spec, "").await.unwrap();
     assert!(!first.running);
     assert_eq!(state.lock().unwrap().starts, 1);

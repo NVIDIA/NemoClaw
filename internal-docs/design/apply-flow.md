@@ -17,7 +17,7 @@ Running `nemoclaw plan deployment.yaml` first is optional.
 That command previews changes without changing runtime resources, although it can write local intent and plan files.
 On a fresh managed deployment, the plan includes the gateway and every object it will serve; gateway checks that need the running gateway move to apply.
 `nemoclaw apply` generates and checks a fresh plan itself.
-See the [CLI reference](../../docs/references/cli.md) for command options.
+See the [CLI reference](../../docs/reference/cli.md) for command options.
 
 ## Component Flow
 
@@ -70,7 +70,7 @@ OpenShell owns sandbox creation and policy enforcement.
 | **1–2. Validate and compile** | The CLI acquires required credential values. The SDK validates configuration, locks deployment state, checks identity and recovery constraints, and compiles one graph: the runtime, OpenShell resource dependencies, sandbox policy, and startup settings. |
 | **3. Runtime prerequisites** | Providers reconcile the declared gateway, inference services, storage, and networks. Provider data sources check gateway compatibility and service readiness before any OpenShell or Fabric object changes. |
 | **4. OpenShell registrations** | The OpenShell provider reconciles the workspace, provider profiles, and credential-bearing provider registrations. Gateway version and compute-driver checks gate deployment mutations. |
-| **5. Sandbox reconciliation** | The OpenShell provider sends OpenShell the image, network and filesystem policy, provider attachments, launch command, and environment. Existing bindings are observed; a changed sandbox specification or agent configuration replaces the sandbox. |
+| **5. Sandbox reconciliation** | The OpenShell provider sends OpenShell the image, network and filesystem policy, provider attachments, launch command, and environment. Existing bindings are observed; changed service exposures and network rules update the running sandbox, and any other change to its specification or agent configuration replaces it. |
 | **6. Fabric configuration** | OpenShell starts the generic Fabric host. The Fabric provider's `fabric_agent` resource composes canonical Fabric configuration from its SDK-compiled typed inputs after routes are established; the host validates and starts it through Fabric's public API. |
 | **7. Native configuration** | The selected Fabric adapter maps the public configuration into native settings and owns native validation. The NemoClaw host performs no adapter-specific translation. |
 | **8. Harness runtime** | The adapter starts its runtime and launches the harness or connects to an independently deployed remote service. The harness uses its installed components and configured settings. |
@@ -87,7 +87,7 @@ The selected engine, any SSH execution setup, and the harness image are [operato
 
 - The graph has no runtime resources when neither a managed gateway nor managed inference services are declared.
   An external gateway must already be reachable for planning.
-- The deployment graph can also contain an [Ollama proxy](../../docs/agents-inference/inference.md#use-external-ollama-through-a-managed-proxy), its credential storage, model observation, and readiness dependencies.
+- The deployment graph can also contain an [Ollama proxy](../../docs/agents-inference/inference.md#using-external-ollama-through-a-managed-proxy), its credential storage, model observation, and readiness dependencies.
 - Each adapter uses `fabric_agent` after sandbox creation and route setup.
   NemoClaw runs one agent runtime per sandbox, so a new agent always gets a new sandbox.
 - Refresh asks Fabric whether each agent's runtime still runs; apply starts a stopped runtime again in its sandbox.
@@ -95,7 +95,7 @@ The selected engine, any SSH execution setup, and the harness image are [operato
 
 For native configuration and optional tracing, see [agent runtimes](../../docs/agents-inference/agents.md).
 For listener setup and forwarding, see [agent interfaces](../../docs/agents-inference/interfaces.md).
-For partial failure and retry rules, see [deployment recovery](../../docs/build-deploy/usage.md#recover-an-interrupted-operation).
+For partial failure and retry rules, see [deployment recovery](../../docs/build-deploy/usage.md#recovering-an-interrupted-operation).
 
 ## Implementation
 

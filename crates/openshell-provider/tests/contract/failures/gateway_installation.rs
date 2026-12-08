@@ -34,8 +34,6 @@ impl Installation {
     }
 }
 
-// A managed gateway needs a local engine, which only Unix clients reach.
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires NEMOCLAW_TEST_BUNDLE; isolated Docker fixture"]
 async fn podman_gateway_rechecks_network_and_image_prerequisites_before_saved_plan_apply() {
@@ -66,9 +64,11 @@ async fn podman_gateway_rechecks_network_and_image_prerequisites_before_saved_pl
         Some((response.0, serde_json::to_vec(&response.1).unwrap()))
     }).await;
     let e = Installation::new();
-    let document =
-        Document::parse(include_bytes!("../../../../../examples/spark/vllm.yaml").as_slice())
-            .unwrap();
+    let document = Document::parse(
+        include_bytes!("../../../../../examples/platforms/docker/vllm/dgx-spark/vllm.yaml")
+            .as_slice(),
+    )
+    .unwrap();
     let generations = [
         ("managed_gateway".into(), "a".repeat(32)),
         ("inference_service".into(), "b".repeat(32)),
@@ -95,7 +95,7 @@ async fn podman_gateway_rechecks_network_and_image_prerequisites_before_saved_pl
             format!(
                 r#"terraform {{
   required_providers {{
-    openshell = {{ source = "registry.opentofu.org/nvidia/openshell" }}
+    openshell = {{ source = "nvidia.github.io/nemoclaw/openshell" }}
   }}
 }}
 provider "openshell" {{}}

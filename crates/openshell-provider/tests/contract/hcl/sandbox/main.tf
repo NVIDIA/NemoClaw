@@ -1,17 +1,27 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Sandbox settings passed through to OpenShell: per-driver configuration,
+# Sandbox settings passed through to OpenShell: CPU and memory limits, per-driver configuration,
 # service exposures and the URLs reported for them, optional providers, and
-# a policy's middleware binding.
+# a policy's network rules, middleware binding, and filesystem paths.
 terraform {
   required_providers {
-    openshell = { source = "registry.opentofu.org/nvidia/openshell" }
-    fixture   = { source = "registry.opentofu.org/nvidia/fixture" }
+    openshell = { source = "nvidia.github.io/nemoclaw/openshell" }
+    fixture   = { source = "nvidia.github.io/nemoclaw/fixture" }
   }
 }
 variable "endpoint" { type = string }
 variable "destroying" { default = false }
 variable "target" { default = "/sandbox/skills" }
+variable "docs_host" { default = "docs.example.com" }
+variable "guard_terms" {
+  type    = list(string)
+  default = ["forbidden"]
+}
+variable "read_only" {
+  type    = list(string)
+  default = ["/usr"]
+}
+variable "memory" { default = "4Gi" }
 variable "services" {
   type = map(object({
     target_port        = number
@@ -50,11 +60,11 @@ resource "openshell_workspace" "example" {
   owner      = "team-owner"
   generation = "workspace-generation"
 }
-resource "openshell_web_search" "brave" {
+resource "openshell_api" "search" {
   gateway        = local.gateway
   workspace      = openshell_workspace.example.ref
-  name           = "brave"
-  provider_type  = "brave"
+  name           = "search"
+  endpoints      = ["https://api.search.brave.com"]
   credential_env = "NEMOCLAW_TEST_BRAVE_KEY"
   binaries       = ["/usr/bin/agent"]
 }
@@ -66,7 +76,10 @@ resource "openshell_sandbox" "agent" {
   generation  = "sandbox-generation"
   image       = "fixture@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   launch_json = local.launch_json
-  providers   = [openshell_web_search.brave.ref]
+  gpu_count   = 1
+  cpu         = "1500m"
+  memory      = var.memory
+  providers   = [openshell_api.search.ref]
   driver_config = jsonencode({
     docker = {
       mounts      = [{ type = "volume", source = "skills", target = var.target }]
@@ -77,10 +90,14 @@ resource "openshell_sandbox" "agent" {
   policy {
     explicit {
       version = 1
+      filesystem_policy {
+        read_only  = var.read_only
+        read_write = ["/sandbox"]
+      }
       network_policies "docs" {
         name = "docs"
         endpoints {
-          host     = "docs.example.com"
+          host     = var.docs_host
           port     = 443
           protocol = "rest"
           access   = "read-only"
@@ -93,7 +110,7 @@ resource "openshell_sandbox" "agent" {
         middleware = "decision-guard"
         order      = 10
         on_error   = "fail_closed"
-        config     = jsonencode({ mode = "block", terms = ["forbidden"] })
+        config     = jsonencode({ mode = "block", terms = var.guard_terms })
         endpoints {
           include = ["docs.example.com"]
           exclude = ["trusted.example.com"]

@@ -16,13 +16,12 @@ pub mod pairs;
 pub mod policy;
 pub mod profile;
 pub mod runtime;
-pub mod search;
 mod wait;
 
 pub use capabilities::{GatewayCapabilities, OPENSHELL_VERSION};
 pub use connection::{
     Connection, IdentityFiles, RejectableOperation, TlsFiles, capabilities, client, health,
-    remote_error, remote_rejection, request,
+    remote_error, remote_rejection, request, tls_failure,
 };
 pub use driver::ComputeDriver;
 pub use inputs::{

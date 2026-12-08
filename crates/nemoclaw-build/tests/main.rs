@@ -7,6 +7,8 @@
 mod artifacts;
 #[path = "bake.rs"]
 mod bake;
+#[cfg(unix)]
+mod brev;
 #[path = "builder_dependencies.rs"]
 mod builder_dependencies;
 #[path = "catalog_sources.rs"]
@@ -17,6 +19,9 @@ mod changes;
 mod ci;
 #[cfg(unix)]
 mod ci_lifecycle;
+#[cfg(unix)]
+mod dependency_sources;
+mod diagnostics;
 #[path = "docs.rs"]
 mod docs;
 #[path = "fabric_cache.rs"]
@@ -32,6 +37,9 @@ mod hcl_cases;
 mod image_metadata;
 #[path = "images.rs"]
 mod images;
+#[cfg(unix)]
+mod pinned_rust_toolchain;
+mod protoc_environment;
 #[path = "qualify.rs"]
 mod qualify;
 #[path = "registry_metadata.rs"]
@@ -39,10 +47,22 @@ mod registry_metadata;
 #[path = "release_assessment.rs"]
 mod release_assessment;
 // GNU tar, zip, and sha256sum, as on the release runner.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
+mod macos_signatures;
+#[cfg(all(target_os = "linux", feature = "sdk"))]
 mod release_bundles;
 #[cfg(unix)]
 mod release_gate;
+#[path = "release_notes.rs"]
+mod release_notes;
+#[path = "release_pins.rs"]
+mod release_pins;
+#[cfg(all(unix, feature = "sdk"))]
+#[path = "release_preflight.rs"]
+mod release_preflight;
+#[cfg(all(unix, feature = "sdk"))]
+#[path = "release_staging.rs"]
+mod release_staging;
 #[path = "schema.rs"]
 mod schema;
 #[cfg(target_os = "linux")]

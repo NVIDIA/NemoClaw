@@ -6,7 +6,8 @@ use super::{
     labels::{label, terminal_text},
     logo::BrandImage,
     terminal::{
-        agent_images_probe, ask_target, credential_probe, local_engine_probe, model_catalog_probe,
+        accept_review, agent_images_probe, ask_target, credential_probe, discover_before_input,
+        image_probe, local_engine_probe, model_catalog_probe,
     },
 };
 use crate::{Source, load_journey};
@@ -21,8 +22,10 @@ use nemoclaw_sdk::{
     config::{ComputeDriver, Document},
     discovery::{
         AgentImagesObservation, AgentImagesRequest, CredentialRequest, DiscoveryObservation,
-        DiscoveryQuery, DiscoveryRequest, EngineObservation, ObservationStatus,
+        DiscoveryQuery, DiscoveryRequest, EngineObservation, FabricObservation, GatewayObservation,
+        ObservationStatus,
     },
+    hardware_discovery::HardwareObservation,
     inference_discovery::{CredentialObservation, EndpointObservation},
 };
 use ratatui::{Terminal, backend::TestBackend};
@@ -474,11 +477,11 @@ fn default_journey_asks_route_choices_and_leaves_adapter_settings_at_their_defau
         [
             "/spec/sandboxes/assistant/harness/kind",
             "/metadata/name",
-            "/spec/gateway/runtime/provider",
+            "/spec/gateway/target",
             "inference:preset",
             "/spec/sandboxes/assistant/image/ref",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
-            "/spec/gateway/engine",
+            "/spec/gateway/target/docker/engine",
         ]
     );
 }
@@ -526,13 +529,11 @@ async fn the_only_engine_that_answered_is_recorded_without_asking_for_its_socket
     use nemoclaw_sdk::discovery::ObservationStatus;
     let mut wizard = wizard_with_one_docker_engine(ObservationStatus::Available).await;
     let asked = questions_until_review(&mut wizard);
-    assert!(
-        !asked.iter().any(|id| id == "/spec/gateway/engine"),
-        "{asked:?}"
-    );
+    let engine = "/spec/gateway/target/docker/engine";
+    assert!(!asked.iter().any(|id| id == engine), "{asked:?}");
     let saved: Value = serde_saphyr::from_str(&wizard.saved_yaml().unwrap()).unwrap();
     assert_eq!(
-        saved.pointer("/spec/gateway/engine"),
+        saved.pointer(engine),
         Some(&serde_json::json!("unix:///home/me/.colima/docker.sock"))
     );
     wizard.accepted = false;
@@ -720,6 +721,33 @@ fn a_template_with_search_and_grants_summarizes_both() {
 }
 
 #[test]
+fn a_template_with_referenced_grants_summarizes_them_beside_its_own() {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/onboarding/openclaw.yaml"
+    ))
+    .unwrap();
+    values["spec"]["grants"] = serde_json::json!({
+        "github": {"endpoints": [{"host": "api.github.com", "port": 443}]}
+    });
+    values["spec"]["sandboxes"]["assistant"]["network"] = serde_json::json!({
+        "tier": "isolated",
+        "grants": {"documentation": {"endpoints": [{"host": "docs.example.com", "port": 443}]}},
+        "grantRefs": ["github"]
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, serde_json::to_vec(&values).unwrap()).unwrap();
+    let wizard = reviewing_template(&path);
+    let text = flat(&screen(&wizard, 160, 60));
+    assert!(
+        text.contains(
+            "Network Isolated: only the model endpoint, and the documentation and github grants"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn the_runtime_menu_names_each_runtime_and_offers_no_omit() {
     let capabilities = Capabilities::available();
     let state = load_defaults(&capabilities);
@@ -729,14 +757,14 @@ fn the_runtime_menu_names_each_runtime_and_offers_no_omit() {
         if wizard
             .question()
             .unwrap()
-            .is_some_and(|question| question.id() == "/spec/gateway/runtime/provider")
+            .is_some_and(|question| question.id() == "/spec/gateway/target")
         {
             break;
         }
         wizard.advance();
     }
     let question = wizard.question().unwrap().unwrap();
-    assert_eq!(question.id(), "/spec/gateway/runtime/provider");
+    assert_eq!(question.id(), "/spec/gateway/target");
     let screen = screen(&wizard, 140, 40);
     for label in ["Docker", "Podman", "Kubernetes", "OpenShift"] {
         assert!(screen.contains(label), "{label}: {screen}");
@@ -762,9 +790,11 @@ fn default_journey_saves_the_reviewed_deployment_without_unasked_sdk_defaults() 
     questions_until_review(&mut wizard);
     let yaml = wizard.saved_yaml().unwrap();
     let saved: Value = serde_saphyr::from_str(&yaml).unwrap();
-    let gateway = saved["spec"]["gateway"].as_object().unwrap();
-    assert!(!gateway.contains_key("endpoint"), "{yaml}");
-    assert!(!gateway.contains_key("networkCIDR"), "{yaml}");
+    let docker = saved["spec"]["gateway"]["target"]["docker"]
+        .as_object()
+        .unwrap();
+    assert!(!docker.contains_key("port"), "{yaml}");
+    assert!(!docker.contains_key("networkCIDR"), "{yaml}");
     assert!(
         saved
             .pointer("/spec/sandboxes/assistant/harness/settings")
@@ -853,7 +883,7 @@ fn a_template_value_is_saved_even_when_it_matches_the_sdk_default() {
         "../../../../examples/onboarding/openclaw.yaml"
     ))
     .unwrap();
-    values["spec"]["gateway"]["endpoint"] = "http://127.0.0.1:17681".into();
+    values["spec"]["gateway"]["target"]["docker"]["port"] = 17681.into();
     std::fs::write(&template, values.to_string()).unwrap();
     let capabilities = Capabilities::available();
     let state = load_journey(Source::Template(&template), &capabilities).unwrap();
@@ -861,8 +891,8 @@ fn a_template_value_is_saved_even_when_it_matches_the_sdk_default() {
     questions_until_review(&mut wizard);
     let saved: Value = serde_saphyr::from_str(&wizard.saved_yaml().unwrap()).unwrap();
     assert_eq!(
-        saved.pointer("/spec/gateway/endpoint"),
-        Some(&Value::from("http://127.0.0.1:17681"))
+        saved.pointer("/spec/gateway/target/docker/port"),
+        Some(&Value::from(17681))
     );
 }
 
@@ -975,7 +1005,8 @@ fn template_values_kept_by_omission_are_listed_at_review() {
     .unwrap();
     values["spec"]["sandboxes"]["assistant"]["harness"]["settings"] =
         serde_json::json!({"startup_timeout_seconds": 45});
-    values["spec"]["gateway"]["networkCIDR"] = serde_json::json!("172.30.77.0/24");
+    values["spec"]["gateway"]["target"]["docker"]["networkCIDR"] =
+        serde_json::json!("172.30.77.0/24");
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("template.yaml");
     std::fs::write(&path, values.to_string()).unwrap();
@@ -984,8 +1015,10 @@ fn template_values_kept_by_omission_are_listed_at_review() {
     let mut wizard = JourneyWizard::new(capabilities, state);
     let asked = questions_until_review(&mut wizard);
     assert!(
-        !asked.iter().any(|id| id.ends_with("/startup_timeout_seconds")
-            || id == "/spec/gateway/networkCIDR"),
+        !asked
+            .iter()
+            .any(|id| id.ends_with("/startup_timeout_seconds")
+                || id == "/spec/gateway/target/docker/networkCIDR"),
         "{asked:?}"
     );
     let document = wizard.document().unwrap();
@@ -1004,7 +1037,7 @@ fn template_values_kept_by_omission_are_listed_at_review() {
     assert_eq!(
         section,
         [
-            "Gateway: network CIDR: 172.30.77.0/24",
+            "Docker: network CIDR: 172.30.77.0/24",
             "Startup timeout seconds: 45",
         ]
     );
@@ -1013,7 +1046,7 @@ fn template_values_kept_by_omission_are_listed_at_review() {
 #[test]
 fn mixed_local_and_hosted_template_reaches_review_without_losing_routes() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/spark/local-and-hosted.yaml");
+        .join("../../examples/platforms/docker/vllm/dgx-spark/local-and-hosted.yaml");
     let capabilities = Capabilities::available();
     let state = load_journey(Source::Template(&path), &capabilities).unwrap();
     let mut wizard = JourneyWizard::new(capabilities, state);
@@ -1056,7 +1089,7 @@ fn mixed_local_and_hosted_template_reaches_review_without_losing_routes() {
 #[test]
 fn a_template_with_several_routes_gets_a_model_row_for_each() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/spark/local-and-hosted.yaml");
+        .join("../../examples/platforms/docker/vllm/dgx-spark/local-and-hosted.yaml");
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
     for row in [
@@ -1141,9 +1174,13 @@ fn an_unchanged_journey_resolves_once_until_an_answer_or_observation_changes_it(
     assert_eq!(wizard.question().unwrap().unwrap().id(), first.id());
     assert_eq!(wizard.resolutions(), 3);
 
-    let document =
-        Document::parse(include_bytes!("../../../../examples/managed-ollama.yaml").as_slice())
-            .unwrap();
+    let document = Document::parse(
+        include_bytes!(
+            "../../../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml"
+        )
+        .as_slice(),
+    )
+    .unwrap();
     let engine = discovery_queries(&document, None)
         .unwrap()
         .into_iter()
@@ -1361,7 +1398,7 @@ fn tui_preserves_podman_as_an_authored_target_choice() {
         if wizard
             .question()
             .unwrap()
-            .is_some_and(|question| question.id() == "/spec/gateway/runtime/provider")
+            .is_some_and(|question| question.id() == "/spec/gateway/target")
         {
             break;
         }
@@ -1378,7 +1415,7 @@ fn tui_preserves_podman_as_an_authored_target_choice() {
     assert!(wizard.error.is_none());
     assert_eq!(
         wizard.state().values().pointer(question.id()),
-        Some(&serde_json::json!("podman"))
+        Some(&serde_json::json!({"podman": {}}))
     );
 }
 
@@ -1426,7 +1463,7 @@ async fn enter_accepts_the_runtime_this_machine_can_run_and_targets_its_engine()
         if wizard
             .question()
             .unwrap()
-            .is_some_and(|question| question.id() == "/spec/gateway/runtime/provider")
+            .is_some_and(|question| question.id() == "/spec/gateway/target")
         {
             break;
         }
@@ -1435,15 +1472,8 @@ async fn enter_accepts_the_runtime_this_machine_can_run_and_targets_its_engine()
     wizard.advance();
     assert!(wizard.error.is_none(), "{:?}", wizard.error);
     assert_eq!(
-        wizard
-            .state()
-            .values()
-            .pointer("/spec/gateway/runtime/provider"),
-        Some(&serde_json::json!("podman"))
-    );
-    assert_eq!(
-        wizard.state().values().pointer("/spec/gateway/engine"),
-        Some(&serde_json::json!(podman))
+        wizard.state().values().pointer("/spec/gateway/target"),
+        Some(&serde_json::json!({"podman": {"engine": podman}}))
     );
 }
 
@@ -1517,6 +1547,12 @@ async fn unreachable(
                     reason: Some("unreachable".into()),
                 })
             }
+            DiscoveryQuery::Gateway(_) => {
+                DiscoveryObservation::Gateway(GatewayObservation::unknown("unreachable"))
+            }
+            DiscoveryQuery::Hardware(_) => {
+                DiscoveryObservation::Hardware(HardwareObservation::unknown_because("unreachable"))
+            }
             other => panic!("unexpected read {other:?}"),
         };
         observed.record(query, observation);
@@ -1533,6 +1569,17 @@ const HERMES_IMAGE: &str =
 fn at_the_image_question(harness: &str) -> JourneyWizard {
     let capabilities = Capabilities::available();
     let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.submit(Some(serde_json::json!(harness))).unwrap();
+    to_the_image_question(wizard)
+}
+
+/// `state` on a machine whose one Docker engine answered, with the first
+/// question open.
+fn on_one_docker_engine(
+    capabilities: Capabilities,
+    state: nemoclaw_authoring::JourneyState,
+) -> JourneyWizard {
     let candidate = DiscoveryRequest {
         engine: DOCKER_ENGINE.into(),
         compute_driver: ComputeDriver::Docker,
@@ -1544,7 +1591,11 @@ fn at_the_image_question(harness: &str) -> JourneyWizard {
         DiscoveryObservation::Engine(engine_observation(ObservationStatus::Available)),
     ));
     wizard.started = true;
-    wizard.submit(Some(serde_json::json!(harness))).unwrap();
+    wizard
+}
+
+/// Accept suggestions until the sandbox image question is open.
+fn to_the_image_question(mut wizard: JourneyWizard) -> JourneyWizard {
     for _ in 0..12 {
         if wizard
             .question()
@@ -1564,6 +1615,7 @@ fn agent_images(references: &[&str]) -> DiscoveryObservation {
     DiscoveryObservation::AgentImages(AgentImagesObservation {
         status: ObservationStatus::Available,
         reason: None,
+        details: Default::default(),
         references: references
             .iter()
             .map(|reference| (*reference).into())
@@ -1571,8 +1623,340 @@ fn agent_images(references: &[&str]) -> DiscoveryObservation {
     })
 }
 
+const OLDER_HERMES_IMAGE: &str =
+    "nc-fabric@sha256:2222222222222222222222222222222222222222222222222222222222222222";
+const OPENCLAW_IMAGE: &str =
+    "nc-fabric@sha256:4444444444444444444444444444444444444444444444444444444444444444";
+const IMAGE_QUESTION: &str = "/spec/sandboxes/assistant/image/ref";
+
+const RELEASE_IMAGE: &str = "ghcr.io/nvidia/nemoclaw/v1/hermes@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+/// The bundled capabilities with suggestions from a `v0.1.0-rc.5` release
+/// that lists `images` for Hermes.
+fn with_release_images(images: &[&str]) -> Capabilities {
+    let images: Vec<Value> = images
+        .iter()
+        .map(|reference| serde_json::json!({"reference": reference, "adapters": ["nvidia.fabric.hermes"]}))
+        .collect();
+    let pins = serde_json::json!({
+        "release": "v0.1.0-rc.5",
+        "components": {"fabric": {
+            "version": nemoclaw_sdk::fabric_catalog::FabricCatalog::bundled_ref().fabric_revision
+        }},
+        "agentImages": images,
+    });
+    Capabilities::available()
+        .with_release_pins(pins.to_string().as_bytes(), "v0.1.0-rc.5")
+        .unwrap()
+}
+
+/// `capabilities`' default journey for `harness` at the image question, after
+/// the engine listed `local` images for it.
+fn with_local_images(capabilities: Capabilities, harness: &str, local: &[&str]) -> JourneyWizard {
+    let state = load_journey(Source::Defaults, &capabilities).unwrap();
+    let mut wizard = on_one_docker_engine(capabilities, state);
+    wizard.submit(Some(serde_json::json!(harness))).unwrap();
+    let mut wizard = to_the_image_question(wizard);
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(local));
+    wizard
+}
+
+/// Record that Fabric can't run the configuration with the document's image.
+fn reject_the_documents_image(wizard: &mut JourneyWizard) {
+    use nemoclaw_sdk::fabric_capabilities::{CapabilityCheck, CompatibilityReport, Support};
+    let document = wizard
+        .resolution()
+        .unwrap()
+        .assessment()
+        .document()
+        .cloned()
+        .unwrap();
+    let query = nemoclaw_sdk::discovery::plan_queries(&document)
+        .unwrap()
+        .into_iter()
+        .find(|query| matches!(query, DiscoveryQuery::Fabric(_)))
+        .unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::Fabric(FabricObservation {
+            status: ObservationStatus::Available,
+            image_id: Some(format!("sha256:{}", "c".repeat(64))),
+            compatibility: Some(CompatibilityReport {
+                status: Support::Unsupported,
+                adapter_id: Some("nvidia.fabric.hermes".into()),
+                checks: vec![CapabilityCheck {
+                    requirement: "fixture_runtime".into(),
+                    status: Support::Unsupported,
+                    reason: "the image cannot run this configuration".into(),
+                }],
+            }),
+            ..FabricObservation::unknown("fixture")
+        }),
+    );
+}
+
 #[test]
-fn the_image_question_suggests_the_local_image_that_installs_the_chosen_harness() {
+fn a_single_release_image_fills_an_empty_engine_or_replaces_a_rejected_local_image() {
+    for local in [&[][..], &[HERMES_IMAGE]] {
+        let mut wizard = with_local_images(
+            with_release_images(&[RELEASE_IMAGE]),
+            "nvidia.fabric.hermes",
+            local,
+        );
+        if !local.is_empty() {
+            questions_until_review(&mut wizard);
+            reject_the_documents_image(&mut wizard);
+        }
+        assert_eq!(
+            wizard
+                .state()
+                .values()
+                .pointer(IMAGE_QUESTION)
+                .and_then(Value::as_str),
+            Some(RELEASE_IMAGE),
+            "the sole usable release image must be selected without another image question"
+        );
+        questions_until_review(&mut wizard);
+        let yaml = wizard.configuration().unwrap().unwrap();
+        assert!(yaml.contains(RELEASE_IMAGE));
+    }
+}
+
+#[test]
+fn a_usable_local_image_takes_precedence_over_release_images() {
+    let wizard = with_local_images(
+        with_release_images(&[RELEASE_IMAGE]),
+        "nvidia.fabric.hermes",
+        &[HERMES_IMAGE],
+    );
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer(IMAGE_QUESTION)
+            .and_then(Value::as_str),
+        Some(HERMES_IMAGE)
+    );
+}
+
+#[test]
+fn release_images_for_another_harness_are_not_offered() {
+    let wizard = with_local_images(
+        with_release_images(&[RELEASE_IMAGE]),
+        "nvidia.fabric.openclaw",
+        &[],
+    );
+    assert!(wizard.state().values().pointer(IMAGE_QUESTION).is_none());
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert!(
+        !question
+            .choices()
+            .contains(&serde_json::json!(RELEASE_IMAGE))
+    );
+}
+
+#[test]
+fn multiple_release_images_stay_choices_and_an_explicit_rejection_blocks_review() {
+    const SECOND: &str = "ghcr.io/nvidia/nemoclaw/v1/alternate@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let mut wizard = with_local_images(
+        with_release_images(&[RELEASE_IMAGE, SECOND]),
+        "nvidia.fabric.hermes",
+        &[],
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.choices(),
+        &[serde_json::json!(RELEASE_IMAGE), serde_json::json!(SECOND)]
+    );
+    wizard.submit(Some(serde_json::json!(SECOND))).unwrap();
+    while wizard.question().unwrap().is_some() {
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    reject_the_documents_image(&mut wizard);
+    assert_eq!(
+        wizard
+            .state()
+            .values()
+            .pointer(IMAGE_QUESTION)
+            .and_then(Value::as_str),
+        Some(SECOND),
+        "an explicit choice stays authored for review instead of silently replacing it"
+    );
+    assert_eq!(
+        wizard
+            .resolution()
+            .unwrap()
+            .target_assessment()
+            .unwrap()
+            .status,
+        nemoclaw_authoring::CompatibilityStatus::Conflict
+    );
+}
+
+#[test]
+fn image_choices_show_engine_metadata_without_changing_the_saved_digest() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(
+            serde_json::from_value(serde_json::json!({
+                "status": "available", "reason": null,
+                "references": [HERMES_IMAGE, OLDER_HERMES_IMAGE],
+                "details": {HERMES_IMAGE: {
+                    "tags": ["hermes:local"], "created": 1795550400,
+                    "revision": "abc123"
+                }}
+            }))
+            .unwrap(),
+        ),
+    );
+    let text = flat(&screen(&wizard, 160, 45));
+    for expected in ["hermes:local", "2026-11-24", "abc123", "not advertised"] {
+        assert!(text.contains(expected), "missing {expected}: {text}");
+    }
+    wizard.advance();
+    assert_eq!(
+        wizard.state().values().pointer(IMAGE_QUESTION),
+        Some(&serde_json::json!(HERMES_IMAGE))
+    );
+}
+
+#[test]
+fn compatible_review_distinguishes_metadata_from_runtime_and_inference_checks() {
+    let wizard = reviewing_wizard_with("nvidia.fabric.hermes");
+    let resolution = wizard.state().resolve(&wizard.capabilities).unwrap();
+    let rows = super::summary::rows(
+        resolution.assessment().document().unwrap(),
+        &super::summary::Facts {
+            observations: wizard.observations(),
+            target: Some(nemoclaw_authoring::CompatibilityStatus::Compatible),
+            output: None,
+        },
+    );
+    let image = rows.iter().find(|row| row.label == "Image").unwrap();
+    assert_eq!(image.status.as_ref().unwrap().text, "metadata compatible");
+    let detail = image.detail.as_deref().unwrap_or_default();
+    assert!(
+        detail.contains("runtime") && detail.contains("inference"),
+        "{detail}"
+    );
+}
+
+#[test]
+fn review_names_the_full_inference_url_before_a_request_is_attempted() {
+    let document = nemoclaw_sdk::config::Document::parse(
+        include_bytes!("../../../../examples/onboarding/openclaw.yaml").as_slice(),
+    )
+    .unwrap();
+    let rows = super::summary::rows(
+        &document,
+        &super::summary::Facts {
+            observations: &DiscoveryObservations::new(),
+            target: None,
+            output: None,
+        },
+    );
+    assert!(
+        rows.iter()
+            .any(|row| row.value == "https://integrate.api.nvidia.com/v1")
+    );
+}
+
+#[test]
+fn review_requests_gateway_credentials_at_plan_time() {
+    let document = nemoclaw_sdk::config::Document::parse(
+        include_bytes!("../../../../examples/platforms/kubernetes/external-gateway.yaml")
+            .as_slice(),
+    )
+    .unwrap();
+    let mut value = serde_json::to_value(document).unwrap();
+    value["spec"]["inferenceProviders"]["inference"]["credential"]["env"] =
+        serde_json::json!("GATEWAY_TOKEN");
+    let document =
+        nemoclaw_sdk::config::Document::parse(serde_json::to_vec(&value).unwrap().as_slice())
+            .unwrap();
+    let mut observations = DiscoveryObservations::new();
+    for reference in document.plan_credential_names() {
+        observations.record(
+            DiscoveryQuery::Credential(CredentialRequest {
+                reference: reference.into(),
+            }),
+            DiscoveryObservation::Credential(CredentialObservation {
+                reference: reference.into(),
+                status: ObservationStatus::Unavailable,
+                reason: None,
+            }),
+        );
+    }
+    let rows = super::summary::rows(
+        &document,
+        &super::summary::Facts {
+            observations: &observations,
+            target: None,
+            output: None,
+        },
+    );
+    let row = rows
+        .iter()
+        .find(|row| row.value == "GATEWAY_TOKEN")
+        .unwrap();
+    assert_eq!(
+        row.status.as_ref().unwrap().text,
+        "not set (plan will ask for it)"
+    );
+}
+
+#[test]
+fn a_discovered_image_is_named_when_its_question_is_skipped() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(text.contains("Automatically selected image"), "{text}");
+    assert!(
+        text.contains("only image discovered for this harness"),
+        "{text}"
+    );
+    assert!(text.contains(HERMES_IMAGE), "{text}");
+    assert!(text.contains("back to change"), "{text}");
+}
+
+#[test]
+fn a_matching_image_without_a_digest_explains_how_to_rebuild_it() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, DiscoveryObservation::AgentImages(AgentImagesObservation {
+        status: ObservationStatus::Available,
+        reason: Some("Matching images have no repository digest. Enable the containerd image store and rebuild.".into()),
+        references: vec![],
+        details: Default::default(),
+    }));
+    let text = flat(&screen(&wizard, 160, 40));
+    assert!(text.contains("no repository digest"), "{text}");
+    assert!(text.contains("containerd"), "{text}");
+    assert!(!text.contains("No image on this engine installs"), "{text}");
+}
+
+#[test]
+fn an_image_tag_is_rejected_with_the_required_reference_format() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let error = wizard
+        .submit(Some(serde_json::json!("hermes:latest")))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("NAME@sha256:"), "{error}");
+    assert!(error.contains("repository digest"), "{error}");
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+}
+
+#[test]
+fn the_image_question_suggests_the_newest_of_the_local_images_that_install_the_chosen_harness() {
     let mut wizard = at_the_image_question("nvidia.fabric.hermes");
     let query = agent_images_probe(&wizard).expect("the image question reads the engine's images");
     assert_eq!(
@@ -1582,18 +1966,378 @@ fn the_image_question_suggests_the_local_image_that_installs_the_chosen_harness(
             adapter_id: "nvidia.fabric.hermes".into(),
         })
     );
-    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    wizard.record(query, agent_images(&[HERMES_IMAGE, OLDER_HERMES_IMAGE]));
     assert_eq!(
         agent_images_probe(&wizard),
         None,
         "the images are read once"
     );
     let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
     assert_eq!(
         question.suggestion(),
         Some(&serde_json::json!(HERMES_IMAGE))
     );
-    assert_eq!(question.choices(), [serde_json::json!(HERMES_IMAGE)]);
+    assert_eq!(
+        question.choices(),
+        [
+            serde_json::json!(HERMES_IMAGE),
+            serde_json::json!(OLDER_HERMES_IMAGE)
+        ]
+    );
+}
+
+#[test]
+fn exactly_one_local_image_for_the_harness_is_chosen_without_asking_and_saved() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    let mut asked = Vec::new();
+    while let Some(question) = wizard.question().unwrap() {
+        assert!(
+            asked.len() < 40,
+            "the journey did not reach review: {asked:?}"
+        );
+        asked.push(question.id().to_owned());
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{asked:?}: {:?}", wizard.error);
+    }
+    assert!(!asked.iter().any(|id| id == IMAGE_QUESTION), "{asked:?}");
+    let yaml = wizard.configuration().unwrap().unwrap();
+    assert!(yaml.contains(HERMES_IMAGE), "{yaml}");
+    let review = screen(&wizard, 160, 60);
+    assert!(review.contains(HERMES_IMAGE), "{review}");
+}
+
+/// The only image on the engine for the harness is chosen without asking, but
+/// when the review's read finds it can't run the configuration, onboarding
+/// asks for the image again, says why, and doesn't choose it again (#14798).
+#[test]
+fn an_only_image_that_cannot_run_the_configuration_is_asked_for_with_the_reason() {
+    use nemoclaw_sdk::discovery::plan_queries;
+    use nemoclaw_sdk::fabric_capabilities::{CapabilityCheck, CompatibilityReport, Support};
+    const REJECTION: &str = "spec.sandboxes[assistant].harness.runtime.keep_state: the adapter does not declare that it keeps its state in an agent-named folder";
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    while wizard.question().unwrap().is_some() {
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{:?}", wizard.error);
+    }
+    let document = wizard
+        .resolution()
+        .unwrap()
+        .assessment()
+        .document()
+        .cloned()
+        .unwrap();
+    let image_query = plan_queries(&document)
+        .unwrap()
+        .into_iter()
+        .find(|query| matches!(query, DiscoveryQuery::Fabric(_)))
+        .unwrap();
+    wizard.record(
+        image_query,
+        DiscoveryObservation::Fabric(FabricObservation {
+            status: ObservationStatus::Available,
+            compatibility: Some(CompatibilityReport {
+                status: Support::Unsupported,
+                adapter_id: Some("nvidia.fabric.hermes".into()),
+                checks: vec![CapabilityCheck {
+                    requirement: "fabric_configuration".into(),
+                    status: Support::Unsupported,
+                    reason: REJECTION.into(),
+                }],
+            }),
+            ..FabricObservation::unknown("fixture")
+        }),
+    );
+    let question = wizard
+        .question()
+        .unwrap()
+        .expect("the image is asked for again");
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    let note = question.note().unwrap_or_default();
+    assert!(
+        note.contains(HERMES_IMAGE) && note.contains(REJECTION),
+        "{note}"
+    );
+    let text = flat(&screen(&wizard, 160, 60));
+    assert!(text.contains("can't run this configuration"), "{text}");
+}
+
+/// The chosen image is only a default: going back from the next question asks
+/// for it, so the user can enter another image.
+#[test]
+fn going_back_from_the_question_after_a_chosen_image_asks_for_the_image() {
+    const REGISTRY_IMAGE: &str = "registry.example/agents/hermes@sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    wizard.back();
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.id(), IMAGE_QUESTION);
+    assert_eq!(
+        question.suggestion(),
+        Some(&serde_json::json!(HERMES_IMAGE))
+    );
+    wizard
+        .submit(Some(serde_json::json!(REGISTRY_IMAGE)))
+        .unwrap();
+    let mut asked = Vec::new();
+    while let Some(question) = wizard.question().unwrap() {
+        assert!(
+            asked.len() < 40,
+            "the journey did not reach review: {asked:?}"
+        );
+        asked.push(question.id().to_owned());
+        wizard.advance();
+        assert!(wizard.error.is_none(), "{asked:?}: {:?}", wizard.error);
+    }
+    let yaml = wizard.configuration().unwrap().unwrap();
+    assert!(
+        yaml.contains(REGISTRY_IMAGE) && !yaml.contains(HERMES_IMAGE),
+        "{yaml}"
+    );
+}
+
+/// A rejected entry at the reopened image question keeps the question open,
+/// rather than bringing back the image the user went back to replace.
+#[test]
+fn a_rejected_image_at_the_reopened_question_keeps_it_open() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(&[HERMES_IMAGE]));
+    wizard.back();
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    assert!(
+        wizard
+            .submit(Some(serde_json::json!("hermes:latest")))
+            .is_err()
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+}
+
+#[test]
+fn an_image_the_engine_could_not_list_is_still_asked() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(
+        query,
+        DiscoveryObservation::AgentImages(AgentImagesObservation {
+            status: ObservationStatus::Unknown,
+            reason: Some("the engine did not answer".into()),
+            references: vec![HERMES_IMAGE.into()],
+            details: Default::default(),
+        }),
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+}
+
+/// The express OpenClaw template after `edit`, on a machine whose one Docker
+/// engine answered, at the sandbox image question with the engine holding
+/// `local`.
+fn template_at_the_image_question(edit: impl FnOnce(&mut Value), local: &[&str]) -> JourneyWizard {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/onboarding/openclaw.yaml"
+    ))
+    .unwrap();
+    edit(&mut values);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, values.to_string()).unwrap();
+    let capabilities = Capabilities::available();
+    let state = load_journey(Source::Template(&path), &capabilities).unwrap();
+    let mut wizard = to_the_image_question(on_one_docker_engine(capabilities, state));
+    let query = agent_images_probe(&wizard).unwrap();
+    wizard.record(query, agent_images(local));
+    wizard
+}
+
+/// Name `image` as the template's sandbox image, or none.
+fn with_image(image: Option<&str>) -> impl FnOnce(&mut Value) {
+    move |values| {
+        let sandbox = values["spec"]["sandboxes"]["assistant"]
+            .as_object_mut()
+            .unwrap();
+        match image {
+            Some(image) => sandbox.insert("image".into(), serde_json::json!({"ref": image})),
+            None => sandbox.remove("image"),
+        };
+    }
+}
+
+#[test]
+fn a_template_image_is_asked_about_unless_it_is_the_one_local_image() {
+    // The template's own image is a placeholder digest.
+    let placeholder = template_at_the_image_question(|_| {}, &[OPENCLAW_IMAGE]);
+    let other = template_at_the_image_question(with_image(Some(HERMES_IMAGE)), &[OPENCLAW_IMAGE]);
+    for wizard in [placeholder, other] {
+        let question = wizard.question().unwrap().unwrap();
+        assert_eq!(question.id(), IMAGE_QUESTION);
+        assert_eq!(
+            question.suggestion(),
+            Some(&serde_json::json!(OPENCLAW_IMAGE))
+        );
+    }
+    let same = template_at_the_image_question(with_image(Some(OPENCLAW_IMAGE)), &[OPENCLAW_IMAGE]);
+    let next = same
+        .question()
+        .unwrap()
+        .map(|question| question.id().to_owned());
+    assert_ne!(next.as_deref(), Some(IMAGE_QUESTION));
+}
+
+#[test]
+fn the_one_image_of_a_harness_the_sandbox_refers_to_is_chosen() {
+    let wizard = template_at_the_image_question(
+        |values| {
+            let sandbox = values["spec"]["sandboxes"]["assistant"]
+                .as_object_mut()
+                .unwrap();
+            sandbox.remove("harness");
+            sandbox.remove("image");
+            sandbox.insert("harnessRef".into(), serde_json::json!("shared"));
+            values["spec"]["harnesses"] =
+                serde_json::json!({"shared": {"kind": "nvidia.fabric.openclaw"}});
+        },
+        &[OPENCLAW_IMAGE],
+    );
+    assert_eq!(
+        wizard.state().values().pointer(IMAGE_QUESTION),
+        Some(&serde_json::json!(OPENCLAW_IMAGE))
+    );
+}
+
+#[test]
+fn an_engine_the_journey_still_asks_about_keeps_the_image_question_open() {
+    // No engine answered on the template's socket, so the engine question
+    // follows the image question, and the engine chosen there may not hold
+    // the image.
+    let wizard = template_at_the_image_question(
+        |values| {
+            values["spec"]["gateway"]["target"]["docker"]["engine"] =
+                serde_json::json!("unix:///other/engine.sock");
+            with_image(None)(values);
+        },
+        &[OPENCLAW_IMAGE],
+    );
+    assert_eq!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+}
+
+#[test]
+fn going_back_to_a_question_the_image_read_depends_on_leaves_the_image_unanswered() {
+    // The template names the engine, so the images stay read at the earlier
+    // questions, where the harness or target chosen next may not match them.
+    for earlier in [
+        "/spec/sandboxes/assistant/harness/kind",
+        "/spec/gateway/target",
+    ] {
+        let mut wizard = template_at_the_image_question(
+            |values| {
+                values["spec"]["gateway"]["target"]["docker"]["engine"] =
+                    serde_json::json!(DOCKER_ENGINE);
+                with_image(None)(values);
+            },
+            &[OPENCLAW_IMAGE],
+        );
+        assert!(wizard.state().values().pointer(IMAGE_QUESTION).is_some());
+        for _ in 0..14 {
+            if wizard.question().unwrap().unwrap().id() == earlier {
+                break;
+            }
+            wizard.back();
+        }
+        assert_eq!(wizard.question().unwrap().unwrap().id(), earlier);
+        assert_eq!(
+            wizard.state().values().pointer(IMAGE_QUESTION),
+            None,
+            "{earlier}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn keys_typed_while_the_one_image_is_read_do_not_answer_the_next_question() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let query = agent_images_probe(&wizard).unwrap();
+    let mut queued = std::collections::VecDeque::new();
+    let enter = crossterm::event::Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let mut typed = vec![enter];
+    // The read ends once the key has been taken off the input.
+    let taken = tokio::sync::Notify::new();
+    let read = async |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
+        taken.notified().await;
+        Ok(observe_fixture(queries))
+    };
+    let answered = ask_target(
+        &mut wizard,
+        read,
+        vec![query],
+        &CancellationToken::new(),
+        &mut queued,
+        || {
+            let event = typed.pop();
+            if event.is_some() {
+                taken.notify_one();
+            }
+            Ok(event)
+        },
+    )
+    .await;
+    assert!(answered.unwrap());
+    assert_ne!(wizard.question().unwrap().unwrap().id(), IMAGE_QUESTION);
+    assert!(queued.is_empty(), "{queued:?}");
+}
+
+/// What an engine that holds one hermes image, and an inference endpoint
+/// that cannot be reached, say to `queries`.
+fn observe_fixture(queries: Vec<DiscoveryQuery>) -> DiscoveryObservations {
+    let mut observed = DiscoveryObservations::new();
+    for query in queries {
+        let observation = match &query {
+            DiscoveryQuery::AgentImages(_) => agent_images(&[HERMES_IMAGE]),
+            DiscoveryQuery::Inference(_) => {
+                DiscoveryObservation::Inference(EndpointObservation::unknown("unreachable"))
+            }
+            other => panic!("unexpected read {other:?}"),
+        };
+        observed.record(query, observation);
+    }
+    observed
+}
+
+#[tokio::test]
+async fn the_question_after_the_one_image_is_read_for_before_input() {
+    let mut wizard = at_the_image_question("nvidia.fabric.hermes");
+    let reads = std::cell::RefCell::new(Vec::new());
+    let read = async |queries: Vec<DiscoveryQuery>, _: &CancellationToken| {
+        reads.borrow_mut().push(queries.clone());
+        Ok(observe_fixture(queries))
+    };
+    let discovered = discover_before_input(
+        &mut wizard,
+        read,
+        &CancellationToken::new(),
+        &mut std::collections::VecDeque::new(),
+        || Ok(None),
+        |_| Ok(()),
+    )
+    .await;
+    assert!(discovered.unwrap());
+    let reads = reads.into_inner();
+    assert!(
+        matches!(
+            reads.as_slice(),
+            [images, catalog]
+                if matches!(images[..], [DiscoveryQuery::AgentImages(_)])
+                    && matches!(catalog[..], [DiscoveryQuery::Inference(_)])
+        ),
+        "{reads:?}"
+    );
+    let question = wizard.question().unwrap().unwrap();
+    assert_eq!(question.kind(), JourneyQuestionKind::InferenceModel);
 }
 
 #[test]
@@ -1607,7 +2351,8 @@ fn without_a_local_image_for_the_harness_the_image_question_says_how_to_build_on
         .note()
         .expect("the question says why it suggests no image");
     assert!(
-        note.contains("https://github.com/NVIDIA/NemoClaw/blob/v1/docs/build-deploy/build.md#build-agent-images"),
+        note.contains("/docs/build-deploy/build.md#building-agent-images")
+            && !note.contains("/blob/v1/"),
         "{note}"
     );
 }
@@ -1710,15 +2455,100 @@ async fn credentials_are_checked_when_review_opens_and_only_once() {
     assert!(credential_probe(&wizard).is_empty(), "each is checked once");
     let text = flat(&screen(&wizard, 100, 40));
     assert!(
-        text.contains("API key NVIDIA_API_KEY · could not be read (plan will ask for it)"),
+        text.contains("API key NVIDIA_API_KEY · could not be read (apply will ask for it)"),
         "{text}"
     );
     // The key may be set but unreadable here, so getting a new one is no fix.
-    assert!(
-        text.contains("Run export NVIDIA_API_KEY=... before nemoclaw plan"),
-        "{text}"
-    );
+    assert!(text.contains("hidden input"), "{text}");
+    assert!(!text.contains("export NVIDIA_API_KEY="), "{text}");
     assert!(!text.contains("Get a key at"), "{text}");
+}
+
+/// Read as `unreachable` does, except that the engine holds no image.
+async fn without_images(
+    queries: Vec<DiscoveryQuery>,
+    cancel: &CancellationToken,
+) -> Result<DiscoveryObservations, Error> {
+    let (images, rest): (Vec<_>, Vec<_>) = queries
+        .into_iter()
+        .partition(|query| matches!(query, DiscoveryQuery::Fabric(_)));
+    let mut observed = unreachable(rest, cancel).await?;
+    for query in images {
+        observed.record(
+            query,
+            DiscoveryObservation::Fabric(FabricObservation {
+                status: ObservationStatus::Unavailable,
+                reason: Some("image is not present on the selected engine".into()),
+                ..FabricObservation::unknown("fixture")
+            }),
+        );
+    }
+    Ok(observed)
+}
+
+#[tokio::test]
+async fn review_reads_the_image_once_and_says_how_to_get_an_absent_one() {
+    let mut wizard = reviewing_wizard(unverified_engine());
+    let asked = image_probe(&wizard);
+    assert!(
+        asked
+            .iter()
+            .any(|query| matches!(query, DiscoveryQuery::Fabric(_))),
+        "{asked:?}"
+    );
+    assert!(
+        ask_target(
+            &mut wizard,
+            without_images,
+            asked,
+            &CancellationToken::new(),
+            &mut std::collections::VecDeque::new(),
+            || Ok(None),
+        )
+        .await
+        .unwrap()
+    );
+    assert!(image_probe(&wizard).is_empty(), "the image is read once");
+    for (width, height) in [(160, 40), (80, 30)] {
+        let text = flat(&screen(&wizard, width, height));
+        assert!(text.contains("not present"), "{width}x{height}: {text}");
+        // Source-pinned links can wrap within any path segment.
+        let unwrapped: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '"')
+            .collect();
+        assert!(
+            unwrapped.contains("/docs/build-deploy/build.md#building-agent-images"),
+            "{width}x{height}: {text}"
+        );
+        assert!(!text.contains("/blob/v1/"), "{text}");
+        assert!(!text.contains("not checked"), "{width}x{height}: {text}");
+        assert!(
+            !text.contains("not been observed"),
+            "{width}x{height}: {text}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_enter_that_reveals_an_absent_image_shows_it_before_saving() {
+    let mut wizard = reviewing_wizard(unverified_engine());
+    let enter = async |wizard: &mut JourneyWizard| {
+        accept_review(
+            wizard,
+            without_images,
+            &CancellationToken::new(),
+            &mut std::collections::VecDeque::new(),
+            || Ok(None),
+        )
+        .await
+        .unwrap()
+    };
+    assert!(enter(&mut wizard).await);
+    assert!(!wizard.accepted, "the read changed what the review showed");
+    assert!(flat(&screen(&wizard, 160, 40)).contains("not present"));
+    assert!(enter(&mut wizard).await);
+    assert!(wizard.accepted, "the review now shows what saving reads");
 }
 
 #[test]
@@ -1751,7 +2581,7 @@ fn credential_availability_appears_on_review_and_not_on_questions() {
         (ObservationStatus::Available, "API key NVIDIA_API_KEY · set"),
         (
             ObservationStatus::Unavailable,
-            "API key NVIDIA_API_KEY · not set (plan will ask for it)",
+            "API key NVIDIA_API_KEY · not set (apply will ask for it)",
         ),
     ] {
         let capabilities = Capabilities::available();
@@ -1784,11 +2614,7 @@ fn credential_availability_appears_on_review_and_not_on_questions() {
             let text = flat(&screen(&wizard, width, height));
             assert!(text.contains(expected), "{width}x{height}: {text}");
             let unset = status == ObservationStatus::Unavailable;
-            // The command may wrap on a narrow screen; the URL is one word.
-            let mut hints = vec!["https://build.nvidia.com/settings/api-keys"];
-            if width >= 100 {
-                hints.push("export NVIDIA_API_KEY=...");
-            }
+            let hints = ["https://build.nvidia.com/settings/api-keys", "hidden input"];
             for hint in hints {
                 assert_eq!(
                     text.contains(hint),
@@ -1797,6 +2623,7 @@ fn credential_availability_appears_on_review_and_not_on_questions() {
                 );
             }
             assert!(!text.contains("non-interactive"), "{text}");
+            assert!(!text.contains("export NVIDIA_API_KEY="), "{text}");
         }
         if status == ObservationStatus::Unavailable {
             // The detail wraps under the value, not back to the label column.
@@ -1967,7 +2794,7 @@ async fn wizard_at_engine_question(
         if wizard
             .question()
             .unwrap()
-            .is_some_and(|question| question.id() == "/spec/gateway/engine")
+            .is_some_and(|question| question.id() == "/spec/gateway/target/docker/engine")
         {
             return wizard;
         }
@@ -2418,7 +3245,7 @@ fn typing_replaces_the_placeholder() {
 
 #[test]
 fn an_optional_suggested_value_is_left_out_with_the_omit_key_the_screen_names() {
-    let engine = "/spec/gateway/engine";
+    let engine = "/spec/gateway/target/docker/engine";
     let mut wizard = wizard_at(engine);
     let question = wizard.question().unwrap().unwrap();
     assert!(question.omittable() && question.suggestion().is_some());
@@ -2462,11 +3289,54 @@ fn another_model_entry_starts_empty_because_enter_needs_a_typed_identifier() {
 #[test]
 fn an_explicit_policy_is_not_summarized_as_isolated() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples/explicit-policy.yaml");
+        .join("../../examples/features/explicit-policy.yaml");
     let wizard = reviewing_template(&path);
     let text = flat(&screen(&wizard, 160, 60));
     assert!(
         text.contains("Network Explicit policy from the configuration file"),
+        "{text}"
+    );
+    assert!(!text.contains("Isolated"), "{text}");
+}
+
+#[test]
+fn a_referenced_policy_is_not_summarized_as_isolated() {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/features/explicit-policy.yaml"
+    ))
+    .unwrap();
+    let network = &mut values["spec"]["sandboxes"]["assistant"]["network"];
+    let policy = network["policy"]["explicit"].take();
+    *network = serde_json::json!({"policyRef": "docs-only"});
+    values["spec"]["policies"] = serde_json::json!({"docs-only": policy});
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, serde_json::to_vec(&values).unwrap()).unwrap();
+    let wizard = reviewing_template(&path);
+    let text = flat(&screen(&wizard, 160, 60));
+    assert!(
+        text.contains("Network Explicit policy from the configuration file"),
+        "{text}"
+    );
+    assert!(!text.contains("Isolated"), "{text}");
+}
+
+#[test]
+fn a_gateway_whose_policy_apf_authors_is_not_summarized_as_isolated() {
+    let mut values: Value = serde_saphyr::from_slice(include_bytes!(
+        "../../../../examples/onboarding/openclaw.yaml"
+    ))
+    .unwrap();
+    values["spec"]["gateway"]["policyAuthority"] = serde_json::json!({
+        "apf": {"registration": "managed", "endpoint": "https://host.docker.internal:18202"}
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("template.yaml");
+    std::fs::write(&path, serde_json::to_vec(&values).unwrap()).unwrap();
+    let wizard = reviewing_template(&path);
+    let text = flat(&screen(&wizard, 160, 60));
+    assert!(
+        text.contains("Network Policy that APF authors on the gateway"),
         "{text}"
     );
     assert!(!text.contains("Isolated"), "{text}");

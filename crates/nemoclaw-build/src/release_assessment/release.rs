@@ -36,6 +36,9 @@ pub struct ReleaseSubject {
     pub sbom_sha256: String,
 }
 
+/// Native runtime images included alongside the release agents and proxy.
+pub const RELEASE_RUNTIMES: [&str; 3] = ["vllm", "ollama", "llama-cpp"];
+
 #[derive(Debug, Serialize)]
 pub struct ReleaseCatalog {
     pub candidate_revision: String,
@@ -85,6 +88,7 @@ pub fn catalog(
                     | "ollama-proxy"
                     | "vllm"
                     | "ollama"
+                    | "llama-cpp"
                     | "supervisor"
                     | "lint"
                     | "unit-tests"
@@ -103,8 +107,8 @@ pub fn catalog(
         .iter()
         .cloned()
         .chain(
-            ["ollama-proxy", "vllm", "ollama"]
-                .into_iter()
+            std::iter::once("ollama-proxy")
+                .chain(RELEASE_RUNTIMES)
                 .map(str::to_string),
         )
         .collect();
@@ -122,14 +126,14 @@ fn invalid(reason: &str) -> AssessmentError {
     }
 }
 
-fn hex(value: &str, length: usize) -> bool {
+pub(crate) fn hex(value: &str, length: usize) -> bool {
     value.len() == length
         && value
             .bytes()
             .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
 }
 
-fn digest(value: &str) -> bool {
+pub(crate) fn digest(value: &str) -> bool {
     value
         .strip_prefix("sha256:")
         .is_some_and(|value| hex(value, 64))
@@ -440,7 +444,14 @@ mod tests {
         assert_eq!(result.agents, ["candidate-only", "hermes"]);
         assert_eq!(
             result.images,
-            ["candidate-only", "hermes", "ollama-proxy", "vllm", "ollama"]
+            [
+                "candidate-only",
+                "hermes",
+                "ollama-proxy",
+                "vllm",
+                "ollama",
+                "llama-cpp"
+            ]
         );
         for changed in [
             {

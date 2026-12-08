@@ -4,18 +4,18 @@
 # Target: DGX Spark
 
 An ARM64 GB10 host with shared host and GPU memory, running Docker with NVIDIA GPU access.
-The [GTC DC README](../../../../examples/gtc-dc/README.md) owns its prerequisites and memory accounting.
+The [Nemotron Super guide](../../../../examples/guides/nemotron-super.md) owns its prerequisites and memory accounting.
 
 ## Examples
 
 | Agent | Example |
 |---|---|
-| `openclaw` | [`examples/gtc-dc/openclaw-dgx-spark.yaml`](../../../../examples/gtc-dc/openclaw-dgx-spark.yaml) |
-| `hermes` | [`examples/gtc-dc/hermes-dgx-spark.yaml`](../../../../examples/gtc-dc/hermes-dgx-spark.yaml) |
-| `deepagents` | [`examples/gtc-dc/deepagents-dgx-spark.yaml`](../../../../examples/gtc-dc/deepagents-dgx-spark.yaml) |
+| `openclaw` | [`openclaw-dgx-spark.yaml`](../../../../examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml) |
+| `hermes` | [`hermes-dgx-spark.yaml`](../../../../examples/platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml) |
+| `deepagents` | [`deepagents-dgx-spark.yaml`](../../../../examples/platforms/docker/vllm/dgx-spark/deepagents-dgx-spark.yaml) |
 
 ```sh
-EXAMPLE=examples/gtc-dc/$AGENT-dgx-spark.yaml
+EXAMPLE=examples/platforms/docker/vllm/dgx-spark/$AGENT-dgx-spark.yaml
 ```
 
 Each declares a managed vLLM service, `super`, serving Nemotron 3 Super NVFP4.
@@ -71,7 +71,7 @@ Never print the auth volume's key, relabel retained volumes, or attach them to a
 | Cache exists but recovery inputs are missing | Report retained data separately from a recoverable deployment; there is no lost-state adoption workflow for credentials or gateway storage |
 | No matching server or reusable cache is established | Ask which inference source to provision before downloading a model |
 
-For managed vLLM, follow [stopped-runtime diagnosis](../../../../docs/agents-inference/models.md#diagnose-and-recover-a-stopped-runtime).
+For managed vLLM, follow [stopped-runtime diagnosis](../../../../docs/agents-inference/models.md#diagnosing-and-recovering-a-stopped-runtime).
 A retained `ready` status is historical; recheck current health and authenticated model identity after recovery.
 Do not blindly restart after memory protection or enable an automatic restart loop that defeats it.
 
@@ -80,7 +80,7 @@ Test cleanup must leave that external service and its storage untouched.
 Treat a service labeled `org.nemoclaw.lifecycle=persistent` or `org.nemoclaw.test-cleanup=preserve` as externally owned: record its endpoint and reuse it after readiness checks; never stop, destroy, or prune its container, network, image, or volumes during test cleanup.
 Resolve its credential volume from the container's `/credentials` mount rather than assuming a volume name.
 Keeping it available requires an operator-owned lifecycle; it does not follow from retaining model weights.
-The current YAML schema requires at least one sandbox, so removing every sandbox from an old YAML is not a supported model-only deployment.
+A YAML with `sandboxes: {}` deploys the gateway and the model service without agents; see [Deploying Only the Gateway and Services](../../../../docs/build-deploy/usage.md#deploying-only-the-gateway-and-services).
 Establish that persistent deployment separately before running this verification skill.
 
 ### Existing Endpoint (Default Here)

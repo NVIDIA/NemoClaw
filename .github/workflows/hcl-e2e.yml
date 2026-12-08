@@ -1,20 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# The HCL E2E cases that need a model. CI / Bundle calls it from Linux AMD64's
-# E2E jobs for the GPU cases on v1 pushes and manual runs, with that platform's
-# test archive, bundle, and live images; NVIDIA's GPU runners refuse pull
-# request jobs. CI / Bundle builds those on Ubuntu 22.04, whose glibc the GPU
-# runner can run. A dispatch has no such artifacts, so it builds a candidate
-# of its own there; a Station dispatch builds it in the case's job instead.
-# Linux AMD64's E2E jobs run the selected hosted cases themselves, except on a
-# fork's pull request.
+# The HCL E2E cases that need a model. CI / Bundle calls it from a Linux
+# platform's E2E jobs, with that platform's test archive, bundle, and live
+# images: Linux AMD64's for the GPU cases on v1 pushes, manual runs, and
+# copied pull request branches, since NVIDIA's GPU runners refuse pull request
+# jobs, and Linux ARM64's for the DGX Station and Spark cases. CI / Bundle
+# builds those on Ubuntu 22.04, whose glibc every case's runner can run, so
+# this workflow compiles nothing. Linux AMD64's E2E jobs run the selected
+# hosted cases themselves, except on a fork's pull request.
 name: Live / HCL
 
 on:
   workflow_call:
     inputs:
       target:
-        description: RTX PRO 6000 by default. Station requires a manual dispatch; Spark is not qualified yet.
+        description: RTX PRO 6000 by default, or a qualified DGX Station or Spark.
         type: string
         default: rtx-pro-6000
       hosted:
@@ -27,33 +27,26 @@ on:
         default: ""
       tests:
         description: >-
-          Name prefix of CI / Bundle's Linux AMD64 test artifacts; the jobs download
-          PREFIX-inputs and PREFIX-live. Empty builds a candidate here instead.
+          Name prefix of CI / Bundle's test artifacts for the target's platform; the
+          jobs download PREFIX-inputs and PREFIX-e2e.
         type: string
-        default: ""
+        required: true
       bundle:
-        description: CI / Bundle's Linux AMD64 bundle artifact; required with tests.
+        description: CI / Bundle's bundle artifact for the target's platform.
         type: string
-        default: ""
+        required: true
       live-images:
-        description: CI / Bundle's Linux AMD64 live images artifact, when it built them.
+        description: CI / Bundle's live images artifact for the target's platform, when it built them.
         type: string
         default: ""
       live-images-commit:
         description: A v1 commit whose pushed images to pull instead of the live images artifact.
         type: string
         default: ""
-  workflow_dispatch:
-    inputs:
-      target:
-        description: Hardware target; Station requires a prepared Colossus runner.
-        type: choice
-        options: [rtx-pro-6000, dgx-station]
-        default: rtx-pro-6000
-      hosted:
-        description: Also run the cases that use NVIDIA hosted inference.
-        type: boolean
-        default: true
+      jobs:
+        description: Comma-separated case IDs on this target; empty selects every case on the target.
+        type: string
+        default: ""
 
 # The case jobs pull a v1 commit's pushed images when CI / Bundle names one.
 permissions:
@@ -68,8 +61,7 @@ env:
   CARGO_INCREMENTAL: "0"
   TARGET: ${{ inputs.target || 'rtx-pro-6000' }}
   TEST_PLATFORM: linux_amd64
-  CANDIDATE: hcl-candidate-${{ github.run_id }}-${{ github.run_attempt }}
-  SOURCES: hcl-image-sources-${{ github.run_id }}-${{ github.run_attempt }}
+  SOURCES: hcl-image-sources-${{ inputs.target || 'rtx-pro-6000' }}-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
   # Each case's documents say where it runs, whether it reads the NVIDIA API
@@ -79,35 +71,61 @@ jobs:
     name: Cases
     # The GPU runner and the inference secret exist only in this repository.
     if: github.repository == 'NVIDIA/NemoClaw'
-    runs-on: ubuntu-24.04
+    # It runs the target platform's build tool from CI / Bundle's test inputs.
+    runs-on: ${{ (inputs.target || 'rtx-pro-6000') == 'rtx-pro-6000' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 20
     outputs:
       runner: ${{ steps.target.outputs.runner }}
       platform: ${{ steps.target.outputs.platform }}
+      persistent: ${{ steps.target.outputs.persistent }}
       cases: ${{ steps.cases.outputs.cases }}
       matrix: ${{ steps.cases.outputs.matrix }}
       runtimes: ${{ steps.cases.outputs.runtimes }}
+      documents: ${{ steps.cases.outputs.documents }}
+      sources: ${{ env.SOURCES }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check copied-PR admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $GITHUB_REF_NAME == pull-request/* ]]; then
+            number=${GITHUB_REF_NAME#pull-request/}
+            [[ $number =~ ^[1-9][0-9]*$ ]] || exit 1
+            gh api "repos/$GITHUB_REPOSITORY/pulls/$number" | jq -e --arg sha "$GITHUB_SHA" '
+              .state == "open" and .draft == false and .base.ref == "v1" and .head.sha == $sha
+            ' > /dev/null
+            # A manual run must also identify the bot's admission, not just a branch with that name.
+            if [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+              gh api "repos/$GITHUB_REPOSITORY/activity?ref=$GITHUB_REF&per_page=1" |
+                jq -e --arg sha "$GITHUB_SHA" '
+                  length == 1 and .[0].after == $sha and .[0].actor.login == "copy-pr-bot[bot]" and
+                  (.[0].activity_type | IN("branch_creation", "push", "force_push"))
+                ' > /dev/null
+            else
+              [[ $GITHUB_ACTOR == 'copy-pr-bot[bot]' ]] || exit 1
+            fi
+          elif [[ $GITHUB_EVENT_NAME == workflow_dispatch ]]; then
+            [[ $GITHUB_REF == refs/heads/v1 ]] || exit 1
+          fi
       - name: Select target
         id: target
-        env:
-          TESTS: ${{ inputs.tests }}
         run: |
+          persistent=false
           case "$TARGET" in
             rtx-pro-6000) runner=linux-amd64-gpu-rtxpro6000-latest-1 platform=linux_amd64 ;;
-            dgx-station)
-              [[ -z $TESTS && $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
-              runner=colossus-gb300 platform=linux_arm64 ;;
-            dgx-spark) echo 'DGX Spark is not qualified yet.' >&2; exit 1 ;;
+            dgx-station | dgx-spark)
+              [[ $GITHUB_EVENT_NAME == workflow_dispatch || ($GITHUB_EVENT_NAME == push && $GITHUB_ACTOR == 'copy-pr-bot[bot]' && $GITHUB_REF_NAME == pull-request/*) ]] || exit 1
+              platform=linux_arm64 persistent=true
+              if [[ $TARGET == dgx-spark ]]; then runner=colossus-gb10
+              else runner=colossus-gb300; fi ;;
             *) echo "Unknown target: $TARGET" >&2; exit 1 ;;
           esac
-          printf 'runner=%s\nplatform=%s\n' "$runner" "$platform" >> "$GITHUB_OUTPUT"
+          printf 'runner=%s\nplatform=%s\npersistent=%s\n' "$runner" "$platform" "$persistent" >> "$GITHUB_OUTPUT"
       # CI / Bundle's build tool, so that this job compiles nothing.
-      - if: inputs.tests != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.tests }}-inputs
           path: .build/ci
@@ -122,34 +140,40 @@ jobs:
         env:
           CASES: ${{ inputs.cases }}
           HOSTED: ${{ inputs.hosted }}
-          TESTS: ${{ inputs.tests }}
+          JOBS: ${{ inputs.jobs }}
         run: |
-          if [[ -n $TESTS ]]; then
-            tar -xf .build/ci/lifecycle-inputs.tar .build/ci/nemoclaw-build
-            tool=.build/ci/nemoclaw-build
-          else
-            cargo build --locked --quiet -p nemoclaw-build --no-default-features --target-dir target/ci-runner
-            tool=target/ci-runner/debug/nemoclaw-build
-          fi
+          tar -xf .build/ci/lifecycle-inputs.tar .build/ci/nemoclaw-build
+          tool=.build/ci/nemoclaw-build
           if [[ -z $CASES ]]; then
             CASES=$("$tool" changes cases --all | jq -c '{runners, nvidia_key}')
           fi
           runtimes=$("$tool" images runtimes)
-          if [[ $TARGET == dgx-station ]]; then
-            # Manual case inputs; they are absent from automatic case discovery.
-            CASES='{"runners":{"gpu":["dgx-station-openclaw-nemotron"]},"nvidia_key":[]}'
-            runtimes='{"dgx-station-openclaw-nemotron":["vllm"]}'
+          # Every case's document, which the case's job binds; a page row's
+          # is its example.
+          documents=$("$tool" changes cases --all | jq -c .documents)
+          # Station and Spark cases run on their own runners.
+          if [[ $TARGET == dgx-station || $TARGET == dgx-spark ]]; then
+            CASES=$(jq -c --arg target "$TARGET" '.runners.gpu = (.runners[$target] // []) | .runners.hosted = []' <<< "$CASES")
+          fi
+          if [[ -n $JOBS ]]; then
+            CASES=$(jq -ce --arg jobs "$JOBS" '
+              ($jobs | split(",")) as $ids |
+              (.runners.gpu + (if env.HOSTED == "true" then .runners.hosted else [] end)) as $known |
+              if all($ids[]; . as $id | $known | index($id) != null) then
+                .runners |= with_entries(.value |= map(select(. as $id | $ids | index($id) != null)))
+              else error("Select known case IDs on the chosen target") end
+            ' <<< "$CASES")
           fi
           {
             echo "cases=$CASES"
             echo "matrix=$(jq -c --argjson hosted "$HOSTED" '.runners.gpu + (if $hosted then .runners.hosted else [] end)' <<< "$CASES")"
             echo "runtimes=$runtimes"
+            echo "documents=$documents"
           } >> "$GITHUB_OUTPUT"
           "$tool" images fetch
-          # Only the Ollama image has sources; vllm has none. Tar keeps the
-          # mode and time that images fetch gave them, which the image's layers
-          # retain and artifact transfer drops.
-          tar -cf "$RUNNER_TEMP/image-sources.tar" .build/image-sources/ollama
+          # Tar keeps the mode and time that images fetch gave them, which the
+          # images' layers retain and artifact transfer drops.
+          tar -cf "$RUNNER_TEMP/image-sources.tar" .build/image-sources/ollama .build/image-sources/llama-cpp .build/image-sources/vllm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.SOURCES }}
@@ -157,45 +181,13 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # A run without CI / Bundle's artifacts, such as a dispatch, builds a
-  # candidate here, which unpacks where those artifacts would. Two machines
-  # share the Station runner label, and Actions artifacts move at 3-8 MB/s
-  # there, so a Station case's job builds its own candidate instead.
-  build:
-    name: Build
-    needs: cases
-    if: github.repository == 'NVIDIA/NemoClaw' && needs.cases.result == 'success' && inputs.tests == '' && inputs.target != 'dgx-station'
-    # Like CI / Bundle, build against Ubuntu 22.04's glibc, which every case's runner can run.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/hcl-candidate
-        with:
-          platform: ${{ env.TEST_PLATFORM }}
-      - name: Pack the candidate
-        run: |
-          docker save nc-fabric:openclaw nc-fabric:hermes -o .build/agents.tar
-          # Tar keeps the executable bits that artifact transfer drops.
-          tar -cf "$RUNNER_TEMP/candidate.tar" "dist/$TEST_PLATFORM" .build/e2e .build/agents.tar
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ env.CANDIDATE }}
-          path: ${{ runner.temp }}/candidate.tar
-          retention-days: 1
-          if-no-files-found: error
-
   e2e:
     name: ${{ matrix.case }}
-    needs: [cases, build]
-    # Runs when the cases job selected a case, from CI / Bundle's artifacts,
-    # this run's build, or, on Station, its own build.
-    if: >-
-      ${{ !cancelled() && needs.cases.result == 'success' && needs.cases.outputs.matrix != '[]' &&
-      (needs.build.result == 'success' ||
-      (needs.build.result == 'skipped' && (inputs.tests != '' || inputs.target == 'dgx-station'))) }}
+    needs: cases
+    # Runs when the cases job selected a case. A Colossus label can match
+    # several machines, so its case's job downloads CI / Bundle's artifacts
+    # itself, at the 3-8 MB/s that Actions artifacts move there.
+    if: needs.cases.result == 'success' && needs.cases.outputs.matrix != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -208,9 +200,24 @@ jobs:
     # queue. A concurrency group would let a newer run cancel a waiting job.
     env:
       TEST_PLATFORM: ${{ needs.cases.outputs.platform }}
+      PERSISTENT: ${{ needs.cases.outputs.persistent }}
       NEMOCLAW_HCL_CASE: ${{ matrix.case }}
       NEMOCLAW_TEST_BUNDLE: ${{ github.workspace }}/dist/${{ needs.cases.outputs.platform }}
     steps:
+      - name: Reserve time for command shutdown and cleanup
+        run: echo "NEMOCLAW_HCL_DEADLINE=$(( $(date +%s) + 45 * 60 ))" >> "$GITHUB_ENV"
+      - name: Recheck the copied PR head
+        if: startsWith(github.ref, 'refs/heads/pull-request/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=${GITHUB_REF_NAME#pull-request/}
+          [[ $number =~ ^[1-9][0-9]*$ ]] || exit 1
+          printf 'header = "Authorization: Bearer %s"\n' "$GH_TOKEN" | \
+            curl --fail --silent --show-error --config - "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$number" | \
+            jq -e --arg sha "$GITHUB_SHA" '
+            .state == "open" and .draft == false and .base.ref == "v1" and .head.sha == $sha
+          ' > /dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -222,19 +229,34 @@ jobs:
       # about a third smaller: the GPU runner downloads artifacts slowly.
       - name: Select the case's agent images
         id: agents
+        env:
+          DOCUMENTS: ${{ needs.cases.outputs.documents }}
         run: |
-          if grep -qs 'nc-fabric-hermes@' "crates/nemoclaw-e2e/cases/$NEMOCLAW_HCL_CASE.yaml"; then
+          document=$(jq -er --arg case "$NEMOCLAW_HCL_CASE" '.[$case]' <<< "$DOCUMENTS")
+          # A document whose only agent is Hermes binds its zero-digest
+          # nc-fabric image to the Hermes image.
+          primary=openclaw
+          if grep -q 'kind: nvidia.fabric.hermes' "$document" && ! grep -q 'kind: nvidia.fabric.openclaw' "$document"; then
+            primary=hermes
+          fi
+          printf 'document=%s\nprimary=%s\n' "$document" "$primary" >> "$GITHUB_OUTPUT"
+          if grep -Eq 'nc-fabric-hermes@|kind: nvidia.fabric.hermes' "$document"; then
             printf 'names=openclaw hermes\nsuffix=\n' >> "$GITHUB_OUTPUT"
           else
             printf 'names=openclaw\nsuffix=-openclaw\n' >> "$GITHUB_OUTPUT"
           fi
-      - name: Check the Station runner
-        if: inputs.target == 'dgx-station'
+      - name: Check the Colossus runner
+        if: needs.cases.outputs.persistent == 'true'
         run: |
+          case "$TARGET" in
+            dgx-station) gpu=GB300 ;;
+            dgx-spark) gpu=GB10 ;;
+            *) exit 1 ;;
+          esac
           test "$(uname -m)" = aarch64
           . /etc/os-release
           test "$ID:$VERSION_ID" = ubuntu:24.04
-          nvidia-smi --query-gpu=name --format=csv,noheader | grep -q GB300
+          nvidia-smi --query-gpu=name --format=csv,noheader | grep -q "$gpu"
           docker info --format '{{json .DriverStatus}}' | grep -q io.containerd.snapshotter.v1
       # Since v0.37.0, Buildx starts a runtime image's base pull only after the
       # supervisor target finishes (https://github.com/docker/buildx/issues/4216).
@@ -252,101 +274,75 @@ jobs:
           read -ra names <<< "$RUNTIMES"
           {
             for name in "${names[@]}"; do
-              { sed -n '1{/^# syntax=/p}; /^FROM /p' "image/$name/Dockerfile"; echo 'RUN true'; } |
+              { sed -n '1{/^# syntax=/p;}; /^ARG /p; /^FROM /p' "image/$name/Dockerfile"; echo 'RUN true'; } |
                 docker buildx build --quiet --output type=cacheonly - &&
                 echo "Pulled the $name base after ${SECONDS}s."
             done
             touch "$RUNNER_TEMP/base-pull.done"
           } > "$RUNNER_TEMP/base-pull.log" 2>&1 &
           echo $! > "$RUNNER_TEMP/base-pull.pid"
-      - if: inputs.target == 'dgx-station'
-        uses: ./.github/actions/hcl-candidate
-        with:
-          platform: ${{ needs.cases.outputs.platform }}
-      - if: inputs.tests == '' && inputs.target != 'dgx-station'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ${{ env.CANDIDATE }}
-          path: ${{ runner.temp }}
-      - if: inputs.tests != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.tests }}-e2e
           path: .build/ci
-      - if: inputs.tests != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.bundle }}
           path: .build/ci
-      - if: inputs.tests != '' && inputs.live-images-commit == ''
+      - if: inputs.live-images-commit == ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.live-images }}${{ steps.agents.outputs.suffix }}
           path: .build/ci
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: ${{ env.SOURCES }}
+          name: ${{ needs.cases.outputs.sources }}
           path: ${{ runner.temp }}
       - name: Load the images and bind the case to them
         env:
-          TESTS: ${{ inputs.tests }}
           COMMIT: ${{ inputs.live-images-commit }}
           PULL_TOKEN: ${{ github.token }}
           RUNTIMES: ${{ join(fromJSON(needs.cases.outputs.runtimes)[matrix.case], ' ') }}
           AGENTS: ${{ steps.agents.outputs.names }}
           SUFFIX: ${{ steps.agents.outputs.suffix }}
+          DOCUMENT: ${{ steps.agents.outputs.document }}
+          PRIMARY_AGENT: ${{ steps.agents.outputs.primary }}
         run: |
           read -ra agent_names <<< "$AGENTS"
-          if [[ -z $TESTS ]]; then
-            # A Station case built the candidate in this job.
-            if [[ $TARGET != dgx-station ]]; then
-              tar -xf "$RUNNER_TEMP/candidate.tar"
-              docker load -i .build/agents.tar
-            fi
+          # As the E2E platform workflow's hosted HCL jobs load them.
+          tar -xf .build/ci/bundle.tar
+          # Artifact transfer drops the executable bit.
+          install -m 755 .build/ci/e2e .build/e2e
+          # A case names its images nc-fabric@DIGEST, which Docker resolves
+          # only in the repository that holds the image.
+          if [[ -n $COMMIT ]]; then
+            printf '%s\n' "$PULL_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            for name in "${agent_names[@]}"; do
+              docker pull --quiet "ghcr.io/nvidia/nemoclaw/v1-ci:$name-$COMMIT-${TEST_PLATFORM#linux_}"
+              docker tag "ghcr.io/nvidia/nemoclaw/v1-ci:$name-$COMMIT-${TEST_PLATFORM#linux_}" "nc-fabric:$name"
+            done
+            docker logout ghcr.io
           else
-            # As the E2E platform workflow's hosted HCL jobs load them.
-            tar -xf .build/ci/bundle.tar
-            # Artifact transfer drops the executable bit.
-            install -m 755 .build/ci/e2e .build/e2e
-            # A case names its images nc-fabric@DIGEST, which Docker resolves
-            # only in the repository that holds the image.
-            if [[ -n $COMMIT ]]; then
-              printf '%s\n' "$PULL_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-              for name in "${agent_names[@]}"; do
-                docker pull --quiet "ghcr.io/nvidia/nemoclaw/v1-ci:$name-$COMMIT-${TEST_PLATFORM#linux_}"
-                docker tag "ghcr.io/nvidia/nemoclaw/v1-ci:$name-$COMMIT-${TEST_PLATFORM#linux_}" "nc-fabric:$name"
-              done
-              docker logout ghcr.io
-            else
-              zstd -d -c -q ".build/ci/live-images$SUFFIX.tar.zst" | docker load
-              for name in "${agent_names[@]}"; do docker tag "nc-live-images:$name" "nc-fabric:$name"; done
-            fi
+            zstd -d -c -q ".build/ci/live-images$SUFFIX.tar.zst" | docker load
+            for name in "${agent_names[@]}"; do docker tag "nc-live-images:$name" "nc-fabric:$name"; done
           fi
           # A case builds the model runtime images its services run, from the
           # sources the cases job fetched.
           tar -xf "$RUNNER_TEMP/image-sources.tar"
           read -ra runtimes <<< "$RUNTIMES"
           NEMOCLAW_HCL_RUN="$RUNNER_TEMP/hcl"
-          bindings=()
-          document="crates/nemoclaw-e2e/cases/$NEMOCLAW_HCL_CASE.yaml"
-          if [[ $TARGET == dgx-station ]]; then
+          document="$DOCUMENT"
+          if [[ $PERSISTENT == true ]]; then
             umask 077
-            NEMOCLAW_HCL_RUN="$HOME/.local/state/nemoclaw-ci/hcl/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+            NEMOCLAW_HCL_RUN="$HOME/.local/state/nemoclaw-ci/hcl/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$NEMOCLAW_HCL_CASE"
             test ! -e "$NEMOCLAW_HCL_RUN"
             mkdir -p "$NEMOCLAW_HCL_RUN"
             document="$NEMOCLAW_HCL_RUN/case.yaml"
-            cp examples/gtc-dc/openclaw-dgx-station.yaml "$document"
-            # Case-specific inputs; the shared binding below also pins images and UID.
-            bindings+=(
-              -e 's#nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4#nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4#'
-              -e 's#ff433f5493e25d631c9f12b5d55c674229923d02#da5b2650a835292c678994a1fa3fb653250fb508#'
-              -e 's#nemotron-3-super#nemotron-3.5-super-vl#g'
-            )
+            cp "$DOCUMENT" "$document"
             cp -a "$NEMOCLAW_TEST_BUNDLE" "$NEMOCLAW_HCL_RUN/bundle"
             cp -L .build/e2e "$NEMOCLAW_HCL_RUN/e2e"
             {
               echo "NEMOCLAW_TEST_BUNDLE=$NEMOCLAW_HCL_RUN/bundle"
-              echo "NEMOCLAW_HCL_TEST_DIRECTORY=manual"
               echo "NEMOCLAW_HCL_PERSISTENT=true"
             } >> "$GITHUB_ENV"
           fi
@@ -359,9 +355,10 @@ jobs:
           for runtime in "${runtimes[@]}"; do docker image inspect "nc-prototype-$runtime:rust-v1" > /dev/null; done
           id() { docker image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
           # Pin this run's images and give it a fresh deployment identity; plan rejects an unbound image.
-          sed -i "${bindings[@]}" -e "s#nc-fabric@sha256:0\{64\}#nc-fabric@$(id nc-fabric:openclaw)#" \
+          sed -i -e "s#nc-fabric@sha256:0\{64\}#nc-fabric@$(id "nc-fabric:$PRIMARY_AGENT")#" \
             -e "s#nc-fabric-hermes@sha256:0\{64\}#nc-fabric@$(id nc-fabric:hermes)#" \
             -e "s#nc-prototype-vllm@sha256:0\{64\}#nc-prototype-vllm@$(id nc-prototype-vllm:rust-v1)#" \
+            -e "s#nc-prototype-llama-cpp@sha256:0\{64\}#nc-prototype-llama-cpp@$(id nc-prototype-llama-cpp:rust-v1)#" \
             -e "s#nc-prototype-ollama@sha256:a\{64\}#nc-prototype-ollama@$(id nc-prototype-ollama:rust-v1)#" \
             -e "s#^  uid: .*#  uid: $(cat /proc/sys/kernel/random/uuid)#" \
             "$document"
@@ -374,22 +371,82 @@ jobs:
         env:
           # Only the cases that read the key receive it.
           NVIDIA_INFERENCE_API_KEY: ${{ contains(fromJSON(needs.cases.outputs.cases).nvidia_key, matrix.case) && secrets.NVIDIA_API_KEY || '' }}
-        run: '"$GITHUB_WORKSPACE/.build/e2e" hcl_live::case --exact --ignored --nocapture'
-      # A cancelled or timed-out job still runs this step; the test's process does not survive.
+        # GitHub signals only this shell when it cancels the job, and kills it
+        # 10 seconds later. End the supervisor's whole session with it:
+        # `nemoclaw` starts OpenTofu in another process group.
+        run: |
+          set -m
+          setsid --wait "$GITHUB_WORKSPACE/.build/e2e" hcl_live::supervised_case --exact --ignored --nocapture &
+          trap 'pkill -KILL --session "$(pgrep --parent $!)"' INT TERM
+          wait $!
+      # Cleanup requires the supervisor's confirmation. A cancelled scenario gives
+      # none, so a persistent runner removes its containers by their labels.
       - name: Destroy
+        id: destroy
         if: always()
+        timeout-minutes: 5
+        env:
+          CANCELLED: ${{ job.status == 'cancelled' }}
         run: |
           [[ -n ${NEMOCLAW_HCL_RUN:-} ]] || exit 0
+          executable="$GITHUB_WORKSPACE/.build/e2e"
+          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          if [[ ${CANCELLED:-} == true && ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
+            ! jq -e '.stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null; then
+            NEMOCLAW_HCL_FORCE=true "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture
+            echo "forced=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           state="$NEMOCLAW_HCL_RUN/deployment"
-          [[ -d $state ]] || exit 0
+          if [[ ! -d $state ]]; then
+            if [[ ${NEMOCLAW_HCL_PERSISTENT:-} == true ]] &&
+              ! jq -e '.started == false and .stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null; then
+              mkdir -p "$NEMOCLAW_HCL_RUN/reports"
+              printf '%s\n' '{"succeeded":false,"state":"unavailable"}' > "$NEMOCLAW_HCL_RUN/reports/cleanup.json"
+              echo "::error::Deployment state is missing; preserve this run until its deployment history is verified"
+              exit 1
+            fi
+            exit 0
+          fi
+          jq -e '.stopped == true' "$NEMOCLAW_HCL_RUN/reports/processes.json" > /dev/null
           destroyed=false
           if "$NEMOCLAW_TEST_BUNDLE/bin/nemoclaw" destroy --output json --progress off --state-dir "$state" \
             > "$NEMOCLAW_HCL_RUN/reports/destroy.json" &&
             jq -e '.outcome == "destroyed"' "$NEMOCLAW_HCL_RUN/reports/destroy.json"; then destroyed=true; fi
-          executable="$GITHUB_WORKSPACE/.build/e2e"
-          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
           "$executable" hcl_live::docker_cleanup --exact --ignored --nocapture
           test "$destroyed" = true
+      - name: Release this run's cached model mount
+        id: model_cache_cleanup
+        if: always() && needs.cases.outputs.persistent == 'true'
+        timeout-minutes: 2
+        env:
+          NEMOCLAW_HCL_DESTROY_OUTCOME: ${{ steps.destroy.outcome }}
+          NEMOCLAW_HCL_FORCED: ${{ steps.destroy.outputs.forced }}
+        run: |
+          [[ -n ${NEMOCLAW_HCL_RUN:-} && -f ${NEMOCLAW_HCL_DOCUMENT:-} ]] || exit 0
+          if [[ ${NEMOCLAW_HCL_DESTROY_OUTCOME:-} != success ]]; then
+            echo "::error::Destroy did not complete; preserve this run for recovery"
+            exit 1
+          fi
+          receipt="$NEMOCLAW_HCL_RUN/reports/processes.json"
+          [[ ${NEMOCLAW_HCL_FORCED:-} == true ]] || jq -e '.stopped == true' "$receipt" > /dev/null
+          if jq -e '.started == false' "$receipt" > /dev/null; then exit 0; fi
+          executable="$GITHUB_WORKSPACE/.build/e2e"
+          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          "$executable" hcl_live::model_cache_cleanup --exact --ignored --nocapture
+      - name: Remove this hardware run's retained Docker resources
+        timeout-minutes: 1
+        if: >-
+          always() && steps.destroy.outcome == 'success' &&
+          steps.model_cache_cleanup.outcome == 'success' &&
+          (inputs.target == 'dgx-spark' || inputs.target == 'dgx-station')
+        run: |
+          [[ -n ${NEMOCLAW_HCL_RUN:-} && -d $NEMOCLAW_HCL_RUN/deployment ]] || exit 0
+          executable="$GITHUB_WORKSPACE/.build/e2e"
+          if [[ -x $NEMOCLAW_HCL_RUN/e2e ]]; then executable="$NEMOCLAW_HCL_RUN/e2e"; fi
+          printf '%s\n' '{"succeeded":false}' > "$NEMOCLAW_HCL_RUN/reports/retained-cleanup.json"
+          "$executable" hcl_live::retained_cleanup --exact --ignored --nocapture
+          printf '%s\n' '{"succeeded":true}' > "$NEMOCLAW_HCL_RUN/reports/retained-cleanup.json"
       # Reports hold outcomes only; requests, replies, state, and credentials stay on the runner.
       - name: Upload observations and cleanup receipt
         if: always()

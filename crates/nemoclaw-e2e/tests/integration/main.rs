@@ -21,18 +21,18 @@ mod agent_compatibility;
 mod container_service;
 #[path = "rust/deployment.rs"]
 mod deployment;
+#[path = "rust/discovery.rs"]
+mod discovery;
 #[path = "../../../test-support/docker_engine.rs"]
 mod docker_engine;
 #[path = "docker_fixture.rs"]
 mod docker_fixture;
 #[path = "rust/export_observations.rs"]
 mod export_observations;
-#[path = "fabric_bridge.rs"]
-mod fabric_bridge;
 #[path = "rust/fabric_deployment.rs"]
 mod fabric_deployment;
-// Scenarios with managed Docker gateway storage, which takes only a local
-// engine socket, run only on Unix; the runner skips them elsewhere.
+// Scenarios with a managed gateway name the Docker alias of the Unix fixture
+// engine socket, so they run only on Unix; the runner skips them elsewhere.
 #[path = "tofu_test/mod.rs"]
 mod hcl_integration;
 #[cfg(unix)]
@@ -47,6 +47,10 @@ mod multi_agent;
 mod openshell_contract_fixtures;
 #[path = "rust/remote_service.rs"]
 mod remote_service;
+#[path = "rust/signed_bundle.rs"]
+mod signed_bundle;
+// The bundled OpenShell CLI runs on Linux and on Apple silicon.
+#[cfg(any(target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 #[path = "tls.rs"]
 mod tls;
 #[path = "../../../test-support/http.rs"]

@@ -111,7 +111,8 @@ mod tests {
                 .unwrap();
         let mut value = serde_json::to_value(document).unwrap();
         value["spec"]["services"]["qwen"]["authentication"] = json!("bearer");
-        value["spec"]["gateway"]["engine"] = json!("unix:///tmp/${engine}%{literal}.sock");
+        value["spec"]["gateway"]["target"]["docker"]["engine"] =
+            json!("unix:///tmp/${engine}%{literal}.sock");
         let document = Document::parse(value.to_string().as_bytes()).unwrap();
         let generations = [
             "workspace",
@@ -216,7 +217,8 @@ mod tests {
     #[test]
     fn kubernetes_teardown_retains_only_established_storage_without_gateway_dependencies() {
         let document = Document::parse(
-            include_bytes!("../../../examples/kubernetes/managed-development.yaml").as_slice(),
+            include_bytes!("../../../examples/platforms/kubernetes/managed-development.yaml")
+                .as_slice(),
         )
         .unwrap();
         let generations = crate::state::Record::new(document.clone())
@@ -317,7 +319,8 @@ mod tests {
         let mut podman: Value =
             serde_saphyr::from_str(include_str!("../tests/fixtures/config/local.yaml")).unwrap();
         podman["spec"]["gateway"] = spark["spec"]["gateway"].clone();
-        podman["spec"]["gateway"]["runtime"]["provider"] = json!("podman");
+        let target = &mut podman["spec"]["gateway"]["target"];
+        *target = json!({"podman": target["docker"].take()});
         let ollama: Value =
             serde_saphyr::from_str(include_str!("../tests/fixtures/config/managed-ollama.yaml"))
                 .unwrap();

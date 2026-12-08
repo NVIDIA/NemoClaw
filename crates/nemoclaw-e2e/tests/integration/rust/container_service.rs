@@ -4,7 +4,8 @@
 //! OpenTofu, and the real Docker provider, against a fake Docker engine and
 //! the OpenShell fixture gateway. The `tofu test` scenarios mock the Docker
 //! provider, so they cannot show what it creates, replaces, or deletes, or
-//! the provider errors that a failed readiness check reports.
+//! the provider errors that a failed readiness check reports. They also
+//! check the error that names a stopped managed gateway container.
 //!
 //! The engine keeps what the Docker provider creates. Each application
 //! container's health is scripted by name: an HTTP status sequence, a
@@ -12,6 +13,7 @@
 use crate::docker_engine::{self, Engine};
 use nemoclaw_e2e::{http_fixture, openshell::Fixture};
 use nemoclaw_sdk::{CancellationToken, Deployment, Outcome, config::Document};
+use openshell_core::proto as p;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -367,8 +369,9 @@ impl Scenario {
             "apiVersion":"nemoclaw.nvidia.com/v1alpha1","kind":"NemoClawConfig",
             "metadata":{"name":"container-lifecycle","uid":OWNER},
             "spec":{
-                "gateway":{"management":"managed","runtime":{"provider":"docker"},
-                    "endpoint":gateway.endpoint,"engine":engine.endpoint,"networkCIDR":"172.30.123.0/24"},
+                "gateway":{"management":"managed","target":{"docker":{
+                    "port":nemoclaw_e2e::loopback_port(&gateway.endpoint),
+                    "engine":engine.endpoint,"networkCIDR":"172.30.123.0/24"}}},
                 "inferenceProviders":{"hosted":{"provider":"openai","endpoint":"https://inference.example.test/v1"}},
                 "services":{
                     "web":{"kind":"container","image":application_image('a'),
@@ -908,5 +911,149 @@ async fn apply_refuses_removal_and_destroy_deletes_owned_applications_keeping_ot
     // The same deployment applies again over its retained gateway storage.
     s.apply().await.unwrap();
     assert_one_container_each(&s);
+    s.assert_no_unexpected_requests();
+}
+
+/// A stopped managed gateway container stops plan, apply, and destroy before
+/// any change, with an error that names the container and how to start it.
+/// A gateway that is unreachable while its container runs keeps OpenTofu's
+/// error: only the container's observed state selects the new one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; fake Docker engine and OpenShell fixture"]
+async fn a_stopped_gateway_container_is_named_with_how_to_start_it() {
+    let s = Scenario::new().await;
+    s.apply().await.unwrap();
+    let (containers, mutations) = (s.containers(), s.mutations());
+    let name = format!("{}-gateway", s.prefix);
+    let engine = s.document["spec"]["gateway"]["target"]["docker"]["engine"]
+        .as_str()
+        .unwrap();
+    let start = format!("`docker --host {engine} start {name}`");
+
+    // A gateway whose container runs fails a read with a transport error.
+    s.gateway.state.lock().unwrap().fail_read = Some(("sandbox", tonic::Code::Unavailable));
+    let error = failure(s.apply().await);
+    assert!(error.contains("observation transport failed"), "{error}");
+    assert!(!error.contains(&start), "{error}");
+
+    // The engine reports the container stopped, as after `docker stop`, and
+    // the gateway's API refuses connections.
+    s.gateway.state.lock().unwrap().fail_read = None;
+    s.gateway.stop();
+    {
+        let mut host = s.host.lock().unwrap();
+        let gateway = host.engine.container(&name).unwrap();
+        gateway["State"] = json!({"Status":"exited","Running":false,"ExitCode":137});
+    }
+    let planned = s.deployment.plan(&s.parsed(), &s.cancel).await;
+    let applied = s.apply().await;
+    let destroyed = s.deployment.destroy(&s.cancel).await;
+    for (operation, result) in [
+        ("plan", planned),
+        ("apply", applied),
+        ("destroy", destroyed),
+    ] {
+        let error = failure(result);
+        assert!(
+            error.contains(&format!("managed gateway container {name} is not running")),
+            "{operation}: {error}"
+        );
+        assert!(error.contains(&start), "{operation}: {error}");
+    }
+    assert_eq!(s.containers(), containers);
+    assert_eq!(s.mutations(), mutations);
+}
+
+/// A deployment without sandboxes installs its managed gateway and leaves
+/// alone a sandbox that an application creates in the deployment's workspace
+/// through OpenShell's API. Plan and export don't include it, and OpenShell
+/// refuses to delete the workspace while it holds the sandbox, so destroy
+/// stops before it removes the gateway. Once the application deletes its
+/// sandbox, destroy finishes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; fake Docker engine and OpenShell fixture"]
+async fn a_deployment_without_sandboxes_leaves_the_sandboxes_applications_create() {
+    let mut s = Scenario::new().await;
+    // The example, on this scenario's engine and gateway port.
+    let mut example: Value = serde_saphyr::from_str(include_str!(
+        "../../../../../examples/platforms/docker/gateway-only.yaml"
+    ))
+    .unwrap();
+    example["spec"]["gateway"] = s.document["spec"]["gateway"].clone();
+    s.document = example;
+    s.prefix = s.parsed().workspace();
+    let applied = s.apply().await.unwrap();
+    assert_eq!(applied.outcome, Outcome::Succeeded);
+    let gateway = format!("{}-gateway", s.prefix);
+    assert!(
+        s.containers().contains_key(&gateway),
+        "{:?}",
+        s.containers()
+    );
+
+    let workspace = s.parsed().workspace();
+    let scope = || {
+        Some(p::WorkspaceSelector {
+            selection: Some(p::workspace_selector::Selection::Workspace(
+                workspace.clone(),
+            )),
+        })
+    };
+    let mut application =
+        p::open_shell_client::OpenShellClient::connect(s.gateway.endpoint.clone())
+            .await
+            .unwrap();
+    application
+        .create_sandbox(p::CreateSandboxRequest {
+            workspace_scope: scope(),
+            name: "application".into(),
+            spec: Some(p::SandboxSpec::default()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let created = || {
+        s.gateway
+            .state
+            .lock()
+            .unwrap()
+            .sandboxes
+            .contains_key(&format!("{workspace}/application"))
+    };
+    assert!(created());
+
+    let changes = s.plan().await;
+    assert!(changes.is_empty(), "{changes:?}");
+    assert_eq!(s.deployment.export(&s.cancel).await.unwrap(), s.parsed());
+
+    let error = failure(s.deployment.destroy(&s.cancel).await);
+    assert!(
+        error.contains("OpenShell DeleteWorkspace rejected (FailedPrecondition)"),
+        "{error}"
+    );
+    assert!(created());
+    assert!(
+        s.containers().contains_key(&gateway),
+        "{:?}",
+        s.containers()
+    );
+
+    application
+        .delete_sandbox(p::DeleteSandboxRequest {
+            workspace_scope: scope(),
+            name: "application".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let destroyed = s.deployment.destroy(&s.cancel).await.unwrap();
+    assert_eq!(destroyed.outcome, Outcome::Destroyed);
+    assert!(
+        !s.containers().contains_key(&gateway),
+        "{:?}",
+        s.containers()
+    );
+    assert!(s.gateway.state.lock().unwrap().workspaces.is_empty());
+    s.assert_foreign_untouched();
     s.assert_no_unexpected_requests();
 }

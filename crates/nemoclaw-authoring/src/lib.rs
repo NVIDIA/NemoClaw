@@ -39,6 +39,10 @@ pub use partial_document::{PartialAssessment, PartialDocument, PartialIssue, Par
 pub use provider_presets::ProviderPreset;
 pub use target_assessment::{CompatibilityStatus, DiscoveryAssessment, assess_target};
 
+/// Source-relative path to the agent image guide; resolve it with
+/// [`nemoclaw_sdk::documentation_url`] for the running build.
+pub const BUILD_AGENT_IMAGES: &str = "docs/build-deploy/build.md#building-agent-images";
+
 mod fingerprint;
 mod sdk_schema;
 mod settings;

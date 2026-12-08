@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 terraform {
-  required_version = "= 1.13.9"
+  required_version = "= 1.13.11"
 }
 
 # Set by hcl_live::case. Each module declares the fields it reads.
@@ -24,6 +24,13 @@ variable "model_key" {
   type        = string
   default     = ""
   sensitive   = true
+}
+
+# A row of examples/scenarios.md as JSON, which scenarios::page sets as
+# TF_VAR_scenario for scenarios/lifecycle.tftest.hcl.
+variable "scenario" {
+  type    = string
+  default = "{}"
 }
 
 # A kind case's cluster, which cargo ci live-kind sets as TF_VAR_kubeconfig.

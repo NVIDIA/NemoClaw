@@ -168,7 +168,7 @@ async fn gateway_capabilities_gate_plans_and_saved_plan_applies() {
         assert!(
             normalized.contains(if failure == "driver" {
                 "Gateway is incompatible with this configuration: gateway compute driver is \
-                 podman, but spec.gateway.runtime.provider is docker."
+                 podman, but spec.gateway.target selects docker."
             } else {
                 "Gateway capability observation failed"
             }),
@@ -231,7 +231,7 @@ async fn gateway_capability_reads_wait_for_unknown_bootstrap_dependencies() {
     gateway.state.lock().unwrap().fail_read = Some(("gateway", tonic::Code::Unavailable));
     let directory = TofuWorkspace::with_providers(tofu(), &[("openshell", &provider())]);
     fs::write(directory.path().join("main.tf.json"), json!({
-        "terraform":{"required_providers":{"openshell":{"source":"registry.opentofu.org/nvidia/openshell"}}},
+        "terraform":{"required_providers":{"openshell":{"source":"nvidia.github.io/nemoclaw/openshell"}}},
         "provider":{"openshell":{}},
         "resource":{"terraform_data":{"bootstrap":{"input":"docker"}}},
         "data":{"openshell_gateway":{"current":{

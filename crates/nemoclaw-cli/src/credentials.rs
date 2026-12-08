@@ -18,6 +18,23 @@ impl std::error::Error for FulfillmentError {}
 
 #[derive(Debug, Default)]
 struct TransientSecrets(BTreeMap<String, String>);
+impl TransientSecrets {
+    /// Adds the unresolved references that `environment` sets, without
+    /// asking for the others.
+    fn add_available<'a>(
+        &mut self,
+        references: impl IntoIterator<Item = &'a str>,
+        mut environment: impl FnMut(&str) -> Option<String>,
+    ) {
+        for reference in references {
+            if !self.0.contains_key(reference)
+                && let Some(value) = environment(reference).filter(|value| !value.is_empty())
+            {
+                self.0.insert(reference.to_owned(), value);
+            }
+        }
+    }
+}
 impl Secrets for TransientSecrets {
     fn resolve(&self, reference: &str) -> Result<String, ObservationError> {
         self.0
@@ -84,31 +101,53 @@ impl EchoGuard {
         Ok(())
     }
 }
-#[cfg(unix)]
 impl Drop for EchoGuard {
     fn drop(&mut self) {
         let _ = self.restore();
     }
 }
 
-#[cfg(not(unix))]
-struct EchoGuard;
-#[cfg(not(unix))]
+/// The console mode flag that echoes typed input. Line input stays on, so
+/// credentials are still read a line at a time.
+#[cfg(windows)]
+const ENABLE_ECHO_INPUT: u32 = 0x0004;
+
+#[cfg(windows)]
+struct EchoGuard {
+    console: crossterm_winapi::ConsoleMode,
+    original: Option<u32>,
+}
+#[cfg(windows)]
 impl EchoGuard {
     fn stdin() -> std::io::Result<Self> {
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "hidden credential input is unsupported on this platform",
-        ))
+        use crossterm_winapi::{ConsoleMode, Handle, HandleType};
+        Self::new(ConsoleMode::from(Handle::new(HandleType::InputHandle)?))
+    }
+
+    fn new(console: crossterm_winapi::ConsoleMode) -> std::io::Result<Self> {
+        let original = console.mode()?;
+        console.set_mode(original & !ENABLE_ECHO_INPUT)?;
+        Ok(Self {
+            console,
+            original: Some(original),
+        })
     }
 
     fn restore(&mut self) -> std::io::Result<()> {
+        if let Some(original) = self.original {
+            self.console.set_mode(original)?;
+            self.original = None;
+        }
         Ok(())
     }
 }
 
+/// Resolves the `required` references from the environment or by asking, and
+/// the document's other references that the environment sets. The SDK
+/// reports a missing one that the operation doesn't read as deferred.
 pub(crate) async fn fulfill<R: AsyncBufRead + Unpin>(
     document: &Document,
+    required: Vec<&str>,
     non_interactive: bool,
     can_prompt: bool,
     lines: &mut Lines<R>,
@@ -123,30 +162,40 @@ pub(crate) async fn fulfill<R: AsyncBufRead + Unpin>(
     } else {
         PromptMode::Visible
     };
-    Ok(Arc::new(
-        fulfill_references(
-            document.credential_names(),
-            non_interactive,
-            |name| std::env::var(name).ok(),
-            prompt_mode,
-            lines,
-            &mut stderr,
-            cancel,
-        )
-        .await?,
-    ))
+    let mut secrets = fulfill_references(
+        required,
+        non_interactive,
+        |name| std::env::var(name).ok(),
+        prompt_mode,
+        lines,
+        &mut stderr,
+        cancel,
+    )
+    .await?;
+    secrets.add_available(document.credential_names(), |name| std::env::var(name).ok());
+    Ok(Arc::new(secrets))
 }
 
 pub(crate) async fn attach<R: AsyncBufRead + Unpin>(
     deployment: Deployment,
     document: &Document,
+    required: Vec<&str>,
     non_interactive: bool,
     can_prompt: bool,
     lines: &mut Lines<R>,
     cancel: &CancellationToken,
 ) -> Result<Deployment, Box<dyn std::error::Error>> {
-    Ok(deployment
-        .with_secrets(fulfill(document, non_interactive, can_prompt, lines, cancel).await?))
+    Ok(deployment.with_secrets(
+        fulfill(
+            document,
+            required,
+            non_interactive,
+            can_prompt,
+            lines,
+            cancel,
+        )
+        .await?,
+    ))
 }
 
 async fn fulfill_references<'a, R, I, E>(
@@ -349,6 +398,37 @@ mod tests {
         assert!(prompts.is_empty());
     }
 
+    #[tokio::test]
+    async fn references_the_command_does_not_read_come_only_from_the_environment() {
+        let mut prompts = Vec::new();
+        let mut input = tokio::io::BufReader::new(&b"gateway-secret\n"[..]).lines();
+        let mut resolver = fulfill_references(
+            ["GATEWAY_KEY"],
+            false,
+            |_| None,
+            PromptMode::Visible,
+            &mut input,
+            &mut prompts,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        resolver.add_available(["GATEWAY_KEY", "INFERENCE_KEY", "SEARCH_KEY"], |name| {
+            (name != "SEARCH_KEY").then(|| format!("environment-{name}"))
+        });
+
+        assert_eq!(
+            String::from_utf8(prompts).unwrap(),
+            "Credential for GATEWAY_KEY: "
+        );
+        assert_eq!(resolver.resolve("GATEWAY_KEY").unwrap(), "gateway-secret");
+        assert_eq!(
+            resolver.resolve("INFERENCE_KEY").unwrap(),
+            "environment-INFERENCE_KEY"
+        );
+        assert!(resolver.resolve("SEARCH_KEY").is_err());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn terminal_echo_is_restored_when_credential_input_is_cancelled() {
@@ -382,5 +462,59 @@ mod tests {
             Some(Error::Cancelled)
         ));
         assert_eq!(termios::tcgetattr(&observer).unwrap(), original);
+    }
+
+    /// The check runs in a child process with a console of its own, so it
+    /// needs no console from the test runner.
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn console_echo_is_hidden_and_restored_when_credential_input_is_cancelled() {
+        use crossterm_winapi::{ConsoleMode, Handle};
+        const CHILD: &str = "NEMOCLAW_TEST_CONSOLE_CHILD";
+        const NAME: &str = "credentials::tests::console_echo_is_hidden_and_restored_when_credential_input_is_cancelled";
+        if std::env::var_os(CHILD).is_none() {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(CHILD, "1")
+                .creation_flags(CREATE_NEW_CONSOLE)
+                .output()
+                .unwrap();
+            let report = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(
+                output.status.success() && report.contains("1 passed"),
+                "{report}"
+            );
+            return;
+        }
+
+        let observer = ConsoleMode::from(Handle::current_in_handle().unwrap());
+        let original = observer.mode().unwrap();
+        assert_ne!(
+            original & ENABLE_ECHO_INPUT,
+            0,
+            "a new console echoes input"
+        );
+        let echo = EchoGuard::new(ConsoleMode::from(Handle::current_in_handle().unwrap())).unwrap();
+        assert_eq!(observer.mode().unwrap(), original & !ENABLE_ECHO_INPUT);
+
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let mut prompts = Vec::new();
+        let mut input = tokio::io::BufReader::new(&b""[..]).lines();
+        let error = read_credential("API_KEY", &mut input, &mut prompts, &cancel, Some(echo))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error.downcast_ref::<Error>(),
+            Some(Error::Cancelled)
+        ));
+        assert_eq!(observer.mode().unwrap(), original);
     }
 }

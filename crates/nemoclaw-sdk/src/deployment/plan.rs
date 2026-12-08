@@ -10,6 +10,9 @@ pub(super) struct Plan {
     pub resource_drift: Vec<ResourceChange>,
     #[serde(default)]
     pub planned_values: Value,
+    /// The state after refresh, which holds the data reads made while planning.
+    #[serde(default)]
+    pub prior_state: Value,
 }
 /// A planned change, with OpenShell refs rewritten into the row fields they
 /// carry so it compares with compiled rows.
@@ -19,6 +22,8 @@ pub(super) struct ResourceChange {
     pub mode: Option<String>,
     pub address: String,
     pub deposed: Option<String>,
+    /// Why OpenTofu replaces the resource, such as `replace_by_triggers`.
+    pub action_reason: Option<String>,
     pub change: PlannedChange,
 }
 #[derive(Deserialize)]
@@ -28,6 +33,8 @@ struct PlannedResourceChange {
     address: String,
     #[serde(default)]
     deposed: Option<String>,
+    #[serde(default)]
+    action_reason: Option<String>,
     change: PlannedChange,
 }
 impl From<PlannedResourceChange> for ResourceChange {
@@ -45,6 +52,7 @@ impl From<PlannedResourceChange> for ResourceChange {
             mode: planned.mode,
             address: planned.address,
             deposed: planned.deposed,
+            action_reason: planned.action_reason,
             change,
         }
     }
@@ -82,6 +90,45 @@ pub(super) struct PlannedChange {
     pub before: Value,
     #[serde(default)]
     pub after: Value,
+    /// The attributes known only after apply.
+    #[serde(default)]
+    pub after_unknown: Value,
+}
+
+/// Whether `change` takes another credential value: it leaves an inference
+/// or API registration's credential digest unknown until apply.
+fn takes_credential(change: &ResourceChange) -> bool {
+    let kind = change.address.split_once('.').map(|(kind, _)| kind);
+    matches!(kind, Some("openshell_inference" | "openshell_api"))
+        && change.deposed.is_none()
+        && change.change.after_unknown["credential_digest"] == true
+}
+
+/// Why a registration updates, or a sandbox is replaced, for a credential: the
+/// registration takes another value, and the sandbox attaches it, so its
+/// agent must start again to use it.
+fn credential_reason(plan: &Plan, change: &ResourceChange) -> Option<String> {
+    if takes_credential(change) && change.change.actions == ["update"] {
+        return Some("credential changed".into());
+    }
+    if !change.address.starts_with("openshell_sandbox.")
+        || change.action_reason.as_deref() != Some("replace_by_triggers")
+    {
+        return None;
+    }
+    let attached: Vec<String> =
+        serde_json::from_str(change.change.before["provider_names_json"].as_str()?).ok()?;
+    plan.resource_changes
+        .iter()
+        .filter(|registration| takes_credential(registration))
+        .find(|registration| {
+            // A sandbox's `providers` take each registration's `ref`, which
+            // names it by its `registration` attribute.
+            registration.change.before["registration"]
+                .as_str()
+                .is_some_and(|name| attached.iter().any(|attached| attached == name))
+        })
+        .map(|registration| format!("attached credential changed: {}", registration.address))
 }
 /// Sandboxes to replace so each newly created agent gets a new sandbox.
 ///
@@ -244,7 +291,8 @@ pub(super) fn check_plan(
                             == Some(nemoclaw_fabric::agent::RESOURCE_TYPE)
                             && change.change.before["running"] == "false")
                             .then(|| "agent runtime is not running".to_owned())
-                    });
+                    })
+                    .or_else(|| credential_reason(plan, change));
                 changes.push(Change {
                     resource,
                     actions: change.change.actions.clone(),
@@ -565,6 +613,56 @@ mod native_helm_tests {
         );
     }
 
+    #[test]
+    fn a_new_credential_value_says_why_its_registration_and_attached_sandboxes_change() {
+        let registration = "openshell_api.bookings";
+        let resource = |address: &str, actions: &[&str], before: Value| {
+            let replaced = actions.len() == 2;
+            json!({"mode":"managed", "address":address,
+            "action_reason": if replaced { json!("replace_by_triggers") } else { Value::Null },
+            "change":{"actions":actions, "before":before, "after":{},
+                "after_unknown": if address == registration {
+                    json!({"credential_digest": true})
+                } else {
+                    json!({})
+                }}})
+        };
+        let attaching = |names: &[&str]| json!({"provider_names_json": json!(names).to_string()});
+        let plan: Plan = serde_json::from_value(json!({"resource_changes":[
+            resource(registration, &["update"], json!({"registration":"bookings"})),
+            resource("openshell_sandbox.assistant", &["delete", "create"], attaching(&["local", "bookings"])),
+            resource("openshell_sandbox.reader", &["delete", "create"], attaching(&["local"])),
+        ]}))
+        .unwrap();
+        let allowed: BTreeMap<String, Row> = [
+            registration,
+            "openshell_sandbox.assistant",
+            "openshell_sandbox.reader",
+        ]
+        .map(|address| (address.to_owned(), Row::new()))
+        .into();
+        let reasons: Vec<_> = check_plan(&plan, &allowed, &BTreeMap::new())
+            .unwrap()
+            .into_iter()
+            .map(|change| (change.resource, change.reason))
+            .collect();
+        assert_eq!(
+            reasons,
+            [
+                (
+                    registration.to_owned(),
+                    Some("credential changed".to_owned())
+                ),
+                (
+                    "openshell_sandbox.assistant".to_owned(),
+                    Some(format!("attached credential changed: {registration}"))
+                ),
+                // Replaced for another trigger, such as its agent configuration.
+                ("openshell_sandbox.reader".to_owned(), None),
+            ]
+        );
+    }
+
     fn planned(actions: &[&str], before: Value, after: Value) -> Plan {
         serde_json::from_value(json!({"resource_changes":[{
             "mode":"managed", "address":ADDRESS,
@@ -859,6 +957,75 @@ pub(super) mod discovery_tests {
         assert_eq!(deferred.len(), 2);
         assert!(deferred.iter().all(|message| message.contains("Fabric")));
         assert!(!format!("{deferred:?}").contains("secret-sentinel"));
+    }
+
+    #[test]
+    fn an_image_the_engine_does_not_hold_is_reported_absent_once() {
+        let absent = FabricObservation {
+            status: ObservationStatus::Unavailable,
+            ..FabricObservation::unknown("")
+        };
+        // The read that waits for the pull is unknown until apply.
+        let plan: Plan = serde_json::from_value(json!({
+            "planned_values": {"outputs": {"discovery": {"value": {
+                "engine": encoded(available_engine()),
+                "sandbox_assistant": encoded(absent),
+                "sandbox_assistant_acquired": null,
+                "sandbox_other": encoded(FabricObservation::unknown("no label"))
+            }}}}
+        }))
+        .unwrap();
+        let deferred = deferred(&plan);
+        let [absent, unknown] = deferred.as_slice() else {
+            panic!("expected one message per sandbox: {deferred:?}");
+        };
+        assert!(absent.contains("not on the selected engine"), "{absent}");
+        assert!(
+            absent.contains("build.md#building-agent-images"),
+            "{absent}"
+        );
+        assert!(!absent.contains("metadata"), "{absent}");
+        assert!(
+            unknown.contains("provider has not verified the selected image's Fabric capabilities")
+        );
+    }
+
+    /// OpenTofu omits an output that is partly unknown, and keeps the reads
+    /// it made while planning in prior_state rather than planned_values.
+    #[test]
+    fn reads_made_while_planning_are_reported_when_the_output_waits_for_apply() {
+        let absent = FabricObservation {
+            status: ObservationStatus::Unavailable,
+            ..FabricObservation::unknown("")
+        };
+        let plan: Plan = serde_json::from_value(json!({
+            "planned_values": {
+                "outputs": {"discovery": {"sensitive": false}},
+                "root_module": {"resources": [{
+                    "mode": "data",
+                    "address": "data.fabric_harnesses.sandbox_assistant_acquired",
+                    "values": {}
+                }]}
+            },
+            "prior_state": {"values": {"root_module": {"resources": [
+                {
+                    "mode": "data",
+                    "address": "data.host_engine.current",
+                    "values": {"engine_json": encoded(available_engine())}
+                },
+                {
+                    "mode": "data",
+                    "address": "data.fabric_harnesses.sandbox_assistant",
+                    "values": {"observation_json": encoded(absent)}
+                }
+            ]}}}
+        }))
+        .unwrap();
+        let deferred = deferred(&plan);
+        let [absent] = deferred.as_slice() else {
+            panic!("expected only the absent image: {deferred:?}");
+        };
+        assert!(absent.contains("not on the selected engine"), "{absent}");
     }
 }
 

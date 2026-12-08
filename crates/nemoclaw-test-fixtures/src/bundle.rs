@@ -40,6 +40,28 @@ impl Bundle {
         &self.root
     }
 
+    /// The engine that runs the native test files: the executable that
+    /// `NEMOCLAW_TEST_TERRAFORM` names, which must be an absolute path, to
+    /// qualify the providers under Terraform, or else the bundle's pinned
+    /// OpenTofu. The CLI and SDK always use [`Self::tofu`].
+    #[must_use]
+    pub fn test_engine(&self) -> PathBuf {
+        self.engine(std::env::var_os("NEMOCLAW_TEST_TERRAFORM"))
+    }
+
+    fn engine(&self, terraform: Option<std::ffi::OsString>) -> PathBuf {
+        let Some(terraform) = terraform else {
+            return self.tofu();
+        };
+        let terraform = PathBuf::from(terraform);
+        assert!(
+            terraform.is_absolute() && terraform.is_file(),
+            "NEMOCLAW_TEST_TERRAFORM is not an absolute path to a file: {}",
+            terraform.display()
+        );
+        terraform
+    }
+
     /// The bundle's pinned OpenTofu.
     #[must_use]
     pub fn tofu(&self) -> PathBuf {
@@ -48,12 +70,12 @@ impl Bundle {
         tofu
     }
 
-    /// The bundle's `registry.opentofu.org/nvidia/{name}` provider, such as
-    /// `nemoclaw`, `openshell`, or `fabric`, or another namespace's, such as
-    /// `kreuzwerker/docker`.
+    /// The bundle's `nvidia.github.io/nemoclaw/{name}` provider, such as
+    /// `nemoclaw`, `openshell`, or `fabric`, or a `registry.opentofu.org` namespace's,
+    /// such as `kreuzwerker/docker`.
     #[must_use]
     pub fn provider(&self, name: &str) -> PathBuf {
-        // providers/registry.opentofu.org/NAMESPACE/TYPE/VERSION/PLATFORM/terraform-provider-TYPE_vVERSION
+        // providers/HOSTNAME/NAMESPACE/TYPE/VERSION/PLATFORM/terraform-provider-TYPE_vVERSION
         let address = crate::tofu::provider_address(name);
         let source = std::iter::once("providers")
             .chain(address.split('/'))
@@ -117,8 +139,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let files = [
             "libexec/tofu".to_owned(),
-            "providers/registry.opentofu.org/nvidia/openshell/0.1.0-dev.abc/linux_arm64/terraform-provider-openshell_v0.1.0-dev.abc".to_owned(),
-            "providers/registry.opentofu.org/nvidia/fabric/0.1.0-dev.abc/linux_arm64/terraform-provider-fabric_v0.1.0-dev.abc".to_owned(),
+            "providers/nvidia.github.io/nemoclaw/openshell/0.1.0-dev.abc/linux_arm64/terraform-provider-openshell_v0.1.0-dev.abc".to_owned(),
+            "providers/nvidia.github.io/nemoclaw/fabric/0.1.0-dev.abc/linux_arm64/terraform-provider-fabric_v0.1.0-dev.abc".to_owned(),
         ];
         for file in files {
             let path = root.path().join(crate::executable(&file));
@@ -139,8 +161,27 @@ mod tests {
         for name in ["openshell", "fabric"] {
             let provider = bundle.provider(name);
             let contents = fs::read_to_string(&provider).unwrap();
-            assert!(contents.contains(&format!("nvidia/{name}/")), "{contents}");
+            assert!(
+                contents.contains(&format!("nemoclaw/{name}/")),
+                "{contents}"
+            );
         }
+    }
+
+    #[test]
+    fn test_engine_is_opentofu_unless_terraform_is_named() {
+        let (root, bundle) = bundle();
+        assert_eq!(bundle.engine(None), bundle.tofu());
+        let terraform = root.path().join("terraform");
+        fs::write(&terraform, "").unwrap();
+        assert_eq!(bundle.engine(Some(terraform.clone().into())), terraform);
+    }
+
+    #[test]
+    #[should_panic(expected = "NEMOCLAW_TEST_TERRAFORM is not an absolute path to a file")]
+    fn test_engine_refuses_a_relative_terraform() {
+        let (_root, bundle) = bundle();
+        bundle.engine(Some("terraform".into()));
     }
 
     #[test]
@@ -156,7 +197,7 @@ mod tests {
         let (root, bundle) = bundle();
         fs::create_dir_all(
             root.path()
-                .join("providers/registry.opentofu.org/nvidia/fabric/0.1.0-dev.def"),
+                .join("providers/nvidia.github.io/nemoclaw/fabric/0.1.0-dev.def"),
         )
         .unwrap();
         let _ = bundle.provider("fabric");

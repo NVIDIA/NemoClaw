@@ -23,23 +23,20 @@ metadata:
 spec:
   gateway:
     management: managed
-    runtime:
-      provider: openshift
-    endpoint: https://nc-hcl-openshift.apps-crc.testing:443
-    kubernetes:
-      kubeconfig:
-        env: NEMOCLAW_TEST_KUBECONFIG
-      context: openshift
-      namespace: nc-hcl-openshift
-      imagePullSecrets:
-        - agent-registry
-      authentication:
-        profile: oidc
-        caConfigMap: issuer-oidc-ca
-        token:
-          env: NEMOCLAW_TEST_OIDC_TOKEN
-      expose:
-        route: {}
+    target:
+      openshift:
+        kubeconfig:
+          env: NEMOCLAW_TEST_KUBECONFIG
+        context: openshift
+        namespace: nc-hcl-openshift
+        authentication:
+          profile: oidc
+          caConfigMap: issuer-oidc-ca
+          token:
+            env: NEMOCLAW_TEST_OIDC_TOKEN
+        expose:
+          endpoint: https://nc-hcl-openshift.apps-crc.testing:443
+          route: {}
     config:
       openshell.gateway.oidc:
         issuer: https://issuer-oidc.nc-hcl-openshift-issuer.svc.cluster.local:8443
@@ -48,6 +45,10 @@ spec:
         admin_role: nemoclaw-development-admin
         user_role: nemoclaw-development-user
         scopes_claim: scope
+      openshell.drivers.kubernetes:
+        allow_driver_config: true
+        image_pull_secrets:
+          - agent-registry
   inferenceProviders:
     stub:
       provider: openai
@@ -66,6 +67,29 @@ spec:
         ref: nc-registry:5000/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
         metadata:
           env: NEMOCLAW_TEST_AGENT_METADATA
+      # The platform prepares private subdirectories; never mount the PVC root.
+      driverConfig:
+        kubernetes:
+          volumes:
+            - name: agent-data
+              persistent_volume_claim:
+                claim_name: assistant-data
+                read_only: false
+          containers:
+            agent:
+              volume_mounts:
+                - name: agent-data
+                  mount_path: /sandbox/artifacts
+                  sub_path: artifacts
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/workspace
+                  sub_path: workspace
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/.cache
+                  sub_path: cache
+                  read_only: false
       network:
         tier: isolated
         grants:
@@ -83,6 +107,29 @@ spec:
         ref: nc-registry:5000/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
         metadata:
           env: NEMOCLAW_TEST_AGENT_METADATA
+      # The platform prepares private subdirectories; never mount the PVC root.
+      driverConfig:
+        kubernetes:
+          volumes:
+            - name: agent-data
+              persistent_volume_claim:
+                claim_name: researcher-data
+                read_only: false
+          containers:
+            agent:
+              volume_mounts:
+                - name: agent-data
+                  mount_path: /sandbox/artifacts
+                  sub_path: artifacts
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/workspace
+                  sub_path: workspace
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/.cache
+                  sub_path: cache
+                  read_only: false
       network:
         tier: isolated
         grants:

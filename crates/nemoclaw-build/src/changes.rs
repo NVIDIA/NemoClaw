@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Plan expensive validation from changed paths and simulated Cargo builds.
 
-use crate::hcl_cases;
+use crate::{hcl_cases, release_assessment::release::RELEASE_RUNTIMES};
 use determinator::{
     Determinator, Utf8Paths0,
     rules::{DeterminatorMarkChanged, DeterminatorPostRule, DeterminatorRules, PathRule},
@@ -80,7 +80,13 @@ pub struct Plan {
     pub bundle: Decision,
     pub lifecycle: Decision,
     pub images: Decision,
+    /// Bake targets or groups whose shipped images need a vulnerability scan.
+    pub scan_images: Vec<String>,
     pub live: Decision,
+    /// The installer checks, which build the macOS and Windows installers from
+    /// the darwin_arm64 and windows_amd64 bundles and install, upgrade, and
+    /// uninstall them on macOS and Windows runners.
+    pub installer: Decision,
 }
 impl Plan {
     pub fn full(reason: &str) -> Self {
@@ -92,9 +98,150 @@ impl Plan {
             bundle: decision.clone(),
             lifecycle: decision.clone(),
             images: decision.clone(),
-            live: decision,
+            scan_images: ALL_RELEASE_IMAGES.map(String::from).to_vec(),
+            live: decision.clone(),
+            installer: decision,
         }
     }
+}
+
+/// Files that build or test the installers apart from the bundles they hold:
+/// each installer's tool and its sources and artwork, the code that finds the bundle
+/// from the installed CLI, and the workflows that run the installer check. A
+/// path ending in `/` names a directory. v1 pushes run the check regardless.
+pub const INSTALLER_INPUTS: [&str; 8] = [
+    "tools/release/macos-installer.rs",
+    "tools/release/macos-installer/",
+    "tools/release/windows-installer.rs",
+    "tools/release/windows-installer/",
+    "crates/nemoclaw-cli/src/deployment.rs",
+    ".github/workflows/bundle-platform.yml",
+    ".github/workflows/rust.yml",
+    ".github/workflows/validation-plan.yml",
+];
+
+fn installer(base: &str, paths: &Utf8Paths0) -> Decision {
+    let input = |path: &str| {
+        INSTALLER_INPUTS
+            .iter()
+            .any(|input| match input.strip_suffix('/') {
+                Some(directory) => path.starts_with(&format!("{directory}/")),
+                None => path == *input,
+            })
+    };
+    match paths.into_iter().find(|path| input(path.as_str())) {
+        Some(path) => Decision {
+            run: true,
+            reason: format!("{path} changed, an input of the installers"),
+        },
+        None => Decision {
+            run: false,
+            reason: format!("no installer inputs changed since {base}"),
+        },
+    }
+}
+
+const ALL_RELEASE_IMAGES: [&str; 3] = ["release-agents", "ollama-proxy", "runtimes"];
+
+/// Use the same diff as the build planner, including both sides of a rename.
+/// The agent Dockerfile retains the whole fabric directory in every agent.
+/// Each runtime retains the packaged supervisor sources.
+fn scan_images(
+    root: &Path,
+    base: &str,
+    paths: &Utf8Paths0,
+    old: &PackageGraph,
+    new: &PackageGraph,
+) -> Result<Vec<String>> {
+    let mut agents = false;
+    let mut proxy = false;
+    let mut runtimes = BTreeSet::new();
+    for path in paths {
+        match path.as_str() {
+            "docker-bake.hcl"
+            | ".dockerignore"
+            | ".cargo/config.toml"
+            | "crates/nemoclaw-build/Cargo.toml"
+            | "crates/nemoclaw-build/src/lib.rs"
+            | "crates/nemoclaw-build/src/download.rs"
+            | "crates/nemoclaw-build/src/images.rs"
+            | "crates/nemoclaw-build/src/main.rs" => {
+                return Ok(ALL_RELEASE_IMAGES.map(String::from).to_vec());
+            }
+            "versions.json" => {
+                let pins = |bytes: &[u8]| -> Result<serde_json::Value> {
+                    let document: serde_json::Value =
+                        serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+                    Ok(document["imageSources"].clone())
+                };
+                let old = pins(&git(root, &["show", &format!("{base}:versions.json")])?)?;
+                let new = pins(&fs::read(root.join(path)).map_err(|e| e.to_string())?)?;
+                agents |= old["fabric"] != new["fabric"];
+                for runtime in RELEASE_RUNTIMES {
+                    if old[runtime] != new[runtime] {
+                        runtimes.insert(runtime);
+                    }
+                }
+            }
+            "image/SOURCES.md" => {
+                agents = true;
+                proxy = true;
+            }
+            "LICENSE" | "Cargo.toml" | "rust-toolchain.toml" => {
+                proxy = true;
+                runtimes.insert("runtimes");
+            }
+            "image/NOTICE.md" => agents = true,
+            path if path.starts_with("image/fabric/") => agents = true,
+            path if path.starts_with("image/ollama-proxy/") => proxy = true,
+            path if path.starts_with("image/supervisor/") => {
+                runtimes.insert("runtimes");
+            }
+            path => {
+                for runtime in RELEASE_RUNTIMES {
+                    if path.starts_with(&format!("image/{runtime}/")) {
+                        runtimes.insert(runtime);
+                    }
+                }
+            }
+        }
+    }
+    if !std::ptr::eq(old, new) || paths.into_iter().any(|path| path.starts_with("crates")) {
+        proxy |= packaged_crate_changed("nemoclaw-ollama-proxy", paths, old, new)?;
+        if packaged_crate_changed("nemoclaw-runtime", paths, old, new)? {
+            runtimes.insert("runtimes");
+        }
+    }
+    let mut targets = Vec::new();
+    if agents {
+        targets.push("release-agents");
+    }
+    if proxy {
+        targets.push("ollama-proxy");
+    }
+    if runtimes.contains("runtimes") {
+        targets.push("runtimes");
+    } else {
+        targets.extend(runtimes);
+    }
+    Ok(targets.into_iter().map(String::from).collect())
+}
+
+/// The proxy and supervisor each retain their package and vendored sources.
+fn packaged_crate_changed(
+    name: &'static str,
+    paths: &Utf8Paths0,
+    old: &PackageGraph,
+    new: &PackageGraph,
+) -> Result<bool> {
+    let build = selected_build(new, [name])?;
+    if !std::ptr::eq(old, new) && summary(&build) != summary(&selected_build(old, [name])?) {
+        return Ok(true);
+    }
+    Ok(packages(&build)
+        .packages(DependencyDirection::Forward)
+        .filter_map(|package| package.source().workspace_path())
+        .any(|directory| paths.into_iter().any(|path| path.starts_with(directory))))
 }
 
 /// Analyze all suites with the same paths and old/new metadata. Local callers
@@ -106,24 +253,53 @@ pub fn plan(root: &Path, base: &str, worktree: bool) -> Plan {
         Workflow::Images,
         Workflow::Live,
     ];
-    match analyze_many(root, base, worktree, &workflows) {
-        Ok(decisions) => {
+    let analyzed = analyze(root, base, worktree, |base, paths, old, new| {
+        let decisions = workflows
+            .iter()
+            .map(|workflow| decide_build(root, *workflow, &[], base, paths, old, new))
+            .collect::<Result<Vec<_>>>()?;
+        Ok((
+            decisions,
+            installer(base, paths),
+            scan_images(root, base, paths, old, new)?,
+        ))
+    });
+    match analyzed {
+        Ok((decisions, installer, scan_images)) => {
             let mut decisions = decisions.into_iter();
             let mut bundle = decisions.next().unwrap();
             let lifecycle = decisions.next().unwrap();
-            let images = decisions.next().unwrap();
+            let mut images = decisions.next().unwrap();
+            if !images.run
+                && scan_images
+                    .iter()
+                    .any(|target| matches!(target.as_str(), "release-agents" | "ollama-proxy"))
+            {
+                images = Decision {
+                    run: true,
+                    reason: "selected vulnerability scans need the native agent or proxy build"
+                        .into(),
+                };
+            }
             let live = decisions.next().unwrap();
             if !bundle.run && (lifecycle.run || live.run) {
                 bundle = Decision {
                     run: true,
                     reason: "selected lifecycle or live checks need a fresh bundle".into(),
                 };
+            } else if !bundle.run && installer.run {
+                bundle = Decision {
+                    run: true,
+                    reason: "the selected installer checks need a fresh bundle".into(),
+                };
             }
             Plan {
                 bundle,
                 lifecycle,
                 images,
+                scan_images,
                 live,
+                installer,
             }
         }
         Err(error) => Plan::full(&format!(
@@ -162,6 +338,22 @@ pub struct CaseSelection {
     pub runners: BTreeMap<hcl_cases::Runner, Vec<String>>,
     /// The selected cases that read the NVIDIA API key.
     pub nvidia_key: Vec<String>,
+    /// Every live HCL case's document, relative to the repository root, which
+    /// the workflows bind and deploy.
+    pub documents: BTreeMap<String, String>,
+    /// For each case that a row of `examples/scenarios.md` registers, what it
+    /// covers, for reviewers: the row's Scenario text and its example.
+    pub scenarios: BTreeMap<String, Scenario>,
+}
+
+/// What a page row's case covers.
+#[derive(Serialize)]
+pub struct Scenario {
+    /// The row's Scenario text, such as "Hermes with Nemotron 3.5 Super VL on
+    /// DGX Station".
+    pub title: String,
+    /// The case's document, the row's example, relative to the repository root.
+    pub example: String,
 }
 
 /// Select the live HCL cases that the changes since the merge base of `base`
@@ -234,12 +426,26 @@ pub fn cases(root: &Path, base: Option<&str>, requested: &[String]) -> Result<Ca
             nvidia_key.push(id.clone());
         }
     }
+    let documents: BTreeMap<String, String> = ids
+        .iter()
+        .map(|id| Ok((id.clone(), hcl_cases::files(root, id)?.swap_remove(0))))
+        .collect::<Result<_>>()?;
+    let scenarios = hcl_cases::page_rows(root)?
+        .into_iter()
+        .filter(|(id, _)| ids.contains(id))
+        .map(|(id, title)| {
+            let example = documents[&id].clone();
+            (id, Scenario { title, example })
+        })
+        .collect();
     Ok(CaseSelection {
         commit,
         selected,
         cases,
         runners,
         nvidia_key,
+        documents,
+        scenarios,
     })
 }
 
@@ -270,10 +476,13 @@ fn select_cases(
         .map_err(|_| "git printed a non-UTF-8 revision")?
         .trim()
         .to_owned();
-    let owners: BTreeMap<String, &str> = ids
-        .iter()
-        .flat_map(|id| hcl_cases::files(id).map(|file| (file, id.as_str())))
-        .collect();
+    // A page row's scenario and the page itself belong to several cases.
+    let mut owners: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for id in ids {
+        for file in hcl_cases::files(root, id)? {
+            owners.entry(file).or_default().push(id.as_str());
+        }
+    }
     let runtimes = hcl_cases::runtimes(root)?;
     let mut ignored: Vec<String> = owners.keys().cloned().collect();
     ignored.extend(
@@ -286,9 +495,11 @@ fn select_cases(
         Ok(ids
             .iter()
             .map(|id| {
-                let own = paths
-                    .into_iter()
-                    .find(|path| owners.get(path.as_str()) == Some(&id.as_str()));
+                let own = paths.into_iter().find(|path| {
+                    owners
+                        .get(path.as_str())
+                        .is_some_and(|owners| owners.contains(&id.as_str()))
+                });
                 let directories = runtime_directories(&runtimes[id]);
                 let runtime = paths.into_iter().find(|path| {
                     directories
