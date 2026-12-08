@@ -48,7 +48,21 @@ jobs:
               // the signal only requests reevaluation and supplies no approval authority.
               const { data: prs } = await github.rest.pulls.list({ ...context.repo,
                 head: context.repo.owner + ":" + signal.head_branch, state: "open", per_page: 2 });
-              if (!Array.isArray(prs) || prs.length > 1) throw new Error("Ambiguous candidate review signal");
+              if (!Array.isArray(prs)) throw new Error("Ambiguous candidate review signal");
+              if (prs.length > 1) {
+                // Statuses belong to commits, not PRs. Invalidate the current upstream
+                // branch without choosing a PR or trusting the signal's commit.
+                const { data: branch } = await github.rest.repos.getBranch({ ...context.repo,
+                  branch: signal.head_branch });
+                const sha = branch.commit?.sha;
+                if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid review branch commit");
+                await github.rest.repos.createCommitStatus({
+                  ...context.repo, sha, context: "check-hash", state: "failure",
+                  description: "Review signal matches multiple open PRs",
+                  target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+                });
+                throw new Error("Ambiguous candidate review signal");
+              }
               if (prs.length === 0) return;
               number = prs[0].number;
             }

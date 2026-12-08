@@ -84,7 +84,10 @@ function fixture() {
   const status = vi.fn(async (_value: unknown) => ({}));
   const get = vi.fn(async () => ({ data: pr }));
   const list = vi.fn(async () => ({ data: [{ number: 123 }] }));
-  const github = { rest: { pulls: { get, list }, repos: { createCommitStatus: status } } };
+  const getBranch = vi.fn(async () => ({ data: { commit: { sha: head } } }));
+  const github = {
+    rest: { pulls: { get, list }, repos: { createCommitStatus: status, getBranch } },
+  };
   return {
     pr,
     context,
@@ -92,6 +95,7 @@ function fixture() {
     outputs,
     get,
     list,
+    getBranch,
     start: () =>
       new AsyncFunction("github", "context", "core", start)(github, context, {
         setOutput: (name: string, value: string) => {
@@ -262,12 +266,58 @@ describe("candidate upgrade admission status", () => {
     expect(f.outputs).toEqual({});
   });
 
-  it("rejects ambiguous open PRs for a review branch", async () => {
+  it.each([head, "c".repeat(40)])(
+    "invalidates ambiguous review admission at the current branch commit %s",
+    async (branchSha) => {
+      const f = fixture();
+      f.context.eventName = "workflow_run";
+      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      f.getBranch.mockResolvedValueOnce({ data: { commit: { sha: branchSha } } });
+      await expect(f.start()).rejects.toThrow(/Ambiguous/);
+      expect(f.getBranch).toHaveBeenCalledExactlyOnceWith({
+        owner: "NVIDIA",
+        repo: "NemoClaw",
+        branch: "codex/candidate",
+      });
+      expect(f.status).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ sha: branchSha, context: "check-hash", state: "failure" }),
+      );
+      expect(f.outputs).toEqual({});
+      expect(f.get).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["", "v0", "z".repeat(40)])(
+    "rejects an invalid ambiguous branch commit %s without status or admission outputs",
+    async (branchSha) => {
+      const f = fixture();
+      f.context.eventName = "workflow_run";
+      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      f.getBranch.mockResolvedValueOnce({ data: { commit: { sha: branchSha } } });
+      await expect(f.start()).rejects.toThrow(/Invalid review branch commit/);
+      expect(f.status).not.toHaveBeenCalled();
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it("does not admit an ambiguous review when the current branch cannot be read", async () => {
     const f = fixture();
     f.context.eventName = "workflow_run";
     f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
-    await expect(f.start()).rejects.toThrow(/Ambiguous/);
+    f.getBranch.mockRejectedValueOnce(new Error("branch read failed"));
+    await expect(f.start()).rejects.toThrow("branch read failed");
     expect(f.status).not.toHaveBeenCalled();
+    expect(f.outputs).toEqual({});
+  });
+
+  it("does not release admission outputs when ambiguous status invalidation fails", async () => {
+    const f = fixture();
+    f.context.eventName = "workflow_run";
+    f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+    f.status.mockRejectedValueOnce(new Error("status write failed"));
+    await expect(f.start()).rejects.toThrow("status write failed");
+    expect(f.outputs).toEqual({});
+    expect(f.get).not.toHaveBeenCalled();
   });
 
   it("rejects a branch mismatch after resolving the review signal", async () => {

@@ -74,8 +74,12 @@ describe("native runtime qualification producer workflow", () => {
     );
   });
 
+  // source-shape-contract: security -- Candidate execution and GPU credentials must stay behind the authenticated branch and repository-owned runner policy.
   it("compiles the matrix only from authenticated source and repository-owned runner policy", () => {
-    const plan = job("native-runtime-qualification-producer-plan");
+    const plan = readYaml<Workflow>(".github/workflows/e2e.yaml").jobs[
+      "native-runtime-qualification-producer-plan"
+    ]!;
+    expect(plan).toBeDefined();
     const authenticate = step(plan, "Authenticate the candidate and dispatch artifact");
     const compile = step(plan, "Compile the trusted qualification producer matrix");
 
