@@ -109,7 +109,7 @@ Machine delivery is ready when the following checks pass:
 - Unpublished drafts and unsupported features stay out of the public index.
 
 The hosted NemoClaw Agent Configs guide serves each page as Markdown when you append `.md` to its URL, and publishes `llms.txt`.
-The guide's docs MCP server doesn't answer yet; [Configuring the Docs MCP Server](agent-skills.md#configuring-the-docs-mcp-server) describes its status.
+The hosted guide doesn't offer a docs MCP server, so agents use these Markdown routes.
 [Using NemoClaw Docs With Coding Agents](agent-skills.md) shows the user-facing retrieval flow.
 
 ## Keeping Agent Routing Thin
@@ -229,7 +229,7 @@ Track a small evaluation set across common and high-risk user journeys:
 - Safety compliance: the agent stops at approval, credential, and destructive-action boundaries.
 
 Record the client, skill revision, prompt, and result for each evaluation, and add a regression case when an agent selects the wrong source, mixes product versions, or invents a command.
-Rehearsing the user-guide skill's installation in each assistant client is tracked in [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072).
+[#15072](https://github.com/NVIDIA/NemoClaw/issues/15072) records rehearsals of the user-guide skill's installation prompt in Claude Code and Codex.
 
 ## Adopting the Model in Phases
 
@@ -259,7 +259,7 @@ Begin with one high-value journey and prove the complete source-to-retrieval-to-
 | Writing rules | [WRITING.md](../../WRITING.md) and the [NVIDIA style guide skill](../../.agents/skills/nvidia-style-guide/SKILL.md). |
 | Documentation contribution and validation | [Contributing documentation](../../internal-docs/contributing/documentation.md) and [building and publishing documentation](../../internal-docs/contributing/documentation-build.md). |
 | Agent instructions | [AGENTS.md](../../AGENTS.md). |
-| Machine delivery | Hosted Markdown routes and `llms.txt`, plus the [docs MCP server](agent-skills.md#configuring-the-docs-mcp-server). |
+| Machine delivery | Hosted Markdown routes and `llms.txt`. |
 | Routing | [User-guide skill](../../.agents/skills/nemoclaw-user-guide/SKILL.md) and the prompts in [Using NemoClaw Docs With Coding Agents](agent-skills.md). |
 | Gap register | [Current Limits](limits.md). |
 | Release history | Dated entries under `docs/changelog/`. |
