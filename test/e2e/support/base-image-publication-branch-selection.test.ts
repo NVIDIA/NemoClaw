@@ -32,7 +32,7 @@ function history(): FirstParentHistory {
   };
 }
 
-function workflowMetadata(): Record<string, unknown> {
+function workflowMetadata(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: WORKFLOW_ID,
     name: "Images / Publish Base and Managed Images",
@@ -40,6 +40,7 @@ function workflowMetadata(): Record<string, unknown> {
     state: "active",
     html_url: "https://github.com/NVIDIA/NemoClaw/blob/main/.github/workflows/base-image.yaml",
     url: `https://api.github.com/repos/NVIDIA/NemoClaw/actions/workflows/${WORKFLOW_ID}`,
+    ...overrides,
   };
 }
 
@@ -98,6 +99,139 @@ function successfulJobs(runId = RUN_ID): Record<string, unknown>[] {
 }
 
 describe("base-image publication multi-branch selection", () => {
+  it.each([
+    ["v0", "active"],
+    ["v0", "deleted"],
+    ["main", "deleted"],
+  ] as const)(
+    "verifies historical %s publication with workflow state %s after the default branch changes",
+    async (branch, state) => {
+      const run = workflowRun({ head_branch: branch });
+      const responses = [
+        workflowMetadata({
+          state,
+          html_url: "https://github.com/NVIDIA/NemoClaw/blob/v1/.github/workflows/base-image.yaml",
+        }),
+        runsPayload(branch === "v0" ? [run] : []),
+        runsPayload(branch === "main" ? [run] : []),
+        { total_count: 3, jobs: successfulJobs() },
+        run,
+      ];
+
+      await expect(
+        waitForBaseImagePublication({
+          history: history(),
+          branches: ["v0", "main"],
+          selectNearestSuccessfulRun: true,
+          request: async () => responses.shift(),
+          waitMs: 100,
+          pollMs: 10,
+        }),
+      ).resolves.toEqual(selectedRun({ branch }));
+      expect(responses).toEqual([]);
+    },
+  );
+
+  it.each([
+    [{ id: 0 }, /workflow id must be a positive/u],
+    [{ name: "Untrusted publisher" }, /workflow name must be/u],
+    [{ path: ".github/workflows/other.yaml" }, /workflow path must be/u],
+    [
+      { url: `https://api.github.com/repos/other/NemoClaw/actions/workflows/${WORKFLOW_ID}` },
+      /workflow API URL must be/u,
+    ],
+  ])("rejects substituted deleted workflow identity %j", async (overrides, error) => {
+    await expect(
+      waitForBaseImagePublication({
+        history: history(),
+        branches: ["v0", "main"],
+        selectNearestSuccessfulRun: true,
+        request: async () => workflowMetadata({ state: "deleted", ...overrides }),
+        waitMs: 100,
+        pollMs: 10,
+      }),
+    ).rejects.toThrow(error);
+  });
+
+  it.each([
+    [{ workflow_id: WORKFLOW_ID + 1 }, /workflow id does not match/u],
+    [{ path: ".github/workflows/other.yaml" }, /path must be/u],
+    [{ repository: { full_name: "other/NemoClaw" } }, /repository must be/u],
+    [{ head_repository: { full_name: "other/NemoClaw" } }, /head repository must be/u],
+    [{ event: "pull_request" }, /event must be push/u],
+  ])("rejects substituted historical publication run %j", async (overrides, error) => {
+    const responses = [
+      workflowMetadata({ state: "deleted" }),
+      runsPayload([workflowRun({ head_branch: "v0", ...overrides })]),
+      runsPayload([]),
+    ];
+    await expect(
+      waitForBaseImagePublication({
+        history: history(),
+        branches: ["v0", "main"],
+        selectNearestSuccessfulRun: true,
+        request: async () => responses.shift(),
+        waitMs: 100,
+        pollMs: 10,
+      }),
+    ).rejects.toThrow(error);
+  });
+
+  it.each([
+    [{ run_id: RUN_ID + 1 }, /provenance does not match/u],
+    [{ run_attempt: 2 }, /provenance does not match/u],
+    [{ head_sha: EXPECTED_SHA }, /provenance does not match/u],
+    [{ conclusion: "skipped" }, /did not complete successfully/u],
+    [{ conclusion: "failure" }, /did not complete successfully/u],
+  ])("rejects invalid historical publisher job %j", async (overrides, error) => {
+    const jobs = successfulJobs();
+    jobs[0] = { ...jobs[0], ...overrides };
+    const responses = [
+      workflowMetadata({ state: "deleted" }),
+      runsPayload([workflowRun({ head_branch: "v0" })]),
+      runsPayload([]),
+      { total_count: jobs.length, jobs },
+    ];
+    await expect(
+      waitForBaseImagePublication({
+        history: history(),
+        branches: ["v0", "main"],
+        selectNearestSuccessfulRun: true,
+        request: async () => responses.shift(),
+        waitMs: 100,
+        pollMs: 10,
+      }),
+    ).rejects.toThrow(error);
+  });
+
+  it.each([
+    ["disabled_manually", ["v0", "main"], true],
+    ["disabled_inactivity", ["v0", "main"], true],
+    ["disabled_fork", ["v0", "main"], true],
+    ["unknown", ["v0", "main"], true],
+    ["deleted", ["main"], true],
+    ["deleted", ["v0", "main"], false],
+  ] as const)(
+    "rejects workflow state %s with branches %j and historical selection %s",
+    async (state, branches, selectNearestSuccessfulRun) => {
+      const requests: string[] = [];
+      await expect(
+        waitForBaseImagePublication({
+          history: history(),
+          branches,
+          selectNearestSuccessfulRun,
+          request: async (requestPath) => {
+            requests.push(requestPath);
+            return workflowMetadata({ state });
+          },
+          waitMs: 100,
+          pollMs: 10,
+        }),
+      ).rejects.toThrow(/workflow state must be active/u);
+      expect(requests).toEqual(["/repos/NVIDIA/NemoClaw/actions/workflows/base-image.yaml"]);
+    },
+  );
+
   it("prefers v0 over main when both branches publish the same commit, falls back to main, and rejects same-branch ambiguity", () => {
     const v0RunId = RUN_ID + 10;
     const mainRunId = RUN_ID + 11;
