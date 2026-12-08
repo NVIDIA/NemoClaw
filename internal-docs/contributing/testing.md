@@ -430,12 +430,12 @@ Documentation previews publish only for PRs targeting `v1`.
 |---|---|
 | CI / Bundle | `Test / linux_arm64`, `Test / linux_amd64`, `Test / darwin_arm64`, `Test / windows_amd64`; each platform's jobs start with their test layer, such as `linux_amd64 / Contract tests 1 of 1` or `linux_amd64 / E2E / E2E Docker tests` |
 | CI / Images | The required `Build / linux_arm64` and `Build / linux_amd64` checks cover native builds and the image assessment. Each `Build / <target> runtime / <platform>` job builds one selected runtime. The llama.cpp jobs also run the server's and supervisor's version commands. |
-| CI / Dependencies | `Policy`, `Python scripts` |
+| CI / Dependencies | `Policy` |
 | CD / Documentation | `Validate`, then PR preview, staging, or release publication |
 | Live / Brev | In CI / Bundle's `brev` suite: image build and VM preparation alongside Linux AMD64's bundle build, then lifecycle qualification and verified VM deletion |
 | E2E / Colossus runner connectivity | Manual, on `v1` only: runs `true` without credentials on `runner_label` (default `colossus-gb300`) |
 
-The `v1` ruleset requires the four `Test /` checks, the two `Build /` checks, `Policy`, and `Validate`; `Python scripts` isn't required.
+The `v1` ruleset requires the four `Test /` checks, the two `Build /` checks, `Policy`, and `Validate`.
 Keep the ruleset's check names aligned when renaming jobs; workflow display names do not identify required checks.
 A `Test / PLATFORM` check succeeds only when every job of that platform that runs succeeds: its unit, contract, and integration tests, and, on Linux, its selected live suites. A job the plan doesn't select is skipped.
 
@@ -575,7 +575,7 @@ The Brev workflow remains opt-in; see [live prerequisites and cleanup](live-test
 ## Dependency Policy
 
 The [dependency workflow](../../.github/workflows/dependencies.yml) runs on every pull request, including stacked PRs, so its check is available even when no dependencies change.
-Pushes to `v1` run it only when Rust manifests, lockfiles, the toolchain, the policy, the scripts in `tools/ci`, or the workflow change.
+Pushes to `v1` run it only when Rust manifests, lockfiles, the toolchain, the policy, or the workflow change.
 It runs once on Linux, outside the native build matrix, without compiling the workspace or caching build artifacts.
 The [policy](../../deny.toml) permits the current license inventory and the explicitly listed Git sources; dependency revisions remain pinned in the manifests and lockfile.
 

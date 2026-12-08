@@ -7,6 +7,8 @@
 mod artifacts;
 #[path = "bake.rs"]
 mod bake;
+#[cfg(unix)]
+mod brev;
 #[path = "builder_dependencies.rs"]
 mod builder_dependencies;
 #[path = "catalog_sources.rs"]
