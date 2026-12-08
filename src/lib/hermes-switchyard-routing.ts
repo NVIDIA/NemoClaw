@@ -35,6 +35,7 @@ export const HERMES_SWITCHYARD_DEPLOYMENT_STAGING_FILE = "hermes-switchyard-v1.t
 
 const MAX_MODEL_BYTES = 512;
 const MAX_ROUTING_BYTES = 8 * 1024;
+const JUDGE_MAX_OUTPUT_TOKENS = 8192;
 const STANDARD_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/u;
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:+/-]*$/u;
 const CREDENTIAL_ENV_PATTERN = /^[A-Z_][A-Z0-9_]*$/u;
@@ -429,6 +430,8 @@ export function serializeHermesSwitchyardRouting(
     'type = "llm_classifier"',
     'mode = "capability"',
     `classifier_target = ${tomlString(routing.judge.target)}`,
+    // Reasoning judges need room to emit the JSON verdict after private reasoning.
+    `max_output_tokens = ${JUDGE_MAX_OUTPUT_TOKENS}`,
     'strong_target = "capable"',
     'weak_target = "efficient"',
     "base_threshold = 0.5",
