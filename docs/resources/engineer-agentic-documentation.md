@@ -8,7 +8,7 @@ It serves people and agents from one governed source instead of a website, a pro
 
 This page describes that model and how the NemoClaw Agent Configs documentation implements it.
 The file names and tools are NemoClaw examples; the contracts apply to any docs-as-code stack.
-NemoClaw v0 implements the same model with MDX, agent variants, and post-merge authoring automation; see its [Engineer Documentation for AI Agents](https://docs.nvidia.com/nemoclaw/v0/user-guide/openclaw/resources/engineer-agentic-documentation) page.
+NemoClaw v0 implements the same model with MDX, agent variants, and post-merge authoring automation; see its [Engineer Documentation for AI Agents](https://github.com/NVIDIA/NemoClaw/blob/9e197055938fde927ed5d57ba5e00f200d74b626/docs/resources/engineer-agentic-documentation.mdx) source.
 
 <Note>
 
