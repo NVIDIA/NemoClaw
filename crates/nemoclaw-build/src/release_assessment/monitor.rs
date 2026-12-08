@@ -74,7 +74,7 @@ pub fn plan(bytes: &[u8]) -> Result<Vec<SelectedRelease>, MonitorError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     #[test]
     fn highest_numeric_stable_patch_wins_across_the_release_listing() {
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn workflow_denies_private_unknown_and_substituted_package_visibility() {
         use std::{fs, os::unix::fs::PermissionsExt, process::Command};
-        let workflow: Value = serde_saphyr::from_str(include_str!(
+        let workflow: serde_json::Value = serde_saphyr::from_str(include_str!(
             "../../../../.github/workflows/v1-vulnerability-monitor.yml"
         ))
         .unwrap();
