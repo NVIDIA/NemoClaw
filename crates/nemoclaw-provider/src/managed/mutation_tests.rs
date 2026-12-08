@@ -17,12 +17,10 @@ struct State {
     /// Archive uploads: the start count at the time, the request path, and the archive.
     writes: Vec<(usize, String, Vec<u8>)>,
 }
-/// A gateway recorded before NemoClaw decided its OpenShell telemetry may
-/// carry either setting, or none, so observing it reports no drift and the
-/// plan that records a setting replaces it. A gateway recorded with a setting
-/// must carry exactly that one.
+/// A gateway's container environment must carry the exact OpenShell telemetry
+/// setting its specification records, or none when the specification omits it.
 #[test]
-fn a_gateways_telemetry_setting_is_drift_only_once_it_is_recorded() {
+fn a_gateways_telemetry_setting_must_match_its_spec() {
     let fixtures: Vec<Value> = serde_json::from_str(include_str!("reference.json")).unwrap();
     let mut spec: Spec = serde_json::from_str(fixtures[0]["spec"].as_str().unwrap()).unwrap();
     let data = "/var/lib/docker/volumes/fixture/_data";
@@ -46,18 +44,26 @@ fn a_gateways_telemetry_setting_is_drift_only_once_it_is_recorded() {
             "sha256:runtime",
         )
     };
-    spec.telemetry = None;
-    for setting in [None, Some("true"), Some("false")] {
-        assert!(verify(&spec, setting).is_ok(), "{setting:?}");
-    }
-    spec.telemetry = Some(false);
-    assert!(verify(&spec, Some("false")).is_ok());
-    for setting in [None, Some("true")] {
-        let drift = verify(&spec, setting).unwrap_err().to_string();
-        assert!(
-            drift.contains("environment drifted"),
-            "{setting:?}: {drift}"
-        );
+    for (recorded, expected) in [
+        (None, None),
+        (Some(true), Some("true")),
+        (Some(false), Some("false")),
+    ] {
+        spec.telemetry = recorded;
+        for setting in [None, Some("true"), Some("false")] {
+            if setting == expected {
+                assert!(
+                    verify(&spec, setting).is_ok(),
+                    "{recorded:?} vs {setting:?}"
+                );
+            } else {
+                let drift = verify(&spec, setting).unwrap_err().to_string();
+                assert!(
+                    drift.contains("environment drifted"),
+                    "{recorded:?} vs {setting:?}: {drift}"
+                );
+            }
+        }
     }
 }
 

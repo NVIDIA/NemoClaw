@@ -19,49 +19,35 @@ name = "e2e"
 path = "tests/e2e/main.rs"
 
 [dependencies]
-rcgen = "0.14.10"
-rustls.workspace = true
 nemoclaw-sdk = { path = "../nemoclaw-sdk" }
-nemoclaw-runtime = { path = "../nemoclaw-runtime" }
 nemoclaw-tofu = { path = "../nemoclaw-tofu" }
 nemoclaw-openshell = { path = "../nemoclaw-openshell" }
 nemoclaw-test-fixtures = { path = "../nemoclaw-test-fixtures" }
-async-trait.workspace = true
 serde_json.workspace = true
-serde.workspace = true
 sha2.workspace = true
-tf-provider.workspace = true
 tokio.workspace = true
 tempfile.workspace = true
 openshell-core.workspace = true
-tonic.workspace = true
-tonic-prost.workspace = true
-prost.workspace = true
-tower.workspace = true
-http.workspace = true
-tokio-stream.workspace = true
-tar.workspace = true
 
 [dev-dependencies]
 base64 = "0.22.1"
-bollard.workspace = true
 fabric-provider = { path = "../fabric-provider" }
 nemoclaw-build = { path = "../nemoclaw-build", default-features = false }
 # The integration runner sets the providers' diagnostics directory.
 nemoclaw-backend = { path = "../nemoclaw-backend" }
 nemoclaw-sdk = { path = "../nemoclaw-sdk", features = ["test-scenarios"] }
-nemoclaw-provider = { path = "../nemoclaw-provider" }
 openshell-provider = { path = "../openshell-provider" }
 k8s-openapi.workspace = true
 kube.workspace = true
 time.workspace = true
 url.workspace = true
 serde-saphyr.workspace = true
-getrandom.workspace = true
 reqwest.workspace = true
 futures-util.workspace = true
 tokio-tungstenite = { version = "0.29.0", default-features = false, features = ["connect"] }
-toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
+rcgen = "0.14.10"
+tar.workspace = true
+tonic.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 # hcl_live::terminal opens a terminal UI in a pseudo-terminal.

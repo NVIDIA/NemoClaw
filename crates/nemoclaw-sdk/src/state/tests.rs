@@ -77,6 +77,51 @@ fn lock_excludes_other_operations_and_atomic_intent_survives_reopen() {
         record
     );
 }
+/// The first save that changes the record an operation loaded keeps that record
+/// as `intent.json.backup`. Saving the loaded record unchanged leaves an earlier
+/// backup, and later saves in the operation leave the backup alone.
+#[test]
+fn the_first_save_that_changes_the_loaded_record_keeps_it_as_the_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (intent, backup) = (
+        dir.path().join("intent.json"),
+        dir.path().join("intent.json.backup"),
+    );
+    let document = crate::config::Document::parse(
+        include_str!("../../tests/fixtures/config/local.yaml").as_bytes(),
+    )
+    .unwrap();
+    Store::open(dir.path())
+        .unwrap()
+        .save(&Record::new(document).unwrap())
+        .unwrap();
+    std::fs::write(&backup, "earlier backup").unwrap();
+    let loaded = std::fs::read(&intent).unwrap();
+
+    let store = Store::open(dir.path()).unwrap();
+    let mut record = store.load().unwrap().unwrap();
+    store.save(&record).unwrap();
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        b"earlier backup",
+        "saving the loaded record unchanged replaced the earlier backup"
+    );
+    record.mark_succeeded();
+    store.save(&record).unwrap();
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        loaded,
+        "the first change didn't keep the loaded record"
+    );
+    std::fs::write(&backup, "first backup").unwrap();
+    record.begin_destroy();
+    store.save(&record).unwrap();
+    assert_eq!(
+        std::fs::read(&backup).unwrap(),
+        b"first backup",
+        "a later save in the operation rewrote the backup"
+    );
+}
 #[test]
 fn corrupt_intent_is_not_an_empty_deployment() {
     let dir = tempfile::tempdir().unwrap();

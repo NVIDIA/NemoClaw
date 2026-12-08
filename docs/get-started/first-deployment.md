@@ -20,7 +20,7 @@ On Windows AMD64 or ARM64, [prepare Ubuntu under WSL2](prerequisites.md#preparin
 1. [Install the v0.1.0 CLI bundle](install.md).
    Complete the shared download-verification preparation and only the installation procedure for your platform, then return here to verify the CLI version.
    The source-build guide is an alternative to this release-bundle tutorial, not another prerequisite.
-   In WSL2, use the <a href="./install?language=linux#installing-on-linux-or-macos">Linux archive</a> in Ubuntu, not the native Windows installer.
+   In WSL2, use the [Linux archive](install.md?language=linux#installing-on-linux-or-macos) in Ubuntu, not the native Windows installer.
    The Linux and macOS bundles include OpenShell. A local Docker deployment needs no standalone client.
 2. Verify the version.
 

@@ -13,16 +13,16 @@ The package is internal: only members of NVIDIA's enterprise can pull it.
 
 ## Provisioning the Packages
 
-A package that a workflow's token creates inherits this public repository's visibility, so the workflows never create one: they push only to packages that already exist and aren't public.
+A package that a workflow's token creates inherits this public repository's visibility, so the workflows never create one: staging pushes only to the internal `v1-ci` package, and final promotion pushes only to `v1/<image>` packages that already exist.
 Before the first push, a maintainer creates each package as internal, which makes them its administrator, and grants this repository's Actions write access:
 
-- `v1-ci`, which holds every per-commit image. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits.
-- `v1/<image>` for each agent image a release stages (`codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`.
+- `v1-ci`, which holds per-commit images, recorded SBOMs, and staged release indexes before promotion. It must stay internal. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits while keeping staged release indexes and their platforms.
+- `v1/<image>` for each agent image a release ships (`codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`. Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
 - Create a package by pushing any image to it with a personal token that has `write:packages`; it starts internal.
 - Then, in the package's settings under **Manage Actions access**, add `NVIDIA/NemoClaw` with the **Write** role.
 
 A public package can't be made private again; delete it and create it again.
-Until every package exists, `v1` pushes skip pushing images with a warning, and the staging workflow fails before it pushes anything.
+Until `v1-ci` exists as internal, `v1` pushes skip pushing images with a warning and staging fails before pushing anything; final promotion fails before pushing anything if any `v1/<image>` package is missing.
 
 ## Staging From a Tag
 
@@ -38,10 +38,11 @@ The [staging workflow](../../.github/workflows/release.yml):
 
 1. Finds the latest commit in the tag's `v1` history with per-commit images, and checks with `nemoclaw-build changes images` that nothing since could change them; otherwise it builds and checks the images at the tag.
 2. Builds the vLLM, Ollama, and llama.cpp runtime images on each native platform; their builds are reproducible.
-3. Joins each image's ARM64 and AMD64 images into one index at `ghcr.io/nvidia/nemoclaw/v1/<image>:<tag>`, without rebuilding.
-4. Creates a draft release listing every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Rerunning the workflow updates the draft; a published release is never changed.
+3. Checks the [version pins](#version-pins) the final release needs, before it signs or packages anything.
+4. Joins each image's ARM64 and AMD64 images into one internal index at `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<tag>`, without rebuilding or pushing to `ghcr.io/nvidia/nemoclaw/v1/<image>`.
+5. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Release candidate notes and `version-pins.json` point to the pullable internal `ghcr.io/nvidia/nemoclaw/v1-ci@<digest>` references; final releases point to the `ghcr.io/nvidia/nemoclaw/v1/<image>@<digest>` references promoted after assessment passes. Rerunning the workflow updates the draft; a published release is never changed.
 
-Only users with push access see a draft release, and the `v1` packages stay internal.
+Only users with push access see a draft release, staged candidate indexes stay internal in `v1-ci`, and public `v1/<image>` packages are preserved.
 
 Staging takes the agent images from the Bake file's `release-agents` group: every harness in `HARNESSES` except `claude`, which bundles Anthropic's proprietary Claude Code CLI ([image licenses](image-licenses.md#images-releases-dont-publish)).
 A release doesn't push, list, assess, attest, or publish the `claude` image, and staging doesn't need a `v1/claude` package.
@@ -172,7 +173,7 @@ Each bundle holds these programs; everything else in it is data: `manifest.json`
 |---|---|---|---|---|---|
 | `nemoclaw` | `bin/` | NVIDIA, from this repository | Not applicable | NVIDIA | NVIDIA |
 | NemoClaw providers `openshell`, `fabric`, `vllm`, `ollama`, `host` | `providers/nvidia.github.io/nemoclaw/` | NVIDIA, from this repository | Not applicable | NVIDIA | NVIDIA |
-| OpenTofu 1.13.10, `tofu` | `libexec/` | OpenTofu | `SHA256SUMS` and each archive have GPG and Sigstore cosign signatures. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
+| OpenTofu 1.13.11, `tofu` | `libexec/` | OpenTofu | `SHA256SUMS` and each archive have GPG and Sigstore cosign signatures. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
 | Docker provider 4.7.0, `kreuzwerker/docker` | `providers/registry.opentofu.org/kreuzwerker/docker/` | kreuzwerker | `SHA256SUMS` is GPG-signed with key `F31236BA85096E3AE22A8C660DCE698927DAF8EC`. Upstream ships only an ad hoc macOS signature and no Authenticode signature. | NVIDIA | None, as upstream ships it |
 | Helm provider 3.3.0, `hashicorp/helm` | `providers/registry.opentofu.org/hashicorp/helm/` | HashiCorp | `SHA256SUMS` is GPG-signed with key `C874011F0AB405110D02105534365D9472D7468F`. | HashiCorp's Developer ID, team `D38WU7D763`, notarized | HashiCorp's timestamped Authenticode signature |
 
@@ -186,6 +187,24 @@ On Windows, SmartScreen doesn't check programs that another program starts, so O
 
 [`signing-inventory.sh`](../../.github/scripts/signing-inventory.sh) holds this decision: both signing jobs and the evidence record select programs through it, and it fails on a program it doesn't classify, so a new program needs a decision before it can ship.
 
+## Support Matrix and Known Issues
+
+Each release's notes open with a support matrix and a link to its known issues in [Current Limits](../../docs/resources/limits.md), from [`.github/RELEASE_SUPPORT.md`](../../.github/RELEASE_SUPPORT.md) at the tag.
+`nemoclaw-build release-notes --tag <tag>` renders the file: it drops the comments and points each repository link at the tag.
+It fails when a link's file or anchor is missing at the tag, or when the file has no table or no link to Current Limits; staging then fails before it drafts the release.
+Preview the section from a checkout of the commit you plan to tag:
+
+```sh
+cargo run --locked -q -p nemoclaw-build -- release-notes --tag v0.1.1
+```
+
+Before tagging a release, update the file to describe that release: what it ships, the runs recorded with its artifacts, such as a first reply from its archive and images, and what the [live tests in CI](release-candidates.md#support-matrix) cover.
+Keep each claim within that evidence, and name the version it covers, so the matrix stays true when a later release is staged before the file is updated.
+Record a release candidate's results in the file before pushing the final tag, and check the rendered table and its links in the draft.
+
+Before it publishes a final release, the workflow renders the section again with the trusted controller, from the tag's files, and fails when the draft's notes don't contain it, such as after a hand edit changed it.
+Rerunning the staging workflow restores the notes.
+
 ## Version Pins
 
 Staging attaches `version-pins.json`, which `nemoclaw-build release-pins` writes from the tag's `versions.json` and the images staging pushed, in the format that [compatibility](../../docs/reference/compatibility.md#using-one-release-together) describes.
@@ -193,6 +212,12 @@ The command selects the components a deployment uses and leaves out what only bu
 A component added to `versions.json` is listed only after `release-pins` selects it, and the command fails when a selected component is missing or isn't pinned by digest or checksum.
 
 Before it publishes a final release, the workflow writes the pins again with the trusted controller, from the tag's `versions.json` and the `inventory.json` that staging recorded, and fails when the draft's `version-pins.json` differs.
+
+Before anything is signed or packaged, the preflight job runs that command, [`release-pins.sh`](../../.github/scripts/release-pins.sh), with the trusted controller in a fresh checkout.
+It joins the agent and proxy images' platforms as staging will, without pushing them, exports each agent image's metadata, and writes the pins under the final tag, so a release candidate runs the final release's command too.
+It leaves out the runtime images, which are built at the tag while the release is signed and only add pins by digest.
+When the preflight fails, nothing is signed, packaged, or staged; its run summary records the controller, the candidate, the image source, the final tag, and the checksums of what it checked.
+Staging stops before it drafts unless the images and metadata it joins, and its other inputs, are the ones the preflight checked; rerun all of the release's jobs after they change.
 
 ## Testing a Staged Release
 
@@ -204,11 +229,11 @@ Docker deployments pull private images through `spec.registries`; Kubernetes dep
 
 ## Publishing
 
-Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and packages stay private.
-The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, the [security assessment](image-assessment.md#hosted-enforcement) passes, the registry digests are unchanged, and the [provenance](#verifying-provenance) of every image, CLI archive, and `SHA256SUMS` is attested.
-Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag.
+Push a final tag only from a commit whose release candidate has completed installer, onboarding, QA, and product sign-off; until then, the draft and candidate images stay private in `v1-ci` and `v1/<image>` packages are untouched.
+The workflow publishes a final release's draft without an approval step, once a release candidate of the same version staged the same images, the draft's [version pins](#version-pins) match the tag and those images, its notes carry the tag's [support matrix](#support-matrix-and-known-issues), the [security assessment](image-assessment.md#hosted-enforcement) passes, the staged digests in `v1-ci` are unchanged, the `promote` job copies those exact verified digests into existing `v1/<image>:<tag>` packages and confirms them with `release-verify-promotion`, and the [provenance](#verifying-provenance) of every promoted image, CLI archive, and `SHA256SUMS` is attested.
+Release candidates run the same assessment report-only and attach it to the private draft, so blocking findings surface before the final tag; they never run promotion, attestation, or publication.
 Publishing a draft by hand and package-administrator privileges bypass the workflow.
-An administrator handles package visibility changes; making a package public cannot be undone.
+An administrator handles package visibility changes for newly added `v1/<image>` packages; making a package public cannot be undone, and already-public stable packages stay public across subsequent release candidates and final promotions.
 Before pushing a final tag, complete the [license review](image-licenses.md) of every image the release publishes.
 
 ## Verifying Provenance

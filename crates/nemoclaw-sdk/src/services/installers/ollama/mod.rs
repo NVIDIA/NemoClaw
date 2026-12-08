@@ -120,9 +120,12 @@ impl OllamaProxy {
                 && endpoint.scheme() == "http"
                 && endpoint.path() == "/v1"
                 && endpoint.port().is_some()
-                && matches!(endpoint.host(), Some(url::Host::Ipv4(_)))
-                && self.endpoint != self.upstream.endpoint,
+                && matches!(endpoint.host(), Some(url::Host::Ipv4(_))),
             "Ollama proxy requires a local external daemon, pinned installed model, private endpoint, and local Docker runner",
+        )?;
+        require(
+            !ProxySettings::has_unsafe_port_binding(&endpoint, &upstream),
+            "Ollama proxy endpoint cannot share its upstream daemon's port unless both bind to distinct loopback addresses",
         )
     }
 }
