@@ -259,6 +259,23 @@ OpenShell rejects, during apply, a sandbox whose attached registrations put keys
 Give each integration its own `sandboxEnv`, or list the URLs that share a key in one integration's `endpoints`.
 The key goes in `Authorization` as a bearer token by default.
 Set `authStyle: header` and `headerName` to send the raw value in another header.
+For an API that takes the key in the request path, set `pathTemplate` to an absolute path holding `{credential}` once.
+`authStyle: path` sends the key only in a path that matches the template exactly; `authStyle: pathSubtree` also sends it in paths beneath the template.
+Telegram's Bot API takes its token as `/bot<token>/<method>`, so one placeholder serves every method:
+
+```yaml
+    telegram:
+      kind: api
+      endpoints: [https://api.telegram.org]
+      credential:
+        env: TELEGRAM_BOT_TOKEN
+      sandboxEnv: TELEGRAM_BOT_TOKEN
+      authStyle: pathSubtree
+      pathTemplate: /bot{credential}
+```
+
+A client that reads its token from `TELEGRAM_BOT_TOKEN` builds request paths with the placeholder, and OpenShell replaces the placeholder only in the template's slot at the endpoint's host.
+
 
 When a client also sends the key in WebSocket messages, such as a chat bot that authenticates to its gateway over a WebSocket, list the gateway's `wss://` URL with the API's HTTPS URLs:
 
@@ -276,6 +293,7 @@ When a client also sends the key in WebSocket messages, such as a chat bot that 
 A `wss://` URL grants WebSocket connections to its host, port, and path subtree, and OpenShell also replaces the placeholder in the client's text messages.
 OpenShell closes such a connection when the client sends a binary message, which it can't inspect for the key.
 A `wss://` URL takes no query, so list the gateway's host and path, not the URL with its connection parameters.
+
 Set the referenced variable on the applying host.
 Exported YAML and OpenTofu state retain only the reference.
 Registering a key doesn't configure the harness to send it.

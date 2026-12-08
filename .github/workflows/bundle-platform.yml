@@ -716,6 +716,97 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The contract and integration partitions again, with Terraform running the
+  # native test files instead of the bundle's OpenTofu. Of the integration
+  # scenarios only the hand-written examples run, and each summary lists the
+  # ones that don't. The providers, CLI, and
+  # SDK are the bundle's: NemoClaw ships and drives only OpenTofu, and
+  # Terraform is a test tool here, so nothing in a bundle includes it. Advisory
+  # until it has run green on v1; a failure shows as a failed job but doesn't
+  # fail the platform's Test check.
+  terraform:
+    name: ${{ matrix.layer == 'contract' && 'Contract' || 'Integration' }} tests on Terraform ${{ matrix.shard }} of ${{ matrix.shards }}
+    if: >-
+      ${{ !cancelled() && inputs.lifecycle && inputs.platform == 'linux_amd64'
+      && needs.build.result == 'success' && needs.bundle.result == 'success' }}
+    needs: [build, bundle]
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.partitions) }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    env:
+      # The minimum supported version, which docs/reference/compatibility.md states.
+      TERRAFORM_VERSION: 1.12.2
+      # terraform_1.12.2_linux_amd64.zip in HashiCorp's SHA256SUMS for that release.
+      TERRAFORM_SHA256: 1eaed12ca41fcfe094da3d76a7e9aa0639ad3409c43be0103ee9f5a1ff4b7437
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}-inputs
+          path: .build/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.build.outputs.artifact }}-${{ matrix.layer }}
+          path: .build/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.bundle.outputs.artifact }}
+          path: .build/ci
+      - name: Extract test inputs and bundle
+        run: |
+          tar -xf .build/ci/lifecycle-inputs.tar
+          tar -xf .build/ci/bundle.tar
+      # The organization allows no third-party action that installs Terraform,
+      # so the job downloads HashiCorp's release and checks its pinned digest.
+      - name: Install Terraform
+        run: |
+          zip="terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip" \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/$zip"
+          echo "${TERRAFORM_SHA256}  $RUNNER_TEMP/$zip" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/terraform"
+          unzip -q "$RUNNER_TEMP/$zip" terraform -d "$RUNNER_TEMP/terraform"
+          echo "$RUNNER_TEMP/terraform" >> "$GITHUB_PATH"
+      - name: Execute the partition with Terraform
+        env:
+          LAYER: ${{ matrix.layer }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          NEMOCLAW_INTEGRATION_EVIDENCE: ${{ runner.temp }}/hcl-integration-terraform
+        run: |
+          NEMOCLAW_TEST_TERRAFORM="$(command -v terraform)"
+          export NEMOCLAW_TEST_TERRAFORM
+          "$NEMOCLAW_TEST_TERRAFORM" version
+          .build/ci/nemoclaw-build ci "$LAYER" \
+            --partition "slice:${SHARD}/${SHARDS}" \
+            --archive-file ".build/ci/${LAYER}.tar.zst"
+      - name: Summarize integration scenarios under Terraform
+        if: always() && matrix.layer == 'integration'
+        env:
+          RESULTS: ${{ runner.temp }}/hcl-integration-terraform/results.tsv
+        run: |
+          if [ -f "$RESULTS" ]; then
+            {
+              echo '| Integration scenario (Terraform) | Result |'
+              echo '|---|---|'
+              awk -F '\t' '{ printf "| `%s` | %s |\n", $1, $2 }' "$RESULTS"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload failed integration scenarios' evidence
+        if: failure() && matrix.layer == 'integration'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hcl-integration-evidence-terraform-${{ inputs.platform }}-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hcl-integration-terraform
+          if-no-files-found: ignore
+          retention-days: 7
+
   # Each partition reports and enforces its own budget; this job reports each
   # layer's whole suite in its summary, from the partitions' uploaded timings,
   # including failed partitions'. A test binary's tests span partitions, so this

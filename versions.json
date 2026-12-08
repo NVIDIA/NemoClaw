@@ -1,5 +1,5 @@
 {
-  "opentofu": "1.13.10",
+  "opentofu": "1.13.11",
   "openshell": "0.1.10",
   "ollama": "0.40.21",
   "platforms": {
@@ -13,8 +13,8 @@
         "sha256": "20022bee6cfcd5086cb7234d218e3454e6090022f2a8f55d1fa7fcf42c3867a2"
       },
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.10/tofu_1.13.10_linux_arm64.zip",
-        "sha256": "e8febf96590c59f40bda6a3ea152847eebea8ec5efe7a39ba1d53a979e230cb3"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_arm64.zip",
+        "sha256": "9ac9aba534832edfa9d667a818841374ec04c3355dd22d746fc3ca66a50f4c6a"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-aarch_64.zip",
@@ -47,8 +47,8 @@
         "sha256": "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
       },
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.10/tofu_1.13.10_linux_amd64.zip",
-        "sha256": "c1f0d6b34d8328f963d3b1ad10896fae30a6c6890596190ffef477dab991090f"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_linux_amd64.zip",
+        "sha256": "3bbd03884e96daa05e11c94ae3d785ba4506d945993c636868eb9b847e3298ba"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip",
@@ -77,8 +77,8 @@
         "sha256": "52ec0b11a183e69086d048c1dfd921a424e2c23617647d9df3e5938df3bf3caa"
       },
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.10/tofu_1.13.10_darwin_arm64.zip",
-        "sha256": "fa2f3380ed2f1735bb0527a6ee431d8656e8d301e09a969cfc6c5f2885a7b190"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_darwin_arm64.zip",
+        "sha256": "4566b9368d342ea4761705f2b617a05af78fac37970aa9e7b572bd5027c50449"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-osx-aarch_64.zip",
@@ -99,8 +99,8 @@
     },
     "darwin_amd64": {
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.10/tofu_1.13.10_darwin_amd64.zip",
-        "sha256": "a730409490e1c7e7be358d2a247be7d19406821677ebd75a24ac78bbef1f9276"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_darwin_amd64.zip",
+        "sha256": "52cb9745f7d2c0c60429afa2f775c5462345baed6888168c1df42b8ac32d873e"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-osx-x86_64.zip",
@@ -121,8 +121,8 @@
     },
     "windows_amd64": {
       "tofu": {
-        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.10/tofu_1.13.10_windows_amd64.zip",
-        "sha256": "643cbcb8d699a5aaf47da12ce8f9f715362f2fd84f10a407a32d44fbe2fe8e09"
+        "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_windows_amd64.zip",
+        "sha256": "69c12bbd6b32a1f65bf7450a81085beae105ba40a06fc9d71f3009eac91182f0"
       },
       "protoc": {
         "url": "https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-win64.zip",
@@ -539,6 +539,46 @@
       "pi-LICENSE": {
         "url": "https://raw.githubusercontent.com/earendil-works/pi/d78dc83d633229d12f8b79631384c4c2717c399f/LICENSE",
         "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+      },
+      "managed-tar8.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/managed-tar8.mts",
+        "sha256": "bd190337064c93a83901e83f4a7fd9ab181198c7062b928f05d21f462da6cc91"
+      },
+      "managed-archive.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/managed-archive.mts",
+        "sha256": "b88bac15bea938940781f62cabbb3996a4508cc469b97944320c7c0ebd747d14"
+      },
+      "npm-tar8-migration.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/npm-tar8-migration.mts",
+        "sha256": "51cd7c61f52612fcc6c27e2441f2d7f7e18cd8be726d01fd78a2bbfefeea6c18"
+      },
+      "patch-npm-archive-ingress.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/patch-npm-archive-ingress.mts",
+        "sha256": "e583c3869017249d3714bd5e42ea7a62525d451112884046d0401d6517b64809"
+      },
+      "validate-managed-archive.py": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/scripts/lib/validate-managed-archive.py",
+        "sha256": "80148f60a381c1025882158bd0fa4c761ca16a90adb523967cdaf572a891886b"
+      },
+      "managed-npm-archive-proof.mts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/test/helpers/managed-npm-archive-proof.mts",
+        "sha256": "91fca19a1c5316188626479aa4c3f302adf722143dc8b5ab26832a47c1c4189a"
+      },
+      "backup-archive-fixture.ts": {
+        "url": "https://raw.githubusercontent.com/NVIDIA/NemoClaw/7ac6a70304724c7a80c3fd21bbb2850da7212ed0/test/helpers/backup-archive-fixture.ts",
+        "sha256": "ba84e28df73371541665576ebeeefba06b5b2b82f271aaf4bc2f7dad00b55ac4"
+      },
+      "npm-12.2.1.tgz": {
+        "url": "https://registry.npmjs.org/npm/-/npm-12.2.1.tgz",
+        "sha256": "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67"
+      },
+      "tar-8.1.0.tgz": {
+        "url": "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz",
+        "sha256": "025f45c1ad5cffea5a1a45a95d04212848d57f6e1b7ff49440238acb1f77d7ba"
+      },
+      "undici-6.29.1.tgz": {
+        "url": "https://registry.npmjs.org/undici/-/undici-6.29.1.tgz",
+        "sha256": "29c4b8e0b2d86cb8795571c1959012ce057a14ecfd34858335f47c31e770a04f"
       }
     },
     "ollama": {
@@ -549,23 +589,23 @@
     },
     "llama-cpp": {
       "llama.cpp-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/LICENSE",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/LICENSE",
         "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
       },
       "nlohmann-json-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/licenses/LICENSE-jsonhpp",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/licenses/LICENSE-jsonhpp",
         "sha256": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86"
       },
       "cpp-httplib-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/vendor/cpp-httplib/LICENSE",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/vendor/cpp-httplib/LICENSE",
         "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
       },
       "rotate-bits-LICENSE.md": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/vendor/hash/rotate-bits/LICENSE.md",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/vendor/hash/rotate-bits/LICENSE.md",
         "sha256": "ca0b44aec101afb6b46f4c39b23369fa06a64fb9c0add37c2689d702156fee55"
       },
       "xxhash-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/vendor/hash/xxhash/LICENSE",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/vendor/hash/xxhash/LICENSE",
         "sha256": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
       },
       "llama-brand-LICENSE": {
@@ -585,20 +625,20 @@
         "sha256": "9173a66e9f845b996727b4f2afc3a3c5b7cb4f19969e3d5c46707e1b0d63d8b0"
       },
       "llama-ui-big-integer-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/ui/apps/chat/src/lib/vendors/big-integer/LICENSE",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/ui/apps/chat/src/lib/vendors/big-integer/LICENSE",
         "sha256": "e9b0e94f628e00b5ed98046cfa041696ff89eebbbdd54108ee350625bc6d0363"
       },
       "llama-ui-nerdamer-LICENSE": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/ui/apps/chat/src/lib/vendors/nerdamer-prime/LICENSE",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/ui/apps/chat/src/lib/vendors/nerdamer-prime/LICENSE",
         "sha256": "c9f52548869a0a2e63a7100055c54cebf36b9327c8fc2da7cf9ca8dddc2f1cca"
       },
       "llama-ui-decimal-js-LICENCE.md": {
-        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/af5c58347fdbc2cd19e65b278e81c8f528f8a175/ui/apps/chat/src/lib/vendors/decimal.js/LICENCE.md",
+        "url": "https://raw.githubusercontent.com/ggml-org/llama.cpp/1579b02545274244eb159d204218d8dfab37baf0/ui/apps/chat/src/lib/vendors/decimal.js/LICENCE.md",
         "sha256": "3108b546bcff5d346923a82f48b2d252ca722f9088076db6d145f6b67757ad6c"
       },
       "llama-source.tar.gz": {
-        "url": "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/af5c58347fdbc2cd19e65b278e81c8f528f8a175",
-        "sha256": "b17f07c9bef5b3a1b5368f445c99d2bde6265164d2a30866a616cf9f6ebe02f3"
+        "url": "https://codeload.github.com/ggml-org/llama.cpp/tar.gz/1579b02545274244eb159d204218d8dfab37baf0",
+        "sha256": "4dbb399c78926173db017bf6305c2293193d6701def327ecb886790ec8016862"
       }
     },
     "vllm": {

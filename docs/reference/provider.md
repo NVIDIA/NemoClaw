@@ -158,7 +158,7 @@ Other inputs are typed too:
   A hash that changed together with the policy input the sandbox records, as after an update whose reply was lost, is recorded rather than reported as drift.
 - The computed `service_urls` maps each service name to the URL the gateway reports for it, such as `openshell_sandbox.researcher.service_urls["research"]`. A service the gateway reports without a URL has no entry. A plan that changes the `service` blocks leaves it unknown until apply.
 - `openshell_sandbox` requires `owner`, the owner of its workspace, such as `openshell_workspace.example.owner`; plan rejects a sandbox without it.
-  The other resources' `owner` and `generation`, and the sandbox's `generation`, are optional. When omitted, the provider generates them during apply and keeps them in state, with the lost-reply limit described for [credential storage](#vllm-and-ollama-types).
+  The other resources' `owner` and `generation`, and the sandbox's `generation`, are optional. When omitted, the provider generates them during apply and keeps them in state. A create that OpenShell never confirms then has the lost-reply limit described for [credential storage](#vllm-and-ollama-types).
   Inference and API credential resources take their workspace's owner from its `ref`.
 
 ```hcl
@@ -249,6 +249,24 @@ resource "openshell_api" "booking" {
 
 `auth_style` defaults to `bearer`, using `Authorization` unless `header_name` overrides it.
 For an API key sent without the Bearer prefix, set `auth_style = "header"` and `header_name = "X-API-Key"`.
+For an API that takes the key in the request path, set `path_template` to an absolute path that holds `{credential}` once, without a query or fragment.
+With `auth_style = "path"`, OpenShell replaces the placeholder only in a request path that matches the template exactly.
+With `auth_style = "path_subtree"`, it also replaces the placeholder in paths beneath the template, so one placeholder serves every method of an API such as Telegram's Bot API:
+
+```hcl
+resource "openshell_api" "telegram" {
+  gateway        = data.openshell_gateway.example.ref
+  workspace      = openshell_workspace.example.ref
+  name           = "telegram"
+  endpoints      = ["https://api.telegram.org"]
+  credential_env = "TELEGRAM_BOT_TOKEN"
+  sandbox_env    = "TELEGRAM_BOT_TOKEN"
+  auth_style     = "path_subtree"
+  path_template  = "/bot{credential}"
+  binaries       = ["/usr/bin/curl"]
+}
+```
+
 Query parameters, OAuth and refresh flows are not supported by this resource.
 Endpoints must use HTTP(S) or WSS without embedded credentials, queries, fragments or globs.
 By default, the profile grants full REST access to each endpoint's path subtree.
@@ -586,6 +604,12 @@ An observation error is not absence.
 Authentication, transport, and incomplete observations preserve prior state and stop planning.
 Planning a new object reaches no gateway, so the same apply can install the gateway it uses.
 The backend checks who owns an existing name immediately before each mutation, which also covers objects that changed after planning.
+Each create carries a request ID, with which OpenShell runs the create at most once.
+When a create's reply is lost, the provider sends it again with that ID for up to 60 seconds, and OpenShell answers with the object the first attempt created, so OpenTofu records it.
+A create that OpenShell neither confirms nor refuses in that time fails without a binding.
+Applying the same configuration again binds the object it may have created, after checking its name, owner, and generation.
+OpenShell refuses a request ID before doing anything when the gateway has no JWT or TLS key material, for sandbox, registration, and profile creates, or when the caller already holds as many request IDs as the gateway allows, 1,000 in 24 hours by default.
+The provider then sends the create without one, and a lost reply fails it.
 Creation readback must match the physical ID, owner, and generation established by the creation response.
 If readback fails or identifies a substituted object, the provider returns the original established binding together with the error.
 OpenTofu retains that failed creation as tainted state.

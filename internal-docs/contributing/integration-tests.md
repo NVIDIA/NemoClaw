@@ -16,6 +16,9 @@ The bundle supplies the OpenTofu version pinned in `versions.json`, the CLI, and
 Each provider's contract tests run instead the provider Cargo built with them, so they test the checkout without a new bundle; the other providers they need come from the bundle.
 Integration tests run the bundle's CLI and providers, so rebuild the bundle after changing either.
 
+To run the native test files with Terraform instead of the bundle's OpenTofu, set `NEMOCLAW_TEST_TERRAFORM` to the absolute path of a `terraform` executable.
+The CLI, SDK, and providers stay the bundle's, and CI's advisory Terraform jobs set it for each partition. Under Terraform the integration runner runs only the `travel` and `travel-team` scenarios, and replaces only the OpenTofu pin in `required_version`.
+
 To run each whole layer as CI does, four tests at a time, run from the repository root:
 
 ```sh

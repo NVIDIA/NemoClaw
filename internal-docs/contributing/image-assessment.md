@@ -176,6 +176,8 @@ Repository writers and package administrators can still publish a draft or chang
 Release candidates run the same assessment report-only: the job attaches `assessment.json`, `assessment.sarif`, and `gate.json` to the private draft and warns, instead of failing, when the policy would block publication.
 The tag's Bake `release-agents` group supplies the production agent image names, leaving out `claude` ([image licenses](image-licenses.md#images-releases-dont-publish)); staging validates them and appends the proxy and runtime images.
 New harnesses join vulnerability coverage through that catalog, without a separate scanner allowlist or changes to Fabric's adapter contract.
+Pull-request image assessment (`CI / Images`) scans the candidate SBOMs and, when a published stable release exists, compares blocking findings against that release's saved SBOMs using the same advisory database: pre-existing upstream findings at the same or lower count do not deadlock unrelated pull requests, while any newly introduced blocking finding, extra copy, new image with blocking findings, or incomplete scan still fails the check.
+Final release staging and daily monitoring remain strictly full-fleet against reviewed digest-bound exceptions.
 
 SARIF lists only High and Critical findings: code scanning keeps 5,000 results per run, and a release has thousands of lower-severity findings.
 It identifies the saved SPDX artifact and logical package, without inventing source-code lines.

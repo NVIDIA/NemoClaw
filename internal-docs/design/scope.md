@@ -45,6 +45,12 @@ NemoClaw's own promises are mapping desired state to resources, deployment state
 | Docker, Podman, and Kubernetes | Container lifecycle, restarts, resource limits, image pulls, and registry authentication |
 | Platform operators | Secret stores, host and cluster recovery, and cluster prerequisites |
 
+Hand-written HCL may run under OpenTofu or Terraform ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
+NemoClaw ships and drives only the bundled OpenTofu.
+CI also runs the providers' contract tests and the `travel` and `travel-team` integration scenarios under the Terraform version that [compatibility](../../docs/reference/compatibility.md#hand-written-hcl) states, as an advisory check.
+NemoClaw doesn't ship or require Terraform, and leaves a case unsupported, with its limit recorded, instead of working around a difference in Terraform.
+Legal review of Terraform's license for this use: pending.
+
 Before adding behavior, answer these questions in its issue or pull request:
 
 1. Does an upstream component already provide it? Rely on that component, and check only what NemoClaw needs to proceed.
@@ -76,6 +82,7 @@ NemoClaw keeps these by decision, as its own promises:
 
 NemoClaw works around these upstream gaps until the components it pins close them:
 
+- The Node.js image's bundled npm still contains tar 7. The JavaScript agent images reuse Classic's checksum-pinned npm 12.2.1 caller migration to tar 8.1.0 from [#15038](https://github.com/NVIDIA/NemoClaw/pull/15038), including its archive guards and build-time regression checks. Undici remains at 6.29.1. Remove this image-build migration when the upstream npm toolchain natively supports a patched tar and passes the same archive checks. This changes the shared npm installation, not harness dependency locks ([#15045](https://github.com/NVIDIA/NemoClaw/issues/15045)).
 - Hermes Agent v0.22.7 declares Python project version `0.0.0`, so the agent image stamps `0.22.7` before its editable installation. This changes package identification without changing Hermes's dependency lock or runtime source. Remove the stamp when the pinned Hermes source supplies its release version ([#14967](https://github.com/NVIDIA/NemoClaw/issues/14967)).
 - The Helm provider 3.3.0 returns a failed install's error without the release's state, so OpenTofu binds nothing while Helm keeps the release's record and refuses its name. The SDK installs the gateway release atomically, so Helm removes a release whose install fails or times out. A hard stop during the install can still leave the release; plan, apply, and destroy name a release that the cluster records and the state does not bind, and leave it ([#14155](https://github.com/NVIDIA/NemoClaw/issues/14155); upstream [hashicorp/terraform-provider-helm#1886](https://github.com/hashicorp/terraform-provider-helm/issues/1886), removal tracked in [#14227](https://github.com/NVIDIA/NemoClaw/issues/14227)).
 
@@ -115,7 +122,7 @@ Verify certificate trust in both directions independently of plaintext protocol 
 
 Use behavioral tests for ownership, observation failures, drift, replacement, partial creation, recovery, unchanged apply, export/reapply, and destroy.
 Exercise SDK apply, CLI export, SDK unchanged apply, and CLI destroy against the same state.
-Qualify the provider against pinned OpenTofu and use an explicitly verified bundle for deployment tests.
+Qualify the provider against pinned OpenTofu; Terraform stays advisory until the compatibility page lists a supported version. Use an explicitly verified bundle for deployment tests.
 Keep tests that need live resources opt-in; record a live run's revision, platform, and environment in its CI results or the commit that relies on it.
 Compilation alone does not qualify migration or platforms.
 Tests cover NemoClaw's promises, not whether upstream components enforce their own behavior.
