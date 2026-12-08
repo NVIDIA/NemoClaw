@@ -200,6 +200,15 @@ Record a release candidate's results in the file before pushing the final tag, a
 Before it publishes a final release, the workflow renders the section again with the trusted controller, from the tag's files, and fails when the draft's notes don't contain it, such as after a hand edit changed it.
 Rerunning the staging workflow restores the notes.
 
+## Documentation Release Notes
+
+A final release also needs its entry in the documentation's [release notes](../../docs/changelog/overview.md): exactly one `## vX.Y.Z` heading across the dated `docs/changelog/YYYY-MM-DD.md` files, as [the documentation build](documentation-build.md#release-notes) describes.
+For a final tag, `nemoclaw-build release-notes` fails without that entry, so the pre-signing check fails before anything is signed, staging fails before it drafts the release, and the [documentation workflow](../../.github/workflows/docs.yml) doesn't publish the tag's guides.
+Release candidates don't need the entry; merge it before the final tag.
+
+Version tags are permanent, so run the [preview](#support-matrix-and-known-issues) from the commit you plan to tag before you push a final tag.
+A final tag pushed without its entry can't be published; release the fix under the next patch version.
+
 ## Version Pins
 
 Staging attaches `version-pins.json`, which `nemoclaw-build release-pins` writes from the tag's `versions.json` and the images staging pushed, in the format that [compatibility](../../docs/reference/compatibility.md#using-one-release-together) describes.
