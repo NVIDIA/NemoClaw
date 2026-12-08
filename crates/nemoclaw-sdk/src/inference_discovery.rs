@@ -1,124 +1,42 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-//! Inference catalog requests and observations, and direct credential availability.
+//! Document-derived inference catalog requests and direct credential availability.
 use crate::{
-    Error, ObservationError, Secrets,
-    config::{Document, InferenceApi, InferenceProvider, InferenceTarget, SecretRef},
-    discovery::ObservationStatus,
+    Error, Secrets,
+    config::{ConfigError, Document, InferenceApi, InferenceProvider, InferenceTarget},
 };
-use serde::{Deserialize, Serialize};
+pub use nemoclaw_discovery::inference::{
+    AuthenticationStatus, CredentialObservation, EndpointObservation, EndpointRequest,
+    observe_credential,
+};
 
-pub use crate::inference_catalog::observe_endpoint;
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EndpointRequest {
-    pub endpoint: String,
-    pub api: InferenceApi,
-    pub credential_env: Option<String>,
-}
-impl EndpointRequest {
-    /// The catalog read for a provider with an external endpoint.
-    /// A service-backed provider returns `None`: its owner checks readiness.
-    /// An omitted API takes the provider's protocol default. The result is not
-    /// validated, so callers choose whether an unusable endpoint is an error.
-    pub fn for_external_provider(
-        provider: &InferenceProvider,
-    ) -> Result<Option<Self>, crate::config::ConfigError> {
-        if provider.service_ref.is_some() {
-            return Ok(None);
-        }
-        let InferenceTarget::External {
-            endpoint,
-            credential,
-        } = provider.target()?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(Self {
-            endpoint: endpoint.into(),
-            api: provider
-                .api
-                .unwrap_or(InferenceApi::for_provider(provider.provider)),
-            credential_env: credential.map(|credential| credential.env.clone()),
-        }))
+/// The catalog read for a provider with an external endpoint.
+/// A service-backed provider returns `None`: its owner checks readiness.
+/// An omitted API takes the provider's protocol default. The result is not
+/// validated, so callers choose whether an unusable endpoint is an error.
+pub fn for_external_provider(
+    provider: &InferenceProvider,
+) -> Result<Option<EndpointRequest>, ConfigError> {
+    if provider.service_ref.is_some() {
+        return Ok(None);
     }
-    fn validate_credential(&self) -> Result<(), Error> {
-        if let Some(reference) = &self.credential_env {
-            crate::config::schema::validate_definition(
-                "SecretRef",
-                &SecretRef {
-                    env: reference.clone(),
-                },
-            )?;
-        }
-        Ok(())
-    }
-    pub fn validate(&self) -> Result<(), Error> {
-        crate::config::validate_endpoint(&self.endpoint, false)?;
-        self.validate_credential()
-    }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AuthenticationStatus {
-    Unknown,
-    Required,
-    Accepted,
-    NotRequired,
-    Denied,
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EndpointObservation {
-    pub status: ObservationStatus,
-    pub reason: Option<String>,
-    pub source: String,
-    pub reachable: Option<bool>,
-    pub authentication: AuthenticationStatus,
-    pub models: Vec<String>,
-    /// A catalog never establishes that generation, tools or streaming work.
-    pub api_verified: bool,
-}
-impl EndpointObservation {
-    /// A read that could not be made, recorded as unknown rather than absent.
-    pub fn unknown(reason: &str) -> Self {
-        Self {
-            status: ObservationStatus::Unknown,
-            reason: Some(reason.into()),
-            source: "control_host_http_models".into(),
-            reachable: None,
-            authentication: AuthenticationStatus::Unknown,
-            models: Vec::new(),
-            api_verified: false,
-        }
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CredentialObservation {
-    pub reference: String,
-    pub status: ObservationStatus,
-    pub reason: Option<String>,
-}
-/// Direct local availability check. This reports reference resolution only;
-/// authentication and certificate validity require their owning client checks.
-pub fn observe_credential(secrets: &dyn Secrets, reference: &str) -> CredentialObservation {
-    let (status, reason) = match secrets.resolve(reference) {
-        Ok(value) if !value.is_empty() => (ObservationStatus::Available, None),
-        Ok(_) | Err(ObservationError::Authentication) => (
-            ObservationStatus::Unavailable,
-            Some("credential reference is not available".into()),
-        ),
-        Err(_) => (
-            ObservationStatus::Unknown,
-            Some("credential reference could not be resolved".into()),
-        ),
+    let InferenceTarget::External {
+        endpoint,
+        credential,
+    } = provider.target()?
+    else {
+        return Ok(None);
     };
-    CredentialObservation {
-        reference: reference.into(),
-        status,
-        reason,
-    }
+    Ok(Some(EndpointRequest {
+        endpoint: endpoint.into(),
+        api: provider
+            .api
+            .unwrap_or(InferenceApi::for_provider(provider.provider)),
+        credential_env: credential.map(|credential| credential.env.clone()),
+    }))
 }
+
 /// Reuse the configuration owner's deduplicated list of required references.
 /// No returned observation contains resolved values or local file paths.
 pub fn observe_credentials(
@@ -132,6 +50,7 @@ pub fn observe_credentials(
         .map(|reference| observe_credential(secrets, reference))
         .collect())
 }
+
 /// Resolve every selected route through the configuration owner's scoped providers.
 /// Shared external endpoint/API/reference tuples are read only once. Managed
 /// services retain their owning readiness checks and generated credentials.
@@ -140,7 +59,7 @@ pub fn endpoint_requests(document: &Document) -> Result<Vec<EndpointRequest>, Er
     let mut requests = Vec::new();
     for sandbox in document.sandboxes() {
         for provider in document.sandbox_inference_providers(sandbox)? {
-            let Some(request) = EndpointRequest::for_external_provider(provider.definition)? else {
+            let Some(request) = for_external_provider(provider.definition)? else {
                 continue;
             };
             // NemoClaw reads a catalog itself only from endpoints its own

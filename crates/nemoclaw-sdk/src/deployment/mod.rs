@@ -195,16 +195,7 @@ pub struct Deployment {
     /// Asks a managed gateway's Docker engine whether it is Docker Desktop.
     engine_probe: Arc<dyn EngineProbe>,
 }
-/// Facts about a managed gateway's engine that change what a deployment
-/// compiles. The SDK has no engine client; the caller supplies one.
-pub trait EngineProbe: Send + Sync {
-    /// Whether the Docker engine at `engine` is Docker Desktop; `None` when it
-    /// can't be read.
-    fn docker_desktop<'a>(
-        &'a self,
-        engine: &'a str,
-    ) -> futures_util::future::BoxFuture<'a, Option<bool>>;
-}
+pub use nemoclaw_discovery::EngineProbe;
 /// The probe of a caller that supplies none: every engine is unknown.
 struct UnknownEngines;
 impl EngineProbe for UnknownEngines {

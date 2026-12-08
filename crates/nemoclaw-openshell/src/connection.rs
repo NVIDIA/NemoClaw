@@ -5,6 +5,7 @@
 use crate::GatewayCapabilities;
 use nemoclaw_backend::{ObservationError, Secrets};
 use openshell_sdk::{EdgeAuthInterceptor, OpenShellClient};
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tonic::{
     Request,
@@ -13,7 +14,7 @@ use tonic::{
 
 /// Settings to reach a gateway. Credential and TLS fields name environment
 /// variables; their values never enter configuration.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Connection {
     /// Gateway HTTP(S) origin, without a path.
     pub endpoint: String,
@@ -23,7 +24,7 @@ pub struct Connection {
 }
 
 /// Variables whose values name the TLS files.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TlsFiles {
     pub ca_env: String,
     /// The client certificate and key for mutual TLS.
@@ -31,7 +32,7 @@ pub struct TlsFiles {
 }
 
 /// Variables whose values name a client certificate and its key.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IdentityFiles {
     pub certificate_env: String,
     pub key_env: String,

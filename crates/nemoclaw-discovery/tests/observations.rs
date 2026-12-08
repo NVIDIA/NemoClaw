@@ -1,14 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-use nemoclaw_sdk::{
-    config::ComputeDriver,
-    discovery::{
-        CredentialRequest, DiscoveryObservation, DiscoveryObservations, DiscoveryQuery,
-        DiscoveryRequest, EngineObservation, HardwareRequest, ObservationStatus,
-    },
-    hardware_discovery::HardwareObservation,
-    inference_discovery::CredentialObservation,
+use nemoclaw_discovery::{
+    CredentialObservation, CredentialRequest, DiscoveryObservation, DiscoveryObservations,
+    DiscoveryQuery, DiscoveryRequest, EngineObservation, HardwareObservation, HardwareRequest,
+    ObservationStatus,
 };
+use nemoclaw_openshell::ComputeDriver;
 
 fn engine(status: ObservationStatus) -> EngineObservation {
     EngineObservation {
