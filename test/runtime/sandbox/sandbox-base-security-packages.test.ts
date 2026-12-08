@@ -68,8 +68,8 @@ const SECURITY_IMAGES = [
 const ARCHITECTURES = ["amd64", "arm64"] as const;
 const EXPECTED_SECURITY_PACKAGE_INVENTORY = [
   "zlib1g=1:1.3.dfsg+really1.3.1-1+b1+nemoclaw1",
-  "libc6=2.41-12+deb13u5",
-  "libc-bin=2.41-12+deb13u5",
+  "libc6=2.41-12+deb13u6",
+  "libc-bin=2.41-12+deb13u6",
   "bsdutils=1:2.41.5-0+deb13u1",
   "login=1:4.16.0-2+really2.41.5-0+deb13u1",
   "mount=2.41.5-0+deb13u1",
@@ -306,7 +306,7 @@ function baseAptSecurityFunctionsForPublishedHermes(
 ): string[] {
   return baseAptSecurityFunctions(architecture).map((definition) =>
     definition
-      .replaceAll("2.41-12+deb13u5", glibcVersion)
+      .replaceAll("2.41-12+deb13u6", glibcVersion)
       .replace(
         'nemoclaw-python3.13-htmlparser-fix) printf "3.13.5-2+deb13u5+nemoclaw1"',
         'nemoclaw-python3.13-htmlparser-fix) printf "3.13.5-2+deb13u4+nemoclaw1"',
@@ -374,8 +374,8 @@ describe("sandbox base security packages", () => {
   );
 
   const stalePackageCases = [
-    ["libc6", "2.41-12+deb13u4"],
-    ["libc-bin", "2.41-12+deb13u4"],
+    ["libc6", "2.41-12+deb13u5"],
+    ["libc-bin", "2.41-12+deb13u5"],
     ["util-linux", "2.41-5"],
     ["login", "1:4.16.0-2+really2.41-5"],
     ["libpcre2-8-0", "10.46-1~deb13u1"],
@@ -604,11 +604,15 @@ describe("sandbox base security packages", () => {
 
   it.each(
     ARCHITECTURES.flatMap((architecture) =>
-      ["3.5.7-1~deb13u3", "3.5.10-1~deb13u1"].map((openssl) => [architecture, openssl] as const),
+      [
+        ["2.41-12+deb13u6", "3.5.7-1~deb13u3"],
+        ["2.41-12+deb13u5", "3.5.10-1~deb13u1"],
+        ["2.41-12+deb13u6", "3.5.10-1~deb13u1"],
+      ].map(([glibc, openssl]) => [architecture, glibc, openssl] as const),
     ),
   )(
-    "checks the OpenSSL floor with refreshed glibc and pinned Python on %s with %s",
-    (architecture, openssl) => {
+    "checks glibc and OpenSSL floors with pinned Python on %s (%s, %s)",
+    (architecture, glibc, openssl) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-published-security-"));
       const hermes = SECURITY_IMAGES.find((image) => image.name === "Hermes")!;
       const prepared = completedImageSecurityCommand(
@@ -616,7 +620,7 @@ describe("sandbox base security packages", () => {
         tmp,
         architecture,
         PUBLISHED_HERMES_SECURITY_PACKAGE_INVENTORY.map((spec) =>
-          spec.replace("2.41-12+deb13u4", "2.41-12+deb13u5").replace("3.5.7-1~deb13u3", openssl),
+          spec.replace("2.41-12+deb13u4", glibc).replace("3.5.7-1~deb13u3", openssl),
         ),
       );
 
@@ -634,17 +638,16 @@ describe("sandbox base security packages", () => {
               "}",
             ].join("\n"),
             ...useRealPatchedParser(
-              baseAptSecurityFunctionsForPublishedHermes(architecture, "2.41-12+deb13u5"),
+              baseAptSecurityFunctionsForPublishedHermes(architecture, glibc),
               prepared.pythonShim,
             ),
           ],
           { timeoutMs: 15_000 },
         );
-        expect(result.status === 0, result.stderr).toBe(openssl === "3.5.10-1~deb13u1");
+        const accepted = glibc === "2.41-12+deb13u6" && openssl === "3.5.10-1~deb13u1";
+        expect(result.status === 0, result.stderr).toBe(accepted);
         expect(result.stderr).toBe("");
-        expect(result.stdout.includes("nemoclaw-security-inventory-ok")).toBe(
-          openssl === "3.5.10-1~deb13u1",
-        );
+        expect(result.stdout.includes("nemoclaw-security-inventory-ok")).toBe(accepted);
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }
