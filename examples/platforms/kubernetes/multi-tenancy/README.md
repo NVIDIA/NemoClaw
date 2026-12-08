@@ -18,7 +18,8 @@ From the NemoClaw checkout root, start a dedicated Bash session and load the [ex
 ```bash
 set -eo pipefail
 umask 077
-source examples/platforms/kubernetes/multi-tenancy/tenants.bash
+example_dir="$PWD/examples/platforms/kubernetes/multi-tenancy"
+source "$example_dir/tenants.bash"
 config_repo="$HOME/nemoclaw-tenant-config"
 ```
 
@@ -27,7 +28,8 @@ For a new installation, copy the two inputs and create a private working directo
 ```bash
 mkdir "$config_repo"
 git -C "$config_repo" init
-cp docs/build-deploy/multi-tenancy/{tenants,deployment}.yaml "$config_repo/"
+cp "$example_dir/tenants.yaml.example" "$config_repo/tenants.yaml"
+cp "$example_dir/deployment.yaml.example" "$config_repo/deployment.yaml"
 mkdir -p .local
 mkdir .local/multi-tenancy
 cd .local/multi-tenancy
@@ -35,8 +37,8 @@ cd .local/multi-tenancy
 
 Edit the two files in the operator repository.
 
-- In [tenants.yaml](../../../../docs/build-deploy/multi-tenancy/tenants.yaml), give each new team a `uid` from a separate `uuidgen` call. Get its `subject` with `openshell --gateway team-a whoami --output json | jq -er .subject`, substituting the team's profile. Keep the team key and UID on every reapply.
-- In [deployment.yaml](../../../../docs/build-deploy/multi-tenancy/deployment.yaml), set `spec.gateway.endpoint` to the gateway URL and `spec.sandboxes.assistant.image.ref` to the Hermes image digest. Remove the gateway's `tls` block if it uses a publicly trusted certificate.
+- In [tenants.yaml](tenants.yaml.example), give each new team a `uid` from a separate `uuidgen` call. Get its `subject` with `openshell --gateway team-a whoami --output json | jq -er .subject`, substituting the team's profile. Keep the team key and UID on every reapply.
+- In [deployment.yaml](deployment.yaml.example), set `spec.gateway.endpoint` to the gateway URL and `spec.sandboxes.assistant.image.ref` to the Hermes image digest. Remove the gateway's `tls` block if it uses a publicly trusted certificate.
 
 Commit both files after replacing the placeholders.
 
