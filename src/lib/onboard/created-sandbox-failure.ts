@@ -14,11 +14,19 @@ export function formatRetainedSandboxRecoveryMessage(input: {
   gatewayName: string;
   createAttemptLabel: string;
   sandboxIdentityFingerprint: string | null;
+  createStatus?: number | null;
 }): string {
   const createAttemptEvidence = `Create-attempt label: ${input.createAttemptLabel}. `;
   if (!input.sandboxIdentityFingerprint) {
+    const createStatusDetail =
+      typeof input.createStatus === "number" &&
+      Number.isSafeInteger(input.createStatus) &&
+      input.createStatus !== 0
+        ? `OpenShell sandbox create exited with code ${input.createStatus}. `
+        : "";
     return (
       createAttemptEvidence +
+      createStatusDetail +
       `NemoClaw could not confirm one exact durable sandbox identity for this create attempt's label on '${input.sandboxName}' through gateway '${input.gatewayName}', ` +
       "so it cannot confirm that this attempt created the sandbox. " +
       `Do not delete the sandbox by mutable name. Run '${cliName()} ${input.sandboxName} destroy'; it can clear retained recovery only after OpenShell confirms absence.`
@@ -65,9 +73,17 @@ function boundCreateOutputLine(line: string): string {
   return `[truncated] ...${line.slice(-CREATE_OUTPUT_LINE_MAX_CHARS)}`;
 }
 
-export function unconfirmedCreateMessage(sandboxName: string, diagnostic: string | null): string {
+export function unconfirmedCreateMessage(
+  sandboxName: string,
+  diagnostic: string | null,
+  createStatus?: number | null,
+): string {
+  const prefix =
+    typeof createStatus === "number" && Number.isSafeInteger(createStatus) && createStatus !== 0
+      ? `OpenShell sandbox create failed (exit ${createStatus}) and did not return one exact durable identity`
+      : "OpenShell did not return one exact durable identity";
   return (
-    `OpenShell did not return one exact durable identity for sandbox '${sandboxName}' from this create attempt, ` +
+    `${prefix} for sandbox '${sandboxName}' from this create attempt, ` +
     `so NemoClaw cannot confirm the sandbox was created${diagnostic ? ` (${diagnostic})` : ""}.`
   );
 }
