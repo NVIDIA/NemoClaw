@@ -236,10 +236,24 @@
           "slug": "resources"
         },
         {
-          "title": "Engineer Documentation for AI Agents (NemoClaw v0 Example)",
-          "source": "docs/resources/engineer-agentic-documentation.mdx",
-          "slug": "resources/engineer-agentic-documentation",
-          "from-v0": true
+          "title": "Using NemoClaw Docs With Coding Agents",
+          "source": "docs/resources/agent-skills.md",
+          "slug": "agent-skills"
+        },
+        {
+          "title": "Sharing Community Solutions",
+          "source": "docs/resources/community-contributions.md",
+          "slug": "community-contributions"
+        },
+        {
+          "title": "Engineering Documentation for AI Agents",
+          "source": "docs/resources/engineer-agentic-documentation.md",
+          "slug": "resources/engineer-agentic-documentation"
+        },
+        {
+          "title": "License and Source Notices",
+          "source": "docs/resources/license.md",
+          "slug": "license"
         },
         {
           "title": "Current Limits",

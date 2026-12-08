@@ -33,8 +33,6 @@ Links to examples, code, notices, and unpublished design pages point to GitHub a
 External URLs are retained without network validation.
 Generated files are ignored by Git; do not edit them.
 
-The v1 renderer imports **Engineer Documentation for AI Agents** as a NemoClaw v0 documentation example. It reads the revision in `fern/v0-source.json` and links to the referenced guides at that same revision on GitHub. When updating the pin, update the example's source link in `docs/README.md`.
-
 The [upstream notice](../../fern/NOTICE.md) records the revision, then on `main`, used for the publishing integration.
 The publisher extracts v0's documentation and generators at an immutable Git revision without changing another worktree.
 It installs only the [locked docs dependency](../../tools/docs/v0/package.json), `yaml`, in that extracted directory and runs the original generators with Node's TypeScript support.
