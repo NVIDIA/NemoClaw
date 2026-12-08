@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# Set the UID and OIDC subject once for each new deployment on your gateway.
+# For each new team, generate a UUID once and commit its literal value and OIDC subject.
+# Keep the UID on every reconciliation. NemoClaw uses it to derive the workspace name at plan time.
 tenants:
   - team: team-a
     uid: REPLACE_WITH_TEAM_A_DEPLOYMENT_UUID
