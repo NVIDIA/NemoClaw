@@ -88,7 +88,7 @@ describe("native runtime qualification collector workflow", () => {
       "pull-requests": "read",
     });
     expect(job.if).toBe(
-      "github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main'",
+      "github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')",
     );
     expect(job["runs-on"]).toBe("ubuntu-24.04");
     expect(job["timeout-minutes"]).toBe(10);

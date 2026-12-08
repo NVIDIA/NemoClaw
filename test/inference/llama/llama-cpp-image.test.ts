@@ -226,7 +226,7 @@ describe("declarative llama.cpp server image", () => {
     >["qualification"];
 
     expect(output).toMatchObject({
-      publication_allowed_ref: "refs/heads/main",
+      publication_allowed_ref: "refs/heads/v0",
       publication_candidate_tag_template: "llama-cpp-candidate-{runId}-{runAttempt}",
       publication_enabled: String(manifest.spec?.publication?.enabled),
       publication_platforms: '["linux/amd64","linux/arm64"]',
@@ -514,7 +514,7 @@ describe("declarative llama.cpp server image", () => {
   it.each([
     ["an unexpected publication field", addUnexpectedPublicationField(manifestSource)],
     ["automatic publication", manifestSource.replace("workflow_dispatch", "push")],
-    ["an untrusted ref", manifestSource.replace("refs/heads/main", "refs/heads/release")],
+    ["an untrusted ref", manifestSource.replace("refs/heads/v0", "refs/heads/release")],
     [
       "a mutable repository reference",
       manifestSource.replace(
@@ -542,10 +542,17 @@ describe("declarative llama.cpp server image", () => {
       manifestSource.replace("https://slsa.dev/provenance/v1", "https://slsa.dev/provenance/v0.2"),
     ],
     [
-      "a signing identity outside main",
+      "a signing identity outside the publication branch",
       manifestSource.replace(
-        "llama-cpp-image-attest.yaml@refs/heads/main",
+        "llama-cpp-image-attest.yaml@refs/heads/v0",
         "llama-cpp-image-attest.yaml@refs/heads/feature",
+      ),
+    ],
+    [
+      "a historical main signer paired with v0 publication",
+      manifestSource.replace(
+        "llama-cpp-image-attest.yaml@refs/heads/v0",
+        "llama-cpp-image-attest.yaml@refs/heads/main",
       ),
     ],
     [

@@ -104,6 +104,7 @@ function fixture() {
           UPGRADE_PR_NUMBER: "123",
           UPGRADE_CANDIDATE_SHA: head,
           UPGRADE_BASE_SHA: base,
+          UPGRADE_BASE_REF: "main",
           UPGRADE_OUTCOME: outcome,
         },
       }),
@@ -111,6 +112,26 @@ function fixture() {
 }
 
 describe("candidate upgrade admission status", () => {
+  it.each(["pull_request_target", "workflow_run"])(
+    "refreshes v0 admission for %s",
+    async (event) => {
+      const f = fixture();
+      f.context.eventName = event;
+      f.pr.base.ref = "v0";
+      await f.start();
+      expect(f.outputs).toMatchObject({ base_ref: "v0", head_sha: head });
+      expect(f.status).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("fails a status when the PR is retargeted without changing the base SHA", async () => {
+    const f = fixture();
+    await f.start();
+    f.pr.base.ref = "v0";
+    await f.finish("success");
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+  });
+
   it("passes captured commits and the API credential to the trusted package producer", async () => {
     const f = packagingFixture();
     await f.run();
@@ -190,12 +211,16 @@ describe("candidate upgrade admission status", () => {
       expect(f.status).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ sha: head, context: "check-hash", state: "pending" }),
       );
-      expect(f.outputs).toEqual({ pr_number: "123", head_sha: head, base_sha: base });
+      expect(f.outputs).toEqual({
+        pr_number: "123",
+        head_sha: head,
+        base_sha: base,
+        base_ref: "main",
+      });
       expect(f.list).toHaveBeenCalledExactlyOnceWith({
         owner: "NVIDIA",
         repo: "NemoClaw",
         head: "NVIDIA:codex/candidate",
-        base: "main",
         state: "open",
         per_page: 2,
       });

@@ -119,6 +119,8 @@ function workflowRun(overrides: Record<string, unknown> = {}) {
 }
 
 function candidateRequest(options: {
+  readonly baseRef?: string;
+  readonly workflowState?: string;
   readonly candidateRepository?: string;
   readonly changedPath?: string;
   readonly imageChanged: boolean;
@@ -145,7 +147,11 @@ function candidateRequest(options: {
       `/repos/${CANONICAL_REPOSITORY}/pulls/${PR_NUMBER}`,
       {
         state: "open",
-        base: { sha: BASE_SHA, repo: { full_name: CANONICAL_REPOSITORY } },
+        base: {
+          ref: options.baseRef ?? "main",
+          sha: BASE_SHA,
+          repo: { full_name: CANONICAL_REPOSITORY },
+        },
         head: { sha: CANDIDATE_SHA, repo: { full_name: candidateRepository } },
       },
     ],
@@ -171,7 +177,7 @@ function candidateRequest(options: {
         id: WORKFLOW_ID,
         name: "Images / Build, Test, and Publish Managed Images",
         path: ".github/workflows/managed-images.yaml",
-        state: "active",
+        state: options.workflowState ?? "active",
       },
     ],
   ]);
@@ -512,6 +518,32 @@ describe("exact PR managed-image publication", () => {
         download,
       ),
     ).rejects.toThrow("requires a branch in NVIDIA/NemoClaw");
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it("resolves successful v0 publications after workflow deletion on the default branch", async () => {
+    await expect(
+      resolvePrManagedImageCatalog(
+        resolverInput(),
+        candidateRequest({ imageChanged: true, baseRef: "v0", workflowState: "deleted" }),
+        downloadContract,
+      ),
+    ).resolves.toBe("candidate-catalog");
+  });
+
+  it.each([
+    ["main", "deleted"],
+    ["v0", "disabled_manually"],
+    ["v0", "disabled_inactivity"],
+  ])("rejects %s workflow metadata in state %s", async (baseRef, workflowState) => {
+    const download = vi.fn(downloadContract);
+    await expect(
+      resolvePrManagedImageCatalog(
+        resolverInput(),
+        candidateRequest({ imageChanged: true, baseRef, workflowState }),
+        download,
+      ),
+    ).rejects.toThrow("workflow state");
     expect(download).not.toHaveBeenCalled();
   });
 

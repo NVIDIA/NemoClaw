@@ -103,6 +103,23 @@ function retainedReviewFixture() {
 }
 
 describe("candidate upgrade admission", () => {
+  it("admits the exact independently approved v0 candidate", async () => {
+    const f = fixture();
+    f.pr.base.ref = "v0";
+    await expect(
+      readApprovedCandidateUpgrade(identity, [sourcePath], f.request),
+    ).resolves.toMatchObject({ reviewId: 50 });
+  });
+
+  it("rejects retargeting between trusted branches during source acquisition", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(structuredClone(f.pr));
+    f.pr.base.ref = "v0";
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).rejects.toThrow(
+      "base branch changed",
+    );
+  });
+
   it("retains approval after an unrelated test edit and a main lockfile synchronization", async () => {
     const f = retainedReviewFixture();
     await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).resolves.toEqual({

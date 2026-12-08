@@ -175,7 +175,7 @@ for both onboarding calls, rebuild, restart, consumer, credential scan and sibli
 denial. Its catalogue job adds both DCode scenario budgets to the existing
 75-minute routing allowance, for a total of 243 minutes. This preserves the
 inherited suite's overall limit instead of summing every per-test failure guard.
-Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main`, so
+Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main` or `v0`, so
 a candidate's job-timeout change applies only after it reaches that commit.
 The protected managed-image GPU job allows 90 minutes, with 60 minutes for setup and providers,
 15 minutes for rollback, and 15 minutes reserved for cleanup, evidence, and runner headroom.
@@ -193,14 +193,14 @@ It uses the pinned host-dependency action for `conmon`, `fuse-overlayfs`, `golan
 The container configuration package supplies Podman's standard image policy and seccomp files.
 The install refuses package removals, preserving the runner's Docker and containerd packages and their supplied runtime.
 
-- `.github/workflows/e2e.yaml` compares the commits before and after each push to `main`.
+- `.github/workflows/e2e.yaml` compares the commits before and after each push to `main` or `v0`.
   It selects targets and jobs that own changed files, then publishes the `Relevant E2E` check.
   It also supports trusted manual dispatches for the latest PR commit.
-  Full manual runs dispatched against `main` publish the `Release qualification` check for the candidate commit SHA.
+  Full manual runs dispatched against either branch publish the `Release qualification` check for the candidate commit SHA.
 - `.github/workflows/hosted-runner-recovery.yaml` evaluates first-attempt
-  failures from approved `main` workflows and requests one full rerun only when
+  failures from approved `main` or `v0` workflows and requests one full rerun only when
   every non-passing job has authenticated GitHub-hosted runner-loss evidence.
-- `.github/workflows/e2e-main-retry.yaml` evaluates eligible `E2E main` push
+- `.github/workflows/e2e-main-retry.yaml` evaluates eligible `E2E main` and `E2E v0` push
   attempts and uploads attempt evidence. It never authorizes a broad failed-job
   rerun; retry decisions belong to bounded operation-level policies.
 - The `staging-brev-launchable` job in `.github/workflows/e2e.yaml` validates
@@ -210,7 +210,7 @@ The install refuses package removals, preserving the runner's Docker and contain
   It does not run onboarding or inference and does not satisfy release
   qualification.
 - `.github/workflows/platform-vitest-main.yaml` publishes `CI / Platform Compatibility` for Ubuntu 26.04, macOS, and WSL.
-  Its independent macOS live job and WSL shard 1 run live E2E only when the workflow tests `main` and Docker is available.
+  Its independent macOS live job and WSL shard 1 run live E2E only when the workflow tests `main` or `v0` and Docker is available.
   This workflow does not publish or satisfy `Release qualification`.
 - `.github/workflows/portable-profile-e2e.yaml` publishes experimental portable-profile evidence.
 - The explicit-only `portable-hermes-finalization` job in `.github/workflows/e2e.yaml`
@@ -307,22 +307,22 @@ NEMOCLAW_RUN_LIVE_E2E=1 npx vitest run --project e2e-live test/e2e/live/openclaw
 ### Protected DGX Spark qualification
 
 The explicit-only `llama-cpp-dgx-spark-qualification` job uses the existing unified
-E2E workflow. Dispatch it against `main` with `targets` empty,
+E2E workflow. Dispatch it against the PR's trusted base branch (`v0`, or legacy `main`) with `targets` empty,
 `jobs=llama-cpp-dgx-spark-qualification`, `allow_dgx_spark_runner_queue=true`, and
 the current same-repository PR's `pr_number`, `checkout_repository=NVIDIA/NemoClaw`,
-`checkout_sha`, and `base_sha`. Set `workflow_sha` to the trusted main revision
-used by the dispatch. The workflow must contain this caller on main before it can
+`checkout_sha`, and `base_sha`. Set `workflow_sha` to the trusted branch revision
+used by the dispatch. The workflow must contain this caller on that branch before it can
 run; dispatching candidate workflow code on the protected runner is not supported.
 
 The hosted plan job authenticates the open PR and exact revisions. It loads candidate
 manifest and activation data without executing candidate code. Candidate runner,
-approval environment, and staged model path must match trusted main. Executable
-llama.cpp image build inputs must also match trusted main; the candidate's digest-bound
+approval environment, and staged model path must match the trusted workflow revision. Executable
+llama.cpp image build inputs must also match that revision; the candidate's digest-bound
 plan supplies the pinned source, CUDA, recipe, and agent qualification inputs.
 
 The configured runner must be a physical DGX Spark with NVIDIA GB10, a supported
 Docker/NVIDIA runtime, OpenShell prerequisites, and the exact locally staged GGUF.
-Administrators must restrict the runner group to the trusted main workflow and
+Administrators must restrict the runner group to the trusted base-branch workflow and
 protect the configured environment with required approval. The workflow does not
 create those protections or download the model. Runs serialize without cancelling
 active qualification, use an owned loopback registry, and build the trusted CLI.

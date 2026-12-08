@@ -15,7 +15,7 @@ permissions:
   pull-requests: read
 jobs:
   candidate-upgrade-admission:
-    if: ${{ github.repository == 'NVIDIA/NemoClaw' && ((github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw')) }}
+    if: ${{ github.repository == 'NVIDIA/NemoClaw' && ((github.event_name == 'pull_request_target' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'v0') && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw')) }}
     concurrency:
       group: candidate-upgrade-admission-${{ github.event.pull_request.head.ref || github.event.workflow_run.head_branch }}
       cancel-in-progress: false
@@ -47,7 +47,7 @@ jobs:
               // Review-triggered runs can omit pull_requests. Resolve the current upstream PR;
               // the signal only requests reevaluation and supplies no approval authority.
               const { data: prs } = await github.rest.pulls.list({ ...context.repo,
-                head: context.repo.owner + ":" + signal.head_branch, base: "main", state: "open", per_page: 2 });
+                head: context.repo.owner + ":" + signal.head_branch, state: "open", per_page: 2 });
               if (!Array.isArray(prs) || prs.length > 1) throw new Error("Ambiguous candidate review signal");
               if (prs.length === 0) return;
               number = prs[0].number;
@@ -56,7 +56,7 @@ jobs:
             const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
             if (pr.state !== "open") return;
             if (context.eventName === "workflow_run" && pr.head.ref !== signal.head_branch) throw new Error("Candidate review branch changed");
-            if (pr.head.repo?.full_name !== "NVIDIA/NemoClaw" || pr.base.repo?.full_name !== "NVIDIA/NemoClaw" || pr.base.ref !== "main") throw new Error("Unsupported upgrade PR identity");
+            if (pr.head.repo?.full_name !== "NVIDIA/NemoClaw" || pr.base.repo?.full_name !== "NVIDIA/NemoClaw" || !["main", "v0"].includes(pr.base.ref)) throw new Error("Unsupported upgrade PR identity");
             if (!/^[a-f0-9]{40}$/.test(pr.head.sha) || !/^[a-f0-9]{40}$/.test(pr.base.sha)) throw new Error("Invalid upgrade commits");
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha: pr.head.sha, context: "check-hash", state: "pending",
@@ -66,6 +66,7 @@ jobs:
             core.setOutput("pr_number", String(number));
             core.setOutput("head_sha", pr.head.sha);
             core.setOutput("base_sha", pr.base.sha);
+            core.setOutput("base_ref", pr.base.ref);
       - name: Check out trusted admission code
         if: ${{ steps.identity.outputs.head_sha != '' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -95,11 +96,12 @@ jobs:
           UPGRADE_PR_NUMBER: ${{ steps.identity.outputs.pr_number }}
           UPGRADE_CANDIDATE_SHA: ${{ steps.identity.outputs.head_sha }}
           UPGRADE_BASE_SHA: ${{ steps.identity.outputs.base_sha }}
+          UPGRADE_BASE_REF: ${{ steps.identity.outputs.base_ref }}
           UPGRADE_OUTCOME: ${{ steps.admission.outcome }}
         with:
           script: |
             const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.UPGRADE_PR_NUMBER) });
-            const current = pr.state === "open" && pr.head.sha === process.env.UPGRADE_CANDIDATE_SHA && pr.base.sha === process.env.UPGRADE_BASE_SHA;
+            const current = pr.state === "open" && pr.head.sha === process.env.UPGRADE_CANDIDATE_SHA && pr.base.sha === process.env.UPGRADE_BASE_SHA && pr.base.ref === process.env.UPGRADE_BASE_REF;
             const passed = current && process.env.UPGRADE_OUTCOME === "success";
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha: process.env.UPGRADE_CANDIDATE_SHA, context: "check-hash",

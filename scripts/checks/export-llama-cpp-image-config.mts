@@ -442,7 +442,8 @@ export function loadLlamaCppImageConfig(
   };
   if (
     publication?.trigger !== "workflow_dispatch" ||
-    publication?.allowedRef !== "refs/heads/main" ||
+    (publication?.allowedRef !== "refs/heads/main" &&
+      publication?.allowedRef !== "refs/heads/v0") ||
     publication?.candidateTagTemplate !== "llama-cpp-candidate-{runId}-{runAttempt}" ||
     JSON.stringify(publicationPlatforms) !== JSON.stringify(["linux/amd64", "linux/arm64"]) ||
     evidence?.sbom === undefined ||
@@ -453,8 +454,7 @@ export function loadLlamaCppImageConfig(
     }) ||
     evidence?.signature === undefined ||
     !matchesExactRecord(evidence.signature, {
-      certificateIdentity:
-        "https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@refs/heads/main",
+      certificateIdentity: `https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@${publication?.allowedRef}`,
       certificateOidcIssuer: "https://token.actions.githubusercontent.com",
       mode: "sigstore-keyless",
       transparencyLog: "required",
@@ -776,7 +776,7 @@ export function loadLlamaCppImageConfig(
     publication_allowed_ref: requiredString(
       publication.allowedRef,
       "publication allowed ref",
-      /^refs\/heads\/main$/u,
+      /^refs\/heads\/(?:main|v0)$/u,
     ),
     publication_candidate_tag_template: requiredString(
       publication.candidateTagTemplate,
@@ -809,7 +809,7 @@ export function loadLlamaCppImageConfig(
     publication_signature_identity: requiredString(
       (evidence?.signature as { certificateIdentity?: unknown }).certificateIdentity,
       "publication signature identity",
-      /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/\.github\/workflows\/llama-cpp-image-attest\.yaml@refs\/heads\/main$/u,
+      /^https:\/\/github\.com\/NVIDIA\/NemoClaw\/\.github\/workflows\/llama-cpp-image-attest\.yaml@refs\/heads\/(?:main|v0)$/u,
     ),
     publication_signature_issuer: requiredString(
       (evidence?.signature as { certificateOidcIssuer?: unknown }).certificateOidcIssuer,

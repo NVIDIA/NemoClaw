@@ -12,7 +12,7 @@ spec:
   publication:
     enabled: true
     trigger: workflow_dispatch
-    allowedRef: refs/heads/main
+    allowedRef: refs/heads/v0
     repository: ghcr.io/nvidia/nemoclaw/llama-cpp-server
     candidateTagTemplate: llama-cpp-candidate-{runId}-{runAttempt}
     platforms:
@@ -25,7 +25,7 @@ spec:
         predicateType: https://slsa.dev/provenance/v1
       signature:
         mode: sigstore-keyless
-        certificateIdentity: https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@refs/heads/main
+        certificateIdentity: https://github.com/NVIDIA/NemoClaw/.github/workflows/llama-cpp-image-attest.yaml@refs/heads/v0
         certificateOidcIssuer: https://token.actions.githubusercontent.com
         transparencyLog: required
       vulnerability:

@@ -52,7 +52,7 @@ export interface NativeRuntimeQualificationProducerSource {
   readonly pullRequestNumber: number;
   readonly candidateRepository: "NVIDIA/NemoClaw";
   readonly candidateSha: string;
-  readonly baseRef: "main";
+  readonly baseRef: "main" | "v0";
   readonly baseSha: string;
   readonly workflowSha: string;
   readonly producerRunId: string;
@@ -106,7 +106,7 @@ function validateSource(
     value.repository !== "NVIDIA/NemoClaw" ||
     value.producerWorkflow !== ".github/workflows/e2e.yaml" ||
     value.candidateRepository !== "NVIDIA/NemoClaw" ||
-    value.baseRef !== "main" ||
+    (value.baseRef !== "main" && value.baseRef !== "v0") ||
     !Number.isSafeInteger(value.pullRequestNumber) ||
     value.pullRequestNumber < 1 ||
     !COMMIT_SHA.test(value.candidateSha) ||
@@ -205,7 +205,7 @@ if (invokedFile === fileURLToPath(import.meta.url)) {
         pullRequestNumber: Number(process.env.PR_NUMBER ?? ""),
         candidateRepository: process.env.CANDIDATE_REPOSITORY as "NVIDIA/NemoClaw",
         candidateSha: process.env.CANDIDATE_SHA ?? "",
-        baseRef: "main",
+        baseRef: process.env.BASE_REF as "main" | "v0",
         baseSha: process.env.BASE_SHA ?? "",
         workflowSha: process.env.WORKFLOW_SHA ?? "",
         producerRunId: process.env.PRODUCER_RUN_ID ?? "",

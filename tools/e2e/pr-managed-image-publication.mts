@@ -268,12 +268,13 @@ function validatePr(
   );
 }
 
-function validateWorkflow(payload: unknown): number {
+function validateWorkflow(payload: unknown, allowDeleted: boolean): number {
   const workflow = record(payload, "managed-image workflow");
   const id = positiveInteger(workflow.id, "managed-image workflow id");
   exactString(workflow.name, MANAGED_IMAGE_WORKFLOW_NAME, "managed-image workflow name");
   exactString(workflow.path, MANAGED_IMAGE_WORKFLOW_PATH, "managed-image workflow path");
-  exactString(workflow.state, "active", "managed-image workflow state");
+  if (!(allowDeleted && workflow.state === "deleted"))
+    exactString(workflow.state, "active", "managed-image workflow state");
   return id;
 }
 
@@ -380,7 +381,8 @@ export async function resolvePrManagedImageCatalog(
   }
   positiveInteger(input.prNumber, "PR number");
   if (!input.token) throw new Error("GITHUB_TOKEN is required");
-  validatePr(await request(`/repos/${REPOSITORY}/pulls/${input.prNumber}`), input);
+  const pull = await request(`/repos/${REPOSITORY}/pulls/${input.prNumber}`);
+  validatePr(pull, input);
   const changedFiles = await readChangedFiles(input, request);
   const patterns = parseBaseImagePushPaths(input.workflowSource);
   if (!baseImageInputsChanged(changedFiles, patterns)) return "base-cohort";
@@ -390,6 +392,7 @@ export async function resolvePrManagedImageCatalog(
 
   const workflowId = validateWorkflow(
     await request(`/repos/${REPOSITORY}/actions/workflows/${MANAGED_IMAGE_WORKFLOW_FILE}`),
+    record(record(pull, "pull request").base, "pull request base").ref === "v0",
   );
   const managedImageSha = input.managedImageSha ?? input.candidateSha;
   const runsPath = `/repos/${REPOSITORY}/actions/workflows/${MANAGED_IMAGE_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${managedImageSha}&per_page=100`;

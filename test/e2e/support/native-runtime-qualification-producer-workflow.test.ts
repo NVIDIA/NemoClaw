@@ -80,7 +80,7 @@ describe("native runtime qualification producer workflow", () => {
     const compile = step(plan, "Compile the trusted qualification producer matrix");
 
     expect(plan.if).toBe(
-      "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}",
+      "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}",
     );
     expect(plan.permissions).toEqual({
       actions: "read",
@@ -93,6 +93,9 @@ describe("native runtime qualification producer workflow", () => {
     expect(authenticate.run).not.toContain('"$WORKFLOW_SHA" == "$CANDIDATE_SHA"');
     expect(authenticate.run).toContain(".head.sha == $candidateSha");
     expect(authenticate.run).toContain(".base.sha == $baseSha");
+    expect(authenticate.run).toContain(".base.ref == $baseRef");
+    expect(authenticate.run).toContain('--arg baseRef "$GITHUB_REF_NAME"');
+    expect(compile.env?.BASE_REF).toBe("${{ github.ref_name }}");
     expect(authenticate.run).toContain(".total_count == 1");
     expect(authenticate.run).toContain(".size_in_bytes <= 1048576");
     expect(authenticate.run).toContain("sha256sum .candidate-source/scripts/install.sh");
