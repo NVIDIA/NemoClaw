@@ -48,7 +48,7 @@ jobs:
               // the signal only requests reevaluation and supplies no approval authority.
               const { data: prs } = await github.rest.pulls.list({ ...context.repo,
                 head: context.repo.owner + ":" + signal.head_branch, state: "open", per_page: 2 });
-              if (!Array.isArray(prs)) throw new Error("Ambiguous candidate review signal");
+              if (!Array.isArray(prs) || prs.length > 2) throw new Error("Ambiguous candidate review signal");
               if (prs.length > 1) {
                 // Bind invalidation to the ambiguous snapshot, never a successor SHA.
                 const sha = prs[0]?.head?.sha;
@@ -63,6 +63,13 @@ jobs:
                 const currentSha = branch.commit?.sha;
                 if (typeof currentSha !== "string" || !/^[a-f0-9]{40}$/.test(currentSha)) throw new Error("Invalid review branch commit");
                 if (currentSha !== sha) throw new Error("Ambiguous candidate review signal changed commit");
+                for (const item of prs) {
+                  const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: item.number });
+                  if (current.number !== item.number || current.state !== "open" ||
+                      current.head?.sha !== sha || current.head?.ref !== signal.head_branch ||
+                      current.head?.repo?.full_name !== "NVIDIA/NemoClaw")
+                    throw new Error("Ambiguous candidate review signal snapshot changed");
+                }
                 await github.rest.repos.createCommitStatus({
                   ...context.repo, sha, context: "check-hash", state: "failure",
                   description: "Review signal matches multiple open PRs",
@@ -107,6 +114,12 @@ jobs:
               throw new Error("Candidate upgrade PR listing exceeds safety limit");
             }
             if (!await uniqueCandidatePr(pr.head.sha, number)) {
+              const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+              if (current.number !== number || current.state !== "open" || current.head?.sha !== pr.head.sha ||
+                  current.head?.ref !== pr.head.ref || current.base?.sha !== pr.base.sha ||
+                  current.base?.ref !== pr.base.ref || current.head?.repo?.full_name !== "NVIDIA/NemoClaw" ||
+                  current.base?.repo?.full_name !== "NVIDIA/NemoClaw")
+                throw new Error("Candidate upgrade PR changed during discovery");
               await github.rest.repos.createCommitStatus({
                 ...context.repo, sha: pr.head.sha, context: "check-hash", state: "failure",
                 description: "Candidate commit must identify one open PR",
@@ -181,6 +194,8 @@ jobs:
             }
             const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.UPGRADE_PR_NUMBER) });
             const current = pr.state === "open" && pr.head.sha === process.env.UPGRADE_CANDIDATE_SHA && pr.base.sha === process.env.UPGRADE_BASE_SHA && pr.base.ref === process.env.UPGRADE_BASE_REF;
+            // A superseded run must fail without replacing a survivor's shared status.
+            if (!current) throw discoveryError ?? new Error("Upgrade admission did not pass");
             const passed = current && unique && process.env.UPGRADE_OUTCOME === "success";
             await github.rest.repos.createCommitStatus({
               ...context.repo, sha: process.env.UPGRADE_CANDIDATE_SHA, context: "check-hash",

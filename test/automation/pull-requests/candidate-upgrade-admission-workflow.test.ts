@@ -58,9 +58,9 @@ function packagingFixture() {
   return { append, request, packageSdk, run };
 }
 
-function fixture() {
+function fixture(number = 123) {
   const pr = {
-    number: 123,
+    number,
     state: "open",
     head: { sha: head, ref: "codex/candidate", repo: { full_name: "NVIDIA/NemoClaw" } },
     base: { sha: base, ref: "main", repo: { full_name: "NVIDIA/NemoClaw" } },
@@ -71,7 +71,7 @@ function fixture() {
     serverUrl: "https://github.com",
     runId: 456,
     payload: {
-      pull_request: { number: 123 },
+      pull_request: { number },
       workflow_run: {
         event: "pull_request_review",
         name: "Security / Candidate Review Signal",
@@ -83,7 +83,9 @@ function fixture() {
   };
   const outputs: Record<string, string> = {};
   const status = vi.fn(async (_value: unknown) => ({}));
-  const get = vi.fn(async () => ({ data: structuredClone(pr) }));
+  const get = vi.fn(async (query: Record<string, unknown>) => ({
+    data: { ...structuredClone(pr), number: Number(query.pull_number) },
+  }));
   const list = vi.fn(async (_query: Record<string, unknown>): Promise<{ data: unknown[] }> => ({
     data: [{ ...pr }],
   }));
@@ -108,7 +110,7 @@ function fixture() {
     finish: (outcome: string, baseRef = "main") =>
       new AsyncFunction("github", "context", "process", finish)(github, context, {
         env: {
-          UPGRADE_PR_NUMBER: "123",
+          UPGRADE_PR_NUMBER: String(number),
           UPGRADE_CANDIDATE_SHA: head,
           UPGRADE_BASE_SHA: base,
           UPGRADE_BASE_REF: baseRef,
@@ -378,12 +380,12 @@ describe("candidate upgrade admission status", () => {
     },
   );
 
-  it("fails a status when the PR is retargeted without changing the base SHA", async () => {
+  it("rejects retargeted admission without replacing the shared status", async () => {
     const f = fixture();
     await f.start();
     f.pr.base.ref = "v0";
     await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
-    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
   });
 
   it.each(["main", "v0"])(
@@ -402,8 +404,8 @@ describe("candidate upgrade admission status", () => {
       f.pr.base.ref = baseRef === "main" ? "v0" : "main";
       releaseListing({ data: [structuredClone(f.pr)] });
       await expect(report).rejects.toThrow("Upgrade admission did not pass");
-      expect(f.status).toHaveBeenLastCalledWith(
-        expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
+      expect(f.status).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ sha: head, context: "check-hash", state: "pending" }),
       );
       expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
     },
@@ -446,8 +448,49 @@ describe("candidate upgrade admission status", () => {
     await f.start();
     f.pr.state = "closed";
     await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
-    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
+    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
   });
+
+  it.each([
+    ["main", "identity"],
+    ["v0", "identity"],
+    ["main", "report"],
+    ["v0", "report"],
+  ] as const)(
+    "preserves the survivor status after a superseded %s %s writer finishes",
+    async (baseRef, phase) => {
+      const obsolete = fixture();
+      obsolete.pr.base.ref = baseRef;
+      const survivor = fixture(124);
+      survivor.pr.head.ref = "codex/survivor";
+      survivor.pr.base.ref = baseRef === "main" ? "v0" : "main";
+      const writes = vi.fn(async (_value: unknown) => ({}));
+      obsolete.status.mockImplementation(writes);
+      survivor.status.mockImplementation(writes);
+      await { identity: () => Promise.resolve(), report: () => obsolete.start() }[phase]();
+      let releaseListing!: (value: { data: unknown[] }) => void;
+      obsolete.list.mockReturnValueOnce(
+        new Promise((resolve) => {
+          releaseListing = resolve;
+        }),
+      );
+      const report = {
+        identity: () => obsolete.start(),
+        report: () => obsolete.finish("success", baseRef),
+      }[phase]();
+      obsolete.pr.state = "closed";
+      await survivor.start();
+      await survivor.finish("success", survivor.pr.base.ref);
+      releaseListing({ data: [structuredClone(survivor.pr)] });
+      await expect(report).rejects.toThrow(/Upgrade admission|Candidate upgrade PR/);
+      expect(obsolete.status).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ state: "pending" }),
+      );
+      expect(writes).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),
+      );
+    },
+  );
 
   // source-shape-contract: security -- GitHub must relay every review change to the trusted admission controller so dismissed approvals cannot leave candidate authorization stale.
   it.each([
@@ -552,6 +595,7 @@ describe("candidate upgrade admission status", () => {
     "invalidates ambiguous review admission at the current branch commit %s",
     async (branchSha) => {
       const f = fixture();
+      f.pr.head.sha = branchSha;
       f.context.eventName = "workflow_run";
       f.list.mockResolvedValueOnce({
         data: [
@@ -570,9 +614,47 @@ describe("candidate upgrade admission status", () => {
         expect.objectContaining({ sha: branchSha, context: "check-hash", state: "failure" }),
       );
       expect(f.outputs).toEqual({});
-      expect(f.get).not.toHaveBeenCalled();
+      expect(f.get).toHaveBeenCalledTimes(2);
     },
   );
+
+  it.each(["closed", "changed commit"] as const)(
+    "does not invalidate an ambiguous review snapshot after a PR is %s",
+    async (change) => {
+      const f = fixture();
+      f.context.eventName = "workflow_run";
+      f.list.mockResolvedValueOnce({
+        data: [structuredClone(f.pr), { ...structuredClone(f.pr), number: 124 }],
+      });
+      const changes = {
+        closed: () => {
+          f.pr.state = "closed";
+        },
+        "changed commit": () => {
+          f.pr.head.sha = "c".repeat(40);
+        },
+      };
+      f.getBranch.mockImplementationOnce(async () => {
+        changes[change]();
+        return { data: { commit: { sha: head } } };
+      });
+      await expect(f.start()).rejects.toThrow("Ambiguous candidate review signal snapshot changed");
+      expect(f.status).not.toHaveBeenCalled();
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it("does not invalidate ambiguity when a current PR cannot be read", async () => {
+    const f = fixture();
+    f.context.eventName = "workflow_run";
+    f.list.mockResolvedValueOnce({
+      data: [structuredClone(f.pr), { ...structuredClone(f.pr), number: 124 }],
+    });
+    f.get.mockRejectedValueOnce(new Error("current PR unavailable"));
+    await expect(f.start()).rejects.toThrow("current PR unavailable");
+    expect(f.status).not.toHaveBeenCalled();
+    expect(f.outputs).toEqual({});
+  });
 
   it.each(["", "v0", "z".repeat(40)])(
     "rejects an invalid ambiguous branch commit %s without status or admission outputs",
@@ -604,7 +686,7 @@ describe("candidate upgrade admission status", () => {
     f.status.mockRejectedValueOnce(new Error("status write failed"));
     await expect(f.start()).rejects.toThrow("status write failed");
     expect(f.outputs).toEqual({});
-    expect(f.get).not.toHaveBeenCalled();
+    expect(f.get).toHaveBeenCalledTimes(2);
   });
 
   it("does not fail a successor commit using an older ambiguous PR listing", async () => {
@@ -728,7 +810,7 @@ describe("candidate upgrade admission status", () => {
     const f = fixture();
     f.pr[key].sha = "c".repeat(40);
     await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
-    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "failure" }));
+    expect(f.status).not.toHaveBeenCalled();
   });
 
   it.each(["main", "v0"])("reports success only for the unique current %s PR", async (baseRef) => {

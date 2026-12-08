@@ -610,9 +610,11 @@ When `check-hash` is required, both that status and the native hash check must p
 Review events refresh the commit status. Candidate SDK packaging runs only when admission
 succeeds and the PR requires a new SDK archive. Rejected admission produces no candidate
 SDK artifact. If the native hash check failed before approval, rerun that job after approval.
-Admission rejects multiple open PRs at the same candidate SHA because `check-hash` is commit-wide.
+Admission rejects observed multiple open PRs at the same candidate SHA because `check-hash` is commit-wide.
 The controller scans open PRs across source branches before releasing outputs and again before reporting success.
 Malformed or duplicate results and exhausted pagination bounds cannot establish uniqueness.
+The paginated API is not a snapshot. Concurrent changes can hide a PR across page boundaries without producing duplicate records.
+Bounded scans cannot establish atomic, repository-wide uniqueness.
 GitHub PR changes and status writes are not atomic. A new or reopened PR after the final read
 can share an earlier status. A later controller refresh may invalidate it;
 scheduling or API failures can prevent that refresh.
@@ -620,6 +622,8 @@ After invalidation succeeds, an interrupted refresh remains pending or fails.
 If GitHub identity reads or status writes fail before invalidation, an earlier success can remain visible.
 Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
 Closing a conflicting PR does not refresh admission for the surviving PR.
+Known superseded attempts fail without replacing the shared status. Changes after their last identity read can still race with a status write.
+Wait for competing admission runs on that SHA to finish before refreshing the survivor.
 After resolving the ambiguity, rerun that PR's admission workflow or trigger its review-submission, editing, or dismissal signal.
 Confirm the new admission result before proceeding.
 Privileged consumers must retain their live, PR-bound admission checks.
