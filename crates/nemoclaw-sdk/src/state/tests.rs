@@ -58,6 +58,35 @@ fn dropping_store_releases_lock_while_a_duplicate_descriptor_remains_open() {
     Store::open(directory.path()).unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn shared_lock_on_deployment_lock_coordinates_with_store_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    let reader = File::open(directory.path().join("deployment.lock")).unwrap();
+    assert!(
+        matches!(
+            reader.try_lock_shared(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ),
+        "a backup taking a non-blocking shared lock must fail while Store::open holds the lock"
+    );
+    drop(store);
+
+    reader
+        .try_lock_shared()
+        .expect("a shared lock on an idle deployment.lock must succeed");
+    assert!(
+        matches!(Store::open(directory.path()), Err(Error::Conflict(_))),
+        "Store::open must fail immediately while a backup holds a shared lock"
+    );
+    reader.unlock().unwrap();
+    drop(reader);
+
+    Store::open(directory.path())
+        .expect("Store::open must succeed after the shared lock is released");
+}
+
 #[test]
 fn lock_excludes_other_operations_and_atomic_intent_survives_reopen() {
     let dir = tempfile::tempdir().unwrap();

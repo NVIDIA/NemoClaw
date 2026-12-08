@@ -1442,11 +1442,17 @@ async fn restoring_only_needed_state_files_into_an_empty_directory_plans_no_chan
     let _image_engine = nemoclaw_e2e::image_runtime::engine(&mut document).await;
     let cancel = CancellationToken::new();
 
-    // Apply once, then update metadata so intent.json.backup and
-    // terraform.tfstate.backup exist alongside generated files.
+    // Apply once, then update an inference provider endpoint so both
+    // intent.json.backup and terraform.tfstate.backup exist alongside
+    // generated files.
     let original = Deployment::new(&original_state, &bundle);
     original.apply(&document, &cancel).await.unwrap();
-    document.metadata.name = "restored-local-agent".into();
+    document
+        .spec
+        .inference_providers
+        .get_mut("local")
+        .unwrap()
+        .endpoint = "http://172.20.0.1:11437/v1".into();
     original.apply(&document, &cancel).await.unwrap();
     // Add synthetic support diagnostics to confirm restoring omits them.
     fs::create_dir_all(original_state.join("diagnostics")).unwrap();
@@ -1459,9 +1465,12 @@ async fn restoring_only_needed_state_files_into_an_empty_directory_plans_no_chan
     for generated in [
         "main.tf.json",
         "providers.tfrc",
+        ".terraform",
         ".terraform.lock.hcl",
+        "apply.plan",
         "deployment.lock",
         "intent.json.backup",
+        "terraform.tfstate.backup",
     ] {
         assert!(
             original_state.join(generated).exists(),
@@ -1469,9 +1478,8 @@ async fn restoring_only_needed_state_files_into_an_empty_directory_plans_no_chan
         );
     }
 
-    // Copy only the files documented under "Needed to Restore" into an empty
-    // directory: intent.json, terraform.tfstate, and helm-recovery.json /
-    // kubernetes/ when present.
+    // Copy only the "Needed to Restore" files that exist for this local
+    // external-gateway deployment into an empty directory.
     fs::create_dir_all(&restored_state).unwrap();
     #[cfg(unix)]
     {
@@ -1480,13 +1488,6 @@ async fn restoring_only_needed_state_files_into_an_empty_directory_plans_no_chan
     }
     for required in ["intent.json", "terraform.tfstate"] {
         fs::copy(original_state.join(required), restored_state.join(required)).unwrap();
-    }
-    if original_state.join("helm-recovery.json").is_file() {
-        fs::copy(
-            original_state.join("helm-recovery.json"),
-            restored_state.join("helm-recovery.json"),
-        )
-        .unwrap();
     }
 
     let effects = fixture.state.lock().unwrap().effects;
@@ -1515,12 +1516,24 @@ async fn restoring_only_needed_state_files_into_an_empty_directory_plans_no_chan
     for rebuilt in [
         "main.tf.json",
         "providers.tfrc",
+        ".terraform",
         ".terraform.lock.hcl",
+        "apply.plan",
         "deployment.lock",
     ] {
         assert!(
             restored_state.join(rebuilt).exists(),
             "expected NemoClaw to recreate {rebuilt} in restored directory"
+        );
+    }
+    for omitted in [
+        "diagnostics",
+        "intent.json.backup",
+        "terraform.tfstate.backup",
+    ] {
+        assert!(
+            !restored_state.join(omitted).exists(),
+            "did not expect {omitted} in restored directory"
         );
     }
 
