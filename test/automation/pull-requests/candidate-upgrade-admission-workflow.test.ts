@@ -553,7 +553,12 @@ describe("candidate upgrade admission status", () => {
     async (branchSha) => {
       const f = fixture();
       f.context.eventName = "workflow_run";
-      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      f.list.mockResolvedValueOnce({
+        data: [
+          { ...f.pr, head: { ...f.pr.head, sha: branchSha } },
+          { ...f.pr, number: 124, head: { ...f.pr.head, sha: branchSha } },
+        ],
+      });
       f.getBranch.mockResolvedValueOnce({ data: { commit: { sha: branchSha } } });
       await expect(f.start()).rejects.toThrow(/Ambiguous/);
       expect(f.getBranch).toHaveBeenCalledExactlyOnceWith({
@@ -574,7 +579,7 @@ describe("candidate upgrade admission status", () => {
     async (branchSha) => {
       const f = fixture();
       f.context.eventName = "workflow_run";
-      f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+      f.list.mockResolvedValueOnce({ data: [f.pr, { ...f.pr, number: 124 }] });
       f.getBranch.mockResolvedValueOnce({ data: { commit: { sha: branchSha } } });
       await expect(f.start()).rejects.toThrow(/Invalid review branch commit/);
       expect(f.status).not.toHaveBeenCalled();
@@ -585,7 +590,7 @@ describe("candidate upgrade admission status", () => {
   it("does not admit an ambiguous review when the current branch cannot be read", async () => {
     const f = fixture();
     f.context.eventName = "workflow_run";
-    f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+    f.list.mockResolvedValueOnce({ data: [f.pr, { ...f.pr, number: 124 }] });
     f.getBranch.mockRejectedValueOnce(new Error("branch read failed"));
     await expect(f.start()).rejects.toThrow("branch read failed");
     expect(f.status).not.toHaveBeenCalled();
@@ -595,11 +600,63 @@ describe("candidate upgrade admission status", () => {
   it("does not release admission outputs when ambiguous status invalidation fails", async () => {
     const f = fixture();
     f.context.eventName = "workflow_run";
-    f.list.mockResolvedValueOnce({ data: [{ number: 123 }, { number: 124 }] });
+    f.list.mockResolvedValueOnce({ data: [f.pr, { ...f.pr, number: 124 }] });
     f.status.mockRejectedValueOnce(new Error("status write failed"));
     await expect(f.start()).rejects.toThrow("status write failed");
     expect(f.outputs).toEqual({});
     expect(f.get).not.toHaveBeenCalled();
+  });
+
+  it("does not fail a successor commit using an older ambiguous PR listing", async () => {
+    const f = fixture();
+    f.context.eventName = "workflow_run";
+    f.list.mockResolvedValueOnce({
+      data: [structuredClone(f.pr), { ...structuredClone(f.pr), number: 124 }],
+    });
+    f.getBranch.mockImplementationOnce(async () => {
+      f.pr.head.sha = "c".repeat(40);
+      return { data: { commit: { sha: f.pr.head.sha } } };
+    });
+    await expect(f.start()).rejects.toThrow(/Ambiguous/);
+    expect(f.status).not.toHaveBeenCalled();
+    expect(f.outputs).toEqual({});
+  });
+
+  it("does not write a status when ambiguous PRs disagree on their commit", async () => {
+    const f = fixture();
+    f.context.eventName = "workflow_run";
+    f.list.mockResolvedValueOnce({
+      data: [f.pr, { ...f.pr, number: 124, head: { ...f.pr.head, sha: "c".repeat(40) } }],
+    });
+    await expect(f.start()).rejects.toThrow(/Ambiguous/);
+    expect(f.status).not.toHaveBeenCalled();
+    expect(f.outputs).toEqual({});
+  });
+
+  it.each([
+    "duplicate number",
+    "invalid number",
+    "closed",
+    "wrong branch",
+    "fork",
+    "missing commit",
+  ])("rejects an ambiguous review snapshot with %s before writing a status", async (kind) => {
+    const f = fixture();
+    f.context.eventName = "workflow_run";
+    const variants: Record<string, Partial<typeof f.pr>> = {
+      "duplicate number": { number: f.pr.number },
+      "invalid number": { number: 0 },
+      closed: { state: "closed" },
+      "wrong branch": { head: { ...f.pr.head, ref: "other-branch" } },
+      fork: { head: { ...f.pr.head, repo: { full_name: "other/NemoClaw" } } },
+      "missing commit": { head: { ...f.pr.head, sha: "" } },
+    };
+    const other = { ...structuredClone(f.pr), number: 124, ...variants[kind] };
+    f.list.mockResolvedValueOnce({ data: [structuredClone(f.pr), other] });
+    await expect(f.start()).rejects.toThrow(/Ambiguous/);
+    expect(f.getBranch).not.toHaveBeenCalled();
+    expect(f.status).not.toHaveBeenCalled();
+    expect(f.outputs).toEqual({});
   });
 
   it("rejects a branch mismatch after resolving the review signal", async () => {

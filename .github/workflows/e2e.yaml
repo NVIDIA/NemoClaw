@@ -317,6 +317,7 @@ jobs:
         name: Resolve exact PR managed-image publication
         if: ${{ inputs.pr_number != '' }}
         env:
+          PR_BASE_REF: ${{ needs.generate-matrix.outputs.pr_base_ref }}
           BASE_SHA: ${{ inputs.base_sha }}
           CANDIDATE_REPOSITORY: ${{ inputs.checkout_repository }}
           CANDIDATE_SHA: ${{ inputs.checkout_sha }}

@@ -68,9 +68,18 @@ function fixtureDiff(
 
 /** Register synthetic cases for the growth guardrail parsers and diagnostics. */
 function defineCodebaseGrowthGuardrailTestSupport(): void {
-  it("loads the local diff from v0 when no comparison override is supplied", async () => {
+  it.each([
+    [undefined, undefined, "origin/v0"],
+    ["main", undefined, "origin/main"],
+    [" main ", undefined, "origin/main"],
+    ["v0", undefined, "origin/v0"],
+    ["", undefined, "origin/v0"],
+    ["   ", undefined, "origin/v0"],
+    ["main", "origin/custom", "origin/custom"],
+  ] as const)("loads base %s with growth override %s from %s", async (base, override, expected) => {
     vi.stubEnv("PR_NUMBER", undefined);
-    vi.stubEnv("NEMOCLAW_GROWTH_BASE_REF", undefined);
+    vi.stubEnv("GITHUB_BASE_REF", base);
+    vi.stubEnv("NEMOCLAW_GROWTH_BASE_REF", override);
     vi.mocked(execFileSync)
       .mockReturnValueOnce("")
       .mockReturnValueOnce("base-revision\n")
@@ -89,13 +98,13 @@ function defineCodebaseGrowthGuardrailTestSupport(): void {
     expect(execFileSync).toHaveBeenNthCalledWith(
       1,
       "git",
-      ["rev-parse", "--verify", "origin/v0"],
+      ["rev-parse", "--verify", expected],
       expect.any(Object),
     );
     expect(execFileSync).toHaveBeenNthCalledWith(
       2,
       "git",
-      ["merge-base", "origin/v0", "HEAD"],
+      ["merge-base", expected, "HEAD"],
       expect.any(Object),
     );
     expect(execFileSync).toHaveBeenNthCalledWith(

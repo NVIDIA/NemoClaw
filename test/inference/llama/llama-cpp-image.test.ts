@@ -649,6 +649,21 @@ describe("declarative llama.cpp server image", () => {
     expect(() => loadLlamaCppImageConfig(candidate)).toThrow();
   });
 
+  it.each([
+    ["build", "ca-certificates", "20260816ubuntu0.24.04.1"],
+    ["runtime", "ca-certificates", "20260816ubuntu0.24.04.1"],
+    ["build", "libssl-dev", "3.0.13-0ubuntu3.16"],
+    ["runtime", "libssl3t64", "3.0.13-0ubuntu3.16"],
+    ["build", "libssl-dev", "3.0.13-0ubuntu3.17"],
+    ["runtime", "libssl3t64", "latest"],
+  ] as const)("rejects the %s package %s at unreviewed version %s", (stage, name, version) => {
+    const candidate = YAML.parse(manifestSource) as ImageManifest;
+    candidate.spec![stage]!.packages![name] = version;
+    expect(() => loadLlamaCppImageConfig(YAML.stringify(candidate))).toThrow(
+      "invalid llama.cpp server image build or runtime contract",
+    );
+  });
+
   it("builds only the pinned non-root llama-server runtime surfaces (#8231)", () => {
     const cmakeMarkers: Record<string, string> = {
       ggmlBackendDl: "-DGGML_BACKEND_DL=ON",

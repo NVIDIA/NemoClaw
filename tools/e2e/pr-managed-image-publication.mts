@@ -235,6 +235,7 @@ async function readChangedFiles(
 function validatePr(
   payload: unknown,
   expected: {
+    readonly baseRef: string;
     readonly baseSha: string;
     readonly candidateRepository: string;
     readonly candidateSha: string;
@@ -242,6 +243,11 @@ function validatePr(
 ): void {
   const pull = record(payload, "pull request");
   exactString(pull.state, "open", "pull request state");
+  exactString(
+    record(pull.base, "pull request base").ref,
+    expected.baseRef,
+    "pull request base branch",
+  );
   exactString(
     record(pull.base, "pull request base").sha,
     expected.baseSha,
@@ -348,6 +354,7 @@ export function selectManagedImagePublicationRun(
 /** Resolve one exact PR candidate catalog before candidate code executes. */
 export async function resolvePrManagedImageCatalog(
   input: {
+    readonly baseRef: string;
     readonly baseSha: string;
     readonly candidateRepository: string;
     readonly candidateSha: string;
@@ -367,6 +374,7 @@ export async function resolvePrManagedImageCatalog(
 ): Promise<PrManagedImageSelection> {
   const platform = input.platform ?? "linux/amd64";
   if (!isManagedImagePlatform(platform)) throw new Error("unsupported managed-image platform");
+  if (!["main", "v0"].includes(input.baseRef)) throw new Error("unsupported PR base branch");
   if (!SHA_PATTERN.test(input.baseSha) || !SHA_PATTERN.test(input.candidateSha)) {
     throw new Error("PR base and candidate SHAs are required");
   }
@@ -392,7 +400,7 @@ export async function resolvePrManagedImageCatalog(
 
   const workflowId = validateWorkflow(
     await request(`/repos/${REPOSITORY}/actions/workflows/${MANAGED_IMAGE_WORKFLOW_FILE}`),
-    record(record(pull, "pull request").base, "pull request base").ref === "v0",
+    input.baseRef === "v0",
   );
   const managedImageSha = input.managedImageSha ?? input.candidateSha;
   const runsPath = `/repos/${REPOSITORY}/actions/workflows/${MANAGED_IMAGE_WORKFLOW_FILE}/runs?event=pull_request&head_sha=${managedImageSha}&per_page=100`;
@@ -466,6 +474,7 @@ export async function main(argv = process.argv.slice(2), env = process.env): Pro
   }
   if (argv.length !== 1) throw new Error("expected one managed-image catalog output path");
   const selection = await resolvePrManagedImageCatalog({
+    baseRef: env.PR_BASE_REF ?? "",
     baseSha: env.BASE_SHA ?? "",
     candidateRepository: env.CANDIDATE_REPOSITORY ?? "",
     candidateSha: env.CANDIDATE_SHA ?? "",

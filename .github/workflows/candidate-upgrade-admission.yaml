@@ -50,12 +50,19 @@ jobs:
                 head: context.repo.owner + ":" + signal.head_branch, state: "open", per_page: 2 });
               if (!Array.isArray(prs)) throw new Error("Ambiguous candidate review signal");
               if (prs.length > 1) {
-                // Statuses belong to commits, not PRs. Invalidate the current upstream
-                // branch without choosing a PR or trusting the signal's commit.
+                // Bind invalidation to the ambiguous snapshot, never a successor SHA.
+                const sha = prs[0]?.head?.sha;
+                const numbers = new Set(prs.map(pr => pr?.number));
+                if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha) || numbers.size !== prs.length ||
+                    prs.some(pr => !Number.isSafeInteger(pr?.number) || pr.number <= 0 || pr.state !== "open" ||
+                      pr.head?.sha !== sha || pr.head?.ref !== signal.head_branch ||
+                      pr.head?.repo?.full_name !== "NVIDIA/NemoClaw"))
+                  throw new Error("Ambiguous candidate review signal snapshot");
                 const { data: branch } = await github.rest.repos.getBranch({ ...context.repo,
                   branch: signal.head_branch });
-                const sha = branch.commit?.sha;
-                if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha)) throw new Error("Invalid review branch commit");
+                const currentSha = branch.commit?.sha;
+                if (typeof currentSha !== "string" || !/^[a-f0-9]{40}$/.test(currentSha)) throw new Error("Invalid review branch commit");
+                if (currentSha !== sha) throw new Error("Ambiguous candidate review signal changed commit");
                 await github.rest.repos.createCommitStatus({
                   ...context.repo, sha, context: "check-hash", state: "failure",
                   description: "Review signal matches multiple open PRs",

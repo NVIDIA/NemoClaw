@@ -217,10 +217,11 @@ function candidateRequest(options: {
     responses.get(requestPath) ?? Promise.reject(new Error(`unexpected request ${requestPath}`));
 }
 
-function resolverInput(candidateRepository = CANONICAL_REPOSITORY) {
+function resolverInput(candidateRepository = CANONICAL_REPOSITORY, baseRef = "main") {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-pr-catalog-test-"));
   temporaryDirectories.push(directory);
   return {
+    baseRef,
     baseSha: BASE_SHA,
     candidateRepository,
     candidateSha: CANDIDATE_SHA,
@@ -417,6 +418,7 @@ describe("exact PR managed-image publication", () => {
       );
 
       await main([input.outputPath], {
+        PR_BASE_REF: input.baseRef,
         BASE_SHA,
         CANDIDATE_REPOSITORY: CANONICAL_REPOSITORY,
         CANDIDATE_SHA,
@@ -524,7 +526,7 @@ describe("exact PR managed-image publication", () => {
   it("resolves successful v0 publications after workflow deletion on the default branch", async () => {
     await expect(
       resolvePrManagedImageCatalog(
-        resolverInput(),
+        resolverInput(CANONICAL_REPOSITORY, "v0"),
         candidateRequest({ imageChanged: true, baseRef: "v0", workflowState: "deleted" }),
         downloadContract,
       ),
@@ -539,13 +541,47 @@ describe("exact PR managed-image publication", () => {
     const download = vi.fn(downloadContract);
     await expect(
       resolvePrManagedImageCatalog(
-        resolverInput(),
+        resolverInput(CANONICAL_REPOSITORY, baseRef),
         candidateRequest({ imageChanged: true, baseRef, workflowState }),
         download,
       ),
     ).rejects.toThrow("workflow state");
     expect(download).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["main", "v0"],
+    ["v0", "main"],
+  ])("rejects a retarget from %s to %s at the same base commit", async (authenticated, live) => {
+    const input = resolverInput(CANONICAL_REPOSITORY, authenticated);
+    const request = vi.fn(
+      candidateRequest({ imageChanged: true, baseRef: live, workflowState: "deleted" }),
+    );
+    const download = vi.fn(downloadContract);
+    await expect(resolvePrManagedImageCatalog(input, request, download)).rejects.toThrow(
+      "pull request base branch",
+    );
+    expect(request).toHaveBeenCalledOnce();
+    expect(download).not.toHaveBeenCalled();
+    expect(fs.existsSync(input.outputPath)).toBe(false);
+  });
+
+  it.each(["", "v1", " main "])(
+    "rejects unsupported authenticated base %s before API reads",
+    async (baseRef) => {
+      const request = vi.fn(candidateRequest({ imageChanged: true }));
+      const download = vi.fn(downloadContract);
+      await expect(
+        resolvePrManagedImageCatalog(
+          resolverInput(CANONICAL_REPOSITORY, baseRef),
+          request,
+          download,
+        ),
+      ).rejects.toThrow("unsupported PR base branch");
+      expect(request).not.toHaveBeenCalled();
+      expect(download).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects a failed exact-candidate Images run before artifact download", async () => {
     const download = vi.fn(downloadContract);
