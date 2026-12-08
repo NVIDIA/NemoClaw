@@ -11,7 +11,7 @@ use nemoclaw_backend::ObservationError;
 use tf_provider::value::Value;
 
 /// The state attribute holding the digest. Empty when the registration takes
-/// no credential from a variable, or none was recorded yet.
+/// no credential from a variable.
 pub(crate) const CREDENTIAL_DIGEST: &str = "credential_digest";
 /// A registration row field that registers the credential value again, even
 /// when the registration already names the same variable. It is an
@@ -47,7 +47,7 @@ pub(crate) fn verifies(digest: &str, value: &str) -> bool {
 
 /// The value of the variable `name`, as the provider resolves a registration's
 /// credential: from its own environment, and only when set and not empty.
-pub(crate) fn current(name: &str) -> Option<String> {
+fn current(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
@@ -78,8 +78,7 @@ pub(crate) fn planned(
         _ => "",
     };
     let (recorded, variable) = (text(CREDENTIAL_DIGEST), text("credential_env"));
-    if !recorded.is_empty()
-        && !variable.is_empty()
+    if !variable.is_empty()
         && text("credential_source").is_empty()
         && read(variable).is_some_and(|value| !verifies(recorded, &value))
     {
@@ -157,9 +156,13 @@ mod tests {
     }
 
     #[test]
-    fn without_a_recorded_digest_or_with_a_credential_source_nothing_changes() {
+    fn an_empty_digest_plans_unknown_when_readable_and_a_credential_source_never_reads() {
         assert_eq!(
             planned(CREDENTIAL_DIGEST, &prior("", ""), holding(Some(VALUE))),
+            Some(Value::Unknown)
+        );
+        assert_eq!(
+            planned(CREDENTIAL_DIGEST, &prior("", ""), holding(None)),
             Some(Value::Value(String::new()))
         );
         // A Docker credential source supplies the value; the variable doesn't.

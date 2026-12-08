@@ -598,9 +598,8 @@ fn inference_sandbox_env(known: &Row, unknown: &[&str]) -> Option<String> {
 /// or names another variable, leaves the digest unknown, and the registration
 /// updates in place with the value. NemoClaw's deployment graph replaces the
 /// sandboxes that attach the registration when the digest changes, so their
-/// agents start with the value. Empty when the registration takes
-/// no credential from a variable, or holds one recorded before NemoClaw kept
-/// digests and not yet observed.
+/// agents start with the value. Empty when the registration takes no
+/// credential from a variable.
 trait CredentialDigest {
     fn credential_digest(self) -> Self;
 }
