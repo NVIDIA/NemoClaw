@@ -148,23 +148,24 @@ To authenticate through the issuer, follow these steps:
    ```
 
 2. Before each plan, apply, or destroy, and whenever the token expires, get an access token for the audience from your identity provider, and put it in the variable that `token.env` names (or write it to a file whose path is in `${token.env}_FILE`, such as `NEMOCLAW_GATEWAY_TOKEN_FILE`).
-   For an identity provider that issues machine tokens with OAuth 2.0 `client_credentials` (using `curl` and `jq`, with `OIDC_TOKEN_ENDPOINT`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE` set in the shell):
+   For an identity provider that issues machine tokens with OAuth 2.0 `client_credentials` (using `curl` and `jq`, with `OIDC_TOKEN_ENDPOINT` set to an `https://` URL and `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE` set in the shell):
 
    ```sh
    NEMOCLAW_GATEWAY_TOKEN="$(
-     curl --fail-with-body -sS -X POST "$OIDC_TOKEN_ENDPOINT" \
-       -H 'Content-Type: application/x-www-form-urlencoded' \
-       -K - <<EOF | jq -er '.access_token'
-   data-urlencode = "grant_type=client_credentials"
-   data-urlencode = "client_id=${OIDC_CLIENT_ID}"
-   data-urlencode = "client_secret=${OIDC_CLIENT_SECRET}"
-   data-urlencode = "audience=${OIDC_AUDIENCE}"
-   EOF
+     printf '%s' "$OIDC_CLIENT_SECRET" |
+       curl --fail-with-body -sS --proto '=https' -X POST "$OIDC_TOKEN_ENDPOINT" \
+         -H 'Content-Type: application/x-www-form-urlencoded' \
+         --data-urlencode 'grant_type=client_credentials' \
+         --data-urlencode "client_id=${OIDC_CLIENT_ID}" \
+         --data-urlencode 'client_secret@-' \
+         --data-urlencode "audience=${OIDC_AUDIENCE}" |
+       jq -er '.access_token'
    )"
    export NEMOCLAW_GATEWAY_TOKEN
    ```
 
-   Adjust the `audience` or `scope` parameter to match your identity provider's token endpoint; passing `-K -` keeps the client secret off the command line.
+   `OIDC_TOKEN_ENDPOINT` must use `https://` (`--proto '=https'` fails before sending the secret if an `http://` URL is set).
+   Adjust the `audience` or `scope` parameter to match your identity provider's token endpoint; piping the secret to `--data-urlencode 'client_secret@-'` keeps it off `curl`'s command line and preserves characters such as quotes and backslashes.
    NemoClaw runs no sign-in flow and stores no token, and a token of only whitespace fails with `the variable token.env names holds no OIDC token`.
    Use a token that stays valid for the whole command, which for a first apply can include Helm's 600-second wait, because NemoClaw reads it once per command and never refreshes it.
 
