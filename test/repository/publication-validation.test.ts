@@ -12,6 +12,7 @@ import { fixtureGit, validationFixture, writeFixture } from "./validation-fixtur
 
 let root: string;
 beforeEach(() => {
+  vi.stubEnv("GITHUB_BASE_REF", "");
   root = validationFixture();
   writeFixture(
     root,
@@ -24,6 +25,7 @@ beforeEach(() => {
   fixtureGit(root, "commit", "-m", "test: hook configuration");
 });
 afterEach(() => {
+  vi.unstubAllEnvs();
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -232,6 +234,23 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
     expect(validatePr(root, execute, { includePrePush: false })).toBe(0);
     expect(execute).toHaveBeenCalledTimes(4);
     expect(execute.mock.calls.flatMap(([, args]) => args)).not.toContain("pre-push");
+  });
+
+  it("checks the v0 target in both hooks and commit lint", () => {
+    vi.stubEnv("GITHUB_BASE_REF", "v0");
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
+    expect(validatePr(root, execute)).toBe(0);
+    expect(execute.mock.calls[0][1]).toContain("origin/v0");
+    expect(execute.mock.calls[1][1]).toContain("origin/v0");
+    expect(execute.mock.calls[4][1]).toContain("origin/v0");
+    expect(execute.mock.calls.flatMap(([, args]) => args)).not.toContain("origin/main");
+  });
+
+  it("rejects an invalid base branch before executing checks", () => {
+    vi.stubEnv("GITHUB_BASE_REF", "../HEAD");
+    const execute = vi.fn(() => 0);
+    expect(() => validatePr(root, execute)).toThrow("Invalid publication base branch");
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("stops after a failed check without invoking later stages", () => {
