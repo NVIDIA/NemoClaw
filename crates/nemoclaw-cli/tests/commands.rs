@@ -4,6 +4,45 @@
 use std::fs;
 
 #[test]
+fn compile_refuses_a_docker_desktop_option_for_other_gateway_targets_without_writing() {
+    use nemoclaw_sdk::config::{Document, Gateway, ManagedTarget};
+
+    let managed = Document::parse(
+        include_bytes!("../../nemoclaw-e2e/cases/docker-openclaw-nvidia.yaml").as_slice(),
+    )
+    .unwrap();
+    let mut podman = managed.clone();
+    let Gateway::Managed(gateway) = &mut podman.spec.gateway else {
+        panic!("managed fixture")
+    };
+    gateway.target = ManagedTarget::Podman(gateway.target.local().unwrap().clone());
+    let external = Document::parse(
+        include_bytes!("../../nemoclaw-sdk/tests/fixtures/config/local.yaml").as_slice(),
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    for (name, document) in [("podman", podman), ("external", external)] {
+        let input = directory.path().join(format!("{name}.yaml"));
+        let output = directory.path().join(name);
+        fs::write(&input, serde_json::to_vec(&document).unwrap()).unwrap();
+        let result = crate::nemoclaw()
+            .arg("compile")
+            .arg(&input)
+            .arg("--docker-desktop")
+            .arg("--output")
+            .arg(&output)
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&result.stderr)
+                .contains("--docker-desktop requires a managed Docker gateway")
+        );
+        assert!(!output.exists());
+    }
+}
+
+#[test]
 fn json_operation_failures_have_one_result_and_no_secret_or_state_mutation() {
     let directory = tempfile::tempdir().unwrap();
     let config = directory.path().join("input.yaml");

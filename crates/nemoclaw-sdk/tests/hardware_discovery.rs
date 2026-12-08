@@ -23,6 +23,7 @@ impl HostObserver for FixedHost {
         Ok(HostObservation {
             engine_id: self.daemon.into(),
             capacity: Capacity {
+                firmware: Default::default(),
                 architecture: "arm64".into(),
                 gpu: "NVIDIA GB300".into(),
                 driver_major: 610,

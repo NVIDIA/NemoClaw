@@ -61,7 +61,7 @@ Match the symptom to its next action:
 | Deployment lock error | Check for another operation using the same state directory. A lock failure does not authorize state deletion. |
 | Authentication, transport, or incomplete-observation error | Restore access to the selected service. Failed observation does not establish absence or authorize recreation. For a persistently unknown runtime after an invocation failure, follow the [replacement procedure](../build-deploy/usage.md#replacing-workloads-after-an-unusable-runtime). |
 | Ownership, generation, or durable identity mismatch | Inspect the selected gateway or engine and the retained deployment identity. Do not adopt or replace a different resource. |
-| Provider-profile identity mismatch after upgrading a bundle | Check the [gateway profile format break](../references/provider.md#gateway-profile-format-upgrade). Old `profile-v1` profiles require the original bundle for teardown or a separate deployment. |
+| Provider-profile identity mismatch after upgrading a bundle | Check the [gateway profile format break](../reference/provider.md#gateway-profile-format-upgrade). Old `profile-v1` profiles require the original bundle for teardown or a separate deployment. |
 | Plan succeeded but reports `complete: false` in JSON | Inspect `deferred` before applying. It lists prerequisites that prevent a complete plan. If the inspection engine lacks an agent image, its compatibility check can be deferred even when the message says “unverified.” See [apply-time image checks](../build-deploy/usage.md#control-container-image-downloads). Entries in the separate `unverified` list are advisories and do not make the plan incomplete. |
 | Plan would remove or replace a resource | Check [update constraints](../build-deploy/usage.md#updates-and-recovery) and the relevant configuration guide before choosing a new deployment. |
 | Managed model replacement is refused by `updatePolicy: Preserve` | The update requires replacing a running Docker model container. Keep the current configuration, or explicitly choose `spec.services.<name>.updatePolicy: Recreate` after reviewing the [downtime and recovery limits](../agents-inference/inference.md#setting-container-limits-and-update-policy). |
@@ -99,7 +99,7 @@ YAML syntax and duplicate-key errors also include source positions without copyi
 Semantic checks, such as unresolved references and API-key auth without a credential, name their field the same way.
 They run only on a document the schema accepts, so correcting schema errors can reveal semantic ones.
 A run reports every error it finds, in document order, and lists the first 20.
-A sandbox's semantic checks stop at its first error, while the other sandboxes are still checked.
+A sandbox's or a managed service's semantic checks stop at its first error, while the other sandboxes and services are still checked.
 
 For `kvCacheGiB`, use `0` or an integer from `4` through `12` when `gpuMemoryUtilization` is absent.
 With `gpuMemoryUtilization`, `kvCacheGiB` must be omitted or zero.
@@ -297,7 +297,7 @@ Three sources cover most failures:
   openshell sandbox exec -n assistant --no-tty -- tail -n 100 REPLACE_WITH_ARTIFACT_PATH
   ```
 
-- **Fabric's own message** about a failed start or other runtime operation is in the state directory's `diagnostics/fabric-SANDBOX.json`, which the apply error names. Refer to [failure messages](#identifying-the-failure).
+- **Fabric's own message** about a failed start or other runtime operation is in the state directory's `diagnostics/fabric-SANDBOX.OPERATION.json`, which the apply error names. Separate files keep a failed stop from replacing the startup message. Refer to [failure messages](#identifying-the-failure).
 
 The selected Fabric adapter owns where its harness writes anything else.
 Use the original apply error and the [failure table](#identifying-the-failure) to choose recovery.

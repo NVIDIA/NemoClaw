@@ -27,7 +27,7 @@ The other sections of Fabric's agent configuration go where they belong, under F
 | `instructions` | `agent` | The agent's system prompt and instruction files |
 | `tools` | `agent` | Fabric's `enabled`, `blocked`, and `definitions` tool lists |
 | `skills` | `agent` | Skill folders; see [skills on a mounted volume](#skills-on-a-mounted-volume) |
-| `mcp` | `agent` | MCP servers |
+| `mcp` | `agent` | [MCP servers](#configuring-mcp-servers) |
 | `workflow` | `agent` | The registered workflow target the agent runs |
 | `runtime` | `harness` | Limits such as `timeout_seconds` and `max_turns` |
 | `environment` | `harness` | Environment variables for the harness and its tools |
@@ -117,7 +117,7 @@ Do not recreate the whole deployment or run `hermes setup` as the credential-upd
 ### Running One Headless OpenClaw Request
 
 Headless operation follows the same public Fabric invocation boundary.
-The [pinned OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/adapters/python/openclaw/README.md) takes a text prompt and sends it to the native OpenClaw agent selected by `harness.settings.agent_id`, which defaults to `default`.
+The [pinned OpenClaw adapter](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/adapters/python/openclaw/README.md) takes a text prompt and sends it to the native OpenClaw agent selected by `harness.settings.agent_id`, which defaults to `default`.
 A request can incur inference charges and affect retained conversation history.
 
 With the [external gateway OpenClaw example](../get-started/first-deployment.md#using-an-existing-gateway-and-inference-endpoint) applied, use its sandbox key `assistant`, agent name `main`, and state directory.
@@ -259,13 +259,48 @@ OpenShell rejects, during apply, a sandbox whose attached registrations put keys
 Give each integration its own `sandboxEnv`, or list the URLs that share a key in one integration's `endpoints`.
 The key goes in `Authorization` as a bearer token by default.
 Set `authStyle: header` and `headerName` to send the raw value in another header.
+For an API that takes the key in the request path, set `pathTemplate` to an absolute path holding `{credential}` once.
+`authStyle: path` sends the key only in a path that matches the template exactly; `authStyle: pathSubtree` also sends it in paths beneath the template.
+Telegram's Bot API takes its token as `/bot<token>/<method>`, so one placeholder serves every method:
+
+```yaml
+    telegram:
+      kind: api
+      endpoints: [https://api.telegram.org]
+      credential:
+        env: TELEGRAM_BOT_TOKEN
+      sandboxEnv: TELEGRAM_BOT_TOKEN
+      authStyle: pathSubtree
+      pathTemplate: /bot{credential}
+```
+
+A client that reads its token from `TELEGRAM_BOT_TOKEN` builds request paths with the placeholder, and OpenShell replaces the placeholder only in the template's slot at the endpoint's host.
+
+
+When a client also sends the key in WebSocket messages, such as a chat bot that authenticates to its gateway over a WebSocket, list the gateway's `wss://` URL with the API's HTTPS URLs:
+
+```yaml
+    chat:
+      kind: api
+      endpoints:
+        - https://chat.example.com/api
+        - wss://gateway.chat.example.com
+      credential:
+        env: CHAT_BOT_TOKEN
+      sandboxEnv: CHAT_BOT_TOKEN
+```
+
+A `wss://` URL grants WebSocket connections to its host, port, and path subtree, and OpenShell also replaces the placeholder in the client's text messages.
+OpenShell closes such a connection when the client sends a binary message, which it can't inspect for the key.
+A `wss://` URL takes no query, so list the gateway's host and path, not the URL with its connection parameters.
+
 Set the referenced variable on the applying host.
 Exported YAML and OpenTofu state retain only the reference.
 Registering a key doesn't configure the harness to send it.
 The HCL travel team configures Hermes to send the placeholder in its MCP `Authorization` header and gives the credential profile an enforced MCP tool allowlist.
 A smaller Docker deployment verified that the MCP service received the key on both the quote and booking requests.
 See the [HCL travel-team test result](../../examples/features/travel-team/hcl/README.md#booking-authentication).
-The YAML `kind: api` integration creates a full-access REST rule for the endpoint's path subtree.
+The YAML `kind: api` integration creates a full-access REST rule for each HTTPS endpoint's path subtree.
 An additional sandbox MCP allowlist doesn't restrict that rule.
 Use the HCL example when OpenShell must enforce which tools the agent can call on a key-authenticated endpoint.
 
@@ -341,7 +376,7 @@ Fabric's error names the entry and its path.
 
 Use `directories` or `paths`, not both.
 Each adapter defines what a `paths` entry means: OpenClaw requires each one to hold `SKILL.md`, and Hermes passes it to its `skills.external_dirs` unchecked.
-For other harnesses, the [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/76bde16c40747062001bd6ea5f5d13cadab3d706/adapters) say which fields they support and what a path must hold.
+For other harnesses, the [pinned Fabric adapters](https://github.com/NVIDIA/NeMo-Fabric/tree/1b200fa125a43168538a234be079c8510d75ccfb/adapters) say which fields they support and what a path must hold.
 The `bundled` field selects which of the harness's own skills load.
 Leave it out to keep the harness's default.
 
@@ -407,7 +442,7 @@ sandboxes:
 The `assistant` agent loads `summarize`, `translate`, and the skill in `review-skill`.
 The `researcher` agent loads `summarize` and `translate`.
 
-In HCL, use `openshell_sandbox`'s [`driver_config`](../references/provider.md#openshell-resources-and-data-sources) and `fabric_agent`'s `skills` block, with one `directories` block per entry:
+In HCL, use `openshell_sandbox`'s [`driver_config`](../reference/provider.md#openshell-resources-and-data-sources) and `fabric_agent`'s `skills` block, with one `directories` block per entry:
 
 ```hcl
 resource "openshell_sandbox" "assistant" {
@@ -456,7 +491,37 @@ Each harness finds the skills in a `folder` entry by its own rules:
 `duplicates` doesn't change which copy loads when a skill shares a name with the harness's own skill.
 Fabric doesn't expand `~` or `${VAR}` in a path.
 Use absolute sandbox paths.
-The [pinned Fabric skills guide](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/skills.mdx) lists every difference Fabric knows of.
+The [pinned Fabric skills guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/skills.mdx) lists every difference Fabric knows of.
+
+## Configuring MCP Servers
+
+Set `agent.mcp.servers` to connect OpenClaw or Hermes to an existing MCP server.
+The [MCP example](../../examples/features/mcp.yaml) configures both harnesses with Streamable HTTP and an explicit network grant.
+Replace its endpoint and tool name with those of your server; NemoClaw doesn't provision the service.
+For `stdio`, the executable and its dependencies must already exist in the sandbox; `url` names the executable, and `args` and `env` configure it.
+
+Both adapters accept HTTP `custom_headers`; Hermes also supports OAuth through `authentication`, which OpenClaw rejects.
+For API keys, use a [credential reference](#key-authenticated-apis) and configure the client to send its sandbox placeholder in the required header.
+Keep secret values out of YAML.
+See the pinned Fabric [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx) guides for native configuration limits.
+
+## Configuring Plugins
+
+Set `harness.settings.plugins.bundled.entries` for shipped plugins and `external.paths` plus `external.entries` for prepared plugin folders.
+The [plugins example](../../examples/features/plugins.yaml) shows both forms for OpenClaw and Hermes.
+An external entry's key must match its manifest identity; a path alone doesn't enable it.
+Each ID must appear in only one section.
+
+| Harness | External folder prerequisites |
+| --- | --- |
+| OpenClaw | `openclaw.plugin.json`, built code, and `node_modules`, owned by the Gateway's Unix user (UID 10001 in NemoClaw images). |
+| Hermes | `plugin.yaml` and plugin code, with Python dependencies already importable in the image. |
+
+Prepare and label the volumes using [mounted-volume prerequisites](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes).
+Use absolute sandbox paths and grant the plugin's required filesystem and network access.
+NemoClaw doesn't install plugin dependencies.
+OpenClaw also supports native agent installation; Hermes requires prepared external folders instead.
+For entry options and native installer behavior, see the pinned Fabric [OpenClaw plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes plugins](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx#plugins) guides.
 
 ## Web Search
 
@@ -476,7 +541,7 @@ agent:
 Use `provider: tavily` for Tavily.
 The [web search example](../../examples/features/web-search.yaml) shows two agents sharing one definition.
 Set the referenced variable on the applying host through your secret-management mechanism.
-NemoClaw registers the search API as an [`openshell_api`](../references/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
+NemoClaw registers the search API as an [`openshell_api`](../reference/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
 The sandbox receives a placeholder, `BRAVE_API_KEY` or `TAVILY_API_KEY` even when the host reference has another name, and OpenShell substitutes the real key for authorized requests to the search API.
 Set `sandboxEnv` when the harness reads the key under another name.
 Hermes's Brave plugin, for example, reads `BRAVE_SEARCH_API_KEY`:

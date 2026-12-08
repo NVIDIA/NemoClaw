@@ -13,13 +13,14 @@ name = "integration"
 path = "tests/main.rs"
 
 [dependencies]
+nemoclaw-discovery = { path = "../nemoclaw-discovery" }
 nemoclaw-onboarding = { path = "../nemoclaw-onboarding" }
 nemoclaw-sdk = { path = "../nemoclaw-sdk" }
+nemoclaw-runtime = { path = "../nemoclaw-runtime", default-features = false }
 clap.workspace = true
 ratatui.workspace = true
 terminal_size.workspace = true
 serde_json.workspace = true
-serde-saphyr.workspace = true
 tokio = { workspace = true, features = ["signal", "io-std", "io-util", "net"] }
 
 tempfile.workspace = true

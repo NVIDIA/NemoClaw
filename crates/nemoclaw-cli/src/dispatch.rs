@@ -7,7 +7,10 @@ use crate::{
     deployment::create as deployment,
     io::document,
 };
-use nemoclaw_sdk::{CancellationToken, OperationResult, Progress, config::Document};
+use nemoclaw_sdk::{
+    CancellationToken, OperationResult, Progress,
+    config::{Document, Gateway, ManagedGateway, ManagedTarget},
+};
 use std::{path::Path, sync::Arc};
 use tokio::io::{AsyncBufReadExt, AsyncRead};
 
@@ -94,8 +97,14 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             })
         };
     }
-    if let Command::Compile { file, output } = &command {
-        let document = document(file, &mut stdin, cancel).await?;
+    if let Command::Compile {
+        file,
+        output,
+        docker_desktop,
+    } = &command
+    {
+        let mut document = document(file, &mut stdin, cancel).await?;
+        select_docker_desktop(&mut document, *docker_desktop)?;
         let bundle = crate::deployment::bundle_directory(bundle_dir.as_deref())?;
         let source = if file == Path::new("-") {
             "standard input".to_owned()
@@ -173,6 +182,20 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
     Ok(CommandResult::Operation(Box::new(result)))
 }
 
+fn select_docker_desktop(document: &mut Document, enabled: bool) -> Result<(), &'static str> {
+    if enabled {
+        let Gateway::Managed(ManagedGateway {
+            target: ManagedTarget::Docker(local),
+            ..
+        }) = &mut document.spec.gateway
+        else {
+            return Err("--docker-desktop requires a managed Docker gateway");
+        };
+        local.docker_desktop = true;
+    }
+    Ok(())
+}
+
 /// The document in `<state-dir>/intent.json`, the deployment `destroy` removes.
 fn saved_intent(state_dir: &Path) -> Option<Document> {
     let bytes = std::fs::read(state_dir.join("intent.json")).ok()?;
@@ -189,6 +212,21 @@ mod tests {
         task::{Context, Poll},
     };
     use tokio::io::ReadBuf;
+
+    #[test]
+    fn compile_selects_docker_desktop_only_when_requested() {
+        for enabled in [false, true] {
+            let mut document = Document::parse(
+                include_bytes!("../../../examples/onboarding/openclaw.yaml").as_slice(),
+            )
+            .unwrap();
+            select_docker_desktop(&mut document, enabled).unwrap();
+            let Gateway::Managed(gateway) = &document.spec.gateway else {
+                panic!("managed Docker fixture");
+            };
+            assert_eq!(gateway.target.local().unwrap().docker_desktop, enabled);
+        }
+    }
 
     #[test]
     fn saving_reminds_about_missing_credentials_at_the_stage_that_needs_them() {

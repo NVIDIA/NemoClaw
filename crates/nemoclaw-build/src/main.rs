@@ -43,10 +43,10 @@ enum Action {
         #[arg(long)]
         actual: PathBuf,
     },
-    /// Select explicitly supported release tags for a monitoring matrix.
+    /// Select the latest published stable v0.1 patch for monitoring.
     ReleaseMonitorPlan {
         #[arg(long)]
-        supported: PathBuf,
+        releases: PathBuf,
     },
     /// Print the versions and digests that a deployment of the release uses.
     ReleasePins {
@@ -73,7 +73,10 @@ enum Action {
     /// Check public release metadata and immutable monitoring inputs.
     ReleaseMonitorVerify {
         #[arg(long)]
-        supported: PathBuf,
+        release_id: u64,
+        /// Local gate.json after verification of the tag workflow attestation.
+        #[arg(long)]
+        receipt: PathBuf,
         #[arg(long)]
         tag: String,
         #[arg(long)]
@@ -82,6 +85,19 @@ enum Action {
         inventory: PathBuf,
         #[arg(long)]
         sboms: PathBuf,
+    },
+    /// Print the support section that opens the release notes of TAG, with
+    /// repository links at the tag, or check that a release body carries it.
+    #[cfg(feature = "sdk")]
+    ReleaseNotes {
+        #[arg(long)]
+        tag: String,
+        /// The checkout of the tagged revision.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// A release body to check for the section instead of printing it.
+        #[arg(long)]
+        check: Option<PathBuf>,
     },
     /// Render repository Markdown into Fern pages and check local links.
     #[cfg(feature = "sdk")]
@@ -317,6 +333,11 @@ enum ImageAction {
         /// answer the registry's token challenge.
         #[arg(long)]
         registry: bool,
+        /// With --registry, the exact bytes of IMAGE's index when the registry
+        /// holds only the platforms it lists, as `docker buildx imagetools
+        /// create --dry-run` prints it, without the final newline.
+        #[arg(long, requires = "registry")]
+        root: Option<PathBuf>,
         /// Where to write the bundle; refuses an existing file.
         #[arg(long)]
         output: PathBuf,
@@ -696,8 +717,8 @@ async fn main() -> Result<()> {
         println!("{}", serde_json::to_string(&catalog)?);
         return Ok(());
     }
-    if let Action::ReleaseMonitorPlan { supported } = &cli.command {
-        match assessment_cli::monitor_plan(supported) {
+    if let Action::ReleaseMonitorPlan { releases } = &cli.command {
+        match assessment_cli::monitor_plan(releases) {
             Ok(releases) => println!("{}", serde_json::json!({"include":releases})),
             Err(error) => {
                 eprintln!("{error}");
@@ -707,16 +728,26 @@ async fn main() -> Result<()> {
         return Ok(());
     }
     if let Action::ReleaseMonitorVerify {
-        supported,
+        release_id,
+        receipt,
         tag,
         release_metadata,
         inventory,
         sboms,
     } = &cli.command
     {
-        let verified =
-            assessment_cli::monitor_verify(supported, tag, release_metadata, inventory, sboms)
-                .is_ok();
+        let verification = assessment_cli::monitor_verify(
+            *release_id,
+            tag,
+            release_metadata,
+            receipt,
+            inventory,
+            sboms,
+        );
+        if let Err(error) = &verification {
+            eprintln!("{error}");
+        }
+        let verified = verification.is_ok();
         println!(
             "{}",
             serde_json::json!({"verified":verified,"publication_authorized":false})
@@ -763,6 +794,16 @@ async fn main() -> Result<()> {
             }
         }
         std::process::exit(assessment_cli::exit_code(assessment.status));
+    }
+    #[cfg(feature = "sdk")]
+    if let Action::ReleaseNotes { tag, root, check } = &cli.command {
+        use nemoclaw_build::release_notes;
+        let section = release_notes::support(root, tag)?;
+        match check {
+            Some(body) => release_notes::check(&fs::read_to_string(body)?, &section, tag)?,
+            None => print!("{section}"),
+        }
+        return Ok(());
     }
     #[cfg(feature = "sdk")]
     if let Action::Docs { check, revision } = cli.command {
@@ -837,16 +878,30 @@ async fn main() -> Result<()> {
                 image,
                 registry: false,
                 output,
+                ..
             } => nemoclaw_build::images::export_metadata(&image, &output),
             ImageAction::ExportMetadata {
                 image,
                 registry: true,
+                root,
                 output,
             } => {
                 let credentials = std::env::var("NEMOCLAW_REGISTRY_USERNAME")
                     .ok()
                     .zip(std::env::var("NEMOCLAW_REGISTRY_PASSWORD").ok());
-                let bundle = nemoclaw_build::images::registry_metadata(&image, credentials).await?;
+                let bundle = match root {
+                    Some(root) => {
+                        let root = std::fs::read(&root)
+                            .map_err(|error| format!("cannot read {}: {error}", root.display()))?;
+                        nemoclaw_build::images::unpushed_registry_metadata(
+                            &image,
+                            &root,
+                            credentials,
+                        )
+                        .await?
+                    }
+                    None => nemoclaw_build::images::registry_metadata(&image, credentials).await?,
+                };
                 nemoclaw_build::images::write_bundle(&bundle, &output)
             }
         }
@@ -1068,7 +1123,10 @@ async fn main() -> Result<()> {
     }
     match cli.command {
         #[cfg(feature = "sdk")]
-        Action::Schema { .. } | Action::Docs { .. } | Action::Fern { .. } => {
+        Action::Schema { .. }
+        | Action::Docs { .. }
+        | Action::Fern { .. }
+        | Action::ReleaseNotes { .. } => {
             unreachable!("documentation generation returned before build tool checks")
         }
         #[cfg(feature = "sdk")]

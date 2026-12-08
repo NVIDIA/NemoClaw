@@ -7,6 +7,8 @@ mod apf_policy_authority;
 mod api_integration;
 #[path = "support/bundle.rs"]
 mod bundle;
+mod docker_desktop_publication;
+mod documentation_revision;
 #[path = "support/examples.rs"]
 mod examples;
 #[cfg(unix)]
@@ -69,10 +71,10 @@ mod engine_endpoint;
 mod error;
 #[path = "explicit_hardware.rs"]
 mod explicit_hardware;
-#[path = "fabric_capabilities.rs"]
-mod fabric_capabilities;
 #[path = "fabric_compatibility.rs"]
 mod fabric_compatibility;
+#[path = "gateway_only.rs"]
+mod gateway_only;
 #[path = "gpu_inventory.rs"]
 mod gpu_inventory;
 #[path = "hardware_discovery.rs"]
@@ -91,6 +93,8 @@ mod inference_references;
 mod inference_settings;
 #[path = "inline_recipe.rs"]
 mod inline_recipe;
+#[path = "intent_backup.rs"]
+mod intent_backup;
 #[path = "interface_access.rs"]
 mod interface_access;
 #[path = "interfaces.rs"]

@@ -10,7 +10,7 @@
 # private, and the module's output names only the targets that failed.
 
 terraform {
-  required_version = "= 1.13.10"
+  required_version = "= 1.13.11"
 }
 
 variable "context" {
@@ -42,7 +42,13 @@ resource "terraform_data" "command" {
   for_each         = var.targets
   triggers_replace = uuid()
   provisioner "local-exec" {
-    command = "exec \"$NEMOCLAW_HCL_PROBE\" hcl_live::command --exact --ignored --quiet"
+    # Commands need the same private OIDC credentials as apply and reply.
+    command = <<-EOT
+      for credential in "$CREDENTIALS"/*; do
+        [ -f "$credential" ] && export "$(basename "$credential")=$(cat "$credential")"
+      done
+      exec "$NEMOCLAW_HCL_PROBE" hcl_live::command --exact --ignored --quiet
+    EOT
     environment = {
       NEMOCLAW_HCL_PROBE     = var.context.probe_executable
       NEMOCLAW_HCL_OPENSHELL = var.context.openshell
@@ -56,6 +62,7 @@ resource "terraform_data" "command" {
       NEMOCLAW_HCL_EXCLUDES  = try(each.value.excludes, null) == null ? "" : each.value.excludes
       NEMOCLAW_HCL_REPORT    = "${var.context.evidence_dir}/${each.key}-${self.id}.json"
       NEMOCLAW_HCL_OUTPUT    = "${var.context.work_dir}/${self.id}.output"
+      CREDENTIALS            = "${var.context.work_dir}/credentials"
     }
   }
 }

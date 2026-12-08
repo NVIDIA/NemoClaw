@@ -275,13 +275,10 @@ Mark an interrupted run as interrupted, keep its evidence, and don't add it.
 
 ## Completed Runs
 
-Counts below describe each run's archived suite, which had more checks than the current one; historical completion does not qualify the current checks.
+No complete runs of the current suite are recorded yet.
 
 | Agent | Target | Inference source | Revision | Date | Passed | Failed | Not tested | Notes |
 |---|---|---|---|---|---|---|---|---|
-| openclaw | dgx-spark | External persistent Nemotron 3 Super NVFP4 | `ed47e1c29022e22559fb8b7c4916dd6e9b3a3a79` | 2026-11-03 | 6 | 40 | 90 | Original outcomes for `20261103T155036Z-openclaw-fabric-ed47e1c290`; not a working-agent qualification. Later diagnosis traced startup failure to the runner's parent skill path, rejected as `openclaw_skill_invalid`. The original pinned image starts with the individual skill directory. Original records remain unchanged; a fresh suite is needed for native capability results. Cleanup preserved external inference. |
-| openclaw | dgx-spark | External persistent Nemotron 3 Super NVFP4 | `ed47e1c29022e22559fb8b7c4916dd6e9b3a3a79` | 2026-11-03 | 52 | 75 | 9 | Complete rerun `20261103T162432Z-openclaw-fabric-ed47e1c290` with the individual skill directory. All 136 outcomes recorded; normal teardown and run-owned resource cleanup passed, with persistent inference preserved. Missing plugin/tool bindings, native TUI, generated-skill activation, and request-level skill/reporting failures remain; completion is not full capability qualification. |
-| hermes | dgx-spark | External persistent Nemotron 3 Super NVFP4 | `ed47e1c29022e22559fb8b7c4916dd6e9b3a3a79` | 2026-11-03 | 62 | 59 | 15 | Complete run `20261103T195021Z-hermes-fabric-ed47e1c290`: all 136 outcomes recorded and scoped cleanup passed; persistent inference preserved. Dashboard and supplemental API passed. Missing native bindings, fresh skill-load assertions, plugin visibility and authoring failures remain; completion is not full capability qualification. |
 
 ## Hand Off
 

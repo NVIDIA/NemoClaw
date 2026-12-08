@@ -118,7 +118,7 @@ An external endpoint remains under its operator's control after destroy. A manag
 
 Service ownership doesn't depend on the harness.
 The service must support the [request API](#choosing-the-request-api) selected by that harness.
-The [harness matrix](../references/fabric-harnesses.md) distinguishes accepted configurations from live qualification.
+The [harness matrix](../reference/fabric-harnesses.md) distinguishes accepted configurations from live qualification.
 Examples use placeholder image digests, plus deployment identities and environment-specific endpoints.
 Build or select your own matching images and replace those values before use.
 An accepted example is a configuration contract, not evidence that the combination completes live inference.
@@ -329,7 +329,7 @@ NemoClaw leaves placement across GPUs to Ollama and doesn't set `OLLAMA_SCHED_SP
 The runtime computes one per-GPU reserve, the largest free memory among the container's GPUs minus the GPU budget, and passes it in two settings that `ollama serve --help` documents:
 
 - `OLLAMA_GPU_OVERHEAD`, "Reserve a portion of VRAM per GPU (bytes)".
-  Ollama v0.40.18, the version the runtime image pins, reads it for its logs and its default context size, not to place a GGUF model.
+  Ollama v0.40.21, the version the runtime image pins, reads it for its logs and its default context size, not to place a GGUF model.
 - `LLAMA_ARG_FIT_TARGET`, "Target free VRAM margin per device for llama.cpp fit (MiB)", rounded up to whole MiB.
   llama.cpp leaves this much free on each GPU when it fits the model's layers.
   When the reserve is below llama.cpp's own margin of 1,024 MiB, the runtime leaves the setting unset and llama.cpp's margin applies.
@@ -485,6 +485,7 @@ The service's `upstream.endpoint` identifies the external daemon.
 Its `endpoint` identifies the managed proxy and supplies the native inference URL.
 The route's model must match `upstream.model.name`, including its tag, such as `qwen3:4b`.
 The proxy uses the host network and checks that the daemon has no listener on a non-loopback address.
+The proxy can share the daemon's port only when both endpoints use distinct loopback addresses; otherwise, use a different port. The proxy's loopback check would find its own listener on a non-loopback address.
 Don't declare `endpoint` or `credential` on this provider.
 The referenced service supplies its connection and generated credential.
 The service declaration manages only the proxy.

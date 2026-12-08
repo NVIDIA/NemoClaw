@@ -80,7 +80,8 @@ Without a fixed version there is nothing to update, so the finding stays in the 
 Findings of `Unknown` severity are reported without blocking.
 The report preserves the scanner's selected severity and source, package version, advisory aliases, and available fixed versions.
 The assessment configures no ignore rules, but Grype's built-in rules still apply, such as the one for kernel CVEs matched indirectly to kernel headers; the report counts those matches per platform as `suppressed_matches`.
-The raw assessment accepts no risk exceptions; exception evaluation keeps these findings intact.
+By default, the read-only assessment reports raw findings. Pass `--exception-policy` with a reviewed policy file to evaluate its exceptions against the assessed digests and platforms.
+A pull request uses the policy from its base commit. Exception evaluation retains the findings.
 
 After changing a dependency, regenerate the affected inventory and SBOM assets and reassess them.
 An old result does not apply to a new image digest.
@@ -136,14 +137,20 @@ These local checks cannot prevent a repository writer or package administrator f
 
 ## Reviewing Upstream Exceptions
 
-The default policy at `.github/security/v1-vulnerability-exceptions.json` is empty.
+The policy at `.github/security/v1-vulnerability-exceptions.json` records reviewed exceptions for exact release image subjects.
+The RC10 entries expire at `2026-12-10T00:00:00Z`; [#15045](https://github.com/NVIDIA/NemoClaw/issues/15045) tracks upstream pin reassessment before that deadline.
 It has `schema_version: 1` and an `exceptions` array.
 An exception must identify one exact image reference, platform, advisory, package, version, and PURL, together with its upstream, rationale, current validity window, and a project issue tracking the pin update.
 Its origin evidence names an immutable GitHub blob and its SHA-256.
+An entry defaults to one matching High or Critical finding.
+For repeated copies with the same image, platform, advisory, package, version, and PURL, set `expected_matches` to the exact positive count reviewed.
+An additional or missing match rejects the entry; the report retains every copy.
 
-`upstream` names exactly one source of the finding:
+`upstream` uses one of these origin forms:
 
 - `base_image`: the digest of an upstream image the assessed image is built from, such as `{"base_image": "docker.io/vllm/vllm-openai@sha256:..."}`.
+- `base_images`: distinct immutable upstream images when identical package copies come from multiple inputs, such as the Node npm bundle and OpenClaw's application image.
+  The origin evidence must establish each input's contribution.
 - `lock_file`: a lock file at an exact commit of an upstream project that pins the package, with its SHA-256, such as `{"lock_file": {"reference": "https://github.com/NVIDIA/NeMo-Fabric/blob/COMMIT/uv.lock", "sha256": "..."}}`.
   A lock file in the NemoClaw repository can't support an exception, because NemoClaw controls what it pins.
 
@@ -162,12 +169,16 @@ The JSON report retains every finding.
 Anyone who may push a final tag may release; no approval step gates publication.
 The workflow freezes the `v1` controller that contains the tagged commit, and the jobs that assess and publish run that controller, not the candidate's source.
 A final release must ship what a release candidate staged: the assessment job requires a release candidate of the same version whose draft lists the same platform manifests for every image.
-It then prepares a fresh advisory database, assesses the saved inputs, reports High and Critical findings to code scanning, keeps the reports as a workflow artifact, and verifies the registry digests; only when the assessment passes does it [attest the images' provenance](releases.md#verifying-provenance) and publish the draft.
-The workflow does not change package visibility.
+It then prepares a fresh advisory database, assesses the saved inputs, reports High and Critical findings to code scanning, keeps the reports as a workflow artifact, and verifies the staged digests in `v1-ci`.
+Only when the assessment passes on a final stable tag does the promotion job copy those exact verified digests into the existing `v1/<image>` packages and verify them with `release-verify-promotion`; only then does the workflow [attest the images' provenance](releases.md#verifying-provenance) and publish the draft.
+It does not attach the final assessment reports or receipt to the draft, and publication fails if one of those assets is present.
+The workflow does not change package visibility, and release candidates never write to `v1/<image>` packages.
 Repository writers and package administrators can still publish a draft or change a package by hand, outside the workflow.
 Release candidates run the same assessment report-only: the job attaches `assessment.json`, `assessment.sarif`, and `gate.json` to the private draft and warns, instead of failing, when the policy would block publication.
 The tag's Bake `release-agents` group supplies the production agent image names, leaving out `claude` ([image licenses](image-licenses.md#images-releases-dont-publish)); staging validates them and appends the proxy and runtime images.
 New harnesses join vulnerability coverage through that catalog, without a separate scanner allowlist or changes to Fabric's adapter contract.
+Pull-request image assessment (`CI / Images`) scans the candidate SBOMs and, when a published stable release exists, compares blocking findings against that release's saved SBOMs using the same advisory database: pre-existing upstream findings at the same or lower count do not deadlock unrelated pull requests, while any newly introduced blocking finding, extra copy, new image with blocking findings, or incomplete scan still fails the check.
+Final release staging and daily monitoring remain strictly full-fleet against reviewed digest-bound exceptions.
 
 SARIF lists only High and Critical findings: code scanning keeps 5,000 results per run, and a release has thousands of lower-severity findings.
 It identifies the saved SPDX artifact and logical package, without inventing source-code lines.
@@ -177,31 +188,24 @@ Successful local schema validation does not establish successful hosted ingestio
 
 ## Monitoring Supported Releases
 
-`.github/security/v1-supported-releases.json` explicitly lists supported published releases and defaults to an empty list.
-Each entry pins `tag`, `inventory_sha256`, `sboms_sha256`, `policy_sha256`, and RFC 3339 `support_until`.
-Review those hashes and the support period before adding an actual release.
-The monitor rejects draft releases, mismatched evidence, and packages that are not public before reporting findings.
-It prepares a fresh database and uploads a separate SARIF category for each active release.
-An empty list means there are no configured scan targets, not that images were scanned clean.
+Each daily run lists all GitHub releases in NVIDIA/NemoClaw and selects the highest numeric patch in the `v0.1.N` line.
+Drafts, prereleases, and tags with suffixes are ineligible.
+Before the first stable release, the plan reports that it scanned no images.
+A listing error or a verification failure on the selected release fails the run.
 
-GitHub runs schedules from the default branch.
-Because `v1` is not the default branch, the reviewed monitoring dispatcher must also be deployed to the default branch and configured with `V1_SECURITY_CONTROLLER_REVISION`, a full reviewed controller commit.
-Adding the workflow only to `v1` does not activate scheduled scanning.
-No hosted protections, dispatcher installation, code-scanning uploads, or publication settings are configured by local development.
+The monitor checks `inventory.json` and `sboms.json` against their GitHub release asset digests before scanning.
+It does not require or publish the final release's assessment reports, receipt, or exception details.
+The gate verifies the saved SPDX files against the mapping and the platform digests against the inventory.
+The monitor requires public GHCR packages and anonymous access to their image indexes before scanning.
 
-The pinned controller supplies one global exception-policy file for every active release.
-Every active entry's `policy_sha256` must match the SHA-256 of those exact file bytes, even when a policy change concerns only another release.
-To rotate the policy or change the supported-release list:
+### Schedule and Manual Dispatch
 
-1. Have maintainers review the policy's effect on every release whose `support_until` is still in the future, including each applicable exception's origin evidence and validity window.
-   Review any addition or extension of release support explicitly; an elapsed `support_until` removes that release from the monitoring matrix.
-2. Put the policy and supported-release manifest updates in the same reviewed controller commit.
-   Set `policy_sha256` for **every active release** to the new global policy checksum.
-   Preserve each release's approved inventory and SBOM checksums unless those inputs also receive review.
-3. After review, set `V1_SECURITY_CONTROLLER_REVISION` to that full immutable commit containing both files, then dispatch the monitor and confirm that every intended release is assessed and its report is processed by code scanning.
-   Editing a later branch revision alone has no effect while the dispatcher remains pinned to the old commit.
+GitHub runs `v1-vulnerability-monitor.yml` daily at 07:13 UTC from the default branch (`v1`). To trigger a run on demand, dispatch the workflow manually:
 
-A policy checksum mismatch stops that release before assessment or upload; it never silently adopts the changed policy.
-Repair stale manifest hashes through the reviewed update above, then rerun the monitor.
-A current hash does not extend an exception: an expired applicable exception makes the assessment incomplete, retains the raw findings, and cannot produce a passing release gate.
-Review an exception's continued justification and expiry before changing its validity window; the 30-day limit still applies.
+```sh
+gh workflow run v1-vulnerability-monitor.yml --repo NVIDIA/NemoClaw --ref v1
+```
+
+Each run checks out its immutable triggering commit and uses that revision for the controller, exception policy, and evidence metadata. It does not depend on a repository variable or a separately pinned dispatcher.
+
+The selected stable release advances without a workflow or policy update. Review exception-policy changes normally, then dispatch the merged `v1` revision to verify code scanning processes the report.

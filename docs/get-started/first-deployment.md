@@ -17,7 +17,7 @@ Use a shell on Linux or Apple silicon macOS with `curl`, `jq`, and `uuidgen`.
 On Windows AMD64 or ARM64, [prepare Ubuntu under WSL2](prerequisites.md#preparing-windows-with-wsl2) and run every command in that Linux shell.
 
 1. [Install the v0.1.0 CLI bundle](install.md).
-   In WSL2, use the <a href="./install?language=linux#installing-on-linux-or-macos">Linux archive</a> in Ubuntu, not the native Windows installer.
+   In WSL2, use the [Linux archive](install.md?language=linux#installing-on-linux-or-macos) in Ubuntu, not the native Windows installer.
    The Linux and macOS bundles include OpenShell. A local Docker deployment needs no standalone client.
 2. Verify the version.
 
@@ -244,7 +244,7 @@ Check the gateway and inference endpoint before editing the deployment example.
 
 1. Complete [Preparing the Tools and Services](#preparing-the-tools-and-services).
 2. Obtain the gateway endpoint and credentials from its operator.
-3. Verify that the gateway reports the OpenShell version pinned as `components.gateway.version` in the release's [`version-pins.json`](../references/compatibility.md#using-one-release-together).
+3. Verify that the gateway reports the OpenShell version pinned as `components.gateway.version` in the release's [`version-pins.json`](../reference/compatibility.md#using-one-release-together).
 4. Confirm the gateway's compute driver. This example supports Docker or Podman; your YAML target must match the reported driver.
 5. Verify that the inference endpoint is reachable from OpenShell and supports the chosen [request API](../agents-inference/inference.md#choosing-the-request-api).
 
@@ -274,7 +274,7 @@ Use the service settings you verified to prepare the external example.
    | `spec.sandboxes.assistant.agent.inference.routes[0].overrides.maxTokens` | A limit the model supports. You can omit this override. |
 
 4. Confirm that the sandbox engine can acquire the image digest. If it needs registry credentials, follow [private registry setup](../build-deploy/usage.md#pulling-from-private-registries).
-5. If the gateway requires authentication, [configure gateway credential or TLS references](../build-deploy/usage.md#supplying-credential-references). For OIDC, include the [operator-provided login settings](../references/cli.md#logging-in-to-an-oidc-gateway).
+5. If the gateway requires authentication, [configure gateway credential or TLS references](../build-deploy/usage.md#supplying-credential-references). For OIDC, include the [operator-provided login settings](../reference/cli.md#logging-in-to-an-oidc-gateway).
 6. For a credentialed HTTPS inference endpoint, add this reference under `spec.inferenceProviders.local`.
 
     ```yaml
@@ -297,8 +297,8 @@ For external OpenID Connect (OIDC), the JSON apply result contains the registrat
    jq -er '.connection.openshellRegistration | select(type == "array" and length > 0) | ["nemoclaw", "osh", "--state-dir", ".nemoclaw-first", "--"] + . | @sh' apply.json
    ```
 
-   If the command is absent, stop and check the [OIDC configuration](../references/cli.md#logging-in-to-an-oidc-gateway).
-2. Run the displayed command to [register and sign in](../references/cli.md#logging-in-to-an-oidc-gateway). OpenShell stores and renews the sign-in tokens.
+   If the command is absent, stop and check the [OIDC configuration](../reference/cli.md#logging-in-to-an-oidc-gateway).
+2. Run the displayed command to [register and sign in](../reference/cli.md#logging-in-to-an-oidc-gateway). OpenShell stores and renews the sign-in tokens.
 
 For bearer tokens without OIDC settings, the bundle does not handle interactive agent access:
 

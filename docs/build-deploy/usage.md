@@ -13,12 +13,17 @@ On macOS, a managed gateway on Docker Desktop's, Colima's, Rancher Desktop's, or
 On another socket, it binds the socket's own path.
 See [engine connection limits](../../internal-docs/design/execution-targets.md#connections-and-identity).
 
+A managed model service without an explicit `placement` publishes its serving port on its Docker network's bridge address, such as `172.30.110.1` for `networkCIDR: 172.30.110.0/24`.
+Docker Desktop also opens each published port on macOS or Windows, which have no bridge address, so on Docker Desktop the service publishes on `127.0.0.1` instead, and sandboxes reach it at `http://host.openshell.internal:PORT/v1`.
+Plan asks the gateway's Docker engine whether it is Docker Desktop until the engine answers, then records the answer in the state directory, where it holds for the deployment's lifetime; an engine that doesn't answer is treated as another Docker engine.
+Loopback ports are shared by every deployment on the engine, so give each deployment's services distinct serving ports.
+
 ## Planning and Applying
 
 A preview observes resources without creating containers, pulling images, downloading models, preparing data, or invoking inference.
 Plan requires only the credential references it reads for the gateway, cluster, and image metadata.
 If an inference, web search, or API integration credential is missing, plan reports it as deferred work.
-Apply requires every referenced credential. See [credential resolution](../references/cli.md#credential-resolution).
+Apply requires every referenced credential. See [credential resolution](../reference/cli.md#credential-resolution).
 
 1. Preview the changes from the directory containing your YAML.
 
@@ -50,7 +55,7 @@ Plan and apply require a YAML path or explicit `-` for stdin.
 Export and destroy accept no YAML.
 Plan, apply, and destroy print text by default.
 Scripts should select `-o json`.
-See [CLI options and output](../references/cli.md) for bundle selection, formats, and exit codes.
+See [CLI options and output](../reference/cli.md) for bundle selection, formats, and exit codes.
 
 ## Configuring Sandboxes and Inference
 
@@ -64,6 +69,33 @@ Declare managed services under `spec.services` and select their connections with
 Every declared service is installed and checked, even without an inference consumer.
 Services run on the gateway's Docker engine by default, or on another host through [SSH placement](../agents-inference/remote-service.md).
 See [service constraints](../agents-inference/inference.md#combining-local-and-hosted-providers) for multiple Ollama and vLLM services and [models](../agents-inference/models.md) for hardware contracts and optional [recipes](../agents-inference/recipes.md).
+
+### Deploying Only the Gateway and Services
+
+To have NemoClaw install the gateway and any services while applications create their own sandboxes through OpenShell's API, leave `sandboxes` empty, as the [gateway-only example](../../examples/platforms/docker/gateway-only.yaml) does:
+
+```yaml
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  sandboxes: {}
+```
+
+Write the empty map: a document without `sandboxes` is refused, so a file that lost the map can't delete every sandbox.
+Apply still creates the deployment's OpenShell workspace, whose name plan and apply print, such as `nc-0123456789abcdef`.
+`nemoclaw osh --state-dir STATE_DIR -- sandbox create` creates a sandbox in that workspace.
+On a managed Kubernetes or OpenShift gateway:
+
+- Use the `oidc` authentication profile, so that applications reach the gateway with their own tokens, as [Reaching the Gateway From the OpenShell CLI](kubernetes.md#reaching-the-gateway-from-the-openshell-cli) describes; only NemoClaw gets the `development` profile's tokens.
+- Name each sandbox's image, such as `--from nvcr.io/nvidia/base/ubuntu:24.04`, because the gateway's default image is OpenShell's sandbox runtime, which fails at startup when a sandbox runs it.
+
+NemoClaw doesn't adopt sandboxes it didn't create, so plan, apply, and export leave out the sandboxes that applications create.
+OpenShell refuses to delete a workspace that holds sandboxes.
+While applications' sandboxes are in the deployment's workspace, destroy stops there, before it removes a managed gateway, with an error such as `OpenShell DeleteWorkspace rejected (FailedPrecondition): workspace 'nc-0123456789abcdef' still contains resources: sandbox, sandbox policy`.
+Apply and export then refuse until destroy finishes: delete those sandboxes through OpenShell, and run destroy again.
+Destroy doesn't look for sandboxes in the gateway's other workspaces, so delete them before you destroy a managed gateway that serves them.
 
 ## Using a Managed Podman Gateway
 
@@ -116,7 +148,7 @@ Image changes require the [separate-deployment path](#choosing-the-change-path).
 Keep existing deployments' original bundles and state.
 
 A failed start, transport failure, or malformed response fails apply and retains resources.
-The CLI exits with status 1 and reports the failure in the selected [output format](../references/cli.md#output-and-failure).
+The CLI exits with status 1 and reports the failure in the selected [output format](../reference/cli.md#output-and-failure).
 Keep state, diagnose the failure, and reapply after recovery.
 See [recovering an interrupted operation](#recovering-an-interrupted-operation).
 
@@ -424,7 +456,7 @@ Changing that image replaces the sandbox.
 How the adapter applies native configuration is Fabric's.
 See its OpenClaw adapter documentation.
 
-The [provider lifecycle contract](../references/provider.md#openshell-resource-lifecycles) distinguishes reconstructible objects, sandboxes included, from durable identity.
+The [provider lifecycle contract](../reference/provider.md#openshell-resource-lifecycles) distinguishes reconstructible objects, sandboxes included, from durable identity.
 OpenShell refuses deletion of a registration still attached to a sandbox or a profile still referenced by a registration.
 Apply can recreate a missing registration after confirmed absence.
 Disposable Docker compute uses provider reconciliation within the declared deployment graph.
@@ -487,7 +519,7 @@ With `-o json`, this is `complete: true`, an empty `changes` list, and no `defer
 Deferred work means the plan is incomplete, even if the current changes list is empty.
 Unavailable or unverified model catalogs and service readiness scheduled for apply appear separately under `unverified`.
 They don't make the resource plan incomplete.
-Review those advisories and the [typed observations](../references/sdk.md#reading-plan-discovery-and-resource-inventory).
+Review those advisories and the [typed observations](../reference/sdk.md#reading-plan-discovery-and-resource-inventory).
 A complete plan doesn't establish service health or working inference.
 Unchanged apply still performs configuration and readiness checks.
 It can fail if a required service is unavailable.
@@ -522,13 +554,14 @@ Follow the [change constraints](#choosing-the-change-path).
 If the error still reports an unfinished creation, preserve that resource's original configuration while correcting unrelated settings.
 Reapply successfully before removing or changing that unresolved resource or requesting teardown.
 The server might have created it without returning its identity.
+A lost OpenShell create reply alone doesn't leave one: the provider sends the create again with its request ID and records the object the first attempt created, unless the gateway doesn't confirm or refuse it for 60 seconds or a second interrupt stops the apply first.
 Older unfinished records without per-resource recovery evidence still require the exact configuration from the unfinished operation.
 If managed gateway or inference runtime apply fails, revised intent or teardown can proceed using recorded bindings and the existing ownership checks.
 The same applies when an OpenShell-graph apply only observes resources, updates or deletes established bindings, or changes disposable compute.
 Runtime recovery doesn't clear pending OpenShell creations.
 When OpenShell rejects a new sandbox's create as an invalid argument, it has stored nothing, so the apply drops that sandbox's pending creation: correct the configuration and apply again, or run destroy.
 This applies only when every error in that apply was such a rejection.
-Any other create failure, including a lost reply, keeps the pending-creation guard in place.
+Any other create failure, including one OpenShell never confirmed, keeps the pending-creation guard in place.
 Preserve that record and its original bundle rather than deleting state or attempting adoption from another state directory.
 Export remains unavailable during pending creation recovery or unfinished teardown.
 If an apply planned no non-disposable OpenShell creations, a later export can verify its established bindings without another successful apply.
@@ -567,7 +600,7 @@ It doesn't inspect model inventories.
 ### Recovering After a Host Reboot
 
 After the host restarts, the engine starts a managed Docker gateway again, because its restart policy is `unless-stopped`, but not a managed vLLM or Ollama container, whose restart policy is `no`.
-See the [provider reference](../references/provider.md#docker-gateway-launch).
+See the [provider reference](../reference/provider.md#docker-gateway-launch).
 From the directory containing the original `deployment.yaml`, with the matching bundle on `PATH`, plan and then apply with the deployment's state directory:
 
 ```sh
@@ -723,6 +756,7 @@ The following procedure, which no test covers ([current limits](../resources/lim
 ## Destroying
 
 Destroy removes all bound sandboxes, provider registrations and profiles, the OpenShell workspace, and managed process containers.
+It doesn't delete sandboxes that applications created, and stops while the workspace holds any; see [Deploying Only the Gateway and Services](#deploying-only-the-gateway-and-services).
 **Sandbox writable layers and in-memory conversations are deleted.**
 Files on caller-supplied mounted volumes remain under the platform's control.
 The platform owns their backup and transfer.

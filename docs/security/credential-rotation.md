@@ -38,9 +38,6 @@ An apply that finds the same value changes nothing.
 In hand-written HCL, a `tofu plan` whose environment holds the new value shows the registration's in-place update.
 The provider doesn't replace sandboxes.
 To replace a sandbox, and its agent, when the key changes, list the registration's `credential_digest` in the sandbox's `lifecycle.replace_triggered_by`, as NemoClaw's own deployments do, or run `tofu apply -replace=openshell_sandbox.NAME`.
-A registration that an earlier provider release created has no `credential_digest`.
-The first plan or apply that can read its variable records the digest of the value the variable then holds, without updating the registration or replacing sandboxes.
-If that value differs from the registered one, rotate it once through a new variable.
 
 ## Generated Keys and Managed Gateway Keys
 
