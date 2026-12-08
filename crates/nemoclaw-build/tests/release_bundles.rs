@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //! Release staging attaches the CLI bundles that CI / Bundle checked at the
-//! tag, with the executables the signing jobs signed, and records the signing
-//! evidence. Its scripts run here against a fake GitHub and fake signing tools.
+//! tag, with the executables the signing jobs signed, and checks signing rules
+//! and checksums. Its scripts run here against a fake GitHub and fake signing tools.
 
 use nemoclaw_sdk::bundle::{self, Bundle, Manifest};
 use serde_json::{Value, json};
@@ -365,12 +365,6 @@ impl Github {
     /// The release notes' paragraph about signing.
     fn notes(&self) -> String {
         fs::read_to_string(self.notes_path()).unwrap()
-    }
-
-    /// The evidence record staging attaches to the release.
-    fn evidence(&self) -> Value {
-        serde_json::from_slice(&fs::read(self.archives().join("release-evidence.json")).unwrap())
-            .unwrap()
     }
 }
 
@@ -829,13 +823,9 @@ fn a_final_release_with_its_own_exception_stages_unsigned_and_the_notes_give_the
             "the notes name {expected}: {notes}"
         );
     }
-    assert_eq!(
-        github.evidence()["signing"],
-        json!({
-            "required": true,
-            "unsigned": ["darwin_arm64", "windows_amd64"],
-            "exception": "Apple Developer ID pending: see #14621",
-        })
+    assert!(
+        !github.archives().join("release-evidence.json").exists(),
+        "staging does not write release-evidence.json"
     );
 }
 
@@ -874,13 +864,9 @@ fn a_release_candidate_may_stay_unsigned() {
     let output = github.stage();
     assert!(output.status.success(), "{}", report(&output));
 
-    assert_eq!(
-        github.evidence()["signing"],
-        json!({
-            "required": false,
-            "unsigned": ["darwin_arm64", "windows_amd64"],
-            "exception": null,
-        })
+    assert!(
+        !github.archives().join("release-evidence.json").exists(),
+        "staging does not write release-evidence.json"
     );
     let notes = github.notes();
     assert!(
@@ -890,7 +876,7 @@ fn a_release_candidate_may_stay_unsigned() {
 }
 
 #[test]
-fn the_evidence_records_each_archive_its_signed_executables_and_their_checks() {
+fn final_release_verifies_signed_archives_and_checksums_without_writing_evidence_json() {
     let github = final_release();
     // Each signing job uploads the whole bundle: OpenTofu is signed on macOS
     // and left as upstream ships it on Windows.
@@ -902,77 +888,32 @@ fn the_evidence_records_each_archive_its_signed_executables_and_their_checks() {
     let output = github.stage();
     assert!(output.status.success(), "{}", report(&output));
 
-    let evidence = github.evidence();
-    assert_eq!(evidence["version"], FINAL);
-    assert_eq!(evidence["commit"], COMMIT);
-    assert_eq!(
-        evidence["run"],
-        "https://github.com/NVIDIA/NemoClaw/actions/runs/4242/attempts/2"
-    );
-    assert_eq!(
-        evidence["signing"],
-        json!({ "required": true, "unsigned": [], "exception": null })
-    );
     let archives = github.archives();
-    let recorded = evidence["archives"].as_array().unwrap();
-    assert_eq!(recorded.len(), PLATFORMS.len(), "{evidence:#}");
-    for (entry, platform) in recorded.iter().zip(PLATFORMS) {
-        let archive = format!("nemoclaw-{FINAL}-{platform}.tar.gz");
-        assert_eq!(entry["platform"], platform);
-        assert_eq!(entry["archive"], archive.as_str());
-        assert_eq!(entry["sha256"], sha256(&archives.join(&archive)).as_str());
-        match platform {
-            "darwin_arm64" | "windows_amd64" => {
-                let directory = tempfile::tempdir().unwrap();
-                let bundle = extract(&archives, FINAL, platform, directory.path());
-                let mut signed = vec![cli()];
-                let mut checks = format!("Successfully verified: {}\n", cli());
-                if platform == "darwin_arm64" {
-                    signed.push("libexec/tofu".into());
-                    checks.push_str("Successfully verified: libexec/tofu\n");
-                }
-                let signed: Vec<_> = signed
-                    .iter()
-                    .map(|path| json!({ "path": path, "sha256": sha256(&bundle.join(path)) }))
-                    .collect();
-                assert_eq!(
-                    entry["signed"],
-                    json!(signed),
-                    "{platform}'s signed programs are the archived ones"
-                );
-                assert_eq!(
-                    entry["signature_verification"],
-                    checks.as_str(),
-                    "{platform}'s signing job's check"
-                );
-            }
-            _ => {
-                assert_eq!(entry["signed"], json!([]), "{platform} isn't code signed");
-                assert_eq!(entry["signature_verification"], Value::Null);
-            }
-        }
-    }
-    let verification = &evidence["verification"][0];
-    assert_eq!(
-        verification["command"],
-        "sha256sum --check --strict SHA256SUMS"
-    );
+    let sums = fs::read_to_string(archives.join("SHA256SUMS")).unwrap();
     for platform in PLATFORMS {
-        let line = format!("nemoclaw-{FINAL}-{platform}.tar.gz: OK");
+        let archive = format!("nemoclaw-{FINAL}-{platform}.tar.gz");
         assert!(
-            verification["output"].as_str().unwrap().contains(&line),
-            "the checksum check passes for {platform}: {evidence:#}"
+            sums.contains(&format!("{}  {archive}", sha256(&archives.join(&archive)))),
+            "SHA256SUMS lists {archive}: {sums}"
         );
     }
+    assert!(
+        !archives.join("release-evidence.json").exists(),
+        "staging does not write release-evidence.json"
+    );
     let notes = github.notes();
     assert!(
-        notes.contains("release-evidence.json"),
-        "the notes point to the evidence: {notes}"
+        notes.contains("The `darwin_arm64` and `windows_amd64` executables are signed."),
+        "the notes record signing status: {notes}"
+    );
+    assert!(
+        !notes.contains("release-evidence.json"),
+        "the notes do not mention release-evidence.json: {notes}"
     );
 }
 
 #[test]
-fn the_evidence_records_each_installer_and_its_signature_check() {
+fn signed_installers_verify_checksums_and_appear_in_the_release_notes() {
     let github = final_release();
     github.sign("windows_amd64", &cli(), "signed windows_amd64");
     github.sign("darwin_arm64", &cli(), "signed darwin_arm64");
@@ -983,25 +924,11 @@ fn the_evidence_records_each_installer_and_its_signature_check() {
     assert!(output.status.success(), "{}", report(&output));
 
     let archives = github.archives();
-    let evidence = github.evidence();
-    let expected: Vec<_> = [("darwin_arm64", &package), ("windows_amd64", &msi)]
-        .into_iter()
-        .map(|(platform, file)| {
-            json!({
-                "platform": platform,
-                "file": file,
-                "sha256": sha256(&archives.join(file)),
-                "signed": true,
-                "signature_verification": format!("Successfully verified: {file}\n"),
-            })
-        })
-        .collect();
-    assert_eq!(evidence["installers"], json!(expected), "{evidence:#}");
-    let checks = evidence["verification"][0]["output"].as_str().unwrap();
+    let sums = fs::read_to_string(archives.join("SHA256SUMS")).unwrap();
     for file in [&package, &msi] {
         assert!(
-            checks.contains(&format!("{file}: OK")),
-            "SHA256SUMS lists {file}: {checks}"
+            sums.contains(&format!("{}  {file}", sha256(&archives.join(file)))),
+            "SHA256SUMS lists {file}: {sums}"
         );
     }
     let notes = github.notes();
@@ -1041,7 +968,7 @@ fn a_release_without_installers_records_none_and_the_notes_say_so() {
     let output = github.stage();
     assert!(output.status.success(), "{}", report(&output));
 
-    assert_eq!(github.evidence()["installers"], json!([]));
+    assert!(!github.archives().join("release-evidence.json").exists());
     let notes = github.notes();
     assert!(
         notes.contains("no macOS installer") && notes.contains("no Windows installer"),

@@ -157,18 +157,8 @@ The only exception is the `RELEASE_UNSIGNED_EXCEPTION` repository variable, set 
 It applies only to the tag it names and needs a reason.
 Under it, staging publishes the unsigned platforms' archives, and the draft's notes name them and give the reason.
 
-### Evidence Record
-
-Staging attaches `release-evidence.json` to every release, for nSpect `NSPECT-SQ44-PJFM`.
-It records:
-
-- `version`, `commit`, and `run`: the tag, its commit, and the staging run's URL.
-- `signing`: whether the release required signing, which of `darwin_arm64` and `windows_amd64` are unsigned, and the exception's reason, if one applied.
-- `archives`: each archive's SHA-256, the programs NVIDIA signed in it with their SHA-256, and the output of the signing job's signature checks.
-- `installers`: each attached installer's platform, file name, and SHA-256, whether it's signed, and the output of its signature checks; empty when the release has no installer.
-- `verification`: the output of `sha256sum --check --strict SHA256SUMS` over the final archives. Before it publishes a final release, the workflow adds the output of `gh attestation verify` for each archive and `SHA256SUMS`.
-
-[`record-cli-signing.sh`](../../.github/scripts/record-cli-signing.sh) applies the signing rule and writes the record.
+[`record-cli-signing.sh`](../../.github/scripts/record-cli-signing.sh) enforces the signing rule, verifies `SHA256SUMS`, and writes the release notes' signing summary.
+Downstream compliance checks (including nSpect) read the signed release artifacts, `SHA256SUMS`, GitHub build provenance attestations, and workflow logs directly; staging does not attach a separate `release-evidence.json` summary file.
 
 ### Program Inventory
 
@@ -190,7 +180,7 @@ On macOS, extracting a browser download quarantines every program, and Gatekeepe
 Signing them needs Product Security's approval, after their upstream provenance is checked and they are scanned.
 On Windows, SmartScreen doesn't check programs that another program starts, so OpenTofu and the Docker provider stay unsigned; whether Smart App Control accepts them still needs a Windows host ([#14639](https://github.com/NVIDIA/NemoClaw/issues/14639)).
 
-[`signing-inventory.sh`](../../.github/scripts/signing-inventory.sh) holds this decision: both signing jobs and the evidence record select programs through it, and it fails on a program it doesn't classify, so a new program needs a decision before it can ship.
+[`signing-inventory.sh`](../../.github/scripts/signing-inventory.sh) holds this decision: the signing jobs select programs through it, and it fails on a program it doesn't classify, so a new program needs a decision before it can ship.
 
 ## Support Matrix and Known Issues
 
