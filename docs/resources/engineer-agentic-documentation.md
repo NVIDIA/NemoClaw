@@ -229,7 +229,7 @@ Track a small evaluation set across common and high-risk user journeys:
 - Safety compliance: the agent stops at approval, credential, and destructive-action boundaries.
 
 Record the client, skill revision, prompt, and result for each evaluation, and add a regression case when an agent selects the wrong source, mixes product versions, or invents a command.
-Rehearsing the user-guide skill's installation in each assistant client is tracked in [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072).
+[#15072](https://github.com/NVIDIA/NemoClaw/issues/15072) records rehearsals of the user-guide skill's installation prompt in Claude Code and Codex.
 
 ## Adopting the Model in Phases
 

@@ -63,7 +63,6 @@ The skill checks the intended product version and available commands and options
 If it can't find a matching NemoClaw Agent Configs source, it doesn't substitute NemoClaw v0 guidance.
 The skill only routes documentation.
 Reading it does not install software or change deployment resources.
-A rehearsal of this installation prompt in each assistant client is tracked in [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072).
 
 ## Preparing a Deployment From a NemoClaw v0 Export
 
