@@ -67,8 +67,10 @@ products:
     target: _self
 
 redirects:
+  # The site root opens the NemoClaw Agent Configs (v1) home, published by the v1 branch.
+  # /nemoclaw/v0 and legacy v0 routes keep opening the v0 guides.
   - source: "/nemoclaw"
-    destination: "/nemoclaw/v0/user-guide/openclaw/home"
+    destination: "/nemoclaw/v1/home"
   - source: "/nemoclaw/v0"
     destination: "/nemoclaw/v0/user-guide/openclaw/home"
   # Paths are relative to the site root; subpath prefix matches instances + custom-domain.
@@ -77,15 +79,15 @@ redirects:
   # mis-resolve (see NeMo-Curator fern/docs.yml). :path*.html must follow :path*/index.html rules.
   # https://www.buildwithfern.com/learn/docs/configuration/site-level-settings#redirects-configuration
   - source: "/nemoclaw/index.html"
-    destination: "/nemoclaw/v0/user-guide/openclaw/home"
+    destination: "/nemoclaw/v1/home"
   - source: "/nemoclaw/index"
-    destination: "/nemoclaw/v0/user-guide/openclaw/home"
+    destination: "/nemoclaw/v1/home"
   - source: "/nemoclaw/index/index.html"
-    destination: "/nemoclaw/v0/user-guide/openclaw/home"
+    destination: "/nemoclaw/v1/home"
   - source: "/nemoclaw/index.md"
-    destination: "/nemoclaw/v0/user-guide/openclaw/home.md"
+    destination: "/nemoclaw/v1/home.md"
   - source: "/nemoclaw/index.mdx"
-    destination: "/nemoclaw/v0/user-guide/openclaw/home.mdx"
+    destination: "/nemoclaw/v1/home.mdx"
   - source: "/nemoclaw/latest/index.html"
     destination: "/nemoclaw/v0/user-guide/openclaw/home"
   - source: "/nemoclaw/latest/index"
