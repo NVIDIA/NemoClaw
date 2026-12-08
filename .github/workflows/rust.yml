@@ -59,6 +59,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' && startsWith(github.ref, 'refs/heads/pull-request/') }}
 jobs:
   plan:
+    permissions:
+      actions: read
+      contents: read
+      packages: read
     uses: ./.github/workflows/validation-plan.yml
     with:
       full: ${{ github.event_name != 'pull_request' }}
