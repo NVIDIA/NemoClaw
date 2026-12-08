@@ -26,7 +26,7 @@ export function validatePr(
   });
   if (status.error || status.status !== 0 || status.stdout.length !== 0)
     throw new Error("Commit all changes before publication validation");
-  const baseBranch = process.env.GITHUB_BASE_REF?.trim() || "main";
+  const baseBranch = process.env.GITHUB_BASE_REF?.trim() || "v0";
   const branchCheck = spawnSync("git", ["check-ref-format", `refs/heads/${baseBranch}`], {
     cwd: root,
   });
