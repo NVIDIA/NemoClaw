@@ -64,14 +64,14 @@ FROM node:24.22.1-trixie-slim@sha256:43b9ba1142b8dcf33fa8f922ca1be85714adc444e05
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential=12.12 \
-        ca-certificates=20250419 \
+        ca-certificates=20250419+deb13u1 \
         curl=8.14.1-2+deb13u7 \
         git=1:2.47.3-0+deb13u1 \
-        libssl-dev=3.5.7-1~deb13u3 \
-        libssl3t64=3.5.7-1~deb13u3 \
+        libssl-dev=3.5.10-1~deb13u1 \
+        libssl3t64=3.5.10-1~deb13u1 \
         openssh-server=1:10.0p1-7+deb13u4 \
-        xz-utils=5.8.1-1+deb13u1 \
-        zlib1g-dev=1:1.3.dfsg+really1.3.1-1+b1 \
+        xz-utils=5.8.1-1+deb13u2 \
+        zlib1g-dev=1:1.3.dfsg+really1.3.1-1+deb13u1 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY scripts/security/build-native-security-packages.sh /scripts/security/build-native-security-packages.sh
@@ -128,14 +128,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl=8.14.1-2+deb13u7 \
         git=1:2.47.3-0+deb13u1 \
         gnupg=2.4.7-21+deb13u1 \
-        ca-certificates=20250419 \
+        ca-certificates=20250419+deb13u1 \
         iproute2=6.15.0-1 \
         iptables=1.8.11-2 \
         nftables=1.1.3-1 \
         libcap2-bin=1:2.75-10+deb13u1+b3 \
-        libssl3t64=3.5.7-1~deb13u3 \
-        libc6=2.41-12+deb13u4 \
-        libc-bin=2.41-12+deb13u4 \
+        libssl3t64=3.5.10-1~deb13u1 \
+        libc6=2.41-12+deb13u5 \
+        libc-bin=2.41-12+deb13u5 \
         bsdutils=1:2.41.5-0+deb13u1 \
         login=1:4.16.0-2+really2.41.5-0+deb13u1 \
         mount=2.41.5-0+deb13u1 \
@@ -422,6 +422,8 @@ COPY --chmod=0444 scripts/openclaw-cli-wrapper.sh /usr/local/lib/nemoclaw/opencl
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts
 COPY scripts/lib/patch-bundled-npm-ip-address.mts /scripts/lib/patch-bundled-npm-ip-address.mts
 COPY scripts/lib/patch-bundled-npm-undici.mts /scripts/lib/patch-bundled-npm-undici.mts
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/npm-tar8-migration.mts scripts/lib/managed-tar8.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py scripts/lib/managed-worker-archive.mts scripts/lib/patch-openclaw-archive-ingress.mts scripts/lib/managed-backup-archive.mts scripts/lib/patch-openclaw-backup-archive.mts /scripts/lib/
+COPY scripts/lib/openclaw-tar8-backup-reader.mts scripts/lib/openclaw-tar8-bootstrap.mts scripts/lib/openclaw-tar8-library.mts scripts/lib/openclaw-tar8-migration.mts scripts/lib/openclaw-tar8-worker-reader.mts /scripts/lib/
 COPY scripts/lib/remediate-openclaw-runtime-dependencies.mts /scripts/lib/remediate-openclaw-runtime-dependencies.mts
 COPY scripts/patch-bundled-npm-tar.mts /scripts/patch-bundled-npm-tar.mts
 COPY scripts/lib/reviewed-npm-identity.mts /scripts/lib/reviewed-npm-identity.mts
@@ -443,7 +445,7 @@ RUN node /scripts/upgrade-bundled-npm.mts \
 # registry- and SRI-verified 7.5.21 archive before any npm consumers run.
 # hadolint ignore=DL3059
 RUN node /scripts/patch-bundled-npm-tar.mts \
-    --npm-root /usr/local/lib/node_modules/npm
+    --npm-root /usr/local/lib/node_modules/npm --managed
 
 # npm 12.0.2 contains brace-expansion 5.0.7. Replace only that private
 # package from the reviewed 5.0.9 archive after the complete npm upgrade.
@@ -461,6 +463,8 @@ RUN node /scripts/lib/patch-bundled-npm-ip-address.mts \
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-undici.mts \
     --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 
 # Keep OpenClaw's jiti-generated source cache out of /tmp so provider marker
 # names do not persist in runtime snapshots or leak-scan inputs.
@@ -498,7 +502,7 @@ RUN --mount=type=bind,source=nemoclaw-blueprint/blueprint.yaml,target=/tmp/bluep
     if [ -z "$EXPECTED_INTEGRITY" ]; then \
         echo "Error: OpenClaw ${OPENCLAW_VERSION} has no committed npm integrity pin"; exit 1; \
     fi; \
-    OPENCLAW_LOCK_SHA256=16b8c902f7760658e54ccc697a6ec7dbe38768e3fcd78876e1b8a1fd018c6a21; \
+    OPENCLAW_LOCK_SHA256=bc9df915cace8e19af6c659da59c951d12c6c460c2dec5c9d4d27f7b6086f349; \
     ACTUAL_OPENCLAW_LOCK_SHA256="$(sha256sum /usr/local/lib/nemoclaw/openclaw-runtime/package-lock.json | awk '{print $1}')"; \
     [ "$ACTUAL_OPENCLAW_LOCK_SHA256" = "$OPENCLAW_LOCK_SHA256" ] \
         || { echo "Error: OpenClaw lock SHA-256 mismatch (expected $OPENCLAW_LOCK_SHA256, found $ACTUAL_OPENCLAW_LOCK_SHA256)"; exit 1; }; \
@@ -519,11 +523,13 @@ RUN --mount=type=bind,source=nemoclaw-blueprint/blueprint.yaml,target=/tmp/bluep
         --lockfile /usr/local/lib/nemoclaw/openclaw-runtime/package-lock.json \
         --install-root /usr/local/lib/nemoclaw/openclaw-runtime \
         --label "OpenClaw ${OPENCLAW_VERSION}"; \
+    node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/npm; \
     node /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/openclaw/scripts/postinstall-bundled-plugins.mjs; \
     mkdir -p /usr/local/lib/node_modules; \
     ln -s /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/openclaw /usr/local/lib/node_modules/openclaw; \
     ln -s /usr/local/lib/nemoclaw/openclaw-runtime/node_modules/.bin/openclaw /usr/local/bin/openclaw; \
     OPENCLAW_RECIPE='locked-ci+reviewed-lifecycle-v2'; \
+    node /scripts/lib/patch-openclaw-archive-ingress.mts /usr/local/lib/node_modules/openclaw/dist "$OPENCLAW_VERSION"; \
     OPENCLAW_INSTALLED_VERSION="$(openclaw --version 2>/dev/null | awk '{print $2}')" \
     && if [ "$OPENCLAW_INSTALLED_VERSION" != "$OPENCLAW_VERSION" ]; then \
         echo "Error: Installed OpenClaw ${OPENCLAW_INSTALLED_VERSION:-unknown} does not match reviewed target ${OPENCLAW_VERSION}"; exit 1; \
@@ -676,3 +682,7 @@ RUN { \
     && /usr/bin/setpriv --reuid=sandbox --regid=sandbox --init-groups -- env HOME=/sandbox bash -lc 'command -v brew' | grep -qx /usr/local/bin/brew \
     && /usr/bin/setpriv --reuid=sandbox --regid=sandbox --init-groups -- env HOME=/sandbox bash -lc 'brew --prefix' | grep -qx /home/linuxbrew/.linuxbrew \
     && /usr/bin/setpriv --reuid=sandbox --regid=sandbox --init-groups -- env HOME=/sandbox bash -lc "case \":\${PATH}:\" in *:/home/linuxbrew/.linuxbrew/bin:*) exit 0 ;; *) exit 1 ;; esac"
+
+# Install the same backup hooks used when the managed image refreshes OpenClaw.
+RUN --mount=type=bind,source=scripts/lib/openclaw-backup,target=/tmp/openclaw-backup \
+    python3 -I /tmp/openclaw-backup/patch.py /usr/local/lib/node_modules/openclaw/dist

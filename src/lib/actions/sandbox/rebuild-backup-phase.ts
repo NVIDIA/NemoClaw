@@ -16,7 +16,11 @@ import type { SandboxMessagingPlan } from "../../messaging";
 import { resolveDockerSnapshotRecreateGpuDevice } from "../../onboard/runtime-provider/snapshot";
 import { secureTempFile } from "../../onboard/temp-files";
 import { readRebuildPolicyHandoff, writeRebuildPolicyHandoff } from "../../state/sandbox";
-import { captureRecordedSandboxBasePolicy } from "../../policy";
+import {
+  captureRecordedSandboxBasePolicy,
+  describeRebuildPolicyConflicts,
+  narrowRetainedRebuildPolicy,
+} from "../../policy";
 import { isSandboxPolicyCredentialFree } from "../../policy/sandbox-policy-validation";
 import type { RebuildBail, RebuildLog } from "./rebuild-credential-preflight";
 import { backupSandboxStateForRebuild, type RebuildSandboxEntry } from "./rebuild-flow-helpers";
@@ -35,6 +39,8 @@ import {
   type OpenClawPostRestoreDoctorWindow,
 } from "./runtime/openclaw-lifecycle";
 import type { PreparedStoppedNativeState } from "../../state/state-directory-restore";
+
+export { describeRebuildPolicyConflicts };
 
 export {
   clearRebuildMcpHandoff,
@@ -188,6 +194,7 @@ export async function captureRebuildPolicyDocument(
   sandboxName: string,
   gatewayName: string,
   runtimeSelection?: OpenShellRuntimeSelection,
+  agentName?: string | null,
 ): Promise<string> {
   let policy: string;
   try {
@@ -219,6 +226,10 @@ export async function captureRebuildPolicyDocument(
       `Cannot prepare a rebuild policy handoff for sandbox '${sandboxName}' because its live OpenShell policy contains a literal credential value. Replace literal credentials with supported OpenShell credential bindings or resolver placeholders, then retry the rebuild.`,
     );
   }
+  // An older release can leave a policy the current OpenShell refuses at
+  // create (#14323). Stop here, before the old sandbox is deleted.
+  const conflict = describeRebuildPolicyConflicts(sandboxName, policy, agentName);
+  if (conflict) throw new Error(`${conflict} No sandbox resources were removed.`);
   return policy;
 }
 
@@ -244,6 +255,7 @@ export async function runRebuildBackupPhase(
           input.sandboxName,
           input.gatewayName,
           input.runtimeSelection,
+          input.sandboxEntry.agent,
         );
   let sourceBackupWindow: OpenClawPostRestoreDoctorWindow | null = null;
   input.stoppedNativeState?.assertCurrent();
@@ -315,11 +327,40 @@ export async function runRebuildBackupPhase(
       );
     }
     if (retainedPolicy && backupManifest && retainedHandoff) {
+      const conflict = describeRebuildPolicyConflicts(
+        input.sandboxName,
+        retainedPolicy,
+        input.sandboxEntry.agent,
+      );
+      if (conflict) {
+        const narrowed = input.staleRecovery
+          ? narrowRetainedRebuildPolicy(retainedPolicy, input.sandboxEntry.agent)
+          : null;
+        if (!narrowed) {
+          return input.bail(
+            input.staleRecovery
+              ? `The retained policy has incompatible TLS routes that NemoClaw cannot safely narrow. The source sandbox is absent. Keep the backup at '${backupManifest.backupPath}'. Create a fresh sandbox under a new name and recover required data from the backup.`
+              : `${conflict} No sandbox resources were removed.`,
+          );
+        }
+        try {
+          backupManifest = writeRebuildPolicyHandoff(backupManifest, narrowed.policy, {
+            retainPreviousFile: true,
+          });
+        } catch (error) {
+          return input.bail(
+            `Cannot retain a narrowed replacement policy: ${error instanceof Error ? error.message : String(error)} The original policy remains in '${backupManifest.backupPath}'.`,
+          );
+        }
+        console.log(
+          `  The source sandbox is absent. Rebuild will omit conflicting preset entries for ${narrowed.removedPresets.join(", ")} from its replacement policy. The original policy remains in '${backupManifest.backupPath}'.`,
+        );
+      }
       transferSourceWindow = true;
       return {
         backupManifest,
         policySourcePath: fs.realpathSync(
-          path.join(backupManifest.backupPath, retainedHandoff.file),
+          path.join(backupManifest.backupPath, backupManifest.rebuildPolicyHandoff!.file),
         ),
         ...(sourceBackupWindow ? { sourceOpenClawDoctorWindow: sourceBackupWindow } : {}),
       };
@@ -330,6 +371,7 @@ export async function runRebuildBackupPhase(
         input.sandboxName,
         input.gatewayName,
         input.runtimeSelection,
+        input.sandboxEntry.agent,
       ));
     if (backupManifest && !retainedPolicy) {
       try {

@@ -6,14 +6,14 @@ import {
   DGX_STATION_DISPATCH_AUDIENCE,
   DGX_STATION_DISPATCH_TARGET,
   parseDgxStationDispatchRequest,
-} from "./jetson-dispatch-contract.mts";
+} from "./dispatch-contract.mts";
 import {
   createGitHubOidcTokenProvider,
   dispatcherBaseUrl,
   dispatcherRequest,
   runDispatchClient,
   printableDispatchError,
-} from "./jetson-dispatch-client.mts";
+} from "./dispatch-client.mts";
 
 export function dgxStationDispatchRequestFromEnvironment(
   environment: NodeJS.ProcessEnv = process.env,

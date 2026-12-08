@@ -24,14 +24,14 @@ ARG NEMOCLAW_CORPORATE_CA_B64
 # hadolint ignore=DL4006
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential=12.12 \
-        ca-certificates=20250419 \
+        ca-certificates=20250419+deb13u1 \
         curl=8.14.1-2+deb13u7 \
         git=1:2.47.3-0+deb13u1 \
-        libssl-dev=3.5.7-1~deb13u3 \
-        libssl3t64=3.5.7-1~deb13u3 \
+        libssl-dev=3.5.10-1~deb13u1 \
+        libssl3t64=3.5.10-1~deb13u1 \
         openssh-server=1:10.0p1-7+deb13u4 \
-        xz-utils=5.8.1-1+deb13u1 \
-        zlib1g-dev=1:1.3.dfsg+really1.3.1-1+b1 \
+        xz-utils=5.8.1-1+deb13u2 \
+        zlib1g-dev=1:1.3.dfsg+really1.3.1-1+deb13u1 \
     && if [ -n "${NEMOCLAW_CORPORATE_CA_B64:-}" ]; then \
         install -d -o root -g root -m 0755 /usr/local/share/nemoclaw /usr/local/share/ca-certificates; \
         { printf '%s' "${NEMOCLAW_CORPORATE_CA_B64}" | base64 --decode > /usr/local/share/nemoclaw/corporate-ca.pem 2>/dev/null \
@@ -83,6 +83,7 @@ COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts
 COPY scripts/lib/bundled-npm-package.mts /scripts/lib/bundled-npm-package.mts
 COPY scripts/patch-bundled-npm-brace-expansion.mts /scripts/patch-bundled-npm-brace-expansion.mts
 COPY scripts/lib/patch-bundled-npm-ip-address.mts scripts/lib/patch-bundled-npm-undici.mts /scripts/lib/
+COPY scripts/lib/patch-npm-archive-ingress.mts scripts/lib/npm-tar8-migration.mts scripts/lib/managed-tar8.mts scripts/lib/managed-archive.mts scripts/lib/validate-managed-archive.py /scripts/lib/
 COPY scripts/patch-bundled-npm-tar.mts /scripts/patch-bundled-npm-tar.mts
 COPY scripts/lib/reviewed-npm-audit.mts /scripts/lib/reviewed-npm-audit.mts
 COPY scripts/lib/reviewed-npm-identity.mts /scripts/lib/reviewed-npm-identity.mts
@@ -103,14 +104,14 @@ RUN --mount=type=bind,source=scripts/security/security-package-inventory.mts,tar
         python3=3.13.5-1 \
         curl=8.14.1-2+deb13u7 \
         git=1:2.47.3-0+deb13u1 \
-        ca-certificates=20250419 \
+        ca-certificates=20250419+deb13u1 \
         iproute2=6.15.0-1 \
         iptables=1.8.11-2 \
         nftables=1.1.3-1 \
         libcap2-bin=1:2.75-10+deb13u1+b3 \
-        libssl3t64=3.5.7-1~deb13u3 \
-        libc6=2.41-12+deb13u4 \
-        libc-bin=2.41-12+deb13u4 \
+        libssl3t64=3.5.10-1~deb13u1 \
+        libc6=2.41-12+deb13u5 \
+        libc-bin=2.41-12+deb13u5 \
         bsdutils=1:2.41.5-0+deb13u1 \
         login=1:4.16.0-2+really2.41.5-0+deb13u1 \
         mount=2.41.5-0+deb13u1 \
@@ -256,10 +257,10 @@ RUN node /scripts/upgrade-bundled-npm.mts \
     --npm-root /usr/local/lib/node_modules/npm
 
 # npm 12.0.2 restores affected tar 7.5.19. Replace it from the
-# registry- and SRI-verified 7.5.21 archive before any npm consumers run.
+# registry- and SRI-verified 8.1.0 archive before any npm consumers run.
 # hadolint ignore=DL3059
 RUN node /scripts/patch-bundled-npm-tar.mts \
-    --npm-root /usr/local/lib/node_modules/npm
+    --npm-root /usr/local/lib/node_modules/npm --managed
 
 # Replace npm 12.0.2's private brace-expansion 5.0.7 package with the
 # registry- and SRI-pinned 5.0.9 release.
@@ -275,6 +276,8 @@ RUN node /scripts/lib/patch-bundled-npm-ip-address.mts \
 # hadolint ignore=DL3059
 RUN node /scripts/lib/patch-bundled-npm-undici.mts \
     --npm-root /usr/local/lib/node_modules/npm
+# hadolint ignore=DL3059
+RUN node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm
 
 # setpriv runtime contract for sandbox privilege separation.
 RUN test -x /usr/bin/setpriv \

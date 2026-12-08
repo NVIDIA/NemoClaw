@@ -67,7 +67,6 @@ export function manualPrDispatchFixture(baseTargets = "sandbox-operations") {
     cleanupObligation: "Remove fixture-owned resources",
     costBounds: "Fake service; no external cost",
     inferenceMode: "mock",
-    allowJetsonDispatch: false,
     includeStagingBrevLaunchable: false,
   };
   state.identities["manualE2E.authorization.candidate-dispatch"] = JSON.stringify({
@@ -113,7 +112,6 @@ if (args[0] === 'workflow' && args[1] === 'run') {
   assert.equal(context.workflowSha, fields.workflow_sha);
   assert.equal(context.jobs, fields.jobs);
   assert.equal(context.targets, fields.targets);
-  assert.equal(String(context.allowJetsonDispatch), fields.allow_jetson_dispatch);
   assert.equal(String(context.includeStagingBrevLaunchable), fields.include_staging_brev_launchable);
   assert.equal(context.inferenceMode, fields.inference_mode);
   assert.equal(context.budgetKey, operation.budget);
@@ -169,7 +167,6 @@ if (args[0] === 'workflow' && args[1] === 'run') {
     HEAD_OWNER_TYPE: "Organization",
     E2E_JOBS: "",
     E2E_TARGETS: "sandbox-operations",
-    ALLOW_JETSON_DISPATCH: "false",
     INCLUDE_STAGING_BREV_LAUNCHABLE: "false",
     E2E_CANDIDATE_BUDGET: "candidate-dispatch",
     E2E_BASE_BUDGET: "base-comparison",

@@ -127,7 +127,14 @@ export class OpenShellClient { static connect() { return transport; } }
         const artifactFilename = "nvidia-openshell-sdk-0.0.106.tgz";
         execFileSync(
           "tar",
-          ["-czf", path.join(artifactDirectory, artifactFilename), "-C", archiveStaging, "package"],
+          [
+            "--format=ustar",
+            "-czf",
+            path.join(artifactDirectory, artifactFilename),
+            "-C",
+            archiveStaging,
+            "package",
+          ],
           { stdio: "pipe" },
         );
         const archive = fs.readFileSync(path.join(artifactDirectory, artifactFilename));
@@ -140,6 +147,7 @@ export class OpenShellClient { static connect() { return transport; } }
         execFileSync(
           "tar",
           [
+            "--format=ustar",
             "-czf",
             path.join(artifactDirectory, replacementFilename),
             "-C",
@@ -158,7 +166,7 @@ export class OpenShellClient { static connect() { return transport; } }
           JSON.stringify({
             archiveGraphId: "action-fixture",
             archivePackages: [],
-            archiveTarVersion: "7.5.21",
+            archiveTarVersion: "8.1.0",
             artifactDirectory: "artifacts/reviewed-npm-audit",
             exceptionFile: "ci/npm-audit-exceptions.json",
             lockedGraphs: [],
