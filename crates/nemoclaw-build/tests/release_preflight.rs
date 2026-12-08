@@ -401,6 +401,57 @@ fn nothing_is_signed_packaged_or_staged_until_the_preflight_passes() {
     }
 }
 
+#[test]
+fn only_a_final_stable_tag_promotes_after_its_gates_pass() {
+    let vars = [
+        ("RELEASE_SIGNING", "darwin_arm64 windows_amd64"),
+        ("MACOS_INSTALLER_SIGNING", "true"),
+    ];
+    // Release candidates stage internally and assess privately; they never
+    // run assess, promote, attest, or release.
+    for rebuild in [false, true] {
+        let rc = results(&vars, "v0.1.1-rc.1", rebuild, |_| "success");
+        assert_eq!(rc["stage"], "success");
+        assert_eq!(rc["candidate-security"], "success");
+        for job in ["assess", "promote", "attest", "release"] {
+            assert_eq!(
+                rc[job], "skipped",
+                "RC tag must skip {job} (rebuild={rebuild})"
+            );
+        }
+    }
+    // A final tag whose gates in assess fail must never promote, attest, or publish.
+    let blocked = results(&vars, "v0.1.1", false, |job| {
+        if job == "assess" {
+            "failure"
+        } else {
+            "success"
+        }
+    });
+    assert_eq!(blocked["stage"], "success");
+    assert_eq!(blocked["assess"], "failure");
+    for job in ["promote", "attest", "release"] {
+        assert_eq!(blocked[job], "skipped", "failed assess must skip {job}");
+    }
+    // A final tag whose promotion fails must not attest or publish.
+    let promote_failed = results(&vars, "v0.1.1", false, |job| {
+        if job == "promote" {
+            "failure"
+        } else {
+            "success"
+        }
+    });
+    assert_eq!(promote_failed["promote"], "failure");
+    assert_eq!(promote_failed["attest"], "skipped");
+    assert_eq!(promote_failed["release"], "skipped");
+    // Once assess and promote succeed on a final tag, attest and release run.
+    let final_ok = results(&vars, "v0.1.1", false, |_| "success");
+    assert_eq!(final_ok["candidate-security"], "skipped");
+    for job in ["stage", "assess", "promote", "attest", "release"] {
+        assert_eq!(final_ok[job], "success", "final tag should run {job}");
+    }
+}
+
 /// What GitHub decides for each job of the release workflow: `skipped`, or for
 /// a job that runs, the result `ended` gives it.
 fn results(
