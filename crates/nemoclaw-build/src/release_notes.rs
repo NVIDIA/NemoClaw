@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //! The support section that opens each release's notes: what the release
-//! ships, what has run it, and where its known issues are.
+//! ships, what has run it, and where its known issues are. A final release
+//! also needs its entry in the documentation's release notes.
 use crate::docs;
-use pulldown_cmark::{Event, LinkType, Tag};
+use pulldown_cmark::{Event, HeadingLevel, LinkType, Tag, TagEnd};
 use std::{fs, path::Path};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -12,12 +13,15 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const SOURCE: &str = ".github/RELEASE_SUPPORT.md";
 /// The known issues, which the section must link.
 const LIMITS: &str = "docs/resources/limits.md";
+/// The documentation's release notes: an overview and one dated
+/// `YYYY-MM-DD.md` file for each release date.
+const CHANGELOG: &str = "docs/changelog";
 
 /// Render the support section for the release of `tag` from `root`, a
 /// checkout of its tagged revision. Comments are dropped, and each repository
 /// link points at the tag once its file and anchor exist there, so readers
 /// open the guides of the release they install. The section must hold a table
-/// and link Current Limits.
+/// and link Current Limits, and a final release needs its changelog entry.
 pub fn support(root: &Path, tag: &str) -> Result<String> {
     // The tag becomes a path segment of every repository link.
     if tag.len() < 2
@@ -29,6 +33,10 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
         return Err(format!("not a release tag: {tag}").into());
     }
     let root = root.canonicalize()?;
+    // Release candidates precede their entry, which merges before the final tag.
+    if !tag.contains('-') {
+        changelog_entry(&root, tag)?;
+    }
     let source = docs::local_path(&root, &root.join(SOURCE))?;
     let text = fs::read_to_string(&source)?;
     let limits = format!("https://github.com/NVIDIA/NemoClaw/blob/{tag}/{LIMITS}");
@@ -83,6 +91,52 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
         return Err(format!("{SOURCE}: link {LIMITS} for the release's known issues").into());
     }
     Ok(format!("{}\n", rendered.trim()))
+}
+
+/// Require exactly one `## <tag>` heading across the dated changelog entries.
+fn changelog_entry(root: &Path, tag: &str) -> Result<()> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(root.join(CHANGELOG))? {
+        let path = entry?.path();
+        if path.extension().is_none_or(|ext| ext != "md")
+            || path.file_name().is_some_and(|name| name == "overview.md")
+        {
+            continue;
+        }
+        let text = fs::read_to_string(&path)?;
+        let mut heading = None;
+        for event in docs::parser(&text) {
+            match event {
+                Event::Start(Tag::Heading {
+                    level: HeadingLevel::H2,
+                    ..
+                }) => heading = Some(String::new()),
+                Event::Text(t) | Event::Code(t) => {
+                    if let Some(heading) = &mut heading {
+                        heading.push_str(&t);
+                    }
+                }
+                Event::End(TagEnd::Heading(HeadingLevel::H2))
+                    if heading.take().is_some_and(|h| h.trim() == tag) =>
+                {
+                    entries.push(path.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    match entries.len() {
+        1 => Ok(()),
+        0 => Err(format!(
+            "{tag} has no release notes entry: add `## {tag}` to {CHANGELOG}/YYYY-MM-DD.md before the final tag"
+        )
+        .into()),
+        _ => Err(format!(
+            "{tag} has {} release notes entries in {CHANGELOG}; keep one `## {tag}` heading",
+            entries.len()
+        )
+        .into()),
+    }
 }
 
 /// Require a release's notes to carry the section that [`support`] rendered.

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Staging copies the support section into each release's notes with its
 //! repository links at the release tag, and publication requires the draft
-//! to carry it.
+//! to carry it. A final release also needs its entry in the documentation's
+//! release notes.
 #![cfg(feature = "sdk")]
 use std::{
     fs,
@@ -11,6 +12,8 @@ use std::{
 };
 
 const TAG: &str = "v0.1.0";
+/// The documentation's release notes entry for [`TAG`].
+const ENTRY: &str = "docs/changelog/2026-11-30.md";
 
 const SECTION: &str = "<!-- SPDX-License-Identifier: Apache-2.0 -->
 
@@ -38,6 +41,8 @@ fn checkout(section: &str) -> tempfile::TempDir {
         ),
         ("docs/resources/limits.md", "# Current Limits\n"),
         (".github/RELEASE_SUPPORT.md", section),
+        ("docs/changelog/overview.md", "# Release Notes\n"),
+        (ENTRY, "## v0.1.0\n\n- Ships agent configs.\n"),
     ] {
         let path = root.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -145,6 +150,44 @@ fn publication_requires_the_draft_to_carry_the_tags_section() {
         let output = release_notes(root.path(), TAG, Some(&body));
         assert!(!output.status.success(), "{stale}");
     }
+}
+
+#[test]
+fn a_final_release_needs_exactly_one_release_notes_entry() {
+    let missing = checkout(SECTION);
+    fs::remove_file(missing.path().join(ENTRY)).unwrap();
+    // A heading that isn't in a dated entry, or isn't a heading, doesn't count.
+    fs::write(
+        missing.path().join("docs/changelog/overview.md"),
+        "# Release Notes\n\n## v0.1.0\n",
+    )
+    .unwrap();
+    fs::write(
+        missing.path().join("docs/changelog/2026-12-01.md"),
+        "## v0.1.1\n\n```\n## v0.1.0\n```\n",
+    )
+    .unwrap();
+    let duplicated = checkout(SECTION);
+    fs::write(
+        duplicated.path().join("docs/changelog/2026-12-01.md"),
+        "## v0.1.0\n\n- Again.\n",
+    )
+    .unwrap();
+    for root in [&missing, &duplicated] {
+        let output = release_notes(root.path(), TAG, None);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("## v0.1.0"), "{stderr}");
+        assert!(stderr.contains("docs/changelog"), "{stderr}");
+    }
+}
+
+#[test]
+fn a_release_candidate_needs_no_release_notes_entry_yet() {
+    let root = checkout(SECTION);
+    fs::remove_file(root.path().join(ENTRY)).unwrap();
+    assert!(rendered(root.path(), "v0.1.0-rc.1").contains("/blob/v0.1.0-rc.1/"));
 }
 
 #[test]
