@@ -46,9 +46,11 @@ pub(crate) fn verifies(digest: &str, value: &str) -> bool {
 }
 
 /// The value of the variable `name`, as the provider resolves a registration's
-/// credential: from its own environment, and only when set and not empty.
+/// credential: from its own environment (`NAME`, or the file `NAME_FILE`
+/// points to), and only when set and not empty.
 fn current(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+    use nemoclaw_backend::Secrets as _;
+    nemoclaw_backend::EnvironmentSecrets.resolve(name).ok()
 }
 
 /// Whether a registration takes its credential from the variable it names,

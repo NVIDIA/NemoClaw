@@ -88,7 +88,8 @@ pub(crate) async fn run<R: AsyncRead + Unpin>(
             let document = document(output, tokio::io::empty(), cancel).await?;
             *read = Some(document.clone());
             Ok(saved_document(output.clone(), &document, |name| {
-                std::env::var(name).is_ok_and(|value| !value.is_empty())
+                use nemoclaw_sdk::Secrets as _;
+                nemoclaw_sdk::EnvironmentSecrets.resolve(name).is_ok()
             }))
         } else {
             Ok(CommandResult::Authored {

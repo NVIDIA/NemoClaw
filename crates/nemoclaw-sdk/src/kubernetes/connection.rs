@@ -19,7 +19,7 @@ use tokio_util::task::AbortOnDropHandle;
 pub struct Connection {
     endpoint: String,
     environment: BTreeMap<String, String>,
-    _forward: AbortOnDropHandle<()>,
+    _forward: Option<AbortOnDropHandle<()>>,
 }
 
 impl Connection {
@@ -31,10 +31,21 @@ impl Connection {
         Self {
             endpoint,
             environment,
-            _forward: forward,
+            _forward: Some(forward),
         }
     }
-    /// The loopback HTTPS endpoint the gateway answers on.
+    /// A direct in-cluster connection to the gateway's ClusterIP Service,
+    /// without a local listener or `pods/portforward` tunnel.
+    pub(super) fn direct(endpoint: String, environment: BTreeMap<String, String>) -> Self {
+        Self {
+            endpoint,
+            environment,
+            _forward: None,
+        }
+    }
+    /// The HTTPS endpoint the gateway answers on: a loopback forward when
+    /// running outside the cluster, or the gateway's in-cluster Service DNS
+    /// name when running in a pod.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }

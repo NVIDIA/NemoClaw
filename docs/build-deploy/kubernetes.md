@@ -147,7 +147,24 @@ To authenticate through the issuer, follow these steps:
      --from-file=ca.crt=/path/to/issuer-ca.pem
    ```
 
-2. Before each plan, apply, or destroy, and whenever the token expires, get an access token for the audience from your identity provider, and put it in the variable that `token.env` names, such as with `export NEMOCLAW_GATEWAY_TOKEN="$(REPLACE_WITH_TOKEN_COMMAND)"`.
+2. Before each plan, apply, or destroy, and whenever the token expires, get an access token for the audience from your identity provider, and put it in the variable that `token.env` names (or write it to a file whose path is in `${token.env}_FILE`, such as `NEMOCLAW_GATEWAY_TOKEN_FILE`).
+   For an identity provider that issues machine tokens with OAuth 2.0 `client_credentials` (using `curl` and `jq`, with `OIDC_TOKEN_ENDPOINT`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE` set in the shell):
+
+   ```sh
+   NEMOCLAW_GATEWAY_TOKEN="$(
+     curl --fail-with-body -sS -X POST "$OIDC_TOKEN_ENDPOINT" \
+       -H 'Content-Type: application/x-www-form-urlencoded' \
+       -K - <<EOF | jq -er '.access_token'
+   data-urlencode = "grant_type=client_credentials"
+   data-urlencode = "client_id=${OIDC_CLIENT_ID}"
+   data-urlencode = "client_secret=${OIDC_CLIENT_SECRET}"
+   data-urlencode = "audience=${OIDC_AUDIENCE}"
+   EOF
+   )"
+   export NEMOCLAW_GATEWAY_TOKEN
+   ```
+
+   Adjust the `audience` or `scope` parameter to match your identity provider's token endpoint; passing `-K -` keeps the client secret off the command line.
    NemoClaw runs no sign-in flow and stores no token, and a token of only whitespace fails with `the variable token.env names holds no OIDC token`.
    Use a token that stays valid for the whole command, which for a first apply can include Helm's 600-second wait, because NemoClaw reads it once per command and never refreshes it.
 
@@ -336,8 +353,6 @@ To run NemoClaw in a pod, follow these steps:
      - {apiGroups: [batch], resources: [jobs], verbs: [get, watch, create, delete]}
      - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, create, delete]}
      - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, create, delete]}
-     # The OpenTofu providers' port forwards; the WebSocket upgrade also needs create.
-     - {apiGroups: [""], resources: [pods/portforward], verbs: [get, create]}
      # Granted by the chart's Roles.
      - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, patch, delete]}
      - {apiGroups: [""], resources: [events], verbs: [get, list, watch]}
@@ -347,7 +362,9 @@ To run NemoClaw in a pod, follow these steps:
    ```
 
 4. Bind the ClusterRole with a ClusterRoleBinding, and the Role with a RoleBinding in the namespace, both to the service account.
-5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and the variables that the document's references name.
+5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and the credentials that the document's references name.
+   When `kubeconfig` is omitted, NemoClaw dials the managed gateway's ClusterIP Service (`https://<release>.<namespace>.svc.cluster.local:8080`) directly instead of opening a port-forward tunnel, so the Role does not need `pods/portforward`.
+   Supply each credential either directly in `NAME` or from a mounted Secret or projected volume file by setting `NAME_FILE` to that file's path ([Credential Resolution](../reference/cli.md#credential-resolution)).
 
 These rules cover plan, a first apply, export, and destroy with `workspace_mode: shared`, which NemoClaw sets, and OpenShell's default supervisor topology, but not what the chart's Roles and PodDisruptionBudget need with `supervisor_topology: gateway`.
 They grant no `patch` or `update` on the chart's StatefulSets, Deployments, Services, or ConfigMaps, so if an apply that upgrades the gateway's release, such as after a `resources` or `spec.gateway.config` change, fails with a permission error, add those verbs to the Role.
@@ -390,13 +407,13 @@ To change one of them before any apply, plan again with a new state directory, a
 
 From the directory holding `deployment.yaml`, follow these steps:
 
-1. Set the variables that the document names, such as these for the example without a client certificate:
+1. Set the variables that the document names, such as these for the example without a client certificate (use the OAuth 2.0 `client_credentials` request in [Authenticating Through an Existing OIDC Issuer](#authenticating-through-an-existing-oidc-issuer) to populate `GATEWAY_TOKEN`, or set `GATEWAY_TOKEN_FILE` and `INFERENCE_API_KEY_FILE` to mounted secret files):
 
    ```sh
-   export GATEWAY_TOKEN="$(REPLACE_WITH_TOKEN_COMMAND)"
    export GATEWAY_CA="$PWD/gateway-ca.pem"
    export NEMOCLAW_AGENT_IMAGE_METADATA="$PWD/openclaw.metadata.json"
-   export INFERENCE_API_KEY="$(REPLACE_WITH_KEY_COMMAND)"
+   export GATEWAY_TOKEN_FILE="/run/secrets/gateway-token"
+   export INFERENCE_API_KEY_FILE="/run/secrets/inference-api-key"
    ```
 
    Plan and apply ask for an unset variable that they read, and with `--non-interactive` fail instead ([Credential Resolution](../reference/cli.md#credential-resolution)).

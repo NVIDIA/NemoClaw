@@ -466,9 +466,10 @@ impl Operations {
         self.read(spec, prior).await
     }
 
-    /// Open a connection to the running gateway for one command: forward a
-    /// free loopback port to the gateway pod, and supply its client
-    /// certificate and a development token.
+    /// Open a connection to the running gateway for one command: supply its
+    /// client certificate and token, and either dial its ClusterIP Service
+    /// directly when running in a pod (no kubeconfig) or forward a free
+    /// loopback port to the gateway pod when running outside the cluster.
     pub async fn connect(&self, spec: &Spec) -> Result<Connection, Error> {
         let (authentication, material) = self.read_auth(spec, false).await?;
         if authentication.running != Some(true) {
@@ -482,18 +483,6 @@ impl Operations {
             .into());
         }
         let target = self.target(spec)?;
-        // Each provider process connects on its own, so each takes a free
-        // loopback port, also when expose publishes the gateway elsewhere for
-        // other clients. The gateway certificate always names 127.0.0.1, not
-        // the port.
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .map_err(|_| ObservationError::Transport)?;
-        let port = listener
-            .local_addr()
-            .map_err(|_| ObservationError::Transport)?
-            .port();
-        let endpoint = format!("https://127.0.0.1:{port}");
         let directory = self.state.join("client");
         super::receipt::private_directory(&directory)?;
         let secret = self
@@ -525,7 +514,8 @@ impl Operations {
             environment.insert(name.to_owned(), path.to_string_lossy().into_owned());
         }
         // A development token is signed here; an existing issuer's token
-        // comes from the variable token.env names, refreshed by its tooling.
+        // comes from the variable token.env names (or `{token.env}_FILE`),
+        // refreshed by its tooling.
         let authentication = &target.authentication;
         let token = match authentication.profile {
             crate::config::KubernetesAuthenticationProfile::Development => {
@@ -535,13 +525,41 @@ impl Operations {
             crate::config::KubernetesAuthenticationProfile::Oidc => authentication
                 .token
                 .as_ref()
-                .and_then(|token| std::env::var(&token.env).ok())
+                .and_then(|token| {
+                    use nemoclaw_backend::Secrets as _;
+                    nemoclaw_backend::EnvironmentSecrets
+                        .resolve(&token.env)
+                        .ok()
+                })
                 .filter(|token| !token.trim().is_empty())
                 .ok_or(ObservationError::Backend(
                     "the variable token.env names holds no OIDC token; obtain one from your identity provider",
                 ))?,
         };
         environment.insert(super::TOKEN_ENV.to_owned(), token);
+        // Without a kubeconfig, NemoClaw runs inside the cluster and reaches
+        // the gateway directly through its ClusterIP Service DNS name, whose
+        // server certificate always lists `<name>.<namespace>.svc.cluster.local`.
+        // Avoiding port-forward removes the need for `pods/portforward` RBAC.
+        if target.kubeconfig.is_none() {
+            let endpoint = format!(
+                "https://{}.{}.svc.cluster.local:{GATEWAY_PORT}",
+                spec.name, target.namespace
+            );
+            return Ok(Connection::direct(endpoint, environment));
+        }
+        // Each provider process connects on its own, so each takes a free
+        // loopback port, also when expose publishes the gateway elsewhere for
+        // other clients. The gateway certificate always names 127.0.0.1, not
+        // the port.
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .map_err(|_| ObservationError::Transport)?;
+        let port = listener
+            .local_addr()
+            .map_err(|_| ObservationError::Transport)?
+            .port();
+        let endpoint = format!("https://127.0.0.1:{port}");
         let pods: kube::Api<k8s_openapi::api::core::v1::Pod> =
             kube::Api::namespaced(self.client.clone(), &target.namespace);
         // The chart runs one gateway replica, named after the release.

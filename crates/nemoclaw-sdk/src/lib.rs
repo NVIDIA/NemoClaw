@@ -51,7 +51,7 @@ pub fn documentation_url(path: &str) -> String {
         format!("https://github.com/NVIDIA/NemoClaw/blob/{revision}/{path}")
     }
 }
-pub use nemoclaw_backend::{EnvironmentSecrets, Secrets};
+pub use nemoclaw_backend::{EnvironmentSecrets, Secrets, resolve_env_or_file};
 pub use nemoclaw_tofu::shape as hcl_schema;
 mod gateway_observation;
 #[doc(hidden)]

@@ -287,3 +287,43 @@ async fn an_oidc_connection_without_its_token_names_tokenenv() {
         );
     }
 }
+
+/// Without a kubeconfig, NemoClaw runs inside the cluster and dials the
+/// gateway's ClusterIP Service directly instead of opening a loopback port or
+/// calling `pods/portforward`.
+#[tokio::test]
+async fn an_in_cluster_connection_dials_the_gateway_service_directly_without_port_forward() {
+    for target_kind in ["kubernetes", "openshift"] {
+        let in_cluster = |kind: &str| -> Spec {
+            serde_json::from_value(json!({
+                "layout": 1, "kind": kind, "name": NAME, "owner": OWNER,
+                "generation": "0123456789abcdef0123456789abcdef",
+                "settings": {
+                    "target": {target_kind: {
+                        "namespace": "agents",
+                        "authentication": {"profile": "development"}
+                    }}
+                }
+            }))
+            .unwrap()
+        };
+        let objects = Objects::default();
+        let directory = tempfile::tempdir().unwrap();
+        let (_fixture, operations) = running(&objects, directory.path(), in_cluster).await;
+        let connection = operations.connect(&in_cluster(GATEWAY_KIND)).await.unwrap();
+        assert_eq!(
+            connection.endpoint(),
+            format!("https://{NAME}.agents.svc.cluster.local:8080"),
+            "{target_kind} in-cluster runs must target the gateway ClusterIP Service"
+        );
+        let environment = connection.environment();
+        assert_eq!(environment.len(), 4);
+        assert!(environment.contains_key(TOKEN_ENV));
+        for name in [CA_ENV, CERT_ENV, KEY_ENV] {
+            assert!(
+                Path::new(&environment[name]).exists(),
+                "{target_kind} must write {name}"
+            );
+        }
+    }
+}
