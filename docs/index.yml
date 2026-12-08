@@ -430,7 +430,7 @@ navigation:
               - link: "Discord"
                 href: https://discord.gg/XFpfPv9Uvx
               - link: "Report Vulnerabilities"
-                href: https://github.com/NVIDIA/NemoClaw/blob/main/SECURITY.md
+                href: https://github.com/NVIDIA/NemoClaw/blob/v0/SECURITY.md
               - page: "License"
                 path: _build/agent-variants/resources/license.openclaw.generated.mdx
                 slug: license
@@ -479,7 +479,7 @@ navigation:
             slug: resources
             contents:
               - link: "Report Vulnerabilities"
-                href: https://github.com/NVIDIA/NemoClaw/blob/main/SECURITY.md
+                href: https://github.com/NVIDIA/NemoClaw/blob/v0/SECURITY.md
               - link: "Discord"
                 href: https://discord.gg/XFpfPv9Uvx
       - title: NemoClaw for Deep Agents
@@ -819,7 +819,7 @@ navigation:
                 path: _build/agent-variants/resources/engineer-agentic-documentation.deepagents.generated.mdx
                 slug: engineer-agentic-documentation
               - link: "Report Vulnerabilities"
-                href: https://github.com/NVIDIA/NemoClaw/blob/main/SECURITY.md
+                href: https://github.com/NVIDIA/NemoClaw/blob/v0/SECURITY.md
               - page: "License"
                 path: _build/agent-variants/resources/license.deepagents.generated.mdx
                 slug: license
@@ -1225,7 +1225,7 @@ navigation:
                 path: _build/agent-variants/resources/engineer-agentic-documentation.hermes.generated.mdx
                 slug: engineer-agentic-documentation
               - link: "Report Vulnerabilities"
-                href: https://github.com/NVIDIA/NemoClaw/blob/main/SECURITY.md
+                href: https://github.com/NVIDIA/NemoClaw/blob/v0/SECURITY.md
               - page: "License"
                 path: _build/agent-variants/resources/license.hermes.generated.mdx
                 slug: license

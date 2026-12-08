@@ -58,18 +58,18 @@ function inspectOpenClawDashboard(
   entry: ObservedExportRegistry,
   dashboard: OpenClawDashboard,
 ): InterfaceInspection {
-  const { port, bindAddress } = dashboard;
+  const { port, bindAddress, wslExposure } = dashboard;
   const remote = bindAddress === "0.0.0.0";
   return {
     findings: openClawDashboardFindings(entry, dashboard),
     interfaces: { dashboard: { port, bind: bindAddress } },
     dashboard: {
       agent: "openclaw",
-      mode: remote ? "remote" : "loopback",
+      mode: remote || wslExposure ? "remote" : "loopback",
       url: `http://127.0.0.1:${port}`,
       port,
       bindAddress,
-      wslExposure: false,
+      wslExposure,
     },
   };
 }

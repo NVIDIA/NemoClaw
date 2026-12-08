@@ -5,7 +5,7 @@
 
 This directory owns the trusted authoring and publishing boundary for `Docs / Author Post-Merge Catch-Up`.
 
-Each refresh merges the selected draft commit with the triggering `main` commit before authoring.
+Each refresh merges the selected draft commit with the triggering `v0` commit before authoring.
 The author extends those staged documentation changes. The reviewer checks the combined patch and
 compares revisions or removals with the previous draft. A merge conflict stops the run before authoring
 and reports the conflicting files. Follow
@@ -20,13 +20,14 @@ removal. GitHub exposes it only to the author job's `Configure isolated inferenc
 cleanup removes the gateway runtime copy. Sandboxes, artifacts, and the publisher do not receive the
 secret.
 
-The [v1 workflow](../../.github/workflows/post-merge-docs-v1.yaml) runs the same tools with
+The [v1 workflow](https://github.com/NVIDIA/NemoClaw/blob/v1/.github/workflows/post-merge-docs.yml),
+which lives on `v1`, runs these tools from a pinned `v0` commit with
 `POST_MERGE_DOCS_TARGET=v1`. It exposes the secret only to the `Configure isolated inference`
 steps of its author and review jobs. Its validate job builds v1 code and receives no secret. [`target.mts`](target.mts) defines
 each target's branch, managed PR prefix, allowed paths, writing rules, and release target.
 The v1 workflow keeps these tools in `TRUSTED_CHECKOUT` and the v1 commit in
 `POST_MERGE_DOCS_SOURCE_CHECKOUT`. It passes that commit as `POST_MERGE_DOCS_HEAD_SHA` because
-`GITHUB_SHA` names `main` in a `workflow_run` event.
+`GITHUB_SHA` names the default branch in a `workflow_run` event.
 [v1 Post-Merge Documentation Catch-Up](../../docs/AUTOMATION.md#v1-post-merge-documentation-catch-up)
 describes its contributor-facing behavior.
 
