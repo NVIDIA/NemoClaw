@@ -9,8 +9,9 @@ Daily release labels coordinate release work. They do not classify issues and th
 
 - PRs own the release-inclusion meaning of daily version labels.
 - Engineers and agents may add the current `v0.0.x` label to open PRs to activate them for day work.
-- After a PR merges to `main`, the trusted post-merge workflow adds the next patch label only when the merge is ahead of the latest release tag. A merge already contained in a release tag receives no release label.
-- A scheduled and manually dispatchable reconciliation pass repairs missed or failed merge events only across the untagged interval from the latest release tag to `main`.
+- After a PR merges to `v0`, the trusted post-merge workflow adds the next patch label only when the merge is ahead of the latest release tag in `v0` history. A merge already contained in a release tag receives no release label.
+- A scheduled and manually dispatchable reconciliation pass repairs missed or failed merge events only across the untagged interval from that release tag to `v0`.
+- GitHub runs this workflow only from the default branch, so it lives on `v1` as [`label-v0-release-targets.yaml`](https://github.com/NVIDIA/NemoClaw/blob/v1/.github/workflows/label-v0-release-targets.yaml). Tags on v1's history never select the v0 release target.
 - Post-merge assignment and tag-triggered label retirement share one non-cancelling GitHub Actions
   concurrency group. GitHub retains at most one pending run, so scheduled reconciliation repairs a
   merge event that a newer pending run replaces.
