@@ -72,6 +72,7 @@ enum Action {
     },
     /// Print the support section that opens the release notes of TAG, with
     /// repository links at the tag, or check that a release body carries it.
+    /// Fails for a final tag without its `docs/changelog` entry.
     #[cfg(feature = "sdk")]
     ReleaseNotes {
         #[arg(long)]
