@@ -87,6 +87,7 @@ describe("Hermes Switchyard routing", () => {
           type: "llm_classifier",
           mode: "capability",
           classifier_target: "capable",
+          max_output_tokens: 8192,
           strong_target: "capable",
           weak_target: "efficient",
           base_threshold: 0.5,
@@ -266,7 +267,7 @@ describe("Hermes Switchyard routing", () => {
         },
       },
       targets: { judge: { id: "claude-judge", llm_client: "judge" } },
-      routes: { switchyard: { classifier_target: "judge" } },
+      routes: { switchyard: { classifier_target: "judge", max_output_tokens: 8192 } },
     });
     expect(bindings.judge).toMatchObject({
       mode: "dedicated",
