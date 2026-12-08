@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # High-availability Helm values for an operator-managed OpenShell gateway on
-# Kubernetes (Helm chart 0.0.48, matching NemoClaw's pinned OpenShell version).
+# Kubernetes (Helm chart 0.1.10, matching NemoClaw's pinned OpenShell version).
 #
 # Prerequisites before `helm install`:
 #   1. Agent Sandbox 1.0.3 installed in `agent-sandbox-system`.
-#   2. cert-manager installed, with an Issuer or ClusterIssuer matching
-#      `certManager.serverIssuerRef`.
+#   2. cert-manager installed. With `grpcRoute.backendTLSPolicy.enabled: true`,
+#      the chart's cert-manager CA issues and renews the internal server
+#      certificate that the Gateway proxy verifies over the Service FQDN, while
+#      the parent Gateway serves the external TLS certificate for
+#      `openshell.example.com`.
 #   3. A PostgreSQL instance and an Opaque Secret `openshell-postgres` in the
 #      gateway namespace holding `uri: postgresql://...`.
 #   4. An OIDC identity provider (and ConfigMap `oidc-issuer-ca` with `ca.crt`
@@ -32,17 +35,23 @@ server:
     # listener and re-encrypts to the pod with BackendTLSPolicy; the proxy
     # cannot present a client certificate, so authenticate clients with OIDC.
     enableMtls: false
-  oidc:
+  # Optional: uncomment only when a private CA signed the OIDC issuer certificate.
+  # oidc:
+  #   caConfigMapName: oidc-issuer-ca
+
+gatewayConfig:
+  openshell.gateway.auth:
+    allow_unauthenticated_users: false
+  openshell.gateway.oidc:
     issuer: https://idp.example.com/realms/openshell
     audience: openshell-api
-    rolesClaim: groups
-    adminRole: openshell-admins
-    userRole: openshell-users
-    # Optional: set only when a private CA signed the OIDC issuer certificate.
-    # caConfigMapName: oidc-issuer-ca
+    roles_claim: groups
+    admin_role: openshell-admins
+    user_role: openshell-users
   # Optional: pull Secrets in the sandbox namespace for private agent images.
-  # sandboxImagePullSecrets:
-  #   - registry-credentials
+  # openshell.drivers.kubernetes:
+  #   image_pull_secrets:
+  #     - registry-credentials
 
 service:
   type: ClusterIP
@@ -54,7 +63,8 @@ metrics:
   enabled: true
   # Metrics on port 9090 are plaintext unauthenticated HTTP by default. Keep
   # service.type=ClusterIP and restrict scraping with NetworkPolicy, or set
-  # metrics.tls.enabled=true with dedicated TLS/mTLS Secrets.
+  # metrics.tls.enabled=true with dedicated TLS/mTLS Secrets separate from the
+  # gateway's client CA.
   tls:
     enabled: false
 
@@ -63,15 +73,6 @@ certManager:
   caSecretName: openshell-ca-tls
   certificateDuration: 8760h
   certificateRenewBefore: 720h
-  serverIssuerRef:
-    name: cluster-ca-issuer
-    kind: ClusterIssuer
-    group: cert-manager.io
-  serverDnsNames:
-    - openshell
-    - openshell.openshell.svc
-    - openshell.openshell.svc.cluster.local
-    - openshell.example.com
 
 grpcRoute:
   enabled: true

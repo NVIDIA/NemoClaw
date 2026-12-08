@@ -194,6 +194,23 @@ fn every_example_is_accepted_and_round_trips_without_changing_intent() {
 }
 
 #[test]
+fn every_yaml_example_parses_as_a_yaml_mapping() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let paths = examples::yaml_example_files(&directory);
+    assert!(!paths.is_empty());
+    for path in paths {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let value: Value = serde_saphyr::from_str(&text)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        assert!(
+            value.is_object(),
+            "{}: expected a YAML mapping",
+            path.display()
+        );
+    }
+}
+
+#[test]
 fn schema_and_parser_enforce_choices_bounds_and_conditional_forms() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
     for (file, path, replacement, accepted) in [

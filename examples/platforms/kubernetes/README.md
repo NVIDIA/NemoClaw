@@ -28,6 +28,7 @@ Choose an example, copy it to your own deployment directory, and replace the val
 ## What Is Tested
 
 Unit tests check every YAML file here against the schema and compile it, and parse the `.yaml.example` operator templates in [external-gateway/](external-gateway/README.md).
+Contract tests render `external-gateway/values.yaml.example` and `external-gateway/values-openshift.yaml.example` against NemoClaw's pinned OpenShell Helm chart and check the `PodDisruptionBudget` and `PodMonitor` selectors against the rendered Deployment.
 Integration scenarios plan `hosted-nvidia.yaml` and `hosted-nvidia.tf`, and run `external-gateway.yaml` against a fake gateway with mutual TLS and bearer token verification.
 No CI job deploys these files to a cluster: the live kind suite deploys its own documents in [crates/nemoclaw-e2e/cases](../../../crates/nemoclaw-e2e/cases).
 

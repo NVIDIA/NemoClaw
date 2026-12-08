@@ -1000,6 +1000,10 @@ mod terraform_checks {
         assert!(fs::read_to_string(example).unwrap().contains("\"~> 1.13\""));
         assert!(fs::read_to_string(graph).unwrap().contains(">= 1.12"));
     }
+}
+
+mod external_gateway_tls_checks {
+    use super::*;
 
     #[tokio::test]
     async fn external_gateway_scenarios_exercise_tls_mtls_and_bearer_authentication() {
@@ -1118,57 +1122,6 @@ mod terraform_checks {
             ca_only_result.error().is_none(),
             "CA-only TLS + valid bearer request should succeed: {:?}",
             ca_only_result.error()
-        );
-    }
-
-    #[test]
-    fn external_gateway_ha_manifests_parse_as_valid_yaml() {
-        let dir = Path::new(EXAMPLES).join("platforms/kubernetes/external-gateway");
-        let parse = |name: &str| -> Value {
-            let text = fs::read_to_string(dir.join(name))
-                .unwrap_or_else(|error| panic!("cannot read {name}: {error}"));
-            serde_saphyr::from_str(&text)
-                .unwrap_or_else(|error| panic!("{name} is not valid YAML: {error}"))
-        };
-
-        let values = parse("values.yaml.example");
-        assert_eq!(values["replicaCount"], json!(2));
-        assert_eq!(values["workload"]["kind"], json!("deployment"));
-        assert_eq!(
-            values["server"]["externalDbSecret"],
-            json!("openshell-postgres")
-        );
-        assert_eq!(values["service"]["type"], json!("ClusterIP"));
-        assert_eq!(values["certManager"]["enabled"], json!(true));
-        assert_eq!(values["grpcRoute"]["enabled"], json!(true));
-        assert_eq!(
-            values["grpcRoute"]["backendTLSPolicy"]["enabled"],
-            json!(true)
-        );
-
-        let openshift = parse("values-openshift.yaml.example");
-        assert_eq!(openshift["grpcRoute"]["enabled"], json!(false));
-        assert_eq!(openshift["openshiftRoute"]["enabled"], json!(true));
-        assert!(openshift["podSecurityContext"]["fsGroup"].is_null());
-        assert!(openshift["securityContext"]["runAsUser"].is_null());
-
-        let pdb = parse("poddisruptionbudget.yaml.example");
-        assert_eq!(pdb["kind"], json!("PodDisruptionBudget"));
-        assert_eq!(pdb["spec"]["minAvailable"], json!(1));
-        assert_eq!(
-            pdb["spec"]["selector"]["matchLabels"]["app.kubernetes.io/name"],
-            json!("openshell")
-        );
-
-        let monitor = parse("podmonitor.yaml.example");
-        assert_eq!(monitor["kind"], json!("PodMonitor"));
-        assert_eq!(
-            monitor["spec"]["podMetricsEndpoints"][0]["port"],
-            json!("metrics")
-        );
-        assert_eq!(
-            monitor["spec"]["podMetricsEndpoints"][0]["path"],
-            json!("/metrics")
         );
     }
 }

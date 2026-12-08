@@ -23,3 +23,25 @@ pub fn yaml_files(directory: &Path) -> Vec<PathBuf> {
     files.sort();
     files
 }
+
+pub fn yaml_example_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() == "gtc-dc" {
+            continue;
+        }
+        let path = entry.path();
+        if entry.file_type().unwrap().is_dir() {
+            files.extend(yaml_example_files(&path));
+        } else if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.ends_with(".yaml.example"))
+        {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}

@@ -143,6 +143,31 @@ fn render(test: &str) {
         .map(|object| json!({"kind": object["kind"], "name": object["metadata"]["name"]}))
         .collect();
     write("prepared.json", &Value::from(prepared));
+    // Operator HA external-gateway templates, rendered offline without cluster
+    // API discovery.
+    let templates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/platforms/kubernetes/external-gateway");
+    for (source, destination) in [
+        ("values.yaml.example", "external-gateway-values.yaml"),
+        (
+            "values-openshift.yaml.example",
+            "external-gateway-values-openshift.yaml",
+        ),
+        (
+            "poddisruptionbudget.yaml.example",
+            "external-gateway-pdb.yaml",
+        ),
+        (
+            "podmonitor.yaml.example",
+            "external-gateway-podmonitor.yaml",
+        ),
+    ] {
+        fs::copy(templates.join(source), inputs.join(destination)).unwrap();
+    }
+    write(
+        "offline.json",
+        &json!({"agentSandbox": {"preflight": {"enabled": false}}}),
+    );
     root.test(test, &[("TF_VAR_chart", gateway::CHART)]);
 }
 
@@ -180,4 +205,16 @@ fn on_openshift_the_chart_leaves_the_gateway_and_supervisor_ids_to_openshift() {
 #[ignore = "requires NEMOCLAW_TEST_BUNDLE; pulls the pinned chart"]
 fn the_gateway_gets_its_volume_class_and_resources_as_written() {
     render("tests/sized.tftest.hcl");
+}
+
+#[test]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; pulls the pinned chart"]
+fn external_gateway_ha_values_render_in_the_pinned_chart() {
+    render("tests/external-gateway-ha.tftest.hcl");
+}
+
+#[test]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; pulls the pinned chart"]
+fn external_gateway_openshift_overlay_renders_in_the_pinned_chart() {
+    render("tests/external-gateway-openshift.tftest.hcl");
 }

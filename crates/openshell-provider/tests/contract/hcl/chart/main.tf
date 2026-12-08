@@ -27,9 +27,21 @@ variable "values" {
   type        = list(string)
 }
 
+variable "release" {
+  description = "Helm release name."
+  type        = string
+  default     = "nc-0123456789abcdef-gateway"
+}
+
+variable "namespace" {
+  description = "Helm release namespace."
+  type        = string
+  default     = "agents"
+}
+
 locals {
-  release   = "nc-0123456789abcdef-gateway"
-  namespace = "agents"
+  release   = var.release
+  namespace = var.namespace
   documents = [for document in split("\n---", data.helm_template.gateway.manifest) : try(yamldecode(document), null)]
   objects   = [for object in local.documents : object if can(object.kind)]
   # OpenShell's gateway configuration, which the chart renders from values.

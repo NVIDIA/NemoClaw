@@ -6,7 +6,7 @@
 # uses a hosted OpenAI-compatible endpoint and whose second route uses NVIDIA,
 # and a Hermes agent on NVIDIA. Each sandbox names the runner's metadata bundle image.
 # The runner points the gateway and both inference endpoints at its fixtures,
-# without the gateway's credential and TLS.
+# keeping the gateway's credential and TLS references against its mTLS listener.
 apiVersion: nemoclaw.nvidia.com/v1alpha1
 kind: NemoClawConfig
 metadata:
