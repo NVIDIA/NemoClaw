@@ -115,6 +115,7 @@ COPY agents/hermes/sharp-security-probes.mts /usr/local/libexec/nemoclaw-hermes-
 COPY --from=mcp-tool-discovery-runtime /opt/mcp-tool-discovery-runtime/dist/ /usr/local/lib/nemoclaw/mcp-tool-discovery-runtime/
 COPY nemoclaw-blueprint/ /opt/nemoclaw-blueprint/
 COPY scripts/lib/sandbox-init.sh /usr/local/lib/nemoclaw/sandbox-init.sh
+COPY scripts/lib/migrate-legacy-layout.py /usr/local/lib/nemoclaw/migrate-legacy-layout.py
 COPY scripts/lib/corporate-ca-runtime.sh /usr/local/lib/nemoclaw/corporate-ca-runtime.sh
 COPY scripts/lib/entrypoint-env-wrapper.sh /usr/local/lib/nemoclaw/entrypoint-env-wrapper.sh
 COPY scripts/lib/sandbox-rlimits.sh /usr/local/lib/nemoclaw/sandbox-rlimits.sh
@@ -1446,7 +1447,7 @@ RUN if [ "$NEMOCLAW_DARWIN_VM_COMPAT" = "1" ]; then \
 RUN chmod 755 \
         /usr/local/lib/nemoclaw/hermes-wrapper.py \
         /usr/local/lib/nemoclaw/validate-hermes-cli-adapter.py \
-    && chmod 444 /usr/local/share/nemoclaw/hermes-cli-adapter-v1.json
+    && chmod 444 /usr/local/share/nemoclaw/hermes-cli-adapter-v1.json /usr/local/lib/nemoclaw/migrate-legacy-layout.py
 
 RUN check_metadata() { \
         path="$1"; \
