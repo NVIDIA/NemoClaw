@@ -55,7 +55,7 @@ export function minimalBlueprint(overrides?: Record<string, unknown>): Record<st
             provider_name: "my-provider",
             endpoint: "https://api.example.com/v1",
             model: "gpt-4",
-            credential_env: "MY_API_KEY",
+            credential_env: "NIM_API_KEY",
           },
         },
       },

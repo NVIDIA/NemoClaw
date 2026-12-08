@@ -952,9 +952,9 @@ removed. Their production-image security coverage now belongs to
 installer, process, Docker, OpenShell, `/proc`, and sandbox boundaries in E2E tests when those
 boundaries are the behavior under test.
 
-The managed-image test retains final-image module loading, system shell environment loading,
-protected blueprint directories, and writable plugin state. Source tests own environment generation
-and blueprint apply/snapshot logic; the image test does not repeat the fake-OpenShell apply sequence
+The managed-image test retains final-image module loading, runtime environment loading for sandbox
+shells and exclusion for root shells, protected blueprint directories, and writable plugin state.
+Source tests own environment generation and blueprint apply/snapshot logic; the image test does not repeat the fake-OpenShell apply sequence
 or its progress messages. Configuration hash, seal, and normalizer checks ended with those retired
 implementations. `test/e2e-non-root-smoke.sh`, run by `pr-self-hosted.yaml`, retains the entrypoint
 check under `no-new-privileges`.
@@ -1577,8 +1577,8 @@ Do not add a separate hand-maintained execution list.
 
 The optional `native_hermes_gpu_diagnostic` workflow input selects only the existing native Hermes GPU scenario.
 It requires `jobs=hermes-gpu-startup` and empty `targets`. It defaults to false.
-Use it to diagnose native startup without invoking legacy fallback fixtures.
-It does not qualify fallback or compatibility-only; full qualification retains all three scenarios.
+Use it to diagnose native startup without running the retired-control rejection cases.
+It qualifies only native GPU startup. The fallback and compatibility-only matrix identities now verify rejection of retired GPU controls. They no longer prove a successful compatibility container replacement.
 Record the selection in the dispatch grant and preserve it for base replay.
 Native diagnostics use a separate concurrency group from full qualification.
 The run’s E2E Execution Plan summary identifies native-only scope and the two unqualified scenarios.

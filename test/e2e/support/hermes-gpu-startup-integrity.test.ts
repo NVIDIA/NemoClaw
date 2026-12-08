@@ -98,6 +98,7 @@ function runProof(fixture: IntegrityFixture, extraEnv: NodeJS.ProcessEnv = {}) {
       timeout: 5000,
       env: {
         PATH: process.env.PATH,
+        HOME: fixture.root,
         LANG: "C",
         LC_ALL: "C",
         ...extraEnv,

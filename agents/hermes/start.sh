@@ -2478,24 +2478,6 @@ GUARDENVEOF
 write_runtime_shell_env
 
 # ── Legacy layout migration ──────────────────────────────────────
-path_has_immutable_bit() {
-  local target="$1"
-  command -v lsattr >/dev/null 2>&1 || return 1
-  [ -e "$target" ] || [ -L "$target" ] || return 1
-  lsattr -d "$target" 2>/dev/null | awk '{print $1}' | grep -q 'i'
-}
-
-ensure_mutable_for_migration() {
-  local target="$1" label="$2"
-  if ! path_has_immutable_bit "$target"; then
-    return 0
-  fi
-  if command -v chattr >/dev/null 2>&1 && chattr -i "$target" 2>/dev/null; then
-    return 0
-  fi
-  echo "[SECURITY] ${label}: ${target} cannot be made writable; rebuild or recreate the sandbox" >&2
-  return 1
-}
 
 chown_tree_no_symlink_follow() {
   local owner="$1" target="$2"
@@ -2503,129 +2485,9 @@ chown_tree_no_symlink_follow() {
   find -P "$target" \( -type d -o -type f \) -exec chown "$owner" {} + 2>/dev/null || true
 }
 
-legacy_symlinks_exist() {
-  local config_dir="$1" data_dir="$2"
-  local data_real entry target
-  data_real="$(readlink -f "$data_dir" 2>/dev/null || echo "$data_dir")"
-  for entry in "$config_dir"/.[!.]* "$config_dir"/..?* "$config_dir"/*; do
-    [ -L "$entry" ] || continue
-    target="$(readlink -f "$entry" 2>/dev/null || readlink "$entry" 2>/dev/null || true)"
-    case "$target" in
-      "$data_real"/* | "$data_dir"/*) return 0 ;;
-    esac
-  done
-  return 1
-}
-
-assert_no_legacy_layout() {
-  local config_dir="$1" data_dir="$2" label="$3"
-  local data_real entry target
-  if [ -e "$data_dir" ] || [ -L "$data_dir" ]; then
-    echo "[SECURITY] ${label}: legacy data dir still exists after migration: ${data_dir}" >&2
-    return 1
-  fi
-  data_real="$(readlink -f "$data_dir" 2>/dev/null || echo "$data_dir")"
-  for entry in "$config_dir"/.[!.]* "$config_dir"/..?* "$config_dir"/*; do
-    [ -L "$entry" ] || continue
-    target="$(readlink -f "$entry" 2>/dev/null || readlink "$entry" 2>/dev/null || true)"
-    case "$target" in
-      "$data_real"/* | "$data_dir"/*)
-        echo "[SECURITY] ${label}: legacy symlink remains after migration: ${entry} -> ${target}" >&2
-        return 1
-        ;;
-    esac
-  done
-}
-
 migrate_legacy_layout() {
-  local config_dir="$1" data_dir="$2" label="$3"
-  if [ -L "$config_dir" ]; then
-    echo "[SECURITY] ${label}: refusing migration because ${config_dir} is a symlink" >&2
-    return 1
-  fi
-  if [ -L "$data_dir" ]; then
-    echo "[SECURITY] ${label}: refusing migration because ${data_dir} is a symlink" >&2
-    return 1
-  fi
-
-  local sentinel="${config_dir}/.migration-complete"
-  if [ -e "$sentinel" ] || [ -L "$sentinel" ]; then
-    local sentinel_uid sentinel_mode
-    sentinel_uid="$(stat -c '%u' "$sentinel" 2>/dev/null || stat -f '%u' "$sentinel" 2>/dev/null || echo "unknown")"
-    sentinel_mode="$(stat -c '%a' "$sentinel" 2>/dev/null || stat -f '%Lp' "$sentinel" 2>/dev/null || echo "unknown")"
-    if [ -f "$sentinel" ] && [ ! -L "$sentinel" ] && [ "$sentinel_uid" = "0" ] && [ "$sentinel_mode" != "unknown" ] && (((8#$sentinel_mode & 0222) == 0)); then
-      if [ ! -d "$data_dir" ] && ! legacy_symlinks_exist "$config_dir" "$data_dir"; then
-        echo "[migration] ${label}: already migrated (trusted sentinel exists), skipping" >&2
-        return 0
-      fi
-      echo "[migration] ${label}: trusted sentinel exists but legacy artifacts remain; repairing" >&2
-      ensure_mutable_for_migration "$sentinel" "$label" || return 1
-      rm -f "$sentinel" || return 1
-    else
-      echo "[SECURITY] ${label}: ignoring untrusted migration sentinel ${sentinel}" >&2
-      ensure_mutable_for_migration "$sentinel" "$label" || return 1
-      rm -f "$sentinel" || return 1
-    fi
-  fi
-
-  if [ ! -d "$data_dir" ]; then
-    assert_no_legacy_layout "$config_dir" "$data_dir" "$label"
-    return $?
-  fi
-
-  if [ "$(id -u)" -ne 0 ]; then
-    echo "[SECURITY] ${label}: migration skipped — requires root" >&2
-    return 0
-  fi
-
-  local data_owner
-  data_owner="$(stat -c '%U' "$data_dir" 2>/dev/null || stat -f '%Su' "$data_dir" 2>/dev/null || echo "unknown")"
-  if [ "$data_owner" = "sandbox" ] && ! legacy_symlinks_exist "$config_dir" "$data_dir"; then
-    echo "[SECURITY] ${label}: sandbox-owned ${data_dir} has no legacy symlink bridge — refusing migration (possible agent-planted trigger)" >&2
-    return 1
-  fi
-
-  if [ "$(stat -c '%U' "$config_dir" 2>/dev/null || stat -f '%Su' "$config_dir" 2>/dev/null || echo "unknown")" = "root" ]; then
-    echo "[SECURITY] ${label}: legacy layout is not mutable; rebuild or recreate the sandbox" >&2
-    return 1
-  fi
-
-  ensure_mutable_for_migration "$config_dir" "$label" || return 1
-  ensure_mutable_for_migration "$data_dir" "$label" || return 1
-
-  echo "[migration] Detected legacy ${label} layout (${data_dir} exists), migrating..." >&2
-  for entry in "$data_dir"/.[!.]* "$data_dir"/..?* "$data_dir"/*; do
-    [ -e "$entry" ] || [ -L "$entry" ] || continue
-    if [ -L "$entry" ]; then
-      echo "[SECURITY] ${label}: refusing migration because ${entry} is a symlink" >&2
-      return 1
-    fi
-    ensure_mutable_for_migration "$entry" "$label" || return 1
-    local name
-    name="$(basename "$entry")"
-    local target="${config_dir}/${name}"
-    if [ -L "$target" ]; then
-      ensure_mutable_for_migration "$target" "$label" || return 1
-      rm -f "$target"
-      cp -a "$entry" "$target"
-    elif [ -d "$target" ] && [ -d "$entry" ]; then
-      ensure_mutable_for_migration "$target" "$label" || return 1
-      cp -a "$entry"/. "$target"/
-    elif [ ! -e "$target" ]; then
-      cp -a "$entry" "$target"
-    fi
-  done
-  for entry in "$config_dir"/.[!.]* "$config_dir"/..?* "$config_dir"/*; do
-    [ -L "$entry" ] && continue
-    [ -d "$entry" ] || continue
-    chown_tree_no_symlink_follow sandbox:sandbox "$entry"
-  done
-  rm -rf "$data_dir"
-  assert_no_legacy_layout "$config_dir" "$data_dir" "$label" || return 1
-  printf 'migrated=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$sentinel"
-  chown root:root "$sentinel" 2>/dev/null || true
-  chmod 444 "$sentinel" 2>/dev/null || true
-  echo "[migration] Completed ${label} layout migration (${data_dir} removed)" >&2
+  # Keep both entrypoints on the same descriptor-based migration implementation.
+  python3 -I "$(dirname "$_SANDBOX_INIT")/migrate-legacy-layout.py" "$1" "$2" hermes
 }
 
 # This entrypoint receives a fresh environment only when OpenShell launches it.

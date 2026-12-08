@@ -12,10 +12,9 @@ import {
 const WSL_DOCKER_DESKTOP_DETECTION_TIMEOUT_MS = 30_000;
 export const WSL_DOCKER_DESKTOP_GPU_PROOF_COMMAND = `docker run --rm --gpus all --entrypoint /bin/sh ${NVIDIA_CONTAINER_GPU_PROOF_IMAGE} -c '${NVIDIA_CONTAINER_GPU_PROOF_SCRIPT.replaceAll("'", `'\\''`)}'`;
 
-// x86 WSL retains compatibility routing. ARM64 uses verified daemon-side CDI
-// through wsl-nvidia-cdi/prepare, without depending on Ubuntu-visible specs.
+// Native GPU creation requires Docker daemon CDI inventory, not Ubuntu-visible specifications.
 export const WSL_DOCKER_DESKTOP_GPU_COMPATIBILITY_REMOVAL_CONDITION =
-  "Remove the x86 compatibility path after native OpenShell GPU creation is qualified with Docker Desktop's daemon-side NVIDIA CDI inventory on x86 WSL.";
+  "Legacy container recreation is retired; qualify native OpenShell GPU creation against the Docker daemon CDI inventory.";
 
 export type WslDockerDesktopStatus = "docker-desktop" | "not-docker-desktop" | "unknown";
 
@@ -96,7 +95,7 @@ export function wslDockerDesktopGpuCompatibilityRemediationLines(
 ): string[] | null {
   if (status === "docker-desktop") {
     return [
-      "Docker Desktop WSL detected. x86 uses Docker --gpus compatibility. ARM64 requires NAT and verified daemon-side NVIDIA CDI for native OpenShell GPU creation.",
+      "Docker Desktop WSL requires daemon-side NVIDIA CDI for native OpenShell GPU creation. Update Docker Desktop to 4.101.0 or newer. ARM64 also requires NAT.",
       "On ARM64, follow the CDI preparation error before retrying; NemoClaw does not fall back to compatibility or repair Ubuntu's CDI files.",
       "If sandbox GPU setup later fails, verify from WSL:",
       `  ${WSL_DOCKER_DESKTOP_GPU_PROOF_COMMAND}`,
@@ -122,10 +121,10 @@ export function wslDockerDesktopGpuCompatibilityAction(): WslDockerDesktopGpuCom
     kind: "info",
     reason:
       "Docker Desktop is configured for CDI device injection (CDISpecDirs is set) but no " +
-      "nvidia.com/gpu CDI spec is visible from WSL. On x86, NemoClaw uses Docker's `--gpus` compatibility path. " +
-      "On ARM64, NemoClaw requires NAT and verifies daemon-side NVIDIA CDI before native OpenShell GPU creation. " +
+      "nvidia.com/gpu CDI spec is visible from WSL. Native OpenShell GPU creation requires daemon-side NVIDIA CDI. " +
+      "On ARM64, NemoClaw also requires NAT. " +
       "Missing CDI is prepared only on approved Docker Desktop versions; preparation failures stop GPU setup. " +
-      "Neither route repairs Linux host CDI from inside the WSL distro.",
+      "NemoClaw does not repair Linux host CDI from inside the WSL distro.",
     commands: [
       `If sandbox GPU setup later fails, verify Docker Desktop GPU support from WSL with \`${WSL_DOCKER_DESKTOP_GPU_PROOF_COMMAND}\`.`,
       "Rerun with `--no-gpu` to skip GPU passthrough.",

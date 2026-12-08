@@ -174,7 +174,7 @@ describe("Hermes GPU startup output contract", () => {
     expect(() => assertHermesGpuStartupOutputContract("native-success", runtime, output)).toThrow();
   });
 
-  it.each(["native-success", "compatibility-only"] as const)(
+  it.each(["native-success"] as const)(
     "accepts %s output without legacy Docker container progress text (#9362)",
     (route) => {
       expect(() =>
@@ -183,31 +183,11 @@ describe("Hermes GPU startup output contract", () => {
     },
   );
 
-  it("accepts fallback output only with the complete operator disclosure (#9362)", () => {
-    const output = [
-      HEALTHY_NEW_GATEWAY,
-      "Operator-authorized GPU fallback enabled; trying native OpenShell injection with one compatibility retry.",
-      ...HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS,
-    ].join("\n");
-
-    expect(() =>
-      assertHermesGpuStartupOutputContract("compatibility-fallback", "docker", output),
-    ).not.toThrow();
-  });
-
-  it.each(HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS)(
-    "rejects fallback output that omits %s (#9362)",
-    (missingFragment) => {
-      const output = [
-        HEALTHY_NEW_GATEWAY,
-        "Operator-authorized GPU fallback enabled; trying native OpenShell injection with one compatibility retry.",
-        ...HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS.filter(
-          (fragment) => fragment !== missingFragment,
-        ),
-      ].join("\n");
-
+  it.each(["compatibility-fallback", "compatibility-only"] as const)(
+    "rejects a successful legacy GPU route claim: %s",
+    (route) => {
       expect(() =>
-        assertHermesGpuStartupOutputContract("compatibility-fallback", "docker", output),
+        assertHermesGpuStartupOutputContract(route, "docker", HEALTHY_NEW_GATEWAY),
       ).toThrow();
     },
   );

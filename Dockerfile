@@ -727,6 +727,7 @@ COPY scripts/nemoclaw-start.sh /usr/local/bin/nemoclaw-start
 COPY scripts/managed-startup-hold.sh /usr/local/bin/nemoclaw-managed-startup-hold
 COPY nemoclaw-blueprint/scripts/*.js /usr/local/lib/nemoclaw/preloads/
 COPY --from=runtime-preload-builder /opt/nemoclaw-root/dist/lib/messaging/channels/ /usr/local/lib/nemoclaw/preloads-compiled-channels/
+COPY --chmod=0444 scripts/lib/prepare-codex-acp-state.py scripts/lib/migrate-legacy-layout.py /usr/local/lib/nemoclaw/
 COPY scripts/codex-acp-wrapper.sh /usr/local/bin/nemoclaw-codex-acp
 COPY scripts/generate-openclaw-config.mts scripts/validate-openclaw-tool-search.mts /scripts/
 COPY --from=managed-startup-runtime-builder /out/managed-startup-image-runtime.cjs /usr/local/lib/nemoclaw/managed-startup-image-runtime.cjs
@@ -2085,11 +2086,8 @@ RUN set -eu; \
         chmod 660 /sandbox/.openclaw/openclaw.json; \
     fi
 
-# System-wide shell hooks cover login/interactive shells with other users or HOME values.
-# Replay Dockerfile.base's hooks and helper modes for pre-v0.0.69 bases.
-# Remove after v0.0.69 is required and test/runtime/sandbox/sandbox-provisioning.test.ts
-# covers these files (#2704).
-# hadolint ignore=SC2028,DL4006
+# System-wide shell hooks: refresh older hooks. Quoted commands run in the login shell.
+# hadolint ignore=SC2028,SC2016,DL4006
 RUN chmod 444 /usr/local/lib/nemoclaw/sandbox-rlimits.sh \
     && if ! grep -q "sandbox-rlimits.sh" /etc/profile.d/nemoclaw-rlimits.sh 2>/dev/null; then \
         printf '%s\n' \
@@ -2098,17 +2096,17 @@ RUN chmod 444 /usr/local/lib/nemoclaw/sandbox-rlimits.sh \
             > /etc/profile.d/nemoclaw-rlimits.sh \
         && chmod 444 /etc/profile.d/nemoclaw-rlimits.sh; \
     fi \
-    && if ! grep -q "/tmp/nemoclaw-proxy-env.sh" /etc/profile.d/nemoclaw-proxy.sh 2>/dev/null; then \
+    && if ! grep -Fq '[ "$(/usr/bin/id -un)" = sandbox ]' /etc/profile.d/nemoclaw-proxy.sh 2>/dev/null; then \
         printf '%s\n' \
-            '# NemoClaw runtime proxy config — see /tmp/nemoclaw-proxy-env.sh (#2704)' \
-            '[ -f /tmp/nemoclaw-proxy-env.sh ] && . /tmp/nemoclaw-proxy-env.sh' \
+            '# NemoClaw runtime proxy config (#2704)' \
+            'if [ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ]; then . /tmp/nemoclaw-proxy-env.sh; fi' \
             > /etc/profile.d/nemoclaw-proxy.sh \
         && chmod 444 /etc/profile.d/nemoclaw-proxy.sh; \
     fi \
     && (chmod 644 /etc/bash.bashrc 2>/dev/null || true) \
     && { printf '%s\n' \
-          '# NemoClaw runtime proxy config — see /tmp/nemoclaw-proxy-env.sh (#2704)' \
-          '[ -f /tmp/nemoclaw-proxy-env.sh ] && . /tmp/nemoclaw-proxy-env.sh' \
+          '# NemoClaw runtime proxy config (#2704)' \
+          'if [ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ]; then . /tmp/nemoclaw-proxy-env.sh; fi' \
           '' \
           '# NemoClaw sandbox resource limits — see sandbox-rlimits.sh (#2173)' \
           '[ -f /usr/local/lib/nemoclaw/sandbox-rlimits.sh ] && . /usr/local/lib/nemoclaw/sandbox-rlimits.sh && harden_resource_limits --quiet && verify_resource_limits --quiet || true' \

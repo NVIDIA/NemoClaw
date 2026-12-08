@@ -104,13 +104,38 @@ describe("Docker Desktop NVIDIA CDI release gate", () => {
 });
 
 describe("WSL NVIDIA CDI preparation", () => {
-  it("leaves x86 WSL hosts on their existing route without host preparation", () => {
-    const { deps } = fixture();
-    expect(prepareWslNvidiaCdi({ ...deps, arch: "x64" })).toBe(false);
-    expect(deps.realpath).not.toHaveBeenCalled();
-    expect(deps.dockerCapture).not.toHaveBeenCalled();
-    expect(deps.runCapture).not.toHaveBeenCalled();
-  });
+  it.each(["Docker Desktop", "Docker Desktop (containerized)"])(
+    "verifies x86 daemon CDI without host writes on %s",
+    (OperatingSystem) => {
+      const { deps } = fixture();
+      deps.dockerCapture.mockReset().mockReturnValue(
+        JSON.stringify({
+          OperatingSystem,
+          DiscoveredDevices: [nvidia],
+        }),
+      );
+      expect(prepareWslNvidiaCdi({ ...deps, arch: "x64" })).toBe(true);
+      expect(deps.dockerCapture).toHaveBeenCalledExactlyOnceWith(
+        ["info", "--format", "{{json .}}"],
+        expect.objectContaining({ timeout: 30_000 }),
+      );
+      expect(deps.realpath).not.toHaveBeenCalled();
+      expect(deps.runCapture).not.toHaveBeenCalled();
+    },
+  );
+  it.each([undefined, [], [{ Source: "cdi", ID: "docker.com/gpu=webgpu" }]])(
+    "rejects x86 GPU setup without NVIDIA CDI: %j",
+    (DiscoveredDevices) => {
+      const { deps } = fixture();
+      deps.dockerCapture
+        .mockReset()
+        .mockReturnValue(JSON.stringify({ OperatingSystem: "Docker Desktop", DiscoveredDevices }));
+      expect(() => prepareWslNvidiaCdi({ ...deps, arch: "x64" })).toThrow(
+        "requires daemon-side NVIDIA CDI",
+      );
+      expect(deps.runCapture).not.toHaveBeenCalled();
+    },
+  );
   it("rejects an active transaction even when Docker already discovers its device", () => {
     const { info, deps } = fixture();
     info.DiscoveredDevices = [nvidia];

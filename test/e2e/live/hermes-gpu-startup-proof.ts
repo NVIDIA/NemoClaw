@@ -81,17 +81,9 @@ export function assertHermesGpuStartupOutputContract(
   expect(installText).not.toContain("Reusing healthy NemoClaw gateway.");
   expect(installText).not.toMatch(/Reusing existing .*gateway/u);
   expect(installText).not.toContain("[reuse] Skipping gateway (running)");
-  if (gpuRoute === "compatibility-fallback") {
-    expect(installText).toContain(
-      "Operator-authorized GPU fallback enabled; trying native OpenShell injection with one compatibility retry.",
-    );
-    for (const fragment of HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS) {
-      expect(installText).toContain(fragment);
-    }
-  } else {
-    for (const fragment of HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS) {
-      expect(installText).not.toContain(fragment);
-    }
+  expect(gpuRoute).toBe("native-success");
+  for (const fragment of HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS) {
+    expect(installText).not.toContain(fragment);
   }
 }
 

@@ -120,7 +120,26 @@ function hasNvidiaCdi(info: DockerInfo): boolean {
 
 /** Prepare before both preflight and create, including rebuilds that skip initial onboarding. */
 export function prepareWslNvidiaCdi(deps: WslNvidiaCdiDeps = {}): boolean {
-  // Other architectures retain the existing compatibility route, without new host prerequisites.
+  if ((deps.arch ?? process.arch) === "x64") {
+    if (!(deps.isWsl ?? detectWsl)())
+      throw new Error("CDI verification requires a local WSL host.");
+    const info = JSON.parse(
+      (deps.dockerCapture ?? dockerCapture)(["info", "--format", "{{json .}}"], {
+        timeout: 30_000,
+        maxBuffer: 1024 * 1024,
+      }),
+    ) as DockerInfo;
+    if (
+      typeof info.OperatingSystem !== "string" ||
+      !/^Docker Desktop(?: \(containerized\))?$/u.test(info.OperatingSystem) ||
+      !hasNvidiaCdi({ ...info, DiscoveredDevices: info.DiscoveredDevices ?? [] })
+    ) {
+      throw new Error(
+        "Docker Desktop WSL GPU access requires daemon-side NVIDIA CDI. Update Docker Desktop to 4.101.0 or newer, restart it, and verify nvidia.com/gpu=all in docker info. No compatibility container was created. Use --no-gpu for CPU operation.",
+      );
+    }
+    return true;
+  }
   if ((deps.arch ?? process.arch) !== "arm64") return false;
   if (!(deps.isWsl ?? detectWsl)()) throw new Error("CDI preparation requires a local WSL host.");
 

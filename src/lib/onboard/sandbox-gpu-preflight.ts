@@ -11,6 +11,7 @@ import {
   getDockerCdiSpecDirs,
 } from "./docker-cdi";
 import type { SandboxGpuConfig, SandboxGpuFlag } from "./sandbox-gpu-mode";
+import { resolveDockerGpuRoutePlan } from "./docker-gpu-route";
 import { prepareWslNvidiaCdi } from "./wsl-nvidia-cdi/prepare";
 import {
   detectWslDockerDesktopStatus,
@@ -70,7 +71,7 @@ export function jetsonGpuProofRemediationLines(): string[] {
     "Jetson/Tegra CUDA proof did not pass. CUDA needs access to the Tegra device",
     "nodes; confirm the sandbox propagates them and the agent user's groups:",
     "  ls -l /dev/nvmap /dev/nvhost-* (must be readable by the sandbox)",
-    "  add the host video/render groups via --group-add when recreating",
+    "  configure NVIDIA CDI device access for the non-root OpenShell workload",
     "Then recreate the sandbox, or force CPU behavior with NEMOCLAW_SANDBOX_GPU=0.",
   ];
 }
@@ -145,17 +146,6 @@ export function printJetsonNvidiaRuntimeUnavailableError(): void {
   console.error("      sudo nvidia-ctk runtime configure --runtime=docker");
   console.error("      sudo systemctl restart docker");
   console.error("    Or force CPU sandbox behavior with NEMOCLAW_SANDBOX_GPU=0.");
-}
-
-function validateJetsonSandboxGpuPreflight(
-  deps: SandboxGpuPreflightDeps,
-  exitProcess: (code: number) => never,
-): void {
-  if (!dockerNvidiaRuntimeAvailable(deps)) {
-    printJetsonNvidiaRuntimeUnavailableError();
-    exitProcess(1);
-  }
-  console.log("  ✓ Docker NVIDIA runtime detected for Jetson/Tegra sandbox GPU");
 }
 
 export interface DirectSandboxGpuVerifierDeps extends WslDockerDesktopDetectionDeps {
@@ -380,10 +370,7 @@ export function validateSandboxGpuPreflight(
   const platform = deps.platform ?? process.platform;
   if (platform !== "linux") return;
 
-  if (config.hostGpuPlatform === "jetson") {
-    validateJetsonSandboxGpuPreflight(deps, exitProcess);
-    return;
-  }
+  resolveDockerGpuRoutePlan(config, { dockerDriverGateway: true, env: deps.env, platform });
 
   const wslDockerDesktopStatus = detectWslDockerDesktopStatus(deps);
   if (wslDockerDesktopStatus === "docker-desktop") {
@@ -392,7 +379,7 @@ export function validateSandboxGpuPreflight(
       return;
     }
     console.log(
-      "  Docker Desktop WSL detected; using Docker --gpus compatibility path instead of CDI spec validation.",
+      "  Docker Desktop WSL requires daemon-side NVIDIA CDI for native OpenShell GPU creation.",
     );
     return;
   }

@@ -6476,8 +6476,8 @@ jobs:
       E2E_GATEWAY_RUNTIMES: docker,podman
       E2E_TARGET_ID: "hermes-gpu-startup"
       E2E_AGENT_RUNTIME: "hermes"
-      E2E_OBSERVABLE_OUTCOME: "Hermes GPU startup reaches the stable Ready route"
-      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "NVIDIA GPU runner; local GPU inference"
+      E2E_OBSERVABLE_OUTCOME: "Hermes GPU startup enforces native provisioning"
+      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "NVIDIA GPU runner; native startup or retired-control rejection"
       E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts/live/hermes-gpu-startup/${{ matrix.scenario }}/${{ matrix.runtime_provider }}
       E2E_HERMES_GPU_STARTUP_SCENARIO: ${{ matrix.scenario }}
       NEMOCLAW_E2E_SHARD: ${{ matrix.scenario }}
@@ -6505,6 +6505,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Retain trusted recovery for snapshots left by pre-retirement runs.
+      # New scenarios never capture state or change the Docker daemon default.
       - name: Checkout trusted Hermes GPU runtime fixture
         if: ${{ matrix.scenario == 'fallback' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -6629,70 +6631,6 @@ jobs:
           ENV: /dev/null
         run: |
           set -euo pipefail
-
-          if [ "$E2E_HERMES_GPU_STARTUP_SCENARIO" = fallback ]; then
-            umask 077
-            daemon_json=/etc/docker/daemon.json
-            trusted_fixture="/usr/local/libexec/nemoclaw/hermes-gpu-docker-runtime-fixture.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}.${E2E_HERMES_GPU_STARTUP_SCENARIO}"
-            trusted_state_root=/var/lib/nemoclaw-e2e
-
-            run_trusted_fixture() {
-              /usr/bin/sudo -n /usr/bin/env -i \
-                PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-                /bin/bash "$trusted_fixture" "$@"
-            }
-
-            mkdir -p "$E2E_ARTIFACT_DIR"
-            [ "$(/usr/bin/sudo /usr/bin/stat -c '%a %u %g' "$trusted_fixture")" = "500 0 0" ] \
-              || { echo "Trusted Docker fixture ownership or mode changed" >&2; exit 1; }
-            /usr/bin/sudo /usr/bin/install -d -o root -g root -m 0700 "$trusted_state_root"
-            state_dir="$(/usr/bin/sudo /usr/bin/mktemp -d \
-              "$trusted_state_root/hermes-gpu-fallback-docker-runtime.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}.fallback.XXXXXX")"
-            /usr/bin/sudo /usr/bin/chown root:root "$state_dir"
-            /usr/bin/sudo /usr/bin/chmod 0700 "$state_dir"
-
-            # SOURCE_OF_TRUTH_REVIEW (Hermes GPU fallback fixture; #6110):
-            # invalidState: a cancelled fallback test leaves the runner-global Docker default
-            # runtime changed, contaminating later OpenShell jobs on this self-hosted runner.
-            # sourceBoundary: daemon mutation uses only immutable root-owned workflow_sha
-            # code; the PR test cannot replace the helper or its root-owned snapshot state.
-            # whyNotSourceFix: the compatibility retry must prove its explicit GPU envelope
-            # without inheriting an NVIDIA daemon default from this managed runner.
-            # regressionTest: hermes-gpu-startup-workflow-boundary requires this same-step trap.
-            # removalCondition: remove the daemon fixture when the GPU runner supplies an
-            # isolated runc-default Docker daemon for this compatibility qualification.
-            restore_docker_default_runtime() {
-              local command_status=$?
-              local restore_status=0
-              local restored_runtime=""
-              trap - EXIT INT TERM
-              set +e
-              restored_runtime="$(run_trusted_fixture restore "$state_dir" "$daemon_json")"
-              restore_status=$?
-              if [ "$restore_status" -eq 0 ] && [ -n "$restored_runtime" ]; then
-                printf '%s\n' "$restored_runtime" \
-                  >"$E2E_ARTIFACT_DIR/docker-default-runtime-restored.txt" \
-                  || restore_status=1
-              fi
-              if [ "$restore_status" -ne 0 ]; then
-                exit 1
-              fi
-              exit "$command_status"
-            }
-
-            # Force runc only within this trap-guarded process. The wrapper rejects native
-            # create before progress, and the compatibility retry must add GPU access
-            # explicitly instead of inheriting the managed runner's NVIDIA daemon default.
-            trap restore_docker_default_runtime EXIT
-            trap 'exit 130' INT
-            trap 'exit 143' TERM
-            original_runtime="$(run_trusted_fixture capture "$state_dir" "$daemon_json")"
-            printf '%s\n' "$original_runtime" \
-              >"$E2E_ARTIFACT_DIR/docker-default-runtime-before.txt"
-            selected_runtime="$(run_trusted_fixture select-runc "$state_dir" "$daemon_json")"
-            printf '%s\n' "$selected_runtime" \
-              >"$E2E_ARTIFACT_DIR/docker-default-runtime-during.txt"
-          fi
 
           npx tsx tools/e2e/live-vitest-invocation.mts run --test-path test/e2e/live/hermes-gpu-startup.test.ts
 

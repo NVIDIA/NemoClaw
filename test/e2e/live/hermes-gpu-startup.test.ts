@@ -1,12 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import fs from "node:fs";
 import path from "node:path";
 
 import { getNemoclawStateRoot } from "../../../src/lib/state/state-root.ts";
-import { resolveSandboxLaunchForwardPorts } from "../../../src/lib/actions/sandbox/process-recovery";
-import { createCliOpenShellForwardAdapter } from "../../../src/lib/adapters/openshell/forward-cli";
 import { execTimeout, testTimeout } from "../../helpers/timeouts.ts";
 import { buildAvailabilityProbeEnv } from "../fixtures/availability-env.ts";
 import { assertStockManagedImageReceipt } from "../fixtures/managed-image-receipt.ts";
@@ -24,16 +21,12 @@ import { startFakeOpenAiCompatibleServer } from "../fixtures/fake-openai-compati
 import { REPO_ROOT } from "../fixtures/paths.ts";
 import type { RuntimeProviderPrerequisite } from "../fixtures/runtime-provider.ts";
 import {
-  createHermesGpuFallbackWrapper,
   extractHermesGpuDiagnosticsDirectory,
-  HERMES_GPU_FALLBACK_EVENTS,
-  readHermesGpuFallbackEvents,
   resolveHermesGpuStartupScenario,
 } from "./hermes-gpu-startup-fallback.ts";
 import {
   assertHermesGpuStartupProof,
   buildHermesGpuInferenceCommand,
-  HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS,
 } from "./hermes-gpu-startup-proof.ts";
 
 const GATEWAY_CLEANUP_MODULE = path.join(REPO_ROOT, "dist/lib/actions/sandbox/destroy-gateway.js");
@@ -370,16 +363,98 @@ done`;
   );
 }
 
-test(
-  `hermes-gpu-startup: ${GPU_STARTUP_SCENARIO} OpenShell GPU route reaches stable Ready state`,
+test.runIf(GPU_STARTUP_SCENARIO !== "native")(
+  `hermes-gpu-startup: ${GPU_STARTUP_SCENARIO} rejects retired GPU compatibility`,
   {
     timeout: testTimeout(LIVE_TIMEOUT_MS),
     meta: {
       e2ePhases: [
         "prepare clean Hermes GPU runner",
-        "install Hermes sandbox on selected GPU route",
-        "validate GPU startup and supervisor proof",
-        "exercise authenticated GPU inference route",
+        "run installer on selected GPU route",
+        "verify GPU startup outcome",
+        "verify GPU runtime access boundary",
+        "remove Hermes GPU resources",
+      ],
+    },
+  },
+  async ({ artifacts, cleanup, host, progress, runtimeProvider, sandbox }) => {
+    await artifacts.target.declare({
+      id: "hermes-gpu-startup",
+      scenario: GPU_STARTUP_SCENARIO,
+      boundary: "install.sh rejects retired GPU compatibility before sandbox creation",
+    });
+    progress.phase("prepare clean Hermes GPU runner");
+    await preCleanHermes(host, runtimeProvider, sandbox, "pre-cleanup");
+    await runtimeProvider.requireAvailable({
+      artifactName: "phase-1-runtime-info",
+      scenarioLabel: "retired Hermes GPU control",
+    });
+    const fake = await startFakeOpenAiCompatibleServer({
+      apiKey: FAKE_API_KEY,
+      host: "0.0.0.0",
+      model: FAKE_MODEL,
+      progress,
+      publicHost: "host.openshell.internal",
+      requireAuth: true,
+    });
+    cleanup.trackDisposable("close retired GPU scenario inference fixture", () => fake.close());
+    const env = commandEnv({
+      COMPATIBLE_API_KEY: FAKE_API_KEY,
+      NEMOCLAW_COMPAT_MODEL: FAKE_MODEL,
+      NEMOCLAW_ENDPOINT_URL: fake.baseUrl,
+      NEMOCLAW_MODEL: FAKE_MODEL,
+      NEMOCLAW_POLICY_MODE: "suggested",
+      NEMOCLAW_PREFERRED_API: "openai-completions",
+      NEMOCLAW_PROVIDER: "custom",
+    });
+    let cleanTeardownVerified = false;
+    cleanup.trackDisposable("remove resources after retired GPU control rejection", () =>
+      cleanupUnlessVerified(cleanTeardownVerified, () =>
+        cleanupHermes(host, runtimeProvider, sandbox, "retired-control-cleanup"),
+      ),
+    );
+    progress.phase("run installer on selected GPU route");
+    const install = await host.command("bash", ["install.sh", "--non-interactive", "--fresh"], {
+      artifactName: "phase-2-reject-retired-gpu-control",
+      cwd: REPO_ROOT,
+      env,
+      redactionValues: [FAKE_API_KEY],
+      timeoutMs: execTimeout(60 * 60_000),
+    });
+    progress.phase("verify GPU startup outcome");
+    expect(install.exitCode, resultText(install)).not.toBe(0);
+    expect(resultText(install)).toContain("Legacy Docker GPU compatibility has been removed");
+    expect(resultText(install)).toContain("NVIDIA CDI");
+    progress.phase("verify GPU runtime access boundary");
+    await expectSandboxAbsent(host, "retired-control-rejected");
+    await expectGatewayPortAvailable(host, runtimeProvider, "retired-control-no-runtime-effects");
+    progress.phase("remove Hermes GPU resources");
+    await cleanupHermes(host, runtimeProvider, sandbox, "retired-control-clean-teardown");
+    cleanTeardownVerified = true;
+    await artifacts.target.complete({
+      id: "hermes-gpu-startup",
+      scenario: GPU_STARTUP_SCENARIO,
+      contract: "retired GPU compatibility control is rejected",
+      assertions: {
+        retiredControlRejected: true,
+        nativeGpuRemediationProvided: true,
+        sandboxAbsent: true,
+        cleanTeardownVerified,
+      },
+    });
+  },
+);
+
+test.runIf(GPU_STARTUP_SCENARIO === "native")(
+  `hermes-gpu-startup: ${GPU_STARTUP_SCENARIO} enforces native GPU provisioning`,
+  {
+    timeout: testTimeout(LIVE_TIMEOUT_MS),
+    meta: {
+      e2ePhases: [
+        "prepare clean Hermes GPU runner",
+        "run installer on selected GPU route",
+        "verify GPU startup outcome",
+        "verify GPU runtime access boundary",
         "remove Hermes GPU resources",
       ],
     },
@@ -466,40 +541,6 @@ test(
       publicHost: hostAddress,
     });
 
-    const prepareFallbackWrapper = async () => {
-      const openshellInstall = await host.command(
-        "bash",
-        [path.join(REPO_ROOT, "scripts/install-openshell.sh")],
-        {
-          artifactName: "phase-2-install-openshell-for-gpu-fallback-wrapper",
-          cwd: REPO_ROOT,
-          env: commandEnv(),
-          timeoutMs: 5 * 60_000,
-        },
-      );
-      expect(openshellInstall.exitCode, resultText(openshellInstall)).toBe(0);
-      const realOpenshell = await host.command("bash", ["-lc", "command -v openshell"], {
-        artifactName: "phase-2-resolve-real-openshell-for-gpu-fallback-wrapper",
-        env: commandEnv(),
-        timeoutMs: 30_000,
-      });
-      expect(realOpenshell.exitCode, resultText(realOpenshell)).toBe(0);
-      const wrapper = createHermesGpuFallbackWrapper(realOpenshell.stdout.trim());
-      // Security-scoped #6110 fault injection: always remove the private wrapper root through the
-      // E2E cleanup stack. Do not generalize PATH interception to other tests without review.
-      cleanup.trackDisposable("remove Hermes GPU fallback wrapper", () =>
-        fs.rmSync(wrapper.rootDir, { recursive: true, force: true }),
-      );
-      await artifacts.writeJson("gpu-fallback-wrapper.json", {
-        behavior:
-          "reject the exact native --gpu create before progress, then delegate one compatibility create and GPU proof",
-        eventVocabulary: HERMES_GPU_FALLBACK_EVENTS,
-      });
-      return wrapper;
-    };
-    const fallbackWrapper =
-      GPU_STARTUP_SCENARIO === "fallback" ? await prepareFallbackWrapper() : undefined;
-
     const env = commandEnv({
       COMPATIBLE_API_KEY: FAKE_API_KEY,
       NEMOCLAW_COMPAT_MODEL: FAKE_MODEL,
@@ -508,9 +549,8 @@ test(
       NEMOCLAW_POLICY_MODE: "suggested",
       NEMOCLAW_PREFERRED_API: "openai-completions",
       NEMOCLAW_PROVIDER: "custom",
-      ...(fallbackWrapper?.componentEnv ?? {}),
     });
-    progress.phase("install Hermes sandbox on selected GPU route");
+    progress.phase("run installer on selected GPU route");
     const install = await host.command("bash", ["install.sh", "--non-interactive", "--fresh"], {
       artifactName: "phase-2-install-hermes-gpu-startup",
       cwd: REPO_ROOT,
@@ -523,10 +563,6 @@ test(
     await (install.exitCode !== 0
       ? captureFailedGpuContainer(host, runtimeProvider, gpuDiagnosticsDir)
       : Promise.resolve());
-    const fallbackEvents = fallbackWrapper
-      ? readHermesGpuFallbackEvents(fallbackWrapper.eventsPath)
-      : [];
-    await (fallbackWrapper && artifacts.writeJson("gpu-fallback-events.json", fallbackEvents));
     expect(install.exitCode, resultText(install)).toBe(0);
     assertStockManagedImageReceipt({
       environment: env,
@@ -534,52 +570,7 @@ test(
       sandboxName: SANDBOX_NAME,
     });
 
-    const verifyFallback = async (wrapper: ReturnType<typeof createHermesGpuFallbackWrapper>) => {
-      const forwardPorts = resolveSandboxLaunchForwardPorts(SANDBOX_NAME);
-      const adapter = createCliOpenShellForwardAdapter({
-        executable: wrapper.wrapperPath,
-        environment: commandEnv(),
-        gatewayEndpoint: "https://127.0.0.1:8080",
-        runtimeSelection: { gatewayName: "nemoclaw", workspace: "default" },
-      });
-      const forwardOwnership = (
-        await adapter.observeForwards({
-          forwards: (forwardPorts ?? []).map((port) => ({
-            gatewayEndpoint: "https://127.0.0.1:8080",
-            gatewayName: "nemoclaw",
-            workspace: "default",
-            sandboxName: SANDBOX_NAME,
-            localHost: "127.0.0.1",
-            port,
-          })),
-        })
-      ).map((observation) =>
-        "forward" in observation
-          ? `${observation.forward.port}=${observation.state === "owned"}`
-          : `invalid=${observation.state}`,
-      );
-      const expectedFallbackEvents = [
-        HERMES_GPU_FALLBACK_EVENTS.rejectNativeCreateBeforeProgress,
-        HERMES_GPU_FALLBACK_EVENTS.delegateCompatibilityCreate,
-        HERMES_GPU_FALLBACK_EVENTS.delegateNvidiaSmiProofAfterFallback,
-      ];
-      expect(
-        fallbackEvents.join("\n") === expectedFallbackEvents.join("\n") &&
-          forwardOwnership.length === 2 &&
-          new Set(forwardPorts ?? []).size === 2 &&
-          forwardOwnership.every((entry) => entry.endsWith("=true")),
-        `fallback events: ${fallbackEvents.join(", ")}; forward ownership: ${forwardOwnership.join(", ") || "unresolved"}`,
-      ).toBe(true);
-      expect(resultText(install)).toContain("Native GPU diagnostics saved:");
-      expect(
-        HERMES_GPU_FALLBACK_DISCLOSURE_FRAGMENTS.every((fragment) =>
-          resultText(install).includes(fragment),
-        ),
-      ).toBe(true);
-    };
-    await (fallbackWrapper ? verifyFallback(fallbackWrapper) : Promise.resolve());
-
-    progress.phase("validate GPU startup and supervisor proof");
+    progress.phase("verify GPU startup outcome");
     const status = await host.command("nemoclaw", [SANDBOX_NAME, "status"], {
       artifactName: "phase-3-nemoclaw-status",
       env: commandEnv(),
@@ -598,7 +589,7 @@ test(
       status,
     });
 
-    progress.phase("exercise authenticated GPU inference route");
+    progress.phase("verify GPU runtime access boundary");
     const inference = await sandbox.execShell(
       SANDBOX_NAME,
       trustedSandboxShellScript(buildHermesGpuInferenceCommand(fake.baseUrl, FAKE_MODEL)),
@@ -635,11 +626,7 @@ test(
       scenario: GPU_STARTUP_SCENARIO,
       assertions: {
         selectedGpuRouteVerified: true,
-        ...(GPU_ROUTE === "compatibility-fallback"
-          ? { automaticCompatibilityFallbackVerified: true }
-          : GPU_ROUTE === "native-success"
-            ? { nativeGpuRouteVerified: true }
-            : { compatibilityOnlyRouteVerified: true }),
+        nativeGpuRouteVerified: true,
         openshellReady: true,
         sandboxCudaVerified: true,
         managedWorkloadAuthorityVerified: true,

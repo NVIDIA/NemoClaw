@@ -1,23 +1,21 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { redactFull } from "../security/redact";
 import type { AgentDefinition } from "../agent/defs";
 import type { OpenShellSandboxObserver } from "../adapters/openshell/sandbox-observer";
 import type { OpenShellGpuDiagnostics } from "../adapters/openshell/gpu-diagnostics";
 import {
   type CreateOpenShellSandboxRequest,
   type OpenShellSandboxLifecycle,
-  withoutOpenShellSandboxCreateGpu,
 } from "../adapters/openshell/sandbox-lifecycle";
 import { createCliOpenShellSandboxLifecycleFromRunner } from "../adapters/openshell/sandbox-lifecycle-cli";
 import type { OpenShellSandboxBufferedCommandExecutor } from "../adapters/openshell/sandbox-command";
 import { NEMOCLAW_CREATE_ATTEMPT_LABEL } from "../adapters/openshell/sandbox-identity";
 import type { StreamSandboxCreateResult } from "../sandbox/create-stream";
-import { redactFull } from "../security/redact";
 import type { CheckpointPortableRuntimeAuthority } from "../state/onboard-checkpoint-types";
 import { parsePortableRuntimeAuthority } from "../state/onboard/portable-runtime-authority";
 import type { SandboxEntry, SandboxGpuProofResult } from "../state/registry";
-import * as dockerGpuLocalInference from "./docker-gpu-local-inference";
 import { collectDockerGpuPatchDiagnostics } from "./docker-gpu-patch";
 import type {
   DockerGpuPatchDeps,
@@ -50,12 +48,8 @@ import {
   inspectPortableAgentReceiptDisposition,
 } from "./experimental/portable-agent-lifecycle";
 import { isPortableExperimentalProfile } from "./experimental/portable-profile";
-import { isImmutableDockerImageId } from "./openshell-docker-sandbox-containers";
 import * as sandboxGpuCreateAttempt from "./sandbox-gpu-create-attempt";
-import {
-  createSandboxGpuCreateAttemptRunner,
-  verifySelectedSandboxBridgeReachability,
-} from "./sandbox-gpu-create-run-attempt";
+import { createSandboxGpuCreateAttemptRunner } from "./sandbox-gpu-create-run-attempt";
 import type { SandboxGpuConfig } from "./sandbox-gpu-mode";
 import {
   createDirectSandboxGpuVerifier,
@@ -350,18 +344,7 @@ export function createHermesPortableGpuProofAuthority(input: {
   };
 }
 
-/**
- * SOURCE_OF_TRUTH_REVIEW (ordered native-GPU fallback; #6110)
- * invalidState: native injection fails and a broader retry starts without exact evidence or cleanup.
- * sourceBoundary: the operator authorizes fallback; Docker owns image, runtime, attachment, and
- *   cleanup evidence, while image-controlled proof output remains diagnostic only.
- * whyNotSourceFix: supported OpenShell and Docker versions cannot be upgraded atomically.
- * regressionTest: the create classification/orchestration/cleanup suites and live Hermes GPU flow.
- * removalCondition: native injection works on all supported hosts and compatibility is retired.
- * Build/upload/TLS/provider/policy/general-readiness failures retain their existing exit paths.
- * The runner captures evidence; this module renders before cleanup, activates networking only
- * after proven cleanup, and the attempt helper permits at most one retry.
- */
+/** Preserve OpenShell's native runtime and return failures to the existing recovery owner. */
 export async function runSandboxGpuCreateFlow(
   input: SandboxGpuCreateFlowInput,
   deps: SandboxGpuCreateFlowDeps,
@@ -429,68 +412,6 @@ export async function runSandboxGpuCreateFlow(
           );
           if (diagnostics) console.error(`  Native GPU diagnostics saved: ${diagnostics.dir}`);
         },
-        cleanupNativeFailure: (failure) => {
-          if (input.requirePolicylessCreate) {
-            return refuseApfMutableNameFallbackCleanup(input.sandboxName);
-          }
-          return sandboxGpuCreateAttempt.cleanupNativeGpuFailureForFallback(
-            input.sandboxName,
-            failure,
-            {
-              gatewayName: input.gatewayName,
-              runOpenshell: deps.runOpenshell,
-              sleep: deps.sleep,
-            },
-          );
-        },
-        prepareCompatibilityAttempt: async () => {
-          if (!input.compatibilityPolicyPath) {
-            throw new Error("Compatibility retry policy was not materialized.");
-          }
-          const nativeRuntimeSnapshot = attemptRunner.state.nativeRuntimeSnapshot;
-          const prebuildImageId = input.prebuild.imageId;
-          const imageId =
-            nativeRuntimeSnapshot?.imageId ??
-            (prebuildImageId && isImmutableDockerImageId(prebuildImageId)
-              ? prebuildImageId.toLowerCase()
-              : null);
-          if (
-            !registryImageRef &&
-            nativeRuntimeSnapshot?.bookkeepingImageRef &&
-            !isImmutableDockerImageId(nativeRuntimeSnapshot.bookkeepingImageRef)
-          ) {
-            registryImageRef = nativeRuntimeSnapshot.bookkeepingImageRef;
-          }
-          if (!input.createRequest) {
-            throw new Error("Ordinary compatibility creation has no semantic create request.");
-          }
-          if (!imageId && !attemptRunner.state.allowUnbuiltCompatibilitySource) {
-            throw new Error(
-              "Native GPU fallback cannot reuse the completed sandbox image; refusing to rebuild it.",
-            );
-          }
-          attemptRunner.state.compatibilityRequest = withoutOpenShellSandboxCreateGpu(
-            input.createRequest,
-            {
-              ...(imageId ? { sourceReference: imageId } : {}),
-              policyPath: input.compatibilityPolicyPath,
-            },
-          );
-        },
-        activateCompatibilityAttempt: async () => {
-          await dockerGpuLocalInference.enforceDockerGpuPatchPreserveNetwork(
-            input.provider,
-            input.sandboxGpuConfig,
-            {
-              dockerDriverGateway: input.dockerDriverGateway,
-              selectedRoute: "compatibility",
-              gatewayPort: input.gatewayPort,
-              log: console.log,
-              reverifyBridgeReachability: () => verifySelectedSandboxBridgeReachability(input),
-            },
-          );
-          input.sandboxGpuConfig.sandboxGpuProof = null;
-        },
         traceEvent: addTraceEvent,
       }));
   if (!gpuCreateOutcome.ok) {
@@ -499,7 +420,9 @@ export async function runSandboxGpuCreateFlow(
     const cleanupRefused =
       "cleanupRefused" in gpuCreateOutcome ? gpuCreateOutcome.cleanupRefused : undefined;
     console.error("");
-    console.error("  Operator-authorized GPU fallback stopped before compatibility retry.");
+    console.error(
+      "  Native OpenShell GPU provisioning failed; no compatibility retry was attempted.",
+    );
     if (preparationRefused) {
       console.error(`  Compatibility retry could not be prepared: ${preparationRefused}`);
     }

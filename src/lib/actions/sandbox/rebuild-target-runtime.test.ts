@@ -126,8 +126,7 @@ describe("preflightRebuildTargetRuntime GPU route", () => {
 
   it.each([
     { control: "auto", selectedRoute: "native" },
-    { control: "fallback", selectedRoute: "native" },
-    { control: "1", selectedRoute: "compatibility" },
+    { control: "0", selectedRoute: "native" },
   ] as const)(
     "passes the $selectedRoute rebuild GPU route into network preflight (#6110)",
     async ({ control, selectedRoute }) => {
@@ -166,6 +165,24 @@ describe("preflightRebuildTargetRuntime GPU route", () => {
         },
       );
       expect(bail).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["1", "fallback"])(
+    "rejects retired GPU control %s before rebuild effects",
+    async (control) => {
+      vi.stubEnv("NEMOCLAW_DOCKER_GPU_PATCH", control);
+      const log = vi.fn();
+      const bail = vi.fn((message: string): never => {
+        throw new Error(message);
+      });
+      await expect(
+        preflightRebuildTargetRuntime(TARGET, ENTRY, RECREATE_OPTIONS, log, bail, {
+          skipImagePreflight: true,
+        }),
+      ).rejects.toThrow("Sandbox GPU network preflight failed");
+      expect(mocks.enforceDockerGpuPatchPreserveNetwork).not.toHaveBeenCalled();
+      expect(mocks.preflightRebuildCredentials).not.toHaveBeenCalled();
     },
   );
 

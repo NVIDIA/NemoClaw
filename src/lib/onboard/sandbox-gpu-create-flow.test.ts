@@ -80,7 +80,6 @@ import {
   createGpuPatchFixture as createPatch,
   createGpuFlowTestHarness,
   GPU_IMAGE_ID as IMAGE_ID,
-  VERIFIED_GPU_PROOF as VERIFIED_PROOF,
 } from "./__test-helpers__/sandbox-gpu-create-flow";
 import { runSandboxGpuCreateFlow } from "./sandbox-gpu-create-flow";
 
@@ -88,7 +87,6 @@ const {
   READY_CHECK_OPTIONS,
   FAILED_PROOF,
   NVIDIA_SMI_FAILED_PROOF,
-  DEFAULT_RUNTIME_SNAPSHOT,
   PORTABLE_RUNTIME_AUTHORITY,
   readySandboxGetResult,
   createSequencedOpenShellRunner,
@@ -97,7 +95,6 @@ const {
   mockExit,
   mockRuntimeSnapshot,
   mockReadinessFailure,
-  expectNativeStateKept,
   errorOutput,
   createSourceInput,
   writeDesktopCredsStore,
@@ -156,135 +153,35 @@ function sandboxListWithAttempt(nonce: string): string {
 beforeEach(setupHarness);
 afterEach(resetHarness);
 
-describe("runSandboxGpuCreateFlow proof authorization", () => {
-  it("does not retry compatibility when the native proof throws an exec/policy error (#6110)", async () => {
+describe("native GPU proof without compatibility recreation", () => {
+  it("preserves policy errors without deleting or retrying the sandbox", async () => {
     const deps = createDeps();
     vi.mocked(deps.verifyDirectSandboxGpu).mockImplementation(() => {
       throw new Error("openshell sandbox exec denied by policy");
     });
-
     await expect(runSandboxGpuCreateFlow(createInput(), deps)).rejects.toThrow(
       "openshell sandbox exec denied by policy",
     );
     expect(mocks.streamSandboxCreate).toHaveBeenCalledOnce();
-    const calls = vi.mocked(deps.runOpenshell).mock.calls;
-    expect(calls.flat()).not.toContain("delete");
+    expect(
+      vi.mocked(deps.runOpenshell).mock.calls.filter(([args]) => args.includes("delete")),
+    ).toEqual([]);
   });
-
-  it("does not let sandbox-controlled CUDA output authorize compatibility fallback (#6110)", async () => {
-    const deps = createDeps();
-    vi.mocked(deps.verifyDirectSandboxGpu).mockReturnValue(FAILED_PROOF);
-    vi.spyOn(process, "exit").mockImplementation(() => {
-      throw new Error("process.exit:1");
-    });
-
-    await expect(runSandboxGpuCreateFlow(createInput(), deps)).rejects.toThrow("process.exit:1");
-
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledOnce();
-    expect(deps.runOpenshell).not.toHaveBeenCalledWith(
-      ["sandbox", "delete", "alpha"],
-      expect.anything(),
-    );
-    expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toContain(
-      "cannot authorize a less-confined compatibility retry",
-    );
-  });
-
-  it("inspects the exact recreated native container before authorizing compatibility fallback", async () => {
-    const deps = createDeps();
-    const replacementContainerId = "b".repeat(64);
-    vi.mocked(deps.verifyDirectSandboxGpu)
-      .mockReturnValueOnce(NVIDIA_SMI_FAILED_PROOF)
-      .mockReturnValue(VERIFIED_PROOF);
-    mocks.createDockerGpuSandboxCreatePatch.mockReturnValueOnce({
-      ...createPatch(),
-      replacementRuntimeId: vi.fn(() => replacementContainerId),
-    });
-    mocks.queryOpenShellDockerSandboxRuntimeSnapshot.mockImplementation(
-      (_sandboxName, _deps, options) =>
-        options?.expectedContainerId === replacementContainerId
-          ? { ...DEFAULT_RUNTIME_SNAPSHOT, containerId: replacementContainerId }
-          : { ok: false, error: "expected one labeled sandbox container, found 2" },
-    );
-
-    await expect(runSandboxGpuCreateFlow(createInput(), deps)).resolves.toMatchObject({
-      route: "compatibility",
-      registryImageRef: "openshell/sandbox-from:test",
-    });
-
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledTimes(2);
-    expect(mocks.queryOpenShellDockerSandboxRuntimeSnapshot).toHaveBeenCalledWith(
-      "alpha",
-      {},
-      { expectedContainerId: replacementContainerId },
-    );
-    expect(deps.runOpenshell).toHaveBeenCalledWith(
-      ["sandbox", "delete", "-g", "nemoclaw", "alpha"],
-      expect.objectContaining({ suppressOutput: true }),
-    );
-  });
-
-  it.each(["present", "unknown"] as const)(
-    "fails closed on sandbox nvidia-smi text when host GPU attachment is %s",
-    async (nativeGpuAttachmentState) => {
+  it.each([FAILED_PROOF, NVIDIA_SMI_FAILED_PROOF])(
+    "rejects a failed native GPU proof without a compatibility retry: $label",
+    async (proof) => {
       const deps = createDeps();
-      vi.mocked(deps.verifyDirectSandboxGpu).mockReturnValue(NVIDIA_SMI_FAILED_PROOF);
-      mockRuntimeSnapshot({ nativeGpuAttachmentState });
-      mockExit();
-
-      await expect(runSandboxGpuCreateFlow(createInput(), deps)).rejects.toThrow("process.exit:1");
-
+      vi.mocked(deps.verifyDirectSandboxGpu).mockReturnValue(proof);
+      await expect(runSandboxGpuCreateFlow(createInput(), deps)).rejects.toThrow(
+        "Sandbox GPU proof returned failed status",
+      );
       expect(mocks.streamSandboxCreate).toHaveBeenCalledOnce();
-      expect(mocks.queryOpenShellDockerSandboxRuntimeSnapshot).toHaveBeenCalledOnce();
-      expect(deps.runOpenshell).not.toHaveBeenCalledWith(
-        ["sandbox", "delete", "alpha"],
-        expect.anything(),
-      );
-      expect(vi.mocked(console.error).mock.calls.flat().join("\n")).toContain(
-        "without corroborating host evidence cannot authorize",
-      );
+      expect(mocks.queryOpenShellDockerSandboxRuntimeSnapshot).not.toHaveBeenCalled();
+      expect(
+        vi.mocked(deps.runOpenshell).mock.calls.filter(([args]) => args.includes("delete")),
+      ).toEqual([]);
     },
   );
-
-  it("stops after one compatibility retry when its GPU proof also fails", async () => {
-    const deps = createDeps();
-    vi.mocked(deps.verifyDirectSandboxGpu).mockReturnValue(NVIDIA_SMI_FAILED_PROOF);
-    mockRuntimeSnapshot();
-    const nativePatch = createPatch();
-    const compatibilityPatch = createPatch();
-    compatibilityPatch.verifyGpuOrExit.mockReturnValue(NVIDIA_SMI_FAILED_PROOF);
-    mocks.createDockerGpuSandboxCreatePatch
-      .mockReturnValueOnce(nativePatch)
-      .mockReturnValueOnce(compatibilityPatch);
-
-    await expect(runSandboxGpuCreateFlow(createInput(), deps)).rejects.toThrow(
-      "Sandbox GPU proof returned failed status",
-    );
-
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledTimes(2);
-    expect(
-      vi
-        .mocked(deps.runOpenshell)
-        .mock.calls.filter(([args]) => (args as string[]).includes("delete")),
-    ).toHaveLength(1);
-  });
-
-  it("hard-stops a returned failed proof in compatibility-only mode", async () => {
-    const input = createInput();
-    input.gpuRoutePlan = "compatibility-only";
-    input.initialGpuRoute = "compatibility";
-    mocks.createDockerGpuSandboxCreatePatch.mockImplementation(() => {
-      const patch = createPatch();
-      patch.verifyGpuOrExit.mockReturnValue(NVIDIA_SMI_FAILED_PROOF);
-      return patch;
-    });
-
-    await expect(runSandboxGpuCreateFlow(input, createDeps())).rejects.toThrow(
-      "Sandbox GPU proof returned failed status",
-    );
-
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledOnce();
-  });
 });
 
 describe("runSandboxGpuCreateFlow native failure and readiness", () => {
@@ -1160,6 +1057,7 @@ describe("runSandboxGpuCreateFlow native failure and readiness", () => {
     const input = createInput();
     input.hostEnv = { NEMOCLAW_EXPERIMENTAL_PROFILE: "portable" };
     input.portableLifecycle = true;
+    input.gpuRoutePlan = "compatibility-only";
 
     await expect(runSandboxGpuCreateFlow(input, createDeps())).rejects.toThrow(
       "Docker GPU compatibility is unavailable",
@@ -1197,170 +1095,19 @@ describe("runSandboxGpuCreateFlow native failure and readiness", () => {
   });
 });
 
-describe("runSandboxGpuCreateFlow fallback ordering", () => {
-  it("retries readiness only for exact-container host runtime evidence (#6110)", async () => {
-    mocks.waitForCreatedSandboxReadyWithTrace
-      .mockReturnValueOnce({
-        ready: false,
-        reason: "terminal_failure_phase",
-        failurePhase: "Error",
-      })
-      .mockReturnValue({ ready: true, reason: "ready", failurePhase: null });
-    mockRuntimeSnapshot({
-      stateError: "CDI device injection failed: unresolvable CDI devices nvidia.com/gpu=all",
-    });
-
-    await expect(runSandboxGpuCreateFlow(createInput(), createDeps())).resolves.toMatchObject({
-      route: "compatibility",
-      registryImageRef: "openshell/sandbox-from:test",
-    });
-
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledTimes(2);
-  });
-
-  it("streams native and compatibility attempts through the semantic lifecycle without a shell (#6110)", async () => {
-    failNativeCreate();
-    const input = createInput();
-    const deps = createDeps();
-    deps.openshellArgv = vi.fn((args: string[]) => ["/qualified/openshell", ...args]);
-    await expect(runSandboxGpuCreateFlow(input, deps)).resolves.toMatchObject({
-      route: "compatibility",
-    });
-
-    expect(mocks.streamSandboxCreate).toHaveBeenNthCalledWith(
-      1,
-      "/qualified/openshell",
-      SEMANTIC_CREATE_ARGS,
-      input.sandboxEnv,
-      expect.objectContaining({
-        onPoll: expect.any(Function),
-        readyCheck: expect.any(Function),
-      }),
-    );
-    expect(mocks.streamSandboxCreate).toHaveBeenNthCalledWith(
-      2,
-      "/qualified/openshell",
-      expect.arrayContaining(["sandbox", "create", "--from", IMAGE_ID]),
-      input.sandboxEnv,
-      expect.any(Object),
-    );
-    expect(mocks.streamSandboxCreate.mock.calls.flat()).not.toContain("bash");
-    expect(mocks.streamSandboxCreate.mock.calls.flat()).not.toContain("-lc");
-    expect(deps.openshellArgv).toHaveBeenCalledExactlyOnceWith([]);
-  });
-
-  it("discloses the compatibility container-swap confinement tradeoff and native-only opt-out", async () => {
-    failNativeCreate();
-    const deps = createDeps();
-
-    await expect(runSandboxGpuCreateFlow(createInput(), deps)).resolves.toMatchObject({
-      route: "compatibility",
-    });
-
-    const warning = vi.mocked(console.warn).mock.calls.flat().join("\n");
-    expect(warning).toContain("recreating the OpenShell-managed Docker container");
-    expect(warning).toContain("legacy GPU compatibility envelope");
-    expect(warning).toContain("may relax container confinement");
-    expect(warning).toContain("NEMOCLAW_DOCKER_GPU_PATCH=fallback");
-    expect(warning).toContain("explicitly authorized");
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledTimes(2);
-    expect(mocks.waitForCreatedSandboxReadyWithTrace).toHaveBeenCalledWith(
-      expect.objectContaining({ stableReadyPolls: 2 }),
-    );
-  });
-
-  it("recreates a managed compatibility route with the complete GPU envelope", async () => {
-    const input = createInput();
-    input.managedImage = true;
-    failNativeCreate();
-
-    await expect(runSandboxGpuCreateFlow(input, createDeps())).resolves.toMatchObject({
-      route: "compatibility",
-    });
-
-    expect(mocks.createDockerGpuSandboxCreatePatch).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        route: "compatibility",
-        externalRecreation: false,
-      }),
-    );
-  });
-
-  it("runs the local-provider bridge preflight only after selecting compatibility fallback", async () => {
-    const input = createInput();
-    input.provider = "ollama-local";
-    input.sandboxEnv = {
-      NEMOCLAW_DOCKER_GPU_PATCH_NETWORK: "host",
-    };
-    input.sandboxGpuConfig.sandboxGpuProof = VERIFIED_PROOF;
-    failNativeCreate();
-    const deps = createDeps();
-
-    await expect(runSandboxGpuCreateFlow(input, deps)).resolves.toMatchObject({
-      route: "compatibility",
-    });
-
-    expect(mocks.enforceDockerGpuPatchPreserveNetwork).toHaveBeenCalledOnce();
-    expect(mocks.enforceDockerGpuPatchPreserveNetwork).toHaveBeenCalledWith(
-      "ollama-local",
-      input.sandboxGpuConfig,
-      expect.objectContaining({
-        dockerDriverGateway: true,
-        selectedRoute: "compatibility",
-        gatewayPort: 8080,
-      }),
-    );
-    const cleanupComplete =
-      mocks.queryOpenShellDockerSandboxContainers.mock.invocationCallOrder.at(-1) ??
-      Number.POSITIVE_INFINITY;
-    const networkPrepared = mocks.enforceDockerGpuPatchPreserveNetwork.mock.invocationCallOrder[0];
-    const compatibilityCreate = mocks.streamSandboxCreate.mock.invocationCallOrder[1];
-    expect(cleanupComplete).toBeLessThan(networkPrepared);
-    expect(networkPrepared).toBeLessThan(compatibilityCreate);
-    expect(input.sandboxGpuConfig.sandboxGpuProof).toBeNull();
-  });
-
-  it("validates the full compatibility command before proving native state absent (#6110)", async () => {
-    const input = createInput();
-    input.compatibilityPolicyPath = null;
-    failNativeCreate();
-    const deps = createDeps();
-    await expectFlowExit(input, deps);
-    expectNativeStateKept(deps);
-    expect(errorOutput()).toContain("Compatibility retry policy was not materialized");
-  });
-
-  it("rejects a malformed semantic request before process spawn (#6110)", async () => {
-    const deps = createDeps();
-    const input = createInput();
-    input.createRequest = { ...input.createRequest!, driverConfigJson: "{" };
-    await expectFlowExit(input, deps);
-    expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
-    expect(deps.runOpenshell).not.toHaveBeenCalledWith(
-      expect.arrayContaining(["delete"]),
-      expect.anything(),
-    );
-    expect(errorOutput()).toContain("Invalid OpenShell sandbox create request");
-  });
-
-  it("runs compatibility network preflight only after native cleanup succeeds (#6110)", async () => {
-    const input = createInput();
-    input.provider = "ollama-local";
-    failNativeCreate();
-    mocks.enforceDockerGpuPatchPreserveNetwork.mockRejectedValueOnce(
-      new Error("compatibility bridge is unreachable"),
-    );
-    const deps = createDeps();
-    await expectFlowExit(input, deps);
-    expect(deps.openshellArgv).toHaveBeenCalledExactlyOnceWith([]);
-    expect(deps.runOpenshell).not.toHaveBeenCalledWith(
-      ["sandbox", "delete", "alpha"],
-      expect.anything(),
-    );
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledOnce();
-    expect(errorOutput()).toContain("compatibility bridge is unreachable");
-  });
+describe("retired compatibility create plans", () => {
+  it.each(["compatibility-only", "native-with-fallback"] as const)(
+    "rejects %s before submitting a create or changing networking",
+    async (plan) => {
+      const input = createInput();
+      input.gpuRoutePlan = plan;
+      await expect(runSandboxGpuCreateFlow(input, createDeps())).rejects.toThrow(
+        "Legacy Docker GPU compatibility has been removed",
+      );
+      expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+      expect(mocks.enforceDockerGpuPatchPreserveNetwork).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("runSandboxGpuCreateFlow cleanup and provenance", () => {
@@ -1412,49 +1159,6 @@ describe("runSandboxGpuCreateFlow cleanup and provenance", () => {
     expect(output).toContain("left sandbox 'alpha' in place");
     expect(output).toContain("Recovery remains blocked while this sandbox exists");
     expect(output).not.toContain("Retry: nemoclaw onboard");
-  });
-
-  it("fully redacts command diagnostics when cleanup cannot be proven safe", async () => {
-    failNativeCreate();
-    const input = createInput();
-    input.provider = "ollama-local";
-    input.sandboxGpuConfig.sandboxGpuProof = VERIFIED_PROOF;
-    const deps = createDeps();
-    vi.mocked(deps.runOpenshell).mockImplementation((args) =>
-      args[1] === "delete"
-        ? { status: 0 }
-        : { status: 1, stderr: "NVIDIA_API_KEY=super-secret-cleanup-value" },
-    );
-    await expectFlowExit(input, deps);
-
-    const diagnostic = vi.mocked(console.error).mock.calls.flat().join("\n");
-    expect(diagnostic).toContain("Cleanup could not be proven safe");
-    expect(diagnostic).toContain("NVIDIA_API_KEY=<REDACTED>");
-    expect(diagnostic).not.toContain("super-secret-cleanup-value");
-    expect(deps.openshellArgv).toHaveBeenCalledExactlyOnceWith([]);
-    expect(mocks.enforceDockerGpuPatchPreserveNetwork).not.toHaveBeenCalled();
-    expect(input.sandboxGpuConfig.sandboxGpuProof).toBe(VERIFIED_PROOF);
-  });
-
-  it("refuses nvidia-smi fallback when exact native container provenance is unavailable (#6110)", async () => {
-    const input = createSourceInput();
-    mocks.queryOpenShellDockerSandboxRuntimeSnapshot.mockReturnValue({
-      ok: false,
-      error: "expected one labeled sandbox container, found 2",
-    });
-    const deps = createDeps();
-    vi.mocked(deps.verifyDirectSandboxGpu).mockReturnValue({
-      ...NVIDIA_SMI_FAILED_PROOF,
-      detail: "No devices were found",
-    });
-    await expectFlowExit(input, deps);
-
-    expect(mocks.streamSandboxCreate).toHaveBeenCalledOnce();
-    expect(deps.runOpenshell).not.toHaveBeenCalledWith(
-      ["sandbox", "delete", "alpha"],
-      expect.anything(),
-    );
-    expect(deps.openshellArgv).toHaveBeenCalledExactlyOnceWith([]);
   });
 
   it("does not inspect or retry an ambiguous create-stream image reference", async () => {

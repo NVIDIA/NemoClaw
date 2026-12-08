@@ -9,7 +9,6 @@ import {
   NEMOCLAW_CREATE_ATTEMPT_NONCE_HEX_LENGTH,
   parseOpenShellSandboxId,
   observeCreatedOpenShellSandboxId,
-  resolveCreatedOpenShellSandboxId,
   settleCreatedOpenShellSandboxId,
 } from "../adapters/openshell/sandbox-identity";
 import { namedOpenShellGateway } from "../adapters/openshell/sandbox-observer";
@@ -26,15 +25,13 @@ import {
 } from "./created-sandbox-failure";
 import * as dockerGpuLocalInference from "./docker-gpu-local-inference";
 import type { SandboxCreateRuntimePatch } from "./docker-gpu-patch-types";
-import type { SelectedDockerGpuRoute } from "./docker-gpu-route";
+import { assertNativeDockerGpuRoute, type SelectedDockerGpuRoute } from "./docker-gpu-route";
 import { verifySandboxBridgeGatewayReachableOrExit } from "./gateway-sandbox-reachability";
 import { createDockerGpuSandboxCreatePatch } from "./docker-gpu-sandbox-create";
 import { installPortableDemoSandboxLifecycle } from "./experimental/portable-demo-lifecycle";
 import {
   isExactOpenShellDockerSandboxReplacement,
   captureOpenShellDockerSandboxFailureOutput,
-  queryOpenShellDockerSandboxContainers,
-  queryOpenShellDockerSandboxRuntimeSnapshot,
 } from "./openshell-docker-sandbox-containers";
 import { printSandboxCreateFailureDiagnostics } from "./sandbox-create-failure";
 import * as sandboxGpuCreateAttempt from "./sandbox-gpu-create-attempt";
@@ -43,25 +40,14 @@ import type {
   SandboxGpuCreateFlowInput,
 } from "./sandbox-gpu-create-flow";
 import { fingerprintSandboxRecreateValue } from "./sandbox-recreate-transaction";
-import * as sandboxGpuPreflight from "./sandbox-gpu-preflight";
 import { SANDBOX_RECREATE_PROBE_TIMEOUT_MS } from "./sandbox-recreate-probe";
 import type { CreatedSandboxReadyIdentityCheck } from "./sandbox-readiness-tracing";
 import * as sandboxReadinessTracing from "./sandbox-readiness-tracing";
 import { addTraceEvent } from "./tracing";
 import { managedStartupCreateReadiness } from "./managed-startup/hold";
 
-type NativeRuntimeSnapshot = Readonly<{
-  imageId: string | null;
-  bookkeepingImageRef: string | null;
-  stateError: string;
-  nativeGpuAttachmentState: "present" | "absent" | "unknown";
-}>;
-
 export type SandboxGpuCreateAttemptState = {
   firstCreateOutput: string;
-  compatibilityRequest: NonNullable<SandboxGpuCreateFlowInput["createRequest"]> | null;
-  allowUnbuiltCompatibilitySource: boolean;
-  nativeRuntimeSnapshot: NativeRuntimeSnapshot | null;
   portableLifecycleGeneration: string | null;
 };
 
@@ -122,12 +108,6 @@ function createPortableRuntimePatch(
       return verifyDirectSandboxGpu(input.sandboxName);
     },
   };
-}
-
-async function rollbackNativeGpuFailureForFallback(
-  runtimePatch: SandboxCreateRuntimePatch,
-): Promise<void> {
-  await runtimePatch.rollbackManagedStartupAfterCreateFailure();
 }
 
 function normalizedOpenShellCommandOutput(result: { stdout?: unknown; stderr?: unknown }): string {
@@ -430,9 +410,6 @@ export function createSandboxGpuCreateAttemptRunner(
   }
   const state: SandboxGpuCreateAttemptState = {
     firstCreateOutput: "",
-    compatibilityRequest: null,
-    allowUnbuiltCompatibilitySource: false,
-    nativeRuntimeSnapshot: null,
     portableLifecycleGeneration: null,
   };
   const revalidatePostCreateEffect = (operation: string): void => {
@@ -452,28 +429,12 @@ export function createSandboxGpuCreateAttemptRunner(
       killProcessTreeOnTimeout: true,
       timeout: SANDBOX_READY_PROBE_TIMEOUT_MS,
     });
-  const nativeFallbackBaseline =
-    !portableLifecycle &&
-    input.initialGpuRoute === "native" &&
-    input.gpuRoutePlan === "native-with-fallback"
-      ? queryOpenShellDockerSandboxContainers(input.sandboxName)
-      : null;
-  const nativeFallbackHasCleanBaseline =
-    nativeFallbackBaseline?.ok === true && nativeFallbackBaseline.ids.length === 0;
   const runAttempt = async (route: SelectedDockerGpuRoute) => {
+    assertNativeDockerGpuRoute(route);
     const deferPostCreateEffects = input.verifyCreatedSandboxBeforeEffects !== undefined;
-    const compatibility = route === "compatibility";
-    if (compatibility && input.initialGpuRoute === "native") {
-      console.warn(
-        "  Native OpenShell GPU onboarding did not complete; retrying once by recreating the OpenShell-managed Docker container with the legacy GPU compatibility envelope.",
-      );
-      console.warn(
-        "  This compatibility container swap may relax container confinement compared with native injection. The retry is running only because NEMOCLAW_DOCKER_GPU_PATCH=fallback explicitly authorized it.",
-      );
-    }
     const hasRequiredLegacyUlimits =
       input.managedImage !== true && (input.requiredUlimits?.length ?? 0) > 0;
-    const unboundAttemptRequest = state.compatibilityRequest ?? input.createRequest;
+    const unboundAttemptRequest = input.createRequest;
     if (input.requirePolicylessCreate) {
       if (unboundAttemptRequest.policyPath) {
         throw new Error("APF interceptor sandbox creation must not supply a caller policy.");
@@ -529,27 +490,6 @@ export function createSandboxGpuCreateAttemptRunner(
         throw error;
       }
     };
-    const captureRetainedSandboxRecovery = () => {
-      if (!input.requirePolicylessCreate || !createAttemptNonce) return {};
-      let liveIdentityFingerprint: string | null = null;
-      try {
-        const sandboxId = resolveCreatedOpenShellSandboxId({
-          sandboxName: input.sandboxName,
-          gatewayName: input.gatewayName,
-          createAttemptNonce,
-          runCaptureOpenshell: deps.runCaptureOpenshell,
-        });
-        liveIdentityFingerprint = fingerprintSandboxRecreateValue(sandboxId);
-      } catch {
-        // The nonce remains durable recovery evidence when identity lookup is unavailable.
-      }
-      return {
-        retainedSandboxRecovery: {
-          createAttemptNonce,
-          liveIdentityFingerprint,
-        },
-      } as const;
-    };
     const attemptRequest = createAttemptNonce
       ? withCreateAttemptLabel(unboundAttemptRequest, createAttemptNonce)
       : unboundAttemptRequest;
@@ -560,10 +500,7 @@ export function createSandboxGpuCreateAttemptRunner(
       input.persistStartupCommand === true &&
       (route !== "native" || !input.terminalAgent || hasRequiredLegacyUlimits);
     const deferRestartSafeCutover =
-      !portableLifecycle &&
-      input.managedImage !== true &&
-      !compatibility &&
-      persistRestartSafeStartup;
+      !portableLifecycle && input.managedImage !== true && persistRestartSafeStartup;
     const portableRuntimePatch = portableLifecycle
       ? createPortableRuntimePatch(input, deps, (generation) => {
           state.portableLifecycleGeneration = generation;
@@ -577,12 +514,8 @@ export function createSandboxGpuCreateAttemptRunner(
           // keep the exact runtime OpenShell created. Legacy/custom images retain the
           // restart-safe clone used to persist commands and DCode resource limits.
           persistStartupCommand: persistRestartSafeStartup,
-          // Native managed images keep the exact runtime OpenShell created.
-          // The explicit compatibility route still requires NemoClaw's
-          // Docker recreation to attach the complete legacy GPU envelope;
-          // OpenShell's compatibility create alone can expose nvidia-smi
-          // without mounting a usable libcuda.so.1.
-          externalRecreation: input.managedImage === true && !compatibility,
+          // Managed images retain the authenticated runtime created by OpenShell.
+          externalRecreation: input.managedImage === true,
           sandboxName: input.sandboxName,
           gpuDevice: input.sandboxGpuConfig.sandboxGpuDevice,
           openshellSandboxCommand: input.sandboxStartupCommand,
@@ -591,13 +524,6 @@ export function createSandboxGpuCreateAttemptRunner(
           backend: input.sandboxGpuConfig.hostGpuPlatform === "jetson" ? "jetson" : "generic",
           deps,
         });
-    const inspectNativeRuntime = (): NativeRuntimeSnapshot | null => {
-      const expectedContainerId = runtimePatch.replacementRuntimeId?.() ?? null;
-      const snapshot = expectedContainerId
-        ? queryOpenShellDockerSandboxRuntimeSnapshot(input.sandboxName, {}, { expectedContainerId })
-        : queryOpenShellDockerSandboxRuntimeSnapshot(input.sandboxName);
-      return snapshot.ok ? snapshot : null;
-    };
     let readyCheckCreatedSandboxId: string | null = null;
     let readyCheckCreatedIdentityFailure: unknown = null;
     const failReadyCheckCreatedIdentity = (diagnostic: string): true => {
@@ -672,107 +598,6 @@ export function createSandboxGpuCreateAttemptRunner(
       return sandboxId;
     };
     let createdSandboxVerified = false;
-    let compatibilityCreatePollError: unknown = null;
-    let compatibilitySandboxId: string | null = null;
-    const runCompatibilityLifecycle = (action: "start" | "stop"): void => {
-      try {
-        sandboxGpuCreateAttempt.requireCompatibilityLifecycleCommand(
-          action,
-          input.sandboxName,
-          input.gatewayName,
-          deps,
-        );
-      } catch (error) {
-        try {
-          // Recheck current authority before reading a failed runtime; never rediscover ownership by name.
-          revalidatePostCreateEffect(
-            `capture failed compatibility ${action} for sandbox '${input.sandboxName}'`,
-          );
-          if (compatibilitySandboxId) {
-            const containerId = runtimePatch.replacementRuntimeId?.() ?? null;
-            const sandboxContainerOutput = deps.captureSandboxContainerOutput
-              ? deps.captureSandboxContainerOutput(
-                  input.sandboxName,
-                  containerId,
-                  compatibilitySandboxId,
-                )
-              : captureOpenShellDockerSandboxFailureOutput(input.sandboxName, containerId, {
-                  expectedSandboxId: compatibilitySandboxId,
-                });
-            printCreateFailureDiagnostics(input.sandboxName, {
-              backupPath: input.restoreBackupPath,
-              sandboxContainerOutput,
-            });
-          }
-        } catch {
-          // Evidence collection must not replace the original lifecycle failure.
-        }
-        throw error;
-      }
-    };
-    const applyVerifiedCompatibilityCutover = async (): Promise<string | null> => {
-      revalidatePostCreateEffect(`apply runtime patch for sandbox '${input.sandboxName}'`);
-      runCompatibilityLifecycle("stop");
-      revalidatePostCreateEffect(`confirm stopped compatibility sandbox '${input.sandboxName}'`);
-      await runtimePatch.ensureApplied();
-      await runtimePatch.exitOnPatchError();
-      return runtimePatch.replacementRuntimeId?.() ?? null;
-    };
-    const publishVerifiedCompatibilityCutover = async (): Promise<void> => {
-      revalidatePostCreateEffect(`publish replacement runtime for sandbox '${input.sandboxName}'`);
-      runCompatibilityLifecycle("start");
-    };
-    const verifyAndPatchCompatibilityDuringCreate = async (): Promise<void> => {
-      if (!compatibility || !deferPostCreateEffects || !createAttemptNonce) return;
-      if (!createdSandboxVerified) {
-        const list = deps.runCaptureOpenshell(["sandbox", "list", "-g", input.gatewayName], {
-          ignoreError: true,
-          killProcessTreeOnTimeout: true,
-          timeout: SANDBOX_READY_PROBE_TIMEOUT_MS,
-        });
-        if (!sandboxGpuCreateAttempt.hasSandboxListEntry(list, input.sandboxName)) return;
-        const observation = observeCreatedOpenShellSandboxId(
-          {
-            sandboxName: input.sandboxName,
-            gatewayName: input.gatewayName,
-            createAttemptNonce,
-            runCaptureOpenshell: captureSandboxReadiness,
-          },
-          SANDBOX_READY_PROBE_TIMEOUT_MS,
-        );
-        if (observation.state === "invalid") {
-          // During creation OpenShell can publish the row before its selector
-          // and metadata views settle. No invalid observation authorizes a
-          // mutation; retry until one strict nonce-owned row is available.
-          return;
-        }
-        if (observation.sandboxId === null) return;
-        if (readyCheckCreatedSandboxId && observation.sandboxId !== readyCheckCreatedSandboxId) {
-          throw new Error("OpenShell create-attempt identity changed during initial cutover.");
-        }
-        readyCheckCreatedSandboxId = observation.sandboxId;
-        if (observation.state === "pending") return;
-        if (!sandboxGpuCreateAttempt.isSandboxReady(list, input.sandboxName)) return;
-        const sandboxId = observation.sandboxId;
-        const containers = queryOpenShellDockerSandboxContainers(input.sandboxName);
-        if (!containers.ok || containers.ids.length !== 1) return;
-        const runtimeId = containers.ids[0];
-        const verifyExactRuntime =
-          deps.verifyExactFinalHandoffRuntime ?? isExactOpenShellDockerSandboxReplacement;
-        if (!runtimeId || !verifyExactRuntime(input.sandboxName, runtimeId, true)) return;
-        waitForCreatedSandboxPublication(sandboxId);
-        compatibilitySandboxId = sandboxId;
-        await verifyCreatedSandboxBeforeEffects(
-          sandboxId,
-          createAttemptNonce,
-          route,
-          input,
-          applyVerifiedCompatibilityCutover,
-          publishVerifiedCompatibilityCutover,
-        );
-        createdSandboxVerified = true;
-      }
-    };
     const streamCreate = async () => {
       const createOptions = {
         readyCheck: () => {
@@ -782,14 +607,6 @@ export function createSandboxGpuCreateAttemptRunner(
             timeout: SANDBOX_READY_PROBE_TIMEOUT_MS,
           });
           const ready = sandboxGpuCreateAttempt.isSandboxReady(list, input.sandboxName);
-          if (
-            ready &&
-            compatibility &&
-            deferPostCreateEffects &&
-            (!createdSandboxVerified || !runtimePatch.replacementRuntimeId?.())
-          ) {
-            return false;
-          }
           if (!ready || !createAttemptNonce) return ready;
           const observation = observeCreatedOpenShellSandboxId(
             {
@@ -816,24 +633,13 @@ export function createSandboxGpuCreateAttemptRunner(
           // runs before any post-create effect.
           return true;
         },
-        ...(deferPostCreateEffects
-          ? compatibility
-            ? {
-                onPoll: async () => {
-                  try {
-                    await verifyAndPatchCompatibilityDuringCreate();
-                  } catch (error) {
-                    compatibilityCreatePollError = error;
-                    throw error;
-                  }
-                },
-              }
-            : {}
-          : {
+        ...(!deferPostCreateEffects
+          ? {
               onPoll: () => {
                 if (!deferRestartSafeCutover) void runtimePatch.maybeApplyDuringCreate();
               },
-            }),
+            }
+          : {}),
         ...managedStartupCreateReadiness({
           startupCommand: attemptRequest.startupCommand,
           isTerminalAgent: input.terminalAgent,
@@ -842,17 +648,12 @@ export function createSandboxGpuCreateAttemptRunner(
         }),
         failureCheck: runtimePatch.createFailureMessage,
         traceEvent: addTraceEvent,
-        initialPhase:
-          compatibility && (input.prebuild.imageRef || state.compatibilityRequest)
-            ? "create"
-            : undefined,
       } as const;
       if (createAttemptNonce) input.beforeCreateAttempt?.(createAttemptNonce);
       const createResult = await deps.createSandbox(
         Object.freeze({ ...attemptRequest, environment: Object.freeze({ ...input.sandboxEnv }) }),
         createOptions,
       );
-      if (compatibilityCreatePollError !== null) throw compatibilityCreatePollError;
       if (createResult.readyTerminationTimedOut) {
         if (createAttemptNonce) {
           persistIdentitySettlementRecovery(
@@ -912,54 +713,12 @@ export function createSandboxGpuCreateAttemptRunner(
     );
     if (createResult && createResult.status !== 0 && !createSubmissionAmbiguous) {
       const failure = classifySandboxCreateFailure(createResult.output);
-      let nativeCreateRejectedBeforeProgress = false;
       if (failure.kind === "sandbox_create_incomplete") {
         console.warn("");
         console.warn(
           `  Create stream exited with code ${createResult.status}; its output reported a created sandbox, which is not yet confirmed.`,
         );
         console.warn("  Checking whether the sandbox reaches Ready state...");
-      } else if (
-        route === "native" &&
-        input.gpuRoutePlan === "native-with-fallback" &&
-        nativeFallbackHasCleanBaseline &&
-        (() => {
-          if (
-            sandboxGpuCreateAttempt.isNativeGpuCreateRoutingFailure(createResult.output, {
-              sawProgress: createResult.sawProgress,
-            })
-          ) {
-            nativeCreateRejectedBeforeProgress = true;
-            state.allowUnbuiltCompatibilitySource = input.prebuild.imageRef === null;
-            return true;
-          }
-          const snapshot = inspectNativeRuntime();
-          if (
-            snapshot &&
-            sandboxGpuCreateAttempt.isTrustedNativeGpuRuntimeError(snapshot.stateError)
-          ) {
-            state.nativeRuntimeSnapshot = snapshot;
-            return true;
-          }
-          return false;
-        })()
-      ) {
-        if (nativeCreateRejectedBeforeProgress) {
-          await runtimePatch.rollbackManagedStartupAfterCreateFailure();
-        } else {
-          await rollbackNativeGpuFailureForFallback(runtimePatch);
-        }
-        return {
-          ok: false,
-          route,
-          stage: "create",
-          error: new Error("Native OpenShell GPU sandbox creation was rejected."),
-          fallbackEligible: true,
-          ...captureRetainedSandboxRecovery(),
-          ...(nativeCreateRejectedBeforeProgress
-            ? { nativeCreateRejectedBeforeProgress: true as const }
-            : {}),
-        } as const;
       } else {
         const sandboxContainerOutput = captureSandboxContainerOutput(runtimePatch);
         await runtimePatch.rollbackManagedStartupAfterCreateFailure();
@@ -1002,15 +761,7 @@ export function createSandboxGpuCreateAttemptRunner(
         );
       }
       waitForCreatedSandboxPublication(sandboxId);
-      compatibilitySandboxId = sandboxId;
-      await verifyCreatedSandboxBeforeEffects(
-        sandboxId,
-        createAttemptNonce!,
-        route,
-        input,
-        compatibility ? applyVerifiedCompatibilityCutover : undefined,
-        compatibility ? publishVerifiedCompatibilityCutover : undefined,
-      );
+      await verifyCreatedSandboxBeforeEffects(sandboxId, createAttemptNonce!, route, input);
       createdSandboxVerified = true;
     }
     if (deferPostCreateEffects) {
@@ -1055,8 +806,7 @@ export function createSandboxGpuCreateAttemptRunner(
       timeoutSecs: input.sandboxReadyTimeoutSecs,
       observer: deps.sandboxObserver,
       target: { kind: "named", gatewayName: input.gatewayName },
-      stableReadyPolls:
-        compatibility || expectedRecreatedSandboxId ? REPLACEMENT_STABLE_READY_POLLS : 1,
+      stableReadyPolls: expectedRecreatedSandboxId ? REPLACEMENT_STABLE_READY_POLLS : 1,
       checkReadyIdentity: expectedRecreatedSandboxId
         ? (getRemainingMs = () => SANDBOX_RECREATE_PROBE_TIMEOUT_MS) =>
             checkRecreatedSandboxReadyIdentity(
@@ -1084,32 +834,6 @@ export function createSandboxGpuCreateAttemptRunner(
         input.sandboxName,
         input.sandboxReadyTimeoutSecs,
       );
-      const canClassifyNativeReadiness =
-        route === "native" &&
-        input.gpuRoutePlan === "native-with-fallback" &&
-        nativeFallbackHasCleanBaseline;
-      const runtimeSnapshot = canClassifyNativeReadiness ? inspectNativeRuntime() : null;
-      if (
-        canClassifyNativeReadiness &&
-        runtimeSnapshot &&
-        sandboxGpuCreateAttempt.isNativeGpuReadinessRoutingFailure({
-          failurePhase: readiness.failurePhase,
-          runtimeError: runtimeSnapshot.stateError,
-        })
-      ) {
-        state.nativeRuntimeSnapshot = runtimeSnapshot;
-        await rollbackNativeGpuFailureForFallback(runtimePatch);
-        return {
-          ok: false,
-          route,
-          stage: "readiness",
-          error: new Error(
-            `Native OpenShell GPU sandbox did not become ready${readiness.failurePhase ? ` (${readiness.failurePhase})` : ""}.`,
-          ),
-          fallbackEligible: true,
-          ...captureRetainedSandboxRecovery(),
-        } as const;
-      }
       const sandboxContainerOutput = captureSandboxContainerOutput(runtimePatch);
       await runtimePatch.rollbackManagedStartupAfterCreateFailure();
       printCreateFailureDiagnostics(input.sandboxName, {
@@ -1121,8 +845,7 @@ export function createSandboxGpuCreateAttemptRunner(
           "  This image is publisher-managed. Verify that it targets this NemoClaw release and satisfies the publisher's startup requirements.",
         );
       }
-      if (compatibility) runtimePatch.printReadinessFailureIfEnabled();
-      else if (expectedRecreatedSandboxId) {
+      if (expectedRecreatedSandboxId) {
         console.error(
           "  NemoClaw did not start dashboard forwarding. NemoClaw left the sandbox in place for inspection and recovery.",
         );
@@ -1146,10 +869,6 @@ export function createSandboxGpuCreateAttemptRunner(
     acknowledgeInterruptedFinalHandoff(input, deps);
     if (input.sandboxGpuConfig.sandboxGpuEnabled) {
       revalidatePostCreateEffect(`verify GPU access for sandbox '${input.sandboxName}'`);
-      const deferNativeProofFailure =
-        route === "native" &&
-        input.gpuRoutePlan === "native-with-fallback" &&
-        nativeFallbackHasCleanBaseline;
       let proof: SandboxGpuProofResult;
       try {
         proof = await dockerGpuLocalInference.verifyGpuSandboxAccessAfterReady(
@@ -1159,8 +878,7 @@ export function createSandboxGpuCreateAttemptRunner(
             dockerDriverGateway: input.dockerDriverGateway,
             selectedRoute: route,
             verifyDirectSandboxGpu: deps.verifyDirectSandboxGpu,
-            verifyGpuOrExit: deferNativeProofFailure ? undefined : runtimePatch.verifyGpuOrExit,
-            reportGpuProofFailure: !deferNativeProofFailure,
+            reportGpuProofFailure: true,
             selectedMode: runtimePatch.selectedMode,
             openShellGpuDiagnostics: deps.openShellGpuDiagnostics,
             runCaptureOpenshell: deps.runCaptureOpenshell,
@@ -1170,38 +888,6 @@ export function createSandboxGpuCreateAttemptRunner(
       } catch (error) {
         await runtimePatch.rollbackManagedStartupAfterCreateFailure();
         throw error;
-      }
-      if (deferNativeProofFailure && proof.status === "failed") {
-        if (sandboxGpuPreflight.isExplicitNvidiaSmiDriverProofFailure(proof)) {
-          const snapshot = inspectNativeRuntime();
-          if (snapshot?.nativeGpuAttachmentState === "absent") {
-            state.nativeRuntimeSnapshot = snapshot;
-            await rollbackNativeGpuFailureForFallback(runtimePatch);
-            return {
-              ok: false,
-              route,
-              stage: "gpu-proof",
-              error: new Error(
-                "Native OpenShell GPU proof failed and the host confirms no GPU attachment.",
-              ),
-              fallbackEligible: true,
-              ...captureRetainedSandboxRecovery(),
-            } as const;
-          }
-        }
-        await runtimePatch.rollbackManagedStartupAfterCreateFailure();
-        console.error("");
-        console.error("  Native sandbox GPU proof failed.");
-        console.error(
-          "  Sandbox-reported GPU output without corroborating host evidence cannot authorize a less-confined compatibility retry.",
-        );
-        console.error(
-          "  To explicitly select the compatibility route, clean up the sandbox and retry with NEMOCLAW_DOCKER_GPU_PATCH=1.",
-        );
-        failAfterCreatedSandboxVerification(
-          `Sandbox '${input.sandboxName}' failed GPU proof after verified creation.`,
-          1,
-        );
       }
       if (proof.status === "failed") {
         await runtimePatch.rollbackManagedStartupAfterCreateFailure();

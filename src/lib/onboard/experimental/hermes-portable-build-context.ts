@@ -95,6 +95,7 @@ const LOCAL_COPY_SOURCES = [
   "scripts/lib/entrypoint-env-wrapper.sh",
   "scripts/lib/managed-archive.mts",
   "scripts/lib/managed-tar8.mts",
+  "scripts/lib/migrate-legacy-layout.py",
   "scripts/lib/npm-tar8-migration.mts",
   "scripts/lib/openclaw-npm-remediation.mts",
   "scripts/lib/patch-bundled-npm-ip-address.mts",

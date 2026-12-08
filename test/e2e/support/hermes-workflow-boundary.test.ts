@@ -126,7 +126,7 @@ function withRestore(
   tmp((tmp) => {
     const harness = restoreHarness(tmp, '{"default-runtime":"nvidia"}\n', fail);
     const result = restore(harness);
-    expect(fs.existsSync(harness.state)).toBe(false);
+    expect(fs.existsSync(harness.state), result.stderr || result.stdout).toBe(false);
     check(result, harness);
   });
 }
@@ -405,6 +405,14 @@ describe("Hermes GPU boundary", () => {
       expect(result.stderr).toContain("Refusing Docker restore");
       expect(fs.existsSync(victim)).toBe(true);
     });
+  });
+
+  it("rejects reintroducing daemon mutation into a retired-control scenario", () => {
+    const errors = wfErrors((workflow) => {
+      step(workflow.jobs[GPU], "Run Hermes GPU startup live Vitest test").run +=
+        "\nrun_trusted_fixture select-runc state daemon";
+    });
+    expect(errors).toContain("hermes-gpu-startup trusted runtime boundary failed");
   });
 
   it("rejects trusted-boundary drift", () => {

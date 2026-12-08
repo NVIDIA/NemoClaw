@@ -138,6 +138,7 @@ export const HERMES_PORTABLE_BUILD_CONTEXT_FILES = [
   { path: "scripts/lib/entrypoint-env-wrapper.sh", mode: "100755" },
   { path: "scripts/lib/managed-archive.mts", mode: "100644" },
   { path: "scripts/lib/managed-tar8.mts", mode: "100644" },
+  { path: "scripts/lib/migrate-legacy-layout.py", mode: "100755" },
   { path: "scripts/lib/npm-tar8-migration.mts", mode: "100644" },
   { path: "scripts/lib/openclaw-npm-remediation.mts", mode: "100755" },
   { path: "scripts/lib/patch-bundled-npm-ip-address.mts", mode: "100755" },
