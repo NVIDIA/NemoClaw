@@ -66,15 +66,11 @@ async fn search_credential_lifecycle(provider_type: &str, credential_env: &str) 
     let (profile, target) = nemoclaw_openshell::pairs::api_rows(search);
     let profile = &profile;
     fixture.state.lock().unwrap().lose_create = true;
-    assert!(
-        client
-            .ensure("provider_profile", profile)
-            .await
-            .error()
-            .is_some()
-    );
+    // The import is sent again with its request ID, and the gateway answers
+    // with the profile the first attempt imported.
     let recovered = client.ensure("provider_profile", profile).await;
     assert!(recovered.error().is_none(), "{:?}", recovered.error());
+    assert_eq!(fixture.state.lock().unwrap().replays, 1);
     let profile = recovered.into_parts().0.unwrap();
     let target = &target;
     let result = client.ensure("provider", target).await;

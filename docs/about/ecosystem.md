@@ -1,45 +1,57 @@
 <!-- SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. -->
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-# Ecosystem
+# NemoClaw Agent Configs in the Agent Deployment Ecosystem
 
-NemoClaw combines deployment management, NVIDIA OpenShell sandbox controls, and NVIDIA NeMo Fabric agent execution.
-You use NemoClaw to configure and operate the deployment, then send requests to the running agent through Fabric.
+<a name="ecosystem"></a>
 
-## Understanding Each Component
+NemoClaw Agent Configs brings deployment, sandboxing, and agent execution together in one desired-state configuration.
+It uses OpenTofu to apply resource changes, NVIDIA OpenShell to provide the sandbox and inference routing, and NVIDIA NeMo Fabric to configure and run the agent harness.
 
-Choose the component responsible for the action you need rather than assuming NemoClaw owns every runtime operation.
+<a name="understanding-each-component"></a>
+
+## NemoClaw Within the Agent Stack
+
+Each component owns a part of the deployment or runtime.
 
 | Component | Responsibility |
 |---|---|
-| NemoClaw | Turn desired-state YAML into deployment resources, connect inference, and retain deployment state for recovery. |
-| [NVIDIA OpenShell](https://docs.nvidia.com/openshell/about/overview) | Manage sandboxes, enforce filesystem, process, and network policy, and deliver provider credentials at authorized destinations. |
-| [NVIDIA NeMo Fabric](https://docs.nvidia.com/nemo/fabric/) | Discover agent adapters, validate and map their native configuration, and start, invoke, and stop agent runtimes. |
-| Agent harness, such as OpenClaw, Hermes, or Pi | Handle user requests, call models and tools, and manage its native sessions and behavior. |
-| Inference service | Serve model requests through a hosted endpoint or a managed service such as Ollama or vLLM. |
+| NemoClaw Agent Configs | Turns deployment YAML into resources, connects inference, and retains deployment information for recovery. |
+| [OpenTofu](https://opentofu.org/docs/) | Orders resource changes and records resource state through the [NemoClaw providers](../reference/provider.md). |
+| [NVIDIA OpenShell](https://docs.nvidia.com/openshell/about/overview) | Runs sandboxes, enforces filesystem, process, and network policy, and delivers provider credentials to authorized destinations. |
+| [NVIDIA NeMo Fabric](https://docs.nvidia.com/nemo/fabric/) | Discovers adapters, validates and maps native configuration, and starts, invokes, and stops agent runtimes. |
+| Agent harness, such as OpenClaw, Hermes, or Pi | Handles requests, calls models and tools, and manages native sessions. |
+| Inference service | Serves model requests through a hosted endpoint or a managed service such as Ollama or vLLM. |
 
-NemoClaw's CLI and Rust SDK use [OpenTofu](../reference/provider.md) to order resource operations and record resource state.
-OpenShell enforces the sandbox's access controls while Fabric runs the selected harness inside it.
-The [accepted scope](../../internal-docs/design/scope.md#upstream-boundaries) defines these ownership boundaries.
-
-For the configuration-to-request flow, refer to [Architecture Overview](architecture-overview.md). Use [desired-state operations](../build-deploy/usage.md) to change deployment resources and [native agent access](../agents-inference/agents.md#choosing-native-access) to send requests.
+The [Overview of NemoClaw Agent Configs](overview.md) describes deployment workflows.
+[Architecture Overview](architecture-overview.md) traces sandbox creation and model requests.
+The [accepted scope](../../internal-docs/design/scope.md#upstream-boundaries) defines upstream responsibilities.
 
 ## Choosing Where to Start
 
-Start with the guide for the component that owns your task.
+Start with the component that owns the deployment or runtime task you want to perform.
 
-| Your task | Starting point |
+### Deployment and Sandbox Management
+
+Choose the tool based on who will configure and operate the deployment.
+
+| Component | Use It To |
 |---|---|
-| Deploy and manage agents with gateway, inference, policy, and state in one configuration | NemoClaw's [prerequisites](../get-started/prerequisites.md) and [first deployment](../get-started/first-deployment.md). |
-| Build an application or evaluation that invokes different harnesses through a common API | [Fabric documentation](https://docs.nvidia.com/nemo/fabric/); your application owns its deployment workflow. |
-| Run a workload in a sandbox and configure its image, policy, and agent integration yourself | [OpenShell documentation](https://docs.nvidia.com/openshell/). |
+| NemoClaw Agent Configs | Manage a gateway, inference, policies, and agent sandboxes from one deployment document. Start with [Checking Prerequisites](../get-started/prerequisites.md). |
+| NVIDIA OpenShell | Run a workload in a sandbox and own its image, policy, and runtime integration. Refer to the [OpenShell documentation](https://docs.nvidia.com/openshell/). |
 
-Fabric can be used independently of NemoClaw, and OpenShell can sandbox workloads that don't use Fabric.
-In NemoClaw, the agent images include Fabric and the selected harness.
-Follow [the image build guide](../build-deploy/build.md#building-agent-images) for this deployment path.
+### Agent Execution and Integration
+
+Choose the interface based on how your users or application send requests.
+
+| Component | Use It To |
+|---|---|
+| NVIDIA NeMo Fabric | Build an application or evaluation that invokes different harnesses through a common API. Your application owns its deployment workflow. Refer to the [Fabric documentation](https://docs.nvidia.com/nemo/fabric/). |
+| Agent harness | Operate the deployed agent through its native interface and manage its native sessions. Refer to [Agent Runtimes](../agents-inference/agents.md#choosing-native-access). |
 
 ## Matching the Components to Your Deployment
 
-Use the bundle, image, schema, and documentation from the same NemoClaw release. For a source build, match them to its revision.
-An adapter available in Fabric doesn't establish compatibility with your NemoClaw image, model, or platform.
-Check [Fabric harnesses](../reference/fabric-harnesses.md), [compatibility across releases](../reference/compatibility.md), and [current limits](../resources/limits.md) before choosing a configuration.
+Use the bundle, image, schema, and documentation from the same NemoClaw release.
+For a source build, match them to its revision.
+Check your harness, image, model, and platform combination against [Fabric Harnesses](../reference/fabric-harnesses.md), [Compatibility Across Releases](../reference/compatibility.md), and [Current Limits](../resources/limits.md).
+For the Agent Configs image path, refer to [Building Agent Images](../build-deploy/build.md#building-agent-images).

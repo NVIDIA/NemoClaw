@@ -99,7 +99,7 @@ YAML syntax and duplicate-key errors also include source positions without copyi
 Semantic checks, such as unresolved references and API-key auth without a credential, name their field the same way.
 They run only on a document the schema accepts, so correcting schema errors can reveal semantic ones.
 A run reports every error it finds, in document order, and lists the first 20.
-A sandbox's semantic checks stop at its first error, while the other sandboxes are still checked.
+A sandbox's or a managed service's semantic checks stop at its first error, while the other sandboxes and services are still checked.
 
 For `kvCacheGiB`, use `0` or an integer from `4` through `12` when `gpuMemoryUtilization` is absent.
 With `gpuMemoryUtilization`, `kvCacheGiB` must be omitted or zero.
@@ -297,7 +297,7 @@ Three sources cover most failures:
   openshell sandbox exec -n assistant --no-tty -- tail -n 100 REPLACE_WITH_ARTIFACT_PATH
   ```
 
-- **Fabric's own message** about a failed start or other runtime operation is in the state directory's `diagnostics/fabric-SANDBOX.json`, which the apply error names. Refer to [failure messages](#identifying-the-failure).
+- **Fabric's own message** about a failed start or other runtime operation is in the state directory's `diagnostics/fabric-SANDBOX.OPERATION.json`, which the apply error names. Separate files keep a failed stop from replacing the startup message. Refer to [failure messages](#identifying-the-failure).
 
 The selected Fabric adapter owns where its harness writes anything else.
 Use the original apply error and the [failure table](#identifying-the-failure) to choose recovery.

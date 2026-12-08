@@ -13,6 +13,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::ErrorKind,
     path::{Path, PathBuf},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The format of the intent record this release reads and writes: its version
@@ -20,8 +24,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    35,
-    "d6f9b983cf981de8dc535fe6639be614decb6ae74525fdea295841cdadf9d1a5",
+    36,
+    "53af0fa79a7e8bc79c20e9470ef92c130cb89cc9a065146a86235a703845418d",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 
@@ -427,6 +431,11 @@ impl StateBinding {
 pub(crate) struct Store {
     pub directory: PathBuf,
     lock: File,
+    /// `intent.json` as this operation first read it. Only the first save that
+    /// changes it writes the backup, so an apply's later saves keep the record
+    /// from before the apply.
+    loaded: OnceLock<Option<Vec<u8>>>,
+    backed_up: AtomicBool,
 }
 impl Drop for Store {
     fn drop(&mut self) {
@@ -464,12 +473,17 @@ impl Store {
         Ok(Self {
             directory: directory.into(),
             lock,
+            loaded: OnceLock::new(),
+            backed_up: AtomicBool::new(false),
         })
     }
     pub fn load(&self) -> Result<Option<Record>, Error> {
         let bytes = match fs::read(self.directory.join("intent.json")) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) if error.kind() == ErrorKind::NotFound => {
+                let _ = self.loaded.set(None);
+                return Ok(None);
+            }
             Err(_) => return Err(Error::State("cannot read deployment intent")),
         };
         let corrupt =
@@ -488,11 +502,20 @@ impl Store {
         // Unfinished creations were compiled with the recorded engine facts.
         record.own_engine_facts();
         record.validate()?;
+        let _ = self.loaded.set(Some(bytes));
         Ok(Some(record))
     }
     pub fn save(&self, record: &Record) -> Result<(), Error> {
         record.validate()?;
-        save_json(&self.directory.join("intent.json"), record).map_err(Into::into)
+        let bytes = json_bytes(record)?;
+        if let Some(Some(loaded)) = self.loaded.get()
+            && *loaded != bytes
+            && !self.backed_up.load(Ordering::Relaxed)
+        {
+            atomic_write(&self.directory.join("intent.json.backup"), loaded)?;
+            self.backed_up.store(true, Ordering::Relaxed);
+        }
+        atomic_write(&self.directory.join("intent.json"), &bytes).map_err(Into::into)
     }
     pub async fn bindings(
         &self,
@@ -639,4 +662,4 @@ fn parse_bindings(bytes: &[u8]) -> Result<BTreeMap<String, StateBinding>, Error>
     }
     Ok(bindings)
 }
-pub(crate) use nemoclaw_runtime::files::{atomic_write, save_json};
+pub(crate) use nemoclaw_runtime::files::{atomic_write, json_bytes, save_json};

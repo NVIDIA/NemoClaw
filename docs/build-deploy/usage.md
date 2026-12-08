@@ -70,6 +70,33 @@ Every declared service is installed and checked, even without an inference consu
 Services run on the gateway's Docker engine by default, or on another host through [SSH placement](../agents-inference/remote-service.md).
 See [service constraints](../agents-inference/inference.md#combining-local-and-hosted-providers) for multiple Ollama and vLLM services and [models](../agents-inference/models.md) for hardware contracts and optional [recipes](../agents-inference/recipes.md).
 
+### Deploying Only the Gateway and Services
+
+To have NemoClaw install the gateway and any services while applications create their own sandboxes through OpenShell's API, leave `sandboxes` empty, as the [gateway-only example](../../examples/platforms/docker/gateway-only.yaml) does:
+
+```yaml
+spec:
+  gateway:
+    management: managed
+    target:
+      docker: {}
+  sandboxes: {}
+```
+
+Write the empty map: a document without `sandboxes` is refused, so a file that lost the map can't delete every sandbox.
+Apply still creates the deployment's OpenShell workspace, whose name plan and apply print, such as `nc-0123456789abcdef`.
+`nemoclaw osh --state-dir STATE_DIR -- sandbox create` creates a sandbox in that workspace.
+On a managed Kubernetes or OpenShift gateway:
+
+- Use the `oidc` authentication profile, so that applications reach the gateway with their own tokens, as [Reaching the Gateway From the OpenShell CLI](kubernetes.md#reaching-the-gateway-from-the-openshell-cli) describes; only NemoClaw gets the `development` profile's tokens.
+- Name each sandbox's image, such as `--from nvcr.io/nvidia/base/ubuntu:24.04`, because the gateway's default image is OpenShell's sandbox runtime, which fails at startup when a sandbox runs it.
+
+NemoClaw doesn't adopt sandboxes it didn't create, so plan, apply, and export leave out the sandboxes that applications create.
+OpenShell refuses to delete a workspace that holds sandboxes.
+While applications' sandboxes are in the deployment's workspace, destroy stops there, before it removes a managed gateway, with an error such as `OpenShell DeleteWorkspace rejected (FailedPrecondition): workspace 'nc-0123456789abcdef' still contains resources: sandbox, sandbox policy`.
+Apply and export then refuse until destroy finishes: delete those sandboxes through OpenShell, and run destroy again.
+Destroy doesn't look for sandboxes in the gateway's other workspaces, so delete them before you destroy a managed gateway that serves them.
+
 ## Using a Managed Podman Gateway
 
 Use a local rootless Linux Podman engine through its Unix API socket.
@@ -527,13 +554,14 @@ Follow the [change constraints](#choosing-the-change-path).
 If the error still reports an unfinished creation, preserve that resource's original configuration while correcting unrelated settings.
 Reapply successfully before removing or changing that unresolved resource or requesting teardown.
 The server might have created it without returning its identity.
+A lost OpenShell create reply alone doesn't leave one: the provider sends the create again with its request ID and records the object the first attempt created, unless the gateway doesn't confirm or refuse it for 60 seconds or a second interrupt stops the apply first.
 Older unfinished records without per-resource recovery evidence still require the exact configuration from the unfinished operation.
 If managed gateway or inference runtime apply fails, revised intent or teardown can proceed using recorded bindings and the existing ownership checks.
 The same applies when an OpenShell-graph apply only observes resources, updates or deletes established bindings, or changes disposable compute.
 Runtime recovery doesn't clear pending OpenShell creations.
 When OpenShell rejects a new sandbox's create as an invalid argument, it has stored nothing, so the apply drops that sandbox's pending creation: correct the configuration and apply again, or run destroy.
 This applies only when every error in that apply was such a rejection.
-Any other create failure, including a lost reply, keeps the pending-creation guard in place.
+Any other create failure, including one OpenShell never confirmed, keeps the pending-creation guard in place.
 Preserve that record and its original bundle rather than deleting state or attempting adoption from another state directory.
 Export remains unavailable during pending creation recovery or unfinished teardown.
 If an apply planned no non-disposable OpenShell creations, a later export can verify its established bindings without another successful apply.
@@ -728,6 +756,7 @@ The following procedure, which no test covers ([current limits](../resources/lim
 ## Destroying
 
 Destroy removes all bound sandboxes, provider registrations and profiles, the OpenShell workspace, and managed process containers.
+It doesn't delete sandboxes that applications created, and stops while the workspace holds any; see [Deploying Only the Gateway and Services](#deploying-only-the-gateway-and-services).
 **Sandbox writable layers and in-memory conversations are deleted.**
 Files on caller-supplied mounted volumes remain under the platform's control.
 The platform owns their backup and transfer.

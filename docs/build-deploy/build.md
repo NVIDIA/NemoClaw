@@ -67,17 +67,9 @@ cargo ci tools
 ```
 
 The command also installs the test runner that `cargo ci` uses.
-`cargo ci` finds the installed compiler.
-Other Cargo commands, including the bundle builder, find only the compiler that `PROTOC` names or a `protoc` on `PATH`.
-If no `protoc` 36.2 is on `PATH`, set `PROTOC` to the installed compiler's absolute path:
-
-```sh
-export PROTOC="$PWD/.tools/protoc-36.2/bin/protoc"
-```
-
-In PowerShell, set `$env:PROTOC = "$PWD\.tools\protoc-36.2\bin\protoc.exe"` instead.
-Cargo runs build scripts in their package directories, so a relative path does not resolve.
-Another `protoc` 36.2 also works.
+Cargo commands run inside this checkout, including the bundle builder, use the installed compiler by default.
+The repository's Cargo configuration resolves its path from the checkout root, including when a build script runs in a package directory.
+To use another `protoc` 36.2, set `PROTOC` to its absolute path (`$env:PROTOC` in PowerShell); the explicit environment value overrides the default.
 
 ### Checking the Docker Image Store
 
@@ -330,7 +322,7 @@ For the rest of the cluster procedure, refer to [Kubernetes deployment](kubernet
 ### Agent Image Contents
 
 Agent images share a Python 3.14.10 base without pip.
-Only OpenClaw, Hermes, and Pi add Node.js 26.13.1 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
+Only OpenClaw, Hermes, and Pi add Node.js 26.14.0 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
 Image qualification checks that interpreter against every Python adapter's declared version range in the pinned Fabric source.
 
 [The Bake file](../../docker-bake.hcl) selects the target platform, qualified harnesses, and named stages in the [shared agent Dockerfile](../../image/fabric/Dockerfile).

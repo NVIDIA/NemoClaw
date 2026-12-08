@@ -65,7 +65,7 @@ Keep both CLIs, the YAML, and deployment state on the Linux filesystem under you
    Expect both a client and a server.
 7. Continue with the path you chose:
 
-   - For a release deployment, <a href="./install?language=linux#installing-on-linux-or-macos">install the Linux bundle from the Linux and macOS Archives tab</a>.
+   - For a release deployment, [install the Linux bundle from its archive](install.md?language=linux#installing-on-linux-or-macos).
      The archive procedure maps the Ubuntu architecture to the Linux bundle. Follow the post-install link to the OpenClaw tutorial.
    - For a source build, continue to [Preparing the Shell and Docker](from-source.md#preparing-the-shell-and-docker).
 
@@ -90,6 +90,11 @@ This procedure is for gateways that require a separately configured client.
 Match the `components.gateway.version` pin in the release's [`version-pins.json`](../reference/compatibility.md#using-one-release-together) or the `openshell` pin in `versions.json` for a source build.
 NemoClaw v0.1.0 pins OpenShell 0.1.10.
 If `command -v openshell` selects a compatible client and `openshell --version` confirms the pin, reuse it.
+
+On Linux, WSL2, and macOS on Apple silicon, the NemoClaw bundle already includes the pinned client at `libexec/openshell`: `/usr/local/nemoclaw/libexec/openshell` for the macOS package, or `dist/PLATFORM/libexec/openshell` in an extracted archive or a source build.
+Use its full path in place of `openshell` in the examples.
+Run directly, it reads your own OpenShell configuration and profiles, not the deployment's state directory.
+Install the standalone archive only when neither client matches the pin.
 
 <Warning>
 

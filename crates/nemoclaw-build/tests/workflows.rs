@@ -494,7 +494,7 @@ fi
         fn selection(&self) -> Value {
             serde_json::json!({
                 "commit":self.sha,
-                "runners":{"gpu":["gpu-one"], "dgx-station":["station-two"], "hosted":["ignored-case"]},
+                "runners":{"gpu":["gpu-one"], "dgx-station":["station-two"], "dgx-spark":[], "hosted":["ignored-case"]},
                 "cases":{
                     "gpu-one":{"run":true,"reason":"image/vllm/Dockerfile changed, an input of a runtime image this case runs"},
                     "station-two":{"run":true,"reason":"could not analyze changes since base (https://PRIVATE-SENTINEL.invalid); running every case"},
@@ -559,13 +559,13 @@ fi
     #[test]
     fn current_pr_receives_only_public_case_recommendations() {
         let fixture = Fixture::new();
+        let mut selection = fixture.selection();
+        selection["runners"]["dgx-spark"] = serde_json::json!(["spark-openclaw"]);
+        selection["cases"]["spark-openclaw"] = serde_json::json!({
+            "run": true, "reason": "examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml changed"
+        });
         let writes = fixture
-            .publish(
-                fixture.selection(),
-                fixture.pr(),
-                serde_json::json!([[]]),
-                None,
-            )
+            .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
             .unwrap();
         assert_eq!(
             writes.len(),
@@ -575,7 +575,9 @@ fi
         let body = writes[0]["body"].as_str().unwrap();
         assert!(body.contains(&fixture.sha), "Identify the analyzed commit");
         assert!(
-            body.contains("gpu-one") && body.contains("station-two"),
+            body.contains("gpu-one")
+                && body.contains("station-two")
+                && body.contains("`spark-openclaw`"),
             "Name the selected hardware cases"
         );
         assert!(
@@ -613,6 +615,82 @@ fi
         );
         assert!(body.contains("gpu-one") && body.contains("station-two"));
         assert!(!body.contains("PRIVATE-SENTINEL"));
+    }
+
+    /// The catalog metadata `changes cases` reports for a page row's case.
+    fn scenario(title: &str, example: &str) -> Value {
+        serde_json::json!({"title": title, "example": example})
+    }
+
+    #[test]
+    fn selected_catalog_cases_say_what_they_cover_and_link_their_example() {
+        let fixture = Fixture::new();
+        let mut selection = fixture.selection();
+        let example = "examples/platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml";
+        selection["scenarios"] = serde_json::json!({
+            "station-two": scenario("Hermes with Nemotron 3.5 Super VL on DGX Station", example),
+            "ignored-case": scenario("Unselected catalog row", "examples/ignored.yaml"),
+        });
+        let writes = fixture
+            .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
+            .unwrap();
+        let body = writes[0]["body"].as_str().unwrap();
+        assert!(
+            body.contains(&format!(
+                "- `station-two`: Hermes with Nemotron 3.5 Super VL on DGX Station ([example](https://github.com/NVIDIA/NemoClaw/blob/{}/{example}))",
+                fixture.sha
+            )),
+            "Say what a catalog case covers and link its example at the analyzed commit: {body}"
+        );
+        assert!(
+            body.lines().any(|line| line == "- `gpu-one`"),
+            "Keep a case without catalog metadata as its ID: {body}"
+        );
+        assert!(
+            !body.contains("Unselected catalog row"),
+            "Describe only selected cases: {body}"
+        );
+    }
+
+    #[test]
+    fn unsafe_catalog_metadata_falls_back_to_the_case_id() {
+        let fixture = Fixture::new();
+        let mut selections = Vec::new();
+        for metadata in [
+            scenario(
+                "Hermes](https://PRIVATE-SENTINEL.invalid)",
+                "examples/a.yaml",
+            ),
+            scenario("Hermes @PRIVATE-SENTINEL", "examples/a.yaml"),
+            scenario(&"x".repeat(200), "examples/a.yaml"),
+            scenario(
+                "Hermes on DGX Station",
+                "https://PRIVATE-SENTINEL.invalid/a.yaml",
+            ),
+            scenario("Hermes on DGX Station", "examples/../PRIVATE-SENTINEL.yaml"),
+            serde_json::json!("PRIVATE-SENTINEL"),
+        ] {
+            let mut selection = fixture.selection();
+            selection["scenarios"] = serde_json::json!({"station-two": metadata});
+            selections.push(selection);
+        }
+        let mut whole = fixture.selection();
+        whole["scenarios"] = serde_json::json!("PRIVATE-SENTINEL");
+        selections.push(whole);
+        for selection in selections {
+            let writes = fixture
+                .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
+                .unwrap();
+            let body = writes[0]["body"].as_str().unwrap();
+            assert!(
+                body.lines().any(|line| line == "- `station-two`"),
+                "Fall back to the case ID: {body}"
+            );
+            assert!(
+                !body.contains("PRIVATE-SENTINEL") && !body.contains("xxxxxxxxxx"),
+                "{body}"
+            );
+        }
     }
 
     fn own_comment() -> Value {
@@ -689,7 +767,9 @@ fi
         unsafe_id["runners"]["gpu"] = serde_json::json!(["bad](https://PRIVATE-SENTINEL.invalid)"]);
         let mut unselected = fixture.selection();
         unselected["cases"]["gpu-one"]["run"] = serde_json::json!(false);
-        for selection in [wrong_commit, unsafe_id, unselected] {
+        let mut invalid_spark = fixture.selection();
+        invalid_spark["runners"]["dgx-spark"] = serde_json::json!(false);
+        for selection in [wrong_commit, unsafe_id, unselected, invalid_spark] {
             let (output, writes) = fixture
                 .publish(selection, fixture.pr(), serde_json::json!([[]]), None)
                 .unwrap_err();
@@ -971,6 +1051,331 @@ fn the_plan_runs_hardware_brev_and_hcl_suites_only_for_admitted_events() {
 }
 
 #[cfg(unix)]
+fn workflow_script(file: &str, job: &str, step: &str) -> String {
+    let workflow: Value = serde_saphyr::from_str(
+        &fs::read_to_string(repository().join(".github/workflows").join(file)).unwrap(),
+    )
+    .unwrap();
+    workflow["jobs"][job]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["name"] == step)
+        .unwrap()["run"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[cfg(unix)]
+#[test]
+fn hardware_destroy_waits_for_confirmed_process_shutdown() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    let script = workflow_script("hcl-e2e.yml", "e2e", "Destroy");
+    for stopped in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let run = root.path().join("run");
+        fs::create_dir_all(run.join("deployment")).unwrap();
+        fs::create_dir_all(run.join("reports")).unwrap();
+        fs::create_dir_all(root.path().join("bundle/bin")).unwrap();
+        fs::create_dir_all(root.path().join(".build")).unwrap();
+        fs::write(
+            run.join("reports/processes.json"),
+            serde_json::json!({"started":true,"stopped":stopped}).to_string(),
+        )
+        .unwrap();
+        for (path, content) in [
+            (
+                root.path().join("bundle/bin/nemoclaw"),
+                "#!/bin/sh\ntouch \"$NEMOCLAW_HCL_RUN/mutated\"\nprintf '{\"outcome\":\"destroyed\"}\\n'\n",
+            ),
+            (root.path().join(".build/e2e"), "#!/bin/sh\nexit 0\n"),
+        ] {
+            fs::write(&path, content).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", &run)
+            .env("NEMOCLAW_TEST_BUNDLE", root.path().join("bundle"))
+            .env("GITHUB_WORKSPACE", root.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            stopped,
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            run.join("mutated").exists(),
+            stopped,
+            "an uncertain process must retain its deployment"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_hardware_state_does_not_prove_deployment_never_started() {
+    use std::process::Command;
+    let script = workflow_script("hcl-e2e.yml", "e2e", "Destroy");
+    for (persistent, started, allowed) in [
+        (true, true, false),
+        (true, false, true),
+        (false, true, true),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join("reports")).unwrap();
+        fs::write(
+            root.path().join("reports/processes.json"),
+            serde_json::json!({"started":started,"stopped":true}).to_string(),
+        )
+        .unwrap();
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", root.path())
+            .env("NEMOCLAW_HCL_PERSISTENT", persistent.to_string())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            allowed,
+            "persistent={persistent} started={started}: missing state cannot authorize hardware cache recovery"
+        );
+        let cleanup = root.path().join("reports/cleanup.json");
+        if persistent && started {
+            let receipt: Value = serde_json::from_slice(
+                &fs::read(cleanup).expect("unavailable state must be reported"),
+            )
+            .unwrap();
+            assert_eq!(receipt["succeeded"], false);
+            assert_eq!(receipt["state"], "unavailable");
+        } else {
+            assert!(
+                !cleanup.exists(),
+                "a verified no-op must not report failed state cleanup"
+            );
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn retained_resource_purge_reports_success_only_after_its_command_finishes() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    let script = workflow_script(
+        "hcl-e2e.yml",
+        "e2e",
+        "Remove this hardware run's retained Docker resources",
+    );
+    for status in [1, 0] {
+        let root = tempfile::tempdir().unwrap();
+        let run = root.path().join("run");
+        fs::create_dir_all(run.join("deployment")).unwrap();
+        fs::create_dir_all(run.join("reports")).unwrap();
+        fs::create_dir(root.path().join(".build")).unwrap();
+        let executable = root.path().join(".build/e2e");
+        fs::write(&executable, format!("#!/bin/sh\nexit {status}\n")).unwrap();
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", &run)
+            .env("GITHUB_WORKSPACE", root.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), status == 0);
+        let receipt: Value = serde_json::from_slice(
+            &fs::read(run.join("reports/retained-cleanup.json"))
+                .expect("purge must report its own outcome"),
+        )
+        .unwrap();
+        assert_eq!(
+            receipt["succeeded"],
+            status == 0,
+            "destroy and cache receipts cannot establish final purge completion"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cache_recovery_requires_a_completed_destroy_even_after_the_scenario_stopped() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    let script = workflow_script(
+        "hcl-e2e.yml",
+        "e2e",
+        "Release this run's cached model mount",
+    );
+    let root = tempfile::tempdir().unwrap();
+    let run = root.path().join("run");
+    fs::create_dir_all(run.join("reports")).unwrap();
+    fs::create_dir_all(root.path().join(".build")).unwrap();
+    fs::write(run.join("case.yaml"), "").unwrap();
+    fs::write(
+        run.join("reports/processes.json"),
+        r#"{"started":true,"stopped":true}"#,
+    )
+    .unwrap();
+    let executable = root.path().join(".build/e2e");
+    fs::write(
+        &executable,
+        "#!/bin/sh\ntouch \"$NEMOCLAW_HCL_RUN/recovered\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
+    for outcome in ["failure", "cancelled", "skipped", "", "success"] {
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("NEMOCLAW_HCL_RUN", &run)
+            .env("NEMOCLAW_HCL_DOCUMENT", run.join("case.yaml"))
+            .env("NEMOCLAW_HCL_DESTROY_OUTCOME", outcome)
+            .env("GITHUB_WORKSPACE", root.path())
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            outcome == "success",
+            "{outcome}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            run.join("recovered").exists(),
+            outcome == "success",
+            "cache recovery must not race an uncertain destroy"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_hardware_plan_keeps_every_selected_arm64_target() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+
+    let script = workflow_script("validation-plan.yml", "plan", "Select live HCL cases");
+    let fixture = tempfile::tempdir().unwrap();
+    let cargo = fixture.path().join("cargo");
+    fs::write(&cargo, "#!/bin/sh\nprintf '%s\\n' \"$SELECTION\"\n").unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::join_paths(
+        [fixture.path().to_path_buf()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    for (suite, target, station, spark, expected) in [
+        ("hardware", "dgx-station", false, true, vec!["dgx-spark"]),
+        ("hardware", "dgx-station", true, false, vec!["dgx-station"]),
+        (
+            "hardware",
+            "dgx-station",
+            true,
+            true,
+            vec!["dgx-station", "dgx-spark"],
+        ),
+        ("hardware", "dgx-station", false, false, vec![]),
+        ("hcl", "dgx-spark", true, true, vec!["dgx-spark"]),
+        ("hcl", "dgx-station", true, true, vec!["dgx-station"]),
+        ("hcl", "rtx-pro-6000", true, true, vec![]),
+    ] {
+        let selection = serde_json::json!({
+            "cases": {}, "nvidia_key": [], "runners": {
+                "gpu": [],
+                "dgx-station": if station { vec!["station-openclaw"] } else { vec![] },
+                "dgx-spark": if spark { vec!["spark-openclaw"] } else { vec![] }
+            }
+        });
+        let output_file = fixture.path().join("output");
+        fs::write(&output_file, "").unwrap();
+        let output = Command::new("bash")
+            .args(["-e", "-o", "pipefail", "-c", &script])
+            .env("PATH", &path)
+            .env("SELECTION", selection.to_string())
+            .env("SUITE", suite)
+            .env("TARGET", target)
+            .env("FULL", "false")
+            .env("BASE", "base")
+            .env("HARDWARE_BASE", "base")
+            .env("RUNNER_TEMP", fixture.path())
+            .env("GITHUB_OUTPUT", &output_file)
+            .env("GITHUB_STEP_SUMMARY", fixture.path().join("summary"))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let outputs: std::collections::BTreeMap<_, _> = fs::read_to_string(output_file)
+            .unwrap()
+            .lines()
+            .map(|line| {
+                let (key, value) = line.split_once('=').unwrap();
+                (key.to_owned(), value.to_owned())
+            })
+            .collect();
+        assert_eq!(
+            outputs["arm64"],
+            (!expected.is_empty()).to_string(),
+            "{selection}"
+        );
+        let cases: Value = serde_json::from_str(&outputs["hcl_cases"]).unwrap();
+        assert_eq!(
+            cases["arm64_targets"],
+            serde_json::json!(expected),
+            "{suite} {target}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn station_and_spark_accept_the_same_admitted_events() {
+    use std::process::Command;
+    let script = workflow_script("hcl-e2e.yml", "cases", "Select target");
+    let fixture = tempfile::tempdir().unwrap();
+    for target in ["dgx-station", "dgx-spark"] {
+        for (event, actor, reference, admitted) in [
+            ("push", "copy-pr-bot[bot]", "pull-request/42", true),
+            ("workflow_dispatch", "operator", "v1", true),
+            ("push", "another-writer", "pull-request/42", false),
+            ("push", "copy-pr-bot[bot]", "v1", false),
+            ("pull_request", "author", "42/merge", false),
+        ] {
+            let output_file = fixture.path().join("output");
+            fs::write(&output_file, "").unwrap();
+            let output = Command::new("bash")
+                .args(["-e", "-o", "pipefail", "-c", &script])
+                .env("TARGET", target)
+                .env("GITHUB_EVENT_NAME", event)
+                .env("GITHUB_ACTOR", actor)
+                .env("GITHUB_REF_NAME", reference)
+                .env("GITHUB_OUTPUT", &output_file)
+                .output()
+                .unwrap();
+            assert_eq!(
+                output.status.success(),
+                admitted,
+                "{target} {event} {actor} {reference}"
+            );
+            if admitted {
+                let label = if target == "dgx-spark" {
+                    "colossus-gb10"
+                } else {
+                    "colossus-gb300"
+                };
+                assert!(
+                    fs::read_to_string(&output_file)
+                        .unwrap()
+                        .lines()
+                        .any(|line| line == format!("runner={label}"))
+                );
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
 #[test]
 fn station_cases_bind_their_own_harness_example_and_images() {
     use std::process::Command;
@@ -992,9 +1397,18 @@ fn station_cases_bind_their_own_harness_example_and_images() {
         let output = Command::new("bash")
             .args(["-e", "-o", "pipefail", "-c", script])
             .current_dir(repository())
+            .env("NEMOCLAW_HCL_CASE", format!("station-{harness}"))
+            // As the cases job lists them, from the case registry.
             .env(
-                "NEMOCLAW_HCL_CASE",
-                format!("dgx-station-{harness}-nemotron"),
+                "DOCUMENTS",
+                serde_json::json!({
+                    format!("station-{harness}"): nemoclaw_build::hcl_cases::files(
+                        &repository(),
+                        &format!("station-{harness}"),
+                    )
+                    .unwrap()[0]
+                })
+                .to_string(),
             )
             .env("GITHUB_OUTPUT", &output_file)
             .output()

@@ -43,6 +43,9 @@ For operational instructions:
 
 Example image pins and deployment IDs do not authorize access to the original deployment's resources.
 Use relative file links and existing heading anchors.
+Keep Fern components such as tabs, anchors, and admonitions unless a documentation maintainer agrees to remove them; the published site is the primary reading surface for `docs/`.
+To link to content in a tab, name the file and select the tab with a query, such as `install.md?language=linux#installing-on-linux-or-macos`, and put an `<a name>` with the same name beside the tab's `<Anchor>`.
+Fern selects the tab from the query; GitHub ignores the query and scrolls to the `<a name>`.
 When moving content, update inbound links and the index; retain old paths or anchors only when they have consumers.
 
 ## Validating and Reviewing

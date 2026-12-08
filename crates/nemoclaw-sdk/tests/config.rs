@@ -15,6 +15,9 @@ fn ownership_identity_depends_on_uid_while_intent_tracks_configuration() {
     renamed.validate().unwrap();
     assert_ne!(renamed.digest(), document.digest());
     assert_eq!(renamed.workspace(), document.workspace());
+    // A deployment's objects are named after its workspace, so the name a uid
+    // derives must stay the same across releases.
+    assert_eq!(document.workspace(), "nc-8bb56695710753e3");
     let mut independent = document.clone();
     independent.metadata.uid.pop();
     independent

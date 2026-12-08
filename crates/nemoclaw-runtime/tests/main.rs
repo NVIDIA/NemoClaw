@@ -7,6 +7,7 @@
 mod contract;
 #[path = "dependencies.rs"]
 mod dependencies;
+mod dgx_spark;
 #[path = "entrypoint.rs"]
 mod entrypoint;
 mod llama_cpp;

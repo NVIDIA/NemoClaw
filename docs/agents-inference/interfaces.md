@@ -26,7 +26,7 @@ For an external gateway with only a token (`credential`) and no sign-in settings
 In the commands below, replace `nemoclaw osh --` with `openshell` after selecting the gateway and workspace as follows.
 
 Use an OpenShell CLI matching the deployment implementation revision on the client host.
-Follow [Preparing the Standalone OpenShell CLI](../get-started/prerequisites.md#preparing-the-standalone-openshell-cli) to find and verify the matching client.
+Follow [Preparing the Standalone OpenShell CLI](../get-started/prerequisites.md#preparing-the-standalone-openshell-cli) to find and verify the matching client, which can be the one in the NemoClaw bundle.
 These selectors choose an existing OpenShell gateway and deployment.
 They don't create services or provision credentials.
 Run them in every terminal used for forwarding or sandbox commands, from any directory.
@@ -92,7 +92,7 @@ Use the **OpenShell gateway** and **OpenShell workspace** selectors from the pla
    The workspace derives from `metadata.uid`.
 
 JSON results expose the same values as `connection.gatewayEndpoint` and `connection.workspace`.
-A managed Kubernetes or OpenShift gateway without `expose` has no address: the text reports it as `not published`, and JSON omits `gatewayEndpoint`.
+A managed Kubernetes or OpenShift gateway without `expose` has no address: the text reports it as `not published` and prints no `nemoclaw osh` commands, and JSON omits `gatewayEndpoint`.
 These selectors describe the configured target, including when a plan is incomplete.
 They don't establish access or create an authenticated OpenShell CLI profile.
 The gateway selectors follow the [pinned OpenShell CLI parser and resolver](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/crates/openshell-cli/src/main.rs).
@@ -105,6 +105,7 @@ On an authentication or missing-sandbox error, check the endpoint, workspace, sa
 After [selecting the gateway and workspace](#selecting-the-gateway-and-workspace), send requests through `nemoclaw osh -- sandbox exec`.
 Plan and apply print an `Invoke:` command for each agent with a recorded runtime ID; [Run one request](agents.md#running-one-agent-request) shows how to send a prompt and read its result.
 Where the bundled CLI can't reach the gateway, they say why instead.
+In that case, read the following values from the JSON result of `nemoclaw apply -o json`, and run the command with your [standalone CLI](#selecting-a-standalone-cli-for-bearer-token-gateways) in place of `nemoclaw osh --`.
 
 JSON results carry the same facts under `agents`, keyed by sandbox name: `agent`, the agent's name, and `runtimeId`.
 A plan lists them under **Agents, as last applied**: its changes can replace a runtime, and the next apply reports the new ID.
@@ -141,7 +142,7 @@ See [Reaching an Agent Interface](#reaching-an-agent-interface).
 The agent's Fabric runtime serves OpenClaw's Control UI and Hermes's API server and dashboard inside its sandbox, on loopback ports that you choose.
 Fabric's adapters start them, generate their tokens, and stop them with the runtime.
 NemoClaw checks the settings while planning and tells you how to reach each interface after apply.
-The [Fabric OpenClaw guide](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/openclaw/openclaw-dashboard.mdx#serve-the-control-ui) and [Fabric Hermes native interfaces guide](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/hermes/hermes.mdx#select-execution-paths) document each interface's behavior.
+The [Fabric OpenClaw guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw-dashboard.mdx#serve-the-control-ui) and [Fabric Hermes native interfaces guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx#select-execution-paths) document each interface's behavior.
 
 ### Enabling an Interface
 
@@ -187,7 +188,7 @@ Changing an agent's settings, including its interfaces, replaces its sandbox, de
 
 ### Forwarding, Reading the Token, and Signing In
 
-After apply, NemoClaw lists each enabled interface with the commands to reach it, and never prints a token.
+After a successful apply, NemoClaw lists each enabled interface with the commands to reach it, and never prints a token.
 For example:
 
 ```text
@@ -200,6 +201,16 @@ Agent interfaces:
 ```
 
 JSON results carry the same facts under `interfaces`.
+Where the bundled CLI cannot reach the gateway, text output omits this list and says why.
+In that case, build the commands from the `interfaces` entries in the JSON result of `nemoclaw apply -o json`, and run them with your [standalone CLI](#selecting-a-standalone-cli-for-bearer-token-gateways) in place of `nemoclaw osh --`:
+
+| Field | Use |
+|---|---|
+| `sandbox`, `interface` | The sandbox and interface names. |
+| `port` | The interface's loopback port in the sandbox, for the `forward service` command. Absent for an interface without a port and for one that `signIn: terminal_command` opens. |
+| `tokenPath` | The token file to read with `sandbox exec ... -- cat`. Absent when NemoClaw knows no token for the interface or cannot locate it, such as when an agent without kept state has no recorded runtime ID. |
+| `signIn` | How to sign in: `token_in_url_fragment`, `bearer_token`, `none`, `terminal_command`, or `adapter_documented`. |
+| `terminal` | The command that opens a terminal UI inside the sandbox, run with `sandbox exec -n SANDBOX --tty --`. Unless `signIn` is `terminal_command`, replace `TOKEN` in it with the token. |
 
 1. Run the `Forward` command in a terminal and keep it running. Bind it to loopback; stopping the forward does not stop the runtime.
 2. If the interface requires a token, read it with the `Token` command in a separate private terminal. Do not paste a token into shell history or shared logs.
@@ -279,7 +290,7 @@ Hermes's browser chat opens its own pseudo-terminal, so it needs `/dev/pts`, as 
 
 Hermes's `terminal` interface attaches Hermes's terminal UI to the backend that serves browser chat, which the agent's runtime starts.
 Fabric marks this interface experimental: its `terminal` setting, the attachment files, and the attach helper might change between Fabric releases without compatibility.
-See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/hermes/hermes-tui.mdx).
+See [Fabric's Hermes terminal guide](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes-tui.mdx).
 Fabric tracks what it takes for the interface to stop being experimental in [NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656).
 Give it the dashboard's port, so that both use one backend process:
 
@@ -379,7 +390,7 @@ NemoClaw compares the retained public Fabric configuration with the runtime host
 Fabric owns configuration validation and native diagnostics.
 Configuration failures name the sandbox and report a fixed stage, code, and runtime state.
 Fabric's own message is left out of the output, because it can repeat what the harness printed, including secrets NemoClaw can't recognize to redact.
-NemoClaw keeps it in `diagnostics/fabric-SANDBOX.json` in the deployment's state directory, and the error names that file: `Fabric's message is in PATH`.
+NemoClaw keeps it in `diagnostics/fabric-SANDBOX.OPERATION.json` in the deployment's state directory, and the error names that file: `Fabric's message is in PATH`.
 On Linux and macOS, only the state directory's owner can read the file.
 Inspect it privately before sharing excerpts.
 A later failure in the same sandbox replaces it.

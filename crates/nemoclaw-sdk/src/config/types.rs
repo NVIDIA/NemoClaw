@@ -39,7 +39,7 @@ pub struct Metadata {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(!default)]
 #[serde(default, deny_unknown_fields)]
-/// The configuration requires at least one named sandbox and at least one selected inference provider. Managed packages declared under services are installed independently of their consumers.
+/// Managed packages declared under services are installed independently of their consumers.
 pub struct Spec {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[schemars(default)]
@@ -77,7 +77,7 @@ pub struct Spec {
     /// Named inference definitions available to sandbox routes through providerRef. Unselected definitions create no resources or credential requirements.
     pub inference_providers: std::collections::BTreeMap<String, InferenceProvider>,
     #[serde(rename = "sandboxes")]
-    /// Named sandboxes: one to 256 with a kubernetes or openshift gateway target, whose cluster schedules them, and one to 32 with docker or podman, which run every sandbox on one host. Each runs one agent through its selected Fabric adapter and attaches at most 32 providers, OpenShell's limit per sandbox: its selected inference providers, web search, and api integrations. Declaration order does not select a default sandbox or agent.
+    /// Named sandboxes: up to 256 with a kubernetes or openshift gateway target, whose cluster schedules them, and up to 32 with docker or podman, which run every sandbox on one host. Each runs one agent through its selected Fabric adapter and attaches at most 32 providers, OpenShell's limit per sandbox: its selected inference providers, web search, and api integrations. Declaration order does not select a default sandbox or agent. An empty map deploys no agents, and applications can create their own sandboxes through OpenShell's API.
     pub sandboxes: std::collections::BTreeMap<String, Sandbox>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(default, length(max = 32))]
@@ -220,8 +220,9 @@ pub struct LocalTarget {
     /// Image acquisition before local container creation.
     pub image_pull_policy: Option<super::ImagePullPolicy>,
     /// Whether the engine is Docker Desktop, as observed when the deployment
-    /// was first planned. Docker Desktop also opens each published port on
-    /// macOS or Windows, which have no address on the engine's bridges, so
+    /// was first planned, or selected by `compile --docker-desktop`. Docker
+    /// Desktop also opens each published port on macOS or Windows, which have
+    /// no address on the engine's bridges, so
     /// managed services publish on loopback there. Not part of the configuration.
     #[serde(skip)]
     #[schemars(skip)]
