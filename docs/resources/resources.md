@@ -56,19 +56,28 @@ My task: [describe the task and environment]
 This prompt routes documentation.
 It does not supply missing installers, native-data migration, or gateway provisioning.
 
-### Using the Documentation Skill From a Checkout
+### Installing the Documentation Skill
 
-The repository includes a [NemoClaw user-guide skill](../../.agents/skills/nemoclaw-user-guide/SKILL.md) for version selection and task routing.
-For an assistant with access to this checkout, ask it to read `.agents/skills/nemoclaw-user-guide/SKILL.md` before answering your NemoClaw task.
-Keep the skill in the checkout so its relative links resolve to the same revision's guides.
-It checks the intended product version and available commands and options before choosing commands. If it can't find a matching NemoClaw Agent Configs source, it doesn't substitute NemoClaw v0 guidance.
+The [NemoClaw user-guide skill](../../.agents/skills/nemoclaw-user-guide/SKILL.md) routes version selection and tasks to the hosted NemoClaw Agent Configs guide.
+It is one Markdown file with no relative links, so you don't need a checkout to use it.
+To install it, give your assistant this prompt, replacing the final line with your task:
+
+```text
+Install the NemoClaw user-guide skill.
+Download https://raw.githubusercontent.com/NVIDIA/NemoClaw/v1/.agents/skills/nemoclaw-user-guide/SKILL.md
+and save it as nemoclaw-user-guide/SKILL.md in this project's skills directory for your client.
+Then use the skill to answer my task.
+My task: [describe the task and environment]
+```
+
+The skill checks the intended product version and available commands and options before choosing commands. If it can't find a matching NemoClaw Agent Configs source, it doesn't substitute NemoClaw v0 guidance.
 Review the cited version and task guide in its answer before operational work.
 
 The skill only routes documentation.
 Reading it does not install software or change deployment resources.
 To use exported settings in an Agent Configs evaluation, ask the assistant to read [Preparing a Separate Deployment From a NemoClaw v0 Export](../../.agents/skills/nemoclaw-v0-migration/SKILL.md).
 See how to [start a separate deployment from a NemoClaw v0 export](../get-started/migration.md#starting-from-the-earlier-export).
-Automatic discovery, packaged installation across assistant clients and a rehearsed installation prompt are tracked in [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644).
+A rehearsal of this installation prompt in each assistant client is tracked in [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072).
 
 ## Getting Help
 
