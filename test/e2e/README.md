@@ -619,6 +619,8 @@ GitHub PR changes and status writes are not atomic. A new or reopened PR after t
 can share an earlier status. A later controller refresh may invalidate it;
 scheduling or API failures can prevent that refresh.
 After invalidation succeeds, an interrupted refresh remains pending or fails.
+An initial listing failure writes failure only after a fresh read confirms that the PR identity is unchanged.
+If that read or the status write fails, the status can remain pending. No admission outputs are released.
 If GitHub identity reads or status writes fail before invalidation, an earlier success can remain visible.
 Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
 Closing a conflicting PR does not refresh admission for the surviving PR.

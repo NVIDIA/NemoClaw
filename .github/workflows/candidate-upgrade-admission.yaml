@@ -113,7 +113,14 @@ jobs:
               }
               throw new Error("Candidate upgrade PR listing exceeds safety limit");
             }
-            if (!await uniqueCandidatePr(pr.head.sha, number)) {
+            let unique = false;
+            let discoveryError;
+            try {
+              unique = await uniqueCandidatePr(pr.head.sha, number);
+            } catch (error) {
+              discoveryError = error;
+            }
+            if (!unique) {
               const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
               if (current.number !== number || current.state !== "open" || current.head?.sha !== pr.head.sha ||
                   current.head?.ref !== pr.head.ref || current.base?.sha !== pr.base.sha ||
@@ -122,9 +129,10 @@ jobs:
                 throw new Error("Candidate upgrade PR changed during discovery");
               await github.rest.repos.createCommitStatus({
                 ...context.repo, sha: pr.head.sha, context: "check-hash", state: "failure",
-                description: "Candidate commit must identify one open PR",
+                description: "Candidate commit did not identify one open PR",
                 target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
               });
+              if (discoveryError) throw discoveryError;
               throw new Error("Ambiguous candidate upgrade PR");
             }
             core.setOutput("pr_number", String(number));

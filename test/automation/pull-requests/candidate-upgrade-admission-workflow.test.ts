@@ -142,7 +142,8 @@ describe("candidate upgrade admission status", () => {
     ]);
     f.list.mockResolvedValueOnce({ data: invalid.get(kind) as unknown[] });
     await expect(f.start()).rejects.toThrow(/Ambiguous/);
-    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
+    expect(f.status).toHaveBeenCalledTimes(2);
+    expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
     expect(f.outputs).toEqual({});
   });
 
@@ -203,6 +204,7 @@ describe("candidate upgrade admission status", () => {
         { start: () => f.start(), finish: () => f.finish("success") }[phase](),
       ).rejects.toThrow(/safety limit/);
       expect(f.list).toHaveBeenCalledTimes(20);
+      expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
       expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
       expect(f.outputs).toEqual({});
     },
@@ -331,13 +333,20 @@ describe("candidate upgrade admission status", () => {
     expect(f.outputs).toEqual({});
   });
 
-  it("keeps admission pending without outputs when initial PR discovery fails", async () => {
-    const f = fixture();
-    f.list.mockRejectedValueOnce(new Error("PR discovery failed"));
-    await expect(f.start()).rejects.toThrow("PR discovery failed");
-    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
-    expect(f.outputs).toEqual({});
-  });
+  it.each(["main", "v0"])(
+    "invalidates %s admission when initial PR discovery fails",
+    async (baseRef) => {
+      const f = fixture();
+      f.pr.base.ref = baseRef;
+      f.list.mockRejectedValueOnce(new Error("PR discovery failed"));
+      await expect(f.start()).rejects.toThrow("PR discovery failed");
+      expect(f.status).toHaveBeenCalledTimes(2);
+      expect(f.status).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sha: head, state: "failure" }),
+      );
+      expect(f.outputs).toEqual({});
+    },
+  );
 
   it("invalidates admission when final PR discovery fails", async () => {
     const f = fixture();
@@ -346,6 +355,55 @@ describe("candidate upgrade admission status", () => {
     await expect(f.finish("success")).rejects.toThrow("PR discovery failed");
     expect(f.status).toHaveBeenLastCalledWith(expect.objectContaining({ state: "failure" }));
     expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+  });
+
+  it.each(["main", "v0"])(
+    "preserves the survivor status when superseded %s discovery fails",
+    async (baseRef) => {
+      const f = fixture();
+      f.pr.base.ref = baseRef;
+      const survivor = fixture(124);
+      survivor.pr.head.ref = "codex/survivor";
+      survivor.pr.base.ref = baseRef === "main" ? "v0" : "main";
+      const writes = vi.fn(async (_value: unknown) => ({}));
+      f.status.mockImplementation(writes);
+      survivor.status.mockImplementation(writes);
+      f.list.mockImplementationOnce(async () => {
+        f.pr.state = "closed";
+        await survivor.start();
+        await survivor.finish("success", survivor.pr.base.ref);
+        throw new Error("PR discovery failed");
+      });
+      await expect(f.start()).rejects.toThrow("Candidate upgrade PR changed during discovery");
+      expect(f.status).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ state: "pending" }),
+      );
+      expect(writes).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),
+      );
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it("does not invalidate failed discovery when current PR identity cannot be read", async () => {
+    const f = fixture();
+    f.get
+      .mockResolvedValueOnce({ data: structuredClone(f.pr) })
+      .mockRejectedValueOnce(new Error("current PR unavailable"));
+    f.list.mockRejectedValueOnce(new Error("PR discovery failed"));
+    await expect(f.start()).rejects.toThrow("current PR unavailable");
+    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
+    expect(f.outputs).toEqual({});
+  });
+
+  it("does not release outputs when failed discovery cannot invalidate admission", async () => {
+    const f = fixture();
+    f.list.mockRejectedValueOnce(new Error("PR discovery failed"));
+    f.status.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("status write failed"));
+    await expect(f.start()).rejects.toThrow("status write failed");
+    expect(f.status).toHaveBeenCalledTimes(2);
+    expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
+    expect(f.outputs).toEqual({});
   });
 
   it.each([
