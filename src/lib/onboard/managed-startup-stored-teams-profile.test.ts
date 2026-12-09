@@ -276,6 +276,21 @@ describe("stored Teams managed startup profiles (#14540)", () => {
       );
       expect(() => readStoredWorkloadProfile(deepEncoded)).toThrow(/complexity limit/);
       expect(cloneSandboxWorkloadReceipt(receiptFor(deepEncoded))).toBeUndefined();
+
+      const wideTeams = encode(
+        Buffer.from(
+          JSON.stringify({
+            agent: "openclaw",
+            extra: manyKeys,
+            messaging: {
+              plan: { agentRender: [{ ...TEAMS_RENDER_IDENTITY, value: PRE_10_5_VALUE }] },
+            },
+          }),
+          "utf8",
+        ),
+      );
+      expect(() => readStoredWorkloadProfile(wideTeams)).toThrow();
+      expect(cloneSandboxWorkloadReceipt(receiptFor(wideTeams))).toBeUndefined();
     });
   });
 });

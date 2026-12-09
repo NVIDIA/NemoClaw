@@ -2492,101 +2492,66 @@ export interface StoredManagedStartupProfile {
   readonly corporateCaBundleSha256: string | null;
 }
 
-/**
- * Re-encode a canonical stored profile with its pre-2026.10.5 Teams render
- * converted, or return null. Kept separate from `decodeManagedStartupProfileValue`
- * so the bundled managed-startup runtime stays strict and byte-identical.
- */
-function withinJsonComplexityBudget(root: unknown): boolean {
-  const pending: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
-  let nodes = 1;
-  while (pending.length > 0) {
-    const current = pending.pop();
-    if (!current) break;
-    if (current.depth > MAX_JSON_DEPTH) return false;
-    if (Array.isArray(current.value)) {
-      if (nodes + current.value.length > MAX_JSON_NODES) return false;
-      const nextDepth = current.depth + 1;
-      if (nextDepth > MAX_JSON_DEPTH && current.value.length > 0) return false;
-      nodes += current.value.length;
-      for (let index = 0; index < current.value.length; index += 1) {
-        pending.push({ value: current.value[index], depth: nextDepth });
-      }
-      continue;
-    }
-    if (current.value !== null && typeof current.value === "object") {
-      if (!isPlainObject(current.value)) return false;
-      const keys = Object.getOwnPropertyNames(current.value);
-      if (nodes + keys.length > MAX_JSON_NODES) return false;
-      const nextDepth = current.depth + 1;
-      if (nextDepth > MAX_JSON_DEPTH && keys.length > 0) return false;
-      nodes += keys.length;
-      for (let index = 0; index < keys.length; index += 1) {
-        pending.push({ value: current.value[keys[index] as string], depth: nextDepth });
-      }
-    }
-  }
-  return true;
-}
-
-function upgradeStoredTeamsRender(encoded: string): string | null {
-  if (
-    typeof encoded !== "string" ||
-    encoded.length === 0 ||
-    encoded.length > MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES
-  ) {
-    return null;
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
-  } catch {
-    return null;
-  }
-  if (
-    !isPlainObject(parsed) ||
-    !isPlainObject(parsed.messaging) ||
-    !isPlainObject(parsed.messaging.plan) ||
-    !Array.isArray(parsed.messaging.plan.agentRender) ||
-    !withinJsonComplexityBudget(parsed)
-  ) {
-    return null;
-  }
-  const encodeCanonical = (value: unknown): string =>
-    Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8").toString("base64url");
-  if (encodeCanonical(parsed) !== encoded) return null;
-  let upgraded = false;
-  parsed.messaging.plan.agentRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
-    const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
-    if (converted === null) return entry;
-    upgraded = true;
-    return converted;
-  });
-  return upgraded ? encodeCanonical(parsed) : null;
-}
+const LEGACY_TEAMS_WEBHOOK_ERROR_RE =
+  /payload field messaging\.plan\.agentRender\[\d+\]\.value\.webhook has a credential-shaped field name/u;
 
 /**
  * Read a stored workload receipt's startup profile, including a Teams profile
  * recorded before OpenClaw 2026.10.5.
  *
- * That profile is converted to the current form before it is validated, and
- * the converted encoding is returned so the receipt can carry it. The strict
- * startup decoder stays unchanged. Every other failure keeps its original error.
+ * Delegates transport, structural-limit, and schema validation to the existing
+ * decoder and validator in this module so `decodeManagedStartupProfileValue`
+ * stays unchanged (preserving byte-identical compiled runtime bundles).
  */
 export function readStoredWorkloadProfile(encoded: string): StoredManagedStartupProfile {
   try {
     return { encodedProfile: encoded, ...readStoredManagedStartupProfileMetadata(encoded) };
   } catch (error) {
-    const upgraded = upgradeStoredTeamsRender(encoded);
-    if (upgraded === null) throw error;
+    if (!(error instanceof Error) || !LEGACY_TEAMS_WEBHOOK_ERROR_RE.test(error.message)) {
+      throw error;
+    }
+    const raw = UTF8_DECODER.decode(Buffer.from(encoded, "base64url"));
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      !isPlainObject(parsed) ||
+      !isPlainObject(parsed.messaging) ||
+      !isPlainObject(parsed.messaging.plan) ||
+      !Array.isArray(parsed.messaging.plan.agentRender)
+    ) {
+      throw error;
+    }
+    let upgraded = false;
+    const upgradedRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
+      const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
+      if (converted === null) return entry;
+      upgraded = true;
+      return converted;
+    });
+    if (!upgraded) throw error;
+    const candidate = {
+      ...parsed,
+      messaging: {
+        ...parsed.messaging,
+        plan: { ...parsed.messaging.plan, agentRender: upgradedRender },
+      },
+    };
+    let profile: ManagedStartupProfile;
+    let serialized: string;
     try {
-      return { encodedProfile: upgraded, ...readStoredManagedStartupProfileMetadata(upgraded) };
+      const migration = migrateDecodedManagedStartupProfile(candidate);
+      profile = validateManagedStartupProfileValue(migration.value, true);
+      serialized = serializeValidatedManagedStartupProfile(profile);
     } catch {
       throw error;
     }
+    if (JSON.stringify(canonicalizeJson(parsed)) !== raw) throw error;
+    return {
+      encodedProfile: Buffer.from(serialized, "utf8").toString("base64url"),
+      agent: profile.agent,
+      corporateCaBundleSha256: profile.corporateCa.bundleSha256,
+    };
   }
 }
-
 /** SHA-256 over canonical decoded JSON, independent of object key insertion order. */
 export function fingerprintManagedStartupProfile(profile: ManagedStartupProfile): string {
   return createHash("sha256").update(serializeManagedStartupProfile(profile), "utf8").digest("hex");
