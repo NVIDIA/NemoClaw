@@ -34,6 +34,11 @@
         "type": "string",
         "description": "Default inference provider type (nvidia, vllm, openai-compatible)",
         "default": "nvidia"
+      },
+      "disabledSearchGate": {
+        "type": "boolean",
+        "description": "Enforce the disabled-search prompt and tool gate when tools.web.search.enabled is false. Set to false to disable the gate.",
+        "default": true
       }
     },
     "additionalProperties": false

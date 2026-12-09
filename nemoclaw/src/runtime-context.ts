@@ -658,7 +658,9 @@ export function registerRuntimeContext(api: OpenClawPluginApi, pluginConfig: Nem
     // substitutes for research whose source the user has not supplied.
     const { scope } = classifySearchTurn(prompt);
     const searchDisabled = configuredSearchEnabled(api.config) === false;
-    const unavailableSearch = searchDisabled && (scope === "external" || scope === "missing");
+    const gateEnabled = pluginConfig.disabledSearchGate !== false;
+    const unavailableSearch =
+      searchDisabled && gateEnabled && (scope === "external" || scope === "missing");
     return {
       prependSystemContext: buildRuntimeContextText(getRuntimeSummary(pluginConfig), api.config),
       ...(unavailableSearch ? { toolsAllow: [] } : {}),

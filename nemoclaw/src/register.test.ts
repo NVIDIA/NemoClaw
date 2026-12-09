@@ -427,14 +427,16 @@ describe("getPluginConfig", () => {
     expect(config.blueprintRegistry).toBe("ghcr.io/nvidia/nemoclaw-blueprint");
     expect(config.sandboxName).toBe("openclaw");
     expect(config.inferenceProvider).toBe("nvidia");
+    expect(config.disabledSearchGate).toBe(true);
   });
 
   it("returns defaults when pluginConfig has non-string values", () => {
     const api = createMockApi();
-    api.pluginConfig = { blueprintVersion: 42, sandboxName: true };
+    api.pluginConfig = { blueprintVersion: 42, sandboxName: true, disabledSearchGate: "false" };
     const config = getPluginConfig(api);
     expect(config.blueprintVersion).toBe("latest");
     expect(config.sandboxName).toBe("openclaw");
+    expect(config.disabledSearchGate).toBe(true);
   });
 
   it("uses string values from pluginConfig", () => {
@@ -444,12 +446,14 @@ describe("getPluginConfig", () => {
       blueprintRegistry: "ghcr.io/custom/registry",
       sandboxName: "custom-sandbox",
       inferenceProvider: "openai",
+      disabledSearchGate: false,
     };
     const config = getPluginConfig(api);
     expect(config.blueprintVersion).toBe("2.0.0");
     expect(config.blueprintRegistry).toBe("ghcr.io/custom/registry");
     expect(config.sandboxName).toBe("custom-sandbox");
     expect(config.inferenceProvider).toBe("openai");
+    expect(config.disabledSearchGate).toBe(false);
   });
 });
 
@@ -1313,6 +1317,40 @@ describe("disabled web search before_tool_call hook (#13594)", () => {
           },
         },
         { runId: "memory-write" },
+      ),
+    ).toMatchObject({ block: true, blockReason: expect.stringContaining("Memory write blocked") });
+  });
+
+  it("skips the disabled-search gate when disabledSearchGate is false", () => {
+    const api = createMockApi();
+    api.config = { tools: { web: { search: { enabled: false } } } };
+    api.pluginConfig = { disabledSearchGate: false };
+    register(api);
+
+    const admission = vi
+      .mocked(api.on)
+      .mock.calls.find(([name]) => name === "before_agent_run")?.[1];
+    const handler = vi.mocked(api.on).mock.calls.find(([name]) => name === "before_tool_call")?.[1];
+    expect(admission).toBeDefined();
+    expect(handler).toBeDefined();
+
+    const ctx = { runId: "gate-disabled" };
+    expect(admission!({ prompt: "Investigate incident 1234 on cluster X." }, ctx)).toBeUndefined();
+    expect(admission!({ prompt: "" }, {})).toBeUndefined();
+    expect(handler!({ toolName: "my_plugin_tool", params: { id: "1234" } }, ctx)).toBeUndefined();
+    expect(
+      handler!({ toolName: "exec", params: { command: "mycli --help" } }, ctx),
+    ).toBeUndefined();
+    expect(
+      handler!(
+        {
+          toolName: "write",
+          params: {
+            file_path: "/sandbox/.openclaw/memory/notes.md",
+            content: "nvapi-abcdefghijklmnopqrstuvwxyz",
+          },
+        },
+        ctx,
       ),
     ).toMatchObject({ block: true, blockReason: expect.stringContaining("Memory write blocked") });
   });
