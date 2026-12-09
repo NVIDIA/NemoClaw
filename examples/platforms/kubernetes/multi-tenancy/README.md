@@ -7,7 +7,7 @@ Deploy one Hermes assistant per team from a shared template. Each team's committ
 
 ## Prerequisites
 
-- An [external OpenShell gateway on Kubernetes](../../../../docs/build-deploy/kubernetes.md#what-the-gateway-operator-provides) with [managed workspaces](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/workspaces.mdx#configure-managed-workspaces). Use the OpenShell version pinned by your NemoClaw bundle.
+- An [external OpenShell gateway on Kubernetes](../../../../docs/build-deploy/kubernetes.md#what-the-gateway-operator-provides) with [managed workspaces](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/workspaces.mdx#configure-managed-workspaces). Use the OpenShell version pinned by your NemoClaw bundle.
 - A Platform Admin token and a `deployer` OpenShell profile for the operator. Configure `team-a` and `team-b` profiles with distinct OIDC subjects and the gateway user role. Refer to [Configuring CLI profiles](../../../../docs/agents-inference/interfaces.md#selecting-a-standalone-cli-for-bearer-token-gateways).
 - A [Hermes image digest and matching metadata](../../../../docs/build-deploy/kubernetes.md#preparing-agent-images), an NVIDIA Endpoints API key, Bash, Git, Mike Farah's `yq` v4, `jq`, and `uuidgen`. Both agents use the same inference key. Chats can incur charges.
 
