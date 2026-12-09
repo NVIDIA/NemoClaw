@@ -15,22 +15,22 @@ jobs:
     if: >-
       github.repository == 'NVIDIA/NemoClaw' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.path == '.github/workflows/rust.yml' &&
-      (github.event.workflow_run.event == 'push' ||
-       (github.event.workflow_run.event == 'workflow_dispatch' &&
-        (github.event.workflow_run.display_title == 'CI / Bundle (ci)' ||
-         endsWith(github.event.workflow_run.display_title, ' [Slack preview]'))))
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
-      - name: Select reporting branch
-        id: branch
+      - name: Select Slack route
+        id: route
         shell: bash
         env:
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
+          RUN_TITLE: ${{ github.event.workflow_run.display_title }}
           NEMOCLAW_SLACK_REPORT_BRANCHES: ${{ vars.NEMOCLAW_SLACK_REPORT_BRANCHES }}
         run: |
+          [[ $RUN_PATH == '.github/workflows/rust.yml' ]] || exit 0
           [[ -n $RUN_BRANCH && -n $NEMOCLAW_SLACK_REPORT_BRANCHES ]] || exit 0
           if ! enabled=$(jq -nr --argjson branches "$NEMOCLAW_SLACK_REPORT_BRANCHES" --arg branch "$RUN_BRANCH" '
             $branches | if type == "array" and all(.[]; type == "string")
@@ -38,61 +38,50 @@ jobs:
             echo '::warning::NEMOCLAW_SLACK_REPORT_BRANCHES must be a JSON array of branch names. Skipping Slack.'
             exit 0
           fi
-          if [[ $enabled == true ]]; then
-            echo 'enabled=true' >> "$GITHUB_OUTPUT"
-          fi
+          [[ $enabled == true ]] || exit 0
+
+          suite=''
+          case "$RUN_EVENT:$RUN_TITLE" in
+            push:*) mode='Push'; channel=DAILY ;;
+            'workflow_dispatch:CI / Bundle (ci)') mode='Manual full run'; channel=FULLRUN ;;
+            'workflow_dispatch:CI / Bundle (brev) [Slack preview]') mode='Selective dispatch'; channel=PREVIEW; suite=Brev ;;
+            'workflow_dispatch:CI / Bundle (hcl) [Slack preview]') mode='Selective dispatch'; channel=PREVIEW; suite=HCL ;;
+            *) exit 0 ;;
+          esac
+          printf 'webhook=SLACK_WEBHOOK_URL_%s\nmode=%s\nsuite=%s\n' "$channel" "$mode" "$suite" >> "$GITHUB_OUTPUT"
       # Read job results from GitHub without checking out code or artifacts from the completed run.
       # The card follows scripts/scorecard/build-slack-blocks.mts at da7e6b64c5,
       # using the completed run's job results and timings.
       - name: Post E2E results
-        if: steps.branch.outputs.enabled == 'true'
+        if: steps.route.outputs.webhook != ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
-          RUN_EVENT: ${{ github.event.workflow_run.event }}
-          RUN_TITLE: ${{ github.event.workflow_run.display_title }}
+          RUN_MODE: ${{ steps.route.outputs.mode }}
+          SELECTED_SUITE: ${{ steps.route.outputs.suite }}
           RUN_ACTOR: ${{ github.event.workflow_run.actor.login }}
           RUN_COMPLETED_AT: ${{ github.event.workflow_run.updated_at }}
-          SLACK_WEBHOOK_URL_DAILY: ${{ secrets.SLACK_WEBHOOK_URL_DAILY }}
-          SLACK_WEBHOOK_URL_FULLRUN: ${{ secrets.SLACK_WEBHOOK_URL_FULLRUN }}
-          SLACK_WEBHOOK_URL_PREVIEW: ${{ secrets.SLACK_WEBHOOK_URL_PREVIEW }}
+          SLACK_WEBHOOK_URL: ${{ secrets[steps.route.outputs.webhook] }}
         run: |
-          selected_suite=''
-          case "$RUN_EVENT:$RUN_TITLE" in
-            push:*)
-              mode='Push'
-              webhook=$SLACK_WEBHOOK_URL_DAILY
-              ;;
-            'workflow_dispatch:CI / Bundle (ci)')
-              mode='Manual full run'
-              webhook=$SLACK_WEBHOOK_URL_FULLRUN
-              ;;
-            'workflow_dispatch:CI / Bundle (brev) [Slack preview]'|'workflow_dispatch:CI / Bundle (hcl) [Slack preview]')
-              mode='Selective dispatch'
-              webhook=$SLACK_WEBHOOK_URL_PREVIEW
-              case "$RUN_TITLE" in
-                'CI / Bundle (brev) [Slack preview]') selected_suite='Brev' ;;
-                'CI / Bundle (hcl) [Slack preview]') selected_suite='HCL' ;;
-              esac
-              ;;
-            *) exit 0 ;;
-          esac
-          [[ $RUN_ID =~ ^[1-9][0-9]*$ && $RUN_ATTEMPT =~ ^[1-9][0-9]*$ ]]
-          if [[ -z $webhook ]]; then
-            echo '::error::The Slack webhook for this run mode is missing.'
-            exit 1
+          if [[ -z $SLACK_WEBHOOK_URL ]]; then
+            echo "Slack webhook for $RUN_MODE is not configured. Skipping."
+            exit 0
           fi
+          [[ $RUN_ID =~ ^[1-9][0-9]*$ && $RUN_ATTEMPT =~ ^[1-9][0-9]*$ ]]
 
           run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
           actions_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions"
           run_url="$actions_url/runs/$RUN_ID"
-          payload=$(gh api --paginate --slurp "$run/jobs?per_page=100" |
-            jq -e --arg url "$run_url" --arg actions "$actions_url" --arg mode "$mode" --arg branch "$RUN_BRANCH" \
+          if ! jobs=$(gh api --paginate --slurp "$run/jobs?per_page=100"); then
+            echo '::warning::Job results unavailable. Sending the workflow conclusion.'
+            jobs=null
+          fi
+          payload=$(jq -e --arg url "$run_url" --arg actions "$actions_url" --arg mode "$RUN_MODE" --arg branch "$RUN_BRANCH" \
               --arg attempt "$RUN_ATTEMPT" --arg actor "$RUN_ACTOR" \
-              --arg selected "$selected_suite" --arg completed_at "$RUN_COMPLETED_AT" \
+              --arg selected "$SELECTED_SUITE" --arg completed_at "$RUN_COMPLETED_AT" \
               --arg conclusion "$RUN_CONCLUSION" '
             def e2e:
               .name | (
@@ -121,7 +110,7 @@ jobs:
                 seconds: (try ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) catch null)
               }) | map(select(.seconds > 0)) | max_by(.seconds);
 
-            [.[].jobs[]] as $jobs |
+            (. != null) as $have_jobs | [.[]?.jobs[]] as $jobs |
             [$jobs[] | select(e2e)] as $tests |
             ($tests | length) as $total |
             ([$tests[] | select(.conclusion == "success")] | length) as $passed |
@@ -147,9 +136,10 @@ jobs:
                     (if $selected != "" then mrkdwn("*Requested suite:* \($selected)") else empty end),
                     mrkdwn("*CI / Bundle:* \($conclusion) · Attempt \($attempt)")
                   ]},
-                  section("*Total ran:* \($ran)/\($total)  ·  :white_check_mark: *Passed:* \($passed)  ·  :x: *Failed:* \($failures | length)  ·  :no_entry_sign: *Cancelled:* \($cancelled)  ·  :fast_forward: *Skipped:* \($skipped)"),
+                  (if $have_jobs then section("*Total ran:* \($ran)/\($total)  ·  :white_check_mark: *Passed:* \($passed)  ·  :x: *Failed:* \($failures | length)  ·  :no_entry_sign: *Cancelled:* \($cancelled)  ·  :fast_forward: *Skipped:* \($skipped)")
+                   else section("Job results unavailable. See the workflow run for details.") end),
                   (if $perfect then section(":tada: *All jobs passed!*")
-                   elif $ran == 0 then section("No E2E jobs ran in this attempt.") else empty end),
+                   elif $have_jobs and $ran == 0 then section("No E2E jobs ran in this attempt.") else empty end),
                   failed_blocks("Failed jobs"; $failures),
                   failed_blocks("Other failed CI jobs"; $ci_failures),
                   (if $slowest then section("*E2E timing:* Slowest job \($slowest | job_label) (\(($slowest.seconds / 60) | floor)m \($slowest.seconds % 60)s)") else empty end),
@@ -158,6 +148,7 @@ jobs:
                     button("All E2E runs"; "\($actions)/workflows/rust.yml?query=branch%3A\($branch | @uri)")
                   ]}
                 ]
-              }]}')
-          curl --silent --show-error --fail --output /dev/null --proto '=https' \
-            --header 'Content-Type: application/json' --data-binary @- "$webhook" <<< "$payload"
+              }]}' <<< "$jobs")
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --proto '=https' \
+            --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<< "$payload")
+          [[ $status == 2?? ]] || { echo "::error::Slack webhook returned HTTP $status"; exit 1; }

@@ -5,7 +5,7 @@
 name: CI / Bundle
 # The Slack scorecard reads the title to route full and opted-in selective runs.
 run-name: >-
-  ${{ github.event_name == 'workflow_dispatch' && format('CI / Bundle ({0}){1}', inputs.suite,
+  ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && format('CI / Bundle ({0}){1}', inputs.suite,
       inputs.suite != 'ci' && inputs.post_to_slack && ' [Slack preview]' || '') || '' }}
 on:
   # A version tag's run builds bundles that report the tag as their version,
