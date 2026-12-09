@@ -97,19 +97,6 @@ Both fragments omit other required fields, such as the sandbox's `image`.
 - The new field is reached through `agent`, so the reference lists its type under the agent definition.
   The `NemoClawAgent` document needs a schema and a reference section of its own.
 
-## Why Not OADL Yet
-
-The Open Agentic Declarative Language (OADL) describes an agent as a package of plain files with a lock that pins every part by digest, which would cover an agent published outside the deployment and referenced by digest.
-v1alpha2 does not read OADL packages:
-
-- OADL 0.0.1 is an NVIDIA-internal preview with no release, and NemoClaw cannot depend on a component that is internal and unreleased ([#14699](https://github.com/NVIDIA/NemoClaw/issues/14699#issuecomment-7076736462)).
-- Fabric does not load OADL packages ([NVIDIA/NeMo-Fabric#695](https://github.com/NVIDIA/NeMo-Fabric/issues/695)).
-  On [NVIDIA/NeMo-Fabric#703](https://github.com/NVIDIA/NeMo-Fabric/issues/703#issuecomment-7268883974), a Fabric developer suggested keeping OADL package loading, lock verification, and mapping to `FabricConfig` in a separate repository, and the reply proposes a generic interface in Fabric for loading a locked package instead.
-- Mapping a package onto Fabric's configuration in NemoClaw would reimplement OADL's loader and lock verification, and the [upstream boundaries](scope.md#upstream-boundaries) ask NemoClaw to stop before reimplementing another component's format.
-
-Revisit this decision when OADL has a public release and a loader that Fabric accepts verifies and loads a package.
-Where that loader runs and how a package reaches the sandbox would then need a new contract, because NemoClaw sends Fabric one configuration on standard input and writes no files into a sandbox ([bridge commands](fabric-management.md#bridge-commands)).
-
 ## Upstream Boundaries
 
 The design answers the [upstream boundaries](scope.md#upstream-boundaries) questions as follows:
