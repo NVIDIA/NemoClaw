@@ -5,6 +5,7 @@ name: E2E / Slack scorecard
 on:
   workflow_run:
     workflows: [CI / Bundle]
+    branches: [v1]
     types: [completed]
 
 permissions:
@@ -18,8 +19,6 @@ jobs:
       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    env:
-      RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
       - name: Select Slack route
         id: route
@@ -28,17 +27,8 @@ jobs:
           RUN_EVENT: ${{ github.event.workflow_run.event }}
           RUN_PATH: ${{ github.event.workflow_run.path }}
           RUN_TITLE: ${{ github.event.workflow_run.display_title }}
-          NEMOCLAW_SLACK_REPORT_BRANCHES: ${{ vars.NEMOCLAW_SLACK_REPORT_BRANCHES }}
         run: |
           [[ $RUN_PATH == '.github/workflows/rust.yml' ]] || exit 0
-          [[ -n $RUN_BRANCH && -n $NEMOCLAW_SLACK_REPORT_BRANCHES ]] || exit 0
-          if ! enabled=$(jq -nr --argjson branches "$NEMOCLAW_SLACK_REPORT_BRANCHES" --arg branch "$RUN_BRANCH" '
-            $branches | if type == "array" and all(.[]; type == "string")
-            then index($branch) != null else error("expected an array of strings") end' 2>/dev/null); then
-            echo '::warning::NEMOCLAW_SLACK_REPORT_BRANCHES must be a JSON array of branch names. Skipping Slack.'
-            exit 0
-          fi
-          [[ $enabled == true ]] || exit 0
 
           suite=''
           case "$RUN_EVENT:$RUN_TITLE" in
@@ -57,6 +47,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
           RUN_ID: ${{ github.event.workflow_run.id }}
           RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
