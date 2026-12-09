@@ -14,7 +14,7 @@ The runtime policy credit remains in `crates/nemoclaw-runtime/NOTICE.md` inside 
 `/opt/nemoclaw/source/Dockerfile` and `supervisor.Dockerfile` retain this image's and the supervisor's build instructions.
 The upstream image retains its vLLM and installed dependency notices.
 
-`uv-source.tar.gz` retains uv 0.13.13's original release source, including its workspace notices.
+`uv-source.tar.gz` retains uv 0.13.8's original release source, including its workspace notices.
 `uv-cargo-source.tar.gz` retains every external package in that release's Cargo lock, its vendor configuration, and recovered original upstream notices matched to those sources.
 This includes astral-pubgrub 0.7.1, astral-version-ranges 0.2.3, option-ext 0.2.0, and priority-queue 2.7.0, which offer MPL-2.0 terms.
 The Seahash 4.1.0 notice comes from upstream's license-only fix; all Rust files match the published crate.

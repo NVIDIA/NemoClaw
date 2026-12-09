@@ -17,7 +17,7 @@ Refer to [the overview](../../docs/about/overview.md) for implemented boundaries
 
 - The managed llama.cpp runtime image builds on llama.cpp's CUDA 13.5 server image from release v1.1.1, with the same GPU architectures and retained notices ([#14968](https://github.com/NVIDIA/NemoClaw/issues/14968)). Rebuild it to use it.
 - The bundle upgrades OpenTofu to 1.13.11, and the agent image build upgrades uv to 0.13.13 and refreshes the `python:3.14.10-slim-trixie` and `rust:1.100.0-slim-trixie` index digests.
-- Agent images upgrade their base from `python:3.14.10-slim-trixie` to `python:3.14.11-slim-trixie` (part of [#15045](https://github.com/NVIDIA/NemoClaw/issues/15045)), and the managed vLLM runtime image upgrades from vLLM 0.34.0 (CUDA 13.0) to vLLM 0.35.0 (CUDA 13.2.1), with retained `uv` 0.13.13 sources and notices. Rebuild the images to use them.
+- Agent images use Python 3.14.11 (`python:3.14.11-slim-trixie`, shipping `openssl 3.5.10-1~deb13u1`).
 
 ## Breaking Changes and Migration
 
