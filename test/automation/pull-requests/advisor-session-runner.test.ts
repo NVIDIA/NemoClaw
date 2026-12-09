@@ -726,6 +726,47 @@ describe("advisor session runner", () => {
     expect(sdk.state.prompts).toHaveLength(2);
   });
 
+  it("repairs missing analysis after recovering a required recording tool and submit", async () => {
+    sdk.state.omitAnalysisPrompts = 1;
+    sdk.state.terminalResponses = ["omit", "success"];
+    const result = await run([
+      {
+        ...submitTurn("prepare-and-submit"),
+        requiredToolNames: ["repair_action"],
+        requireAssistantText: true,
+        assistantTextRepairPrompt: "Return the required analysis.",
+      },
+    ]);
+
+    expect(result.fatalError).toBeUndefined();
+    expect(result.turnErrors).toEqual([]);
+    expect(result.raw.indexOf("terminal_submit_repair_end")).toBeLessThan(
+      result.raw.indexOf("assistant_text_repair_start"),
+    );
+    expect(sdk.state.activeToolCalls).toContainEqual(["repair_action", "turn_action"]);
+    expect(sdk.state.activeToolCalls).toContainEqual([]);
+    expect(sdk.state.prompts).toHaveLength(3);
+    expect(result.text).toContain("analysis for");
+  });
+
+  it("still rejects missing analysis after successful recording-tool and submit recovery", async () => {
+    sdk.state.omitAnalysis = true;
+    sdk.state.terminalResponses = ["omit", "success"];
+    const result = await run([
+      {
+        ...submitTurn("prepare-and-submit"),
+        requiredToolNames: ["repair_action"],
+        requireAssistantText: true,
+        assistantTextRepairPrompt: "Return the required analysis.",
+      },
+    ]);
+
+    expect(result.fatalError).toBe(
+      "prepare-and-submit assistant-text repair omitted required analysis",
+    );
+    expect(sdk.state.prompts).toHaveLength(3);
+  });
+
   it("logs tool-flow diagnostics when an optional read blocks prose repair", async () => {
     sdk.state.omitAnalysisPrompts = 1;
     sdk.state.failOptionalRead = true;

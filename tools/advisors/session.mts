@@ -603,27 +603,7 @@ export async function runReadOnlyAdvisor(
               tools.requiredReadOneOfPaths,
             ),
           );
-          const initialFlow = currentTurnFlow;
-          // A configured assistant-text repair is a separate, tool-disabled continuation. Preserve
-          // the original flow for terminal-submit validation so the harness's own repair prose is
-          // not mistaken for model activity after a successful submit.
-          let terminalSubmitValidationFlow = initialFlow;
-          if (
-            repairableAssistantText(turn, initialFlow, tools, successfulToolNames, currentTurnError)
-          ) {
-            currentTurnRepairAttempts.assistantText = true;
-            contextTools.deactivate();
-            session.setActiveToolsByName([]);
-            currentTurnFlow = [];
-            raw.append(`\n[${options.logPrefix}] assistant_text_repair_start ${turn.name}\n`);
-            options.logProgress(`Advisor SDK repairing required analysis for ${turn.name}`);
-            await promptAndWait(assistantTextRepairPrompt(turn));
-            const repairFlow = currentTurnFlow;
-            const repairErrors = assistantTextRepairErrors(turn.name, repairFlow);
-            if (repairErrors.length > 0) throw new Error(repairErrors.join("; "));
-            currentTurnFlow = [...initialFlow, ...repairFlow];
-            raw.append(`[${options.logPrefix}] assistant_text_repair_end ${turn.name} ok\n`);
-          }
+          let terminalSubmitValidationFlow = currentTurnFlow;
           const originalFlow = currentTurnFlow;
           const repairToolName = repairableAtomicTerminalToolName(
             turn,
@@ -694,6 +674,32 @@ export async function runReadOnlyAdvisor(
             raw.append(
               `[${options.logPrefix}] terminal_submit_repair_end ${turn.name} ${submitRepairToolName} ok\n`,
             );
+          }
+          // Recording-tool recovery can satisfy prerequisites that previously blocked analysis
+          // recovery. Run the single tool-disabled continuation after those tools settle. Keep its
+          // prose outside terminal-submit validation, as for a submit completed in the initial turn.
+          const analysisFlow = currentTurnFlow;
+          if (
+            repairableAssistantText(
+              turn,
+              analysisFlow,
+              tools,
+              successfulToolNames,
+              currentTurnError,
+            )
+          ) {
+            currentTurnRepairAttempts.assistantText = true;
+            contextTools.deactivate();
+            session.setActiveToolsByName([]);
+            currentTurnFlow = [];
+            raw.append(`\n[${options.logPrefix}] assistant_text_repair_start ${turn.name}\n`);
+            options.logProgress(`Advisor SDK repairing required analysis for ${turn.name}`);
+            await promptAndWait(assistantTextRepairPrompt(turn));
+            const repairFlow = currentTurnFlow;
+            const repairErrors = assistantTextRepairErrors(turn.name, repairFlow);
+            if (repairErrors.length > 0) throw new Error(repairErrors.join("; "));
+            currentTurnFlow = [...analysisFlow, ...repairFlow];
+            raw.append(`[${options.logPrefix}] assistant_text_repair_end ${turn.name} ok\n`);
           }
           const missing = missingRequiredAdvisorToolNames(
             tools.requiredToolNames,
