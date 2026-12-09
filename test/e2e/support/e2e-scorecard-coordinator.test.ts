@@ -90,7 +90,7 @@ describe("scorecard coordinator assembly", () => {
       expect(context?.elements).toContainEqual({ type: "mrkdwn", text: "*Branch:* v0" });
       const actions = blocks.find((block) => block.type === "actions");
       expect(actions?.elements[1]?.url).toBe(
-        "https://github.com/NVIDIA/NemoClaw/actions/workflows/e2e.yaml?branch=v0",
+        "https://github.com/NVIDIA/NemoClaw/actions/workflows/e2e.yaml?query=branch%3Av0",
       );
     },
   );

@@ -169,7 +169,9 @@ function buildBlocks(data: ScorecardData): SlackBlock[] {
       {
         type: "button",
         text: { type: "plain_text", text: "All E2E runs", emoji: true },
-        url: data.branch ? `${workflowUrl}?branch=${encodeURIComponent(data.branch)}` : workflowUrl,
+        url: data.branch
+          ? `${workflowUrl}?query=branch%3A${encodeURIComponent(data.branch)}`
+          : workflowUrl,
       },
     ],
   });
