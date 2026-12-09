@@ -253,5 +253,29 @@ describe("stored Teams managed startup profiles (#14540)", () => {
       expect(() => readStoredWorkloadProfile(encoded)).toThrow(/size limit/);
       expect(cloneSandboxWorkloadReceipt(receiptFor(encoded))).toBeUndefined();
     });
+
+    it("rejects payloads exceeding the JSON node or depth budget before canonicalization", () => {
+      const manyKeys = Object.fromEntries(
+        Array.from({ length: 5_000 }, (_, index) => [`k${5_000 - index}`, 1]),
+      );
+      const wideEncoded = encode(
+        Buffer.from(
+          JSON.stringify({ messaging: { plan: { agentRender: [] } }, extra: manyKeys }),
+          "utf8",
+        ),
+      );
+      expect(() => readStoredWorkloadProfile(wideEncoded)).toThrow(/complexity limit/);
+      expect(cloneSandboxWorkloadReceipt(receiptFor(wideEncoded))).toBeUndefined();
+
+      const deep = Array.from({ length: 40 }).reduce<unknown>((inner) => ({ a: inner }), 1);
+      const deepEncoded = encode(
+        Buffer.from(
+          JSON.stringify({ messaging: { plan: { agentRender: [] } }, extra: deep }),
+          "utf8",
+        ),
+      );
+      expect(() => readStoredWorkloadProfile(deepEncoded)).toThrow(/complexity limit/);
+      expect(cloneSandboxWorkloadReceipt(receiptFor(deepEncoded))).toBeUndefined();
+    });
   });
 });

@@ -2497,6 +2497,38 @@ export interface StoredManagedStartupProfile {
  * converted, or return null. Kept separate from `decodeManagedStartupProfileValue`
  * so the bundled managed-startup runtime stays strict and byte-identical.
  */
+function withinJsonComplexityBudget(root: unknown): boolean {
+  const pending: Array<{ value: unknown; depth: number }> = [{ value: root, depth: 0 }];
+  let nodes = 1;
+  while (pending.length > 0) {
+    const current = pending.pop();
+    if (!current) break;
+    if (current.depth > MAX_JSON_DEPTH) return false;
+    if (Array.isArray(current.value)) {
+      if (nodes + current.value.length > MAX_JSON_NODES) return false;
+      const nextDepth = current.depth + 1;
+      if (nextDepth > MAX_JSON_DEPTH && current.value.length > 0) return false;
+      nodes += current.value.length;
+      for (let index = 0; index < current.value.length; index += 1) {
+        pending.push({ value: current.value[index], depth: nextDepth });
+      }
+      continue;
+    }
+    if (current.value !== null && typeof current.value === "object") {
+      if (!isPlainObject(current.value)) return false;
+      const keys = Object.getOwnPropertyNames(current.value);
+      if (nodes + keys.length > MAX_JSON_NODES) return false;
+      const nextDepth = current.depth + 1;
+      if (nextDepth > MAX_JSON_DEPTH && keys.length > 0) return false;
+      nodes += keys.length;
+      for (let index = 0; index < keys.length; index += 1) {
+        pending.push({ value: current.value[keys[index] as string], depth: nextDepth });
+      }
+    }
+  }
+  return true;
+}
+
 function upgradeStoredTeamsRender(encoded: string): string | null {
   if (
     typeof encoded !== "string" ||
@@ -2511,17 +2543,18 @@ function upgradeStoredTeamsRender(encoded: string): string | null {
   } catch {
     return null;
   }
-  const encodeCanonical = (value: unknown): string =>
-    Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8").toString("base64url");
-  if (encodeCanonical(parsed) !== encoded) return null;
   if (
     !isPlainObject(parsed) ||
     !isPlainObject(parsed.messaging) ||
     !isPlainObject(parsed.messaging.plan) ||
-    !Array.isArray(parsed.messaging.plan.agentRender)
+    !Array.isArray(parsed.messaging.plan.agentRender) ||
+    !withinJsonComplexityBudget(parsed)
   ) {
     return null;
   }
+  const encodeCanonical = (value: unknown): string =>
+    Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8").toString("base64url");
+  if (encodeCanonical(parsed) !== encoded) return null;
   let upgraded = false;
   parsed.messaging.plan.agentRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
     const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
