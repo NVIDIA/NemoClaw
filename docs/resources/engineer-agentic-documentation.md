@@ -8,7 +8,7 @@ It serves people and agents from one governed source instead of a website, a pro
 
 This page describes that model and how the NemoClaw Agent Configs documentation implements it.
 The file names and tools are NemoClaw examples; the contracts apply to any docs-as-code stack.
-NemoClaw v0 implements the same model with MDX, agent variants, and post-merge authoring automation; see its [Engineer Documentation for AI Agents](https://github.com/NVIDIA/NemoClaw/blob/9e197055938fde927ed5d57ba5e00f200d74b626/docs/resources/engineer-agentic-documentation.mdx) source.
+NemoClaw v0 implements the same model with MDX and agent variants on its own branch; see its [Engineer Documentation for AI Agents](https://github.com/NVIDIA/NemoClaw/blob/v0/docs/resources/engineer-agentic-documentation.mdx) source.
 
 <Note>
 
@@ -45,7 +45,7 @@ flowchart TB
     HUMAN["Human delivery<br/><small>Hosted guide</small>"]
     MACHINE["Machine delivery<br/><small>Markdown routes, llms.txt</small>"]
     ROUTING["Agent routing<br/><small>Documentation prompt and user-guide skill</small>"]
-    WORKFLOW["Engineering workflow<br/><small>Pull requests, review, release</small>"]
+    WORKFLOW["Engineering workflow<br/><small>Pull requests, post-merge drafts, review, release</small>"]
     ASSURANCE["Assurance<br/><small>Freshness, links, YAML parsing, previews, tag gate</small>"]
     PEOPLE["Readers"]
     AGENTS["User-facing agents"]
@@ -109,7 +109,7 @@ Machine delivery is ready when the following checks pass:
 - Unpublished drafts and unsupported features stay out of the public index.
 
 The hosted NemoClaw Agent Configs guide serves each page as Markdown when you append `.md` to its URL, and publishes `llms.txt`.
-The guide's docs MCP server doesn't answer yet; [Configuring the Docs MCP Server](agent-skills.md#configuring-the-docs-mcp-server) describes its status.
+The hosted guide doesn't offer a docs MCP server, so agents use these Markdown routes.
 [Using NemoClaw Docs With Coding Agents](agent-skills.md) shows the user-facing retrieval flow.
 
 ## Keeping Agent Routing Thin
@@ -163,6 +163,7 @@ Syntax validation alone doesn't catch behavioral drift.
 | Pull-request preview | Layout or navigation failures that source checks miss. | Each same-repository pull request into `v1` gets an isolated preview. |
 | Staging publication | A merge that can't produce the deployed site. | Each push to `v1` publishes the staging site. |
 | Public release gate | Public documentation from an unreleased or unrelated revision. | Only a final `v0.<minor>.<patch>` tag, with minor 1 or later, on a commit reachable from `v1` publishes the public guide. |
+| Release notes | A release whose notes don't describe it. | A final tag needs exactly one `## vX.Y.Z` entry in the dated release notes; release staging and public publication fail without it. |
 
 Run the narrowest checks on every relevant change, and keep broader checks at integration or release boundaries.
 
@@ -186,6 +187,16 @@ No single automated gate establishes corpus-wide semantic accuracy.
 Name the contract that each test covers, and treat remaining claims as review coverage instead of tested behavior.
 
 </Note>
+
+## Keeping Documentation Current After Merges
+
+Reviewed pull requests carry most documentation changes, but a merge can still change behavior that a page describes.
+After each push to `v1` that changes more than documentation, a post-merge writer drafts documentation for every change since the latest release or release-candidate tag.
+An author agent works in an isolated sandbox without repository credentials, and a separate reviewer agent must approve the exact patch.
+The approved patch must pass the same documentation build as a pull request.
+The workflow then opens or refreshes one cumulative draft pull request that names the next release.
+It never merges or publishes: maintainers review the draft, and marking it ready for review hands its branch to them.
+Before the final release tag, maintainers merge the release's [release notes](../changelog/overview.md) entry; the tag can't publish without it.
 
 ## Governing What Agents May Publish
 
@@ -229,7 +240,7 @@ Track a small evaluation set across common and high-risk user journeys:
 - Safety compliance: the agent stops at approval, credential, and destructive-action boundaries.
 
 Record the client, skill revision, prompt, and result for each evaluation, and add a regression case when an agent selects the wrong source, mixes product versions, or invents a command.
-Rehearsing the user-guide skill's installation in each assistant client is tracked in [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072).
+[#15072](https://github.com/NVIDIA/NemoClaw/issues/15072) records rehearsals of the user-guide skill's installation prompt in Claude Code and Codex.
 
 ## Adopting the Model in Phases
 
@@ -255,14 +266,16 @@ Begin with one high-value journey and prove the complete source-to-retrieval-to-
 | Page selection, titles, and routes | [Page manifest](../../fern/pages.json). |
 | Rendering and link conversion | [Cargo documentation renderer](../../crates/nemoclaw-build/src/docs.rs). |
 | Site, redirects, and publication | [Fern configuration](../../fern/docs.yml), [product configuration](../../fern/product.yml), and the [documentation workflow](../../.github/workflows/docs.yml). |
+| Shared home and header | A reviewed NemoClaw v0 revision, pinned in [`fern/v0-source.json`](../../fern/v0-source.json). |
+| Post-merge drafts | [Post-merge writer workflow](../../.github/workflows/post-merge-docs.yml), which runs NemoClaw v0's writer at a pinned commit. |
 | Generated reference | [YAML field reference](../reference/configuration.md) and [JSON Schema](../../schemas/nemoclaw-v1alpha1.schema.json), generated from SDK types. |
 | Writing rules | [WRITING.md](../../WRITING.md) and the [NVIDIA style guide skill](../../.agents/skills/nvidia-style-guide/SKILL.md). |
 | Documentation contribution and validation | [Contributing documentation](../../internal-docs/contributing/documentation.md) and [building and publishing documentation](../../internal-docs/contributing/documentation-build.md). |
 | Agent instructions | [AGENTS.md](../../AGENTS.md). |
-| Machine delivery | Hosted Markdown routes and `llms.txt`, plus the [docs MCP server](agent-skills.md#configuring-the-docs-mcp-server). |
+| Machine delivery | Hosted Markdown routes and `llms.txt`. |
 | Routing | [User-guide skill](../../.agents/skills/nemoclaw-user-guide/SKILL.md) and the prompts in [Using NemoClaw Docs With Coding Agents](agent-skills.md). |
 | Gap register | [Current Limits](limits.md). |
-| Release history | Dated entries under `docs/changelog/`. |
+| Release history and gate | Dated entries under `docs/changelog/`, required for each final release by the [release procedure](../../internal-docs/contributing/releases.md#documentation-release-notes). |
 
 Use this map as a reference architecture, not a requirement to adopt the same vendor or repository layout.
 
