@@ -3538,6 +3538,11 @@ async function restoreNativeSandboxState(
         '  mkdir -p -- "$stage/.deepagents"',
         '  rm -f -- "$stage/.deepagents/config.toml"',
         "fi",
+        // Older archives created before plugin-runtime-deps was excluded may
+        // still contain retired caches; discard them from staging without
+        // traversing symlinks so replacement copies remain authoritative.
+        '[ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
+        '[ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
         '  case "$1" in',
