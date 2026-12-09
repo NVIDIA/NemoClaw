@@ -54,7 +54,8 @@ An inline provider has no key, so it requires `name`.
 Deployment-level provider names identify their NVIDIA OpenShell registrations.
 Sandbox-local providers receive stable identities derived from the sandbox and provider names.
 Different sandboxes can reuse a local definition name without sharing its registration.
-A document supports one to 256 named sandboxes with a Kubernetes or OpenShift gateway, and one to 32 with Docker or Podman.
+A document supports up to 256 named sandboxes with a Kubernetes or OpenShift gateway, and up to 32 with Docker or Podman.
+An empty `sandboxes` map [deploys only the gateway and services](usage.md#deploying-only-the-gateway-and-services).
 OpenClaw agents can select models from different providers.
 See [multiple model choices](../agents-inference/inference.md#giving-an-agent-multiple-model-choices) for defaults and current service limits.
 Multiple OpenClaw agents can reference the same provider and integration.

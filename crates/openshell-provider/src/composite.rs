@@ -100,12 +100,13 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
                         &endpoints,
                         value(desired, "auth_style"),
                         value(desired, "header_name"),
+                        value(desired, "path_template"),
                         Rules::from_fields(value(desired, MCP_POLICY), value(desired, REST_POLICY))?,
                         value(desired, "sandbox_env"),
                     )
                 })
                 .map_err(|_| Error::Conflict(
-                "API credentials require one or more valid HTTP(S) endpoints and an authentication style. Set at most one of mcp and rest, each with exactly one endpoint: mcp needs a canonical endpoint path and rules with at most one tool selector each; rest needs an endpoint without a path and rules that each name a method and a path",
+                "API credentials require one or more valid HTTP(S) or WSS endpoints and an authentication style. Set at most one of mcp and rest, each with exactly one HTTP(S) endpoint: mcp needs a canonical endpoint path and rules with at most one tool selector each; rest needs an endpoint without a path and rules that each name a method and a path",
             ))?;
             if value(desired, "credential_env").is_empty() {
                 return Err(Error::Conflict(
@@ -143,6 +144,7 @@ pub(crate) fn validate_api(known: &Row, unknown: &[&str]) -> Result<(), nemoclaw
         "sandbox_env",
         "auth_style",
         "header_name",
+        "path_template",
         "credential_env",
         "binaries_json",
         MCP_POLICY,
@@ -281,6 +283,7 @@ pub(crate) async fn read(
                     for field in [
                         "auth_style",
                         "header_name",
+                        "path_template",
                         "sandbox_env",
                         MCP_POLICY,
                         REST_POLICY,
@@ -291,18 +294,6 @@ pub(crate) async fn read(
             }
             for field in registration_fields(kind).iter().chain(&["id"]) {
                 observed.insert((*field).into(), value(&registration, field).into());
-            }
-            // OpenShell can't report the value a registration holds. One
-            // recorded before NemoClaw kept digests is taken to hold the value
-            // its variable holds now: its first observation that can read the
-            // variable records that value's digest, without registering the
-            // value again or replacing the sandboxes that attach it.
-            if !removing
-                && value(&observed, CREDENTIAL_DIGEST).is_empty()
-                && credential::from_variable(&observed)
-                && let Some(current) = credential::current(value(&observed, "credential_env"))
-            {
-                observed.insert(CREDENTIAL_DIGEST.into(), credential::digest(&current)?);
             }
             Ok(Some(observed))
         }

@@ -41,7 +41,7 @@ Success exits 0; failure and unsupported operations exit 1.
 Requests are limited to 512 KiB and responses to 4 MiB.
 Diagnostics carry only Fabric's fixed stages and codes, never its messages.
 A timeout, malformed response, or disconnection leaves the outcome unconfirmed; callers do not replay starts or invocations.
-Fabric's [runtime server documentation](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/sdk/python/nemo-fabric-runtime/src/nemo_fabric/runtime_server/README.md) defines the commands.
+Fabric's [runtime server documentation](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/sdk/python/nemo-fabric-runtime/src/nemo_fabric/runtime_server/README.md) defines the commands.
 
 Fabric can start another runtime in a sandbox after a stop.
 After a start whose effects Fabric reports as uncertain, another start returns `runtime_exists`, which the provider reports with guidance to replace the sandbox.
@@ -118,5 +118,5 @@ Deployment ownership, missing bindings, route drift and observation failures con
 [Reference tests](../../image/fabric/test_reference.py) run the dummy agent through a real `fabric-agent-ctl` in the reference image.
 [`cargo images qualify`](../../crates/nemoclaw-build/src/images.rs) starts, invokes, and stops a runtime through `fabric-agent-ctl` in the dummy image; production images get only its assembly checks, since Fabric tests its own adapters.
 [Catalog tests](../../image/fabric/test_catalog_contract.py) cover image catalogs and runtime metadata.
-The provider's [bridge client tests](../../crates/nemoclaw-e2e/tests/integration/fabric_bridge.rs) and the [Fabric contract tests](../../crates/fabric-provider/tests/contract) cover starts, invocations, stops, and lost replies against the fake gateway.
+The provider's [bridge client tests](../../crates/fabric-provider/src/fake_gateway_tests.rs) and the [Fabric contract tests](../../crates/fabric-provider/tests/contract) cover starts, invocations, stops, and lost replies against the fake gateway.
 [Bundle fixtures](../contributing/integration-tests.md#opentofu-and-bundle-lifecycle) separately exercise deployment recovery, export and reapply, and ownership.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::Error;
 use serde::{Deserialize, Serialize};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 pub struct ProxySpec {
@@ -90,6 +90,26 @@ impl ProxySettings {
                     })
         })
     }
+
+    /// Whether sharing the upstream port would make the proxy's own listener
+    /// violate the runtime's loopback-only check. Distinct loopback addresses
+    /// can safely listen on the same port.
+    pub(crate) fn has_unsafe_port_binding(endpoint: &url::Url, upstream: &url::Url) -> bool {
+        let ip = |url: &url::Url| match url.host()? {
+            url::Host::Ipv4(ip) => Some(IpAddr::V4(ip)),
+            url::Host::Ipv6(ip) => Some(IpAddr::V6(ip)),
+            url::Host::Domain(_) => None,
+        };
+        let (Some(endpoint_ip), Some(upstream_ip), Some(endpoint_port), Some(upstream_port)) =
+            (ip(endpoint), ip(upstream), endpoint.port(), upstream.port())
+        else {
+            return false;
+        };
+        let distinct_loopback_addresses =
+            endpoint_ip.is_loopback() && upstream_ip.is_loopback() && endpoint_ip != upstream_ip;
+        endpoint_port == upstream_port && !distinct_loopback_addresses
+    }
+
     /// A private bind address, a loopback HTTP upstream, an immutable model,
     /// and the endpoint the proxy serves on `bind_address`.
     pub fn validate(&self, bind_address: &str) -> Result<(), Error> {
@@ -121,6 +141,13 @@ impl ProxySettings {
         {
             return Err(Error::Conflict(
                 "invalid external Ollama proxy specification",
+            ));
+        }
+        let endpoint = url::Url::parse(&proxy.endpoint)
+            .map_err(|_| Error::Conflict("invalid external Ollama proxy specification"))?;
+        if Self::has_unsafe_port_binding(&endpoint, &upstream) {
+            return Err(Error::Conflict(
+                "Ollama proxy endpoint cannot share its upstream daemon's port unless both bind to distinct loopback addresses",
             ));
         }
         Ok(())

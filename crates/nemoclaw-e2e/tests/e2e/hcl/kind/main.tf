@@ -12,7 +12,7 @@
 # case.
 
 terraform {
-  required_version = "= 1.13.10"
+  required_version = "= 1.13.11"
   required_providers {
     helm = {
       source = "hashicorp/helm"
@@ -137,7 +137,16 @@ locals {
   # Both releases render the one chart; `part` selects their objects.
   values = {
     deploymentNamespace = local.kubernetes.namespace
-    modelNamespace      = local.model
+    workspace           = "nc-${substr(sha256(local.document.metadata.uid), 0, 16)}"
+    # On OpenShift, admission assigns the preparation Job's UID and fsGroup.
+    volumeOwner = contains(keys(local.document.spec.gateway.target), "openshift") ? null : tonumber(split("/", coalesce(var.uid_range, "10001/1"))[0])
+    agentStorage = {
+      for name, sandbox in local.document.spec.sandboxes : name => {
+        claim       = one(sandbox.driverConfig.kubernetes.volumes).persistent_volume_claim.claim_name
+        directories = [for mount in sandbox.driverConfig.kubernetes.containers.agent.volume_mounts : mount.sub_path]
+      } if can(sandbox.driverConfig.kubernetes.volumes)
+    }
+    modelNamespace = local.model
     # kind does not enforce OpenShift's constraints; OpenShell reads this
     # range and runs each sandbox as its first UID, as it does on OpenShift.
     # On OpenShift, which writes its own range, a case supplies none.
@@ -171,16 +180,17 @@ resource "helm_release" "namespaces" {
   values    = [yamlencode(merge(local.values, { part = "namespaces" }))]
 }
 
-# The stub model and the issuer. The release waits until both are ready,
-# before the case's first apply.
+# Storage preparation, the stub model, and the issuer. Wait for the Jobs as
+# well as the workloads before the case's first apply.
 resource "helm_release" "model" {
-  depends_on = [helm_release.namespaces]
-  name       = "model"
-  chart      = "${path.module}/model"
-  namespace  = local.model
-  wait       = true
-  timeout    = 180
-  values     = [yamlencode(merge(local.values, { part = "workloads" }))]
+  depends_on    = [helm_release.namespaces]
+  name          = "model"
+  chart         = "${path.module}/model"
+  namespace     = local.model
+  wait          = true
+  wait_for_jobs = true
+  timeout       = 180
+  values        = [yamlencode(merge(local.values, { part = "workloads" }))]
 }
 
 output "document" {

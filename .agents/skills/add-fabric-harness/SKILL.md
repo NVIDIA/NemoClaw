@@ -50,6 +50,7 @@ The stage:
 - A row in [the agent state table](../../../docs/build-deploy/state.md) for what the adapter keeps in `/sandbox/artifacts`, from the adapter's source at the pinned revision.
 - The adapter's display name in [the onboarding text](../../../crates/nemoclaw-onboarding/src/tui/text.json), if it isn't there.
 - The image in [the release package list](../../../internal-docs/contributing/releases.md#provisioning-the-packages).
+- A row in [the release support matrix](../../../.github/RELEASE_SUPPORT.md) for the image and what has tested it.
 
 ## 5. Validate
 
@@ -60,5 +61,5 @@ The stage:
 
 ## 6. Hand Over Release Packaging
 
-Before the next release candidate, a maintainer must create `ghcr.io/nvidia/nemoclaw/v1/<name>` as an internal package and grant this repository's Actions write access, as [releases](../../../internal-docs/contributing/releases.md#provisioning-the-packages) describes.
-The staging workflow refuses to run until every release package exists, so say so in the pull request.
+Before the next final release, a maintainer must create `ghcr.io/nvidia/nemoclaw/v1/<name>` as an internal package and grant this repository's Actions write access, as [releases](../../../internal-docs/contributing/releases.md#provisioning-the-packages) describes.
+Final release promotion refuses to push until every release package exists, so say so in the pull request.

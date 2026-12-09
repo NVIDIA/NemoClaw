@@ -10,10 +10,11 @@ To start from a YAML configuration with a Docker, Podman, or external gateway, [
 For a managed gateway on Docker Desktop, use `nemoclaw compile FILE --output DIR --docker-desktop` so managed model services publish on loopback and sandboxes reach them through `host.openshell.internal`.
 Compilation does not detect the engine; without this option, those services use the bridge address that Docker Desktop cannot publish.
 
-The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and [`examples/features/travel-team/hcl`](../../examples/features/travel-team/hcl/README.md), six agents with their own sandboxes, models, and grants.
+The examples come from [`examples/features/travel/hcl`](../../examples/features/travel/hcl/main.tf), a Pi agent in an OpenShell sandbox answering with a local Ollama model, and the [travel-team HCL variants](../../examples/features/travel-team/README.md), six agents with their own sandboxes, models, and grants.
+The travel-team overview compares the single-root project with the version split into gateway, inference, and agents modules, and explains when to choose each layout.
 An integration test applies each example unchanged with the bundle's providers, a mocked Docker provider, and a fixture gateway, image engine, and model server.
 As the [provider reference](../reference/provider.md#resource-and-state-ownership) states, no test qualifies a complete deployment from hand-written HCL on live resources.
-The steps use OpenTofu: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and the providers are not tested under Terraform ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
+The steps use OpenTofu: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and CI runs the providers under Terraform only as an advisory check, as [compatibility](../reference/compatibility.md#hand-written-hcl) states ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
 
 ## Choosing a Path
 
@@ -25,7 +26,7 @@ They differ in who writes the configuration, where the state lives, and which ch
 | Configuration | HCL that you write, review, and keep in your repository | YAML that the SDK compiles into a generated graph |
 | State | Any backend OpenTofu supports, locked by that backend | A local [state directory](state.md#local-deployment-files), locked by NemoClaw; remote backends are not supported |
 | OpenTofu | The bundle's `libexec/tofu` or your own installation, run by you or your pipeline | The bundle's, run by the SDK |
-| Lost creation replies | A create whose reply is lost can leave an object on the gateway that OpenTofu state does not record; nothing guards against it ([#14726](https://github.com/NVIDIA/NemoClaw/issues/14726)) | The SDK's pending-creation guard records the OpenShell and Fabric objects it might create before each apply, and keeps a lost reply's record until a later operation matches it with a saved binding; refer to [Recovering an Interrupted Operation](usage.md#recovering-an-interrupted-operation) |
+| Lost creation replies | The provider sends an OpenShell create whose reply is lost again with its request ID, and OpenTofu records the object the first attempt created. A create that OpenShell never confirms, because the gateway does not answer for 60 seconds or OpenTofu is stopped during the create, can still leave an object on the gateway that OpenTofu state does not record; nothing guards against it, and [applying the same configuration again](../reference/provider.md#openshell-resource-lifecycles) binds it | The SDK's pending-creation guard records the OpenShell and Fabric objects it might create before each apply, and keeps the record of a create that was never confirmed until a later operation matches it with a saved binding; refer to [Recovering an Interrupted Operation](usage.md#recovering-an-interrupted-operation) |
 | Ownership generations | Each OpenShell, vLLM, and Ollama object the providers create carries an `owner` and a `generation` that identify it. When the HCL omits them, the provider generates them during apply; after a lost reply, the next apply generates new ones and stops at the object the lost reply created, as described for [credential storage](../reference/provider.md#vllm-and-ollama-types) | The SDK chooses each object's `owner` and `generation` and records them before OpenTofu runs |
 | Plan checks | You review each plan; `prevent_destroy` protects a resource only while its declaration stays in the configuration | The SDK checks each plan against the deployment's scope, retained bindings, and recovery rules before applying it, and refuses to remove retained storage |
 | Destroy | `tofu destroy` deletes every object the configuration manages, including volumes such as model caches. With a managed Kubernetes or OpenShift gateway, a plain `tofu destroy` fails at plan because the provider never deletes `openshell_kubernetes_storage`, so [teardown](#tearing-the-configuration-down) uses a targeted destroy that keeps it | `nemoclaw destroy` keeps model caches, credential volumes, and gateway storage, as [retained resources](state.md#understanding-the-retained-resources) describes |
@@ -194,12 +195,12 @@ The command keeps the checksums already in `.terraform.lock.hcl`.
 Set each secret in the environment of the process that runs OpenTofu, and name the variable in `credential_env`.
 The provider reads the value during apply and sends it to OpenShell's credential store.
 OpenTofu state and the resource's `ref` hold only the variable's name.
-The travel team passes its booking service's key this way, in [`registrations.tf`](../../examples/features/travel-team/hcl/registrations.tf):
+The travel team passes its booking service's key this way, in [`modules/agents/integrations.tf`](../../examples/features/travel-team/hcl/modules/agents/integrations.tf):
 
 ```hcl
 resource "openshell_api" "bookings" {
-  gateway        = local.gateway
-  workspace      = openshell_workspace.team.ref
+  gateway        = var.gateway
+  workspace      = var.workspace
   name           = "bookings"
   endpoints      = [var.bookings.url]
   credential_env = var.bookings.credential_env
@@ -216,7 +217,7 @@ Without `kubeconfig_env`, the provider uses the service account of the pod that 
 The Helm provider takes the same kubeconfig as `config_path` in its `kubernetes` attribute, and `data.openshell_gateway` names the variable in `settings.target.kubernetes.kubeconfig.env` of its `kubernetes` specification, as in [the Kubernetes HCL example](../../examples/platforms/kubernetes/hosted-inference/hosted-nvidia.tf).
 
 A model server's key reaches `openshell_inference` through its `server` object, and the provider reads the key during apply.
-For a server NemoClaw does not run, such as the travel team's hosted model in [`models.tf`](../../examples/features/travel-team/hcl/models.tf), the literal `inference_server` object names the key's variable in `credential_env`.
+For a server NemoClaw does not run, such as the travel team's hosted model in [`modules/inference/main.tf`](../../examples/features/travel-team/hcl/modules/inference/main.tf), the literal `inference_server` object names the key's variable in `credential_env`.
 A readiness read's `ref` for a server NemoClaw runs names no variable.
 When that server requires its generated key, as vLLM with `authentication` and every Ollama proxy do, the ref's `credential_source` names where the key lives, as [Runtime Capacity and Readiness](../reference/provider.md#runtime-capacity-and-readiness) describes.
 

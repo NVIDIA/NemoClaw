@@ -20,7 +20,7 @@ on:
       suite:
         description: >-
           What the run builds and tests: ci, every platform's checks; hardware, a copied
-          pull request's affected GPU and DGX Station cases; brev, Live / Brev; hcl, a
+          pull request's affected GPU, DGX Station, and Spark cases; brev, Live / Brev; hcl, a
           manual run of the HCL cases on one target; or none.
         value: ${{ jobs.plan.outputs.suite }}
       amd64:
@@ -32,9 +32,6 @@ on:
       gpu:
         description: Outside the ci suite, whether Linux AMD64 runs HCL cases through Live / HCL.
         value: ${{ jobs.plan.outputs.gpu }}
-      arm64_target:
-        description: With arm64, the Live / HCL target that runs on Linux ARM64.
-        value: ${{ jobs.plan.outputs.arm64_target }}
       recommendations:
         description: >-
           With the hardware suite, the analyzed commit, the selected cases with their
@@ -49,6 +46,9 @@ on:
         value: ${{ jobs.plan.outputs.installer }}
       images:
         value: ${{ jobs.plan.outputs.images }}
+      scan_images:
+        description: Selected release Bake targets for a v1 pull request, as JSON.
+        value: ${{ jobs.plan.outputs.scan_images }}
       live:
         value: ${{ jobs.plan.outputs.live }}
       live_images:
@@ -64,8 +64,10 @@ jobs:
     name: Select checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Reads the per-commit image package to find live images to reuse.
+    # Reads the per-commit image package to find live images to reuse, and
+    # Actions runs to reuse a passing release candidate's live E2E results.
     permissions:
+      actions: read
       contents: read
       packages: read
     outputs:
@@ -73,12 +75,12 @@ jobs:
       amd64: ${{ steps.cases.outputs.amd64 }}
       arm64: ${{ steps.cases.outputs.arm64 }}
       gpu: ${{ steps.cases.outputs.gpu }}
-      arm64_target: ${{ steps.cases.outputs.arm64_target }}
       recommendations: ${{ steps.cases.outputs.recommendations }}
       bundle: ${{ steps.plan.outputs.bundle }}
       lifecycle: ${{ steps.plan.outputs.lifecycle }}
       installer: ${{ steps.plan.outputs.installer }}
       images: ${{ steps.plan.outputs.images }}
+      scan_images: ${{ steps.plan.outputs.scan_images }}
       live: ${{ steps.plan.outputs.live }}
       live_images: ${{ steps.live-images.outputs['live-images'] }}
       hcl_cases: ${{ steps.cases.outputs.hcl_cases }}
@@ -115,7 +117,6 @@ jobs:
             suite=none
             if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw ]]; then suite=brev; fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == brev ]]; then
-            # GitHub accepts this workflow's dispatches on v1, which isn't the default branch.
             suite=none
             if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw && $GITHUB_REF == refs/heads/v1 ]]; then suite=brev; fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == hcl ]]; then
@@ -133,6 +134,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: ${{ steps.suite.outputs.suite == 'hardware' && '0' || '2' }}
+      - name: Keep only the pinned Rust toolchain
+        uses: ./.github/actions/pinned-rust-toolchain
       # The planner has no SDK dependency and needs no protoc or nextest.
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
@@ -147,6 +150,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           SUITE: ${{ steps.suite.outputs.suite }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Another suite builds Linux bundles and test executables for its live cases only.
           if [ "$SUITE" != ci ]; then
@@ -156,8 +160,46 @@ jobs:
             exit 0
           fi
           if [ "$FULL" = true ]; then
-            for check in bundle lifecycle images live installer; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
-            echo 'All expensive checks selected for this event.' >> "$GITHUB_STEP_SUMMARY"
+            live=true
+            # On a final release tag push (vX.Y.Z, no prerelease suffix), skip
+            # repeating the slow live Docker, Kubernetes, and GPU/HCL E2E suites
+            # when a matching vX.Y.Z-rc.N tag points to the exact same commit and
+            # has a passing CI / Bundle push run. Bundles, unit, contract,
+            # integration, and installer checks still run; any miss or API error
+            # falls back to the full run.
+            if [[ $EVENT == push && $GITHUB_REF =~ ^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              tag=${BASH_REMATCH[1]}
+              rc_runs=$(gh api --paginate \
+                "repos/$GITHUB_REPOSITORY/actions/workflows/rust.yml/runs?event=push&head_sha=$GITHUB_SHA&status=completed&per_page=100" \
+                --jq '.workflow_runs[] | select(.conclusion == "success") | "\(.head_branch)\t\(.html_url)"' \
+                2>/dev/null) || rc_runs=""
+              while IFS=$'\t' read -r rc_tag rc_url; do
+                [ -n "$rc_tag" ] || continue
+                rc_num=${rc_tag#"$tag"-rc.}
+                [[ $rc_tag == "$tag"-rc.* && $rc_num =~ ^[1-9][0-9]*$ ]] || continue
+                ref_info=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$rc_tag" \
+                  --jq '"\(.object.type)\t\(.object.sha)"' 2>/dev/null) || continue
+                IFS=$'\t' read -r obj_type obj_sha <<< "$ref_info"
+                if [ "$obj_type" = commit ]; then
+                  rc_sha=$obj_sha
+                elif [ "$obj_type" = tag ]; then
+                  rc_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$obj_sha" \
+                    --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null) || continue
+                else
+                  continue
+                fi
+                if [ "$rc_sha" = "$GITHUB_SHA" ]; then
+                  live=false
+                  echo "Reusing live E2E qualification from passing RC $rc_tag ($rc_url) at $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+                  break
+                fi
+              done <<< "$rc_runs"
+            fi
+            for check in bundle lifecycle images installer; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            echo "live=$live" >> "$GITHUB_OUTPUT"
+            if [ "$live" = true ]; then
+              echo 'All expensive checks selected for this event.' >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           case "$EVENT" in
@@ -172,8 +214,10 @@ jobs:
           fi
           cargo run --locked --quiet -p nemoclaw-build --no-default-features --target-dir target/ci-runner -- \
             changes plan --base "$base" > "$RUNNER_TEMP/validation-plan.json"
-          jq -er 'to_entries[] | "\(.key)=\(.value.run)"' "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_OUTPUT"
-          jq -r 'to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
+          scan_images=$(jq -ce '.scan_images | arrays' "$RUNNER_TEMP/validation-plan.json")
+          echo "scan_images=$scan_images" >> "$GITHUB_OUTPUT"
+          jq -er 'del(.scan_images) | to_entries[] | "\(.key)=\(.value.run)"' "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_OUTPUT"
+          jq -r 'del(.scan_images) | to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
             "$RUNNER_TEMP/validation-plan.json" >> "$GITHUB_STEP_SUMMARY"
       # The live HCL cases to run, and where: on a pull request, those its
       # changes affect, and for the hardware cases, those the copied pull
@@ -194,25 +238,28 @@ jobs:
           else selection=(--base "$BASE"); fi
           cargo run --locked --quiet -p nemoclaw-build --no-default-features --target-dir target/ci-runner -- \
             changes cases "${selection[@]}" > "$RUNNER_TEMP/hcl-cases.json"
-          echo "hcl_cases=$(jq -c '{runners, nvidia_key}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT"
           jq -r '.cases | to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
             "$RUNNER_TEMP/hcl-cases.json" >> "$GITHUB_STEP_SUMMARY"
-          amd64=false arm64=false gpu=false arm64_target=dgx-station
+          amd64=false arm64=false gpu=false arm64_targets='[]'
           case "$SUITE" in
             hardware)
               gpu=$(jq '.runners.gpu | length > 0' "$RUNNER_TEMP/hcl-cases.json")
               amd64=$gpu
-              arm64=$(jq '.runners["dgx-station"] | length > 0' "$RUNNER_TEMP/hcl-cases.json")
-              echo "recommendations=$(jq -c '{commit,cases,runners}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT" ;;
+              arm64_targets=$(jq -c '.runners as $r | ["dgx-station", "dgx-spark"] | map(select(($r[.] // []) | length > 0))' "$RUNNER_TEMP/hcl-cases.json")
+              arm64=$(jq 'length > 0' <<< "$arm64_targets")
+              echo "recommendations=$(jq -c '{commit,cases,runners,scenarios}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT" ;;
             brev) amd64=true ;;
             hcl)
               case "$TARGET" in
                 rtx-pro-6000) amd64=true gpu=true ;;
-                dgx-station | dgx-spark) arm64=true arm64_target=$TARGET ;;
+                dgx-station | dgx-spark)
+                  arm64=true
+                  arm64_targets=$(jq -cn --arg target "$TARGET" '[$target]') ;;
                 *) echo "::error::Unknown HCL target: $TARGET"; exit 1 ;;
               esac ;;
           esac
-          printf 'amd64=%s\narm64=%s\ngpu=%s\narm64_target=%s\n' "$amd64" "$arm64" "$gpu" "$arm64_target" >> "$GITHUB_OUTPUT"
+          echo "hcl_cases=$(jq -c --argjson targets "$arm64_targets" '{runners, nvidia_key, arm64_targets: $targets}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT"
+          printf 'amd64=%s\narm64=%s\ngpu=%s\n' "$amd64" "$arm64" "$gpu" >> "$GITHUB_OUTPUT"
       # The live suites pull a v1 commit's pushed images when no image input
       # changed since that commit, instead of building and shipping their own.
       # Any failure here only leaves them to build.

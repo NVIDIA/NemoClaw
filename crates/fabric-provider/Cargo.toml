@@ -20,7 +20,7 @@ nemoclaw-fabric = { path = "../nemoclaw-fabric" }
 nemoclaw-openshell = { path = "../nemoclaw-openshell" }
 nemoclaw-tofu = { path = "../nemoclaw-tofu" }
 openshell-provider = { path = "../openshell-provider", default-features = false, features = ["kubernetes"] }
-nemo-fabric-core = { git = "https://github.com/NVIDIA/NeMo-Fabric", rev = "76bde16c40747062001bd6ea5f5d13cadab3d706" }
+nemo-fabric-core = { git = "https://github.com/NVIDIA/NeMo-Fabric", rev = "1b200fa125a43168538a234be079c8510d75ccfb" }
 async-trait.workspace = true
 regex.workspace = true
 rustls.workspace = true
@@ -29,7 +29,6 @@ serde_json.workspace = true
 serde_path_to_error = "0.1"
 tf-provider.workspace = true
 tokio.workspace = true
-tokio-util.workspace = true
 
 [dev-dependencies]
 openshell-core.workspace = true

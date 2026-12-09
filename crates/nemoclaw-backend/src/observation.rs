@@ -76,6 +76,7 @@ pub enum ObservationError {
         detail: Box<str>,
     },
     Hardware(nemoclaw_runtime::hardware::HardwareDiagnostic),
+    Metadata(nemoclaw_runtime::snapshot::MetadataDiagnostic),
     FabricConfiguration {
         stage: &'static str,
         code: &'static str,
@@ -131,6 +132,7 @@ impl fmt::Display for ObservationError {
                 f.write_str("; resources retained")
             }
             Self::Hardware(diagnostic) => diagnostic.fmt(f),
+            Self::Metadata(diagnostic) => diagnostic.fmt(f),
             Self::Backend(message) => f.write_str(message),
             Self::Authentication => f.write_str("observation authentication failed"),
             Self::Permission => f.write_str("observation permission denied"),

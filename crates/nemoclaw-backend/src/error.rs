@@ -109,6 +109,9 @@ impl From<nemoclaw_runtime::Error> for Error {
             nemoclaw_runtime::Error::Hardware(e) => {
                 Self::Observation(crate::ObservationError::Hardware(e))
             }
+            nemoclaw_runtime::Error::Metadata(e) => {
+                Self::Observation(crate::ObservationError::Metadata(e))
+            }
             nemoclaw_runtime::Error::State(e) => Self::State(e),
             nemoclaw_runtime::Error::Conflict(e) => Self::Conflict(e),
             nemoclaw_runtime::Error::Protection(diagnostic) => Self::Execution {

@@ -5,11 +5,14 @@
 mod fake_gateway_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tls_tests;
 
 pub mod agent;
 mod client;
 mod composite;
 mod connected;
+mod creation;
 mod credential;
 mod driver_config;
 mod gateway_source;
@@ -595,9 +598,8 @@ fn inference_sandbox_env(known: &Row, unknown: &[&str]) -> Option<String> {
 /// or names another variable, leaves the digest unknown, and the registration
 /// updates in place with the value. NemoClaw's deployment graph replaces the
 /// sandboxes that attach the registration when the digest changes, so their
-/// agents start with the value. Empty when the registration takes
-/// no credential from a variable, or holds one recorded before NemoClaw kept
-/// digests and not yet observed.
+/// agents start with the value. Empty when the registration takes no
+/// credential from a variable.
 trait CredentialDigest {
     fn credential_digest(self) -> Self;
 }
@@ -629,6 +631,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
                 "binaries_json",
                 "auth_style",
                 "header_name",
+                "path_template",
                 "sandbox_env",
                 POLICY_AUTHORITY,
                 MCP_POLICY,
@@ -642,6 +645,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
             "binaries_json",
             "auth_style",
             "header_name",
+            "path_template",
             "sandbox_env",
             POLICY_AUTHORITY,
             MCP_POLICY,
@@ -654,6 +658,7 @@ pub fn definitions() -> [nemoclaw_tofu::Definition; 4] {
             "binaries_json",
             "auth_style",
             "header_name",
+            "path_template",
             "sandbox_env",
             POLICY_AUTHORITY,
         ])

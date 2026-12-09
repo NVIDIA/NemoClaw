@@ -42,7 +42,8 @@ cargo run --locked -p nemoclaw-build -- schema
 The command replaces `schemas/nemoclaw-v1alpha1.schema.json` and `docs/reference/configuration.md` from the compiled SDK.
 It contacts no deployment services and creates no runtime resources.
 Review both generated diffs with the source change.
-Generation fails when a public field or object has no description, or when a `not` rule's failure could only be reported as the bare keyword.
+Generation fails when a public field or object has no description, when a `not` rule's failure could only be reported as the bare keyword, or when a field under `spec` or a sandbox leads to a type but belongs to no reference group.
+The reference groups each type as infrastructure inputs, agent definition, or runtime settings by that first field on the paths that reach it, and lists a type that several groups reach under shared types; add a new field to its group in the [reference generator](../../crates/nemoclaw-build/src/schema/reference.rs).
 
 Run the focused tests and freshness check:
 
