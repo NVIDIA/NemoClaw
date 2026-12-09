@@ -4,7 +4,10 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createCliOpenShellSandboxLifecycle } from "../../adapters/openshell/sandbox-lifecycle-cli";
-import { finalizeOrdinaryCreateRequest } from "./orchestration";
+import {
+  finalizeOrdinaryCreateRequest,
+  shouldHoldOpenClawInBackupQuiesceBeforeRelease,
+} from "./orchestration";
 
 describe("ordinary sandbox create orchestration handoff", () => {
   it("passes the final semantic request and options through the identity-labelled create path", async () => {
@@ -68,5 +71,36 @@ describe("ordinary sandbox create orchestration handoff", () => {
     expect(request.policyPath).toBe("/tmp/live-policy.yaml");
     expect(request.gpu).toBeUndefined();
     expect(request.driverConfigJson).toBeUndefined();
+  });
+
+  it("requests pre-release OpenClaw backup quiesce only for OpenClaw rebuild or backup-restore flows", () => {
+    expect(
+      shouldHoldOpenClawInBackupQuiesceBeforeRelease({
+        agent: "openclaw",
+        rebuildPolicySourcePath: "/tmp/captured-live-policy.yaml",
+        restoreBackupPath: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldHoldOpenClawInBackupQuiesceBeforeRelease({
+        agent: "openclaw",
+        rebuildPolicySourcePath: null,
+        restoreBackupPath: "/backups/alpha/latest",
+      }),
+    ).toBe(true);
+    expect(
+      shouldHoldOpenClawInBackupQuiesceBeforeRelease({
+        agent: "openclaw",
+        rebuildPolicySourcePath: null,
+        restoreBackupPath: null,
+      }),
+    ).toBe(false);
+    expect(
+      shouldHoldOpenClawInBackupQuiesceBeforeRelease({
+        agent: "hermes",
+        rebuildPolicySourcePath: "/tmp/captured-live-policy.yaml",
+        restoreBackupPath: "/backups/alpha/latest",
+      }),
+    ).toBe(false);
   });
 });

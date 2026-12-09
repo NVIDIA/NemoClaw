@@ -251,6 +251,21 @@ export function finalizeOrdinaryCreateRequest(input: {
   });
 }
 
+/**
+ * Keep a recreated managed OpenClaw replacement held in backup quiesce until
+ * its outer rebuild or post-create restore phase runs restore and Doctor.
+ */
+export function shouldHoldOpenClawInBackupQuiesceBeforeRelease(input: {
+  readonly agent: string;
+  readonly rebuildPolicySourcePath?: string | null;
+  readonly restoreBackupPath?: string | null;
+}): boolean {
+  return (
+    input.agent === "openclaw" &&
+    (Boolean(input.rebuildPolicySourcePath) || Boolean(input.restoreBackupPath))
+  );
+}
+
 export function beginRecreateDeleteAfterPolicyPreflight<T>(input: {
   readonly capturePolicySource: () => unknown;
   readonly beginDelete: () => T;
@@ -3522,6 +3537,13 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
                             sandboxId: identity.sandboxId,
                             bootstrapIdentity: managedBootstrapIdentity,
                             request: managedStartupRootApplyRequest,
+                            ...(shouldHoldOpenClawInBackupQuiesceBeforeRelease({
+                              agent: managedStartupRootApplyRequest.agent,
+                              rebuildPolicySourcePath: createIntent?.rebuildPolicySourcePath,
+                              restoreBackupPath,
+                            })
+                              ? { holdOpenClawInBackupQuiesce: true as const }
+                              : {}),
                             ...(expectedContainerId ? { expectedContainerId } : {}),
                           },
                           {
