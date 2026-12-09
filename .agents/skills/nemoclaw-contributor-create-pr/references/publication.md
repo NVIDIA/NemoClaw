@@ -94,22 +94,23 @@ Use a Conventional Commit title: `<type>(<scope>): <description>`. Allowed types
 
 ### Trusted template
 
-Read the diff from the canonical comparison ref:
+Use `nemoclaw_comparison_ref` verified by the [validation procedure](validation.md#branch-state).
+It selects the supplied PR base or the local `v0` default. Read the diff from that canonical comparison ref:
 
 ```bash
-git diff origin/main...HEAD
+git diff "${nemoclaw_comparison_ref}...HEAD"
 ```
 
 Read the pull request template from the canonical comparison ref:
 
 ```bash
-git show origin/main:.github/PULL_REQUEST_TEMPLATE.md
+git show "${nemoclaw_comparison_ref}:.github/PULL_REQUEST_TEMPLATE.md"
 ```
 
 Read the contributor sensitive-path policy from the same canonical comparison ref:
 
 ```bash
-git show origin/main:.agents/skills/nemoclaw-maintainer-day/RISKY-AREAS.md
+git show "${nemoclaw_comparison_ref}:.agents/skills/nemoclaw-maintainer-day/RISKY-AREAS.md"
 ```
 
 Use only the `Contributor PR sensitive paths` patterns from that canonical content to classify the

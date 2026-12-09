@@ -478,6 +478,23 @@ describe("trusted llama.cpp DGX Spark qualification runner", () => {
     },
   );
 
+  it("accepts v0 invocation and rejects a mismatched workflow branch", () => {
+    const environment = trustedEnvironment({
+      GITHUB_REF: "refs/heads/v0",
+      GITHUB_WORKFLOW_REF: "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0",
+    });
+    expect(parseQualificationInvocation(invocationArguments(), environment)).toMatchObject({
+      cleanupOnly: false,
+      workflowSha: WORKFLOW_SHA,
+    });
+    expect(() =>
+      parseQualificationInvocation(invocationArguments(), {
+        ...environment,
+        GITHUB_WORKFLOW_REF: "NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main",
+      }),
+    ).toThrow("trusted workflow identity");
+  });
+
   it("binds normal and cleanup invocations to the trusted workflow run (#8260)", () => {
     expect(parsedInvocation()).toEqual({
       candidateBase: BASE_SHA,

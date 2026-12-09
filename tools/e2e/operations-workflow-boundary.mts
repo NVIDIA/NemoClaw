@@ -504,7 +504,7 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
   const qualificationPlanName = "native-runtime-qualification-producer-plan";
   const qualificationPlan = workflow.jobs[qualificationPlanName] ?? {};
   const trustedMainPlanCondition =
-    "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}";
+    "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.checkout_sha != '' && inputs.jobs == 'native-runtime-qualification-producer' && inputs.targets == '' }}";
   if (qualificationPlan.if !== trustedMainPlanCondition) {
     errors.push("Native runtime qualification producer plan must execute only from trusted main");
   }
@@ -826,6 +826,7 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
         name: "Resolve exact PR managed-image publication",
         if: "${{ inputs.pr_number != '' }}",
         env: {
+          PR_BASE_REF: "${{ needs.generate-matrix.outputs.pr_base_ref }}",
           BASE_SHA: "${{ inputs.base_sha }}",
           CANDIDATE_REPOSITORY: "${{ inputs.checkout_repository }}",
           CANDIDATE_SHA: "${{ inputs.checkout_sha }}",
@@ -1732,7 +1733,7 @@ function validateSparkQualificationBoundary(errors: string[], workflow: Operatio
   const qualification = workflow.jobs["llama-cpp-dgx-spark-qualification"] ?? {};
   if (
     plan.if !==
-      "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && inputs.jobs == 'llama-cpp-dgx-spark-qualification' && inputs.targets == '' }}" ||
+      "${{ !cancelled() && needs.generate-matrix.result == 'success' && github.event_name == 'workflow_dispatch' && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.jobs == 'llama-cpp-dgx-spark-qualification' && inputs.targets == '' }}" ||
     !sameMembers(needs(plan), ["generate-matrix"]) ||
     qualification.if !==
       "${{ !cancelled() && needs.llama-cpp-dgx-spark-plan.result == 'success' }}" ||
@@ -1758,6 +1759,8 @@ function validateSparkQualificationBoundary(errors: string[], workflow: Operatio
     '"$EXPECTED_WORKFLOW_SHA" == "$WORKFLOW_SHA"',
     ".head.sha == $head",
     ".base.sha == $base",
+    ".base.ref == $baseRef",
+    '--arg baseRef "$GITHUB_REF_NAME"',
     "merge-base --is-ancestor",
     "':!managed-inference/images/llama-cpp/image.yaml'",
   ])

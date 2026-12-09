@@ -118,7 +118,7 @@ export function createRequireAllowlistExpansionFailure(
   ].join("\n");
 }
 
-function mergeBaseAllowlists(): CreateRequireAllowlists | null {
+export function mergeBaseAllowlists(): CreateRequireAllowlists | null {
   const baseBranch = process.env.GITHUB_BASE_REF?.trim();
   const baseRef = baseBranch ? `origin/${baseBranch}` : "origin/v0";
   const mergeBase = spawnSync("git", ["merge-base", "HEAD", baseRef], {
