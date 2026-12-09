@@ -656,11 +656,13 @@ export function registerRuntimeContext(api: OpenClawPluginApi, pluginConfig: Nem
     // A tool-call denial happens after the model has already attempted discovery.
     // Keep local work and direct URL retrieval available without using them as
     // substitutes for research whose source the user has not supplied.
-    const { scope } = classifySearchTurn(prompt);
     const searchDisabled = configuredSearchEnabled(api.config) === false;
     const gateEnabled = pluginConfig.disabledSearchGate !== false;
-    const unavailableSearch =
-      searchDisabled && gateEnabled && (scope === "external" || scope === "missing");
+    let unavailableSearch = false;
+    if (searchDisabled && gateEnabled) {
+      const { scope } = classifySearchTurn(prompt);
+      unavailableSearch = scope === "external" || scope === "missing";
+    }
     return {
       prependSystemContext: buildRuntimeContextText(getRuntimeSummary(pluginConfig), api.config),
       ...(unavailableSearch ? { toolsAllow: [] } : {}),

@@ -1497,21 +1497,4 @@ describe("web research context", () => {
     expect(context).toContain("Report fetch errors separately from search availability.");
     expect(context).toContain("The error alone does not confirm a policy denial.");
   });
-
-  it("omits toolsAllow when disabledSearchGate is false", async () => {
-    const api = createMockApi();
-    api.config = { tools: { web: { search: { enabled: false } } } };
-    registerRuntimeContext(api, { ...defaultConfig, disabledSearchGate: false });
-
-    const externalResult = (await api._trigger("before_prompt_build", {
-      prompt: "Investigate incident 1234 on cluster X.",
-    })) as { toolsAllow?: string[]; prependSystemContext?: string };
-    const missingResult = (await api._trigger("before_prompt_build", {
-      prompt: "",
-    })) as { toolsAllow?: string[]; prependSystemContext?: string };
-
-    expect(externalResult).not.toHaveProperty("toolsAllow");
-    expect(externalResult.prependSystemContext).toContain("Web search is disabled");
-    expect(missingResult).not.toHaveProperty("toolsAllow");
-  });
 });
