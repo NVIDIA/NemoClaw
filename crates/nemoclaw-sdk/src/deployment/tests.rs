@@ -1978,3 +1978,280 @@ fn plan_passes_opentofu_only_the_references_plan_reads() {
     // Some example names a credential that only apply reads.
     assert!(deferred > 0);
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn initialize_reuses_verified_bundle_providers_and_reinitializes_when_bundle_or_lock_changes()
+{
+    use base64::Engine as _;
+    use sha2::Digest as _;
+
+    let platform = crate::bundle::platform().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let bundle_dir = root.path().join("bundle");
+    let alt_dir = root.path().join("alt");
+    let state_dir = root.path().join("state");
+    fs::create_dir_all(&bundle_dir).unwrap();
+    fs::create_dir_all(&alt_dir).unwrap();
+    fs::create_dir_all(&state_dir).unwrap();
+    let bundle_dir = bundle_dir.canonicalize().unwrap();
+    let state_dir = state_dir.canonicalize().unwrap();
+    let log_path = root.path().join("init.log");
+
+    let write_provider = |base: &Path, source: &str, version: &str, name: &str, content: &[u8]| {
+        let rel = format!("providers/{source}/{version}/{platform}/{name}");
+        let path = base.join(&rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, content).unwrap();
+        let digest = crate::bundle::hash_file(&path).unwrap();
+        let summary = format!("{digest}  {name}\n");
+        let h1 = format!(
+            "h1:{}",
+            base64::engine::general_purpose::STANDARD
+                .encode(sha2::Sha256::digest(summary.as_bytes()))
+        );
+        (rel, digest, h1)
+    };
+
+    let alpha_src = "nvidia.github.io/nemoclaw/openshell";
+    let beta_src = "registry.opentofu.org/hashicorp/helm";
+    let (alpha_rel, alpha_digest, alpha_h1) = write_provider(
+        &bundle_dir,
+        alpha_src,
+        "0.1.0",
+        "terraform-provider-openshell_v0.1.0",
+        b"alpha-v1",
+    );
+    let (beta_rel, beta_digest, beta_h1) = write_provider(
+        &bundle_dir,
+        beta_src,
+        "3.3.0",
+        "terraform-provider-helm_v3.3.0_x5",
+        b"beta-v1",
+    );
+
+    // Execute `/bin/sh` directly (avoiding ETXTBSY on Linux under threaded
+    // `cargo test`) with a `state_dir/init` script that logs every `init` call.
+    let tofu_dir = bundle_dir.join("libexec");
+    fs::create_dir_all(&tofu_dir).unwrap();
+    let tofu_path = tofu_dir.join(crate::bundle::executable("tofu"));
+    std::os::unix::fs::symlink("/bin/sh", &tofu_path).unwrap();
+    fs::write(
+        state_dir.join("init"),
+        format!(
+            "set -eu\nprintf '%s\\n' \"$*\" >> '{}'\n",
+            log_path.display()
+        ),
+    )
+    .unwrap();
+
+    let mut files = BTreeMap::from([
+        (alpha_rel.clone(), alpha_digest),
+        (beta_rel.clone(), beta_digest),
+    ]);
+    let make_bundle = |files: &BTreeMap<String, String>| Bundle {
+        directory: bundle_dir.clone(),
+        manifest: crate::bundle::Manifest {
+            version: "0.1.0".into(),
+            rust: "fixture".into(),
+            opentofu: crate::compile::OPENTOFU_VERSION.into(),
+            files: files.clone(),
+        },
+    };
+    let graph_both = json!({
+        "terraform": {"required_providers": {
+            "openshell": {"source": alpha_src, "version": "= 0.1.0"},
+            "helm": {"source": beta_src, "version": "= 3.3.0"},
+        }}
+    });
+    let graph_alpha_only = json!({
+        "terraform": {"required_providers": {
+            "openshell": {"source": alpha_src, "version": "= 0.1.0"},
+        }}
+    });
+
+    let install_symlinks = |h1_alpha: &str, h1_beta: Option<&str>| {
+        let _ = fs::remove_dir_all(state_dir.join(".terraform/providers"));
+        let mut lock = format!(
+            "provider \"{alpha_src}\" {{\n  version     = \"0.1.0\"\n  constraints = \"= 0.1.0\"\n  hashes = [\n    \"{h1_alpha}\",\n  ]\n}}\n"
+        );
+        let dst = state_dir
+            .join(".terraform/providers")
+            .join(alpha_src)
+            .join("0.1.0")
+            .join(&platform);
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(
+            bundle_dir
+                .join("providers")
+                .join(alpha_src)
+                .join("0.1.0")
+                .join(&platform),
+            &dst,
+        )
+        .unwrap();
+        if let Some(h1_beta) = h1_beta {
+            lock.push_str(&format!(
+                "\nprovider \"{beta_src}\" {{\n  version     = \"3.3.0\"\n  constraints = \"= 3.3.0\"\n  hashes = [\n    \"{h1_beta}\",\n  ]\n}}\n"
+            ));
+            let dst = state_dir
+                .join(".terraform/providers")
+                .join(beta_src)
+                .join("3.3.0")
+                .join(&platform);
+            fs::create_dir_all(dst.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(
+                bundle_dir
+                    .join("providers")
+                    .join(beta_src)
+                    .join("3.3.0")
+                    .join(&platform),
+                &dst,
+            )
+            .unwrap();
+        }
+        fs::write(state_dir.join(".terraform.lock.hcl"), lock).unwrap();
+    };
+    let init_count = || -> usize {
+        fs::read_to_string(&log_path)
+            .map(|text| text.lines().count())
+            .unwrap_or(0)
+    };
+
+    let store = Store::open(&state_dir).unwrap();
+    let deployment = Deployment::new(&state_dir, &bundle_dir);
+    let cancel = CancellationToken::new();
+    let bundle = make_bundle(&files);
+
+    // 1. Fresh state directory must run `tofu init`.
+    deployment
+        .initialize(&bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(init_count(), 1);
+
+    // Simulate the artifacts OpenTofu wrote during `tofu init`.
+    install_symlinks(&alpha_h1, Some(&beta_h1));
+
+    // 2. Re-initializing the same graph skips `tofu init`.
+    deployment
+        .initialize(&bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(
+        init_count(),
+        1,
+        "same verified bundle should skip tofu init"
+    );
+
+    // 3. Re-initializing a subset of required_providers (e.g. compile_teardown)
+    // skips `tofu init` and keeps the remaining locked providers intact.
+    deployment
+        .initialize(&bundle, &store, &graph_alpha_only, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(init_count(), 1, "subset graph should skip tofu init");
+
+    // 4. Requiring a provider not yet in the lockfile triggers `tofu init`.
+    install_symlinks(&alpha_h1, None);
+    deployment
+        .initialize(&bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(init_count(), 2, "missing provider must trigger tofu init");
+
+    // 5. Re-signing a provider (same version, different bytes + manifest hash)
+    // triggers `tofu init`.
+    install_symlinks(&alpha_h1, Some(&beta_h1));
+    let (_, signed_digest, signed_h1) = write_provider(
+        &bundle_dir,
+        alpha_src,
+        "0.1.0",
+        "terraform-provider-openshell_v0.1.0",
+        b"alpha-v1-signed",
+    );
+    files.insert(alpha_rel.clone(), signed_digest);
+    let signed_bundle = make_bundle(&files);
+    deployment
+        .initialize(&signed_bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(init_count(), 3, "re-signed provider must trigger tofu init");
+
+    // 6. Tampered `.terraform.lock.hcl` triggers `tofu init`.
+    install_symlinks(&signed_h1, Some(&beta_h1));
+    fs::write(state_dir.join(".terraform.lock.hcl"), "invalid").unwrap();
+    deployment
+        .initialize(&signed_bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(init_count(), 4, "tampered lockfile must trigger tofu init");
+
+    // 7. Symlink pointing to another bundle directory triggers `tofu init`.
+    install_symlinks(&signed_h1, Some(&beta_h1));
+    write_provider(
+        &alt_dir,
+        alpha_src,
+        "0.1.0",
+        "terraform-provider-openshell_v0.1.0",
+        b"alpha-v1-signed",
+    );
+    let installed_alpha = state_dir
+        .join(".terraform/providers")
+        .join(alpha_src)
+        .join("0.1.0")
+        .join(&platform);
+    fs::remove_file(&installed_alpha).unwrap();
+    std::os::unix::fs::symlink(
+        alt_dir
+            .join("providers")
+            .join(alpha_src)
+            .join("0.1.0")
+            .join(&platform),
+        &installed_alpha,
+    )
+    .unwrap();
+    deployment
+        .initialize(&signed_bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(
+        init_count(),
+        5,
+        "symlink to another directory must trigger tofu init"
+    );
+
+    // 8. Copied directory (non-symlink) skips `tofu init` when bytes match, and
+    // triggers `tofu init` when any copied binary is modified.
+    install_symlinks(&signed_h1, Some(&beta_h1));
+    fs::remove_file(&installed_alpha).unwrap();
+    fs::create_dir_all(&installed_alpha).unwrap();
+    fs::write(
+        installed_alpha.join("terraform-provider-openshell_v0.1.0"),
+        b"alpha-v1-signed",
+    )
+    .unwrap();
+    deployment
+        .initialize(&signed_bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(
+        init_count(),
+        5,
+        "verified copied provider directory should skip tofu init"
+    );
+    fs::write(
+        installed_alpha.join("terraform-provider-openshell_v0.1.0"),
+        b"tampered",
+    )
+    .unwrap();
+    deployment
+        .initialize(&signed_bundle, &store, &graph_both, &cancel)
+        .await
+        .unwrap();
+    assert_eq!(
+        init_count(),
+        6,
+        "tampered copied provider must trigger tofu init"
+    );
+}

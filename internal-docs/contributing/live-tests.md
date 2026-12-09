@@ -37,7 +37,7 @@ Next, a `ValidatingAdmissionPolicy` that the `hcl_live::admission` probe creates
 That apply must fail with the refusal, and once the probe removes the policy, no record of the release may remain and the state must not bind it (#14155).
 Another apply must then reuse that storage, refreshing rather than creating it again, so the namespace, encryption key, and claims kept their identity, and the agent must answer again.
 Marker files written to `/sandbox/artifacts` and `/sandbox/workspace` before destroy must survive in the replacement sandbox.
-The scenario destroys the redeployed workload before fixture cleanup, then the runner deletes the cluster.
+The redeployed workload stays in place until the runner deletes the cluster.
 That a gateway trusts only the deployment's own issuer is a [contract check](integration-tests.md#openshell-provider-contract) of the rendered chart.
 
 The `kind-kubernetes-oidc` scenario deploys two agents, `assistant` and `researcher`, in a namespace that carries OpenShift's UID range, each sandbox granting one endpoint named for it so that no two have the same policy.
@@ -46,7 +46,7 @@ The `openshift-oidc` scenario deploys the same agents with `openshift` on [OpenS
 Before the scenario, `cargo ci live-kind` starts a pinned registry that requires a login on the run's kind network and pushes the agent image there under a new image-index digest.
 The node may pull from that registry over HTTP, and its configuration for it holds no credentials, so a pod can pull the image only with a pull Secret.
 The new digest makes the node fetch the index from the registry, although the node already has the image's layers.
-Before its first apply, the `tests/e2e/hcl/kind` module releases a chart twice with the bundled Helm provider, as a platform and an operator would prepare the cluster: once for the namespaces, the pull Secret, and the CA, and once for storage preparation, the stub model, and the issuer. The second release waits for the preparation Jobs and workloads:
+Before its first apply, the `tests/e2e/hcl/kind` module releases a chart twice with the bundled Helm provider, as a platform and an operator would prepare the cluster: once for the namespaces, the pull Secret, the CA, and the caller-owned PVCs, and once for the storage-preparation Jobs, the stub model, and the issuer. The second release waits for the preparation Jobs and workloads:
 
 - The deployment's namespace, which holds the registry's image pull Secret. For `kind-kubernetes-oidc`, it also has the UID-range annotations its test file supplies, as OpenShift prepares a project, and holds the CA of the existing issuer.
 - One PVC per sandbox, bearing OpenShell's approval labels for the deployment's workspace. A non-root Job creates private subdirectories as the sandbox's UID, after Kubernetes grants that identity access to the volume root through `fsGroup`. On OpenShift, admission assigns the Job's identity and group. The agent mounts only the prepared subdirectories, leaving the image's `/sandbox` permissions intact.

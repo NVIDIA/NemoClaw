@@ -356,19 +356,21 @@ impl Deployment {
         }
         self.observe_engine(&mut record, &mut document).await;
         record.allocate_missing_generations(&document)?;
-        let bindings = if record.pending() || record.digest != document.digest() {
-            self.state_bindings(
-                &bundle,
-                &store,
-                &record.document,
-                &record.generations,
-                cancel,
-            )
-            .await?
+        let prior_bindings = if record.pending() || record.digest != document.digest() {
+            let bindings = self
+                .state_bindings(
+                    &bundle,
+                    &store,
+                    &record.document,
+                    &record.generations,
+                    cancel,
+                )
+                .await?;
+            record.reconcile_pending_creations(&bindings);
+            Some(bindings)
         } else {
-            BTreeMap::new()
+            None
         };
-        record.reconcile_pending_creations(&bindings);
         record.validate_pending_intent(&document)?;
         let connection = Some(DeploymentConnection {
             gateway_endpoint: document.spec.gateway.endpoint(),
@@ -382,7 +384,10 @@ impl Deployment {
         (self.progress)(Progress::Validating);
         self.initialize(&bundle, &store, &compiled.graph, cancel)
             .await?;
-        let bindings = store.bindings(&bundle.tofu(), cancel).await?;
+        let bindings = match prior_bindings {
+            Some(bindings) => bindings,
+            None => store.bindings(&bundle.tofu(), cancel).await?,
+        };
         let expected = expected_bindings(&compiled, &bindings)?;
         (self.progress)(Progress::Planning);
         // Apply resolves every credential before it changes anything. Plan

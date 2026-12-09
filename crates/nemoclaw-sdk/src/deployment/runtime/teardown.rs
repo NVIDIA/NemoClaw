@@ -26,7 +26,7 @@ impl Deployment {
         ))?;
         let runtime = record.document.has_runtime();
         if runtime {
-            self.recover_helm_binding(&bundle, &store, &record, preview, cancel)
+            self.recover_helm_binding(&bundle, &store, &record, None, preview, cancel)
                 .await?;
         }
         let bindings = self
@@ -70,8 +70,7 @@ impl Deployment {
         (self.progress)(Progress::Destroying);
         if planned {
             if runtime {
-                self.checkpoint_helm_binding(&bundle, &store, &record, cancel)
-                    .await?;
+                self.checkpoint_helm_binding(&bundle, &store, &record, &bindings)?;
             }
             let applied = self
                 .tofu(
@@ -90,7 +89,7 @@ impl Deployment {
                     return Err(Error::Cancelled);
                 }
                 let restored = self
-                    .recover_helm_binding(&bundle, &store, &record, false, cancel)
+                    .recover_helm_binding(&bundle, &store, &record, Some(&bindings), false, cancel)
                     .await?;
                 if restored && applied.is_ok() {
                     return Err(Error::Conflict(

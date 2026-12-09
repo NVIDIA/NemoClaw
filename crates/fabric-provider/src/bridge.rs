@@ -313,7 +313,7 @@ impl AgentBridge for OpenShell {
                         return Err(failure(binding, &response));
                     }
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
         })
         .await

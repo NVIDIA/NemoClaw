@@ -149,14 +149,13 @@ fn needs_restore(
 }
 
 impl Deployment {
-    pub(super) async fn checkpoint_helm_binding(
+    pub(super) fn checkpoint_helm_binding(
         &self,
         bundle: &Bundle,
         store: &Store,
         record: &Record,
-        cancel: &CancellationToken,
+        bindings: &BTreeMap<String, StateBinding>,
     ) -> Result<(), Error> {
-        let bindings = store.bindings(&bundle.tofu(), cancel).await?;
         if !bindings.contains_key(ADDRESS) {
             return Ok(());
         }
@@ -166,7 +165,7 @@ impl Deployment {
             ));
         }
         let targets = compile::runtime_targets(&record.document, &record.generations)?;
-        runtime_bindings(&targets, &runtime_saved(record, &bindings)?)?;
+        runtime_bindings(&targets, &runtime_saved(record, bindings)?)?;
         let state = read_state(store)?;
         header(&state)?;
         validate_helm_provider(&state, true)?;
@@ -183,14 +182,39 @@ impl Deployment {
         Ok(())
     }
 
+    async fn open_recovery_snapshot(
+        &self,
+        bundle: &Bundle,
+        store: &Store,
+        checkpoint: &Checkpoint,
+        graph: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<(tempfile::TempDir, Store), Error> {
+        let temporary = tempfile::Builder::new()
+            .prefix(".helm-recovery-")
+            .tempdir_in(&store.directory)
+            .map_err(|_| Error::State("cannot prepare Helm recovery state"))?;
+        let snapshot = Store::open(temporary.path())?;
+        atomic_write(
+            &snapshot.directory.join("terraform.tfstate"),
+            checkpoint.state.as_bytes(),
+        )?;
+        self.initialize(bundle, &snapshot, graph, cancel).await?;
+        Ok((temporary, snapshot))
+    }
+
     /// Restore only a missing release binding, never a complete older state.
     /// This performs local state operations only; the next saved plan must
     /// refresh remote ownership and absence before any further deletion.
+    /// When `saved_bindings` is supplied from the same teardown run that wrote
+    /// the checkpoint, the recovery snapshot directory is initialized only if
+    /// the release binding actually needs restoration.
     pub(super) async fn recover_helm_binding(
         &self,
         bundle: &Bundle,
         store: &Store,
         record: &Record,
+        saved_bindings: Option<&BTreeMap<String, StateBinding>>,
         preview: bool,
         cancel: &CancellationToken,
     ) -> Result<bool, Error> {
@@ -212,31 +236,40 @@ impl Deployment {
         )?;
         let (graph, targets) = (compiled.graph, compiled.runtime);
         self.initialize(bundle, store, &graph, cancel).await?;
-        let temporary = tempfile::Builder::new()
-            .prefix(".helm-recovery-")
-            .tempdir_in(&store.directory)
-            .map_err(|_| Error::State("cannot prepare Helm recovery state"))?;
-        let snapshot = Store::open(temporary.path())?;
-        atomic_write(
-            &snapshot.directory.join("terraform.tfstate"),
-            checkpoint.state.as_bytes(),
-        )?;
-        self.initialize(bundle, &snapshot, &graph, cancel).await?;
-        let saved = snapshot.bindings(&bundle.tofu(), cancel).await?;
+        let mut snapshot = None;
+        let loaded_saved;
+        let saved = match saved_bindings {
+            Some(saved) => saved,
+            None => {
+                let opened = self
+                    .open_recovery_snapshot(bundle, store, &checkpoint, &graph, cancel)
+                    .await?;
+                loaded_saved = opened.1.bindings(&bundle.tofu(), cancel).await?;
+                snapshot = Some(opened);
+                &loaded_saved
+            }
+        };
         if !saved.contains_key(ADDRESS) {
             return Err(Error::State(
                 "Helm recovery checkpoint has no release binding",
             ));
         }
-        runtime_bindings(&targets, &runtime_saved(record, &saved)?)?;
+        runtime_bindings(&targets, &runtime_saved(record, saved)?)?;
         let current = store.bindings(&bundle.tofu(), cancel).await?;
-        let restore = needs_restore(&saved, &current)?;
+        let restore = needs_restore(saved, &current)?;
         if restore && preview {
             return Err(Error::Conflict(
                 "Helm binding recovery is pending; rerun destroy with the same bundle and state directory",
             ));
         }
         if restore {
+            let (_temporary, snapshot) = match snapshot {
+                Some(opened) => opened,
+                None => {
+                    self.open_recovery_snapshot(bundle, store, &checkpoint, &graph, cancel)
+                        .await?
+                }
+            };
             let destination = std::path::absolute(store.directory.join("terraform.tfstate"))
                 .map_err(|_| Error::State("cannot locate Helm recovery destination"))?;
             crate::process::run(

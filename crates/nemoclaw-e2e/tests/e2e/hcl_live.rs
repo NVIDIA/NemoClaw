@@ -1208,14 +1208,14 @@ async fn admission() {
                 ..Default::default()
             };
             let mut refusing = false;
-            for _ in 0..60 {
+            for _ in 0..300 {
                 if let Err(error) = sets.create(&dry_run, &probe).await
                     && error.to_string().contains(REFUSAL)
                 {
                     refusing = true;
                     break;
                 }
-                tokio::time::sleep(Duration::from_secs(1)).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
             }
             json!({"refusing": refusing})
         }

@@ -10,11 +10,13 @@ use crate::{
     config::{ComputeDriver, Document},
     state::{Store, atomic_write, save_json},
 };
+use base64::Engine as _;
 use serde_json::Value;
+use sha2::Digest as _;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Component, Path},
 };
 
 impl Deployment {
@@ -26,11 +28,14 @@ impl Deployment {
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
         self.prepare(bundle, store, graph)?;
+        if providers_initialized(bundle, store, graph) {
+            return Ok(());
+        }
         // Init installs exactly this bundle's providers. OpenTofu keeps a
         // provider version that it installed or locked before, even when this
-        // bundle's copy has other bytes, such as after signing. Bundle::open
-        // checked every provider against the manifest, and the bundle is the
-        // only installation source, so the lock file adds no check.
+        // bundle's copy has other bytes, such as after signing. When the
+        // existing lock file and installed providers do not match this
+        // verified bundle's exact digests, wipe both and reinstall cleanly.
         for removed in [
             fs::remove_dir_all(store.directory.join(".terraform/providers")),
             fs::remove_file(store.directory.join(".terraform.lock.hcl")),
@@ -409,4 +414,412 @@ pub(super) fn credential_environment<'a>(
         env.insert(name.into(), secrets.resolve(name)?);
     }
     Ok(env)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LockedProvider {
+    version: String,
+    hashes: Vec<String>,
+}
+
+/// True when `.terraform.lock.hcl` and `.terraform/providers` already hold
+/// every provider `graph` requires from this verified `bundle` with matching
+/// versions and `h1:` directory digests. Any discrepancy returns `false` so
+/// `initialize` wipes and runs `tofu init -upgrade`.
+fn providers_initialized(bundle: &Bundle, store: &Store, graph: &Value) -> bool {
+    let Some(required) = required_providers(graph) else {
+        return false;
+    };
+    let Ok(platform) = crate::bundle::platform() else {
+        return false;
+    };
+    let dot_terraform = store.directory.join(".terraform");
+    let installed_root = dot_terraform.join("providers");
+    let lock_path = store.directory.join(".terraform.lock.hcl");
+    if !is_real_dir(&dot_terraform)
+        || !is_real_dir(&installed_root)
+        || fs::symlink_metadata(dot_terraform.join("terraform.tfstate")).is_ok()
+        || fs::symlink_metadata(dot_terraform.join("modules")).is_ok()
+        || !fs::symlink_metadata(&lock_path).is_ok_and(|meta| meta.file_type().is_file())
+    {
+        return false;
+    }
+    let Ok(lock_text) = fs::read_to_string(&lock_path) else {
+        return false;
+    };
+    let Some(lockfile) = parse_lockfile(&lock_text) else {
+        return false;
+    };
+    for (source, version) in required {
+        let Some(locked) = lockfile.get(source) else {
+            return false;
+        };
+        if locked.version != version {
+            return false;
+        }
+        let prefix = format!("providers/{source}/{version}/{platform}/");
+        // `bundle.manifest.files` is a BTreeMap, so keys are already in
+        // lexicographical UTF-8 order, matching Go's `dirhash.Hash1`.
+        let entries: Vec<(&str, &str)> = bundle
+            .manifest
+            .files
+            .iter()
+            .filter_map(|(name, digest)| {
+                name.strip_prefix(&prefix).map(|rel| (rel, digest.as_str()))
+            })
+            .collect();
+        if entries.is_empty() {
+            return false;
+        }
+        let expected_h1 = dirhash_h1(&entries);
+        let mut h1_hashes = locked.hashes.iter().filter(|hash| hash.starts_with("h1:"));
+        if !h1_hashes
+            .next()
+            .is_some_and(|first| first == &expected_h1 && h1_hashes.all(|h| h == &expected_h1))
+        {
+            return false;
+        }
+        let installed = installed_root.join(source).join(version).join(&platform);
+        let bundle_dir = bundle
+            .directory
+            .join("providers")
+            .join(source)
+            .join(version)
+            .join(&platform);
+        if !provider_dir_matches(&installed, &bundle_dir, &entries) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_dir())
+}
+
+fn is_safe_relative_path(raw: &str) -> bool {
+    !raw.is_empty()
+        && !raw.contains('\\')
+        && Path::new(raw)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+}
+
+fn required_providers(graph: &Value) -> Option<BTreeMap<&str, &str>> {
+    let entries = graph
+        .pointer("/terraform/required_providers")?
+        .as_object()?;
+    if entries.is_empty() {
+        return None;
+    }
+    let mut required = BTreeMap::new();
+    for spec in entries.values() {
+        let source = spec.get("source")?.as_str()?;
+        let version = spec.get("version")?.as_str()?.strip_prefix("= ")?;
+        if !is_safe_relative_path(source)
+            || version.is_empty()
+            || version.contains('/')
+            || version.contains('\\')
+            || !is_safe_relative_path(version)
+        {
+            return None;
+        }
+        if let Some(existing) = required.insert(source, version)
+            && existing != version
+        {
+            return None;
+        }
+    }
+    Some(required)
+}
+
+/// Compute Go `sumdb/dirhash.Hash1` (`h1:<base64>`) from `(relative_path, hex_sha256)`
+/// pairs sorted in lexicographical order of `relative_path`.
+fn dirhash_h1(entries: &[(&str, &str)]) -> String {
+    let mut summary = String::new();
+    for (rel_path, digest) in entries {
+        summary.push_str(digest);
+        summary.push_str("  ");
+        summary.push_str(rel_path);
+        summary.push('\n');
+    }
+    let sum = sha2::Sha256::digest(summary.as_bytes());
+    format!(
+        "h1:{}",
+        base64::engine::general_purpose::STANDARD.encode(sum)
+    )
+}
+
+fn provider_dir_matches(installed: &Path, bundle_dir: &Path, entries: &[(&str, &str)]) -> bool {
+    let Ok(meta) = fs::symlink_metadata(installed) else {
+        return false;
+    };
+    let expected: BTreeSet<String> = entries.iter().map(|(rel, _)| (*rel).to_owned()).collect();
+    if meta.file_type().is_symlink() {
+        let (Ok(actual_target), Ok(expected_target)) =
+            (fs::canonicalize(installed), fs::canonicalize(bundle_dir))
+        else {
+            return false;
+        };
+        actual_target == expected_target && directory_files(bundle_dir).as_ref() == Some(&expected)
+    } else if meta.file_type().is_dir() {
+        if directory_files(installed).as_ref() != Some(&expected) {
+            return false;
+        }
+        entries.iter().all(|(rel, digest)| {
+            crate::bundle::hash_file(&installed.join(rel))
+                .ok()
+                .as_deref()
+                == Some(*digest)
+        })
+    } else {
+        false
+    }
+}
+
+/// Collect relative paths of all regular files beneath `root`, using `/`
+/// separators. Returns `None` on I/O error or if any symlink or special entry
+/// is encountered.
+fn directory_files(root: &Path) -> Option<BTreeSet<String>> {
+    fn walk(dir: &Path, prefix: &str, out: &mut BTreeSet<String>) -> Option<()> {
+        for entry in fs::read_dir(dir).ok()? {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            let path = entry.path();
+            let file_type = fs::symlink_metadata(&path).ok()?.file_type();
+            let rel = if prefix.is_empty() {
+                name
+            } else {
+                format!("{prefix}/{name}")
+            };
+            if file_type.is_dir() {
+                walk(&path, &rel, out)?;
+            } else if file_type.is_file() {
+                out.insert(rel);
+            } else {
+                return None;
+            }
+        }
+        Some(())
+    }
+    let mut files = BTreeSet::new();
+    walk(root, "", &mut files)?;
+    Some(files)
+}
+
+fn parse_quoted(raw: &str) -> Option<&str> {
+    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    (!inner.contains('"') && !inner.contains('\\')).then_some(inner)
+}
+
+/// Strict parser for OpenTofu's `.terraform.lock.hcl` provider blocks.
+/// Unrecognized syntax returns `None` so callers fall back to `tofu init`.
+fn parse_lockfile(text: &str) -> Option<BTreeMap<String, LockedProvider>> {
+    enum State {
+        TopLevel,
+        InProvider {
+            source: String,
+            version: Option<String>,
+            hashes: Option<Vec<String>>,
+        },
+        InHashes {
+            source: String,
+            version: Option<String>,
+            hashes: Vec<String>,
+        },
+    }
+
+    let mut providers = BTreeMap::new();
+    let mut state = State::TopLevel;
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with("//") {
+            continue;
+        }
+        state = match state {
+            State::TopLevel => {
+                let rest = line.strip_prefix("provider")?;
+                if !rest.starts_with(char::is_whitespace) {
+                    return None;
+                }
+                let quoted = rest.trim_start().strip_suffix('{')?.trim_end();
+                let source = parse_quoted(quoted)?;
+                if providers.contains_key(source) {
+                    return None;
+                }
+                State::InProvider {
+                    source: source.to_owned(),
+                    version: None,
+                    hashes: None,
+                }
+            }
+            State::InProvider {
+                source,
+                mut version,
+                mut hashes,
+            } => {
+                if line == "}" {
+                    let version = version?;
+                    let hashes = hashes?;
+                    if hashes.is_empty() {
+                        return None;
+                    }
+                    providers.insert(source, LockedProvider { version, hashes });
+                    State::TopLevel
+                } else {
+                    let (key, value) = line.split_once('=')?;
+                    let (key, value) = (key.trim(), value.trim());
+                    match key {
+                        "version" => {
+                            if version.is_some() {
+                                return None;
+                            }
+                            version = Some(parse_quoted(value)?.to_owned());
+                            State::InProvider {
+                                source,
+                                version,
+                                hashes,
+                            }
+                        }
+                        "constraints" => {
+                            parse_quoted(value)?;
+                            State::InProvider {
+                                source,
+                                version,
+                                hashes,
+                            }
+                        }
+                        "hashes" => {
+                            if hashes.is_some() {
+                                return None;
+                            }
+                            let rest = value.strip_prefix('[')?.trim();
+                            if let Some(inline) = rest.strip_suffix(']') {
+                                let mut parsed = Vec::new();
+                                for item in inline.split(',') {
+                                    let item = item.trim();
+                                    if !item.is_empty() {
+                                        parsed.push(parse_quoted(item)?.to_owned());
+                                    }
+                                }
+                                hashes = Some(parsed);
+                                State::InProvider {
+                                    source,
+                                    version,
+                                    hashes,
+                                }
+                            } else if rest.is_empty() {
+                                State::InHashes {
+                                    source,
+                                    version,
+                                    hashes: Vec::new(),
+                                }
+                            } else {
+                                return None;
+                            }
+                        }
+                        _ => return None,
+                    }
+                }
+            }
+            State::InHashes {
+                source,
+                version,
+                mut hashes,
+            } => {
+                if line == "]" {
+                    State::InProvider {
+                        source,
+                        version,
+                        hashes: Some(hashes),
+                    }
+                } else {
+                    let item = line.strip_suffix(',').unwrap_or(line).trim();
+                    hashes.push(parse_quoted(item)?.to_owned());
+                    State::InHashes {
+                        source,
+                        version,
+                        hashes,
+                    }
+                }
+            }
+        };
+    }
+
+    match state {
+        State::TopLevel => Some(providers),
+        State::InProvider { .. } | State::InHashes { .. } => None,
+    }
+}
+
+#[cfg(test)]
+mod lockfile_tests {
+    use super::*;
+
+    #[test]
+    fn dirhash_h1_matches_opentofu_directory_hash_format() {
+        // Known vector: one file `provider` containing `hello`
+        // sha256("hello") = 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
+        let summary =
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824  provider\n";
+        let expected = format!(
+            "h1:{}",
+            base64::engine::general_purpose::STANDARD
+                .encode(sha2::Sha256::digest(summary.as_bytes()))
+        );
+        assert_eq!(
+            dirhash_h1(&[(
+                "provider",
+                "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+            )]),
+            expected
+        );
+    }
+
+    #[test]
+    fn parse_lockfile_accepts_opentofu_blocks_and_rejects_malformed_input() {
+        let valid = r#"
+# This file is maintained automatically by "tofu init".
+
+provider "nvidia.github.io/nemoclaw/openshell" {
+  version     = "0.1.0"
+  constraints = "= 0.1.0"
+  hashes = [
+    "h1:abc123=",
+  ]
+}
+
+provider "registry.opentofu.org/hashicorp/helm" {
+  version = "3.3.0"
+  hashes  = ["h1:def456="]
+}
+"#;
+        let parsed = parse_lockfile(valid).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(
+            parsed["nvidia.github.io/nemoclaw/openshell"],
+            LockedProvider {
+                version: "0.1.0".into(),
+                hashes: vec!["h1:abc123=".into()],
+            }
+        );
+        assert_eq!(
+            parsed["registry.opentofu.org/hashicorp/helm"],
+            LockedProvider {
+                version: "3.3.0".into(),
+                hashes: vec!["h1:def456=".into()],
+            }
+        );
+
+        // Reject duplicate provider blocks, unknown attributes, empty hashes, and unclosed blocks.
+        for bad in [
+            "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  hashes = [\"h1:x\"]\n}\nprovider \"a/b/c\" {\n  version = \"1.0.0\"\n  hashes = [\"h1:x\"]\n}\n",
+            "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  unknown = \"x\"\n  hashes = [\"h1:x\"]\n}\n",
+            "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  hashes = []\n}\n",
+            "provider \"a/b/c\" {\n  version = \"1.0.0\"\n",
+        ] {
+            assert_eq!(parse_lockfile(bad), None, "{bad}");
+        }
+    }
 }

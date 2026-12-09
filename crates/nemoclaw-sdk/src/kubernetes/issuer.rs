@@ -84,7 +84,7 @@ http {{
                     // Skip the image's entrypoint scripts, which edit its configuration.
                     "command": ["nginx", "-c", "/etc/nginx/conf.d/default.conf", "-g", "daemon off;"],
                     "ports": [{"containerPort": PORT}],
-                    "readinessProbe": {"tcpSocket": {"port": PORT}, "periodSeconds": 2},
+                    "readinessProbe": {"tcpSocket": {"port": PORT}, "periodSeconds": 1},
                     "resources": {
                         "requests": {"cpu": "10m", "memory": "16Mi"},
                         "limits": {"cpu": "100m", "memory": "64Mi"},
