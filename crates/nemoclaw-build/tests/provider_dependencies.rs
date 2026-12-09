@@ -51,25 +51,8 @@ const ALLOWED_SDK_PATHS: &[AllowedPath] = &[
         issue: "#14991",
     },
     AllowedPath {
-        path: &["nemoclaw-discovery", "nemoclaw-sdk"],
-        issue: "#14992",
-    },
-    AllowedPath {
-        path: &["nemoclaw-provider", "nemoclaw-discovery", "nemoclaw-sdk"],
-        issue: "#14992",
-    },
-    AllowedPath {
         path: &["nemoclaw-provider", "nemoclaw-sdk"],
         issue: "#14993",
-    },
-    AllowedPath {
-        path: &[
-            "openshell-provider",
-            "nemoclaw-provider",
-            "nemoclaw-discovery",
-            "nemoclaw-sdk",
-        ],
-        issue: "#14992",
     },
     AllowedPath {
         path: &["openshell-provider", "nemoclaw-provider", "nemoclaw-sdk"],
