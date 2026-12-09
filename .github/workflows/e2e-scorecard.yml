@@ -155,7 +155,7 @@ jobs:
                   (if $slowest then section("*E2E timing:* Slowest job \($slowest | job_label) (\(($slowest.seconds / 60) | floor)m \($slowest.seconds % 60)s)") else empty end),
                   {type: "actions", elements: [
                     (button("View this run"; "\($url)/attempts/\($attempt)") + {style: (if $perfect then "primary" else "danger" end)}),
-                    button("All E2E runs"; "\($actions)/workflows/rust.yml?branch=\($branch | @uri)")
+                    button("All E2E runs"; "\($actions)/workflows/rust.yml?query=branch%3A\($branch | @uri)")
                   ]}
                 ]
               }]}')
