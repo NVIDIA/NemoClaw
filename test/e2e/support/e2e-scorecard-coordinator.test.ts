@@ -3,12 +3,14 @@
 
 import { createRequire } from "node:module";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   ScorecardInput,
   ScorecardResult,
 } from "../../../scripts/scorecard/coordinate-scorecard.mts";
+
+import { readE2eOperationsWorkflow } from "../../../tools/e2e/operations-workflow-boundary.mts";
 
 const require = createRequire(import.meta.url);
 const coordinator = require("../../../scripts/scorecard/coordinate-scorecard.mts") as {
@@ -266,5 +268,32 @@ describe("scorecard coordinator Slack payload guard", () => {
     expect(coordinator.validateSlackData({ channel: "daily" })).toBe(false);
     expect(coordinator.validateSlackData({ channel: "daily", payload: "text" })).toBe(false);
     expect(coordinator.validateSlackData(null)).toBe(false);
+  });
+});
+
+describe("scorecard workflow Slack branch selection", () => {
+  it.each([
+    ['["main","v1"]', "main", true, false],
+    ['["main","v1"]', "v0", false, false],
+    ['["v0","v1"]', "v0", true, false],
+    ['["v0","v1"]', "V0", false, false],
+    ['["v0","v1"]', "v", false, false],
+    ["[]", "v0", false, false],
+    ["", "main", false, false],
+    ['"main"', "main", false, true],
+    ['["main",2]', "main", false, true],
+    ["invalid", "main", false, true],
+  ])("checks Slack branch list %s for %s", (branches, branch, enabled, warns) => {
+    const step = readE2eOperationsWorkflow().jobs.scorecard.steps?.find(
+      (candidate) => candidate.name === "Check Slack report branches",
+    );
+    expect(step?.with?.script).toEqual(expect.any(String));
+    const warning = vi.fn();
+    const result = new Function("process", "core", step?.with?.script as string)(
+      { env: { REPORT_BRANCHES: branches, GITHUB_REF_NAME: branch } },
+      { warning },
+    );
+    expect(result).toBe(enabled);
+    expect(warning).toHaveBeenCalledTimes(warns ? 1 : 0);
   });
 });

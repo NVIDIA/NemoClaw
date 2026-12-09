@@ -1422,28 +1422,6 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
     expect(setOutput).toHaveBeenCalledWith("slackData", expect.any(String));
   });
 
-  it.each([
-    ['["main","v1"]', "main", true, false],
-    ['["main","v1"]', "v0", false, false],
-    ['["v0","v1"]', "v0", true, false],
-    ['["v0","v1"]', "V0", false, false],
-    ['["v0","v1"]', "v", false, false],
-    ["[]", "v0", false, false],
-    ["", "main", false, false],
-    ['"main"', "main", false, true],
-    ['["main",2]', "main", false, true],
-    ["invalid", "main", false, true],
-  ])("checks Slack branch list %s for %s", async (branches, branch, enabled, warns) => {
-    const script = workflowScript("scorecard", "Check Slack report branches");
-    const warning = vi.fn();
-    const result = await new AsyncFunction("process", "core", script)(
-      { env: { REPORT_BRANCHES: branches, GITHUB_REF_NAME: branch } },
-      { warning },
-    );
-    expect(result).toBe(enabled);
-    expect(warning).toHaveBeenCalledTimes(warns ? 1 : 0);
-  });
-
   it("keeps selective scorecards silent unless Slack posting is explicitly enabled", async () => {
     const script = workflowScript("scorecard", "Post scorecard to Slack");
     const info = vi.fn();
