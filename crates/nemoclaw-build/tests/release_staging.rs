@@ -701,7 +701,9 @@ fn release_candidate_stages_internally_without_touching_public_stable_packages()
 #[test]
 fn final_release_stages_internally_and_promotes_the_same_verified_digests_after_assessment() {
     let fx = StagingFixture::new();
-    let tag = "v0.1.1";
+    // Staging renders the notes from this checkout, which has the final
+    // release's docs/changelog entry only for released versions.
+    let tag = "v0.1.0";
 
     // Stage pushes only to internal CI_PACKAGE, even for a final tag.
     let join = fx.run_step("stage", "Join each image's platforms", tag, &[]);

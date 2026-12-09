@@ -3,6 +3,9 @@
 
 # Building and Publishing Documentation
 
+This guide gives the procedures for building, previewing, and publishing the documentation.
+[Engineering Documentation for AI Agents](../../docs/resources/engineer-agentic-documentation.md) explains the system they belong to: its sources, gates, delivery paths, and post-merge drafts.
+
 Edit repository Markdown; Cargo generates the Fern pages and navigation from those sources.
 The official site has separate products for NemoClaw v0 and NemoClaw Agent Configs.
 The Agent Configs product publishes under `/nemoclaw/v1/` on staging and production.
@@ -12,7 +15,7 @@ Publication does not qualify the procedures or product configurations they descr
 The `v1` branch, the repository's default branch, holds the Agent Configs sources, this build tool, and its workflows.
 The build reads the shared home, header, and layout from a pinned commit on the `v0` branch, which kept the history of the former `main` branch when `main` became an installer-only branch on December 7, 2026.
 Nothing in the build fetches a branch by name.
-The `v0` branch keeps its own workflows, which publish the NemoClaw v0 product and the parent site at `docs.nvidia.com/nemoclaw`.
+The `v0` branch keeps its own workflows, which publish the NemoClaw v0 product under `/nemoclaw/v0/` and the parent `/nemoclaw` site, whose root opens the v1 home.
 
 ## Sources and Outputs
 
@@ -50,6 +53,7 @@ A checkout built before the rename may also hold an ignored `fern/_main/` direct
 The v1 [changelog overview](../../docs/changelog/overview.md) introduces the release series.
 Fern displays each `docs/changelog/YYYY-MM-DD.md` file as a searchable entry.
 Use the version as its heading, for example `## v0.1.0`.
+Merge each final release's entry before its tag: [staging and the public documentation workflow refuse a final tag without exactly one entry](releases.md#documentation-release-notes).
 Keep changes between release candidates in the [maintainer notes](release-candidates.md).
 
 Before publishing the 0.1.0 entry, verify the changes against the release tag and confirm the date in the filename.
@@ -152,7 +156,7 @@ Unmerged closed-PR previews require explicit deletion with the helper.
 
 1. Make `FERN_TOKEN` available to same-repository PR jobs for previews.
 2. Create the `docs-v1-staging` environment and provide a token for the existing staging Fern instance.
-3. Configure the `docs-v1-public` environment with a `FERN_TOKEN` that can publish to `nvidia-nemoclaw.docs.buildwithfern.com/nemoclaw/v1`. Apply the repository's release environment protections.
+3. Configure the `docs-v1-public` environment with a `FERN_TOKEN` that can publish to `nvidia-nemoclaw.docs.buildwithfern.com/nemoclaw/v1`, and limit its deployments to `v0.*` tags. Only a repository administrator can set the tag rule.
 4. Before cutting a final v1 tag, verify the v1 staging pages and the [pinned layout revision](../../fern/v0-source.json). The public job builds from the tag and publishes only the v1 product. A v0 release uses its own source, tag, and publisher.
 
 Each v1 release updates the same public path, `https://docs.nvidia.com/nemoclaw/v1/`.
@@ -168,17 +172,26 @@ To roll back or correct the published v1 documentation, use one of these paths:
 
   The command applies the same tag and `v1` ancestry checks as the workflow. Fern uses `FERN_TOKEN` when it is set and the CLI login otherwise.
 
-Legacy routes on the hosted site have not been checked.
-
 ### Post-Merge Documentation Catch-Up
 
-After `CD / Documentation` succeeds for a push to `v1`, the [post-merge writer workflow](../../.github/workflows/post-merge-docs.yml) drafts documentation for the merged changes and opens or updates a draft PR from an `automation/post-merge-docs-v1-<commit>` branch.
-It skips pushes that change only `docs/` or `fern/pages.json`.
-The draft publishes nothing; a maintainer reviews and merges it like any other PR.
+The [post-merge writer workflow](../../.github/workflows/post-merge-docs.yml), `Docs / Author v1 Post-Merge Catch-Up`, produces the [post-merge drafts](../../docs/resources/engineer-agentic-documentation.md#keeping-documentation-current-after-merges).
+It starts after `CD / Documentation` succeeds for a push to `v1`, and opens or updates one draft PR from an `automation/post-merge-docs-v1-<commit>` branch, titled `docs(v1): prepare <release> documentation`.
+
+- A push whose commits change only `docs/**` or `fern/pages.json` starts no authoring; a renamed file counts at both its old and new paths.
+  The workflow reads the push range from GitHub's push activity, and authors when that range is missing, creates the branch, rewrites history, or changes 300 or more files, because GitHub lists at most 300.
+- The range starts at the newest `v0.<minor>.<patch>` or `v0.<minor>.<patch>-rc.<N>` tag on `v1`.
+  A release candidate's target is its final release, such as `v0.1.0` for `v0.1.0-rc.8`; a final tag's target is its next patch.
+- The author follows `AGENTS.md`, `WRITING.md`, and the [documentation contributor guide](documentation.md), and may change only `docs/**` and `fern/pages.json`, never the generated `docs/reference/configuration.md`.
+- A separate job without secrets runs `fern check` on the candidate before review, because it builds v1 code.
+- When `v1` moves after review and still contains the reviewed commit, the publisher still publishes; a later push extends the draft from there, and the gate skips a commit the draft already covers.
+- A new tag replaces the draft's title and body only while they still match the workflow's metadata; edited metadata stops the publisher.
+- A rerun doesn't reopen a draft that a maintainer closed; delete the closed draft's branch to let a later run create a new one.
+
+Marking the draft ready for review transfers its branch to maintainers, and later runs leave it unchanged.
+For a merge conflict with the draft or an orphaned draft branch, follow [Resolve a Draft Merge Conflict](https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#resolve-a-draft-merge-conflict) and [Recover an Orphaned Managed Branch](https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#recover-an-orphaned-managed-branch), substituting `v1` for `v0`.
 
 GitHub starts `workflow_run` workflows only from the default branch, so this workflow lives on `v1`.
-The writer, `tools/post-merge-docs`, is Node tooling that stays on `v0`; the workflow checks it out at the reviewed commit in `WRITER_REVISION`.
-Jobs that receive `POST_MERGE_DOCS_API_KEY` run only that pinned writer, and a separate job without secrets validates the candidate with `fern check`.
+The writer, `tools/post-merge-docs`, is Node tooling that stays on `v0`; every job that runs it checks it out at the reviewed commit in `WRITER_REVISION`, and only those jobs receive `POST_MERGE_DOCS_API_KEY`.
 To take writer changes from `v0`, update `WRITER_REVISION` to a reviewed `v0` commit.
 
 ## Hosted Outputs and Release Verification
@@ -188,8 +201,5 @@ For a publication candidate, verify the rendered overview, a code-heavy guide, a
 Fetch the v1 overview's `.md` URL and version-specific `llms.txt`; confirm they identify v1 and retain its qualification limits.
 Repeat the Markdown checks on the hosted site to verify the published routes.
 
-The generic header on a v1 Markdown page can link to the unversioned index and advertise MCP.
-Use the version-specific index explicitly; header text alone does not verify MCP availability or version-scoped search.
-
-Fern's [docs MCP server](https://buildwithfern.com/learn/docs/ai-features/mcp-server) requires Ask Fern to be enabled for the destination.
-Do not advertise a working v1 search or MCP endpoint based only on a successful local build.
+The generic header on a v1 Markdown page can link to the unversioned index and advertise MCP, which the [hosted guide doesn't offer](../../docs/resources/engineer-agentic-documentation.md#publishing-machine-readable-delivery-paths).
+Use the version-specific index explicitly; header text alone doesn't verify MCP availability or version-scoped search.
