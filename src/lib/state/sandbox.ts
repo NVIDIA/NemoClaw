@@ -125,8 +125,6 @@ const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
   "--exclude='./.openclaw/.nemoclaw-post-upgrade-doctor'",
   "--exclude='./.openclaw.update-captures'",
   "--exclude='./.openclaw-data.update-captures'",
-  "--exclude='./.openclaw/plugin-runtime-deps'",
-  "--exclude='./.openclaw-data/plugin-runtime-deps'",
   "--exclude='./.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*'",
   "--exclude='./.openclaw/state/openclaw.sqlite'",
   "--exclude='./.openclaw/state/openclaw.sqlite-journal'",
@@ -140,6 +138,15 @@ const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
   "--exclude='./.hermes/runtime/gateway.pid'",
   "--exclude='./.hermes/runtime/gateway.lock'",
 ].join(" ");
+const OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES = [
+  "--exclude='./.openclaw/plugin-runtime-deps'",
+  "--exclude='./.openclaw-data/plugin-runtime-deps'",
+].join(" ");
+function nativeStateCaptureTarExcludes(agentName: string): string {
+  return agentName === "openclaw"
+    ? `${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} ${OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES}`
+    : NATIVE_STATE_CAPTURE_TAR_EXCLUDES;
+}
 const OPENCLAW_SQLITE_COPY_SCRIPT = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
@@ -2734,6 +2741,7 @@ function capturePreparedNativeState(
   archiveDescriptor: number,
   maxBytes: number,
   timeoutMs: number,
+  agentName: string,
 ): ReturnType<typeof spawnSync> {
   source.assertCurrent();
   const sourceStat = lstatSync(source.directory);
@@ -2777,8 +2785,9 @@ function capturePreparedNativeState(
         [
           "source=$1",
           "sqlite_stage=$2",
+          "exclude_openclaw_plugin_deps=${3:-}",
           "if tar --hard-dereference -cf - --files-from /dev/null >/dev/null 2>&1; then",
-          `  set -- tar -C "$source" --hard-dereference ${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
+          `  set -- tar -C "$source" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
           '  [ ! -f "$sqlite_stage/modern" ] || set -- "$@" -C "$sqlite_stage" modern',
           '  [ ! -f "$sqlite_stage/legacy" ] || set -- "$@" -C "$sqlite_stage" legacy',
           '  "$@"',
@@ -2790,8 +2799,10 @@ function capturePreparedNativeState(
           '  rm -rf -- "$stage/.nemoclaw/blueprints"',
           '  rm -f -- "$stage/.openclaw/.nemoclaw-post-upgrade-doctor"',
           '  rm -rf -- "$stage/.openclaw.update-captures" "$stage/.openclaw-data.update-captures"',
-          '  [ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
-          '  [ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
+          '  if [ "$exclude_openclaw_plugin_deps" = 1 ]; then',
+          '    [ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
+          '    [ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
+          "  fi",
           '  rm -rf -- "$stage"/.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*',
           '  rm -f -- "$stage/.openclaw/state/openclaw.sqlite"*',
           '  rm -f -- "$stage/.openclaw-data/state/openclaw.sqlite"*',
@@ -2806,6 +2817,7 @@ function capturePreparedNativeState(
         "nemoclaw-stopped-native-capture",
         source.directory,
         sqliteStage,
+        agentName === "openclaw" ? "1" : "0",
       ],
       {
         env: {
@@ -2957,6 +2969,7 @@ function backupNativeSandboxState(
           archiveFd,
           maxBytes,
           captureTimeoutMs,
+          agentName,
         );
       } else {
         if (!temporary) throw new Error("Native state SSH configuration is unavailable");
@@ -2996,7 +3009,7 @@ function backupNativeSandboxState(
             ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || exit 22; fi',
           // Expand hard links into independent file content without following
           // symbolic links; GNU tar's --hard-dereference is hard-link-only.
-          `set -- tar -C "$root" --hard-dereference ${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
+          `set -- tar -C "$root" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
           '[ ! -f "$db_stage/modern" ] || set -- "$@" -C "$db_stage" modern',
           '[ ! -f "$db_stage/legacy" ] || set -- "$@" -C "$db_stage" legacy',
           '"$@"',
@@ -3526,6 +3539,7 @@ async function restoreNativeSandboxState(
       const restoreScript = [
         "root=$1",
         "keep_dcode_config=${2:-}",
+        "preserve_openclaw_plugin_deps=${3:-}",
         '{ [ -d "$root" ] && [ ! -L "$root" ]; } || exit 20',
         'stage="$(mktemp -d "$root/.nemoclaw-native-restore.XXXXXX")"',
         "trap 'rm -rf -- \"$stage\"' EXIT HUP INT TERM",
@@ -3541,14 +3555,17 @@ async function restoreNativeSandboxState(
         // Older archives created before plugin-runtime-deps was excluded may
         // still contain retired caches; discard them from staging without
         // traversing symlinks so replacement copies remain authoritative.
-        '[ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
-        '[ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
+        'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
+        '  [ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
+        '  [ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
+        "fi",
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
         '  case "$1" in',
-        "    .nemoclaw/config.json|.nemoclaw/blueprints|.openclaw/.nemoclaw-post-upgrade-doctor|.openclaw/plugin-runtime-deps|.openclaw-data/plugin-runtime-deps|.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*|.hermes/gateway.pid|.hermes/runtime/gateway.pid|.hermes/runtime/gateway.lock) return 0 ;;",
+        "    .nemoclaw/config.json|.nemoclaw/blueprints|.openclaw/.nemoclaw-post-upgrade-doctor|.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*|.hermes/gateway.pid|.hermes/runtime/gateway.pid|.hermes/runtime/gateway.lock) return 0 ;;",
         "  esac",
         '  [ "$keep_dcode_config" = 1 ] && [ "$1" = .deepagents/config.toml ] && return 0',
+        '  [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ "$1" = .openclaw/plugin-runtime-deps ] || [ "$1" = .openclaw-data/plugin-runtime-deps ]; } && return 0',
         "  return 1",
         "}",
         "restore_dir() {",
@@ -3600,9 +3617,10 @@ async function restoreNativeSandboxState(
       const keepDcodeConfig =
         options.keepReplacementDeepAgentsConfig &&
         options.targetAgentType === "langchain-deepagents-code"
-          ? " 1"
-          : "";
-      const command = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)}${keepDcodeConfig}`;
+          ? "1"
+          : "0";
+      const preserveOpenClawPluginDeps = options.targetAgentType === "openclaw" ? "1" : "0";
+      const command = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)} ${keepDcodeConfig} ${preserveOpenClawPluginDeps}`;
       const result = spawnSync("ssh", [...sshArgs(temporary.file, sandboxName), command], {
         ...(selectedEnv ? { env: selectedEnv } : {}),
         stdio: [archiveFd, "pipe", "pipe"],

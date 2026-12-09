@@ -388,4 +388,85 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
       }
     },
   );
+
+  it("retains similarly named .openclaw/plugin-runtime-deps state for non-OpenClaw agents across backup and restore", async () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-plugin-deps-hermes-"));
+    const oldPath = process.env.PATH;
+    const oldOpenshell = process.env.NEMOCLAW_OPENSHELL_BIN;
+    const oldNativeRoot = process.env.NEMOCLAW_TEST_NATIVE_ROOT;
+    const oldNativeHome = process.env.NEMOCLAW_TEST_NATIVE_HOME;
+    const oldNativeWorkspace = process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE;
+    const oldExecuteRestore = process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT;
+    try {
+      const binDir = path.join(fixture, "bin");
+      const sourceRoot = path.join(fixture, "source-home");
+      const targetRoot = path.join(fixture, "target-home");
+      const hermesPath = ".openclaw/plugin-runtime-deps/user-data.txt";
+      fs.mkdirSync(binDir, { recursive: true });
+      writeFakeOpenshell(binDir);
+      writeFakeSsh(binDir);
+      writePortableUidStat(binDir);
+      writeNativeFile(sourceRoot, hermesPath, "hermes-user-state");
+      writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: targetRoot,
+          directory: sourceRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+      expect(backup.success, backup.error).toBe(true);
+      const archivedPaths = spawnSync(REAL_TAR, [
+        "-tf",
+        path.join(backup.manifest!.backupPath, "native-home.tar"),
+      ]).stdout.toString();
+      expect(archivedPaths).toContain(hermesPath);
+
+      fs.mkdirSync(targetRoot, { recursive: true });
+      process.env.PATH = `${binDir}:${oldPath ?? ""}`;
+      process.env.NEMOCLAW_OPENSHELL_BIN = path.join(binDir, "openshell");
+      process.env.NEMOCLAW_TEST_NATIVE_ROOT = targetRoot;
+      process.env.NEMOCLAW_TEST_NATIVE_HOME = targetRoot;
+      process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE = targetRoot;
+      process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT = "1";
+
+      const restored = await sandboxState.restoreSandboxState("alpha", backup.manifest!.backupPath);
+
+      expect(restored.success, restored.error).toBe(true);
+      expect(fs.readFileSync(path.join(targetRoot, hermesPath), "utf8")).toBe("hermes-user-state");
+    } finally {
+      restoreEnv("PATH", oldPath);
+      restoreEnv("NEMOCLAW_OPENSHELL_BIN", oldOpenshell);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_ROOT", oldNativeRoot);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_HOME", oldNativeHome);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_WORKSPACE", oldNativeWorkspace);
+      restoreEnv("NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT", oldExecuteRestore);
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it("still rejects credentials under .openclaw/plugin-runtime-deps for non-OpenClaw agents", () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-plugin-deps-hermes-cred-"));
+    try {
+      const nativeRoot = path.join(fixture, "native-home");
+      const hermesCred = ".openclaw/plugin-runtime-deps/token.txt";
+      writeNativeFile(nativeRoot, hermesCred, `ghp_${"fedcba9876543210"}`);
+      writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: "/sandbox",
+          directory: nativeRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+
+      expect(backup.success).toBe(false);
+      expect(backup.error).toContain("credential-bearing or uninspectable content");
+      expect(backup.error).toContain(hermesCred);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
 });
