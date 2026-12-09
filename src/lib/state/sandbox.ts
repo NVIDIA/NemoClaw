@@ -149,13 +149,13 @@ function nativeStateCaptureTarExcludes(agentName: string): string {
 }
 const PRUNE_STAGED_CACHE_SHELL_FN = [
   "prune_staged_cache() {",
-  '  local parent="$1" cache="$1/$2" restored_parent_write=0 status=0',
+  '  local parent="$1" cache="$1/$2" keep_parent_write="${3:-0}" restored_parent_write=0 status=0',
   '  [ -d "$parent" ] && [ ! -L "$parent" ] || return 0',
   '  { [ -e "$cache" ] || [ -L "$cache" ]; } || return 0',
   '  if [ ! -w "$parent" ]; then chmod -- u+w "$parent" || return 1; restored_parent_write=1; fi',
   '  if [ -d "$cache" ] && [ ! -L "$cache" ]; then find -P "$cache" -type d -exec chmod -- u+rwx {} \\; || status=1; fi',
   '  if [ "$status" -eq 0 ]; then rm -rf -- "$cache" || status=1; fi',
-  '  if [ "$restored_parent_write" = 1 ]; then chmod -- u-w "$parent" || status=1; fi',
+  '  if [ "$restored_parent_write" = 1 ] && [ "$keep_parent_write" != 1 ]; then chmod -- u-w "$parent" || status=1; fi',
   '  return "$status"',
   "}",
 ].join("\n");
@@ -2807,7 +2807,7 @@ function capturePreparedNativeState(
           '  stage=$(mktemp -d "${TMPDIR:-/tmp}/nemoclaw-stopped-native-capture.XXXXXX")',
           '  cleanup_stage() { find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"; }',
           "  trap cleanup_stage EXIT HUP INT TERM",
-          '  cp -RpP "$source/." "$stage/"',
+          '  cp -RpP "$source/." "$stage/" || { cleanup_stage; exit 1; }',
           '  rm -f -- "$stage/.nemoclaw/config.json"',
           '  rm -rf -- "$stage/.nemoclaw/blueprints"',
           '  rm -f -- "$stage/.openclaw/.nemoclaw-post-upgrade-doctor"',
@@ -3578,8 +3578,10 @@ async function restoreNativeSandboxState(
         // traversing symlinks so replacement copies remain authoritative.
         PRUNE_STAGED_CACHE_SHELL_FN,
         'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
-        '  prune_staged_cache "$stage/.openclaw" plugin-runtime-deps',
-        '  prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps',
+        '  keep_openclaw_write=0; [ -d "$root/.openclaw" ] && [ ! -L "$root/.openclaw" ] && keep_openclaw_write=1',
+        '  keep_legacy_write=0; [ -d "$root/.openclaw-data" ] && [ ! -L "$root/.openclaw-data" ] && keep_legacy_write=1',
+        '  prune_staged_cache "$stage/.openclaw" plugin-runtime-deps "$keep_openclaw_write"',
+        '  prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps "$keep_legacy_write"',
         '  if [ ! -e "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; then mkdir -p -- "$stage/.openclaw-data"; fi',
         "fi",
         'uid="$(id -u)"',
