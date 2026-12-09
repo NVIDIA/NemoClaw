@@ -3,6 +3,8 @@
 # Every bundle and test executable that CI runs builds here, once per run: the
 # plan selects a suite, and the live workflows run from this run's artifacts.
 name: CI / Bundle
+# The Slack scorecard uses this title to identify full manual runs.
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('CI / Bundle ({0})', inputs.suite) || '' }}
 on:
   # A version tag's run builds bundles that report the tag as their version,
   # which Release / Stage attaches to the tag's release. copy-pr-bot's

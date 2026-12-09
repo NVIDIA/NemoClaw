@@ -1,0 +1,85 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: E2E / Slack scorecard
+on:
+  workflow_run:
+    workflows: [CI / Bundle]
+    branches: [v1]
+    types: [completed]
+
+permissions:
+  actions: read
+
+jobs:
+  scorecard:
+    if: >-
+      github.repository == 'NVIDIA/NemoClaw' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == 'v1' &&
+      github.event.workflow_run.path == '.github/workflows/rust.yml' &&
+      (github.event.workflow_run.event == 'push' ||
+       (github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.display_title == 'CI / Bundle (ci)'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Read job results from GitHub without checking out code or artifacts from the completed run.
+      - name: Post v1 E2E results
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_MODE: ${{ github.event.workflow_run.event == 'push' && 'v1 push' || 'v1 manual full run' }}
+          SLACK_WEBHOOK_URL_DAILY: ${{ secrets.SLACK_WEBHOOK_URL_DAILY }}
+          SLACK_WEBHOOK_URL_FULLRUN: ${{ secrets.SLACK_WEBHOOK_URL_FULLRUN }}
+        run: |
+          [[ $RUN_ID =~ ^[1-9][0-9]*$ && $RUN_ATTEMPT =~ ^[1-9][0-9]*$ ]]
+          if [[ $RUN_MODE == 'v1 push' ]]; then
+            webhook=$SLACK_WEBHOOK_URL_DAILY
+          else
+            webhook=$SLACK_WEBHOOK_URL_FULLRUN
+          fi
+          if [[ -z $webhook ]]; then
+            echo '::error::The Slack webhook for this run mode is missing.'
+            exit 1
+          fi
+
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
+          payload=$(gh api --paginate --slurp "$run/jobs?per_page=100" |
+            jq -e --arg url "$run_url" --arg mode "$RUN_MODE" --arg attempt "$RUN_ATTEMPT" \
+              --arg conclusion "$RUN_CONCLUSION" '
+            def e2e:
+              .name | (
+                test("^linux_(amd64|arm64) / E2E / E2E (Docker tests|Kubernetes \\(kind\\) tests|HCL [a-z0-9-]+|GPU \\([a-z0-9-]+\\) / [a-z0-9-]+)$") or
+                test("^(darwin_arm64|windows_amd64) / E2E installer$")
+              );
+            def unsuccessful: .conclusion != "success" and .conclusion != "skipped" and .conclusion != "cancelled";
+            def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            def details($title; $jobs):
+              if ($jobs | length) == 0 then empty else "\n*\($title)*",
+                ($jobs[:5][] | "• \(.name | slack) (\(.conclusion))"),
+                (if ($jobs | length) > 5 then "_See the run for the remaining jobs._" else empty end)
+              end;
+
+            [.[].jobs[]] as $jobs |
+            [$jobs[] | select(e2e)] as $tests |
+            [$tests[] | select(.conclusion == "success")] as $passed |
+            [$tests[] | select(unsuccessful)] as $failed |
+            [$tests[] | select(.conclusion == "cancelled")] as $cancelled |
+            [$tests[] | select(.conclusion == "skipped")] as $skipped |
+            [$jobs[] | select(unsuccessful and (e2e | not))] as $ci_failures |
+            {text: ([
+              "*NemoClaw E2E Scorecard · \($mode)*",
+              "*CI / Bundle: \($conclusion)* · Attempt \($attempt)",
+              "E2E jobs: \($passed | length) passed · \($failed | length) unsuccessful · \($cancelled | length) cancelled · \($skipped | length) skipped",
+              (if ($tests | length) == ($skipped | length) then "No E2E jobs ran in this attempt." else empty end),
+              details("Unsuccessful E2E jobs"; $failed),
+              details("Other unsuccessful CI jobs"; $ci_failures),
+              "\n<\($url)|View CI run>"
+            ] | join("\n")), unfurl_links: false, unfurl_media: false}')
+          curl --silent --show-error --fail --output /dev/null --proto '=https' \
+            --header 'Content-Type: application/json' --data-binary @- "$webhook" <<< "$payload"
