@@ -726,9 +726,79 @@ describe("advisor session runner", () => {
     expect(sdk.state.prompts).toHaveLength(2);
   });
 
-  it("repairs missing analysis after recovering a required recording tool and submit", async () => {
+  it.each(["omit", "fail-once", "fail-twice"] as const)(
+    "repairs missing analysis after recovering a required recording tool and submit (%s)",
+    async (initialSubmit) => {
+      sdk.state.omitAnalysisPrompts = 1;
+      sdk.state.terminalResponses = [initialSubmit, "success"];
+      const result = await run([
+        {
+          ...submitTurn("prepare-and-submit"),
+          requiredToolNames: ["repair_action"],
+          requireAssistantText: true,
+          assistantTextRepairPrompt: "Return the required analysis.",
+        },
+      ]);
+
+      expect(result.fatalError).toBeUndefined();
+      expect(result.turnErrors).toEqual([]);
+      expect(result.raw.indexOf("terminal_submit_repair_end")).toBeLessThan(
+        result.raw.indexOf("assistant_text_repair_start"),
+      );
+      expect(sdk.state.activeToolCalls).toContainEqual(["repair_action", "turn_action"]);
+      expect(sdk.state.activeToolCalls).toContainEqual([]);
+      expect(sdk.state.prompts).toHaveLength(3);
+      expect(result.text).toContain("analysis for");
+    },
+  );
+
+  it.each(["omit", "fail-once"] as const)(
+    "still rejects missing analysis after successful recording-tool and submit recovery (%s)",
+    async (initialSubmit) => {
+      sdk.state.omitAnalysis = true;
+      sdk.state.terminalResponses = [initialSubmit, "success"];
+      const result = await run([
+        {
+          ...submitTurn("prepare-and-submit"),
+          requiredToolNames: ["repair_action"],
+          requireAssistantText: true,
+          assistantTextRepairPrompt: "Return the required analysis.",
+        },
+      ]);
+
+      expect(result.fatalError).toBe(
+        "prepare-and-submit assistant-text repair omitted required analysis",
+      );
+      expect(sdk.state.prompts).toHaveLength(3);
+    },
+  );
+
+  it.each(["fail-then-success", "fail-twice-then-success"] as const)(
+    "repairs missing analysis after a recovered submit in the initial turn (%s)",
+    async (initialSubmit) => {
+      sdk.state.omitAnalysisPrompts = 1;
+      sdk.state.terminalResponses = [initialSubmit];
+      const result = await run([
+        {
+          ...submitTurn("prepare-and-submit"),
+          requireAssistantText: true,
+          assistantTextRepairPrompt: "Return the required analysis.",
+        },
+      ]);
+
+      expect(result.fatalError).toBeUndefined();
+      expect(result.turnErrors).toEqual([]);
+      expect(result.raw).not.toContain("terminal_submit_repair_start");
+      expect(result.raw).toContain("assistant_text_repair_start");
+      expect(sdk.state.prompts).toHaveLength(2);
+      expect(result.text).toContain("analysis for");
+    },
+  );
+
+  it("keeps failed reads blocking analysis after successful terminal-submit recovery", async () => {
     sdk.state.omitAnalysisPrompts = 1;
-    sdk.state.terminalResponses = ["omit", "success"];
+    sdk.state.failOptionalRead = true;
+    sdk.state.terminalResponses = ["fail-once", "success"];
     const result = await run([
       {
         ...submitTurn("prepare-and-submit"),
@@ -738,33 +808,10 @@ describe("advisor session runner", () => {
       },
     ]);
 
-    expect(result.fatalError).toBeUndefined();
-    expect(result.turnErrors).toEqual([]);
-    expect(result.raw.indexOf("terminal_submit_repair_end")).toBeLessThan(
-      result.raw.indexOf("assistant_text_repair_start"),
-    );
-    expect(sdk.state.activeToolCalls).toContainEqual(["repair_action", "turn_action"]);
-    expect(sdk.state.activeToolCalls).toContainEqual([]);
-    expect(sdk.state.prompts).toHaveLength(3);
-    expect(result.text).toContain("analysis for");
-  });
-
-  it("still rejects missing analysis after successful recording-tool and submit recovery", async () => {
-    sdk.state.omitAnalysis = true;
-    sdk.state.terminalResponses = ["omit", "success"];
-    const result = await run([
-      {
-        ...submitTurn("prepare-and-submit"),
-        requiredToolNames: ["repair_action"],
-        requireAssistantText: true,
-        assistantTextRepairPrompt: "Return the required analysis.",
-      },
-    ]);
-
-    expect(result.fatalError).toBe(
-      "prepare-and-submit assistant-text repair omitted required analysis",
-    );
-    expect(sdk.state.prompts).toHaveLength(3);
+    expect(result.fatalError).toBe("prepare-and-submit omitted required analysis");
+    expect(result.raw).toContain("terminal_submit_repair_end");
+    expect(result.raw).not.toContain("assistant_text_repair_start");
+    expect(sdk.state.prompts).toHaveLength(2);
   });
 
   it("logs tool-flow diagnostics when an optional read blocks prose repair", async () => {

@@ -679,10 +679,24 @@ export async function runReadOnlyAdvisor(
           // recovery. Run the single tool-disabled continuation after those tools settle. Keep its
           // prose outside terminal-submit validation, as for a submit completed in the initial turn.
           const analysisFlow = currentTurnFlow;
+          const recoveredSubmitTool =
+            terminalSubmitRepaired || currentTurnRepairAttempts.terminalSubmit
+              ? tools.terminalSubmitToolName
+              : undefined;
+          // A validated submit recovery supersedes its failed submit attempts for eligibility.
+          // Retain all events for final validation and keep other failed tools blocking recovery.
+          const analysisEligibilityFlow = recoveredSubmitTool
+            ? analysisFlow.filter(
+                (event) =>
+                  event.type === "text" ||
+                  event.type === "read" ||
+                  event.toolName !== recoveredSubmitTool,
+              )
+            : analysisFlow;
           if (
             repairableAssistantText(
               turn,
-              analysisFlow,
+              analysisEligibilityFlow,
               tools,
               successfulToolNames,
               currentTurnError,
