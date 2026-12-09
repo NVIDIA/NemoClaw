@@ -408,7 +408,7 @@ To change one of them before any apply, plan again with a new state directory, a
 
 From the directory holding `deployment.yaml`, follow these steps:
 
-1. Set the variables that the document names, such as these for the example without a client certificate (use the OAuth 2.0 `client_credentials` request in [Authenticating Through an Existing OIDC Issuer](#authenticating-through-an-existing-oidc-issuer) to populate `GATEWAY_TOKEN`, or set `GATEWAY_TOKEN_FILE` and `INFERENCE_API_KEY_FILE` to mounted secret files):
+1. Set the variables that the document names, such as these for the example without a client certificate (set `GATEWAY_TOKEN_FILE` and `INFERENCE_API_KEY_FILE` to mounted secret files, or fetch a token with the OAuth 2.0 `client_credentials` request in [Authenticating Through an Existing OIDC Issuer](#authenticating-through-an-existing-oidc-issuer) and run `export GATEWAY_TOKEN="$NEMOCLAW_GATEWAY_TOKEN"` instead of setting `GATEWAY_TOKEN_FILE`):
 
    ```sh
    export GATEWAY_CA="$PWD/gateway-ca.pem"
