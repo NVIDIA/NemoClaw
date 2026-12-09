@@ -3558,6 +3558,7 @@ async function restoreNativeSandboxState(
         // traversing symlinks so replacement copies remain authoritative.
         'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
         '  rm -rf -- "$stage/.openclaw/plugin-runtime-deps" "$stage/.openclaw-data/plugin-runtime-deps"',
+        '  if [ ! -e "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; then mkdir -p -- "$stage/.openclaw-data"; fi',
         "fi",
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
