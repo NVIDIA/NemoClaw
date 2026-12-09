@@ -318,4 +318,48 @@ describe("sandbox create Ready and failure reporting (#14813)", () => {
     expect(input.verifyCreatedSandboxBeforeEffects).not.toHaveBeenCalled();
     expect(patch.ensureApplied).not.toHaveBeenCalled();
   });
+
+  it("preserves a real nonzero exit code when close-time readyCheck records an identity failure", async () => {
+    let nonce = "";
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const input = noGpuInput();
+    input.verifyCreatedSandboxBeforeEffects = vi.fn();
+    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
+    const patch = createGpuPatchFixture();
+    mocks.createDockerGpuSandboxCreatePatch.mockReturnValue(patch);
+    mocks.streamSandboxCreate.mockImplementation(async (_command, args, _env, options) => {
+      nonce = createAttemptNonce(args);
+      // Mirrors streamSandboxCreate's close handler: final readyCheck runs on nonzero exit without calling failureCheck.
+      expect(options.readyCheck?.()).toBe(false);
+      return {
+        status: 23,
+        output: "Error: OpenShell create exited with status 23",
+        sawProgress: true,
+      };
+    });
+    const deps = createGpuFlowDeps();
+    vi.mocked(deps.runCaptureOpenshell)
+      .mockReturnValueOnce("alpha Ready")
+      .mockReturnValueOnce(
+        sandboxListJson("foreign-id", {
+          [NEMOCLAW_CREATE_ATTEMPT_LABEL]: "0".repeat(NEMOCLAW_CREATE_ATTEMPT_NONCE_HEX_LENGTH),
+        }),
+      );
+
+    const error = await runSandboxGpuCreateFlow(input, deps).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).toContain("OpenShell sandbox create failed (exit 23)");
+    expect(String(error)).toContain("selector-identity-mismatch");
+    expect(input.persistRetainedSandboxRecovery).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("OpenShell sandbox create exited with code 23."),
+      undefined,
+      nonce,
+    );
+    expect(errorSpy.mock.calls.flat().join("\n")).toContain(
+      "OpenShell sandbox create exited with code 23.",
+    );
+    expect(input.verifyCreatedSandboxBeforeEffects).not.toHaveBeenCalled();
+    expect(patch.ensureApplied).not.toHaveBeenCalled();
+  });
 });

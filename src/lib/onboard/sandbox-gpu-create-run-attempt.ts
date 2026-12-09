@@ -635,6 +635,7 @@ export function createSandboxGpuCreateAttemptRunner(
     };
     let readyCheckCreatedSandboxId: string | null = null;
     let readyCheckCreatedIdentityFailure: unknown = null;
+    let abortedCreateStreamForIdentityFailure = false;
     const failReadyCheckCreatedIdentity = (diagnostic: string): false => {
       readyCheckCreatedIdentityFailure = new CreatedSandboxIdentityError(
         input.sandboxName,
@@ -645,7 +646,7 @@ export function createSandboxGpuCreateAttemptRunner(
     const unconfirmedCreateFailureStatus = (
       result: StreamSandboxCreateResult | null,
     ): number | null =>
-      readyCheckCreatedIdentityFailure === null &&
+      !abortedCreateStreamForIdentityFailure &&
       result !== null &&
       Number.isSafeInteger(result.status) &&
       result.status !== 0
@@ -848,11 +849,15 @@ export function createSandboxGpuCreateAttemptRunner(
           env: input.sandboxEnv,
           deferPostCreateEffects: deferRestartSafeCutover || deferPostCreateEffects,
         }),
-        failureCheck: () =>
-          runtimePatch.createFailureMessage() ??
-          (readyCheckCreatedIdentityFailure instanceof CreatedSandboxIdentityError
-            ? `OpenShell did not confirm one exact durable identity for sandbox '${input.sandboxName}' (${readyCheckCreatedIdentityFailure.diagnostic}).`
-            : null),
+        failureCheck: () => {
+          const patchFailure = runtimePatch.createFailureMessage();
+          if (patchFailure) return patchFailure;
+          if (readyCheckCreatedIdentityFailure instanceof CreatedSandboxIdentityError) {
+            abortedCreateStreamForIdentityFailure = true;
+            return `OpenShell did not confirm one exact durable identity for sandbox '${input.sandboxName}' (${readyCheckCreatedIdentityFailure.diagnostic}).`;
+          }
+          return null;
+        },
         traceEvent: addTraceEvent,
         initialPhase:
           compatibility && (input.prebuild.imageRef || state.compatibilityRequest)
