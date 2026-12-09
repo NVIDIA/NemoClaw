@@ -5,7 +5,7 @@ use crate::Diagnostics;
 use nemoclaw_sdk::{
     config::Document,
     discovery::{CredentialRequest, DiscoveryQuery, plan_queries},
-    inference_discovery::EndpointRequest,
+    inference_discovery::{EndpointRequest, for_external_provider},
 };
 
 /// Read the currently selected route's endpoint request from SDK-valid state.
@@ -33,7 +33,7 @@ pub fn inference_request_for_document(
     let provider = document
         .sandbox_route_provider(sandbox, route)
         .map_err(|error| crate::diagnostics::diagnostic("provider", &error.to_string()))?;
-    EndpointRequest::for_external_provider(provider)
+    for_external_provider(provider)
         .map_err(|error| crate::diagnostics::diagnostic("provider", &error.to_string()))
 }
 

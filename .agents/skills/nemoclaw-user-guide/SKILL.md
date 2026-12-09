@@ -21,7 +21,6 @@ npm onboarding, `launch`, `backup-all`, and `inference get` belong to NemoClaw v
 
 For NemoClaw Agent Configs, fetch the Markdown pages in the table below.
 For other pages, start at the [NemoClaw Agent Configs Markdown index](https://docs.nvidia.com/nemoclaw/v1/llms.txt) and append `.md` to a page URL.
-If a NemoClaw Agent Configs docs MCP server is configured and answers, you may search with it, but use only results under `https://docs.nvidia.com/nemoclaw/v1/`.
 For NemoClaw v0, use the [parent NemoClaw Markdown index](https://docs.nvidia.com/nemoclaw/llms.txt).
 The hosted guide matches the latest NemoClaw Agent Configs release.
 For another release, read the guide at that release's tag on GitHub.
