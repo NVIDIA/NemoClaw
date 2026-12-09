@@ -14,7 +14,8 @@ The [field reference](../../docs/reference/configuration.md) groups each type as
 The [reference generator](../../crates/nemoclaw-build/src/schema/reference.rs) owns this mapping in `Concern::fields`, and generation fails for a `spec` or sandbox field that leads to a type but belongs to no group.
 A group says what a setting describes, not who may change it.
 The v1alpha2 definition file draws its line by access instead.
-Selecting an inference provider or an integration attaches its endpoint grants and credential to the sandbox under any network policy, so the deployment keeps those selections, even though the reference groups them with the agent.
+The deployment keeps policies, grants, and the sandbox `network` that selects them, because they decide what a sandbox reaches.
+Selecting an inference provider or an integration attaches its endpoint grants and credential to the sandbox under any network policy, so the deployment keeps those selections too, even though the reference groups all of them with the agent.
 
 ## Agent Definition Files in v1alpha2
 
@@ -67,6 +68,7 @@ Both fragments omit other required fields, such as the sandbox's `image`.
 - Each section comes from the deployment's `agent` or from the file, never both; NemoClaw merges nothing.
 - `path` is relative to the deployment document's directory, and it can leave that directory through `..` or a symbolic link.
   An absolute path is refused, so the document and its definition files can move together, for example as one repository.
+  The document holds the path itself, rather than a [`FileRef`](../../docs/reference/configuration.md#fileref) that names an environment variable holding it, so the document alone names each sandbox's definition file.
 - The SDK resolves the file when its caller supplies the document's path.
   A document read from standard input, or parsed from bytes alone, cannot name a definition file.
   Diagnostics name the file and the line.
@@ -119,19 +121,6 @@ The design answers the [upstream boundaries](scope.md#upstream-boundaries) quest
 | Would an experienced OpenTofu user expect it? | Yes. It is the YAML counterpart of keeping part of a configuration in a file of its own. |
 | Does it need a patch, a workaround, or a reimplementation? | No. The file holds Fabric's own sections, which NemoClaw passes through unchanged. |
 | Which NemoClaw promise does it serve? | Mapping desired state to resources. |
-
-## Alternatives Not Taken
-
-These alternatives were considered and not taken:
-
-| Alternative | Reason |
-|---|---|
-| Let the definition file select inference providers and integrations | Selecting one attaches its endpoint grants and credential under any network policy, so the file's owner could widen access without a deployment edit. Limiting the file to definitions under its own sandbox would prevent that, at the cost of a registration per sandbox. |
-| Move policies and grants into the definition file | The file's owner could declare endpoints and grants that the deployment never names. |
-| Reference an agent in a registry by digest | NemoClaw would define, fetch, and authenticate its own agent artifact, which OADL's sources and lock already describe. |
-| Accept a complete `FabricConfig` file | The deployment sets its `metadata`, `harness`, and `models`, and parts of its `runtime` and `environment`. The definition file keeps only the sections the agent owns. |
-| Name the file through a `FileRef` | A `FileRef` puts the path in an environment variable of the applying host, so the document alone would not say which definition it runs. |
-| Add a named `spec.agents` collection selected by `agentRef` | It keeps the agent in the deployment document, so changing the agent still edits that document. |
 
 ## Validation
 
