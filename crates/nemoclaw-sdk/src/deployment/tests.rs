@@ -1950,33 +1950,13 @@ fn an_existing_issuers_token_reaches_gateway_only_runs() {
 /// kind added later, never becomes one plan requires.
 #[test]
 fn plan_passes_opentofu_only_the_references_plan_reads() {
-    fn yaml_files(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
-        for entry in std::fs::read_dir(directory).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                yaml_files(&path, files);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "yaml")
-            {
-                files.push(path);
-            }
-        }
-    }
-    let mut files = Vec::new();
-    yaml_files(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples"),
-        &mut files,
-    );
     let mut deferred = 0;
-    for path in files {
-        let document = Document::parse(std::fs::File::open(&path).unwrap()).unwrap();
+    for (name, document) in example_documents() {
         let passed = super::opentofu::plan_environment(&document);
         assert_eq!(
             passed.credential_names(),
             document.plan_credential_names(),
-            "{}",
-            path.display()
+            "{name}"
         );
         deferred += document.credential_names().len() - document.plan_credential_names().len();
     }
