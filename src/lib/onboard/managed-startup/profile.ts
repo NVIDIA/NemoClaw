@@ -2492,64 +2492,75 @@ export interface StoredManagedStartupProfile {
   readonly corporateCaBundleSha256: string | null;
 }
 
-const LEGACY_TEAMS_WEBHOOK_ERROR_RE =
-  /payload field messaging\.plan\.agentRender\[\d+\]\.value\.webhook has a credential-shaped field name/u;
+function encodeCanonicalProfile(value: unknown): string {
+  return Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8").toString("base64url");
+}
+
+/**
+ * Convert a canonical stored profile's pre-2026.10.5 Teams render to the
+ * current form, or return null. Kept separate from `decodeManagedStartupProfileValue`
+ * so both compiled managed-startup runtime bundles remain strict and byte-identical.
+ */
+function upgradeStoredTeamsRender(encoded: string): string | null {
+  if (
+    typeof encoded !== "string" ||
+    encoded.length === 0 ||
+    encoded.length > MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES
+  ) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (
+    !isPlainObject(parsed) ||
+    !isPlainObject(parsed.messaging) ||
+    !isPlainObject(parsed.messaging.plan) ||
+    !Array.isArray(parsed.messaging.plan.agentRender)
+  ) {
+    return null;
+  }
+  let upgraded = false;
+  const upgradedRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
+    const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
+    if (converted === null) return entry;
+    upgraded = true;
+    return converted;
+  });
+  if (!upgraded) return null;
+  const candidate = {
+    ...parsed,
+    messaging: {
+      ...parsed.messaging,
+      plan: { ...parsed.messaging.plan, agentRender: upgradedRender },
+    },
+  };
+  try {
+    assertPayloadStructureAndCredentialShapes(candidate);
+  } catch {
+    return null;
+  }
+  return encodeCanonicalProfile(parsed) === encoded ? encodeCanonicalProfile(candidate) : null;
+}
 
 /**
  * Read a stored workload receipt's startup profile, including a Teams profile
  * recorded before OpenClaw 2026.10.5.
- *
- * Delegates transport, structural-limit, and schema validation to the existing
- * decoder and validator in this module so `decodeManagedStartupProfileValue`
- * stays unchanged (preserving byte-identical compiled runtime bundles).
  */
 export function readStoredWorkloadProfile(encoded: string): StoredManagedStartupProfile {
   try {
     return { encodedProfile: encoded, ...readStoredManagedStartupProfileMetadata(encoded) };
   } catch (error) {
-    if (!(error instanceof Error) || !LEGACY_TEAMS_WEBHOOK_ERROR_RE.test(error.message)) {
-      throw error;
-    }
-    const raw = UTF8_DECODER.decode(Buffer.from(encoded, "base64url"));
-    const parsed: unknown = JSON.parse(raw);
-    if (
-      !isPlainObject(parsed) ||
-      !isPlainObject(parsed.messaging) ||
-      !isPlainObject(parsed.messaging.plan) ||
-      !Array.isArray(parsed.messaging.plan.agentRender)
-    ) {
-      throw error;
-    }
-    let upgraded = false;
-    const upgradedRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
-      const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
-      if (converted === null) return entry;
-      upgraded = true;
-      return converted;
-    });
-    if (!upgraded) throw error;
-    const candidate = {
-      ...parsed,
-      messaging: {
-        ...parsed.messaging,
-        plan: { ...parsed.messaging.plan, agentRender: upgradedRender },
-      },
-    };
-    let profile: ManagedStartupProfile;
-    let serialized: string;
+    const upgraded = upgradeStoredTeamsRender(encoded);
+    if (upgraded === null) throw error;
     try {
-      const migration = migrateDecodedManagedStartupProfile(candidate);
-      profile = validateManagedStartupProfileValue(migration.value, true);
-      serialized = serializeValidatedManagedStartupProfile(profile);
+      return { encodedProfile: upgraded, ...readStoredManagedStartupProfileMetadata(upgraded) };
     } catch {
       throw error;
     }
-    if (JSON.stringify(canonicalizeJson(parsed)) !== raw) throw error;
-    return {
-      encodedProfile: Buffer.from(serialized, "utf8").toString("base64url"),
-      agent: profile.agent,
-      corporateCaBundleSha256: profile.corporateCa.bundleSha256,
-    };
   }
 }
 /** SHA-256 over canonical decoded JSON, independent of object key insertion order. */
