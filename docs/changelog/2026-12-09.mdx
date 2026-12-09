@@ -9,7 +9,7 @@ NemoClaw v0.0.148 restores registry loading for sandboxes whose Microsoft Teams 
 
 ### Onboarding and Recovery
 
-- Upgrades convert the canonical pre-OpenClaw 2026.10.5 Microsoft Teams webhook render (`webhook: { path, port }`) in stored workload receipts to the current form (`webhook: { path }` with `legacyWebhook: { port }`) during receipt loading.
-  `nemoclaw list`, `status`, and pre-upgrade backups load those sandboxes without manual registry edits.
+- Receipt loading accepts the canonical pre-OpenClaw 2026.10.5 Microsoft Teams webhook render (`webhook: { path, port }`) and converts it in memory to the current form (`webhook: { path }` with `legacyWebhook: { port }`) for use by `nemoclaw list`, `status`, and pre-upgrade backups.
+  A later registry save writes the converted receipt and matching digest to disk; reading the registry does not modify stored receipts on its own.
   Malformed, noncanonical, digest-mismatched, or otherwise unsupported stored profiles remain rejected.
   Related change: [PR #15200](https://github.com/NVIDIA/NemoClaw/pull/15200).
