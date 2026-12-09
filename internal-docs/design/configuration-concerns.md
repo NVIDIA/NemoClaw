@@ -65,7 +65,7 @@ Both fragments omit other required fields, such as the sandbox's `image`.
 
 - Editing a definition file cannot change what its sandbox reaches or which of the deployment's credentials it receives.
   NemoClaw grants no network access or credentials for the MCP servers it names, tool lists do not change filesystem permissions, and skill paths name sandbox files that the image or the deployment's mounts supply.
-- Each section comes from the deployment's `agent` or from the file, never both; NemoClaw merges nothing.
+- An agent with `definitionFile` sets none of the five sections inline, so NemoClaw never merges sections from two places.
 - `path` is relative to the deployment document's directory, and it can leave that directory through `..` or a symbolic link.
   An absolute path is refused, so the document and its definition files can move together, for example as one repository.
   The document holds the path itself, rather than a [`FileRef`](../../docs/reference/configuration.md#fileref) that names an environment variable holding it, so the document alone names each sandbox's definition file.
@@ -73,10 +73,12 @@ Both fragments omit other required fields, such as the sandbox's `image`.
   A document read from standard input, or parsed from bytes alone, cannot name a definition file.
   Diagnostics name the file and the line.
 - The file is a `NemoClawAgent` document at the deployment's API version, without `metadata`.
+  Its `spec` takes only the five sections, and any other field, such as `name`, `inference`, or `auth`, is refused.
   The parser applies the deployment document's YAML restrictions to it, and the 1 MiB limit applies to each file.
 - `digest` is optional: `sha256:` followed by the 64 lowercase hexadecimal digits that `sha256sum` prints for the file.
   With a digest, plan refuses a file with other bytes, so changing the definition needs a deployment edit, as changing an image does.
   Without one, the deployment follows the file.
+  A digest only pins the file that `path` names; v1alpha2 does not reference an agent definition published elsewhere by digest.
 - Several agents can name one file, and each sandbox runs its own copy.
 
 ## Lifecycle of a Definition File
@@ -86,7 +88,8 @@ Both fragments omit other required fields, such as the sandbox's `image`.
 - Apply replaces a sandbox when its resolved sections change, as for any agent change.
   An edit that leaves them the same, such as a comment, replaces nothing and updates only the recorded digest, after a pinned digest is updated to match.
 - Recovering an interrupted apply reapplies the original configuration, which reads the file again.
-  Keep the file unchanged, for example under version control with the document, until that apply succeeds; a refusal names the file and its recorded digest.
+  As for any recovery, only the resources that apply left pending must keep their recorded configuration ([state and recovery](architecture.md#state-and-recovery)), so recovery refuses only a pending sandbox whose file now resolves to different sections.
+  The refusal names the file and the digest that apply recorded, and a comment-only edit passes.
 - Export writes the applied sections inline under `agent`, because export reads only state, and the file can change or disappear after apply.
   Reapplying the export plans no resource change, and the deployment's own document keeps its `definitionFile`.
   This is an exception to the [definitions and references contract](../../docs/build-deploy/configuration-references.md), under which export preserves each definition's inline or reference form.
@@ -111,5 +114,5 @@ The design answers the [upstream boundaries](scope.md#upstream-boundaries) quest
 
 ## Validation
 
-The implementing change needs behavioral tests for each refusal (an absolute path, standard input, a section set in both places, a wrong `kind` or `apiVersion`, a missing file, and a digest mismatch).
-It also needs tests that a comment-only edit replaces no sandbox, that reapplying an export plans no resource change, that recovery after an interrupted apply uses the original file, and that destroy runs without the file.
+The implementing change needs behavioral tests for each refusal: an absolute path, standard input, an inline section beside `definitionFile`, `metadata` or a `spec` field other than the five sections, a wrong `kind` or `apiVersion`, a YAML construct that the deployment document refuses, a file over 1 MiB, a missing file, a malformed digest, and a digest mismatch.
+It also needs tests that a comment-only edit replaces no sandbox, that reapplying an export plans no resource change, that recovery after an interrupted apply refuses a pending sandbox whose sections changed and accepts a comment-only edit, and that destroy runs without the file.
