@@ -77,12 +77,13 @@ function fixture(number = 123) {
     serverUrl: "https://github.com",
     runId: 456,
     payload: {
-      pull_request: { number },
+      pull_request: { number, head: { sha: head, ref: "codex/candidate" } },
       workflow_run: {
         event: "pull_request_review",
         name: "Security / Candidate Review Signal",
         head_repository: { full_name: "NVIDIA/NemoClaw" },
         head_branch: "codex/candidate",
+        head_sha: head,
         pull_requests: [] as { number: number }[],
       },
     },
@@ -133,7 +134,170 @@ function fixture(number = 123) {
   };
 }
 
+function admissionGroup(f: ReturnType<typeof fixture>): string {
+  const selectedEvent =
+    f.context.eventName === "workflow_run"
+      ? { workflow_run: f.context.payload.workflow_run }
+      : { pull_request: f.context.payload.pull_request };
+  const event = {
+    pull_request: { head: { sha: "", ref: "" } },
+    workflow_run: { head_sha: "", head_branch: "" },
+    ...selectedEvent,
+  };
+  return workflow.jobs["candidate-upgrade-admission"]!.concurrency!.group.replace(
+    /\$\{\{(.*?)\}\}/gu,
+    (_expression, expression: string) =>
+      String(new Function("github", `return (${expression});`)({ event })),
+  );
+}
+
+function admissionScheduler() {
+  const queues = new Map<string, Promise<unknown>>();
+  return (f: ReturnType<typeof fixture>, run: () => Promise<unknown>) => {
+    const group = admissionGroup(f);
+    const result = (queues.get(group) ?? Promise.resolve()).then(run);
+    queues.set(
+      group,
+      result.catch(() => {}),
+    );
+    return result;
+  };
+}
+
+function admissionSignal() {
+  let resolve = () => {};
+  const promise = new Promise<void>((complete) => {
+    resolve = complete;
+  });
+  return { promise, resolve };
+}
+
 describe("candidate upgrade admission status", () => {
+  it.each(["pull_request_target", "workflow_run"])(
+    "starts different candidate commits from %s events without waiting for one another",
+    async (event) => {
+      const first = fixture();
+      const next = fixture(124);
+      first.context.eventName = event;
+      next.context.eventName = event;
+      next.context.payload.pull_request.head.sha = "c".repeat(40);
+      next.context.payload.workflow_run.head_sha = "c".repeat(40);
+      next.pr.head.sha = "c".repeat(40);
+      const entered = admissionSignal();
+      const release = admissionSignal();
+      first.status.mockImplementationOnce(async () => {
+        entered.resolve();
+        await release.promise;
+        return {};
+      });
+      const schedule = admissionScheduler();
+      const original = schedule(first, () => first.start());
+      await entered.promise;
+      let nextStarted = false;
+      const successor = schedule(next, async () => {
+        nextStarted = true;
+        await next.start();
+      });
+      await Promise.resolve();
+      try {
+        expect(nextStarted).toBe(true);
+      } finally {
+        release.resolve();
+      }
+      await Promise.all([original, successor]);
+      expect(next.outputs.head_sha).toBe("c".repeat(40));
+    },
+  );
+
+  it.each(["pull_request_target", "workflow_run"])(
+    "rejects a %s event without an immutable concurrency identity",
+    async (event) => {
+      const f = fixture();
+      f.context.eventName = event;
+      f.context.payload.pull_request.head.sha = "";
+      f.context.payload.workflow_run.head_sha = "";
+      await expect(f.start()).rejects.toThrow("Invalid upgrade event commit");
+      expect(f.status).not.toHaveBeenCalled();
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it.each([
+    ["pull_request_target", "pull_request_target"],
+    ["pull_request_target", "workflow_run"],
+    ["workflow_run", "pull_request_target"],
+    ["workflow_run", "workflow_run"],
+  ])(
+    "keeps a surviving PR successful after a delayed %s writer and a %s refresh",
+    async (firstEvent, nextEvent) => {
+      const first = fixture();
+      const next = fixture(124);
+      first.context.eventName = firstEvent;
+      next.context.eventName = nextEvent;
+      next.pr.head.ref = "codex/survivor";
+      next.context.payload.pull_request.head.ref = next.pr.head.ref;
+      next.context.payload.workflow_run.head_branch = next.pr.head.ref;
+      const writes: string[] = [];
+      const entered = admissionSignal();
+      const release = admissionSignal();
+      first.status.mockImplementationOnce(async (value) => {
+        entered.resolve();
+        await release.promise;
+        writes.push((value as { state: string }).state);
+        return {};
+      });
+      next.status.mockImplementation(async (value) => {
+        writes.push((value as { state: string }).state);
+        return {};
+      });
+      const schedule = admissionScheduler();
+      const original = schedule(first, () => first.start());
+      const originalOutcome = original.catch((error: unknown) => error);
+      await entered.promise;
+      first.pr.state = "closed";
+      let nextStarted = false;
+      const survivor = schedule(next, async () => {
+        nextStarted = true;
+        await next.start();
+        await next.finish("success");
+      });
+      await Promise.resolve();
+      try {
+        expect(nextStarted).toBe(false);
+      } finally {
+        release.resolve();
+      }
+      await originalOutcome;
+      await survivor;
+      expect(first.outputs).toEqual({});
+      expect(next.outputs.head_sha).toBe(head);
+      expect(writes.at(-1)).toBe("success");
+    },
+  );
+
+  it.each(["pull_request_target", "workflow_run"])(
+    "rejects a stale %s event before it writes to a successor commit",
+    async (event) => {
+      const f = fixture();
+      f.context.eventName = event;
+      f.pr.head.sha = "c".repeat(40);
+      await expect(f.start()).rejects.toThrow("Candidate upgrade event commit changed");
+      expect(f.status).not.toHaveBeenCalled();
+      expect(f.outputs).toEqual({});
+    },
+  );
+
+  it("rejects an older review signal before invalidating successor ambiguity", async () => {
+    const f = fixture();
+    f.context.eventName = "workflow_run";
+    f.pr.head.sha = "c".repeat(40);
+    f.list.mockResolvedValueOnce({ data: [f.pr, { ...f.pr, number: 124 }] });
+    f.getBranch.mockResolvedValueOnce({ data: { commit: { sha: f.pr.head.sha } } });
+    await expect(f.start()).rejects.toThrow("Candidate upgrade event commit changed");
+    expect(f.status).not.toHaveBeenCalled();
+    expect(f.outputs).toEqual({});
+  });
+
   it.each(["main", "v0"])("reports success using the captured %s branch", async (baseRef) => {
     const f = fixture();
     f.pr.base.ref = baseRef;
@@ -606,6 +770,10 @@ describe("candidate upgrade admission status", () => {
         workflows: [reviewSignal.name],
         types: ["completed"],
       });
+      expect(workflow.jobs["candidate-upgrade-admission"]!.concurrency).toMatchObject({
+        queue: "max",
+        "cancel-in-progress": false,
+      });
       const f = fixture();
       f.context.eventName = "workflow_run";
       f.context.payload.workflow_run.name = reviewSignal.name;
@@ -695,6 +863,7 @@ describe("candidate upgrade admission status", () => {
       const f = fixture();
       f.pr.head.sha = branchSha;
       f.context.eventName = "workflow_run";
+      f.context.payload.workflow_run.head_sha = branchSha;
       f.list.mockResolvedValueOnce({
         data: [
           { ...f.pr, head: { ...f.pr.head, sha: branchSha } },

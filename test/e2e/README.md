@@ -625,6 +625,9 @@ If GitHub identity reads or status writes fail before invalidation, an earlier s
 Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
 Closing a conflicting PR does not refresh admission for the surviving PR.
 Known superseded attempts fail without replacing the shared status. Changes after their last identity read can still race with a status write.
+Admission writers queue by candidate SHA, including writers from different source branches and event types.
+Each event can write only to its captured SHA. An older event cannot invalidate a successor commit.
+Queued jobs are retained, and a running writer is not canceled by a later refresh.
 Wait for competing admission runs on that SHA to finish before refreshing the survivor.
 After resolving the ambiguity, rerun that PR's admission workflow or trigger its review-submission, editing, or dismissal signal.
 Confirm the new admission result before proceeding.
