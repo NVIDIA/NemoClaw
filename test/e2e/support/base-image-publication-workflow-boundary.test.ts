@@ -509,6 +509,13 @@ describe("base-image publication workflow boundary (#7372)", () => {
       },
     ],
     [
+      "candidate catalog base branch",
+      (value) => {
+        gateStep(value, "Resolve exact PR managed-image publication").env!.PR_BASE_REF =
+          "${{ github.ref_name }}";
+      },
+    ],
+    [
       "live mutable base",
       (value) => {
         value.jobs.live.env!.NEMOCLAW_LANGCHAIN_DEEPAGENTS_CODE_SANDBOX_BASE_IMAGE_REF =

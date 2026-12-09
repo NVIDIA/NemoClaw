@@ -473,12 +473,16 @@ export function resolveFirstParentHistory(
   };
 }
 
-export function validateWorkflow(payload: unknown): number {
+export function validateWorkflow(payload: unknown, allowDeleted = false): number {
   const workflow = asRecord(payload);
   const workflowId = positiveSafeInteger(workflow.id, "base-image workflow id");
   trustedWorkflowName(workflow.name, "base-image workflow name");
   exactString(workflow.path, WORKFLOW_PATH, "base-image workflow path");
-  exactString(workflow.state, "active", "base-image workflow state");
+  // GitHub marks workflows absent from the default branch as deleted.
+  // Publications still require verified runs and publisher jobs.
+  if (!(allowDeleted && workflow.state === "deleted")) {
+    exactString(workflow.state, "active", "base-image workflow state");
+  }
   trustedWorkflowUrl(workflow.html_url, "base-image workflow URL");
   exactString(
     workflow.url,
@@ -910,13 +914,14 @@ export async function waitForBaseImagePublication(
     }
     return options.request(path, Math.min(requestedBudgetMs ?? remainingMs, remainingMs));
   };
-  const workflowId = validateWorkflow(
-    await request(`/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}`),
-  );
   const branches = options.branches ?? [MAIN_BRANCH];
   if (branches.length === 0 || new Set(branches).size !== branches.length) {
     throw new Error("base-image publication branches must be distinct and non-empty");
   }
+  const workflowId = validateWorkflow(
+    await request(`/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}`),
+    branches[0] === "v0",
+  );
   while (true) {
     const workflowRuns: unknown[] = [];
     for (const branch of branches) {
