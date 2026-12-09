@@ -7403,30 +7403,23 @@ jobs:
             core.setOutput('slackData', JSON.stringify(slackData));
 
       - name: Post scorecard to Slack
-        # Webhook secrets never enter branch-dispatched runs. The payload is
-        # computed in the preceding no-secret step; this fixed publisher does
-        # not load code from the checked-out workflow ref.
-        if: ${{ steps.scorecard.outputs.slackData != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}
+        # v1 publishes the shared channel's push and full-run reports. The v0
+        # preview publisher uses the no-secret step's payload without loading
+        # code from the checked-out workflow ref.
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v0' && steps.scorecard.outputs.slackData != '' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          SLACK_WEBHOOK_URL_DAILY: ${{ secrets.SLACK_WEBHOOK_URL_DAILY }}
-          SLACK_WEBHOOK_URL_FULLRUN: ${{ secrets.SLACK_WEBHOOK_URL_FULLRUN }}
           SLACK_WEBHOOK_URL_PREVIEW: ${{ secrets.SLACK_WEBHOOK_URL_PREVIEW }}
           SLACK_DATA: ${{ steps.scorecard.outputs.slackData }}
           POST_TO_SLACK: ${{ inputs.post_to_slack }}
         with:
           script: |
             const data = JSON.parse(process.env.SLACK_DATA);
-            const envByChannel = {
-              daily: 'SLACK_WEBHOOK_URL_DAILY',
-              fullrun: 'SLACK_WEBHOOK_URL_FULLRUN',
-              preview: 'SLACK_WEBHOOK_URL_PREVIEW',
-            };
             const channel = data?.channel;
             const payload = data?.payload;
             const attachments = payload?.attachments;
             const validPayload =
-              Object.hasOwn(envByChannel, channel) &&
+              ['daily', 'fullrun', 'preview'].includes(channel) &&
               payload !== null &&
               typeof payload === 'object' &&
               typeof payload.text === 'string' &&
@@ -7442,19 +7435,20 @@ jobs:
               core.setFailed('Invalid precomputed Slack payload');
               return;
             }
-            if (channel === 'preview' && process.env.POST_TO_SLACK !== 'true') {
+            if (channel !== 'preview') return;
+            if (process.env.POST_TO_SLACK !== 'true') {
               core.info('Selective dispatch without post_to_slack — skipping');
               return;
             }
-            const webhookUrl = process.env[envByChannel[channel]];
+            const webhookUrl = process.env.SLACK_WEBHOOK_URL_PREVIEW;
             if (!webhookUrl) {
-              core.info(`Slack webhook for "${channel}" not configured — skipping`);
+              core.info('Slack preview webhook not configured — skipping');
               return;
             }
             const response = await fetch(webhookUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(data.payload),
+              body: JSON.stringify(payload),
             });
             if (!response.ok) {
               core.setFailed(`Slack webhook returned ${response.status}`);
