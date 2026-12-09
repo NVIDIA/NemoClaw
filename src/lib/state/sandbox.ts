@@ -147,6 +147,18 @@ function nativeStateCaptureTarExcludes(agentName: string): string {
     ? `${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} ${OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES}`
     : NATIVE_STATE_CAPTURE_TAR_EXCLUDES;
 }
+const PRUNE_STAGED_CACHE_SHELL_FN = [
+  "prune_staged_cache() {",
+  '  local parent="$1" cache="$1/$2" restored_parent_write=0 status=0',
+  '  [ -d "$parent" ] && [ ! -L "$parent" ] || return 0',
+  '  { [ -e "$cache" ] || [ -L "$cache" ]; } || return 0',
+  '  if [ ! -w "$parent" ]; then chmod -- u+w "$parent" || return 1; restored_parent_write=1; fi',
+  '  if [ -d "$cache" ] && [ ! -L "$cache" ]; then find -P "$cache" -type d -exec chmod -- u+rwx {} \\; || status=1; fi',
+  '  if [ "$status" -eq 0 ]; then rm -rf -- "$cache" || status=1; fi',
+  '  if [ "$restored_parent_write" = 1 ]; then chmod -- u-w "$parent" || status=1; fi',
+  '  return "$status"',
+  "}",
+].join("\n");
 const OPENCLAW_SQLITE_COPY_SCRIPT = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
@@ -2793,15 +2805,17 @@ function capturePreparedNativeState(
           '  "$@"',
           "else",
           '  stage=$(mktemp -d "${TMPDIR:-/tmp}/nemoclaw-stopped-native-capture.XXXXXX")',
-          "  trap 'rm -rf -- \"$stage\"' EXIT HUP INT TERM",
+          '  cleanup_stage() { find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"; }',
+          "  trap cleanup_stage EXIT HUP INT TERM",
           '  cp -RpP "$source/." "$stage/"',
           '  rm -f -- "$stage/.nemoclaw/config.json"',
           '  rm -rf -- "$stage/.nemoclaw/blueprints"',
           '  rm -f -- "$stage/.openclaw/.nemoclaw-post-upgrade-doctor"',
           '  rm -rf -- "$stage/.openclaw.update-captures" "$stage/.openclaw-data.update-captures"',
+          PRUNE_STAGED_CACHE_SHELL_FN,
           '  if [ "$exclude_openclaw_plugin_deps" = 1 ]; then',
-          '    [ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
-          '    [ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
+          '    prune_staged_cache "$stage/.openclaw" plugin-runtime-deps || { cleanup_stage; exit 1; }',
+          '    prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps || { cleanup_stage; exit 1; }',
           "  fi",
           '  rm -rf -- "$stage"/.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*',
           '  rm -f -- "$stage/.openclaw/state/openclaw.sqlite"*',
@@ -2812,6 +2826,9 @@ function capturePreparedNativeState(
           '  rm -f -- "$stage/.hermes/runtime/gateway.pid"',
           '  rm -f -- "$stage/.hermes/runtime/gateway.lock"',
           '  tar -C "$stage" -cf - -- .',
+          "  tar_status=$?",
+          "  cleanup_stage",
+          '  exit "$tar_status"',
           "fi",
         ].join("\n") + ' | head -c "$NEMOCLAW_NATIVE_CAPTURE_LIMIT_PLUS_ONE"',
         "nemoclaw-stopped-native-capture",
@@ -3542,10 +3559,13 @@ async function restoreNativeSandboxState(
         "preserve_openclaw_plugin_deps=${3:-}",
         '{ [ -d "$root" ] && [ ! -L "$root" ]; } || exit 20',
         'stage="$(mktemp -d "$root/.nemoclaw-native-restore.XXXXXX")"',
-        "trap 'rm -rf -- \"$stage\"' EXIT HUP INT TERM",
+        "trap '" +
+          'find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"' +
+          "' EXIT HUP INT TERM",
         'tar --no-same-owner -xf - -C "$stage"',
         'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
         'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
+        'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { { [ -e "$stage/.openclaw" ] && [ ! -d "$stage/.openclaw" ]; } || { [ -e "$stage/.openclaw-data" ] && [ ! -d "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; }; }; then echo "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry" >&2; exit 23; fi',
         'mkdir -p -- "$stage/.nemoclaw" "$stage/.openclaw/agents/main/sessions" "$stage/.hermes/runtime"',
         'if [ "$keep_dcode_config" = 1 ]; then',
         // The archive may contain standalone symlinks. Never remove a file through one.
@@ -3556,8 +3576,10 @@ async function restoreNativeSandboxState(
         // Older archives created before plugin-runtime-deps was excluded may
         // still contain retired caches; discard them from staging without
         // traversing symlinks so replacement copies remain authoritative.
+        PRUNE_STAGED_CACHE_SHELL_FN,
         'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
-        '  rm -rf -- "$stage/.openclaw/plugin-runtime-deps" "$stage/.openclaw-data/plugin-runtime-deps"',
+        '  prune_staged_cache "$stage/.openclaw" plugin-runtime-deps',
+        '  prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps',
         '  if [ ! -e "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; then mkdir -p -- "$stage/.openclaw-data"; fi',
         "fi",
         'uid="$(id -u)"',

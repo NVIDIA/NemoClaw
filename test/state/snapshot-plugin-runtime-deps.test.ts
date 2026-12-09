@@ -670,4 +670,271 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   });
+
+  it("excludes read-only 0555 plugin-runtime-deps caches in BSD staging without altering source modes", () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-plugin-deps-ro-bsd-"));
+    const oldPath = process.env.PATH;
+    const nativeRoot = path.join(fixture, "native-home");
+    const roParent = path.join(nativeRoot, ".openclaw-data");
+    const roCache = path.join(roParent, "plugin-runtime-deps");
+    const roNested = path.join(roCache, "nested");
+    const roFile = path.join(roNested, "old.txt");
+    const externalDir = path.join(fixture, "external-ro");
+    const externalFile = path.join(externalDir, "keep.txt");
+    try {
+      const binDir = path.join(fixture, "bin");
+      fs.mkdirSync(binDir, { recursive: true });
+      writeNoHardDereferenceTar(binDir);
+      process.env.PATH = `${binDir}:${oldPath ?? ""}`;
+      writeNativeFile(nativeRoot, "workspace/keep.txt", "ok");
+      writeNativeFile(nativeRoot, ".openclaw-data/state.txt", "keep-state");
+      writeNativeFile(
+        nativeRoot,
+        ".openclaw-data/plugin-runtime-deps/nested/old.txt",
+        SDK_EXAMPLE_CONTENT,
+      );
+      writeNativeFile(externalDir, "keep.txt", "external-ro-keep");
+      fs.symlinkSync(externalDir, path.join(roCache, "ext-link"));
+      fs.chmodSync(externalDir, 0o555);
+      fs.chmodSync(roNested, 0o555);
+      fs.chmodSync(roCache, 0o555);
+      fs.chmodSync(roParent, 0o555);
+      writeSnapshotRegistry(TMP_HOME, "alpha");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: "/sandbox",
+          directory: nativeRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+
+      expect(backup.success, backup.error).toBe(true);
+      const archivedPaths = spawnSync(REAL_TAR, [
+        "-tf",
+        path.join(backup.manifest!.backupPath, "native-home.tar"),
+      ]).stdout.toString();
+      expect(archivedPaths).toContain("workspace/keep.txt");
+      expect(archivedPaths).toContain(".openclaw-data/state.txt");
+      expect(archivedPaths).not.toContain("plugin-runtime-deps");
+      expect(fs.statSync(roParent).mode & 0o777).toBe(0o555);
+      expect(fs.statSync(roCache).mode & 0o777).toBe(0o555);
+      expect(fs.statSync(externalDir).mode & 0o777).toBe(0o555);
+      expect(fs.readFileSync(roFile, "utf8")).toBe(SDK_EXAMPLE_CONTENT);
+      expect(fs.readFileSync(externalFile, "utf8")).toBe("external-ro-keep");
+    } finally {
+      restoreEnv("PATH", oldPath);
+      fs.chmodSync(roParent, 0o755);
+      fs.chmodSync(roCache, 0o755);
+      fs.chmodSync(roNested, 0o755);
+      fs.chmodSync(externalDir, 0o755);
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it("aborts BSD-fallback backup without publishing when staged plugin-runtime-deps pruning fails", () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-plugin-deps-prune-fail-"));
+    const oldPath = process.env.PATH;
+    try {
+      const binDir = path.join(fixture, "bin");
+      const nativeRoot = path.join(fixture, "native-home");
+      const realRm = spawnSync("sh", ["-c", "command -v rm"], { encoding: "utf8" }).stdout.trim();
+      fs.mkdirSync(binDir, { recursive: true });
+      writeNoHardDereferenceTar(binDir);
+      writeExecutable(
+        path.join(binDir, "rm"),
+        `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args.some((arg) => arg.endsWith("/plugin-runtime-deps"))) process.exit(1);
+const result = spawnSync(${JSON.stringify(realRm)}, args, { stdio: "inherit" });
+process.exit(result.status ?? 1);
+`,
+      );
+      process.env.PATH = `${binDir}:${oldPath ?? ""}`;
+      writeNativeFile(nativeRoot, "workspace/keep.txt", "ok");
+      writeNativeFile(nativeRoot, ".openclaw-data/plugin-runtime-deps/old.txt", "benign-cache");
+      writeSnapshotRegistry(TMP_HOME, "alpha");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: "/sandbox",
+          directory: nativeRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+
+      expect(backup.success).toBe(false);
+      const backupRoot = path.join(TMP_HOME, ".nemoclaw", "rebuild-backups", "alpha");
+      expect(fs.existsSync(backupRoot) ? fs.readdirSync(backupRoot) : []).toEqual([]);
+    } finally {
+      restoreEnv("PATH", oldPath);
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it("discards a read-only 0555 retired cache from a pre-exclusion archive during restore", async () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-plugin-deps-ro-restore-"));
+    const oldPath = process.env.PATH;
+    const oldOpenshell = process.env.NEMOCLAW_OPENSHELL_BIN;
+    const oldNativeRoot = process.env.NEMOCLAW_TEST_NATIVE_ROOT;
+    const oldNativeHome = process.env.NEMOCLAW_TEST_NATIVE_HOME;
+    const oldNativeWorkspace = process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE;
+    const oldExecuteRestore = process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT;
+    const archivedRoot = path.join(fixture, "archived-home");
+    const roParent = path.join(archivedRoot, ".openclaw-data");
+    const roCache = path.join(roParent, "plugin-runtime-deps");
+    const roNested = path.join(roCache, "nested");
+    const targetRoot = path.join(fixture, "target-home");
+    try {
+      const binDir = path.join(fixture, "bin");
+      const sourceRoot = path.join(fixture, "source-home");
+      fs.mkdirSync(binDir, { recursive: true });
+      writeFakeOpenshell(binDir);
+      writeFakeSsh(binDir);
+      writePortableUidStat(binDir);
+      writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
+      writeSnapshotRegistry(TMP_HOME, "alpha");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: targetRoot,
+          directory: sourceRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+      expect(backup.success, backup.error).toBe(true);
+      const backupPath = backup.manifest!.backupPath;
+
+      writeNativeFile(archivedRoot, "workspace/user.txt", "archived-user-state");
+      writeNativeFile(archivedRoot, ".openclaw-data/state.txt", "archived-legacy-state");
+      writeNativeFile(archivedRoot, ".openclaw-data/plugin-runtime-deps/nested/old.txt", "stale");
+      fs.chmodSync(roNested, 0o555);
+      fs.chmodSync(roCache, 0o555);
+      const archiveFile = path.join(backupPath, "native-home.tar");
+      const tarRes = spawnSync(REAL_TAR, ["-C", archivedRoot, "-cf", archiveFile, "--", "."], {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      });
+      expect(tarRes.status).toBe(0);
+      const manifestPath = path.join(backupPath, "rebuild-manifest.json");
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      manifest.nativeState.sha256 = createHash("sha256")
+        .update(fs.readFileSync(archiveFile))
+        .digest("hex");
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+
+      fs.mkdirSync(targetRoot, { recursive: true });
+      process.env.PATH = `${binDir}:${oldPath ?? ""}`;
+      process.env.NEMOCLAW_OPENSHELL_BIN = path.join(binDir, "openshell");
+      process.env.NEMOCLAW_TEST_NATIVE_ROOT = targetRoot;
+      process.env.NEMOCLAW_TEST_NATIVE_HOME = targetRoot;
+      process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE = targetRoot;
+      process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT = "1";
+
+      const restored = await sandboxState.restoreSandboxState("alpha", backupPath);
+
+      expect(restored.success, restored.error).toBe(true);
+      expect(fs.readFileSync(path.join(targetRoot, "workspace/user.txt"), "utf8")).toBe(
+        "archived-user-state",
+      );
+      expect(fs.readFileSync(path.join(targetRoot, ".openclaw-data/state.txt"), "utf8")).toBe(
+        "archived-legacy-state",
+      );
+      expect(fs.existsSync(path.join(targetRoot, ".openclaw-data/plugin-runtime-deps"))).toBe(
+        false,
+      );
+    } finally {
+      restoreEnv("PATH", oldPath);
+      restoreEnv("NEMOCLAW_OPENSHELL_BIN", oldOpenshell);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_ROOT", oldNativeRoot);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_HOME", oldNativeHome);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_WORKSPACE", oldNativeWorkspace);
+      restoreEnv("NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT", oldExecuteRestore);
+      fs.chmodSync(roCache, 0o755);
+      fs.chmodSync(roNested, 0o755);
+      fs.existsSync(path.join(targetRoot, ".openclaw-data")) &&
+        fs.chmodSync(path.join(targetRoot, ".openclaw-data"), 0o755);
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses restoring an archive with a regular file at .openclaw-data over a replacement cache", async () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-plugin-deps-file-parent-"));
+    const oldPath = process.env.PATH;
+    const oldOpenshell = process.env.NEMOCLAW_OPENSHELL_BIN;
+    const oldNativeRoot = process.env.NEMOCLAW_TEST_NATIVE_ROOT;
+    const oldNativeHome = process.env.NEMOCLAW_TEST_NATIVE_HOME;
+    const oldNativeWorkspace = process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE;
+    const oldExecuteRestore = process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT;
+    try {
+      const binDir = path.join(fixture, "bin");
+      const sourceRoot = path.join(fixture, "source-home");
+      const archivedRoot = path.join(fixture, "archived-home");
+      const targetRoot = path.join(fixture, "target-home");
+      fs.mkdirSync(binDir, { recursive: true });
+      writeFakeOpenshell(binDir);
+      writeFakeSsh(binDir);
+      writePortableUidStat(binDir);
+      writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
+      writeSnapshotRegistry(TMP_HOME, "alpha");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: targetRoot,
+          directory: sourceRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+      expect(backup.success, backup.error).toBe(true);
+      const backupPath = backup.manifest!.backupPath;
+
+      writeNativeFile(archivedRoot, "workspace/user.txt", "archived-user-state");
+      writeNativeFile(archivedRoot, ".openclaw-data", "not-a-directory");
+      const archiveFile = path.join(backupPath, "native-home.tar");
+      const tarRes = spawnSync(REAL_TAR, ["-C", archivedRoot, "-cf", archiveFile, "--", "."], {
+        env: { ...process.env, COPYFILE_DISABLE: "1" },
+      });
+      expect(tarRes.status).toBe(0);
+      const manifestPath = path.join(backupPath, "rebuild-manifest.json");
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+      manifest.nativeState.sha256 = createHash("sha256")
+        .update(fs.readFileSync(archiveFile))
+        .digest("hex");
+      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+
+      writeNativeFile(
+        targetRoot,
+        ".openclaw-data/plugin-runtime-deps/current/marker.txt",
+        "fresh-legacy",
+      );
+
+      process.env.PATH = `${binDir}:${oldPath ?? ""}`;
+      process.env.NEMOCLAW_OPENSHELL_BIN = path.join(binDir, "openshell");
+      process.env.NEMOCLAW_TEST_NATIVE_ROOT = targetRoot;
+      process.env.NEMOCLAW_TEST_NATIVE_HOME = targetRoot;
+      process.env.NEMOCLAW_TEST_NATIVE_WORKSPACE = targetRoot;
+      process.env.NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT = "1";
+
+      const restored = await sandboxState.restoreSandboxState("alpha", backupPath);
+
+      expect(restored.success).toBe(false);
+      expect(restored.error).toContain(
+        "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry",
+      );
+      expect(
+        fs.readFileSync(
+          path.join(targetRoot, ".openclaw-data/plugin-runtime-deps/current/marker.txt"),
+          "utf8",
+        ),
+      ).toBe("fresh-legacy");
+    } finally {
+      restoreEnv("PATH", oldPath);
+      restoreEnv("NEMOCLAW_OPENSHELL_BIN", oldOpenshell);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_ROOT", oldNativeRoot);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_HOME", oldNativeHome);
+      restoreEnv("NEMOCLAW_TEST_NATIVE_WORKSPACE", oldNativeWorkspace);
+      restoreEnv("NEMOCLAW_TEST_EXECUTE_RESTORE_SCRIPT", oldExecuteRestore);
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
 });
