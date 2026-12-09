@@ -133,7 +133,9 @@ check_openshell_release_assets() {
         }
         ;;
       formula)
-        if [[ "$asset" != "openshell.rb" || "$source" != "https://github.com/NVIDIA/OpenShell/releases/download/v${parsed_version}/${asset}" ]]; then
+        # The trusted parser owns the version-to-origin policy. Check only
+        # the emitted URL shape and its binding to this record's version.
+        if [[ "$asset" != "openshell.rb" || "$source" != */releases/download/v"${parsed_version}"/openshell.rb || ! "$source" =~ ^https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9._-]*/releases/download/v[0-9]+\.[0-9]+\.[0-9]+/openshell\.rb$ ]]; then
           echo "  STALE: trusted parser returned an invalid OpenShell formula record."
           return 1
         fi
@@ -220,7 +222,7 @@ check_openshell_release_assets() {
       return 1
     fi
 
-    release_base="https://github.com/NVIDIA/OpenShell/releases/download/v${release_version}"
+    release_base="${formula_url%/openshell.rb}"
     echo "Checking OpenShell v${release_version} release assets..."
     for spec in "${manifest_specs[@]}"; do
       manifest="${spec%%:*}"

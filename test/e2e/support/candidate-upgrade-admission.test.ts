@@ -103,6 +103,42 @@ function retainedReviewFixture() {
 }
 
 describe("candidate upgrade admission", () => {
+  it.each(["main", "v0"])("admits a PR on its captured %s branch", async (baseRef) => {
+    const f = fixture();
+    f.pr.base.ref = baseRef;
+    await expect(
+      readApprovedCandidateUpgrade({ ...identity, baseRef }, [sourcePath], f.request),
+    ).resolves.toMatchObject({ reviewId: 50 });
+  });
+
+  it.each(["main", "v0"])(
+    "rejects a PR retargeted from the captured %s branch",
+    async (baseRef) => {
+      const f = fixture();
+      f.pr.base.ref = baseRef === "main" ? "v0" : "main";
+      await expect(
+        readApprovedCandidateUpgrade({ ...identity, baseRef }, [sourcePath], f.request),
+      ).rejects.toThrow("no longer matches");
+    },
+  );
+
+  it("admits the exact independently approved v0 candidate", async () => {
+    const f = fixture();
+    f.pr.base.ref = "v0";
+    await expect(
+      readApprovedCandidateUpgrade(identity, [sourcePath], f.request),
+    ).resolves.toMatchObject({ reviewId: 50 });
+  });
+
+  it("rejects retargeting between trusted branches during source acquisition", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(structuredClone(f.pr));
+    f.pr.base.ref = "v0";
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).rejects.toThrow(
+      "base branch changed",
+    );
+  });
+
   it("retains approval after an unrelated test edit and a main lockfile synchronization", async () => {
     const f = retainedReviewFixture();
     await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).resolves.toEqual({
@@ -156,6 +192,7 @@ describe("candidate upgrade admission", () => {
     ].flatMap((scenario) =>
       [
         "tools/e2e/protected-openshell-projection.mts",
+        "tools/e2e/openshell-sdk-0110-graph.mts",
         "tools/e2e/protected-openshell-filesystem.mts",
         "tools/e2e/protected-openshell-filesystem.py",
       ].map((policyPath) => ({ ...scenario, policyPath })),
@@ -389,6 +426,24 @@ describe("candidate upgrade admission", () => {
     });
     expect(f.request.mock.calls.filter(([path]) => path.endsWith("/permission"))).toHaveLength(2);
     expect(f.request.mock.calls.filter(([path]) => path.endsWith("/pulls/123"))).toHaveLength(2);
+  });
+
+  it("accepts v0 only with current human approval and matching immutable commits", async () => {
+    const f = fixture();
+    f.pr.base.ref = "v0";
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).resolves.toEqual({
+      sources: { [sourcePath]: f.source },
+      reviewer: "reviewer",
+      reviewId: 50,
+    });
+    f.records.length = 0;
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).rejects.toThrow(
+      /independent maintainer/,
+    );
+    f.pr.base.sha = "c".repeat(40);
+    await expect(readApprovedCandidateUpgrade(identity, [sourcePath], f.request)).rejects.toThrow(
+      /open upstream PR/,
+    );
   });
 
   it("accepts a bot-authored PR only with an independent human maintainer's approval", async () => {

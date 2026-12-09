@@ -5,14 +5,14 @@
 
 # NVIDIA NemoClaw: Reference Stack for Sandboxed AI Agents in OpenShell
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue)](https://github.com/NVIDIA/NemoClaw/blob/main/LICENSE)
-[![Security Policy](https://img.shields.io/badge/Security-Report%20a%20Vulnerability-red)](https://github.com/NVIDIA/NemoClaw/blob/main/SECURITY.md)
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue)](https://github.com/NVIDIA/NemoClaw/blob/v0/LICENSE)
+[![Security Policy](https://img.shields.io/badge/Security-Report%20a%20Vulnerability-red)](https://github.com/NVIDIA/NemoClaw/blob/v0/SECURITY.md)
 [![Discord](https://img.shields.io/badge/Discord-Join-7289da)](https://discord.gg/XFpfPv9Uvx)
 
-> [!TIP]
-> :rocket: **New:** NemoClaw Agent Configs — the next evolution of NemoClaw, with a simpler, more flexible way to configure and run agents. All new development will focus on Agent Configs, and we recommend it for new projects. [Explore Agent Configs](https://github.com/NVIDIA/NemoClaw/tree/v1) and [follow the first-deployment tutorial](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/first-deployment.md) to get started.
+> [!NOTE]
+> **Agent Configs: the new way to run NemoClaw.** Simpler to set up. More flexible to run. All future development will focus on Agent Configs, so start your next project here: **[follow the first-deployment tutorial →](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/first-deployment.md)**
 >
-> Already using NemoClaw? [The existing experience](https://github.com/NVIDIA/NemoClaw/tree/main) remains available. Review the [migration guide](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md) for compatibility details and instructions for moving your existing NemoClaw setup to Agent Configs.
+> Already using NemoClaw? [The existing experience](https://github.com/NVIDIA/NemoClaw/tree/v0) remains available. When you're ready to move, see the [migration guide](https://github.com/NVIDIA/NemoClaw/blob/v1/docs/get-started/migration.md).
 
 NVIDIA NemoClaw is an open source reference stack for running supported AI agents more safely inside [NVIDIA OpenShell](https://github.com/NVIDIA/OpenShell) sandboxes.
 It provides guided onboarding, managed inference, network policy, managed integrations, OpenShell-backed state persistence, and lifecycle operations through the NemoClaw CLI and its agent-specific aliases.

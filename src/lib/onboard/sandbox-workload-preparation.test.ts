@@ -333,6 +333,167 @@ describe("sandbox workload preparation", () => {
     });
   });
 
+  it.each(SHIPPED_MANAGED_IMAGE_AGENTS)(
+    "binds %s qualification lookup to the workflow-selected cohort",
+    async (agent) => {
+      const resolveCatalog = vi.fn(async () => CATALOG);
+      await prepareSandboxWorkloadSource(
+        {
+          ...input(agent),
+          catalogRevision: REVISION,
+          environment: {
+            GITHUB_ACTIONS: "true",
+            NEMOCLAW_RUN_LIVE_E2E: "1",
+            E2E_MANAGED_IMAGE_REVISION: REVISION,
+            E2E_MANAGED_IMAGE_COHORT_RECEIPT: JSON.stringify({
+              kind: "nemoclaw-managed-image-cohort-receipt-v1",
+              revision: REVISION,
+              cohort: COHORT,
+              runId: 7744,
+              runAttempt: 2,
+            }),
+          },
+        },
+        { resolveCatalog },
+      );
+      expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+        release: RELEASE,
+        platform: MANAGED_IMAGE_PLATFORM,
+        revision: REVISION,
+        cohort: COHORT,
+      });
+    },
+  );
+
+  it("reads the selected cohort from the process environment", async () => {
+    const resolveCatalog = vi.fn(async () => CATALOG);
+    vi.stubEnv("GITHUB_ACTIONS", "true");
+    vi.stubEnv("NEMOCLAW_RUN_LIVE_E2E", "1");
+    vi.stubEnv("E2E_MANAGED_IMAGE_REVISION", REVISION);
+    vi.stubEnv(
+      "E2E_MANAGED_IMAGE_COHORT_RECEIPT",
+      JSON.stringify({
+        kind: "nemoclaw-managed-image-cohort-receipt-v1",
+        revision: REVISION,
+        cohort: COHORT,
+        runId: 7744,
+        runAttempt: 2,
+      }),
+    );
+    try {
+      await prepareSandboxWorkloadSource(
+        { ...input("hermes"), catalogRevision: REVISION },
+        { resolveCatalog },
+      );
+      expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+        release: RELEASE,
+        platform: MANAGED_IMAGE_PLATFORM,
+        revision: REVISION,
+        cohort: COHORT,
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    "{",
+    "null",
+    "[]",
+    '"value"',
+    "x".repeat(8193),
+    JSON.stringify({
+      kind: "nemoclaw-managed-image-cohort-receipt-v1",
+      revision: REVISION,
+      cohort: "ghrun-7744-1",
+      runId: 7744,
+      runAttempt: 2,
+    }),
+  ])("rejects an invalid selected qualification receipt before lookup (%#)", async (receipt) => {
+    const resolveCatalog = vi.fn(async () => CATALOG);
+    await expect(
+      prepareSandboxWorkloadSource(
+        {
+          ...input("openclaw"),
+          catalogRevision: REVISION,
+          environment: {
+            GITHUB_ACTIONS: "true",
+            NEMOCLAW_RUN_LIVE_E2E: "1",
+            E2E_MANAGED_IMAGE_REVISION: REVISION,
+            E2E_MANAGED_IMAGE_COHORT_RECEIPT: receipt,
+          },
+        },
+        { resolveCatalog },
+      ),
+    ).rejects.toThrow(/failed validation/);
+    expect(resolveCatalog).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "", " \n "])(
+    "preserves revision-only live qualification without a selected receipt (%#)",
+    async (receipt) => {
+      const resolveCatalog = vi.fn(async () => CATALOG);
+      await prepareSandboxWorkloadSource(
+        {
+          ...input("openclaw"),
+          catalogRevision: REVISION,
+          environment: {
+            GITHUB_ACTIONS: "true",
+            NEMOCLAW_RUN_LIVE_E2E: "1",
+            E2E_MANAGED_IMAGE_REVISION: REVISION,
+            E2E_MANAGED_IMAGE_COHORT_RECEIPT: receipt,
+          },
+        },
+        { resolveCatalog },
+      );
+      expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+        release: RELEASE,
+        platform: MANAGED_IMAGE_PLATFORM,
+        revision: REVISION,
+      });
+    },
+  );
+
+  it.each([
+    { GITHUB_ACTIONS: "false", NEMOCLAW_RUN_LIVE_E2E: "1" },
+    { GITHUB_ACTIONS: "true", NEMOCLAW_RUN_LIVE_E2E: "0" },
+  ])(
+    "preserves ordinary revision lookup outside live Actions qualification (%j)",
+    async (flags) => {
+      const resolveCatalog = vi.fn(async () => CATALOG);
+      await prepareSandboxWorkloadSource(
+        {
+          ...input("openclaw"),
+          catalogRevision: REVISION,
+          environment: { ...flags, E2E_MANAGED_IMAGE_COHORT_RECEIPT: "malformed" },
+        },
+        { resolveCatalog },
+      );
+      expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+        release: RELEASE,
+        platform: MANAGED_IMAGE_PLATFORM,
+        revision: REVISION,
+      });
+    },
+  );
+
+  it("retains installed revision lookup when the live workflow selects no cohort", async () => {
+    const resolveCatalog = vi.fn(async () => CATALOG);
+    await prepareSandboxWorkloadSource(
+      {
+        ...input("openclaw"),
+        catalogRevision: REVISION,
+        environment: { GITHUB_ACTIONS: "true", NEMOCLAW_RUN_LIVE_E2E: "1" },
+      },
+      { resolveCatalog },
+    );
+    expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+      release: RELEASE,
+      platform: MANAGED_IMAGE_PLATFORM,
+      revision: REVISION,
+    });
+  });
+
   it("uses a resolver-fetched exact-revision catalog when local release labels differ", async () => {
     const resolveCatalog = vi.fn(async () => CATALOG);
 
@@ -745,6 +906,41 @@ describe("sandbox workload preparation", () => {
     await expect(
       prepareSandboxWorkloadSource(input("openclaw"), { resolveCatalog }),
     ).rejects.toThrow(SandboxWorkloadPreparationError);
+  });
+
+  it("refuses Dockerfile fallback when the selected cohort is unavailable", async () => {
+    const resolveCatalog = vi.fn(async () => {
+      throw new ManagedImageCatalogUnavailableError("selected cohort alias is unavailable");
+    });
+
+    await expect(
+      prepareSandboxWorkloadSource(
+        {
+          ...input("openclaw"),
+          policy: "prefer-managed",
+          catalogRevision: REVISION,
+          environment: {
+            GITHUB_ACTIONS: "true",
+            NEMOCLAW_RUN_LIVE_E2E: "1",
+            E2E_MANAGED_IMAGE_REVISION: REVISION,
+            E2E_MANAGED_IMAGE_COHORT_RECEIPT: JSON.stringify({
+              kind: "nemoclaw-managed-image-cohort-receipt-v1",
+              revision: REVISION,
+              cohort: COHORT,
+              runId: 7744,
+              runAttempt: 2,
+            }),
+          },
+        },
+        { resolveCatalog },
+      ),
+    ).rejects.toThrow(SandboxWorkloadPreparationError);
+    expect(resolveCatalog).toHaveBeenCalledExactlyOnceWith({
+      release: RELEASE,
+      platform: MANAGED_IMAGE_PLATFORM,
+      revision: REVISION,
+      cohort: COHORT,
+    });
   });
 
   it("rejects catalog integrity failures under the preferred policy (#7744)", async () => {

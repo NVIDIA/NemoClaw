@@ -3,6 +3,10 @@
 
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
+import {
+  OPENCLAW_SANDBOX_BASE_SECURITY_PACKAGE_INVENTORY,
+  securityInventoryProbe,
+} from "../../src/lib/sandbox-base-image/security-package-specs";
 
 type CommandResult = {
   status: number;
@@ -22,6 +26,7 @@ type ProviderCommandResult = {
 };
 
 type OnboardScriptMocks = {
+  isOpenClawSecurityInventoryProbe: (command: readonly string[]) => boolean;
   mockDockerSandboxLifecycleReleaseFromRunner: () => void;
   mockNvidiaOrMissingProviderGetRun: (
     command: readonly string[],
@@ -38,6 +43,40 @@ const fixtureMocks = requireForTest("../helpers/onboard-script-mocks.cjs") as On
 const runner = requireForTest("../../src/lib/runner.ts") as Runner;
 
 describe("shared onboarding process fixture contracts", () => {
+  it("accepts the current inventory probe and rejects stale or weakened probes", () => {
+    const probe = securityInventoryProbe(OPENCLAW_SANDBOX_BASE_SECURITY_PACKAGE_INVENTORY);
+    const command = [
+      "docker",
+      "run",
+      "--rm",
+      "--network",
+      "none",
+      "--cap-drop",
+      "ALL",
+      "--security-opt",
+      "no-new-privileges",
+      "--read-only",
+      "--entrypoint",
+      "/bin/sh",
+      "fixture-base",
+      "-c",
+      probe,
+    ];
+    expect(fixtureMocks.isOpenClawSecurityInventoryProbe(command)).toBe(true);
+    expect(
+      fixtureMocks.isOpenClawSecurityInventoryProbe(
+        command.map((part) =>
+          part === probe ? probe.replaceAll("2.41-12+deb13u6", "2.41-12+deb13u5") : part,
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      fixtureMocks.isOpenClawSecurityInventoryProbe(
+        command.map((part) => (part === "none" ? "host" : part)),
+      ),
+    ).toBe(false);
+  });
+
   it.each([
     ["omitted", ["openshell", "provider", "get", "nvidia-prod"]],
     ["incorrect", ["openshell", "provider", "get", "-g", "other", "nvidia-prod"]],
