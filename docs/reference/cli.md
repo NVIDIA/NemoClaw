@@ -146,10 +146,14 @@ It writes the project as `compile` does, from the deployment's saved configurati
 The command refuses, without writing a project or moving the state, while an apply or a destroy is unfinished, after a destroy, or when the OpenTofu state doesn't hold the resource bindings that the saved configuration declares.
 It refuses the gateways that `compile` refuses.
 
-Afterwards, every command refuses the state directory and names the project, so the CLI and OpenTofu never manage the same resources.
-The state directory keeps the saved configuration but no OpenTofu state.
-If the handover stops before the state moves, commands report it as unfinished; run `nemoclaw handover --output DIR` again with the same state directory and `DIR` to finish it.
-The command never replaces a `terraform.tfstate` that `DIR` already has.
+The handover records the project in the state directory once the project's files are written.
+If it stops before then, NemoClaw still manages the deployment; `DIR` can hold some of the files, so hand the deployment over again to a new or empty directory.
+Once the project is recorded, every command refuses the state directory and names the project, so the CLI and OpenTofu never manage the same resources.
+
+The handover then writes `DIR/terraform.tfstate` without replacing an existing file, and deletes the state directory's `terraform.tfstate` and its backup only after `DIR/terraform.tfstate` holds the same bytes.
+If it stops before that, commands report the handover as unfinished; run `nemoclaw handover --output DIR` again with the same state directory and `DIR` to finish it.
+If `DIR/terraform.tfstate` is anything else, such as another state or an empty file, the handover keeps both files and stops; if the project's file is the deployment's state, changed since by OpenTofu, delete the state directory's copy and its backup, and otherwise move the project's file away and hand the deployment over again.
+Afterwards, the state directory keeps the saved configuration but no OpenTofu state.
 
 ## Credential Resolution
 

@@ -42,6 +42,15 @@ pub enum ProjectError {
     Render(String),
     /// The output directory exists and has files.
     NotEmpty(PathBuf),
+    /// A handover's output directory exists and has files, so the handover
+    /// stopped before it recorded the project.
+    HandoverNotEmpty(PathBuf),
+    /// The project already has an OpenTofu state, `project`, that isn't a
+    /// copy of the deployment's, `state`, so a handover kept both.
+    StateConflict {
+        project: PathBuf,
+        state: PathBuf,
+    },
     Io {
         path: PathBuf,
         error: std::io::Error,
@@ -54,7 +63,7 @@ impl std::fmt::Display for ProjectError {
             Self::Sdk(error) => error.fmt(formatter),
             Self::ManagedCluster => write!(
                 formatter,
-                "a managed Kubernetes or OpenShift gateway's configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies, so nemoclaw compile writes projects only for Docker, Podman, and external gateways; to manage this gateway from your own OpenTofu project, write it against the providers as {} describes",
+                "a managed Kubernetes or OpenShift gateway's configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies, so NemoClaw writes OpenTofu projects only for Docker, Podman, and external gateways; to manage this gateway from your own OpenTofu project, write it against the providers as {} describes",
                 crate::documentation_url("docs/build-deploy/opentofu-project.md")
             ),
             Self::Render(reason) => write!(
@@ -65,6 +74,17 @@ impl std::fmt::Display for ProjectError {
                 formatter,
                 "{} already has files; nemoclaw compile writes a project only into a new or empty directory",
                 path.display()
+            ),
+            Self::HandoverNotEmpty(path) => write!(
+                formatter,
+                "{} already has files, so nothing was handed over and NemoClaw still manages the deployment; hand it over to a new or empty directory",
+                path.display()
+            ),
+            Self::StateConflict { project, state } => write!(
+                formatter,
+                "{} already exists and isn't a copy of the deployment's OpenTofu state, so the handover kept it and {} with its backup; if the project's file is the deployment's state, changed since by OpenTofu, delete the state directory's copy and its backup; otherwise move the project's file away and hand the deployment over again",
+                project.display(),
+                state.display()
             ),
             Self::Io { path, error } => {
                 write!(formatter, "cannot write {}: {error}", path.display())
