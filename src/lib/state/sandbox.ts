@@ -3556,8 +3556,8 @@ async function restoreNativeSandboxState(
         // still contain retired caches; discard them from staging without
         // traversing symlinks so replacement copies remain authoritative.
         'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
-        '  [ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
-        '  [ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
+        '  if [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
+        '  rm -rf -- "$stage/.openclaw/plugin-runtime-deps" "$stage/.openclaw-data/plugin-runtime-deps"',
         "fi",
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
