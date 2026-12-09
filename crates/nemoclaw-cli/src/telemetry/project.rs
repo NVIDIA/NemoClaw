@@ -8,7 +8,9 @@
 //! address becomes `unknown`, and an endpoint becomes a host word.
 
 use super::record::{ComputeDriver, InferenceHost, WebSearch};
-use nemoclaw_sdk::config::{self, Document, InferenceProvider, Integration, NamedSandbox};
+use nemoclaw_sdk::config::{
+    self, Document, InferenceProvider, InferenceProviderKind, Integration, NamedSandbox,
+};
 use nemoclaw_sdk::fabric_catalog::FabricCatalog;
 use reqwest::Url;
 use std::collections::BTreeSet;
@@ -84,7 +86,7 @@ pub fn config(document: Option<&Document>) -> Config {
                 if let Some(provider) = provider {
                     config.inference_hosts.insert(match provider.service_ref {
                         Some(_) => InferenceHost::Local,
-                        None => host_word(&provider.endpoint),
+                        None => host_word(&provider.endpoint, provider.provider),
                     });
                 }
             }
@@ -162,8 +164,14 @@ fn model_name(model: &str) -> String {
 
 /// The word for an endpoint's host, matched here so the address never leaves.
 /// A loopback or private address, or a name only a local network resolves, is
-/// `local`.
-fn host_word(endpoint: &str) -> InferenceHost {
+/// `local`. Every vendor preset NemoClaw offers has its own word. Any other
+/// readable address is `custom-openai` or `custom-anthropic`, by the API style
+/// the provider speaks; only an address that cannot be read is `other`.
+fn host_word(endpoint: &str, kind: InferenceProviderKind) -> InferenceHost {
+    let custom = match kind {
+        InferenceProviderKind::Openai => InferenceHost::CustomOpenai,
+        InferenceProviderKind::Anthropic => InferenceHost::CustomAnthropic,
+    };
     let Some(host) = Url::parse(endpoint)
         .ok()
         .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
@@ -175,7 +183,7 @@ fn host_word(endpoint: &str) -> InferenceHost {
         return if local_address(address) {
             InferenceHost::Local
         } else {
-            InferenceHost::Other
+            custom
         };
     }
     let within = |domain: &str| host == domain || host.ends_with(&format!(".{domain}"));
@@ -189,8 +197,14 @@ fn host_word(endpoint: &str) -> InferenceHost {
         InferenceHost::Openai
     } else if within("anthropic.com") {
         InferenceHost::Anthropic
+    } else if within("openrouter.ai") {
+        InferenceHost::Openrouter
+    } else if within("generativelanguage.googleapis.com") {
+        InferenceHost::Gemini
+    } else if within("nousresearch.com") {
+        InferenceHost::Nous
     } else {
-        InferenceHost::Other
+        custom
     }
 }
 
@@ -420,6 +434,7 @@ mod tests {
 
     #[test]
     fn an_endpoint_becomes_a_host_word() {
+        let openai = InferenceProviderKind::Openai;
         for (endpoint, word) in [
             ("http://localhost:11434/v1", InferenceHost::Local),
             ("http://127.0.0.1:8000/v1", InferenceHost::Local),
@@ -442,13 +457,58 @@ mod tests {
             ),
             ("https://API.OpenAI.com./v1", InferenceHost::Openai),
             ("https://api.anthropic.com", InferenceHost::Anthropic),
-            ("https://anthropic.example.com", InferenceHost::Other),
-            ("https://notopenai.com/v1", InferenceHost::Other),
-            ("https://8.8.8.8/v1", InferenceHost::Other),
+            ("https://openrouter.ai/api/v1", InferenceHost::Openrouter),
+            (
+                "https://generativelanguage.googleapis.com/v1beta/openai/",
+                InferenceHost::Gemini,
+            ),
+            (
+                "https://inference-api.nousresearch.com/v1",
+                InferenceHost::Nous,
+            ),
+            ("https://notopenai.com/v1", InferenceHost::CustomOpenai),
+            ("https://notopenrouter.ai/v1", InferenceHost::CustomOpenai),
+            ("https://8.8.8.8/v1", InferenceHost::CustomOpenai),
             ("not a url", InferenceHost::Other),
             ("", InferenceHost::Other),
         ] {
-            assert_eq!(host_word(endpoint), word, "{endpoint}");
+            assert_eq!(host_word(endpoint, openai), word, "{endpoint}");
+        }
+        let anthropic = InferenceProviderKind::Anthropic;
+        for (endpoint, word) in [
+            (
+                "https://anthropic.example.com",
+                InferenceHost::CustomAnthropic,
+            ),
+            ("https://8.8.8.8", InferenceHost::CustomAnthropic),
+            ("https://api.anthropic.com", InferenceHost::Anthropic),
+            ("http://localhost:4000", InferenceHost::Local),
+            ("not a url", InferenceHost::Other),
+        ] {
+            assert_eq!(host_word(endpoint, anthropic), word, "{endpoint}");
+        }
+    }
+
+    /// A new vendor preset must get its own word, or it would hide among the
+    /// custom endpoints.
+    #[test]
+    fn every_vendor_preset_has_its_own_host_word() {
+        for preset in nemoclaw_authoring::ProviderPreset::ALL {
+            let Some((kind, endpoint)) = preset.vendor_endpoint() else {
+                continue;
+            };
+            let word = host_word(endpoint, kind);
+            assert!(
+                !matches!(
+                    word,
+                    InferenceHost::CustomOpenai
+                        | InferenceHost::CustomAnthropic
+                        | InferenceHost::Other
+                        | InferenceHost::Local
+                ),
+                "{} sends {word:?}",
+                preset.id()
+            );
         }
     }
 

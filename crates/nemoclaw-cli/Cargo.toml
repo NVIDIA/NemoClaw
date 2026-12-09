@@ -48,6 +48,7 @@ workspace = true
 
 [dev-dependencies]
 jsonschema.workspace = true
+nemoclaw-authoring = { path = "../nemoclaw-authoring" }
 vt100 = "0.16.2"
 
 [target.'cfg(unix)'.dev-dependencies]

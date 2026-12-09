@@ -2982,6 +2982,7 @@ dependencies = [
  "crossterm_winapi",
  "getrandom 0.4.3",
  "jsonschema 0.61.2",
+ "nemoclaw-authoring",
  "nemoclaw-discovery",
  "nemoclaw-onboarding",
  "nemoclaw-runtime",

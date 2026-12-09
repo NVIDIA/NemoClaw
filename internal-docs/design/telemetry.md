@@ -57,8 +57,8 @@ Each record has these envelope keys:
 |---|---|---|
 | Event name | `nemoclaw_deployment_finished` | Constant |
 | `clientId` | `2247027956751513` | Constant |
-| `eventSchemaVer` | `5.0` | Constant |
-| `eventSysVer` | `nemoclaw-telemetry/5.0` | Constant |
+| `eventSchemaVer` | `5.1` | Constant |
+| `eventSysVer` | `nemoclaw-telemetry/5.1` | Constant |
 | `eventProtocol` | `1.6` | Constant |
 | `clientVer` | The `version` value | Bundle version stamp |
 | `clientVariant` | `Release` | Constant |
@@ -95,7 +95,7 @@ The Purpose column names the product question that each field answers.
 | `hardware` | String | `dgx-spark`, `dgx-station`, `rtx-spark`, `jetson`, `mac`, `nvidia-gpu`, `other`, or `unknown` | DMI product name and devicetree | Which machines run NemoClaw? |
 | `harnesses` | List of strings | Fabric catalog harness IDs, else `other`; each up to 64 characters | Configuration | Which agent harnesses are used? |
 | `models` | List of strings | Model names as written, or `unknown`; refer to [Field Rules](#field-rules) | Configuration, default route of each sandbox | Which model families are used? |
-| `inferenceHosts` | List of strings | `local`, `build.nvidia.com`, `inference.nvidia.com`, `openai`, `anthropic`, or `other` | Configuration endpoint host, matched on the machine | Is inference local or hosted, and from which provider? |
+| `inferenceHosts` | List of strings | `local`, `build.nvidia.com`, `inference.nvidia.com`, `openai`, `anthropic`, `openrouter`, `gemini`, `nous`, `custom-openai`, `custom-anthropic`, or `other` | Configuration endpoint host, matched on the machine | Is inference local or hosted, and from which provider? |
 | `computeDriver` | String | `docker`, `podman`, `kubernetes`, `openshift`, `other`, or `unknown` | Configuration | Which runtime runs the sandboxes? |
 | `sandboxCount` | Integer | 0 or more | Configuration | How large are deployments? |
 | `agentCount` | Integer | 0 or more | Configuration | How large are deployments? |
@@ -117,7 +117,12 @@ The Purpose column names the product question that each field answers.
   An ID is up to 64 characters.
 - Harness IDs have no format rule beyond their length.
 - For `inferenceHosts`, the sender matches the endpoint host on the machine and sends the matched word, never the address.
-  An unmatched host is `other`.
+  - A provider that uses a managed service, a loopback or private address, or a name with no dot or under `localhost`, `local`, or `internal` is `local`.
+  - Each vendor preset that onboarding offers has its own word: `build.nvidia.com` (also `integrate.api.nvidia.com`), `inference.nvidia.com`, `openai` (`openai.com`), `anthropic` (`anthropic.com`), `openrouter` (`openrouter.ai`), `gemini` (`generativelanguage.googleapis.com`), and `nous` (`nousresearch.com`).
+    A test fails when a vendor preset has no word of its own.
+  - Any other readable host, a public IP address included, is `custom-openai` or `custom-anthropic`, by the provider kind of the configuration.
+  - Only an endpoint that cannot be read as a URL with a host is `other`.
+  - Schema 5.0 sent `other` for every unmatched host, so 5.0's `other` equals 5.1's `openrouter`, `gemini`, `nous`, `custom-openai`, `custom-anthropic`, and `other` together.
 - For `effect`, the sender reads the OpenTofu actions in `OperationResult.changes` (`create`, `update`, `delete`, `read`, or `no-op`).
   A replace shows as `delete` and `create`.
   The sender maps them to one word:
@@ -193,7 +198,8 @@ A well-formed word is up to 32 lowercase letters, digits, and `-`, starting with
 - Changes are additive only.
   A 5.x minor version can add fields.
   It never renames a field, removes a field, or changes a field's meaning.
-- Version 5.0 has no messaging or tool fields.
+- Version 5.1 adds inference host words and narrows `other` to an unreadable endpoint; refer to [Field Rules](#field-rules).
+- Version 5.1 has no messaging or tool fields.
   A later 5.x minor version is planned to add them.
 - The record does not cover people who run OpenTofu directly without the `nemoclaw` CLI.
 
@@ -245,5 +251,5 @@ The OpenShell library inside the CLI is built without telemetry.
 ## NemoClaw v0 Schema
 
 NemoClaw v0 sends schema 4.x under the same client ID.
-This record is schema 5.0.
+This record is schema 5.1.
 The two schemas run side by side under that client ID.
