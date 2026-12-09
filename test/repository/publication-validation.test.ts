@@ -164,9 +164,26 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
   });
 
   it("builds artifacts, runs all validation stages, and removes its temporary configuration", () => {
-    const execute = vi.fn(() => 0);
+    vi.stubEnv("GITHUB_BASE_REF", undefined);
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
     expect(validatePr(root, execute)).toBe(0);
     expect(execute.mock.calls).toHaveLength(5);
+    expect(execute.mock.calls[0]![1].slice(-6)).toEqual([
+      "--from-ref",
+      "origin/v0",
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-commit",
+    ]);
+    expect(execute.mock.calls[4]![1].slice(-6)).toEqual([
+      "--from-ref",
+      "origin/v0",
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-push",
+    ]);
     expect(execute).toHaveBeenNthCalledWith(2, "npx", [
       "--no-install",
       "commitlint",
@@ -177,9 +194,39 @@ sys.exit(checker.check_files(fix, [sys.argv[2]]))`,
     ]);
     expect(execute).toHaveBeenNthCalledWith(3, "npm", ["run", "build:cli"]);
     expect(execute).toHaveBeenNthCalledWith(4, "npm", ["--prefix", "nemoclaw", "run", "build"]);
-    const args = execute.mock.calls[0] as unknown as [string, string[]];
+    const args = execute.mock.calls[0]!;
     expect(existsSync(args[1][3])).toBe(false);
     expect(fixtureGit(root, "status", "--porcelain")).toBe("");
+  });
+
+  it.each(["main", "v0"])("compares all publication stages with the supplied %s base", (base) => {
+    vi.stubEnv("GITHUB_BASE_REF", base);
+    const execute = vi.fn((_command: string, _args: string[]) => 0);
+    expect(validatePr(root, execute)).toBe(0);
+    expect(execute.mock.calls[0]![1].slice(-6)).toEqual([
+      "--from-ref",
+      `origin/${base}`,
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-commit",
+    ]);
+    expect(execute).toHaveBeenNthCalledWith(2, "npx", [
+      "--no-install",
+      "commitlint",
+      "--from",
+      `origin/${base}`,
+      "--to",
+      "HEAD",
+    ]);
+    expect(execute.mock.calls[4]![1].slice(-6)).toEqual([
+      "--from-ref",
+      `origin/${base}`,
+      "--to-ref",
+      "HEAD",
+      "--stage",
+      "pre-push",
+    ]);
   });
 
   it("leaves compiler checks to the outer pre-push hook", () => {
