@@ -373,7 +373,7 @@ Agent requests use their OpenShell placeholder credential.
 YAML, plans, container launch settings, and OpenTofu state contain no generated key.
 The runtime's root user and Docker administrators can read the key and child environment.
 The key authenticates the `/v1` requests below and doesn't provide TLS.
-vLLM's key protects only some path prefixes, and its [security guide](https://github.com/vllm-project/vllm/blob/v0.34.0/docs/usage/security.md) asks deployers to allowlist routes in a reverse proxy.
+vLLM's key protects only some path prefixes, and its [security guide](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/usage/security.md) asks deployers to allowlist routes in a reverse proxy.
 For a managed service, the supervisor is that proxy.
 In bearer mode, the supervisor serves the published port with HTTP/1.1 and forwards only these requests to vLLM:
 
@@ -393,7 +393,7 @@ A client that closes its sending side before the response arrives is treated as 
 The supervisor serves at most 256 connections at a time, or fewer when the container's maximum open-file limit is below 640.
 Later connections wait to be accepted.
 If the route filter fails, the supervisor stops vLLM and reports the failure.
-This restriction closes an upstream gap: the [native vLLM authentication middleware](https://github.com/vllm-project/vllm/blob/v0.34.0/vllm/entrypoints/serve/middleware/authenticate.py) leaves `/invocations` unguarded, and an operator's test of an earlier image returned a chat completion through that route without a key.
+This restriction closes an upstream gap: the [native vLLM authentication middleware](https://github.com/vllm-project/vllm/blob/v0.35.0/vllm/entrypoints/serve/middleware/authenticate.py) leaves `/invocations` unguarded, and an operator's test of an earlier image returned a chat completion through that route without a key.
 Omitting `authentication: bearer` leaves the upstream route behavior unchanged.
 vLLM then serves the published port itself.
 Keep the whole listener on a trusted private network, including when `authentication: bearer` is enabled.

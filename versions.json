@@ -643,15 +643,15 @@
     },
     "vllm": {
       "uv-source.tar.gz": {
-        "url": "https://files.pythonhosted.org/packages/96/82/54c00536a763dfb8a6d8d6cf7841cf234a290f4f79ee37189d933f656cb0/uv-0.13.8.tar.gz",
-        "sha256": "55c0b405e75dea1d1c53efc9a8e0725f4031be0e219ec2a08b15d78ece9a616a"
+        "url": "https://files.pythonhosted.org/packages/d3/d3/495d1f84c27ccde40c4a18b05189488782a3796bbbf4f3e8a6567ccb6b49/uv-0.13.13.tar.gz",
+        "sha256": "27e52e46bbb9d6e50c7ddc04e8a836348d122fdd3a7b0a6b96c53ee75ea3d1d4"
       },
-      "rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-APACHE": {
-        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/072c722cbe4632ac4e938fa53bf15ce27ad4d5df/LICENSE-APACHE",
+      "rust-notice-astral-sh--astral-codec--94c76a0b8820799776ad137363fd93c298a70ead--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/94c76a0b8820799776ad137363fd93c298a70ead/LICENSE-APACHE",
         "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
       },
-      "rust-notice-astral-sh--astral-codec--072c722cbe4632ac4e938fa53bf15ce27ad4d5df--LICENSE-MIT": {
-        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/072c722cbe4632ac4e938fa53bf15ce27ad4d5df/LICENSE-MIT",
+      "rust-notice-astral-sh--astral-codec--94c76a0b8820799776ad137363fd93c298a70ead--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/astral-sh/astral-codec/94c76a0b8820799776ad137363fd93c298a70ead/LICENSE-MIT",
         "sha256": "860e3d7a86b84e6a7012c7a635fc64df475cebc6cce34dfeb73a5982ec58176c"
       },
       "rust-notice-rusticata--asn1-rs--a20e5f7319c896737ad0f2557037817b91ad854f--LICENSE-APACHE": {
@@ -662,12 +662,12 @@
         "url": "https://raw.githubusercontent.com/rusticata/asn1-rs/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-MIT",
         "sha256": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
       },
-      "rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-APACHE": {
-        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4/LICENSE-APACHE",
+      "rust-notice-axodotdev--axoupdater--752f746fb72fdfab65b23bd02a6e2b0efe242bb8--LICENSE-APACHE": {
+        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/752f746fb72fdfab65b23bd02a6e2b0efe242bb8/LICENSE-APACHE",
         "sha256": "4fa01c2031933992a1f9b40bd8ecf6d0ecf5b702d8b2f3cd770b7f9a2aca048e"
       },
-      "rust-notice-axodotdev--axoupdater--a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4--LICENSE-MIT": {
-        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/a08bbbdc06dfb2f18c1a55eb780e042f12fcd7d4/LICENSE-MIT",
+      "rust-notice-axodotdev--axoupdater--752f746fb72fdfab65b23bd02a6e2b0efe242bb8--LICENSE-MIT": {
+        "url": "https://raw.githubusercontent.com/axodotdev/axoupdater/752f746fb72fdfab65b23bd02a6e2b0efe242bb8/LICENSE-MIT",
         "sha256": "46ef3b7986a58a36be4e559b9fcb7db2a9b0556705718e74e98efd692467b0eb"
       },
       "rust-notice-knurling-rs--defmt--4a8cdb44891ed57b8ff5a023b6bec7137c48708f--LICENSE-APACHE": {
