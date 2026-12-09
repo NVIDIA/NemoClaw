@@ -1436,6 +1436,18 @@ describe("agents/hermes/start.sh gateway runtime cleanup", () => {
     expect(run.legacyPidIsSymlink).toBe(true);
     expect(run.killLog).toBe("");
     expect(run.result.stderr).toContain("Existing Hermes gateway process detected");
+    expect(run.requiredDirFullModes.tmp).toBe("2770");
+  });
+  it("refuses an unsafe tmp symlink during live-gateway cleanup (#14800)", () => {
+    const run = runHermesGatewayRuntimeCleanup({
+      liveGateway: true,
+      unsafeState: ["tmp", "symlink"],
+    });
+    expect(run.result.status).not.toBe(0);
+    expect(run.runtimePidExists).toBe(true);
+    expect(run.runtimeLockExists).toBe(true);
+    expect(run.result.stderr).toContain("Refusing Hermes cross-UID state repair");
+    expect(run.result.stderr).toContain("/tmp is a symlink");
   });
 });
 

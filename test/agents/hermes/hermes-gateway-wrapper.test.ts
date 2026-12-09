@@ -126,6 +126,14 @@ raise SystemExit(0)
     expect(run.realEnv.SQLITE_TMPDIR).toBe("/sandbox/.hermes/tmp");
   });
 
+  it("defaults empty SQLITE_TMPDIR to the managed Hermes tmp directory (#14800)", () => {
+    const run = runWrapper(["gateway", "run"], { SQLITE_TMPDIR: "" });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.realInvoked).toBe(true);
+    expect(run.realEnv.SQLITE_TMPDIR).toBe("/sandbox/.hermes/tmp");
+  });
+
   it("preserves native plugin and package-manager controls for gateway execution (#11766)", () => {
     const run = runWrapper(["gateway", "run"], {
       HERMES_LAZY_INSTALL_TARGET: "/sandbox/custom-lazy-packages",
