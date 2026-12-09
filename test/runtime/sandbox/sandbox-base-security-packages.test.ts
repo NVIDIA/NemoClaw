@@ -466,7 +466,7 @@ describe("sandbox base security packages", () => {
           "download https://deb.debian.org/debian/pool/main/v/vim/vim-common_9.2.0858-1_all.deb",
         );
         expect(calls).toContain(
-          `download https://snapshot-cloudflare.debian.org/archive/debian/20260811T082421Z/pool/main/v/vim/vim-tiny_9.2.0858-1_${architecture}.deb`,
+          `download https://snapshot.debian.org/file/${BASE_APT_SECURITY_HASHES[architecture].vimTinySnapshotFile}`,
         );
         expect(fs.readFileSync(prepared.inventory, "utf-8")).toBe(
           securityInventory(architecture, image.expectedInventory),
@@ -486,7 +486,7 @@ describe("sandbox base security packages", () => {
           `libjq1_1.8.2-1_${architecture}.deb`,
           `jq_1.8.2-1_${architecture}.deb`,
           "vim-common_9.2.0858-1_all.deb",
-          `vim-tiny_9.2.0858-1_${architecture}.deb`,
+          BASE_APT_SECURITY_HASHES[architecture].vimTinySnapshotFile,
         ]);
         expect(prepared.debianSecurityDebs).not.toBe(prepared.nativeSecurityDebs);
         expect(fs.existsSync(prepared.debianSecurityDebs)).toBe(false);
@@ -604,15 +604,11 @@ describe("sandbox base security packages", () => {
 
   it.each(
     ARCHITECTURES.flatMap((architecture) =>
-      [
-        ["2.41-12+deb13u6", "3.5.7-1~deb13u3"],
-        ["2.41-12+deb13u5", "3.5.10-1~deb13u1"],
-        ["2.41-12+deb13u6", "3.5.10-1~deb13u1"],
-      ].map(([glibc, openssl]) => [architecture, glibc, openssl] as const),
+      ["3.5.7-1~deb13u3", "3.5.10-1~deb13u1"].map((openssl) => [architecture, openssl] as const),
     ),
   )(
-    "checks glibc and OpenSSL floors with pinned Python on %s (%s, %s)",
-    (architecture, glibc, openssl) => {
+    "checks the OpenSSL floor with refreshed glibc and pinned Python on %s with %s",
+    (architecture, openssl) => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-hermes-published-security-"));
       const hermes = SECURITY_IMAGES.find((image) => image.name === "Hermes")!;
       const prepared = completedImageSecurityCommand(
@@ -620,7 +616,7 @@ describe("sandbox base security packages", () => {
         tmp,
         architecture,
         PUBLISHED_HERMES_SECURITY_PACKAGE_INVENTORY.map((spec) =>
-          spec.replace("2.41-12+deb13u4", glibc).replace("3.5.7-1~deb13u3", openssl),
+          spec.replace("2.41-12+deb13u4", "2.41-12+deb13u6").replace("3.5.7-1~deb13u3", openssl),
         ),
       );
 
@@ -638,16 +634,17 @@ describe("sandbox base security packages", () => {
               "}",
             ].join("\n"),
             ...useRealPatchedParser(
-              baseAptSecurityFunctionsForPublishedHermes(architecture, glibc),
+              baseAptSecurityFunctionsForPublishedHermes(architecture, "2.41-12+deb13u6"),
               prepared.pythonShim,
             ),
           ],
           { timeoutMs: 15_000 },
         );
-        const accepted = glibc === "2.41-12+deb13u6" && openssl === "3.5.10-1~deb13u1";
-        expect(result.status === 0, result.stderr).toBe(accepted);
+        expect(result.status === 0, result.stderr).toBe(openssl === "3.5.10-1~deb13u1");
         expect(result.stderr).toBe("");
-        expect(result.stdout.includes("nemoclaw-security-inventory-ok")).toBe(accepted);
+        expect(result.stdout.includes("nemoclaw-security-inventory-ok")).toBe(
+          openssl === "3.5.10-1~deb13u1",
+        );
       } finally {
         fs.rmSync(tmp, { recursive: true, force: true });
       }

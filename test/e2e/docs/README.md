@@ -310,7 +310,7 @@ npm run test:e2e-phases:check
 npm run test:runtime-audit -- e2e-artifacts/run-1 e2e-artifacts/run-2
 ```
 
-After an eligible `E2E main` push workflow completes, `E2E / Main Retry Evidence` records its conclusion and source-attempt evidence.
+After an eligible `E2E main` or `E2E v0` push workflow completes, `E2E / Main Retry Evidence` records its conclusion and source-attempt evidence.
 It does not request a broad failed-job or workflow rerun.
 An E2E test can retry an external operation only through its checked-in bounded policy.
 The observer records `passed-first-attempt`, `passed-after-retry`, `failed-no-retry`, or `ignored`.
@@ -322,7 +322,28 @@ attempt. The artifact contains one `attempts` entry for each source attempt thro
 N. `totalRunnerMinutes` is the sum across those entries. If evaluation or file
 creation fails, the upload step warns that the file is missing and publishes no
 evidence artifact. The observer ignores manual PR runs and a run
-superseded by a newer `main` push.
+superseded by a newer push on the same source branch.
+
+The application now lives on `v0`; `main` identities are retained for historical evidence.
+Native qualification binds the dispatch ref, current PR base branch, producer run, and
+every receipt to the same branch and immutable base commit. For a `v0` consumer, base-image
+publication may use workflow metadata marked `deleted` because the workflow is absent
+from the new default branch. Both `v0` publications and eligible historical `main`
+publications remain selectable in ordinary push verification and historical lookup.
+Commit ancestry determines proximity before the `v0` preference breaks a tie.
+This metadata exception does not apply to a `main` consumer or disabled workflows.
+llama.cpp publication uses a `v0` signing identity,
+while historical `main` signatures remain verifiable.
+Ordinary `v0` push E2E also accepts this metadata state while retaining publisher-job,
+run-provenance, and whole-workflow success checks. It does not select only completed
+successful runs before verification, so a newer failed publication cannot be hidden.
+
+GitHub schedules `workflow_run` controllers from the repository default branch (`v1`
+after the migration). Updating `v0` alone does not deploy those controllers on `v1`.
+Maintainers must deploy them there before automatic review-admission refresh, retry
+evidence, or hosted-runner recovery can run. Protected runner and environment rules must
+also permit the trusted `v0` workflow. The Launchable image producer belongs to
+`brevdev/nemoclaw-image` and still uses that repository's `main` branch.
 
 During fixture teardown, every passing or failing live test writes
 `test-progress.json` beside its other target artifacts. The runtime audit
@@ -467,15 +488,15 @@ test/e2e/
   families and canonical `e2e.yaml` jobs; it does not dispatch E2E.
 
 - `.github/workflows/e2e.yaml` compares the before and candidate commits on each
-  push to `main`, then selects the catalogue targets and retained workflow jobs
+  push to `main` or `v0`, then selects the catalogue targets and retained workflow jobs
   that own the changed files.
   Runner, credential, evidence, and cleanup requirements remain job-specific.
-  A maintainer can also dispatch the trusted `main` workflow against the latest
+  A maintainer can also dispatch the trusted base-branch workflow against the latest
   commit from an open PR whose source branch is in `NVIDIA/NemoClaw`. The manual path validates the actor,
   PR number, PR source repository, candidate commit SHA, base commit SHA,
   workflow SHA, review reason, and allowed jobs, targets, and Launchable
   combination before candidate checkout.
-  A trusted `main` native runtime producer run requires the executing workflow
+  A trusted native runtime producer run requires its branch to match the PR base branch and its executing workflow
   commit and `workflow_sha` input to equal the PR-recorded base commit.
   The producer accepts only a same-repository PR and the first workflow attempt.
   The host-side preparation step receives the long-lived `NVIDIA_API_KEY`

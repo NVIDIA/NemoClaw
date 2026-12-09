@@ -22,10 +22,10 @@ if [[ ! "$EXPECTED_RELEASE_TAG_OBJECT" =~ ^[0-9a-f]{40}$ ]]; then
   fail "EXPECTED_RELEASE_TAG_OBJECT must be the GitHub-verified tag object SHA"
 fi
 
-# Force-refresh remote main and tags so local stale tags cannot influence the
+# Force-refresh remote v0 (the release branch since the v1 cutover) and tags so local stale tags cannot influence the
 # release-order, reachability, or annotated-tag checks.
 git fetch --force "$REMOTE_NAME" \
-  "+refs/heads/main:refs/remotes/${REMOTE_NAME}/main" \
+  "+refs/heads/v0:refs/remotes/${REMOTE_NAME}/v0" \
   "+refs/tags/*:refs/tags/*"
 
 if [[ "$(git cat-file -t "refs/tags/$RELEASE_TAG" 2>/dev/null || true)" != "tag" ]]; then
@@ -38,7 +38,7 @@ if [[ "$release_tag_object" != "$EXPECTED_RELEASE_TAG_OBJECT" ]]; then
 fi
 
 release_commit="$(git rev-parse "${RELEASE_TAG}^{commit}")"
-main_ref="refs/remotes/${REMOTE_NAME}/main"
+main_ref="refs/remotes/${REMOTE_NAME}/v0"
 main_commit="$(git rev-parse "$main_ref")"
 
 if ! git merge-base --is-ancestor "$release_commit" "$main_commit"; then
@@ -67,12 +67,12 @@ if ! main_remote_semver_tags="$(
       ' "$main_commit" \
     | sort -Vr
 )"; then
-  fail "Could not read remote semver tags in main history"
+  fail "Could not read remote semver tags in v0 history"
 fi
-remote_main="$(git ls-remote --heads "$REMOTE_NAME" refs/heads/main)" \
-  || fail "Could not recheck remote main"
-[[ "$remote_main" == "$main_commit"$'\trefs/heads/main' ]] \
-  || fail "Remote main changed while reading release tags; retry with a fresh snapshot"
+remote_main="$(git ls-remote --heads "$REMOTE_NAME" refs/heads/v0)" \
+  || fail "Could not recheck remote v0"
+[[ "$remote_main" == "$main_commit"$'\trefs/heads/v0' ]] \
+  || fail "Remote v0 changed while reading release tags; retry with a fresh snapshot"
 IFS= read -r latest_remote_semver <<<"$main_remote_semver_tags"
 
 if [[ -z "$latest_remote_semver" ]]; then
@@ -120,7 +120,7 @@ fi
   echo "- Release tag: \`$RELEASE_TAG\`"
   echo "- Release tag object: \`$release_tag_object\`"
   echo "- Release commit: \`$release_commit\`"
-  echo "- Remote main: \`$main_commit\`"
+  echo "- Remote v0: \`$main_commit\`"
   echo "- Latest remote semver: \`$latest_remote_semver\`"
   echo "- Previous latest object: \`${latest_object:-none}\`"
   echo "- Previous latest commit: \`${latest_commit:-none}\`"

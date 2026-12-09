@@ -18,6 +18,7 @@ import type * as OnboardSession from "../../../state/onboard-session";
 import { resolveNemoclawStateGatewayPort } from "../../../state/paths";
 import type * as Registry from "../../../state/registry";
 import { listNativeLocalProviderAuthorities } from "../../../state/registry/native-local-provider-authority";
+import { getSandboxBackupDirectory } from "../../../state/sandbox";
 import {
   classifySandboxInferenceRouteReservation,
   isRouteOnlySandboxReservation,
@@ -68,7 +69,7 @@ function requireOwnedRuntime(
   ) {
     refuseRecovery(
       record.sandboxName,
-      "the owning Docker runtime on the original default daemon could not be established",
+      `the owning Docker runtime on the original default daemon could not be established because runtime-ownership evidence is missing or inconsistent. Recovery cannot safely continue. Keep existing backups in ${getSandboxBackupDirectory(record.sandboxName, record.gatewayPort)} and the recovery records; do not delete them or recreate runtime markers to bypass this check`,
     );
   }
   if (

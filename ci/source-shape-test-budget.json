@@ -2,13 +2,18 @@
   "maxSourceShapeCases": 0,
   "sourceShapeContractExceptions": [
     {
-      "file": "test/generation/post-merge-docs-v1.test.ts",
-      "test": "validates the candidate before review and publishes only the reviewed patch",
+      "file": "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
+      "test": "subscribes only to completed platform-evidence runs (#7140)",
       "category": "security"
     },
     {
-      "file": "test/generation/post-merge-docs-v1.test.ts",
-      "test": "runs v1 code only in the job without the inference credential",
+      "file": "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
+      "test": "is a dispatch-only trusted-main collector with least-privilege permissions",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
+      "test": "compiles the matrix only from authenticated source and repository-owned runner policy",
       "category": "security"
     },
     {

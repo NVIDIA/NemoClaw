@@ -17,7 +17,7 @@ export interface NativeRuntimeQualificationProtectedRun {
   readonly pullRequestNumber: number;
   readonly candidateRepository: string;
   readonly headSha: string;
-  readonly baseRef: "main";
+  readonly baseRef: "main" | "v0";
   readonly baseSha: string;
   readonly runId: number;
   readonly attempt: number;
