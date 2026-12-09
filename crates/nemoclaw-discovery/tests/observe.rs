@@ -2,18 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 #![cfg(unix)]
 use crate::transport;
-use nemoclaw_discovery::{Direct, observe};
-use nemoclaw_sdk::{
-    CancellationToken, EnvironmentSecrets, Error, ObservationError, Secrets,
-    config::{ComputeDriver, InferenceApi},
-    discovery::{
-        CredentialRequest, DiscoveryObservation, DiscoveryQuery, DiscoveryRequest, FabricRequest,
-        HardwareRequest, ObservationStatus,
-    },
-    fabric_capabilities::{FabricRequirements, Support},
-    inference_discovery::EndpointRequest,
+use nemoclaw_backend::{EnvironmentSecrets, Error, ObservationError, Secrets};
+use nemoclaw_discovery::{
+    CredentialRequest, Direct, DiscoveryObservation, DiscoveryQuery, DiscoveryRequest,
+    EndpointRequest, FabricRequest, GatewayRequest, HardwareRequest, ObservationStatus, observe,
 };
+use nemoclaw_fabric::capabilities::{FabricRequirements, Support};
+use nemoclaw_openshell::{ComputeDriver, Connection, profile::InferenceApi};
 use serde_json::json;
+use tokio_util::sync::CancellationToken;
 
 /// An arm64 engine holding an amd64 image.
 async fn arm64_engine_with_an_amd64_image() -> transport::Fixture {
@@ -179,4 +176,33 @@ async fn inference_and_credential_queries_are_each_answered_under_their_own_quer
     assert_eq!(missing.status, ObservationStatus::Unavailable);
     let recorded = serde_json::to_string(&(found, missing)).unwrap();
     assert!(!recorded.contains("sk-secret-value"));
+}
+
+#[tokio::test]
+async fn gateway_queries_observe_from_connection_without_leaking_credentials() {
+    let query = DiscoveryQuery::Gateway(GatewayRequest {
+        connection: Connection {
+            endpoint: "http://127.0.0.1:1".into(),
+            credential_env: Some("API_KEY".into()),
+            tls: None,
+        },
+        compute_drivers: vec![ComputeDriver::Docker],
+    });
+    let observed = observe(
+        std::slice::from_ref(&query),
+        &Direct,
+        &FakeSecrets,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let Some(DiscoveryObservation::Gateway(gateway)) = observed.get(&query) else {
+        panic!("the gateway read is recorded under its query");
+    };
+    assert_eq!(gateway.status, ObservationStatus::Unknown);
+    assert!(
+        !serde_json::to_string(gateway)
+            .unwrap()
+            .contains("sk-secret-value")
+    );
 }
