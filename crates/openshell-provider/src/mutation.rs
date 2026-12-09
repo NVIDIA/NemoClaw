@@ -305,10 +305,11 @@ impl OpenShell {
             return Err(ObservationError::BindingMismatch);
         }
         let created = live.is_none();
+        let mut submitted = None;
         let established = match live {
             Some(row) => {
                 if kind == "provider" {
-                    self.gateway.update_provider(want, &row).await?;
+                    submitted = self.gateway.update_provider(want, &row).await?;
                 }
                 if kind == "sandbox" {
                     self.update_services(want, &row, prior).await?;
@@ -331,7 +332,13 @@ impl OpenShell {
                 row
             }
             None => {
-                let id = self.gateway.create(kind, want).await?;
+                let id = if kind == "provider" {
+                    let (id, registered) = self.gateway.create_provider(want).await?;
+                    submitted = registered;
+                    id
+                } else {
+                    self.gateway.create(kind, want).await?
+                };
                 let mut row = want.clone();
                 row.insert("id".into(), id);
                 if kind == "sandbox" {
@@ -362,10 +369,14 @@ impl OpenShell {
         if kind != "provider" || value(want, crate::credential::REGISTER) != "true" {
             return Ok(settled);
         }
-        // The registration took the value its variable holds; record that
-        // value's digest with it.
+        // Record the digest of the exact credential snapshot submitted to
+        // OpenShell, and only after readback confirms the acknowledged
+        // registration.
         Ok(match settled.into_parts() {
-            (Some(mut row), None) => match self.gateway.credential_digest(want).await {
+            (Some(mut row), None) => match submitted
+                .ok_or(ObservationError::Authentication)
+                .and_then(crate::credential::Submitted::digest)
+            {
                 Ok(digest) => {
                     row.insert(crate::credential::CREDENTIAL_DIGEST.into(), digest);
                     Mutation::complete(row)

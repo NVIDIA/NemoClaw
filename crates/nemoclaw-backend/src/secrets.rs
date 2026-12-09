@@ -60,6 +60,9 @@ pub fn resolve_env_or_file(
     reference: &str,
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<String, ObservationError> {
+    if reference.is_empty() {
+        return Err(ObservationError::Authentication);
+    }
     if let Some(value) = lookup(reference).filter(|v| !v.is_empty()) {
         return Ok(value);
     }
@@ -196,6 +199,17 @@ mod tests {
                 "API_KEY",
                 env_map(&[("API_KEY_FILE", oversize.to_str().unwrap())])
             ),
+            Err(ObservationError::Authentication)
+        );
+    }
+
+    #[test]
+    fn empty_reference_never_probes_bare_file_variable() {
+        let dir = TempDir::new();
+        let file = dir.path().join("secret");
+        std::fs::write(&file, "should-not-read\n").unwrap();
+        assert_eq!(
+            resolve_env_or_file("", env_map(&[("_FILE", file.to_str().unwrap())])),
             Err(ObservationError::Authentication)
         );
     }

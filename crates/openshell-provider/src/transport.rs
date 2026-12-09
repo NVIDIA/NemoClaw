@@ -47,13 +47,15 @@ pub(super) trait OpenShellGateway: Send + Sync {
         removing: bool,
     ) -> Result<Option<Row>, ObservationError>;
     async fn create(&self, kind: &str, want: &Row) -> Result<String, ObservationError>;
-    async fn update_provider(&self, want: &Row, live: &Row) -> Result<(), ObservationError>;
-    /// The digest of the credential value a registration takes from the
-    /// variable `want` names, resolved as registering it resolves it.
-    async fn credential_digest(&self, want: &Row) -> Result<String, ObservationError> {
-        let _ = want;
-        Err(ObservationError::Authentication)
-    }
+    async fn create_provider(
+        &self,
+        want: &Row,
+    ) -> Result<(String, Option<crate::credential::Submitted>), ObservationError>;
+    async fn update_provider(
+        &self,
+        want: &Row,
+        live: &Row,
+    ) -> Result<Option<crate::credential::Submitted>, ObservationError>;
     async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError>;
     /// Ask OpenShell to update the bound sandbox's configuration without a
     /// policy, so its policy authority issues the policy again.
@@ -326,23 +328,25 @@ impl OpenShellGateway for ConnectedOpenShellGateway {
     async fn create(&self, kind: &str, want: &Row) -> Result<String, ObservationError> {
         match kind {
             "workspace" => self.create_workspace(want).await,
-            "provider" => self.create_provider(want).await,
             "provider_profile" => self.create_profile(want).await,
             "sandbox" => self.create_sandbox(want).await,
             _ => Err(ObservationError::Query),
         }
     }
 
-    async fn update_provider(&self, want: &Row, live: &Row) -> Result<(), ObservationError> {
-        ConnectedOpenShellGateway::update_provider(self, want, live).await
+    async fn create_provider(
+        &self,
+        want: &Row,
+    ) -> Result<(String, Option<crate::credential::Submitted>), ObservationError> {
+        ConnectedOpenShellGateway::create_provider(self, want).await
     }
 
-    async fn credential_digest(&self, want: &Row) -> Result<String, ObservationError> {
-        let variable = want
-            .get("credential_env")
-            .map(String::as_str)
-            .unwrap_or_default();
-        crate::credential::digest(&self.secrets.resolve(variable)?)
+    async fn update_provider(
+        &self,
+        want: &Row,
+        live: &Row,
+    ) -> Result<Option<crate::credential::Submitted>, ObservationError> {
+        ConnectedOpenShellGateway::update_provider(self, want, live).await
     }
 
     async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError> {
@@ -635,7 +639,18 @@ mod tests {
             Ok("physical".into())
         }
 
-        async fn update_provider(&self, _want: &Row, _live: &Row) -> Result<(), ObservationError> {
+        async fn create_provider(
+            &self,
+            _want: &Row,
+        ) -> Result<(String, Option<crate::credential::Submitted>), ObservationError> {
+            unreachable!()
+        }
+
+        async fn update_provider(
+            &self,
+            _want: &Row,
+            _live: &Row,
+        ) -> Result<Option<crate::credential::Submitted>, ObservationError> {
             unreachable!()
         }
 

@@ -76,7 +76,7 @@ The example authoring TUI saves credential references and never resolves their v
 Authoring and lifecycle operations are separate commands.
 Accepting an authored document does not authorize apply.
 Inspect a secret-free plan before invoking apply.
-For `plan` or `apply`, `--non-interactive` requires credentials supplied via `NAME` or `NAME_FILE` (reading a mounted secret file when `NAME` is unset or empty, with trailing line endings trimmed) and fails instead of prompting when a reference the command requires is unresolved.
+For `plan` or `apply`, `--non-interactive` requires credentials supplied in `NAME` or `NAME_FILE` (reading a mounted secret file when `NAME` is unset or empty, with trailing line endings trimmed) and fails instead of prompting when a reference the command requires is unresolved.
 Plan requires only the gateway, cluster, and image metadata references, so a host without inference or integration credentials can preview a deployment.
 Use `NAME` or `NAME_FILE` references for provider secrets and protected files for gateway TLS keys.
 Configuration export preserves references.
