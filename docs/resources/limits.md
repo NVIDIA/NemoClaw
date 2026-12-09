@@ -90,11 +90,15 @@ The following inference limits apply:
 |---|---|---|
 | Hermes does not reject a managed Ollama window below its 64,000-token minimum. Refer to [sizing the context for Hermes](../agents-inference/inference.md#sizing-the-context-for-hermes). | [NousResearch/hermes-agent#141641](https://github.com/NousResearch/hermes-agent/issues/141641) | [`cb8ef25`][v1-cb8ef25]: Hermes, issue |
 | Native NVIDIA NIM's full tool inventory, default 8K context, general task reliability, cross-host cache restoration, and other model and profile combinations remain unqualified. Use the [bounded BF16 candidate configuration](../agents-inference/models.md#native-nim-candidate). | [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556), [NVIDIA/NeMo-Fabric#679](https://github.com/NVIDIA/NeMo-Fabric/issues/679) | Refer to the [source-specific qualification record](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) |
-| llama.cpp bearer authentication protects inference. Native model inventory and health remain public. A key does not provide inventory confidentiality. | [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556) | Refer to the [source-specific qualification record](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) |
+| llama.cpp bearer authentication protects inference and model inventory (`/models`, `/v1/models`). Native `/health` and `/v1/health` remain public. | [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556) | Refer to the [source-specific qualification record](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) |
 | Model Router. | By design: the deprecated `llm-router` was retired ([#14066](https://github.com/NVIDIA/NemoClaw/issues/14066)); configure Switchyard routing through [Hermes Relay](../agents-inference/agents.md#hermes-relay-tracing) | [`5b83ffc`][v1-5b83ffc]: code, docs |
 | A provider that uses Gemini's native API. Onboarding's Google Gemini preset connects through Gemini's OpenAI-compatible endpoint. | No open issue | [`cb8ef25`][v1-cb8ef25]: code |
 | Guides for named hosted providers such as NVIDIA, OpenAI, Anthropic, OpenRouter and Nous. | No open issue | [`cb8ef25`][v1-cb8ef25]: docs |
 | More than 32 providers attached to one sandbox: OpenShell refuses more, and its inference providers, its web search and each `api` integration count one each. | By design: OpenShell's limit per sandbox | [`cb8ef25`][v1-cb8ef25]: code, OpenShell |
+
+Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
+General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
+Refer to the [recorded scope](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006).
 
 ## Agents and Integrations
 
@@ -108,7 +112,7 @@ The following agent and integration limits apply:
 | Automatic third-party skill acquisition, installation, upgrade, or removal: the [skill configuration](../agents-inference/agents.md#skills-on-a-mounted-volume) loads supplied files. It does not provide a package-management workflow. | Harness-owned. Supply the required files and dependencies | [`e7e1857`][v1-e7e1857]: docs |
 | Agent interfaces are reached by Fabric's P0 conventions. Runtime handles do not report them yet. | [NVIDIA/NeMo-Fabric#565](https://github.com/NVIDIA/NeMo-Fabric/issues/565) | [`1636069`][v1-1636069]: Fabric, issue |
 | Interface tokens that the agent's own tools cannot read, an interface health check, and exposed service URLs for Hermes's dashboard. | [NVIDIA/NeMo-Fabric#566](https://github.com/NVIDIA/NeMo-Fabric/issues/566) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Plugin files: NemoClaw does not download, build, or install plugins. Put the prepared plugin folders on a mounted volume and list them in the harness's `settings.plugins.external`; Fabric's [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/76bde16c40747062001bd6ea5f5d13cadab3d706/docs/integrations/harness/hermes/hermes.mdx#plugins) adapters load them and stop the start when an enabled plugin doesn't load. | No open issue | [`1636069`][v1-1636069]: code, Fabric |
+| Plugin files: NemoClaw does not download, build, or install plugins. Put the prepared plugin folders on a mounted volume and list them in the harness's `settings.plugins.external`; Fabric's [OpenClaw](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/openclaw/openclaw.mdx#plugins) and [Hermes](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/docs/integrations/harness/hermes/hermes.mdx#plugins) adapters load them and stop the start when an enabled plugin doesn't load. | No open issue | [`1636069`][v1-1636069]: code, Fabric |
 | Plugins the agent installs: because NemoClaw keeps each agent's state, a Hermes agent that installs a plugin itself fails its next start with `hermes_plugin_agent_installed_unsupported`, and Fabric's tests do not show an OpenClaw agent's plugin staying usable after a restart or sandbox replacement. | [NVIDIA/NeMo-Fabric#657](https://github.com/NVIDIA/NeMo-Fabric/issues/657) | [`1636069`][v1-1636069]: Fabric, issue |
 | What an attached Hermes terminal and its in-flight turn do when Fabric stops the runtime: Fabric starts and stops the terminal's backend and does not define or test this yet. | [NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656#issuecomment-6971534523) | [`1636069`][v1-1636069]: issue |
 | NemoClaw's invoke path cannot send `acknowledge_recovery`, so after `session_recovery_required` an agent that keeps its state answers only a request sent with `fabric-agent-ctl invoke --request`. Refer to [continue after session_recovery_required](../observability/troubleshooting.md#continuing-after-session_recovery_required). Native interfaces are not affected. | No open issue | [`1636069`][v1-1636069]: code, Fabric |
@@ -169,23 +173,11 @@ The following SDK and provider limits apply:
 | A hosted Rust API reference | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
 | `tofu import`, adoption, and remote state for CLI and SDK deployments | Not supported, as [compatibility](../reference/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
 | [Hand-written HCL](../build-deploy/opentofu-project.md) under Terraform: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and their tests run only under OpenTofu. | [#14725](https://github.com/NVIDIA/NemoClaw/issues/14725) | [`1b5574f`][v1-1b5574f]: code, issue |
-| A guard against lost creation replies in hand-written HCL: only the SDK records the OpenShell and Fabric objects an apply might create. | [#14726](https://github.com/NVIDIA/NemoClaw/issues/14726) | [`1b5574f`][v1-1b5574f]: code, issue |
 | Handing an existing CLI deployment over to hand-written HCL | [#14721](https://github.com/NVIDIA/NemoClaw/issues/14721) | [`1b5574f`][v1-1b5574f]: code, issue |
 
 ## Documentation Site
 
 Select the NemoClaw Agent Configs guide explicitly and match its source revision to the bundle before using hosted instructions.
-The following documentation site limits apply:
-
-| Limit | Issue | Last Verified |
-|---|---|---|
-| Public publication of the combined documentation site, with a check of its legacy routes | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Search and docs MCP scoped to the Agent Configs guides | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Packaged installation of the documentation skill for assistant clients | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-
-Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
-General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
-Refer to the [recorded scope](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006).
 
 [v1-5b83ffc]: https://github.com/NVIDIA/NemoClaw/tree/5b83ffc8e6ae46c4e5eec2466ed847cb223addad
 [v1-cb8ef25]: https://github.com/NVIDIA/NemoClaw/tree/cb8ef25252ffffbca051787adb4711c96ebfcf28

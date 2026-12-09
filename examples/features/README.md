@@ -16,6 +16,8 @@ Build the selected harness images, copy the YAML, replace deployment identity an
 | [inline-inference.yaml](inline-inference.yaml) | Define a provider at its consuming route | One endpoint; one agent uses the inline provider without a shared definition. |
 | [inference-tuning.yaml](inference-tuning.yaml) | Select the Responses API and output-token limit | A compatible Responses endpoint and model; the agent receives the declared limit. |
 | [hermes-auth.yaml](hermes-auth.yaml) | Explicit Hermes API-key authentication | A compatible Nous endpoint and `NOUS_API_KEY`; Hermes uses the declared API-key method. |
+| [mcp.yaml](mcp.yaml) | Connect OpenClaw and Hermes to MCP | Local Docker and an existing unauthenticated Streamable HTTP server; creates a managed gateway. Replace the endpoint and allowed tool name. |
+| [plugins.yaml](plugins.yaml) | Configure bundled and external plugins | Local Docker, OpenClaw and Hermes images, and two prepared, approved volumes; creates a managed gateway. Replace the external plugin IDs and folders. |
 | [explicit-policy.yaml](explicit-policy.yaml) | Declare a sandbox network policy | The named endpoint and executable must match your workload; the sandbox receives the explicit policy. |
 | [web-search.yaml](web-search.yaml) | Share Brave web search across agents | Hermes images and `BRAVE_API_KEY`; two agents receive the shared search integration. Ask a search task to verify tool use. |
 | [application-container.yaml](application-container.yaml) | Run an application beside an agent | Managed Docker gateway, hosted inference, and your own application image exposing `/health`; first deploy the agent, copy its sandbox ID into the application settings, then reapply. |
@@ -23,7 +25,8 @@ Build the selected harness images, copy the YAML, replace deployment identity an
 | [travel-team.yaml](travel-team/travel-team.yaml) | Declare researchers, a scheduler, and a buyer | DGX Spark, managed Ollama, hosted inference, and `NVIDIA_API_KEY`, `BRAVE_API_KEY`, and `BOOKINGS_API_KEY`; six Hermes sandboxes use their declared models and integrations. |
 
 The YAML travel team registers a booking key but does not configure Hermes to send its placeholder.
-Use the [HCL travel team](travel-team/hcl/README.md) for authenticated booking, an enforced tool allowlist, templated instructions, and hand-off schemas.
+Use the [HCL travel team](travel-team/README.md) for authenticated booking, an enforced tool allowlist, templated instructions, and hand-off schemas.
+Its overview compares the single-root and layered layouts.
 Declaring a team does not itself orchestrate its tasks.
 
 The [single-agent travel example](travel/README.md) combines Pi, managed Ollama, travel instructions, and a restricted network policy.
@@ -36,7 +39,7 @@ HCL projects keep their instructions and schemas beside the configuration. Use t
 | Project | Purpose |
 |---|---|
 | [Travel assistant](travel/hcl/main.tf) | One Pi agent with managed Ollama and a travel-site policy |
-| [Travel team](travel-team/hcl/README.md) | Six Hermes roles with explicit policies, booking authentication, instructions, and handoff schemas |
+| [Travel team](travel-team/README.md) | Six Hermes roles with authenticated booking; compare the single-root and module-based HCL layouts |
 | [Kubernetes hosted inference](../platforms/kubernetes/hosted-inference/hosted-nvidia.tf) | OpenClaw and Hermes with hosted inference and persistent storage; refer to the [setup guide](../guides/nemotron-super.md#amd64-kubernetes-with-nvidia-cloud-inference) |
 
 After apply, send explicit requests to each relevant agent and model route.

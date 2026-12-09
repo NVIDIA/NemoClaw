@@ -266,6 +266,7 @@ pub enum RejectableOperation {
     UpdateConfig,
     DeleteProvider,
     DeleteProviderProfile,
+    DeleteWorkspace,
     StopSandbox,
     StartSandbox,
 }
@@ -279,6 +280,7 @@ impl RejectableOperation {
             Self::UpdateConfig => "UpdateConfig",
             Self::DeleteProvider => "DeleteProvider",
             Self::DeleteProviderProfile => "DeleteProviderProfile",
+            Self::DeleteWorkspace => "DeleteWorkspace",
             Self::StopSandbox => "StopSandbox",
             Self::StartSandbox => "StartSandbox",
         }
@@ -333,6 +335,7 @@ mod tests {
             RejectableOperation::CreateSandbox,
             RejectableOperation::DeleteProvider,
             RejectableOperation::DeleteProviderProfile,
+            RejectableOperation::DeleteWorkspace,
         ] {
             for code in [
                 tonic::Code::FailedPrecondition,

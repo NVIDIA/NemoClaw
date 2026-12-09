@@ -31,6 +31,9 @@ OpenTofu executes the graph with its default parallelism.
 The provider implements resource operations against SDK desired-state and observation contracts.
 Pure policy compilation stays in SDK configuration; OpenShell transport and mutation code belong to the provider.
 
+Provider crates (`nemoclaw-provider`, `openshell-provider`, and `fabric-provider`), `nemoclaw-discovery`, and the crates below them (`nemoclaw-backend`, `nemoclaw-tofu`, `nemoclaw-docker`, `nemoclaw-openshell`, `nemoclaw-fabric`, and `nemoclaw-runtime`) must not depend on `nemoclaw-sdk`; their `dev-dependencies` may.
+The SDK and providers meet at the lower crates and resource schemas instead of linking the SDK into provider binaries, and [`provider_dependencies.rs`](../../crates/nemoclaw-build/tests/provider_dependencies.rs) rejects new normal dependency paths to `nemoclaw-sdk` while existing paths are removed.
+
 The [provider reference](../../docs/reference/provider.md) owns resource-specific contracts and protocol details.
 Implementation starts at [Deployment](../../crates/nemoclaw-sdk/src/deployment/mod.rs), [graph compilation](../../crates/nemoclaw-sdk/src/compile.rs), and [backend contracts](../../crates/nemoclaw-backend/src/contract.rs).
 
@@ -232,7 +235,8 @@ A mutation can return an established binding together with an error; the caller 
 Automatic rollback could destroy useful data or repeat an operation whose response was lost.
 
 Before an apply, the SDK records the OpenShell and Fabric targets it may create or replace; OpenTofu saves every other resource's ID.
-A lost creation response can leave an object outside OpenTofu state, so retries must retain those targets' original configuration until reconciliation succeeds.
+Each OpenShell create carries a request ID, with which OpenShell runs the create at most once, so the provider sends a create whose response is lost again and records the object the first attempt created.
+A create that OpenShell never confirms, because the gateway does not answer within the provider's retry window or OpenTofu stops during the create, and a Fabric start whose response is lost can still leave an object outside OpenTofu state, so retries must retain those targets' original configuration until reconciliation succeeds.
 Unrelated settings can change, and retries preserve earlier pending targets.
 When an apply fails, the SDK forgets the targets it added that OpenTofu never started, because a failure stops OpenTofu before the resources that depend on it.
 

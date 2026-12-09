@@ -73,13 +73,19 @@ run "observe" {
     error_message = "The team does not register two models, web search, and the booking service."
   }
 
-  # Everyone has one model; researchers also search, and the buyer reaches
-  # the booking service.
+  # Everyone has one model: researchers the local one, which they share, and
+  # the scheduler and buyer the hosted one. Researchers also search, and the
+  # buyer reaches the booking service.
   assert {
-    condition = { for role, agent in output.agents : role => length(agent.providers) } == {
-      flights = 2, stays = 2, transport = 2, attractions = 2, scheduler = 1, buyer = 2
+    condition = { for role, agent in output.agents : role => join(" ", sort(agent.providers)) } == {
+      flights     = "local research"
+      stays       = "local research"
+      transport   = "local research"
+      attractions = "local research"
+      scheduler   = "frontier"
+      buyer       = "bookings frontier"
     }
-    error_message = "A role does not attach exactly its registrations."
+    error_message = "A role does not attach exactly its model's registration and its tools' registrations."
   }
 
   # The booking profile owns the buyer's MCP endpoint. An overlapping sandbox

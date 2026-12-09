@@ -24,7 +24,8 @@ pub(super) fn unavailable(gateway: &crate::config::Gateway) -> Option<&'static s
                     cluster.authentication.profile
                         == crate::config::KubernetesAuthenticationProfile::Development
                 })
-                .then_some("the development authentication profile is for isolated testing; only NemoClaw gets its tokens");
+                .then_some("the development authentication profile is for isolated testing; only NemoClaw gets its tokens")
+                .or(gateway.endpoint().is_none().then_some("the gateway is not published; add expose to the YAML to use nemoclaw osh"));
         }
         crate::config::Gateway::External(external) => {
             external.credential.is_some() && external.oidc.is_none()
