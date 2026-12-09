@@ -20,8 +20,8 @@ import {
   MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES,
   type ManagedStartupProfile,
   readStoredManagedStartupProfileMetadata,
+  readStoredWorkloadProfile,
 } from "./managed-startup/profile";
-import { readStoredWorkloadProfile } from "./managed-startup/stored-profile";
 import { readManagedWorkloadAuthority } from "./workload/authority";
 
 const TEAMS_RENDER_IDENTITY = {

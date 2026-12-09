@@ -12,6 +12,7 @@ import {
   validateSwitchyardProviderBindings,
 } from "../../hermes-switchyard-routing.ts";
 import { listMessagingCredentialEnvAssignments } from "../../messaging/channels/metadata.ts";
+import { upgradeLegacyTeamsOpenClawWebhookRender } from "../../messaging/channels/teams/contract.ts";
 import { authorizeMessagingManagedStartupFields } from "../../messaging/managed-startup-placeholders.ts";
 import { isValidDcodeUpstreamProvider } from "./dcode-upstream-provider.ts";
 
@@ -2387,8 +2388,7 @@ function migrateDecodedManagedStartupProfile(value: unknown): ManagedStartupProf
   };
 }
 
-/** Sorted-key JSON normal form shared by the profile transport and legacy receipt readers. */
-export function canonicalizeJson(value: unknown): unknown {
+function canonicalizeJson(value: unknown): unknown {
   if (Array.isArray(value)) return mapArrayByIndex(value, (item) => canonicalizeJson(item));
   if (!isPlainObject(value)) return value;
   const result: Record<string, unknown> = {};
@@ -2483,6 +2483,75 @@ export function readStoredManagedStartupProfileMetadata(encoded: string): {
     agent: profile.agent,
     corporateCaBundleSha256: profile.corporateCa.bundleSha256,
   };
+}
+
+export interface StoredManagedStartupProfile {
+  /** The profile as stored, or its current-form equivalent when the stored form was old. */
+  readonly encodedProfile: string;
+  readonly agent: ManagedStartupAgent;
+  readonly corporateCaBundleSha256: string | null;
+}
+
+/**
+ * Re-encode a canonical stored profile with its pre-2026.10.5 Teams render
+ * converted, or return null. Kept separate from `decodeManagedStartupProfileValue`
+ * so the bundled managed-startup runtime stays strict and byte-identical.
+ */
+function upgradeStoredTeamsRender(encoded: string): string | null {
+  if (
+    typeof encoded !== "string" ||
+    encoded.length === 0 ||
+    encoded.length > MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES
+  ) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  const encodeCanonical = (value: unknown): string =>
+    Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8").toString("base64url");
+  if (encodeCanonical(parsed) !== encoded) return null;
+  if (
+    !isPlainObject(parsed) ||
+    !isPlainObject(parsed.messaging) ||
+    !isPlainObject(parsed.messaging.plan) ||
+    !Array.isArray(parsed.messaging.plan.agentRender)
+  ) {
+    return null;
+  }
+  let upgraded = false;
+  parsed.messaging.plan.agentRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
+    const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
+    if (converted === null) return entry;
+    upgraded = true;
+    return converted;
+  });
+  return upgraded ? encodeCanonical(parsed) : null;
+}
+
+/**
+ * Read a stored workload receipt's startup profile, including a Teams profile
+ * recorded before OpenClaw 2026.10.5.
+ *
+ * That profile is converted to the current form before it is validated, and
+ * the converted encoding is returned so the receipt can carry it. The strict
+ * startup decoder stays unchanged. Every other failure keeps its original error.
+ */
+export function readStoredWorkloadProfile(encoded: string): StoredManagedStartupProfile {
+  try {
+    return { encodedProfile: encoded, ...readStoredManagedStartupProfileMetadata(encoded) };
+  } catch (error) {
+    const upgraded = upgradeStoredTeamsRender(encoded);
+    if (upgraded === null) throw error;
+    try {
+      return { encodedProfile: upgraded, ...readStoredManagedStartupProfileMetadata(upgraded) };
+    } catch {
+      throw error;
+    }
+  }
 }
 
 /** SHA-256 over canonical decoded JSON, independent of object key insertion order. */

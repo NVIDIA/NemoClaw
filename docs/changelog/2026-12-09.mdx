@@ -1,0 +1,15 @@
+{/*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/}
+
+## v0.0.148
+
+NemoClaw v0.0.148 restores registry loading for sandboxes whose Microsoft Teams channel was added before OpenClaw 2026.10.5.
+
+### Onboarding and Recovery
+
+- Upgrades convert the canonical pre-OpenClaw 2026.10.5 Microsoft Teams webhook render (`webhook: { path, port }`) in stored workload receipts to the current form (`webhook: { path }` with `legacyWebhook: { port }`) during receipt loading.
+  `nemoclaw list`, `status`, and pre-upgrade backups load those sandboxes without manual registry edits.
+  Malformed, noncanonical, digest-mismatched, or otherwise unsupported stored profiles remain rejected.
+  Related change: [PR #15200](https://github.com/NVIDIA/NemoClaw/pull/15200).

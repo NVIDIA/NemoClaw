@@ -8,8 +8,8 @@ import { MANAGED_IMAGE_REPOSITORIES } from "../../onboard/managed-image/contract
 import {
   MANAGED_STARTUP_PROFILE_MAX_BYTES,
   MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES,
+  readStoredWorkloadProfile,
 } from "../../onboard/managed-startup/profile";
-import { readStoredWorkloadProfile } from "../../onboard/managed-startup/stored-profile";
 import { parseNativeArtifactWorkloadReceiptV1 } from "../../onboard/workload/native-artifact";
 import type { SandboxWorkloadReceipt } from "./types";
 
