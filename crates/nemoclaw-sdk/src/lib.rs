@@ -53,7 +53,6 @@ pub fn documentation_url(path: &str) -> String {
 }
 pub use nemoclaw_backend::{EnvironmentSecrets, Secrets, resolve_env_or_file};
 pub use nemoclaw_tofu::shape as hcl_schema;
-mod gateway_observation;
 #[doc(hidden)]
 pub mod services;
 mod state;
@@ -77,7 +76,7 @@ pub mod telemetry;
 
 pub mod kubernetes;
 
-pub mod hardware_discovery;
+pub use nemoclaw_discovery::hardware as hardware_discovery;
 
 mod tofu_ui;
 
@@ -91,6 +90,5 @@ pub mod discovery;
 
 mod discovery_graph;
 
-mod inference_catalog;
 /// Read-only inference metadata and direct credential availability.
 pub mod inference_discovery;

@@ -19,7 +19,10 @@ pub use observation::{
     Binding, Bound, CREATED_NOTHING_SUMMARY, Observation, ObservationError, ObservationStatus,
     refresh,
 };
-pub use secrets::{EnvironmentSecrets, Secrets, resolve_env_or_file};
+pub use secrets::{
+    ENV_VAR_PATTERN, EnvironmentSecrets, RESERVED_KUBERNETES_STATE_ENV,
+    RESERVED_SECRET_ENV_PREFIXES, Secrets, resolve_env_or_file, validate_secret_reference,
+};
 
 /// Names the directory, in the deployment's private state, where providers
 /// keep a backend's own message about a failed operation. Only the SDK sets

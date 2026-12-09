@@ -3006,15 +3006,22 @@ name = "nemoclaw-discovery"
 version = "0.1.0"
 dependencies = [
  "bollard",
+ "bollard-stubs",
  "futures-util",
+ "nemoclaw-backend",
  "nemoclaw-docker",
  "nemoclaw-fabric",
  "nemoclaw-openshell",
- "nemoclaw-sdk",
+ "rcgen",
+ "reqwest 0.13.5",
+ "rustls",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "tokio",
+ "tokio-util",
+ "url",
 ]
 
 [[package]]
@@ -3241,6 +3248,7 @@ dependencies = [
  "kube 4.2.0",
  "nemo-fabric-core",
  "nemoclaw-backend",
+ "nemoclaw-discovery",
  "nemoclaw-docker",
  "nemoclaw-fabric",
  "nemoclaw-openshell",
@@ -3252,7 +3260,6 @@ dependencies = [
  "process-wrap",
  "rcgen",
  "regex",
- "reqwest 0.13.5",
  "ring",
  "rustls",
  "schemars",
