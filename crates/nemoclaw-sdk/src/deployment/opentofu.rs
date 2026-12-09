@@ -567,14 +567,33 @@ fn provider_dir_matches(installed: &Path, bundle_dir: &Path, entries: &[(&str, &
             return false;
         }
         entries.iter().all(|(rel, digest)| {
-            crate::bundle::hash_file(&installed.join(rel))
-                .ok()
-                .as_deref()
-                == Some(*digest)
+            let installed_file = installed.join(rel);
+            let bundle_file = bundle_dir.join(rel);
+            provider_file_runnable(&installed_file, &bundle_file)
+                && crate::bundle::hash_file(&installed_file).ok().as_deref() == Some(*digest)
         })
     } else {
         false
     }
+}
+
+#[cfg(unix)]
+fn provider_file_runnable(installed_file: &Path, bundle_file: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (Ok(installed_meta), Ok(bundle_meta)) = (
+        fs::symlink_metadata(installed_file),
+        fs::symlink_metadata(bundle_file),
+    ) else {
+        return false;
+    };
+    let bundle_exec = bundle_meta.permissions().mode() & 0o111 != 0;
+    !bundle_exec || installed_meta.permissions().mode() & 0o100 != 0
+}
+
+#[cfg(not(unix))]
+fn provider_file_runnable(_installed_file: &Path, _bundle_file: &Path) -> bool {
+    true
 }
 
 /// Collect relative paths of all regular files beneath `root`, using `/`
@@ -620,11 +639,13 @@ fn parse_lockfile(text: &str) -> Option<BTreeMap<String, LockedProvider>> {
         InProvider {
             source: String,
             version: Option<String>,
+            constraints: Option<String>,
             hashes: Option<Vec<String>>,
         },
         InHashes {
             source: String,
             version: Option<String>,
+            constraints: Option<String>,
             hashes: Vec<String>,
         },
     }
@@ -651,18 +672,24 @@ fn parse_lockfile(text: &str) -> Option<BTreeMap<String, LockedProvider>> {
                 State::InProvider {
                     source: source.to_owned(),
                     version: None,
+                    constraints: None,
                     hashes: None,
                 }
             }
             State::InProvider {
                 source,
                 mut version,
+                mut constraints,
                 mut hashes,
             } => {
                 if line == "}" {
                     let version = version?;
                     let hashes = hashes?;
-                    if hashes.is_empty() {
+                    if hashes.is_empty()
+                        || constraints
+                            .as_deref()
+                            .is_some_and(|c| c.strip_prefix("= ") != Some(version.as_str()))
+                    {
                         return None;
                     }
                     providers.insert(source, LockedProvider { version, hashes });
@@ -679,14 +706,19 @@ fn parse_lockfile(text: &str) -> Option<BTreeMap<String, LockedProvider>> {
                             State::InProvider {
                                 source,
                                 version,
+                                constraints,
                                 hashes,
                             }
                         }
                         "constraints" => {
-                            parse_quoted(value)?;
+                            if constraints.is_some() {
+                                return None;
+                            }
+                            constraints = Some(parse_quoted(value)?.to_owned());
                             State::InProvider {
                                 source,
                                 version,
+                                constraints,
                                 hashes,
                             }
                         }
@@ -707,12 +739,14 @@ fn parse_lockfile(text: &str) -> Option<BTreeMap<String, LockedProvider>> {
                                 State::InProvider {
                                     source,
                                     version,
+                                    constraints,
                                     hashes,
                                 }
                             } else if rest.is_empty() {
                                 State::InHashes {
                                     source,
                                     version,
+                                    constraints,
                                     hashes: Vec::new(),
                                 }
                             } else {
@@ -726,12 +760,14 @@ fn parse_lockfile(text: &str) -> Option<BTreeMap<String, LockedProvider>> {
             State::InHashes {
                 source,
                 version,
+                constraints,
                 mut hashes,
             } => {
                 if line == "]" {
                     State::InProvider {
                         source,
                         version,
+                        constraints,
                         hashes: Some(hashes),
                     }
                 } else {
@@ -740,6 +776,7 @@ fn parse_lockfile(text: &str) -> Option<BTreeMap<String, LockedProvider>> {
                     State::InHashes {
                         source,
                         version,
+                        constraints,
                         hashes,
                     }
                 }
@@ -812,10 +849,13 @@ provider "registry.opentofu.org/hashicorp/helm" {
             }
         );
 
-        // Reject duplicate provider blocks, unknown attributes, empty hashes, and unclosed blocks.
+        // Reject duplicate provider blocks, unknown attributes, invalid or duplicate constraints, empty hashes, and unclosed blocks.
         for bad in [
             "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  hashes = [\"h1:x\"]\n}\nprovider \"a/b/c\" {\n  version = \"1.0.0\"\n  hashes = [\"h1:x\"]\n}\n",
             "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  unknown = \"x\"\n  hashes = [\"h1:x\"]\n}\n",
+            "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  constraints = \"invalid\"\n  hashes = [\"h1:x\"]\n}\n",
+            "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  constraints = \"= 2.0.0\"\n  hashes = [\"h1:x\"]\n}\n",
+            "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  constraints = \"= 1.0.0\"\n  constraints = \"= 1.0.0\"\n  hashes = [\"h1:x\"]\n}\n",
             "provider \"a/b/c\" {\n  version = \"1.0.0\"\n  hashes = []\n}\n",
             "provider \"a/b/c\" {\n  version = \"1.0.0\"\n",
         ] {

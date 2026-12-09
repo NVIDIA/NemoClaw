@@ -1999,10 +1999,13 @@ async fn initialize_reuses_verified_bundle_providers_and_reinitializes_when_bund
     let log_path = root.path().join("init.log");
 
     let write_provider = |base: &Path, source: &str, version: &str, name: &str, content: &[u8]| {
+        use std::os::unix::fs::PermissionsExt as _;
+
         let rel = format!("providers/{source}/{version}/{platform}/{name}");
         let path = base.join(&rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, content).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         let digest = crate::bundle::hash_file(&path).unwrap();
         let summary = format!("{digest}  {name}\n");
         let h1 = format!(
@@ -2221,37 +2224,68 @@ async fn initialize_reuses_verified_bundle_providers_and_reinitializes_when_bund
         "symlink to another directory must trigger tofu init"
     );
 
-    // 8. Copied directory (non-symlink) skips `tofu init` when bytes match, and
-    // triggers `tofu init` when any copied binary is modified.
+    // 8. Copied directory (non-symlink) skips `tofu init` when bytes and
+    // execute permission match, and triggers `tofu init` when execute
+    // permission is lost or any copied binary is modified.
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        install_symlinks(&signed_h1, Some(&beta_h1));
+        fs::remove_file(&installed_alpha).unwrap();
+        fs::create_dir_all(&installed_alpha).unwrap();
+        let copied_alpha = installed_alpha.join("terraform-provider-openshell_v0.1.0");
+        fs::write(&copied_alpha, b"alpha-v1-signed").unwrap();
+        fs::set_permissions(&copied_alpha, fs::Permissions::from_mode(0o755)).unwrap();
+        deployment
+            .initialize(&signed_bundle, &store, &graph_both, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(
+            init_count(),
+            5,
+            "verified executable copied provider directory should skip tofu init"
+        );
+
+        fs::set_permissions(&copied_alpha, fs::Permissions::from_mode(0o644)).unwrap();
+        deployment
+            .initialize(&signed_bundle, &store, &graph_both, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(
+            init_count(),
+            6,
+            "non-executable copied provider must trigger tofu init"
+        );
+
+        install_symlinks(&signed_h1, Some(&beta_h1));
+        fs::remove_file(&installed_alpha).unwrap();
+        fs::create_dir_all(&installed_alpha).unwrap();
+        fs::write(&copied_alpha, b"tampered").unwrap();
+        fs::set_permissions(&copied_alpha, fs::Permissions::from_mode(0o755)).unwrap();
+        deployment
+            .initialize(&signed_bundle, &store, &graph_both, &cancel)
+            .await
+            .unwrap();
+        assert_eq!(
+            init_count(),
+            7,
+            "tampered copied provider must trigger tofu init"
+        );
+    }
+
+    // 9. Lockfile with invalid constraints triggers `tofu init`.
     install_symlinks(&signed_h1, Some(&beta_h1));
-    fs::remove_file(&installed_alpha).unwrap();
-    fs::create_dir_all(&installed_alpha).unwrap();
-    fs::write(
-        installed_alpha.join("terraform-provider-openshell_v0.1.0"),
-        b"alpha-v1-signed",
-    )
-    .unwrap();
+    let invalid_constraints = fs::read_to_string(state_dir.join(".terraform.lock.hcl"))
+        .unwrap()
+        .replace("constraints = \"= 0.1.0\"", "constraints = \"invalid\"");
+    fs::write(state_dir.join(".terraform.lock.hcl"), invalid_constraints).unwrap();
     deployment
         .initialize(&signed_bundle, &store, &graph_both, &cancel)
         .await
         .unwrap();
     assert_eq!(
         init_count(),
-        5,
-        "verified copied provider directory should skip tofu init"
-    );
-    fs::write(
-        installed_alpha.join("terraform-provider-openshell_v0.1.0"),
-        b"tampered",
-    )
-    .unwrap();
-    deployment
-        .initialize(&signed_bundle, &store, &graph_both, &cancel)
-        .await
-        .unwrap();
-    assert_eq!(
-        init_count(),
-        6,
-        "tampered copied provider must trigger tofu init"
+        8,
+        "invalid lockfile constraints must trigger tofu init"
     );
 }

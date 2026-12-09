@@ -1208,14 +1208,27 @@ async fn admission() {
                 ..Default::default()
             };
             let mut refusing = false;
-            for _ in 0..300 {
-                if let Err(error) = sets.create(&dry_run, &probe).await
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+            loop {
+                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                let request_timeout = remaining.min(Duration::from_secs(5));
+                if let Ok(Err(error)) =
+                    tokio::time::timeout(request_timeout, sets.create(&dry_run, &probe)).await
                     && error.to_string().contains(REFUSAL)
                 {
                     refusing = true;
                     break;
                 }
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                let sleep_for = deadline
+                    .saturating_duration_since(tokio::time::Instant::now())
+                    .min(Duration::from_millis(200));
+                if sleep_for.is_zero() {
+                    break;
+                }
+                tokio::time::sleep(sleep_for).await;
             }
             json!({"refusing": refusing})
         }
