@@ -3545,6 +3545,7 @@ async function restoreNativeSandboxState(
         "trap 'rm -rf -- \"$stage\"' EXIT HUP INT TERM",
         'tar --no-same-owner -xf - -C "$stage"',
         'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
+        'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
         'mkdir -p -- "$stage/.nemoclaw" "$stage/.openclaw/agents/main/sessions" "$stage/.hermes/runtime"',
         'if [ "$keep_dcode_config" = 1 ]; then',
         // The archive may contain standalone symlinks. Never remove a file through one.
@@ -3556,7 +3557,6 @@ async function restoreNativeSandboxState(
         // still contain retired caches; discard them from staging without
         // traversing symlinks so replacement copies remain authoritative.
         'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
-        '  if [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
         '  rm -rf -- "$stage/.openclaw/plugin-runtime-deps" "$stage/.openclaw-data/plugin-runtime-deps"',
         "fi",
         'uid="$(id -u)"',
