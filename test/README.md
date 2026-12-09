@@ -19,7 +19,8 @@ The project globs in `vitest.config.ts` must remain disjoint and exhaustive.
 
 ## Early changed-input validation
 
-Run `npm run test:changed -- --changed=origin/main` to compare the working tree with the PR base.
+Run `npm run test:changed -- --changed=origin/v0` for a PR targeting `v0`.
+For another target branch, replace `origin/v0` with that PR's authenticated base ref.
 The default comparison is `HEAD`; staged, unstaged, deleted, and untracked inputs are included.
 The command runs source and integration projects, including mapped tests for files that Vitest cannot import.
 It reuses `test/helpers/vitest-watch-triggers.ts`; add concrete opaque-input relationships there.
@@ -59,6 +60,27 @@ Rerun affected tests after an edit or hook autofix changes tested behavior.
 When a defect escapes normal controls, record the product cause, detection gap, and smallest durable
 prevention evidence in the issue or pull request. Search a bounded set of sibling paths for the same
 failure class. Fix sibling instances only when they share the cause and fit the current scope.
+
+### Managed npm offline image build
+
+The focused tar remediation tests reject subprocess use in the tar replacement path. The opt-in
+image regression also runs the real remediator in a Docker build step with `--network=none`, using a cached Node 24.22.1 image,
+the reviewed npm 12.2.1 archive, and an installed managed messaging graph. It verifies tar 8.1.0,
+npm/npx startup, repeatability, an unchanged lock, and rejection of tampered tar code before replacement.
+The npm archive is authenticated against the repository lock before extraction.
+
+```bash
+NEMOCLAW_OFFLINE_NPM_TEST_IMAGE='<cached image for the selected architecture>' \
+NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME='<absolute path to the installed messaging graph>' \
+NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE='<absolute path to npm-12.2.1.tgz>' \
+npx vitest run --project integration test/agents/openclaw/openclaw-managed-npm-offline-image.test.ts
+```
+
+The managed-image PR workflow runs this test in both native OpenClaw jobs (`amd64` and `arm64`).
+It uses the cached base image, installs and remediates the locked messaging graph without lifecycle scripts,
+authenticates the npm archive, and removes its temporary fixtures after execution.
+For manual qualification, run once per architecture. Ordinary integration runs skip this Docker test when its inputs are absent.
+It qualifies the remediation build step; the complete managed-image builds remain separate CI gates.
 
 ### Native llama.cpp cancellation on Docker
 

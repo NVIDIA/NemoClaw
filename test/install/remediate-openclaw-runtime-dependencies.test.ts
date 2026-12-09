@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs, {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -13,7 +14,8 @@ import fs, {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { syncBuiltinESMExports } from "node:module";
+import { execFileSync } from "node:child_process";
+import { createRequire, syncBuiltinESMExports } from "node:module";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   interruptMetadataWrite,
@@ -28,6 +30,11 @@ import {
 
 import { OPENCLAW_LEGACY_SECURITY_WORKSPACES } from "../fixtures/openclaw-legacy-security-workspaces";
 import { OPENCLAW_97_WORKSPACE } from "../fixtures/openclaw-2026.9.7-workspace";
+
+import {
+  hashPackageTree,
+  PLUGIN_SECURITY_REPLACEMENTS,
+} from "../../scripts/lib/openclaw-npm-remediation.mts";
 
 const directories: string[] = [];
 function fixture(installedVersion = "8.12.3") {
@@ -79,6 +86,7 @@ function fixture(installedVersion = "8.12.3") {
 }
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   syncBuiltinESMExports();
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
@@ -567,5 +575,108 @@ describe("legacy OpenClaw managed override remediation", () => {
     expect(patched.toString()).toContain("  undici: 8.12.2\n");
     remediateOpenClawRuntimeDependencies(root, { updateLock: true });
     expect(readFileSync(workspace)).toEqual(patched);
+  });
+});
+
+function whatsappRuntimeFixture() {
+  const root = fs.realpathSync(mkdtempSync(join(tmpdir(), "nemoclaw-whatsapp-runtime-")));
+  directories.push(root);
+  const location = "node_modules/@openclaw/whatsapp";
+  const plugin = join(root, location);
+  const consumer = join(plugin, "node_modules/baileys");
+  const ws = join(consumer, "node_modules/ws");
+  mkdirSync(ws, { recursive: true });
+  writeFileSync(
+    join(plugin, "package.json"),
+    JSON.stringify({
+      name: "@openclaw/whatsapp",
+      version: "2026.10.5",
+      dependencies: { baileys: "7.0.0-rc14" },
+    }),
+  );
+  writeFileSync(
+    join(consumer, "package.json"),
+    JSON.stringify({
+      name: "baileys",
+      version: "7.0.0-rc14",
+      dependencies: { ws: "^8.13.0" },
+    }),
+  );
+  const fixtures = join(import.meta.dirname, "../fixtures/npm");
+  execFileSync("tar", [
+    "-xzf",
+    join(fixtures, "ws-8.22.0/ws-8.22.0.tgz"),
+    "--strip-components=1",
+    "-C",
+    ws,
+  ]);
+  const archives = join(root, "archives");
+  mkdirSync(archives);
+  const archive = join(archives, "ws-8.23.0.tgz");
+  copyFileSync(join(fixtures, "ws-8.23.0/ws-8.23.0.tgz"), archive);
+  vi.stubEnv("NEMOCLAW_REVIEWED_NPM_ARCHIVE_DIR", archives);
+  const lockfile = join(root, "package-lock.json");
+  const wsLocation = `${location}/node_modules/baileys/node_modules/ws`;
+  writeFileSync(
+    lockfile,
+    JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        [location]: { version: "2026.10.5", dependencies: { baileys: "7.0.0-rc14" } },
+        [wsLocation]: { version: "8.22.0", inBundle: true },
+      },
+    }),
+  );
+  return { root, plugin, consumer, ws, archive, lockfile, wsLocation };
+}
+
+describe("installed WhatsApp WebSocket remediation", () => {
+  it("updates the private consumer and lock, then verifies an unchanged repeat install", () => {
+    const target = whatsappRuntimeFixture();
+    remediateOpenClawRuntimeDependencies(target.root, { updateLock: true });
+    const consumerRequire = createRequire(join(target.consumer, "package.json"));
+    expect(consumerRequire.resolve("ws/package.json")).toBe(join(target.ws, "package.json"));
+    expect(consumerRequire("ws/package.json").version).toBe("8.23.0");
+    expect(typeof consumerRequire("ws").WebSocketServer).toBe("function");
+    const lock = readFileSync(target.lockfile, "utf8");
+    expect(JSON.parse(lock).packages[target.wsLocation]).toMatchObject({
+      version: "8.23.0",
+      resolved: PLUGIN_SECURITY_REPLACEMENTS.ws.tarball,
+      integrity: PLUGIN_SECURITY_REPLACEMENTS.ws.integrity,
+    });
+    expect(JSON.parse(lock).packages[target.wsLocation].inBundle).toBeUndefined();
+    const tree = hashPackageTree(target.plugin);
+    remediateOpenClawRuntimeDependencies(target.root);
+    expect(readFileSync(target.lockfile, "utf8")).toBe(lock);
+    expect(hashPackageTree(target.plugin)).toBe(tree);
+  });
+
+  it.each(["source", "archive"] as const)(
+    "rejects forged %s bytes without updating the lock or consumer",
+    (corruption) => {
+      const target = whatsappRuntimeFixture();
+      writeFileSync(
+        corruption === "source" ? join(target.ws, "index.js") : target.archive,
+        "unreviewed bytes",
+      );
+      const lock = readFileSync(target.lockfile, "utf8");
+      const tree = hashPackageTree(target.plugin);
+      expect(() => remediateOpenClawRuntimeDependencies(target.root, { updateLock: true })).toThrow(
+        "integrity mismatch",
+      );
+      expect(readFileSync(target.lockfile, "utf8")).toBe(lock);
+      expect(hashPackageTree(target.plugin)).toBe(tree);
+    },
+  );
+
+  it("rejects an unreviewed lock before changing the installed consumer", () => {
+    const target = whatsappRuntimeFixture();
+    const tree = hashPackageTree(target.plugin);
+    const lock = readFileSync(target.lockfile, "utf8");
+    expect(() => remediateOpenClawRuntimeDependencies(target.root)).toThrow(
+      "lock identity has drifted",
+    );
+    expect(readFileSync(target.lockfile, "utf8")).toBe(lock);
+    expect(hashPackageTree(target.plugin)).toBe(tree);
   });
 });

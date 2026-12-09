@@ -12,6 +12,8 @@ import { describe, expect, it, vi } from "vitest";
 import * as installerPins from "../../../scripts/checks/extract-installer-pins.mts";
 import { runCandidateOpenShellCli } from "../../support/candidate-openshell-version-cli";
 import evidence from "../fixtures/openshell-runtime-provenance-v0.1.7.json" with { type: "json" };
+import evidence0111 from "../fixtures/openshell-runtime-provenance-v0.1.11.json" with { type: "json" };
+import evidence0110 from "../fixtures/openshell-runtime-provenance-v0.1.10.json" with { type: "json" };
 import evidence019 from "../fixtures/openshell-runtime-provenance-v0.1.9.json" with { type: "json" };
 import {
   candidateOpenShellVersion,
@@ -28,7 +30,9 @@ const blueprintVersions = [...blueprint.matchAll(/^max_openshell_version: "(\d+\
 assert.equal(blueprintVersions.length, 1, "Expected one blueprint OpenShell pin");
 const pinnedVersion = blueprintVersions[0]![1]!;
 // Independent upstream evidence is the oracle; production must not read this test fixture.
-function expectedRuntimeFromEvidence(release: typeof evidence | typeof evidence019) {
+function expectedRuntimeFromEvidence(
+  release: typeof evidence | typeof evidence019 | typeof evidence0110 | typeof evidence0111,
+) {
   return {
     supervisorImage: release.supervisor.image,
     provenance: {
@@ -75,6 +79,8 @@ describe("candidate OpenShell selection", () => {
       expectedVersion: pinnedVersion,
     },
     { scenario: "reviewed 0.1.7", upgradeVersion: "0.1.7", expectedVersion: "0.1.7" },
+    { scenario: "reviewed 0.1.10", upgradeVersion: "0.1.10", expectedVersion: "0.1.10" },
+    { scenario: "reviewed 0.1.11", upgradeVersion: "0.1.11", expectedVersion: "0.1.11" },
     {
       scenario: "already selected release",
       upgradeVersion: pinnedVersion,
@@ -87,7 +93,11 @@ describe("candidate OpenShell selection", () => {
       const expected =
         expectedVersion === "0.1.7"
           ? expected017Runtime
-          : reviewedOpenShellMcpRuntime(expectedVersion);
+          : expectedVersion === "0.1.10"
+            ? expectedRuntimeFromEvidence(evidence0110)
+            : expectedVersion === "0.1.11"
+              ? expectedRuntimeFromEvidence(evidence0111)
+              : reviewedOpenShellMcpRuntime(expectedVersion);
       expect(actual.selected).toBe(expectedVersion);
       expect(actual.status, actual.diagnostic).toBe(0);
       expect(actual.emitted.version).toBe(expectedVersion);
@@ -282,6 +292,8 @@ describe("reviewed candidate MCP runtime evidence", () => {
   it.each([
     ["0.1.7", evidence],
     ["0.1.9", evidence019],
+    ["0.1.10", evidence0110],
+    ["0.1.11", evidence0111],
   ] as const)(
     "binds OpenShell %s to the reviewed upstream release evidence",
     (version, release) => {
@@ -308,6 +320,18 @@ describe("reviewed candidate MCP runtime evidence", () => {
       ["0.1.7", "openshell-credential-generation-window", "openshell-credential-generation-window"],
       ["0.1.9", "mcp-bridge", "mcp-bridge-deepagents"],
       ["0.1.9", "openshell-credential-generation-window", "openshell-credential-generation-window"],
+      ["0.1.10", "mcp-bridge", "mcp-bridge-deepagents"],
+      [
+        "0.1.10",
+        "openshell-credential-generation-window",
+        "openshell-credential-generation-window",
+      ],
+      ["0.1.11", "mcp-bridge", "mcp-bridge-deepagents"],
+      [
+        "0.1.11",
+        "openshell-credential-generation-window",
+        "openshell-credential-generation-window",
+      ],
     ].flatMap(([version, job, artifact]) => [
       [version, job, artifact, "local"],
       [version, job, artifact, "path"],
@@ -358,6 +382,8 @@ describe("reviewed candidate MCP runtime evidence", () => {
       [binary, job, artifact, "0.1.5", role],
       [binary, job, artifact, "0.1.7", role],
       [binary, job, artifact, "0.1.9", role],
+      [binary, job, artifact, "0.1.10", role],
+      [binary, job, artifact, "0.1.11", role],
     ]),
   )(
     "rejects an altered %s binary in %s before writing %s provenance for OpenShell %s (%s)",

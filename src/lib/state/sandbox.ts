@@ -3,7 +3,7 @@
 //
 // Whole native home/workspace handoff for rebuild and recreation.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -3729,6 +3729,7 @@ function readBoundRebuildHandoff(filePath: string): string | null {
 export function writeRebuildPolicyHandoff(
   manifest: RebuildManifest,
   policyDocument: string,
+  options: { retainPreviousFile?: boolean } = {},
 ): RebuildManifest {
   if (!policyDocument.trim()) throw new Error("Cannot persist an empty rebuild policy handoff");
   if (!isOpenShellSandboxPolicyCredentialFree(policyDocument)) {
@@ -3737,18 +3738,19 @@ export function writeRebuildPolicyHandoff(
   const sha256 = createHash("sha256").update(policyDocument).digest("hex");
   const file = `rebuild-policy-handoff.${sha256}.yaml`;
   const filePath = path.join(manifest.backupPath, file);
+  const tempPath = path.join(manifest.backupPath, `.${file}.tmp.${randomUUID()}`);
   let created = false;
   let published = false;
   try {
-    try {
-      writeFileSync(filePath, policyDocument, {
-        encoding: "utf8",
-        mode: 0o600,
-        flag: "wx",
-      });
+    writeFileSync(tempPath, policyDocument, {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+    if (!existsSync(filePath)) {
+      renameSync(tempPath, filePath);
       created = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } else {
       const existing = readBoundRebuildHandoff(filePath);
       if (existing !== policyDocument) {
         throw new Error("Existing rebuild policy handoff does not match its content identity");
@@ -3762,7 +3764,7 @@ export function writeRebuildPolicyHandoff(
     const previousFile = manifest.rebuildPolicyHandoff?.file;
     Object.assign(manifest, next);
     published = true;
-    if (previousFile && previousFile !== file) {
+    if (previousFile && previousFile !== file && !options.retainPreviousFile) {
       rmSync(path.join(manifest.backupPath, previousFile), { force: true });
     }
     return next;
@@ -3772,6 +3774,12 @@ export function writeRebuildPolicyHandoff(
     // content identity if cleanup of the superseded handoff fails.
     if (created && !published) rmSync(filePath, { force: true });
     throw error;
+  } finally {
+    try {
+      rmSync(tempPath, { force: true });
+    } catch {
+      // A same-directory temporary file is never recovery authority.
+    }
   }
 }
 
@@ -4100,9 +4108,20 @@ export function isManagedImageRecoveryAllowed(
   );
 }
 
+/** Locate a sandbox's backup directory without trusting manifest-recorded paths. */
+export function getSandboxBackupDirectory(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): string {
+  return path.join(nemoclawStateRoot(HOME_DIR, gatewayPort), "rebuild-backups", sandboxName);
+}
+
 /** List complete recovery backups for a sandbox, newest first. */
-export function listBackups(sandboxName: string): SnapshotEntry[] {
-  const dir = path.join(REBUILD_BACKUPS_DIR, sandboxName);
+export function listBackups(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): SnapshotEntry[] {
+  const dir = getSandboxBackupDirectory(sandboxName, gatewayPort);
   if (!existsSync(dir)) return [];
 
   const rawEntries = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
@@ -4127,7 +4146,10 @@ export function listBackups(sandboxName: string): SnapshotEntry[] {
 /**
  * Get the most recent backup for a sandbox, or null.
  */
-export function getLatestBackup(sandboxName: string): SnapshotEntry | null {
-  const backups = listBackups(sandboxName);
+export function getLatestBackup(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): SnapshotEntry | null {
+  const backups = listBackups(sandboxName, gatewayPort);
   return backups[0] || null;
 }

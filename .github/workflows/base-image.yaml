@@ -15,7 +15,7 @@ name: Images / Publish Base and Managed Images
 
 on:
   push:
-    branches: [main]
+    branches: [main, v0]
     tags:
       - "v*"
     paths:
@@ -88,6 +88,7 @@ on:
       - "agents/openclaw/mcporter-runtime/package.json"
       - "agents/openclaw/mcporter-runtime/package-lock.json"
       - "ci/npm-audit-exceptions.json"
+      - "ci/npm-audit-exceptions-tar8.json"
       - "ci/reviewed-npm-audit.json"
       # Dockerfile.base validates min_openclaw_version from this file at build time.
       - "nemoclaw-blueprint/blueprint.yaml"
@@ -104,6 +105,20 @@ on:
       - "scripts/patch-bundled-npm-brace-expansion.mts"
       - "scripts/lib/patch-bundled-npm-ip-address.mts"
       - "scripts/patch-bundled-npm-tar.mts"
+      - "scripts/lib/patch-npm-archive-ingress.mts"
+      - "scripts/lib/managed-tar8.mts"
+      - "scripts/lib/npm-tar8-migration.mts"
+      - "scripts/lib/openclaw-tar8-backup-reader.mts"
+      - "scripts/lib/openclaw-tar8-bootstrap.mts"
+      - "scripts/lib/openclaw-tar8-library.mts"
+      - "scripts/lib/openclaw-tar8-migration.mts"
+      - "scripts/lib/openclaw-tar8-worker-reader.mts"
+      - "scripts/lib/managed-archive.mts"
+      - "scripts/lib/validate-managed-archive.py"
+      - "scripts/lib/managed-worker-archive.mts"
+      - "scripts/lib/managed-backup-archive.mts"
+      - "scripts/lib/patch-openclaw-archive-ingress.mts"
+      - "scripts/lib/patch-openclaw-backup-archive.mts"
       - "scripts/upgrade-bundled-npm.mts"
       - "scripts/lib/sandbox-rlimits.sh"
   workflow_dispatch:
@@ -438,7 +453,7 @@ jobs:
     name: Publish complete managed images
     if: >-
       github.repository == 'NVIDIA/NemoClaw' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
+      ((github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') || startsWith(github.ref, 'refs/tags/v')) &&
       (github.event_name != 'workflow_dispatch' || inputs.openclaw_version == '')
     needs:
       - build-and-push-hermes

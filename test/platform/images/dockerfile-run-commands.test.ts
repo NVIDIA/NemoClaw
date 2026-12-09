@@ -21,7 +21,13 @@ const finalNpmRepairCommands = [
 const finalNpmRepairRun =
   `RUN if [ -f ${corporateCaPath} ]; then export CURL_CA_BUNDLE=${corporateCaPath}; ` +
   `export NODE_EXTRA_CA_CERTS=${corporateCaPath}; fi; ` +
-  finalNpmRepairCommands.map((repair) => `${repair} ${requiredArguments.join(" ")}`).join(" && ");
+  [
+    ...finalNpmRepairCommands.map(
+      (repair) =>
+        `${repair} ${requiredArguments.join(" ")}${repair === command ? " --managed" : ""}`,
+    ),
+    "node /scripts/lib/patch-npm-archive-ingress.mts /usr/local/lib/node_modules/npm",
+  ].join(" && ");
 
 describe("Dockerfile RUN command discovery", () => {
   it("finds only executable unquoted npm command words in RUN instructions (#9933)", () => {
@@ -100,6 +106,30 @@ describe("Dockerfile RUN command discovery", () => {
     expect(match.commandStart).toBe(source.indexOf(command));
     expect(match.instruction.text).toBe(`RUN ${invocation}\n`);
   });
+
+  it.each([
+    `RUN ${invocation}\n`,
+    `RUN if [ -f ${corporateCaPath} ]; then export CURL_CA_BUNDLE=${corporateCaPath}; export NODE_EXTRA_CA_CERTS=${corporateCaPath}; fi; ${invocation}\n`,
+  ])("rejects an unmanaged invocation when the caller requires managed tar", (source) => {
+    expect(() =>
+      requireSingleReviewedDockerfileRunCommand(source, command, [
+        ...requiredArguments,
+        "--managed",
+      ]),
+    ).toThrow("unreviewed RUN instruction");
+  });
+
+  it.each([`RUN ${invocation} --managed\n`, finalNpmRepairRun])(
+    "accepts a managed invocation when the caller requires managed tar",
+    (source) => {
+      expect(
+        requireSingleReviewedDockerfileRunCommand(source, command, [
+          ...requiredArguments,
+          "--managed",
+        ]).commandStart,
+      ).toBe(source.indexOf(command));
+    },
+  );
 
   it("finds a command after a guard in one complete multiline RUN instruction", () => {
     const continuation = "\\";
