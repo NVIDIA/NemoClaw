@@ -114,6 +114,8 @@ const NATIVE_STATE_CREDENTIAL_SCAN_MAX_BYTES = 16 * 1024 * 1024;
 // excluded by OpenClaw from backups and support exports. They may contain
 // pre-sanitization credentials; preserve the active state through its normal
 // sanitization path instead of exporting these generation-local snapshots.
+// OpenClaw retired plugin-runtime-deps before 2026.5.2 and excludes that
+// obsolete bundled-plugin dependency cache from its own backups.
 // Hermes' PID and lock files identify processes in one sandbox generation;
 // restoring them over the replacement gateway makes a healthy process appear
 // stale to authenticated lifecycle commands.
@@ -123,6 +125,8 @@ const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
   "--exclude='./.openclaw/.nemoclaw-post-upgrade-doctor'",
   "--exclude='./.openclaw.update-captures'",
   "--exclude='./.openclaw-data.update-captures'",
+  "--exclude='./.openclaw/plugin-runtime-deps'",
+  "--exclude='./.openclaw-data/plugin-runtime-deps'",
   "--exclude='./.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*'",
   "--exclude='./.openclaw/state/openclaw.sqlite'",
   "--exclude='./.openclaw/state/openclaw.sqlite-journal'",
@@ -2786,6 +2790,8 @@ function capturePreparedNativeState(
           '  rm -rf -- "$stage/.nemoclaw/blueprints"',
           '  rm -f -- "$stage/.openclaw/.nemoclaw-post-upgrade-doctor"',
           '  rm -rf -- "$stage/.openclaw.update-captures" "$stage/.openclaw-data.update-captures"',
+          '  [ -L "$stage/.openclaw" ] || rm -rf -- "$stage/.openclaw/plugin-runtime-deps"',
+          '  [ -L "$stage/.openclaw-data" ] || rm -rf -- "$stage/.openclaw-data/plugin-runtime-deps"',
           '  rm -rf -- "$stage"/.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*',
           '  rm -f -- "$stage/.openclaw/state/openclaw.sqlite"*',
           '  rm -f -- "$stage/.openclaw-data/state/openclaw.sqlite"*',
