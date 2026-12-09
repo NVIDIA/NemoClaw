@@ -12,10 +12,7 @@ pub const POLICY: &str = "nemoclaw.nvidia.com/policy-input-v1";
 
 /// How a sandbox row starts and what its runtime needs from the policy.
 pub fn launch(row: &Row) -> Result<Launch, ObservationError> {
-    Launch::from_json(
-        row.get(nemoclaw_openshell::fields::sandbox::LAUNCH_JSON)
-            .ok_or(ObservationError::Incomplete)?,
-    )
+    Launch::from_json(row.get("launch_json").ok_or(ObservationError::Incomplete)?)
 }
 
 impl OpenShell {

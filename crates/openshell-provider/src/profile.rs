@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use nemoclaw_openshell::api::{MCP_POLICY, REST_POLICY};
-use nemoclaw_openshell::fields::{self, api, inference as inference_fields, sandbox};
 
 const BINARIES: &str = "nemoclaw.nvidia.com/binaries";
 const ENDPOINT: &str = "nemoclaw.nvidia.com/endpoint";
@@ -18,19 +17,19 @@ const ENDPOINTS: &str = "nemoclaw.nvidia.com/endpoints";
 
 /// Each ownership and definition field, and the profile annotation that carries it.
 const FIELDS: [(&str, &str); 15] = [
-    (fields::OWNER, OWNER),
-    (fields::GENERATION, GENERATION),
-    (fields::BINARIES_JSON, BINARIES),
-    (inference_fields::ENDPOINT, ENDPOINT),
-    (api::ENDPOINTS_JSON, ENDPOINTS),
+    ("owner", OWNER),
+    ("generation", GENERATION),
+    ("binaries_json", BINARIES),
+    ("endpoint", ENDPOINT),
+    ("endpoints_json", ENDPOINTS),
     ("provider_type", PROVIDER_TYPE),
     ("authenticated", AUTHENTICATED),
-    (inference_fields::CLUSTER_SOURCE, CLUSTER_SOURCE),
+    ("cluster_source", CLUSTER_SOURCE),
     ("cluster_addresses", CLUSTER_ADDRESSES),
-    (api::AUTH_STYLE, AUTH_STYLE),
-    (api::HEADER_NAME, HEADER_NAME),
-    (api::PATH_TEMPLATE, PATH_TEMPLATE),
-    (fields::SANDBOX_ENV, SANDBOX_ENV),
+    ("auth_style", AUTH_STYLE),
+    ("header_name", HEADER_NAME),
+    ("path_template", PATH_TEMPLATE),
+    ("sandbox_env", SANDBOX_ENV),
     (MCP_POLICY, "nemoclaw.nvidia.com/mcp-policy"),
     (REST_POLICY, "nemoclaw.nvidia.com/rest-policy"),
 ];
@@ -50,7 +49,7 @@ fn annotations(fields: Row) -> Result<std::collections::HashMap<String, String>,
 
 fn binaries(want: &Row) -> Result<Vec<proto::NetworkBinary>, ObservationError> {
     let paths: Vec<String> = serde_json::from_str(
-        want.get(fields::BINARIES_JSON)
+        want.get("binaries_json")
             .ok_or(ObservationError::Incomplete)?,
     )
     .map_err(|_| ObservationError::Query)?;
@@ -74,7 +73,7 @@ pub(super) fn cluster_source(
     services: &dyn Services,
 ) -> Result<bool, ObservationError> {
     let Some(_) = want
-        .get(inference_fields::CLUSTER_SOURCE)
+        .get("cluster_source")
         .filter(|source| !source.is_empty())
     else {
         return Ok(false);
@@ -87,7 +86,7 @@ fn native_definition(
     want: &Row,
     services: &dyn Services,
 ) -> Result<proto::ProviderProfile, ObservationError> {
-    let name = want[fields::NAME]
+    let name = want["name"]
         .strip_prefix("nemoclaw-inference-")
         .ok_or(ObservationError::Query)?;
     let authenticated = match want.get("authenticated").map(String::as_str) {
@@ -112,31 +111,28 @@ fn native_definition(
         }
         nemoclaw_openshell::profile::cluster_definition(
             name,
-            &want[inference_fields::ENDPOINT],
+            &want["endpoint"],
             kind,
             authenticated,
             &addresses,
         )?
     } else {
-        inference_profile(name, &want[inference_fields::ENDPOINT], kind, authenticated)?
+        inference_profile(name, &want["endpoint"], kind, authenticated)?
     };
     profile.binaries = binaries(want)?;
     let mut metadata: Row = [
-        fields::OWNER,
-        fields::GENERATION,
-        inference_fields::ENDPOINT,
+        "owner",
+        "generation",
+        "endpoint",
         "provider_type",
         "authenticated",
-        fields::BINARIES_JSON,
+        "binaries_json",
     ]
     .into_iter()
     .map(|key| (key.into(), want.get(key).cloned().unwrap_or_default()))
     .collect();
     if cluster {
-        metadata.insert(
-            inference_fields::CLUSTER_SOURCE.into(),
-            want[inference_fields::CLUSTER_SOURCE].clone(),
-        );
+        metadata.insert("cluster_source".into(), want["cluster_source"].clone());
         metadata.insert(
             "cluster_addresses".into(),
             want["cluster_addresses"].clone(),
@@ -165,10 +161,7 @@ pub(super) fn credential_variable(profile: &proto::ProviderProfile) -> &str {
 /// half `want` from: the inference key when authenticated, or the API key.
 /// Empty when the profile needs no credential.
 pub(super) fn apf_credential_variable(want: &Row) -> Result<String, ObservationError> {
-    let name = want
-        .get(fields::NAME)
-        .map(String::as_str)
-        .unwrap_or_default();
+    let name = want.get("name").map(String::as_str).unwrap_or_default();
     if let Some(registration) = name.strip_prefix("nemoclaw-inference-") {
         return Ok(match want.get("authenticated").map(String::as_str) {
             Some("true") => nemoclaw_openshell::profile::inference_key_env(registration),
@@ -179,7 +172,7 @@ pub(super) fn apf_credential_variable(want: &Row) -> Result<String, ObservationE
         .strip_prefix("nemoclaw-api-")
         .ok_or(ObservationError::Query)?;
     Ok(
-        match want.get(fields::SANDBOX_ENV).filter(|env| !env.is_empty()) {
+        match want.get("sandbox_env").filter(|env| !env.is_empty()) {
             Some(env) => env.clone(),
             None => nemoclaw_openshell::api::credential_key(api),
         },
@@ -187,7 +180,7 @@ pub(super) fn apf_credential_variable(want: &Row) -> Result<String, ObservationE
 }
 
 pub(super) fn api_definition(want: &Row) -> Result<proto::ProviderProfile, ObservationError> {
-    let name = want[fields::NAME]
+    let name = want["name"]
         .strip_prefix("nemoclaw-api-")
         .ok_or(ObservationError::Query)?;
     let mcp = want.get(MCP_POLICY).map(String::as_str).unwrap_or_default();
@@ -196,18 +189,18 @@ pub(super) fn api_definition(want: &Row) -> Result<proto::ProviderProfile, Obser
         .map(String::as_str)
         .unwrap_or_default();
     let sandbox_env = want
-        .get(fields::SANDBOX_ENV)
+        .get("sandbox_env")
         .map(String::as_str)
         .unwrap_or_default();
     let path_template = want
-        .get(api::PATH_TEMPLATE)
+        .get("path_template")
         .map(String::as_str)
         .unwrap_or_default();
     let mut profile = nemoclaw_openshell::api::definition(
         name,
-        &nemoclaw_openshell::api::endpoints(&want[api::ENDPOINTS_JSON])?,
-        &want[api::AUTH_STYLE],
-        &want[api::HEADER_NAME],
+        &nemoclaw_openshell::api::endpoints(&want["endpoints_json"])?,
+        &want["auth_style"],
+        &want["header_name"],
         path_template,
         nemoclaw_openshell::api::Rules::from_fields(mcp, rest)?,
         sandbox_env,
@@ -215,20 +208,20 @@ pub(super) fn api_definition(want: &Row) -> Result<proto::ProviderProfile, Obser
     profile.binaries = binaries(want)?;
     // A default variable name is recorded as no annotation at all.
     let metadata = [
-        fields::OWNER,
-        fields::GENERATION,
-        api::ENDPOINTS_JSON,
-        fields::BINARIES_JSON,
-        api::AUTH_STYLE,
-        api::HEADER_NAME,
+        "owner",
+        "generation",
+        "endpoints_json",
+        "binaries_json",
+        "auth_style",
+        "header_name",
     ]
     .into_iter()
     .map(|field| (field.into(), want[field].clone()))
     .chain((!mcp.is_empty()).then(|| (MCP_POLICY.into(), mcp.into())))
     .chain((!rest.is_empty()).then(|| (REST_POLICY.into(), rest.into())))
-    .chain((!sandbox_env.is_empty()).then(|| (fields::SANDBOX_ENV.into(), sandbox_env.into())))
+    .chain((!sandbox_env.is_empty()).then(|| ("sandbox_env".into(), sandbox_env.into())))
     // A profile without a path placement records no annotation, as before.
-    .chain((!path_template.is_empty()).then(|| (api::PATH_TEMPLATE.into(), path_template.into())))
+    .chain((!path_template.is_empty()).then(|| ("path_template".into(), path_template.into())))
     .collect();
     profile.annotations = annotations(metadata)?;
     Ok(profile)
@@ -248,13 +241,10 @@ fn row(
             Some(((*field).into(), value.clone()))
         })
         .collect();
-    let owner = metadata.get(fields::OWNER).cloned().unwrap_or_default();
-    let generation = metadata
-        .get(fields::GENERATION)
-        .cloned()
-        .unwrap_or_default();
-    let is_api = name.starts_with("nemoclaw-api-");
-    if (!name.starts_with("nemoclaw-inference-") && !is_api)
+    let owner = metadata.get("owner").cloned().unwrap_or_default();
+    let generation = metadata.get("generation").cloned().unwrap_or_default();
+    let api = name.starts_with("nemoclaw-api-");
+    if (!name.starts_with("nemoclaw-inference-") && !api)
         || profile.id != name
         || profile.resource_version == 0
         || if catalog_entry {
@@ -271,42 +261,42 @@ fn row(
     profile.resource_version = 0;
     profile.source.clear();
     profile.scope.clear();
-    let mut row_fields: Row = [
-        inference_fields::ENDPOINT,
+    let mut fields: Row = [
+        "endpoint",
         "provider_type",
         "authenticated",
-        inference_fields::CLUSTER_SOURCE,
+        "cluster_source",
     ]
     .map(|key| (key.into(), String::new()))
     .into();
-    row_fields.extend([
-        (fields::NAME.into(), name.into()),
-        (fields::OWNER.into(), owner.clone()),
-        (fields::GENERATION.into(), generation.clone()),
+    fields.extend([
+        ("name".into(), name.into()),
+        ("owner".into(), owner.clone()),
+        ("generation".into(), generation.clone()),
         (
-            fields::BINARIES_JSON.into(),
+            "binaries_json".into(),
             metadata
-                .get(fields::BINARIES_JSON)
+                .get("binaries_json")
                 .cloned()
                 .ok_or(ObservationError::Incomplete)?,
         ),
     ]);
-    let expected = if is_api {
+    let expected = if api {
         for policy in [MCP_POLICY, REST_POLICY] {
             if let Some(rules) = metadata.get(policy) {
-                row_fields.insert(policy.into(), rules.clone());
+                fields.insert(policy.into(), rules.clone());
             }
         }
         // Empty means the derived variable name, or no path placement.
-        for field in [fields::SANDBOX_ENV, api::PATH_TEMPLATE] {
-            row_fields.insert(
+        for field in ["sandbox_env", "path_template"] {
+            fields.insert(
                 field.into(),
                 metadata.get(field).cloned().unwrap_or_default(),
             );
         }
-        row_fields.remove(inference_fields::ENDPOINT);
-        for field in [api::ENDPOINTS_JSON, api::AUTH_STYLE, api::HEADER_NAME] {
-            row_fields.insert(
+        fields.remove("endpoint");
+        for field in ["endpoints_json", "auth_style", "header_name"] {
+            fields.insert(
                 field.into(),
                 metadata
                     .get(field)
@@ -314,15 +304,15 @@ fn row(
                     .ok_or(ObservationError::Incomplete)?,
             );
         }
-        api_definition(&row_fields)?
+        api_definition(&fields)?
     } else {
-        row_fields.extend([
-            (fields::NAME.into(), name.into()),
-            (fields::OWNER.into(), owner.clone()),
-            (fields::GENERATION.into(), generation.clone()),
+        fields.extend([
+            ("name".into(), name.into()),
+            ("owner".into(), owner.clone()),
+            ("generation".into(), generation.clone()),
         ]);
-        for key in [inference_fields::ENDPOINT, "provider_type", "authenticated"] {
-            row_fields.insert(
+        for key in ["endpoint", "provider_type", "authenticated"] {
+            fields.insert(
                 key.into(),
                 metadata
                     .get(key)
@@ -330,9 +320,9 @@ fn row(
                     .ok_or(ObservationError::Incomplete)?,
             );
         }
-        if let Some(source) = metadata.get(inference_fields::CLUSTER_SOURCE) {
-            row_fields.insert(inference_fields::CLUSTER_SOURCE.into(), source.clone());
-            row_fields.insert(
+        if let Some(source) = metadata.get("cluster_source") {
+            fields.insert("cluster_source".into(), source.clone());
+            fields.insert(
                 "cluster_addresses".into(),
                 metadata
                     .get("cluster_addresses")
@@ -340,24 +330,24 @@ fn row(
                     .ok_or(ObservationError::Incomplete)?,
             );
         }
-        native_definition(&row_fields, services)?
+        native_definition(&fields, services)?
     };
     if profile != expected {
         return Err(ObservationError::BindingMismatch);
     }
-    row_fields.remove("cluster_addresses");
-    row_fields.extend(
+    fields.remove("cluster_addresses");
+    fields.extend(
         [
-            (fields::ID, id),
-            (fields::NAME, name.into()),
-            (fields::WORKSPACE, workspace.into()),
-            (fields::OWNER, owner),
-            (fields::GENERATION, generation),
+            ("id", id),
+            ("name", name.into()),
+            ("workspace", workspace.into()),
+            ("owner", owner),
+            ("generation", generation),
         ]
         .into_iter()
         .map(|(k, v)| (k.into(), v)),
     );
-    Ok(row_fields)
+    Ok(fields)
 }
 async fn checked_profile_row_with<F>(
     profile: proto::ProviderProfile,
@@ -399,7 +389,7 @@ impl ConnectedOpenShellGateway {
                 .raw_grpc()
                 .get_provider_profile(self.request(proto::GetProviderProfileRequest {
                     id: name.clone(),
-                    workspace_scope: Some(proto::workspace_selector(&want[fields::WORKSPACE])),
+                    workspace_scope: Some(proto::workspace_selector(&want["workspace"])),
                 }))
                 .await
                 .map_err(|error| remote_error(&error))?
@@ -407,7 +397,7 @@ impl ConnectedOpenShellGateway {
                 .profile
                 .ok_or(ObservationError::Incomplete)?;
             let fields = self
-                .checked_profile_row(profile.clone(), &want[fields::WORKSPACE], name, true, false)
+                .checked_profile_row(profile.clone(), &want["workspace"], name, true, false)
                 .await?;
             grants.insert(
                 name.clone(),
@@ -501,12 +491,9 @@ impl ConnectedOpenShellGateway {
     ) -> Result<Option<Row>, ObservationError> {
         Ok(self.apf_profile(workspace, name).await?.map(|profile| {
             [
-                (
-                    fields::ID.into(),
-                    format!("{}/{}", profile.source, profile.id),
-                ),
-                (fields::NAME.into(), profile.id.clone()),
-                (fields::WORKSPACE.into(), workspace.into()),
+                ("id".into(), format!("{}/{}", profile.source, profile.id)),
+                ("name".into(), profile.id.clone()),
+                ("workspace".into(), workspace.into()),
                 (
                     APF_CREDENTIAL_VARIABLE.into(),
                     credential_variable(&profile).into(),
@@ -517,8 +504,8 @@ impl ConnectedOpenShellGateway {
     }
 
     pub(super) async fn create_profile(&self, want: &Row) -> Result<String, ObservationError> {
-        let is_api = want[fields::NAME].starts_with("nemoclaw-api-");
-        if !is_api && !want[fields::NAME].starts_with("nemoclaw-inference-") {
+        let api = want["name"].starts_with("nemoclaw-api-");
+        if !api && !want["name"].starts_with("nemoclaw-inference-") {
             return Err(ObservationError::Query);
         }
         let mut observed = want.clone();
@@ -531,9 +518,9 @@ impl ConnectedOpenShellGateway {
         }
         let response = crate::creation::create(
             proto::ImportProviderProfilesRequest {
-                workspace_scope: Some(proto::workspace_selector(&want[fields::WORKSPACE])),
+                workspace_scope: Some(proto::workspace_selector(&want["workspace"])),
                 profiles: vec![proto::ProviderProfileImportItem {
-                    profile: Some(if is_api {
+                    profile: Some(if api {
                         api_definition(want)?
                     } else {
                         native_definition(&observed, self.services.as_ref())?
@@ -556,14 +543,14 @@ impl ConnectedOpenShellGateway {
         let row = self
             .checked_profile_row(
                 response.profiles.into_iter().next().unwrap(),
-                &want[fields::WORKSPACE],
-                &want[fields::NAME],
+                &want["workspace"],
+                &want["name"],
                 false,
                 false,
             )
             .await?;
         verify_identity(want, &row)?;
-        Ok(row[fields::ID].clone())
+        Ok(row["id"].clone())
     }
 }
 
@@ -571,11 +558,11 @@ fn cluster_grant(
     want: &Row,
     name: &str,
     profile: &proto::ProviderProfile,
-    row_fields: &Row,
+    fields: &Row,
     services: &dyn Services,
 ) -> Result<Vec<String>, ObservationError> {
-    if want.get(fields::OWNER) != row_fields.get(fields::OWNER)
-        || !cluster_source(row_fields, services)?
+    if want.get("owner") != fields.get("owner")
+        || !cluster_source(fields, services)?
         || profile.id != name
     {
         return Err(ObservationError::BindingMismatch);
@@ -583,7 +570,7 @@ fn cluster_grant(
     let provider = name
         .strip_prefix("nemoclaw-inference-")
         .ok_or(ObservationError::BindingMismatch)?;
-    if !inference::provider_names(&want[sandbox::PROVIDER_NAMES_JSON])?
+    if !inference::provider_names(&want["provider_names_json"])?
         .iter()
         .any(|name| name == provider)
     {

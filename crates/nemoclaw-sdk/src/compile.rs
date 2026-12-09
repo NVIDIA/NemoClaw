@@ -70,33 +70,32 @@ fn api_target(
     api: &crate::config::Api,
     rest: Option<String>,
 ) -> Target {
-    use nemoclaw_openshell::fields::{self, api as api_fields};
     let mut values: Row = [
-        (fields::WORKSPACE.into(), workspace.into()),
-        (fields::NAME.into(), registration.clone()),
-        (fields::OWNER.into(), owner.into()),
-        (fields::GENERATION.into(), generation.into()),
+        ("workspace".into(), workspace.into()),
+        ("name".into(), registration.clone()),
+        ("owner".into(), owner.into()),
+        ("generation".into(), generation.into()),
         (
-            api_fields::ENDPOINTS_JSON.into(),
+            "endpoints_json".into(),
             serde_json::to_string(&api.endpoints).expect("endpoint list"),
         ),
-        (fields::CREDENTIAL_ENV.into(), api.credential.env.clone()),
+        ("credential_env".into(), api.credential.env.clone()),
     ]
     .into();
     if let Some(style) = api.auth_style {
-        values.insert(api_fields::AUTH_STYLE.into(), style.name().into());
+        values.insert("auth_style".into(), style.name().into());
     }
     if let Some(header) = &api.header_name {
-        values.insert(api_fields::HEADER_NAME.into(), header.clone());
+        values.insert("header_name".into(), header.clone());
     }
     if let Some(template) = &api.path_template {
-        values.insert(api_fields::PATH_TEMPLATE.into(), template.clone());
+        values.insert("path_template".into(), template.clone());
     }
     if let Some(name) = &api.sandbox_env {
-        values.insert(fields::SANDBOX_ENV.into(), name.clone());
+        values.insert("sandbox_env".into(), name.clone());
     }
     if let Some(rest) = rest {
-        values.insert(api_fields::REST_POLICY.into(), rest);
+        values.insert(nemoclaw_openshell::api::REST_POLICY.into(), rest);
     }
     Target {
         kind: "api".into(),
@@ -144,13 +143,10 @@ fn targets_with_plans(
         kind: "workspace".into(),
         address: "openshell_workspace.deployment".into(),
         values: [
-            (nemoclaw_openshell::fields::NAME.into(), workspace.clone()),
+            ("name".into(), workspace.clone()),
+            ("owner".into(), document.metadata.uid.clone()),
             (
-                nemoclaw_openshell::fields::OWNER.into(),
-                document.metadata.uid.clone(),
-            ),
-            (
-                nemoclaw_openshell::fields::GENERATION.into(),
+                "generation".into(),
                 generation(generations, "workspace")?.into(),
             ),
         ]
@@ -171,42 +167,41 @@ fn targets_with_plans(
         let provider_names = document.sandbox_provider_names(sandbox)?;
         let apis = document.apis(sandbox)?;
 
-        use nemoclaw_openshell::fields::{self, sandbox as sb_fields};
         let mut values: Row = [
-            (fields::NAME.into(), sandbox.name.to_owned()),
-            (fields::WORKSPACE.into(), workspace.clone()),
-            (fields::OWNER.into(), document.metadata.uid.clone()),
+            ("name".into(), sandbox.name.to_owned()),
+            ("workspace".into(), workspace.clone()),
+            ("owner".into(), document.metadata.uid.clone()),
             (
-                fields::GENERATION.into(),
+                "generation".into(),
                 generation(generations, "sandbox")?.into(),
             ),
-            (sb_fields::IMAGE.into(), sandbox.image.ref_.clone()),
+            ("image".into(), sandbox.image.ref_.clone()),
             // Not a sandbox input: the launch carries the agent. Bound-sandbox
             // checks compare it so renaming the agent is refused.
             ("agent_name".into(), sandbox.agent.name.clone()),
             (
-                sb_fields::PROVIDER_NAMES_JSON.into(),
+                "provider_names_json".into(),
                 serde_json::to_string(&provider_names).expect("provider names"),
             ),
         ]
         .into();
         values.insert(
-            sb_fields::POLICY_JSON.into(),
+            "policy_json".into(),
             serde_json::to_string(&crate::image_runtime::policy_input(document, sandbox)?)
                 .expect("policy input"),
         );
         if let Some(gpus) = sandbox.gpus {
-            values.insert(sb_fields::GPU_COUNT.into(), gpus.to_string());
+            values.insert("gpu_count".into(), gpus.to_string());
         }
         if let Some(cpu) = &sandbox.cpu {
-            values.insert(sb_fields::CPU.into(), cpu.clone());
+            values.insert("cpu".into(), cpu.clone());
         }
         if let Some(memory) = &sandbox.memory {
-            values.insert(sb_fields::MEMORY.into(), memory.clone());
+            values.insert("memory".into(), memory.clone());
         }
         if let Some(config) = &sandbox.driver_config {
             values.insert(
-                sb_fields::DRIVER_CONFIG_JSON.into(),
+                "driver_config_json".into(),
                 serde_json::to_string(config).expect("driver configuration"),
             );
         }
@@ -218,18 +213,18 @@ fn targets_with_plans(
                 .iter()
                 .map(|(name, service)| {
                     let mut exposure = serde_json::json!({
-                        sb_fields::service::NAME: name,
-                        sb_fields::service::TARGET_PORT: service.target_port,
+                        "name": name,
+                        "target_port": service.target_port,
                     });
                     if let Some(mode) = service.authorization_mode {
-                        exposure[sb_fields::service::AUTHORIZATION_MODE] =
+                        exposure["authorization_mode"] =
                             serde_json::to_value(mode).expect("authorization mode");
                     }
                     exposure
                 })
                 .collect();
             values.insert(
-                sb_fields::SERVICES_JSON.into(),
+                "services_json".into(),
                 serde_json::to_string(&exposures).expect("service exposures"),
             );
         }
@@ -306,13 +301,10 @@ fn targets_with_plans(
         {
             result
                 .iter_mut()
-                .find(|r| {
-                    r.kind == "inference"
-                        && r.values[nemoclaw_openshell::fields::NAME] == provider.key
-                })
+                .find(|r| r.kind == "inference" && r.values["name"] == provider.key)
                 .unwrap()
                 .values
-                .insert(nemoclaw_openshell::fields::CREDENTIAL_SOURCE.into(), source);
+                .insert("credential_source".into(), source);
         }
     }
     // OpenShell objects and Fabric configurations name their gateway. On a
@@ -322,14 +314,11 @@ fn targets_with_plans(
     let apf = document.spec.gateway.policy_authority().is_some();
     for target in &mut result {
         if apf && matches!(target.kind.as_str(), "sandbox" | "api" | "inference") {
-            target.values.insert(
-                nemoclaw_openshell::fields::POLICY_AUTHORITY.into(),
-                "apf".into(),
-            );
-            // APF's profile sets an API's endpoint rules, a search's included.
             target
                 .values
-                .remove(nemoclaw_openshell::fields::api::REST_POLICY);
+                .insert("policy_authority".into(), "apf".into());
+            // APF's profile sets an API's endpoint rules, a search's included.
+            target.values.remove(nemoclaw_openshell::api::REST_POLICY);
         }
         if nemoclaw_openshell::references(&target.kind)
             .iter()
@@ -348,20 +337,19 @@ fn inference_targets(
     key: &str,
     generations: &Generations,
 ) -> Result<[Target; 1], ConfigError> {
-    use nemoclaw_openshell::fields::{self, inference};
     let connection = document.provider_connection(provider)?;
     let logical = format!("inference_{key}");
     let values: Row = [
-        (fields::WORKSPACE.into(), document.workspace()),
-        (fields::NAME.into(), key.into()),
-        (fields::OWNER.into(), document.metadata.uid.clone()),
+        ("workspace".into(), document.workspace()),
+        ("name".into(), key.into()),
+        ("owner".into(), document.metadata.uid.clone()),
         (
-            fields::GENERATION.into(),
+            "generation".into(),
             generation(generations, "provider")?.into(),
         ),
-        (inference::ENDPOINT.into(), connection.endpoint),
+        ("endpoint".into(), connection.endpoint),
         (
-            fields::CREDENTIAL_ENV.into(),
+            "credential_env".into(),
             connection
                 .credential
                 .as_ref()
@@ -369,7 +357,7 @@ fn inference_targets(
                 .unwrap_or_default(),
         ),
         (
-            inference::API.into(),
+            "api".into(),
             match provider.provider {
                 InferenceProviderKind::Anthropic => "anthropic-messages".into(),
                 InferenceProviderKind::Openai => "openai-completions".into(),
@@ -646,30 +634,28 @@ pub(crate) fn gateway_connection(
     document: &Document,
     generations: &Generations,
 ) -> Result<Value, ConfigError> {
-    use nemoclaw_openshell::fields::gateway as gw_fields;
     let gateway = &document.spec.gateway;
     // A managed cluster gateway without `expose` has no endpoint: providers
     // reach it through its specification's port forward.
     let mut provider = json!({});
     if let Some(endpoint) = gateway.endpoint() {
-        provider[gw_fields::ENDPOINT] = json!(endpoint);
+        provider["endpoint"] = json!(endpoint);
     }
     let invalid = || ConfigError::new("invalid managed Kubernetes gateway");
     if let Some(spec) =
         crate::kubernetes::gateway_spec(document, generations).map_err(|_| invalid())?
     {
-        provider[gw_fields::KUBERNETES] =
-            json!(serde_json::to_string(&spec).map_err(|_| invalid())?);
+        provider["kubernetes"] = json!(serde_json::to_string(&spec).map_err(|_| invalid())?);
         return Ok(provider);
     }
     if let Some(c) = gateway.credential() {
-        provider[gw_fields::CREDENTIAL_ENV] = json!(c.env);
+        provider["credential_env"] = json!(c.env);
     }
     if let Some(tls) = gateway.tls() {
-        provider[gw_fields::TLS_CA_ENV] = json!(tls.ca.env);
+        provider["tls_ca_env"] = json!(tls.ca.env);
         if let (Some(certificate), Some(key)) = (&tls.certificate, &tls.key) {
-            provider[gw_fields::TLS_CERTIFICATE_ENV] = json!(certificate.env);
-            provider[gw_fields::TLS_KEY_ENV] = json!(key.env);
+            provider["tls_certificate_env"] = json!(certificate.env);
+            provider["tls_key_env"] = json!(key.env);
         }
     }
     Ok(provider)
@@ -849,8 +835,8 @@ fn compile_with_plans(
         }
         let mut attributes = serde_json::to_value(&target.values).expect("string map");
         let mut credential_triggers = Vec::new();
-        if let Some(value) = attributes[nemoclaw_openshell::fields::CREDENTIAL_SOURCE].as_str() {
-            attributes[nemoclaw_openshell::fields::CREDENTIAL_SOURCE] =
+        if let Some(value) = attributes["credential_source"].as_str() {
+            attributes["credential_source"] =
                 json!(value.replace("${", "$${").replace("%{", "%%{"));
         }
         let agent = target.kind == "agent";
@@ -951,11 +937,7 @@ fn compile_with_plans(
                                 .as_deref()
                                     == Some(name)
                             } else {
-                                candidate
-                                    .values
-                                    .get(nemoclaw_openshell::fields::NAME)
-                                    .map(String::as_str)
-                                    == Some(name)
+                                candidate.values.get("name").map(String::as_str) == Some(name)
                             }
                     })
                     .map(|candidate| format!("${{{}.ref}}", candidate.address))
@@ -979,21 +961,15 @@ fn compile_with_plans(
             };
         }
         if target.kind == "inference" {
-            attributes[nemoclaw_openshell::fields::BINARIES] = json!(format!(
-                "${{jsondecode({}.{})}}",
-                profile_sources[&format!(
-                    "nemoclaw-inference-{}",
-                    target.values[nemoclaw_openshell::fields::NAME]
-                )],
-                nemoclaw_openshell::fields::BINARIES_JSON
+            attributes["binaries"] = json!(format!(
+                "${{jsondecode({}.binaries_json)}}",
+                profile_sources[&format!("nemoclaw-inference-{}", target.values["name"])]
             ));
         }
         if target.kind == "api" {
-            attributes[nemoclaw_openshell::fields::BINARIES] = json!(format!(
-                "${{jsondecode({}.{})}}",
-                profile_sources
-                    [&format!("api:{}", target.values[nemoclaw_openshell::fields::NAME])],
-                nemoclaw_openshell::fields::BINARIES_JSON
+            attributes["binaries"] = json!(format!(
+                "${{jsondecode({}.binaries_json)}}",
+                profile_sources[&format!("api:{}", target.values["name"])]
             ));
         }
         if target.kind == "sandbox" {
@@ -1001,12 +977,11 @@ fn compile_with_plans(
                 .as_object_mut()
                 .expect("sandbox attributes")
                 .remove("agent_name");
-            attributes[nemoclaw_openshell::fields::sandbox::LAUNCH_JSON] = json!(format!(
-                "${{{}.{}}}",
-                runtime_sources[&target.values[nemoclaw_openshell::fields::NAME]],
-                nemoclaw_openshell::fields::sandbox::LAUNCH_JSON
+            attributes["launch_json"] = json!(format!(
+                "${{{}.launch_json}}",
+                runtime_sources[&target.values["name"]]
             ));
-            let sandbox = document.sandbox(&target.values[nemoclaw_openshell::fields::NAME])?;
+            let sandbox = document.sandbox(&target.values["name"])?;
             let mut dependencies: Vec<_> = document
                 .sandbox_inference_providers(sandbox)?
                 .into_iter()
@@ -1029,12 +1004,7 @@ fn compile_with_plans(
                     address.starts_with("openshell_inference.")
                         || address.starts_with("openshell_api.")
                 })
-                .map(|address| {
-                    format!(
-                        "{address}.{}",
-                        nemoclaw_openshell::fields::CREDENTIAL_DIGEST
-                    )
-                })
+                .map(|address| format!("{address}.credential_digest"))
                 .collect();
             attributes["depends_on"] = json!(dependencies);
         }
@@ -1045,7 +1015,7 @@ fn compile_with_plans(
             let mut dependencies = Vec::new();
             if let Some(selected) = providers
                 .iter()
-                .find(|provider| provider.key == target.values[nemoclaw_openshell::fields::NAME])
+                .find(|provider| provider.key == target.values["name"])
                 && let Some(service) = crate::services::resolve(document, selected.definition)?
             {
                 dependencies.extend(service.resource_dependencies);

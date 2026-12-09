@@ -106,7 +106,7 @@ pub fn registration_name(
 ) -> Option<String> {
     let value = |field: &str| values.get(field).map(String::as_str).unwrap_or_default();
     match kind {
-        "inference" | "api" => Some(value(crate::fields::NAME).to_owned()),
+        "inference" | "api" => Some(value("name").to_owned()),
         _ => None,
     }
 }

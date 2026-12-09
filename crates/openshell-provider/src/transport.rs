@@ -305,10 +305,7 @@ impl ConnectedOpenShellGateway {
             _ => return Err(ObservationError::Query),
         };
         Ok(row.map(|mut row| {
-            row.insert(
-                nemoclaw_openshell::fields::WORKSPACE.into(),
-                workspace.into(),
-            );
+            row.insert("workspace".into(), workspace.into());
             row
         }))
     }
@@ -342,7 +339,7 @@ impl OpenShellGateway for ConnectedOpenShellGateway {
 
     async fn credential_digest(&self, want: &Row) -> Result<String, ObservationError> {
         let variable = want
-            .get(nemoclaw_openshell::fields::CREDENTIAL_ENV)
+            .get("credential_env")
             .map(String::as_str)
             .unwrap_or_default();
         crate::credential::digest(&self.secrets.resolve(variable)?)
@@ -497,16 +494,12 @@ pub(super) fn decode_sandbox_phase(
 
 impl ConnectedOpenShellGateway {
     async fn bound_sandbox(&self, binding: &Row) -> Result<proto::Sandbox, Error> {
-        use nemoclaw_openshell::fields::{self, sandbox as sb};
         let sandbox = self
             .client
             .raw_grpc()
             .get_sandbox(self.request(proto::GetSandboxRequest {
-                name: row_value(binding, fields::NAME).into(),
-                workspace_scope: Some(proto::workspace_selector(row_value(
-                    binding,
-                    fields::WORKSPACE,
-                ))),
+                name: row_value(binding, "name").into(),
+                workspace_scope: Some(proto::workspace_selector(row_value(binding, "workspace"))),
             }))
             .await
             .map_err(|error| remote_error(&error))?
@@ -515,11 +508,7 @@ impl ConnectedOpenShellGateway {
             .ok_or(ObservationError::Incomplete)?;
         verify_identity(
             binding,
-            &base(
-                sandbox.metadata.clone(),
-                row_value(binding, fields::NAME),
-                false,
-            )?,
+            &base(sandbox.metadata.clone(), row_value(binding, "name"), false)?,
         )?;
         // Its identity and launch, not its policy, which observations check.
         let (observed, _, _) = sandbox_row(
@@ -527,11 +516,11 @@ impl ConnectedOpenShellGateway {
                 sandbox: Some(sandbox.clone()),
                 ..Default::default()
             },
-            row_value(binding, fields::NAME),
+            row_value(binding, "name"),
             false,
             None,
         )?;
-        if binding.get(sb::LAUNCH_JSON) != observed.get(sb::LAUNCH_JSON) {
+        if binding.get("launch_json") != observed.get("launch_json") {
             return Err(ObservationError::BindingMismatch.into());
         }
         Ok(sandbox)
@@ -564,10 +553,7 @@ impl ConnectedOpenShellGateway {
         let sandbox = self.bound_sandbox(binding).await?;
         let mut request = self.request(proto::ExecSandboxRequest {
             sandbox: sandbox.metadata.ok_or(ObservationError::Incomplete)?.name,
-            workspace_scope: Some(proto::workspace_selector(row_value(
-                binding,
-                nemoclaw_openshell::fields::WORKSPACE,
-            ))),
+            workspace_scope: Some(proto::workspace_selector(row_value(binding, "workspace"))),
             command,
             stdin,
             no_login_shell: true,

@@ -90,17 +90,14 @@ fn requirements(diags: &mut Diagnostics, config: &GatewayState) -> Option<()> {
     if !config.settings().unknown() {
         match config.settings().connection() {
             Err(error) => {
-                diags.error_short(
-                    error,
-                    AttributePath::new(nemoclaw_openshell::fields::gateway::TLS_CA_ENV),
-                );
+                diags.error_short(error, AttributePath::new("tls_ca_env"));
                 return None;
             }
             Ok(None) => {
                 diags.error(
                     "Missing gateway connection",
                     "Set endpoint, or kubernetes for a managed Kubernetes gateway.",
-                    AttributePath::new(nemoclaw_openshell::fields::gateway::ENDPOINT),
+                    AttributePath::new("endpoint"),
                 );
                 return None;
             }
@@ -148,7 +145,6 @@ impl DataSource for GatewayDataSource {
     type ProviderMetaState<'a> = ValueEmpty;
 
     fn schema(&self, _: &mut Diagnostics) -> Option<Schema> {
-        use nemoclaw_openshell::fields::gateway;
         Some(Schema {
             version: 0,
             block: Block {
@@ -156,32 +152,32 @@ impl DataSource for GatewayDataSource {
                     // A managed Kubernetes gateway's `kubernetes` specification
                     // replaces it: providers forward a free port to its pod.
                     (
-                        gateway::ENDPOINT,
+                        "endpoint",
                         AttributeType::String,
                         AttributeConstraint::Optional,
                     ),
                     (
-                        gateway::CREDENTIAL_ENV,
+                        "credential_env",
                         AttributeType::String,
                         AttributeConstraint::Optional,
                     ),
                     (
-                        gateway::TLS_CA_ENV,
+                        "tls_ca_env",
                         AttributeType::String,
                         AttributeConstraint::Optional,
                     ),
                     (
-                        gateway::TLS_CERTIFICATE_ENV,
+                        "tls_certificate_env",
                         AttributeType::String,
                         AttributeConstraint::Optional,
                     ),
                     (
-                        gateway::TLS_KEY_ENV,
+                        "tls_key_env",
                         AttributeType::String,
                         AttributeConstraint::Optional,
                     ),
                     (
-                        gateway::KUBERNETES,
+                        "kubernetes",
                         AttributeType::String,
                         AttributeConstraint::Optional,
                     ),

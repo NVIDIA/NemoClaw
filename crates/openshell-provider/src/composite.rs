@@ -7,7 +7,6 @@
 //! creates retain the established profile or registration binding for recovery.
 use nemoclaw_backend::{Backend, Error, Mutation, ObservationError, Row};
 use nemoclaw_openshell::api::{MCP_POLICY, REST_POLICY, Rules};
-use nemoclaw_openshell::fields::{self, api, inference};
 use nemoclaw_openshell::pairs::{api_rows, inference_provider_type, inference_rows};
 
 use crate::credential::{self, CREDENTIAL_DIGEST};
@@ -44,9 +43,9 @@ fn rows(kind: &str, row: &Row) -> Result<(Row, Row), ObservationError> {
         INFERENCE => inference_rows(row),
         API => {
             let (mut profile, mut registration) = api_rows(row);
-            if let Some(id) = value(row, fields::ID).strip_prefix(PENDING_PROFILE) {
-                profile.insert(fields::ID.into(), id.into());
-                registration.remove(fields::ID);
+            if let Some(id) = value(row, "id").strip_prefix(PENDING_PROFILE) {
+                profile.insert("id".into(), id.into());
+                registration.remove("id");
             }
             Some((profile, registration))
         }
@@ -61,8 +60,8 @@ fn rows(kind: &str, row: &Row) -> Result<(Row, Row), ObservationError> {
 /// created with, and the resource keeps the variable its state records.
 fn registration_fields(kind: &str) -> &'static [&'static str] {
     match kind {
-        INFERENCE => &[inference::ENDPOINT, fields::CREDENTIAL_SOURCE],
-        API => &[api::ENDPOINTS_JSON],
+        INFERENCE => &["endpoint", "credential_source"],
+        API => &["endpoints_json"],
         _ => &[],
     }
 }
@@ -71,9 +70,9 @@ fn registration_fields(kind: &str) -> &'static [&'static str] {
 /// the plan shows drift.
 fn registration_marker(kind: &str) -> &'static str {
     match kind {
-        INFERENCE => inference::ENDPOINT,
-        API => api::ENDPOINTS_JSON,
-        _ => fields::CREDENTIAL_ENV,
+        INFERENCE => "endpoint",
+        API => "endpoints_json",
+        _ => "credential_env",
     }
 }
 
@@ -83,7 +82,7 @@ const INFERENCE_API: &str =
 const INFERENCE_SERVER: &str = "server must be the ref of an inference server's readiness read";
 
 fn no_binaries(row: &Row) -> bool {
-    value(row, fields::BINARIES_JSON).is_empty() || value(row, fields::BINARIES_JSON) == "[]"
+    value(row, "binaries_json").is_empty() || value(row, "binaries_json") == "[]"
 }
 
 /// Inputs plans require that the schema lists as optional, because an
@@ -94,22 +93,22 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
     }
     match kind {
         API => {
-            nemoclaw_openshell::api::endpoints(value(desired, api::ENDPOINTS_JSON))
+            nemoclaw_openshell::api::endpoints(value(desired, "endpoints_json"))
                 .and_then(|endpoints| {
                     nemoclaw_openshell::api::definition(
-                        value(desired, fields::NAME),
+                        value(desired, "name"),
                         &endpoints,
-                        value(desired, api::AUTH_STYLE),
-                        value(desired, api::HEADER_NAME),
-                        value(desired, api::PATH_TEMPLATE),
+                        value(desired, "auth_style"),
+                        value(desired, "header_name"),
+                        value(desired, "path_template"),
                         Rules::from_fields(value(desired, MCP_POLICY), value(desired, REST_POLICY))?,
-                        value(desired, fields::SANDBOX_ENV),
+                        value(desired, "sandbox_env"),
                     )
                 })
                 .map_err(|_| Error::Conflict(
                 "API credentials require one or more valid HTTP(S) or WSS endpoints and an authentication style. Set at most one of mcp and rest, each with exactly one HTTP(S) endpoint: mcp needs a canonical endpoint path and rules with at most one tool selector each; rest needs an endpoint without a path and rules that each name a method and a path",
             ))?;
-            if value(desired, fields::CREDENTIAL_ENV).is_empty() {
+            if value(desired, "credential_env").is_empty() {
                 return Err(Error::Conflict(
                     "credential_env must name the variable holding the API credential",
                 ));
@@ -125,10 +124,10 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
             }
         }
         _ => {
-            if inference_provider_type(value(desired, inference::API)).is_none() {
+            if inference_provider_type(value(desired, "api")).is_none() {
                 return Err(Error::Conflict(INFERENCE_API));
             }
-            if value(desired, inference::ENDPOINT).is_empty() {
+            if value(desired, "endpoint").is_empty() {
                 return Err(Error::Conflict(INFERENCE_SERVER));
             }
         }
@@ -140,14 +139,14 @@ fn validate(kind: &str, desired: &Row) -> Result<(), Error> {
 /// depends on an object that OpenTofu has not created yet.
 pub(crate) fn validate_api(known: &Row, unknown: &[&str]) -> Result<(), nemoclaw_tofu::InputError> {
     if [
-        fields::NAME,
-        api::ENDPOINTS_JSON,
-        fields::SANDBOX_ENV,
-        api::AUTH_STYLE,
-        api::HEADER_NAME,
-        api::PATH_TEMPLATE,
-        fields::CREDENTIAL_ENV,
-        fields::BINARIES_JSON,
+        "name",
+        "endpoints_json",
+        "sandbox_env",
+        "auth_style",
+        "header_name",
+        "path_template",
+        "credential_env",
+        "binaries_json",
         MCP_POLICY,
         REST_POLICY,
         crate::POLICY_AUTHORITY,
@@ -169,14 +168,14 @@ pub(crate) fn validate_inference(
 ) -> Result<(), nemoclaw_tofu::InputError> {
     use nemoclaw_tofu::InputError;
     let checked = |field| !unknown.contains(&field);
-    if checked(fields::BINARIES_JSON) && no_binaries(known) {
-        return Err(InputError::at(fields::BINARIES_JSON, BINARIES));
+    if checked("binaries_json") && no_binaries(known) {
+        return Err(InputError::at("binaries_json", BINARIES));
     }
-    if checked(inference::API) && inference_provider_type(value(known, inference::API)).is_none() {
-        return Err(InputError::at(inference::API, INFERENCE_API));
+    if checked("api") && inference_provider_type(value(known, "api")).is_none() {
+        return Err(InputError::at("api", INFERENCE_API));
     }
-    if checked(inference::ENDPOINT) && value(known, inference::ENDPOINT).is_empty() {
-        return Err(InputError::at(inference::ENDPOINT, INFERENCE_SERVER));
+    if checked("endpoint") && value(known, "endpoint").is_empty() {
+        return Err(InputError::at("endpoint", INFERENCE_SERVER));
     }
     Ok(())
 }
@@ -239,7 +238,7 @@ pub(crate) async fn read(
             }
         }
     }
-    if kind == API && value(prior, fields::ID).starts_with(PENDING_PROFILE) {
+    if kind == API && value(prior, "id").starts_with(PENDING_PROFILE) {
         if profile.is_none() && registration.is_none() {
             return Ok(None);
         }
@@ -254,7 +253,7 @@ pub(crate) async fn read(
         (Some(profile), Some(registration)) => {
             if kind == API
                 && !apf
-                && [api::ENDPOINTS_JSON, fields::SANDBOX_ENV]
+                && ["endpoints_json", "sandbox_env"]
                     .iter()
                     .any(|field| value(&profile, field) != value(&registration, field))
             {
@@ -265,27 +264,27 @@ pub(crate) async fn read(
             // profile carries no NemoClaw identity, and its executables and
             // credential delivery are APF's to choose.
             if !apf
-                && [fields::OWNER, fields::GENERATION]
+                && ["owner", "generation"]
                     .iter()
                     .any(|field| value(&profile, field) != value(&registration, field))
             {
                 return Err(ObservationError::BindingMismatch);
             }
             let mut observed = prior.clone();
-            for field in [fields::OWNER, fields::GENERATION] {
+            for field in ["owner", "generation"] {
                 observed.insert(field.into(), value(&registration, field).into());
             }
             if !apf {
                 observed.insert(
-                    fields::BINARIES_JSON.into(),
-                    value(&profile, fields::BINARIES_JSON).into(),
+                    "binaries_json".into(),
+                    value(&profile, "binaries_json").into(),
                 );
                 if kind == API {
                     for field in [
-                        api::AUTH_STYLE,
-                        api::HEADER_NAME,
-                        api::PATH_TEMPLATE,
-                        fields::SANDBOX_ENV,
+                        "auth_style",
+                        "header_name",
+                        "path_template",
+                        "sandbox_env",
                         MCP_POLICY,
                         REST_POLICY,
                     ] {
@@ -293,7 +292,7 @@ pub(crate) async fn read(
                     }
                 }
             }
-            for field in registration_fields(kind).iter().chain(&[fields::ID]) {
+            for field in registration_fields(kind).iter().chain(&["id"]) {
                 observed.insert((*field).into(), value(&registration, field).into());
             }
             Ok(Some(observed))
@@ -306,7 +305,7 @@ pub(crate) async fn read(
         (profile, _) => {
             let mut observed = prior.clone();
             let missing = if profile.is_none() {
-                fields::BINARIES_JSON
+                "binaries_json"
             } else {
                 registration_marker(kind)
             };
@@ -337,7 +336,7 @@ pub(crate) async fn update(
     desired: &Row,
     prior: &Row,
 ) -> Mutation {
-    let changed = [CREDENTIAL_DIGEST, fields::CREDENTIAL_ENV]
+    let changed = [CREDENTIAL_DIGEST, "credential_env"]
         .iter()
         .any(|field| value(desired, field) != value(prior, field));
     let register =
@@ -383,11 +382,11 @@ async fn establish(
     };
     let partial = |registration: Option<Row>, error| {
         let mut state = desired.clone();
-        if kind == API && value(&state, fields::ID).is_empty() {
-            if let Some(id) = registration.as_ref().and_then(|row| row.get(fields::ID)) {
-                state.insert(fields::ID.into(), id.clone());
-            } else if let Some(id) = profile_state.as_ref().and_then(|row| row.get(fields::ID)) {
-                state.insert(fields::ID.into(), format!("{PENDING_PROFILE}{id}"));
+        if kind == API && value(&state, "id").is_empty() {
+            if let Some(id) = registration.as_ref().and_then(|row| row.get("id")) {
+                state.insert("id".into(), id.clone());
+            } else if let Some(id) = profile_state.as_ref().and_then(|row| row.get("id")) {
+                state.insert("id".into(), format!("{PENDING_PROFILE}{id}"));
             }
         }
         Mutation::partial(state, error)
@@ -404,7 +403,7 @@ async fn establish(
         (state, Some(error)) => partial(state, error),
         (Some(established), None) => {
             let mut state = desired.clone();
-            state.insert(fields::ID.into(), value(&established, fields::ID).into());
+            state.insert("id".into(), value(&established, "id").into());
             if register.is_some() {
                 // The registration records the digest of the value it took.
                 match established
@@ -429,7 +428,7 @@ pub(crate) async fn remove(
     prior: &Row,
     destroying: bool,
 ) -> Result<(), ObservationError> {
-    if kind == API && value(prior, fields::ID).starts_with(PENDING_PROFILE) {
+    if kind == API && value(prior, "id").starts_with(PENDING_PROFILE) {
         read(backend, kind, prior, true).await?;
     }
     let (profile, registration) = rows(kind, prior)?;

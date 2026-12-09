@@ -7,11 +7,8 @@ pub(super) use nemoclaw_openshell::runtime::ClusterGrants;
 pub(super) fn policy_input(
     row: &Row,
 ) -> Result<nemoclaw_openshell::runtime::PolicyInput, ObservationError> {
-    serde_json::from_str(
-        row.get(nemoclaw_openshell::fields::sandbox::POLICY_JSON)
-            .ok_or(ObservationError::Incomplete)?,
-    )
-    .map_err(|_| ObservationError::Query)
+    serde_json::from_str(row.get("policy_json").ok_or(ObservationError::Incomplete)?)
+        .map_err(|_| ObservationError::Query)
 }
 
 pub(super) fn granted_row_policy(
@@ -117,15 +114,11 @@ pub(super) fn policy_changes(
         if !value(crate::POLICY_AUTHORITY)?.is_empty() {
             return None;
         }
-        let launch = nemoclaw_openshell::runtime::Launch::from_json(value(
-            nemoclaw_openshell::fields::sandbox::LAUNCH_JSON,
-        )?)
-        .ok()?;
-        let input =
-            serde_json::from_str(value(nemoclaw_openshell::fields::sandbox::POLICY_JSON)?).ok()?;
+        let launch = nemoclaw_openshell::runtime::Launch::from_json(value("launch_json")?).ok()?;
+        let input = serde_json::from_str(value("policy_json")?).ok()?;
         startup_settings(&launch.policy(&input).ok()?).ok()
     };
-    field == nemoclaw_openshell::fields::sandbox::POLICY_JSON
+    field == "policy_json"
         && match (startup(prior), startup(proposed)) {
             (Some(prior), Some(proposed)) => prior != proposed,
             _ => true,
@@ -171,58 +164,55 @@ pub(super) fn validate_sandbox_inputs(
     known: &Row,
     unknown: &[&str],
 ) -> Result<(), nemoclaw_tofu::InputError> {
-    use nemoclaw_openshell::fields::sandbox;
     use nemoclaw_tofu::InputError;
     let given = |field: &str| {
         known
             .get(field)
             .filter(|value| !value.is_empty() && !unknown.contains(&field))
     };
-    if let Some(names) = given(sandbox::PROVIDER_NAMES_JSON) {
+    if let Some(names) = given("provider_names_json") {
         let limit = nemoclaw_openshell::SANDBOX_PROVIDERS;
         if serde_json::from_str::<Vec<serde_json::Value>>(names)
             .is_ok_and(|names| names.len() > limit)
         {
             return Err(InputError::at(
-                sandbox::PROVIDER_NAMES_JSON,
+                "provider_names_json",
                 format!("OpenShell attaches at most {limit} registrations to one sandbox"),
             ));
         }
         inference::provider_names(names).map_err(|_| {
             InputError::at(
-                sandbox::PROVIDER_NAMES_JSON,
+                "provider_names_json",
                 "providers must not attach a registration twice",
             )
         })?;
     }
-    let Some(encoded) = given(sandbox::POLICY_JSON) else {
+    let Some(encoded) = given("policy_json") else {
         return Ok(());
     };
-    let input: nemoclaw_openshell::runtime::PolicyInput =
-        serde_json::from_str(encoded).map_err(|_| {
-            InputError::at(sandbox::POLICY_JSON, "policy is not a valid sandbox policy")
-        })?;
+    let input: nemoclaw_openshell::runtime::PolicyInput = serde_json::from_str(encoded)
+        .map_err(|_| InputError::at("policy_json", "policy is not a valid sandbox policy"))?;
     // Managed grants are named in OpenShell's policy, so their names must be
     // unique.
     if input.has_duplicate_grant() {
         return Err(InputError::at(
-            sandbox::POLICY_JSON,
+            "policy_json",
             "policy grants must have unique names",
         ));
     }
     // The launch's policy applies unless the sandbox authors one.
-    let Some(launch) = given(sandbox::LAUNCH_JSON) else {
+    let Some(launch) = given("launch_json") else {
         return Ok(());
     };
     let launch = nemoclaw_openshell::runtime::Launch::from_json(launch).map_err(|_| {
         InputError::at(
-            sandbox::LAUNCH_JSON,
+            "launch_json",
             "launch_json is not a valid launch: a command, environment, policy, and absolute executables",
         )
     })?;
     let policy = launch.merged_policy(&input).map_err(|_| {
         InputError::at(
-            sandbox::POLICY_JSON,
+            "policy_json",
             "policy grants must not take the name of a network rule the policy declares",
         )
     })?;
@@ -230,11 +220,11 @@ pub(super) fn validate_sandbox_inputs(
         // The authored explicit policy replaces the launch's; managed grants
         // join either.
         if input.explicit.is_some() {
-            InputError::at(sandbox::POLICY_JSON, error.to_string()).within(&["explicit"])
+            InputError::at("policy_json", error.to_string()).within(&["explicit"])
         } else if !input.managed.is_empty() {
-            InputError::at(sandbox::POLICY_JSON, error.to_string()).within(&["managed"])
+            InputError::at("policy_json", error.to_string()).within(&["managed"])
         } else {
-            InputError::at(sandbox::LAUNCH_JSON, error.to_string())
+            InputError::at("launch_json", error.to_string())
         }
     })?;
     Ok(())

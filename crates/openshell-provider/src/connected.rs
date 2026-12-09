@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use nemoclaw_openshell::fields::{self, api, inference as inference_fields, sandbox};
 use nemoclaw_openshell::{RejectableOperation, remote_rejection};
 use std::{collections::HashMap, time::Duration};
 
@@ -12,8 +11,8 @@ fn value<'a>(row: &'a Row, field: &str) -> &'a str {
 
 fn labels(want: &Row) -> HashMap<String, String> {
     [
-        (OWNER.into(), value(want, fields::OWNER).into()),
-        (GENERATION.into(), value(want, fields::GENERATION).into()),
+        (OWNER.into(), value(want, "owner").into()),
+        (GENERATION.into(), value(want, "generation").into()),
     ]
     .into()
 }
@@ -24,18 +23,12 @@ pub(super) fn create_sandbox_request(
 ) -> Result<proto::CreateSandboxRequest, ObservationError> {
     let launch = agent::launch(want)?;
     Ok(proto::CreateSandboxRequest {
-        name: value(want, fields::NAME).into(),
-        workspace_scope: Some(proto::workspace_selector(value(want, fields::WORKSPACE))),
+        name: value(want, "name").into(),
+        workspace_scope: Some(proto::workspace_selector(value(want, "workspace"))),
         labels: labels(want),
         annotations: [
-            (
-                agent::LAUNCH.into(),
-                value(want, sandbox::LAUNCH_JSON).into(),
-            ),
-            (
-                agent::POLICY.into(),
-                value(want, sandbox::POLICY_JSON).into(),
-            ),
+            (agent::LAUNCH.into(), value(want, "launch_json").into()),
+            (agent::POLICY.into(), value(want, "policy_json").into()),
         ]
         .into_iter()
         .chain(
@@ -46,20 +39,14 @@ pub(super) fn create_sandbox_request(
         .collect(),
         spec: Some(proto::SandboxSpec {
             template: Some(proto::SandboxTemplate {
-                image: value(want, sandbox::IMAGE).into(),
-                driver_config: crate::driver_config::request(value(
-                    want,
-                    sandbox::DRIVER_CONFIG_JSON,
-                ))?,
-                resources: crate::limits::request(
-                    value(want, sandbox::CPU),
-                    value(want, sandbox::MEMORY),
-                ),
+                image: value(want, "image").into(),
+                driver_config: crate::driver_config::request(value(want, "driver_config_json"))?,
+                resources: crate::limits::request(value(want, "cpu"), value(want, "memory")),
                 ..Default::default()
             }),
-            resource_requirements: crate::gpu::request(value(want, sandbox::GPU_COUNT))?,
+            resource_requirements: crate::gpu::request(value(want, "gpu_count"))?,
             command: launch.command,
-            providers: inference::provider_names(value(want, sandbox::PROVIDER_NAMES_JSON))?,
+            providers: inference::provider_names(value(want, "provider_names_json"))?,
             environment: inference_environment(want)?.into_iter().collect(),
             policy: Some(network::granted_row_policy(want, grants)?),
             ..Default::default()
@@ -77,12 +64,12 @@ impl ConnectedOpenShellGateway {
     }
 
     async fn provider(&self, want: &Row) -> Result<proto::Provider, ObservationError> {
-        let is_api = value(want, "provider_type") == "api";
+        let api = value(want, "provider_type") == "api";
         let (kind, endpoint_key, secret_key) = match value(want, "provider_type") {
             "api"
                 if value(want, "profile_name")
-                    == format!("nemoclaw-api-{}", value(want, fields::NAME))
-                    && !value(want, fields::CREDENTIAL_ENV).is_empty() =>
+                    == format!("nemoclaw-api-{}", value(want, "name"))
+                    && !value(want, "credential_env").is_empty() =>
             {
                 ("api", nemoclaw_openshell::api::ENDPOINTS_CONFIG, "")
             }
@@ -90,83 +77,65 @@ impl ConnectedOpenShellGateway {
             "anthropic" => ("anthropic", "ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"),
             _ => return Err(ObservationError::Query),
         };
-        let native = !is_api;
-        let source = value(want, fields::CREDENTIAL_SOURCE);
+        let native = !api;
+        let source = value(want, "credential_source");
         let profile = if value(want, crate::POLICY_AUTHORITY) == "apf" {
             // The registration takes APF's profile as its type and gives the
             // credential to it; the resource checked that the profile delivers
             // it in the variable NemoClaw tells the agent to read.
             let id = if native {
-                format!("nemoclaw-inference-{}", value(want, fields::NAME))
+                format!("nemoclaw-inference-{}", value(want, "name"))
             } else {
                 value(want, "profile_name").into()
             };
             Some(
-                self.apf_profile(value(want, fields::WORKSPACE), &id)
+                self.apf_profile(value(want, "workspace"), &id)
                     .await?
                     .ok_or(ObservationError::BindingMismatch)?,
             )
-        } else if is_api {
+        } else if api {
             let bound = self
-                .observe_profile(
-                    value(want, fields::WORKSPACE),
-                    value(want, "profile_name"),
-                    false,
-                )
+                .observe_profile(value(want, "workspace"), value(want, "profile_name"), false)
                 .await?
                 .ok_or(ObservationError::BindingMismatch)?;
-            if [
-                fields::OWNER,
-                fields::GENERATION,
-                api::ENDPOINTS_JSON,
-                fields::SANDBOX_ENV,
-            ]
-            .iter()
-            .any(|field| value(&bound, field) != value(want, field))
+            if ["owner", "generation", "endpoints_json", "sandbox_env"]
+                .iter()
+                .any(|field| value(&bound, field) != value(want, field))
                 || !source.is_empty()
             {
                 return Err(ObservationError::BindingMismatch);
             }
             Some(profile::api_definition(&bound)?)
         } else if native {
-            let id = format!("nemoclaw-inference-{}", value(want, fields::NAME));
+            let id = format!("nemoclaw-inference-{}", value(want, "name"));
             let bound = self
-                .observe_profile(value(want, fields::WORKSPACE), &id, false)
+                .observe_profile(value(want, "workspace"), &id, false)
                 .await?
                 .ok_or(ObservationError::BindingMismatch)?;
-            let authenticated =
-                !source.is_empty() || !value(want, fields::CREDENTIAL_ENV).is_empty();
+            let authenticated = !source.is_empty() || !value(want, "credential_env").is_empty();
             let mut profile_fields = bound.clone();
-            profile_fields.insert(
-                inference_fields::ENDPOINT.into(),
-                value(want, inference_fields::ENDPOINT).into(),
-            );
+            profile_fields.insert("endpoint".into(), value(want, "endpoint").into());
             profile_fields.insert("provider_type".into(), value(want, "provider_type").into());
             profile_fields.insert("authenticated".into(), authenticated.to_string());
             let profile = if profile::cluster_source(&profile_fields, self.services.as_ref())? {
                 nemoclaw_openshell::profile::cluster_definition(
-                    value(want, fields::NAME),
-                    value(want, inference_fields::ENDPOINT),
+                    value(want, "name"),
+                    value(want, "endpoint"),
                     kind.parse().map_err(|_| ObservationError::Query)?,
                     authenticated,
                     &[],
                 )?
             } else {
                 inference_profile(
-                    value(want, fields::NAME),
-                    value(want, inference_fields::ENDPOINT),
+                    value(want, "name"),
+                    value(want, "endpoint"),
                     kind.parse().map_err(|_| ObservationError::Query)?,
                     authenticated,
                 )?
             };
-            if [
-                fields::OWNER,
-                fields::GENERATION,
-                inference_fields::ENDPOINT,
-                "provider_type",
-            ]
-            .iter()
-            .any(|key| value(&bound, key) != value(want, key))
+            if ["owner", "generation", "endpoint", "provider_type"]
+                .iter()
+                .any(|key| value(&bound, key) != value(want, key))
                 || value(&bound, "authenticated")
                     != if profile.credentials.is_empty() {
                         "false"
@@ -181,30 +150,23 @@ impl ConnectedOpenShellGateway {
             None
         };
         let credential = if !source.is_empty() {
-            if !value(want, fields::CREDENTIAL_ENV).is_empty() {
+            if !value(want, "credential_env").is_empty() {
                 return Err(ObservationError::BindingMismatch);
             }
             self.services
-                .resolve_credential_source(
-                    source,
-                    value(want, fields::OWNER),
-                    value(want, inference_fields::ENDPOINT),
-                )
+                .resolve_credential_source(source, value(want, "owner"), value(want, "endpoint"))
                 .await?
         } else {
-            match value(want, fields::CREDENTIAL_ENV) {
+            match value(want, "credential_env") {
                 "" => "empty".into(),
                 reference => self.secrets.resolve(reference)?,
             }
         };
         let mut labels = labels(want);
-        labels.insert(
-            CREDENTIAL.into(),
-            value(want, fields::CREDENTIAL_ENV).into(),
-        );
+        labels.insert(CREDENTIAL.into(), value(want, "credential_env").into());
         Ok(proto::Provider {
             metadata: Some(proto::ObjectMeta {
-                name: value(want, fields::NAME).into(),
+                name: value(want, "name").into(),
                 labels,
                 annotations: credential_metadata::pack(source)?,
                 ..Default::default()
@@ -213,16 +175,12 @@ impl ConnectedOpenShellGateway {
                 .as_ref()
                 .map(|p| p.id.clone())
                 .unwrap_or_else(|| kind.into()),
-            profile_workspace: value(want, fields::WORKSPACE).into(),
+            profile_workspace: value(want, "workspace").into(),
             config: if endpoint_key.is_empty() {
                 Default::default()
             } else {
                 // An API records its endpoint list; inference its server.
-                let endpoint = if is_api {
-                    api::ENDPOINTS_JSON
-                } else {
-                    inference_fields::ENDPOINT
-                };
+                let endpoint = if api { "endpoints_json" } else { "endpoint" };
                 [(endpoint_key.into(), value(want, endpoint).into())].into()
             },
             credentials: match profile {
@@ -238,7 +196,7 @@ impl ConnectedOpenShellGateway {
     }
 
     pub(crate) async fn create_workspace(&self, want: &Row) -> Result<String, ObservationError> {
-        let name = value(want, fields::NAME);
+        let name = value(want, "name");
         let response = crate::creation::create(
             proto::CreateWorkspaceRequest {
                 name: name.into(),
@@ -255,12 +213,12 @@ impl ConnectedOpenShellGateway {
         .await?;
         let row = base(response.workspace.and_then(|w| w.metadata), name, false)?;
         verify_identity(want, &row)?;
-        Ok(row[fields::ID].clone())
+        Ok(row["id"].clone())
     }
 
     pub(crate) async fn create_provider(&self, want: &Row) -> Result<String, ObservationError> {
-        let name = value(want, fields::NAME);
-        let workspace = value(want, fields::WORKSPACE);
+        let name = value(want, "name");
+        let workspace = value(want, "workspace");
         let response = crate::creation::create(
             proto::CreateProviderRequest {
                 provider: Some(self.provider(want).await?),
@@ -277,11 +235,11 @@ impl ConnectedOpenShellGateway {
         .await?;
         let row = base(response.provider.and_then(|p| p.metadata), name, false)?;
         verify_identity(want, &row)?;
-        Ok(row[fields::ID].clone())
+        Ok(row["id"].clone())
     }
 
     pub(crate) async fn create_sandbox(&self, want: &Row) -> Result<String, ObservationError> {
-        let name = value(want, fields::NAME);
+        let name = value(want, "name");
         let grants = self.sandbox_cluster_grants(want).await?;
         let response = crate::creation::create(
             create_sandbox_request(want, &grants)?,
@@ -295,7 +253,7 @@ impl ConnectedOpenShellGateway {
         .await?;
         let row = base(response.sandbox.and_then(|s| s.metadata), name, false)?;
         verify_identity(want, &row)?;
-        Ok(row[fields::ID].clone())
+        Ok(row["id"].clone())
     }
 
     pub(crate) async fn service(
@@ -309,7 +267,7 @@ impl ConnectedOpenShellGateway {
                 .raw_grpc()
                 .get_service(self.request(proto::GetServiceRequest {
                     workspace_scope: Some(proto::workspace_selector(workspace)),
-                    sandbox: value(sandbox, fields::NAME).into(),
+                    sandbox: value(sandbox, "name").into(),
                     name: name.into(),
                 }))
                 .await,
@@ -331,7 +289,7 @@ impl ConnectedOpenShellGateway {
             .raw_grpc()
             .expose_service(self.request(proto::ExposeServiceRequest {
                 workspace_scope: Some(proto::workspace_selector(workspace)),
-                sandbox: value(sandbox, fields::NAME).into(),
+                sandbox: value(sandbox, "name").into(),
                 name: exposure.name.clone(),
                 target_port: exposure.target_port,
                 domain: true,
@@ -358,7 +316,7 @@ impl ConnectedOpenShellGateway {
             .raw_grpc()
             .delete_service(self.request(proto::DeleteServiceRequest {
                 workspace_scope: Some(proto::workspace_selector(workspace)),
-                sandbox: value(sandbox, fields::NAME).into(),
+                sandbox: value(sandbox, "name").into(),
                 name: name.into(),
                 allow_missing: true,
                 ..Default::default()
@@ -379,9 +337,9 @@ impl ConnectedOpenShellGateway {
         want: &Row,
         live: &Row,
     ) -> Result<(), ObservationError> {
-        let name = value(want, fields::NAME);
-        let workspace = value(want, fields::WORKSPACE);
-        if value(live, fields::CREDENTIAL_SOURCE) != value(want, fields::CREDENTIAL_SOURCE)
+        let name = value(want, "name");
+        let workspace = value(want, "workspace");
+        if value(live, "credential_source") != value(want, "credential_source")
             || value(live, "provider_type") != value(want, "provider_type")
         {
             return Err(ObservationError::BindingMismatch);
@@ -391,7 +349,7 @@ impl ConnectedOpenShellGateway {
         // follow the variable: OpenShell keeps a provider's labels when it
         // updates the provider.
         if value(want, crate::credential::REGISTER) == "true"
-            || value(live, inference_fields::ENDPOINT) != value(want, inference_fields::ENDPOINT)
+            || value(live, "endpoint") != value(want, "endpoint")
         {
             // This direct read supplies the version used for the conditional write.
             let current = self
@@ -439,8 +397,8 @@ impl ConnectedOpenShellGateway {
         self.client
             .raw_grpc()
             .update_config(self.request(proto::UpdateConfigRequest {
-                sandbox: value(want, fields::NAME).into(),
-                workspace_scope: Some(proto::workspace_selector(value(want, fields::WORKSPACE))),
+                sandbox: value(want, "name").into(),
+                workspace_scope: Some(proto::workspace_selector(value(want, "workspace"))),
                 ..Default::default()
             }))
             .await
@@ -479,7 +437,7 @@ impl ConnectedOpenShellGateway {
         let grants = self.sandbox_cluster_grants(want).await?;
         let declared = network::granted_row_policy(want, &grants)?;
         let current = self
-            .policy_status(value(want, fields::WORKSPACE), value(want, fields::NAME))
+            .policy_status(value(want, "workspace"), value(want, "name"))
             .await?
             .and_then(|status| status.revision)
             .and_then(|revision| revision.policy)
@@ -496,13 +454,13 @@ impl ConnectedOpenShellGateway {
         row: &Row,
         policy: proto::SandboxPolicy,
     ) -> Result<(), ObservationError> {
-        let input = value(row, sandbox::POLICY_JSON);
+        let input = value(row, "policy_json");
         let response = self
             .client
             .raw_grpc()
             .update_config(self.request(proto::UpdateConfigRequest {
-                sandbox: value(row, fields::NAME).into(),
-                workspace_scope: Some(proto::workspace_selector(value(row, fields::WORKSPACE))),
+                sandbox: value(row, "name").into(),
+                workspace_scope: Some(proto::workspace_selector(value(row, "workspace"))),
                 policy: Some(policy),
                 annotations: [(agent::POLICY.into(), input.into())].into(),
                 ..Default::default()
@@ -518,18 +476,18 @@ impl ConnectedOpenShellGateway {
     }
 
     pub(crate) async fn delete_bound_sandbox(&self, want: &Row) -> Result<(), ObservationError> {
-        let name = value(want, fields::NAME);
-        let workspace = value(want, fields::WORKSPACE);
+        let name = value(want, "name");
+        let workspace = value(want, "workspace");
         let client = self.client.workspace(workspace);
         let sandbox = match client.get_sandbox(name).await {
             Ok(sandbox) => sandbox,
             Err(openshell_sdk::SdkError::NotFound { .. }) => return Ok(()),
             Err(error) => return Err(sdk_error(error)),
         };
-        if sandbox.id != want[fields::ID]
+        if sandbox.id != want["id"]
             || sandbox.name != name
             || sandbox.workspace != workspace
-            || [(fields::OWNER, OWNER), (fields::GENERATION, GENERATION)]
+            || [("owner", OWNER), ("generation", GENERATION)]
                 .iter()
                 .any(|(field, label)| {
                     value(want, field).is_empty()

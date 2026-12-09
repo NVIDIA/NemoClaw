@@ -23,7 +23,7 @@ pub(super) fn provider_names(text: &str) -> Result<Vec<String>, ObservationError
 
 pub(super) fn inference_environment(row: &Row) -> Result<Row, ObservationError> {
     let text = row
-        .get(nemoclaw_openshell::fields::sandbox::PROVIDER_NAMES_JSON)
+        .get("provider_names_json")
         .map(String::as_str)
         .unwrap_or("");
     provider_names(text)?;
