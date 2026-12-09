@@ -6,6 +6,7 @@
 # Documentation Automation Contracts
 
 This file owns contributor-facing contracts for generated documentation, routes, and publishing.
+[Engineer Documentation for AI Agents](resources/engineer-agentic-documentation.mdx) explains how these contracts fit the documentation system.
 
 ## Updating the Changelog
 
@@ -98,45 +99,10 @@ That policy owns the documentation coverage evidence, maintainer decision, and t
 
 ## v1 Post-Merge Documentation Catch-Up
 
-`Docs / Author v1 Post-Merge Catch-Up` runs the same author, independent review, and publisher
-for the `v1` branch. It runs separately from the v0 workflow and never reads or updates the v0
-draft. Its draft PRs target `v1` from `automation/post-merge-docs-v1-<sha>` branches. Their titles
-start with `docs(v1):`.
-
-The workflow lives on `v1`, the default branch, because GitHub runs `workflow_run` workflows only
-from the default branch. It checks out these v0 tools at a pinned commit, so a writer change on `v0`
-reaches the v1 workflow only after `v1` updates that pin. It starts after v1's `CD / Documentation`
-workflow succeeds for a push to `v1`. A push whose
-commits change only `docs/**` or `fern/pages.json` does not start authoring. A renamed file counts at
-both its old and new paths. The workflow reads the
-push range from GitHub's push activity. It authors when that range is missing, creates the branch,
-rewrites history, or changes 300 or more files, because GitHub lists at most 300 changed files.
-
-The v1 writer differs from the v0 writer in these ways:
-
-- The range starts at the newest `v0.<minor>.<patch>` or `v0.<minor>.<patch>-rc.<N>` tag on `v1`.
-  A release candidate's target is its final release, such as `v0.1.0` for `v0.1.0-rc.8`. A final
-  tag's target is its next patch.
-- The author follows v1's `AGENTS.md`, `WRITING.md`, and `internal-docs/contributing/documentation.md`.
-  It may change only `docs/**` and `fern/pages.json`, and never the generated
-  `docs/reference/configuration.md`.
-- The candidate must pass `cargo run --locked -p nemoclaw-build -- fern check` before review.
-  A separate job runs this check without the inference credential, because it builds v1 code.
-  The author and review jobs run only the pinned v0 tools.
-- The publisher continues when `v1` moved after review and still contains the reviewed commit.
-  The run for a later push that changes code extends the draft from there. When runs finish out
-  of order, the gate skips a commit that the draft already covers. Each publication records its
-  reviewed `v1` commit on the draft branch, even when the documentation is unchanged.
-- When a new tag changes the range, the publisher replaces the draft's title and body only if
-  they still match the workflow metadata for their recorded range. A new release candidate keeps
-  the target. A new final tag moves the target to the next patch. Edited metadata still stops the
-  publisher. If a run updates the branch but stops before the metadata update, the next qualifying
-  push retries it while the draft keeps its workflow metadata.
-- A rerun does not reopen a managed draft that a maintainer closed. Delete the closed draft's branch
-  to let a later run create a new draft.
-
-The v0 sections above, including draft ownership, conflict resolution, and orphaned-branch recovery,
-apply to the v1 draft. Substitute `v1` for `v0` and the v1 workflow name.
+`Docs / Author v1 Post-Merge Catch-Up` runs this writer for the `v1` branch from a pinned `v0` commit.
+Its trigger, range, and draft lifecycle are described in v1's
+[documentation build guide](https://github.com/NVIDIA/NemoClaw/blob/v1/internal-docs/contributing/documentation-build.md#post-merge-documentation-catch-up).
+A writer change on `v0` reaches the v1 workflow only after `v1` updates that pin.
 
 ## Local Fern Tooling
 
@@ -158,13 +124,13 @@ GitHub Actions publishes Fern docs from the same source files that `npm run docs
 Docs PRs get Fern previews when they change `docs/`, `fern/`, or docs build inputs.
 The workflow renders the guides from the `v1` branch and validates them together with the PR’s v0 guides. Both products use the PR’s home page and installation prompt. When `FERN_TOKEN` is available, the workflow publishes the combined `pr-<number>` preview and posts links to both homes and the v1 source commit. Each run uses the tip of `v1` at checkout.
 
-Pushes to `main` publish the affected docs to staging until the remote `v0` branch exists. Once it exists, only pushes to `v0` publish the v0 docs to staging.
+Pushes to `v0` publish the v0 docs to staging.
 The staging publish job regenerates agent variants, validates Fern docs, publishes staging, and deletes the merged PR preview when it can map the merge commit back to a PR.
 
-The v0 project keeps the `/nemoclaw` mount to redirect existing unversioned and `/latest/` links. Its product pages live under `/nemoclaw/v0/`. Selecting **v1** opens the independent v1 project. The v1 branch owns the nested `/nemoclaw/v1/` mount. Each branch publishes only its own content and retains its own release history.
+The v0 project keeps the `/nemoclaw` mount: its root opens the v1 home, and it redirects existing unversioned and `/latest/` links to `/nemoclaw/v0/`. Its product pages live under `/nemoclaw/v0/`. Selecting **v1** opens the independent v1 project. The v1 branch owns the nested `/nemoclaw/v1/` mount. Each branch publishes only its own content and retains its own release history.
 
 Public docs publish automatically when a `v*.*.*` release tag is pushed.
-The public publish job runs in the `docs-public` environment, verifies that the tag commit is reachable from `origin/v0` when that branch exists, or from `origin/main` until then, regenerates agent variants, validates Fern docs, and publishes to the public Fern instance.
+The public publish job runs in the `docs-public` environment, verifies that the tag commit is reachable from `origin/v0`, regenerates agent variants, validates Fern docs, and publishes to the public Fern instance.
 If the tag does not point to a commit on the v0 release branch, the job stops before installing dependencies or running Fern.
 
 ## Starter Prompt Generation
