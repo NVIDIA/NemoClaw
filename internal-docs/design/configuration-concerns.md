@@ -6,7 +6,7 @@
 A deployment document holds three concerns: the infrastructure the deployment runs on, the agent in each sandbox, and how each sandbox runs its agent.
 This record says how the v1alpha1 reference groups them and what v1alpha2 adds so that an agent's definition can change without an edit to the deployment document ([#14729](https://github.com/NVIDIA/NemoClaw/issues/14729)).
 For v0.1.0, v1alpha1 keeps all three in one document, the single source of truth that the SDK compiles ([#14699](https://github.com/NVIDIA/NemoClaw/issues/14699#issuecomment-7076736462)).
-Nothing this record describes for v1alpha2 is implemented yet.
+Nothing this record describes for v1alpha2 is implemented yet; [#15205](https://github.com/NVIDIA/NemoClaw/issues/15205) tracks the implementation.
 
 ## Three Concerns in One Document
 
