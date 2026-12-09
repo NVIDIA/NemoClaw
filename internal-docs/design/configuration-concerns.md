@@ -103,7 +103,7 @@ The design answers the [upstream boundaries](scope.md#upstream-boundaries) quest
 
 | Question | Answer |
 |---|---|
-| Does an upstream component already provide it? | Not for the YAML. Fabric takes one complete configuration, which the deployment generates, and no public loader reads OADL. OpenTofu provides it for HCL projects. |
+| Does an upstream component already provide it? | Not for the YAML. Fabric takes one complete configuration, which the deployment generates. OpenTofu provides it for HCL projects. |
 | Is NemoClaw the right place to do it? | Yes. The SDK parses the deployment document and assembles each agent's Fabric configuration. |
 | Would an experienced OpenTofu user expect it? | Yes. It is the YAML counterpart of keeping part of a configuration in a file of its own. |
 | Does it need a patch, a workaround, or a reimplementation? | No. The file holds Fabric's own sections, which NemoClaw passes through unchanged. |
