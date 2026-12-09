@@ -539,11 +539,13 @@ impl Operations {
         environment.insert(super::TOKEN_ENV.to_owned(), token);
         // Without a kubeconfig, NemoClaw runs inside the cluster and reaches
         // the gateway directly through its ClusterIP Service DNS name, whose
-        // server certificate always lists `<name>.<namespace>.svc.cluster.local`.
-        // Avoiding port-forward removes the need for `pods/portforward` RBAC.
+        // server certificate always lists `<name>.<namespace>.svc`. Omitting
+        // `.cluster.local` works on custom cluster domains and avoids wildcard
+        // search-domain lookups under `ndots:5`; avoiding port-forward removes
+        // the need for `pods/portforward` RBAC.
         if target.kubeconfig.is_none() {
             let endpoint = format!(
-                "https://{}.{}.svc.cluster.local:{GATEWAY_PORT}",
+                "https://{}.{}.svc:{GATEWAY_PORT}",
                 spec.name, target.namespace
             );
             return Ok(Connection::direct(endpoint, environment));

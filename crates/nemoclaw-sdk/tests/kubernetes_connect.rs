@@ -313,7 +313,7 @@ async fn an_in_cluster_connection_dials_the_gateway_service_directly_without_por
         let connection = operations.connect(&in_cluster(GATEWAY_KIND)).await.unwrap();
         assert_eq!(
             connection.endpoint(),
-            format!("https://{NAME}.agents.svc.cluster.local:8080"),
+            format!("https://{NAME}.agents.svc:8080"),
             "{target_kind} in-cluster runs must target the gateway ClusterIP Service"
         );
         let environment = connection.environment();

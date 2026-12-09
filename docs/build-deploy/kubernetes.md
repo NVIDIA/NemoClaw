@@ -364,7 +364,7 @@ To run NemoClaw in a pod, follow these steps:
 
 4. Bind the ClusterRole with a ClusterRoleBinding, and the Role with a RoleBinding in the namespace, both to the service account.
 5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and the credentials that the document's references name.
-   When `kubeconfig` is omitted, NemoClaw dials the managed gateway's ClusterIP Service (`https://<release>.<namespace>.svc.cluster.local:8080`) directly instead of opening a port-forward tunnel, so the Role does not need `pods/portforward`.
+   When `kubeconfig` is omitted, NemoClaw dials the managed gateway's ClusterIP Service (`https://<release>.<namespace>.svc:8080`) directly instead of opening a port-forward tunnel, so the Role does not need `pods/portforward`.
    Supply each credential either directly in `NAME` or from a mounted Secret or projected volume file by setting `NAME_FILE` to that file's path ([Credential Resolution](../reference/cli.md#credential-resolution)).
 
 These rules cover plan, a first apply, export, and destroy with `workspace_mode: shared`, which NemoClaw sets, and OpenShell's default supervisor topology, but not what the chart's Roles and PodDisruptionBudget need with `supervisor_topology: gateway`.
