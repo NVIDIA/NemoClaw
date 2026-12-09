@@ -217,7 +217,9 @@ The runner renders each such document's compiled graph with `nemoclaw_sdk::proje
 `rendered::written_projects_configure_what_their_graphs_configure` checks that each project configures what its graph configures, with the project's variables and locals in the JSON syntax: OpenTofu reads both through a plan whose target names nothing, so it reads no data source and configures no provider, and their configurations must match.
 
 Before compiling a document, the runner points its gateway, any engine it names, and its inference endpoints at the fixtures; a managed Kubernetes gateway keeps its endpoint, because its plan-only scenarios mock Helm and reach no cluster or gateway.
-An external gateway loses its credential and TLS, because the fixture gateway serves plaintext gRPC.
+The fixture gateway also listens with TLS, presenting a certificate for `127.0.0.1` from a CA of its own, and accepts a client certificate from that CA without requiring one, as OpenShell does when it authenticates bearer tokens; both listeners serve the same state.
+An external gateway that names `tls` gets the TLS listener, and the runner gives the variables its `tls` names the paths of that CA, client certificate, and key; one without `tls` relies on a publicly trusted CA, which no fixture can present, so it gets the plaintext listener.
+When the document names a `credential`, the gateway refuses every call whose `authorization` header lacks that credential's fixture value as a bearer token.
 A sandbox described by image metadata runs the fixture image, which the runner's metadata bundle describes.
 The runner supplies a fixture value for each credential a document names and for each `credential_env = "NAME"` line in the test file.
 
@@ -296,7 +298,7 @@ Each scenario runs the real OpenShell, Fabric, and host providers, plus the vLLM
 In every scenario except the authored examples and the Ollama proxy, whose readiness lists the model, the inference upstream receives no request.
 The scenarios do not invoke agents or perform inference; the live E2E suites do.
 The vLLM and Ollama runtimes are represented by declared containers and files, not run.
-The OpenShift scenario does not exercise gateway TLS or bearer credentials.
+The external scenarios reach the gateway with the TLS and bearer token their documents name, as the [live kind case](live-tests.md#kubernetes-gateway-without-the-helm-cli) `kind-kubernetes-external` does against the pinned chart.
 
 ### Helm Release Recovery
 

@@ -1681,6 +1681,11 @@ pub(super) fn example_documents() -> Vec<(String, Document)> {
     fn walk(directory: &std::path::Path, found: &mut Vec<std::path::PathBuf>) {
         for entry in fs::read_dir(directory).unwrap() {
             let path = entry.unwrap().path();
+            // The reference external gateway holds Helm values and Kubernetes manifests,
+            // not NemoClaw documents; the chart contract test renders them.
+            if path.ends_with("platforms/kubernetes/external-gateway") {
+                continue;
+            }
             if path.is_dir() {
                 walk(&path, found);
             } else if path

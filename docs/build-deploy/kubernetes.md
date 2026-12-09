@@ -14,12 +14,13 @@ The document's `spec.gateway.management` selects one of two cases:
 
 | Aspect | Managed Gateway | External Gateway |
 |---|---|---|
+| What it fits | Evaluation, and one team's agents: one gateway replica on SQLite, limited by default to 1 CPU and 2 GiB, whose certificates nothing renews | Production: the gateway operator can run replicas on PostgreSQL, have cert-manager renew the certificates, and scrape each replica's metrics, as [the reference external gateway](../../examples/platforms/kubernetes/external-gateway/README.md) does |
 | Who runs the gateway | NemoClaw installs the pinned OpenShell Helm chart in a namespace that it binds or creates | A gateway operator installs, upgrades, and removes it |
 | What NemoClaw needs | A kubeconfig and an exact context, or the service account of the pod that runs NemoClaw, with rights in the namespace and on two cluster-wide objects | The gateway's endpoint, and a token and TLS material from the gateway operator, but no cluster access |
 | How people reach the agents | With the `oidc` profile, the OpenShell CLI and their own tokens; with `development`, not at all | An OpenShell CLI profile for the gateway, from the gateway operator |
 
-Choose a managed gateway when you can give NemoClaw access to a namespace and want it to install a gateway for this deployment.
-Choose an external gateway when a gateway operator already runs OpenShell at NemoClaw's pinned version, when NemoClaw must not hold cluster credentials, or when the gateway must sit behind a [Gateway API ingress](#reaching-an-external-gateway-through-an-ingress), which a managed gateway does not support ([current limits](../resources/limits.md#platforms-models-and-placement)).
+Choose a managed gateway to evaluate NemoClaw or to run one team's agents, when you can give NemoClaw access to a namespace and want it to install a gateway for this deployment.
+Choose an external gateway for production, when a gateway operator already runs OpenShell at NemoClaw's pinned version, when NemoClaw must not hold cluster credentials, or when the gateway must sit behind a [Gateway API ingress](#reaching-an-external-gateway-through-an-ingress), which a managed gateway does not support ([current limits](../resources/limits.md#platforms-models-and-placement)).
 
 ## Preparing for Either Gateway
 
@@ -371,6 +372,11 @@ Before the first plan, get the following from the gateway operator:
 | Cluster | Agent Sandbox, a StorageClass, and a network plugin that enforces NetworkPolicy, as [Preparing the Cluster](#preparing-the-cluster) describes, and room for the sandboxes, as [Sandbox Count and Cluster Size](#sandbox-count-and-cluster-size) describes. |
 | OpenShell settings | An external gateway takes no `spec.gateway.config`, so the gateway operator sets OpenShell's settings: `image_pull_secrets` for private agent images, `allow_driver_config` for sandboxes with `driverConfig`, `workspace_storage_class` for workspace claims, OIDC, and service routing. |
 | OpenShell CLI profiles | A profile for each person who invokes agents, whose token carries the gateway's `admin_role` role, or its `user_role` role once a Platform Admin adds them to the deployment's workspace with `openshell workspace member add`. NemoClaw's `credential` and `tls` references do not configure the CLI. Without a profile, create one with an OpenShell CLI at the gateway's version: put the operator's CA, if any, in `${XDG_CONFIG_HOME:-$HOME/.config}/openshell/gateways/NAME/mtls/ca.crt`, then run `openshell gateway add` with the endpoint and the issuer, as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows for a managed gateway. |
+| Availability | For production, two or more replicas on PostgreSQL, on different nodes, with OpenShell's PodDisruptionBudget, as OpenShell's [High Availability](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/high-availability.mdx) guide describes. Requests through a replica that stops disconnect, and other replicas serve the next ones. |
+| Certificates | For production, cert-manager, which issues the gateway's certificates and renews them before they expire, as OpenShell's [Managing Certificates](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/managing-certificates.mdx) guide describes. NemoClaw reads `tls.ca` on every run, so a renewed certificate from the same CA needs no change. |
+| Metrics | For production, a scrape of each replica's metrics port, such as through OpenShell's PodMonitor, with the gateway's Service left as `ClusterIP`. The port serves plaintext without authentication, so a `LoadBalancer` or `NodePort` Service would publish it, as OpenShell's [Gateway Metrics](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/observability/gateway-metrics.mdx) guide warns. |
+
+The [reference external gateway](../../examples/platforms/kubernetes/external-gateway/README.md) holds chart values and manifests for the availability, certificate, and metrics rows, with OIDC tokens and a Gateway API listener or OpenShift Route.
 
 ### Connecting to the External Gateway
 

@@ -177,6 +177,7 @@ The gateway must report OpenShell's `kubernetes` compute driver, because OpenShi
 
 The gateway's operator installs the OpenShell chart with `securityContext.runAsUser` and `podSecurityContext.fsGroup` set to `null`, as the TLS installs in OpenShell's [OpenShift guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/openshift.mdx) do, so that `restricted-v2` admits the gateway.
 That guide leaves the shared supervisor's IDs unchanged, so with `supervisor_topology = "gateway"`, the operator also sets the supervisor values that [Running Under restricted-v2](#running-under-restricted-v2) lists to `null`.
+The [reference external gateway](../../examples/platforms/kubernetes/external-gateway/README.md)'s `values-openshift.yaml` sets the gateway's two values to `null` and publishes it through a pass-through Route, but has not run on OpenShift.
 That guide publishes the gateway through a pass-through Route, on OpenShift 4.19 or later, or through the Gateway API with a BackendTLSPolicy, on OpenShift 4.22 or later, and the choice decides the deployment's TLS settings:
 
 | Gateway Published Through | `tls.ca` | `tls.certificate` and `tls.key` |

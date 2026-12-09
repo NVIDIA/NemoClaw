@@ -21,7 +21,7 @@ cargo ci live-kind
 
 The runner builds OpenClaw, exports its metadata bundle, loads it by digest, and installs the pinned Agent Sandbox prerequisite.
 Meanwhile, the node pulls the pinned OpenShell gateway, supervisor, and sandbox images and the development issuer's image, so that no scenario's time includes those pulls.
-It then runs two [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
+It then runs three [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
 The cases use caller-provisioned PVC subpaths for `/sandbox/artifacts`, `/sandbox/workspace`, and `/sandbox/.cache`; they do not qualify OpenShell's default workspace volume.
 The default volume can expose a world-writable `/sandbox` without sticky protection, which OpenClaw 2026.11.13 refuses even with `TMPDIR=/tmp` when Fabric keeps agent state beneath it.
 
@@ -51,7 +51,7 @@ Before its first apply, the `tests/e2e/hcl/kind` module releases a chart twice w
 - The deployment's namespace, which holds the registry's image pull Secret. For `kind-kubernetes-oidc`, it also has the UID-range annotations its test file supplies, as OpenShift prepares a project, and holds the CA of the existing issuer.
 - One PVC per sandbox, bearing OpenShell's approval labels for the deployment's workspace. A non-root Job creates private subdirectories as the sandbox's UID, after Kubernetes grants that identity access to the volume root through `fsGroup`. On OpenShift, admission assigns the Job's identity and group. The agent mounts only the prepared subdirectories, leaving the image's `/sandbox` permissions intact.
 - A stub model server in its own namespace: the pinned `nginx-unprivileged` image that the development issuer runs, behind a Service named `model` on port 8000. It answers every `POST /v1/chat/completions` with the same streamed chat completion. The inference profile names that Service by its cluster DNS name, without a key, as [Using a Model Server in the Cluster](../../docs/build-deploy/kubernetes.md#using-a-model-server-in-the-cluster) describes.
-- For `kind-kubernetes-oidc`, an existing OIDC issuer in its own namespace: the SDK's development issuer objects, without the NetworkPolicy that admits only a gateway in the issuer's namespace.
+- For `kind-kubernetes-oidc` and `kind-kubernetes-external`, an existing OIDC issuer in its own namespace: the SDK's development issuer objects, without the NetworkPolicy that admits only a gateway in the issuer's namespace.
 
 `hcl_live::issuer` creates the issuer's key material and one token for the case's audience, which is the deployment UID; OpenTofu cannot sign a token.
 The token stays in a private credentials file in the run's `work` directory, which the `cli` and `verifier` modules export as the case's `token.env` variable.
@@ -59,9 +59,18 @@ The gateway uses the `oidc` authentication profile, so the apply and the replies
 The chart's NodePort Service [publishes](../../docs/build-deploy/kubernetes.md#publishing-the-gateway-outside-the-cluster) the gateway at the kind node's address.
 NemoClaw's operations still reach the gateway through the SDK's port-forward; the probe instead dials the node's address with the gateway's client certificate and the token, as another client would, and checks that the gateway's certificate names it.
 Each agent must answer from its recorded runtime with the stub's reply, a plan must report no changes, and destroy must keep only the gateway's storage.
-The test runner then uninstalls both releases, which deletes their namespaces; it does not wait for Kubernetes to finish deleting them.
+The test runner then uninstalls the releases, which deletes their namespaces; it does not wait for Kubernetes to finish deleting them.
+
+The `kind-kubernetes-external` scenario deploys one agent to an external gateway: the pinned OpenShell chart, which the `kind` module releases a third time, in the deployment's namespace, after the issuer is ready, as the gateway's operator would install it.
+The chart's PKI job signs the gateway's certificate for the node's address, the gateway accepts the issuer's tokens and requires no client certificate, as OpenShell's Kubernetes guide sets it up, and the chart's NodePort Service publishes it with its metrics port unpublished.
+Its settings name the pull Secret and allow the agent's prepared storage.
+`hcl_live::gateway_ca` reads the CA from the chart's client Secret, as an operator would hand it to clients, and writes it to a private file, whose path goes to the credentials file for the document's `tls.ca` variable; the issuer's token goes to the one for its `credential` variable.
+NemoClaw has no cluster access in this case: apply, the reply, the plan, and destroy reach the gateway only through its endpoint, verifying its certificate with that CA and sending the token.
+Destroy must keep nothing, because the operator owns the gateway and its storage.
+
 `cargo ci live-kind` binds each case in `cases/` to the cluster's context, a fresh UID and namespace, and the image in the registry.
-A case whose NodePort Service publishes the gateway, as `kind-kubernetes-oidc`'s does, gets the node's address in its `expose.endpoint`; a case without `expose` names no endpoint.
+A case with an external gateway names no context, and the stub model's namespace names the deployment's.
+A case whose NodePort Service publishes the gateway, as `kind-kubernetes-oidc`'s does, or whose external gateway's does, gets the node's address in its endpoint; a managed case without `expose` names no endpoint.
 Its node port stays as the case sets it, in the range's lower band, which Kubernetes leaves for Services that name their port.
 It passes the kubeconfig as `TF_VAR_kubeconfig` and the registry's fixture login as `TF_VAR_pull_credentials`.
 The kind OIDC scenario checks that sandbox commands run as the range's first UID and can write, read, and delete files in all three mounted directories. This does not qualify OpenShift security context constraints, which kind does not enforce.
@@ -134,6 +143,7 @@ Run blocks call these modules:
 | `docker-dummy` | `cargo ci live-docker` | The [dummy agent](#dummy-agent-lifecycle); its configured reply before and after a redeploy that reuses the gateway's storage, a workspace file on a named volume that survives the destroy and redeploy, and sandbox requests that an external middleware allows, denies, fails on (blocked by the fail-closed binding), or, for an excluded destination, never sees. |
 | `kind-kubernetes-development` | `cargo ci live-kind` | One agent with the `kubernetes` target and the development authentication profile [on kind](#kubernetes-gateway-without-the-helm-cli), applied with no `PATH`; it answers with the stub's reply before and after a redeploy that reuses the gateway's storage, and its sandbox's explicit policy lets `python3` reach the stub's `/health` and refuses an undeclared in-cluster address. |
 | `kind-kubernetes-oidc` | `cargo ci live-kind` | Two agents [on kind](#kubernetes-gateway-without-the-helm-cli) in a namespace with OpenShift's UID range, from a private registry's image, behind a gateway that accepts an existing OIDC issuer's tokens and that the chart's NodePort Service publishes at the node's address; apply goes through the port-forward, and each agent answers the stub's reply through the published address. |
+| `kind-kubernetes-external` | `cargo ci live-kind` | One agent [on kind](#kubernetes-gateway-without-the-helm-cli) on an external gateway that the pinned chart installs with its own PKI, an existing OIDC issuer's tokens, and a NodePort Service at the node's address; NemoClaw reaches it only through the endpoint, the chart's CA, and the token, the agent answers the stub's reply, and destroy keeps nothing. |
 | `openshift-oidc` | By hand on OpenShift | The same two agents with the `openshift` target [on OpenShift](#openshift-gateway), whose `restricted-v2` constraint assigns the gateway its UID and `fsGroup`, behind the chart's pass-through Route; each answers with the stub's reply through the Route's host. |
 
 Every scenario checks the same successful path:
