@@ -598,6 +598,11 @@ requires a complete directory listing to establish absence; request failures nev
 Neither reader executes candidate scripts or grants merge permission.
 Missing permission evidence fails closed.
 
+A `v0` PR needing review-based OpenShell trust requires a branch-aware reader in its captured base.
+The controller executes that base's `tools/e2e/candidate-openshell-version.mts`; deploying the controller alone does not update the reader.
+If the captured base predates that reader, synchronize the PR with a `v0` base containing it and obtain a new review.
+Synchronization changes the merge parents, so an earlier approval cannot establish admission for the updated inputs.
+
 After merge, the verifier reads the registry beside its trusted checkout, never
 from the candidate working directory. Normal branch protection and independent
 review govern that transition. An open PR's temporary admission is not merge authority.

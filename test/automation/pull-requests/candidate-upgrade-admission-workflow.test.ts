@@ -843,6 +843,13 @@ describe("candidate upgrade admission status", () => {
     obsolete.status.mockImplementation(writes);
     survivor.status.mockImplementation(writes);
     const entered = admissionSignal();
+    const terminalEntered = admissionSignal();
+    const releaseTerminal = admissionSignal();
+    obsolete.status.mockImplementationOnce(writes).mockImplementationOnce(async (value) => {
+      terminalEntered.resolve();
+      await releaseTerminal.promise;
+      return writes(value);
+    });
     let releaseListing!: (value: { data: unknown[] }) => void;
     const schedule = admissionScheduler();
     const report = schedule(obsolete, async () => {
@@ -866,11 +873,19 @@ describe("candidate upgrade admission status", () => {
       await survivor.finish("success", survivor.pr.base.ref);
     });
     releaseListing({ data: [structuredClone(survivor.pr)] });
-    await rejected;
+    await terminalEntered.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    try {
+      expect(survivor.outputs).toEqual({});
+      expect(survivor.status).not.toHaveBeenCalled();
+    } finally {
+      releaseTerminal.resolve();
+      await rejected;
+      await refresh;
+    }
     expect(obsolete.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual(
       ["pending", "failure"],
     );
-    await refresh;
     expect(writes).toHaveBeenLastCalledWith(
       expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),
     );
