@@ -5,7 +5,6 @@ name: E2E / Slack scorecard
 on:
   workflow_run:
     workflows: [CI / Bundle]
-    branches: [v1]
     types: [completed]
 
 permissions:
@@ -16,7 +15,6 @@ jobs:
     if: >-
       github.repository == 'NVIDIA/NemoClaw' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_branch == 'v1' &&
       github.event.workflow_run.path == '.github/workflows/rust.yml' &&
       (github.event.workflow_run.event == 'push' ||
        (github.event.workflow_run.event == 'workflow_dispatch' &&
@@ -24,11 +22,30 @@ jobs:
          endsWith(github.event.workflow_run.display_title, ' [Slack preview]'))))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    env:
+      RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
     steps:
+      - name: Select reporting branch
+        id: branch
+        shell: bash
+        env:
+          NEMOCLAW_SLACK_REPORT_BRANCHES: ${{ vars.NEMOCLAW_SLACK_REPORT_BRANCHES }}
+        run: |
+          [[ -n $RUN_BRANCH && -n $NEMOCLAW_SLACK_REPORT_BRANCHES ]] || exit 0
+          if ! enabled=$(jq -nr --argjson branches "$NEMOCLAW_SLACK_REPORT_BRANCHES" --arg branch "$RUN_BRANCH" '
+            $branches | if type == "array" and all(.[]; type == "string")
+            then index($branch) != null else error("expected an array of strings") end' 2>/dev/null); then
+            echo '::warning::NEMOCLAW_SLACK_REPORT_BRANCHES must be a JSON array of branch names. Skipping Slack.'
+            exit 0
+          fi
+          if [[ $enabled == true ]]; then
+            echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          fi
       # Read job results from GitHub without checking out code or artifacts from the completed run.
       # The card follows scripts/scorecard/build-slack-blocks.mts at da7e6b64c5,
-      # using the v1 run's job results and timings.
-      - name: Post v1 E2E results
+      # using the completed run's job results and timings.
+      - name: Post E2E results
+        if: steps.branch.outputs.enabled == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -46,7 +63,7 @@ jobs:
           selected_suite=''
           case "$RUN_EVENT:$RUN_TITLE" in
             push:*)
-              mode='v1 push'
+              mode='Push'
               webhook=$SLACK_WEBHOOK_URL_DAILY
               ;;
             'workflow_dispatch:CI / Bundle (ci)')
@@ -73,7 +90,7 @@ jobs:
           actions_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions"
           run_url="$actions_url/runs/$RUN_ID"
           payload=$(gh api --paginate --slurp "$run/jobs?per_page=100" |
-            jq -e --arg url "$run_url" --arg actions "$actions_url" --arg mode "$mode" \
+            jq -e --arg url "$run_url" --arg actions "$actions_url" --arg mode "$mode" --arg branch "$RUN_BRANCH" \
               --arg attempt "$RUN_ATTEMPT" --arg actor "$RUN_ACTOR" \
               --arg selected "$selected_suite" --arg completed_at "$RUN_COMPLETED_AT" \
               --arg conclusion "$RUN_CONCLUSION" '
@@ -84,8 +101,8 @@ jobs:
                 . == "brev / Lifecycle"
               );
             def failed: .conclusion != "success" and .conclusion != "skipped" and .conclusion != "cancelled";
-            def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;") | gsub("[|]"; "¦");
-            def job_label: .name[0:140] | gsub("[\r\n]"; " ") | slack;
+            def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            def job_label: .name[0:140] | gsub("[\r\n]"; " ") | slack | gsub("[|]"; "¦");
             def mrkdwn($text): {type: "mrkdwn", text: $text};
             def section($text): {type: "section", text: mrkdwn($text)};
             def button($text; $target): {type: "button", text: {type: "plain_text", text: $text, emoji: true}, url: $target};
@@ -115,16 +132,17 @@ jobs:
             [$jobs[] | select(failed and (e2e | not))] as $ci_failures |
             ($tests | slowest_job) as $slowest |
             ($ran > 0 and $passed == $ran and $conclusion == "success") as $perfect |
-            ($actor | if . == "" or $mode == "v1 push" then "" else " by \(. | slack)" end) as $by |
-            (if $mode == "v1 push" then ":rocket: V1 PUSH"
-             elif $mode == "Manual full run" then ":hammer_and_wrench: Manual full\($by)"
-             else ":hammer_and_wrench: Selective\($by)" end) as $heading |
+            ($actor | if . == "" or $mode == "Push" then "" else " by \(. | slack)" end) as $by |
+            (if $mode == "Push" then ":rocket: \($branch | ascii_upcase | slack) PUSH"
+             elif $mode == "Manual full run" then ":hammer_and_wrench: Manual full\($by) · \($branch | slack)"
+             else ":hammer_and_wrench: Selective\($by) · \($branch | slack)" end) as $heading |
             ((try ($completed_at | fromdateiso8601) catch now) | strftime("%b %d") | sub(" 0"; " ")) as $date |
             {text: ":sunrise: *NemoClaw E2E Scorecard · \($heading) · \($date)*", unfurl_links: false, unfurl_media: false,
               attachments: [{
                 color: (if $conclusion == "failure" or ($failures | length) > 0 then "danger" elif $perfect then "good" else "warning" end),
                 blocks: [
                   {type: "context", elements: [
+                    {type: "plain_text", text: "Branch: \($branch)"},
                     mrkdwn("*Run mode:* \($mode)\($by)"),
                     (if $selected != "" then mrkdwn("*Requested suite:* \($selected)") else empty end),
                     mrkdwn("*CI / Bundle:* \($conclusion) · Attempt \($attempt)")
@@ -137,7 +155,7 @@ jobs:
                   (if $slowest then section("*E2E timing:* Slowest job \($slowest | job_label) (\(($slowest.seconds / 60) | floor)m \($slowest.seconds % 60)s)") else empty end),
                   {type: "actions", elements: [
                     (button("View this run"; "\($url)/attempts/\($attempt)") + {style: (if $perfect then "primary" else "danger" end)}),
-                    button("All E2E runs"; "\($actions)/workflows/rust.yml?branch=v1")
+                    button("All E2E runs"; "\($actions)/workflows/rust.yml?branch=\($branch | @uri)")
                   ]}
                 ]
               }]}')
