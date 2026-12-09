@@ -3,34 +3,27 @@
 
 # Configuration Concerns
 
-A deployment document holds three concerns: the infrastructure the deployment runs on, the agent in each sandbox, and how each sandbox runs its agent.
-This record says how the v1alpha1 reference groups them and what v1alpha2 adds so that an agent's definition can change without an edit to the deployment document ([#14729](https://github.com/NVIDIA/NemoClaw/issues/14729)).
+A deployment document holds three concerns: the infrastructure, the agent in each sandbox, and how each sandbox runs its agent.
+This record says how the v1alpha1 reference groups them and how v1alpha2 lets an agent's definition change without an edit to the deployment document ([#14729](https://github.com/NVIDIA/NemoClaw/issues/14729)).
 For v0.1.0, v1alpha1 keeps all three in one document, the single source of truth that the SDK compiles ([#14699](https://github.com/NVIDIA/NemoClaw/issues/14699#issuecomment-7076736462)).
 Nothing this record describes for v1alpha2 is implemented yet; [#15205](https://github.com/NVIDIA/NemoClaw/issues/15205) tracks the implementation.
 
 ## Three Concerns in One Document
 
-The [field reference](../../docs/reference/configuration.md) groups each type as an infrastructure input, part of the agent definition, or a runtime setting, by the `spec` or sandbox field that reaches it.
-The [reference generator](../../crates/nemoclaw-build/src/schema/reference.rs) owns this mapping in `Concern::fields`, and generation fails for a `spec` or sandbox field that leads to a type but belongs to no group.
+The [field reference](../../docs/reference/configuration.md) groups each type as an infrastructure input, part of the agent definition, or a runtime setting, following `Concern::fields` in the [reference generator](../../crates/nemoclaw-build/src/schema/reference.rs).
 A group says what a setting describes, not who may change it.
-The v1alpha2 definition file draws its line by access instead.
-The deployment keeps policies, grants, and the sandbox `network` that selects them, because they decide what a sandbox reaches.
-Selecting an inference provider or an integration attaches its endpoint grants and credential to the sandbox under any network policy, so the deployment keeps those selections too, even though the reference groups all of them with the agent.
+The v1alpha2 definition file draws its line by access instead, so the deployment keeps every setting that decides what a sandbox reaches or which credentials it receives.
 
 ## Agent Definition Files in v1alpha2
 
 An agent can take its Fabric sections from a definition file that `agent.definitionFile` names.
-The file holds the sections that an agent sets in v1alpha1 and NemoClaw passes to Fabric unchanged: `instructions`, `tools`, `skills`, `mcp`, and `workflow`.
-The deployment's `agent` keeps its `name`, its `inference` or `inferenceRef`, its `integrations` and `integrationRefs`, and its `auth`.
-This deployment fragment takes the researcher's definition from a file and pins its content:
+The file holds the sections that NemoClaw passes to Fabric unchanged: `instructions`, `tools`, `skills`, `mcp`, and `workflow`.
+The deployment keeps policies, grants, and the sandbox `network` that selects them, and its `agent` keeps `name`, `inference` or `inferenceRef`, `integrations` and `integrationRefs`, and `auth`.
+Inference and integrations stay although the reference groups them with the agent, because selecting a provider or an integration attaches its endpoint grants and credential to the sandbox under any network policy.
+This deployment fragment takes the researcher's definition from a pinned file:
 
 ```yaml
 spec:
-  inferenceProviders:
-    hosted-nvidia:
-      provider: openai
-      endpoint: https://integrate.api.nvidia.com/v1
-      credential: {env: NVIDIA_INFERENCE_API_KEY}
   sandboxes:
     researcher:
       harness: {kind: nvidia.fabric.openclaw}
@@ -40,8 +33,6 @@ spec:
           routes:
             - name: primary
               providerRef: hosted-nvidia
-              overrides:
-                model: nvidia/nemotron-3.5-super-vl-120b-a12b
         definitionFile:
           path: agents/researcher.yaml
           digest: sha256:<64 hexadecimal digits>
@@ -61,20 +52,18 @@ spec:
       content: Research each question and cite every source.
 ```
 
-Both fragments omit other required fields, such as the sandbox's `image`.
+Both fragments omit other required fields, such as the sandbox's `image` and the `hosted-nvidia` provider.
 
 - Editing a definition file cannot change what its sandbox reaches or which of the deployment's credentials it receives.
   NemoClaw grants no network access or credentials for the MCP servers it names, tool lists do not change filesystem permissions, and skill paths name sandbox files that the image or the deployment's mounts supply.
-- An agent with `definitionFile` sets none of the five sections inline, so NemoClaw never merges sections from two places.
-- `path` is relative to the deployment document's directory, and it can leave that directory through `..` or a symbolic link.
-  An absolute path is refused, so the document and its definition files can move together, for example as one repository.
-  The document holds the path itself, rather than a [`FileRef`](../../docs/reference/configuration.md#fileref) that names an environment variable holding it, so the document alone names each sandbox's definition file.
-- The SDK resolves the file when its caller supplies the document's path.
-  A document read from standard input, or parsed from bytes alone, cannot name a definition file.
-  Diagnostics name the file and the line.
-- The file is a `NemoClawAgent` document at the deployment's API version, without `metadata`.
+- Inline sections stay in v1alpha2, and `definitionFile` is an alternative to them: an agent with `definitionFile` sets none of the five sections inline, so NemoClaw never merges sections from two places.
+- `path` is relative to the deployment document's directory and can leave it through `..` or a symbolic link.
+  An absolute path is refused, so the document and its definition files can move together.
+  The document holds the path itself, not a [`FileRef`](../../docs/reference/configuration.md#fileref) that names an environment variable, so the document alone names each definition file.
+- Only a document read from a path can name a definition file, not one read from standard input or parsed from bytes; diagnostics name the file and line.
+- The file is a `NemoClawAgent` document at the deployment's API version, without `metadata`, parsed under the deployment document's YAML restrictions with its own 1 MiB limit.
   Its `spec` takes only the five sections, and any other field, such as `name`, `inference`, or `auth`, is refused.
-  The parser applies the deployment document's YAML restrictions to it, and the 1 MiB limit applies to each file.
+  It needs a schema and a reference section of its own, and the reference lists `definitionFile` under the agent definition.
 - `digest` is optional: `sha256:` followed by the 64 lowercase hexadecimal digits that `sha256sum` prints for the file.
   With a digest, plan refuses a file with other bytes, so changing the definition needs a deployment edit, as changing an image does.
   Without one, the deployment follows the file.
@@ -83,22 +72,16 @@ Both fragments omit other required fields, such as the sandbox's `image`.
 
 ## Lifecycle of a Definition File
 
-- Plan and apply read the file.
+- Plan, apply, and `nemoclaw compile` read and check the file, and compile renders its sections as it renders inline ones.
   The intent record keeps the resolved sections with the file's path and digest, apart from the authored `agent`, so destroy, export, and `osh` do not read the file.
 - Apply replaces a sandbox when its resolved sections change, as for any agent change.
-  An edit that leaves them the same, such as a comment, replaces nothing and updates only the recorded digest, after a pinned digest is updated to match.
+  An edit that leaves them the same, such as a comment, replaces nothing and only updates the recorded digest, once a pinned digest matches.
 - Recovering an interrupted apply reapplies the original configuration, which reads the file again.
   As for any recovery, only the resources that apply left pending must keep their recorded configuration ([state and recovery](architecture.md#state-and-recovery)), so recovery refuses only a pending sandbox whose file now resolves to different sections.
   The refusal names the file and the digest that apply recorded, and a comment-only edit passes.
-- Export writes the applied sections inline under `agent`, because export reads only state, and the file can change or disappear after apply.
-  Reapplying the export plans no resource change, and the deployment's own document keeps its `definitionFile`.
+- Export reads only state, so it writes the applied sections inline under `agent`, and reapplying the export plans no resource change.
   This is an exception to the [definitions and references contract](../../docs/build-deploy/configuration-references.md), under which export preserves each definition's inline or reference form.
-- `nemoclaw compile` checks the file as plan does and renders the resolved sections as it renders inline ones.
-  In an HCL project, OpenTofu's `file()`, `templatefile()`, and modules already keep agent settings in files of their own, as the [travel-team agents module](../../examples/features/travel-team/hcl/modules/agents/main.tf) does.
 - Onboarding keeps writing one document and does not read definition files.
-- Inline sections stay in v1alpha2; `definitionFile` is an alternative to them, not a replacement.
-- The new field is reached through `agent`, so the reference lists its type under the agent definition.
-  The `NemoClawAgent` document needs a schema and a reference section of its own.
 
 ## Upstream Boundaries
 
