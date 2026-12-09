@@ -33,6 +33,7 @@ export type SlackData = { channel: SlackChannel; payload: SlackPayload };
 
 export type ScorecardInput = {
   eventName: string;
+  branch?: string;
   actor: string;
   serverUrl: string;
   repo: { owner: string; repo: string };
@@ -186,6 +187,7 @@ function buildScorecard(input: ScorecardInput): ScorecardResult {
   const scorecardData: ScorecardData = {
     today: input.today,
     runMode,
+    branch: input.branch,
     actor: input.actor,
     isSelectiveDispatch: selective,
     requestedJobs,

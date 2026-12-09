@@ -8,6 +8,7 @@ type ScorecardRunMode = "Main push" | "Manual full run" | "Selective dispatch" |
 type ScorecardData = {
   today: string;
   runMode: ScorecardRunMode;
+  branch?: string;
   actor?: string;
   isSelectiveDispatch: boolean;
   requestedJobs: string[];
@@ -103,10 +104,14 @@ function buildFailedJobBlocks(data: ScorecardData): SlackSectionBlock[] {
 function buildBlocks(data: ScorecardData): SlackBlock[] {
   const blocks: SlackBlock[] = [];
   const showActor = data.runMode !== "Main push" && Boolean(data.actor);
-  const runModeText = showActor ? `${data.runMode} (by *${data.actor}*)` : data.runMode;
+  const mode = data.branch && data.runMode === "Main push" ? "Push" : data.runMode;
+  const runModeText = showActor ? `${mode} (by *${data.actor}*)` : mode;
   const contextElements: SlackMrkdwnText[] = [
     { type: "mrkdwn", text: `*Run mode:* ${runModeText}` },
   ];
+  if (data.branch) {
+    contextElements.unshift({ type: "mrkdwn", text: `*Branch:* ${escapeSlackText(data.branch)}` });
+  }
   if (data.isSelectiveDispatch) {
     const selectors = [
       ...data.requestedJobs.map((name) => `job:\`${name}\``),
@@ -164,18 +169,22 @@ function buildBlocks(data: ScorecardData): SlackBlock[] {
       {
         type: "button",
         text: { type: "plain_text", text: "All E2E runs", emoji: true },
-        url: workflowUrl,
+        url: data.branch ? `${workflowUrl}?branch=${encodeURIComponent(data.branch)}` : workflowUrl,
       },
     ],
   });
   return blocks;
 }
 
+function escapeSlackText(value: string): string {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
 function buildFallbackText(data: ScorecardData): string {
   let modeSegment: string;
   switch (data.runMode) {
     case "Main push":
-      modeSegment = "🚀 MAIN PUSH";
+      modeSegment = `🚀 ${escapeSlackText((data.branch || "main").toUpperCase())} PUSH`;
       break;
     case "Manual full run":
       modeSegment = data.actor ? `🛠 Manual full by ${data.actor}` : "🛠 Manual full";
@@ -186,7 +195,9 @@ function buildFallbackText(data: ScorecardData): string {
     default:
       modeSegment = data.runMode;
   }
-  return `🌅 *NemoClaw E2E Scorecard · ${modeSegment} · ${data.today}*`;
+  const branch =
+    data.branch && data.runMode !== "Main push" ? ` · ${escapeSlackText(data.branch)}` : "";
+  return `🌅 *NemoClaw E2E Scorecard · ${modeSegment}${branch} · ${data.today}*`;
 }
 
 type SlackStatusColor = "danger" | "good" | "warning";

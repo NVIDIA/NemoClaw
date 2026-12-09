@@ -73,6 +73,28 @@ describe("scorecard coordinator selectors and run mode", () => {
 });
 
 describe("scorecard coordinator assembly", () => {
+  it.each([
+    ["push", "", "daily", "🚀 V0 PUSH"],
+    ["workflow_dispatch", "", "fullrun", "🛠 Manual full by octocat · v0"],
+    ["workflow_dispatch", "cloud-onboard", "preview", "🛠 Selective by octocat · v0"],
+  ])(
+    "labels the originating branch on the %s %s Slack card",
+    (eventName, rawJobs, channel, title) => {
+      const { slackData } = coordinator.buildScorecard(
+        coordinatorInput({ branch: "v0", actor: "octocat", eventName, rawJobs }),
+      );
+      expect(slackData.channel).toBe(channel);
+      expect(slackData.payload.text).toContain(title);
+      const blocks = slackData.payload.attachments[0].blocks;
+      const context = blocks.find((block) => block.type === "context");
+      expect(context?.elements).toContainEqual({ type: "mrkdwn", text: "*Branch:* v0" });
+      const actions = blocks.find((block) => block.type === "actions");
+      expect(actions?.elements[1]?.url).toBe(
+        "https://github.com/NVIDIA/NemoClaw/actions/workflows/e2e.yaml?branch=v0",
+      );
+    },
+  );
+
   it("routes a clean main-push run to the daily channel with a perfect summary", () => {
     const { scorecardData, slackData, summaryMarkdown } = coordinator.buildScorecard(
       coordinatorInput({

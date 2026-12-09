@@ -1172,7 +1172,7 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
         "cloud-onboard trace directory must not use unavailable job-level contexts",
         "scorecard generator must use the pinned Node 24 github-script runtime",
         "cloud-onboard raw trace cleanup must always run",
-        "scorecard Slack publisher must expose the preview webhook only on v0 dispatches",
+        "scorecard Slack publisher must expose webhook secrets only on enabled trusted branches",
         "scorecard Slack publisher must not execute workflow-ref code via GITHUB_WORKSPACE",
         "scorecard Slack publisher must not execute workflow-ref code via require(",
       ]),
@@ -1247,6 +1247,7 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
     const processMock = {
       env: {
         EXPLICIT_ONLY_JOBS: "",
+        GITHUB_REF_NAME: "v0",
         GITHUB_WORKSPACE: "/workspace",
         JOBS: "",
         NEEDS_JSON: JSON.stringify({ "generate-matrix": { result: "success" } }),
@@ -1300,6 +1301,7 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
     expect(coordinator.buildScorecard).toHaveBeenCalledWith(
       expect.objectContaining({
         apiJobs: [],
+        branch: "v0",
         eventName: "push",
         needs: { "generate-matrix": { result: "success" } },
         rawExplicitOnly: "",
@@ -1420,6 +1422,28 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
     expect(setOutput).toHaveBeenCalledWith("slackData", expect.any(String));
   });
 
+  it.each([
+    ['["main","v1"]', "main", true, false],
+    ['["main","v1"]', "v0", false, false],
+    ['["v0","v1"]', "v0", true, false],
+    ['["v0","v1"]', "V0", false, false],
+    ['["v0","v1"]', "v", false, false],
+    ["[]", "v0", false, false],
+    ["", "main", false, false],
+    ['"main"', "main", false, true],
+    ['["main",2]', "main", false, true],
+    ["invalid", "main", false, true],
+  ])("checks Slack branch list %s for %s", async (branches, branch, enabled, warns) => {
+    const script = workflowScript("scorecard", "Check Slack report branches");
+    const warning = vi.fn();
+    const result = await new AsyncFunction("process", "core", script)(
+      { env: { REPORT_BRANCHES: branches, GITHUB_REF_NAME: branch } },
+      { warning },
+    );
+    expect(result).toBe(enabled);
+    expect(warning).toHaveBeenCalledTimes(warns ? 1 : 0);
+  });
+
   it("keeps selective scorecards silent unless Slack posting is explicitly enabled", async () => {
     const script = workflowScript("scorecard", "Post scorecard to Slack");
     const info = vi.fn();
@@ -1447,46 +1471,6 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
       vi.unstubAllEnvs();
     }
   });
-
-  it.each(["daily", "fullrun", "preview"])(
-    "posts only the opted-in preview scorecard, given %s",
-    async (channel) => {
-      const script = workflowScript("scorecard", "Post scorecard to Slack");
-      const payload = {
-        text: "safe precomputed payload",
-        attachments: [{ color: "#76b900", blocks: [] }],
-      };
-      const previewUrl = "https://slack.example/preview";
-      const fetchMock = vi.fn().mockResolvedValue({ ok: true });
-      const setFailed = vi.fn();
-      const processMock = {
-        env: {
-          SLACK_DATA: JSON.stringify({ channel, payload }),
-          POST_TO_SLACK: "true",
-          SLACK_WEBHOOK_URL_DAILY: "https://slack.example/daily",
-          SLACK_WEBHOOK_URL_FULLRUN: "https://slack.example/fullrun",
-          SLACK_WEBHOOK_URL_PREVIEW: previewUrl,
-        },
-      };
-
-      await new AsyncFunction("process", "core", "fetch", script)(
-        processMock,
-        { info: vi.fn(), setFailed },
-        fetchMock,
-      );
-
-      expect(setFailed).not.toHaveBeenCalled();
-      if (channel === "preview") {
-        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(previewUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
-      } else {
-        expect(fetchMock).not.toHaveBeenCalled();
-      }
-    },
-  );
 
   it.each([
     ["empty payload", { channel: "daily", payload: {} }],

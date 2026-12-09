@@ -1604,16 +1604,21 @@ function validateScorecard(errors: string[], workflow: OperationsWorkflow): void
   requirePinnedAction(errors, slack, "scorecard Slack publisher");
   if (
     slack.if !==
-    "${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/v0' && steps.scorecard.outputs.slackData != '' }}"
+    "${{ steps.slack_branch.outputs.result == 'true' && steps.scorecard.outputs.slackData != '' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') }}"
   ) {
-    errors.push("scorecard Slack publisher must expose the preview webhook only on v0 dispatches");
+    errors.push(
+      "scorecard Slack publisher must expose webhook secrets only on enabled trusted branches",
+    );
   }
-  const expectedSlackEnv = new Set(["SLACK_WEBHOOK_URL_PREVIEW", "SLACK_DATA", "POST_TO_SLACK"]);
-  if (
-    slack.env?.SLACK_WEBHOOK_URL_PREVIEW !== "${{ secrets.SLACK_WEBHOOK_URL_PREVIEW }}" ||
-    Object.keys(slack.env ?? {}).some((name) => !expectedSlackEnv.has(name))
-  ) {
-    errors.push("scorecard Slack publisher must scope only the preview webhook secret to its step");
+  const expectedSlackEnv = [
+    "SLACK_WEBHOOK_URL_DAILY",
+    "SLACK_WEBHOOK_URL_FULLRUN",
+    "SLACK_WEBHOOK_URL_PREVIEW",
+  ];
+  for (const name of expectedSlackEnv) {
+    if (!String(slack.env?.[name] ?? "").includes(`secrets.${name}`)) {
+      errors.push(`scorecard Slack publisher must scope ${name} to its step`);
+    }
   }
   if (slack.env?.POST_TO_SLACK !== "${{ inputs.post_to_slack }}") {
     errors.push("scorecard Slack publisher must honor the post_to_slack opt-in");
@@ -1626,7 +1631,8 @@ function validateScorecard(errors: string[], workflow: OperationsWorkflow): void
     "process.env.SLACK_DATA",
     "Invalid precomputed Slack payload",
     "Selective dispatch without post_to_slack",
-    "const webhookUrl = process.env.SLACK_WEBHOOK_URL_PREVIEW;",
+    "SLACK_WEBHOOK_URL_PREVIEW",
+    "const webhookUrl = process.env[envByChannel[channel]];",
     "await fetch(webhookUrl, {",
   ]) {
     if (!slackScript.includes(fragment))

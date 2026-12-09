@@ -2028,7 +2028,7 @@ graph as the live targets:
   exceptional threshold, such as the same lane failing twice consecutively or
   remaining broken for 24 hours, rather than posting on every failed schedule.
 - `scorecard` writes the push/manual result summary and posts it to the
-  daily or full-run Slack route. The summary:
+  daily or full-run Slack route for enabled branches. The summary:
   - separates queue time from execution time for the ten jobs with the longest
     combined duration;
   - reports the runner class as `standard`, `larger`, or `unknown` without
@@ -2052,9 +2052,10 @@ graph as the live targets:
   and the most common failed phase. The failure-rate denominator and
   pass/fail-flip count exclude skips.
 
-- Selective dispatches remain silent unless they run on `main` with
-  `post_to_slack=true`, which uses the preview Slack route. Branch-dispatched
-  runs never receive Slack webhook secrets.
+- The repository variable `NEMOCLAW_SLACK_REPORT_BRANCHES` is a JSON array
+  of branch names that may post to Slack. Classic posts only from a listed
+  `main` or `v0` branch. The card shows the triggering branch. Selective
+  dispatches also require `post_to_slack=true` to post to the preview route.
 
 ### Weekly unit-test gap review
 
