@@ -618,16 +618,16 @@ Bounded scans cannot establish atomic, repository-wide uniqueness.
 GitHub PR changes and status writes are not atomic. A new or reopened PR after the final read
 can share an earlier status. A later controller refresh may invalidate it;
 scheduling or API failures can prevent that refresh.
-After invalidation succeeds, an interrupted refresh remains pending or fails.
-An initial listing failure writes failure only after a fresh read confirms that the PR identity is unchanged.
-If that read or the status write fails, the status can remain pending. No admission outputs are released.
-If GitHub identity reads or status writes fail before invalidation, an earlier success can remain visible.
-Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
-Closing a conflicting PR does not refresh admission for the surviving PR.
-Known superseded attempts fail without replacing the shared status. Changes after their last identity read can still race with a status write.
 Admission writers queue by candidate SHA, including writers from different source branches and event types.
 Each event can write only to its captured SHA. An older event cannot invalidate a successor commit.
-Queued jobs are retained, and a running writer is not canceled by a later refresh.
+The controller uses GitHub's maximum pending queue and does not cancel a running writer.
+Events known to be stale are rejected before status writes.
+If GitHub identity reads fail before invalidation, an earlier success can remain visible.
+After attempting invalidation, the queued writer reports failure on later errors, even when its PR closes or changes.
+Failed discovery or identity validation releases no admission outputs.
+If GitHub cannot accept the terminal status or the runner stops, the result can remain pending; inspect the run and refresh the survivor.
+Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
+Closing a conflicting PR does not refresh admission for the surviving PR.
 Wait for competing admission runs on that SHA to finish before refreshing the survivor.
 After resolving the ambiguity, rerun that PR's admission workflow or trigger its review-submission, editing, or dismissal signal.
 Confirm the new admission result before proceeding.

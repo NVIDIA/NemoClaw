@@ -173,6 +173,102 @@ function admissionSignal() {
 }
 
 describe("candidate upgrade admission status", () => {
+  it.each([
+    ["pull_request_target", "start"],
+    ["workflow_run", "start"],
+    ["pull_request_target", "finish"],
+    ["workflow_run", "finish"],
+  ] as const)("settles a later %s writer after its PR closes during %s", async (event, phase) => {
+    const survivor = fixture();
+    const departing = fixture(124);
+    departing.context.eventName = event;
+    departing.pr.head.ref = "codex/departing";
+    departing.context.payload.pull_request.head.ref = departing.pr.head.ref;
+    departing.context.payload.workflow_run.head_branch = departing.pr.head.ref;
+    const writes: unknown[] = [];
+    const record = async (value: unknown) => {
+      writes.push(value);
+      return {};
+    };
+    survivor.status.mockImplementation(record);
+    departing.status.mockImplementation(record).mockImplementationOnce(async (value) => {
+      await record(value);
+      departing.pr.state = { start: "closed", finish: "open" }[phase];
+      return {};
+    });
+    const schedule = admissionScheduler();
+    const refresh = () =>
+      schedule(survivor, async () => {
+        await survivor.start();
+        await survivor.finish("success");
+      });
+    await refresh();
+    await expect(
+      schedule(
+        departing,
+        {
+          start: () => departing.start(),
+          finish: async () => {
+            await departing.start();
+            departing.pr.state = "closed";
+            await departing.finish("success");
+          },
+        }[phase],
+      ),
+    ).rejects.toThrow(
+      {
+        start: "Candidate upgrade PR changed during discovery",
+        finish: "Upgrade admission did not pass",
+      }[phase],
+    );
+    expect(writes.at(-1)).toEqual(
+      expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
+    );
+    expect(departing.outputs).toEqual(
+      {
+        start: {},
+        finish: { pr_number: "124", head_sha: head, base_sha: base, base_ref: "main" },
+      }[phase],
+    );
+    await refresh();
+    expect(writes.at(-1)).toEqual(expect.objectContaining({ state: "success" }));
+  });
+
+  it("settles an initial pending write whose acknowledgement fails", async () => {
+    const f = fixture();
+    f.status.mockRejectedValueOnce(new Error("Pending acknowledgement unavailable"));
+    await expect(f.start()).rejects.toThrow("Pending acknowledgement unavailable");
+    expect(f.status).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
+    );
+    expect(f.outputs).toEqual({});
+  });
+
+  it.each([undefined, null, false, 0, ""])(
+    "fails the report when discovery rejects with %s",
+    async (reason) => {
+      const f = fixture();
+      await f.start();
+      f.list.mockRejectedValueOnce(reason);
+      await expect(f.finish("success")).rejects.toBeDefined();
+      expect(f.status).toHaveBeenLastCalledWith(
+        expect.objectContaining({ sha: head, context: "check-hash", state: "failure" }),
+      );
+    },
+  );
+
+  it.each(["main", "v0"])("settles final admission when the %s PR read fails", async (baseRef) => {
+    const f = fixture();
+    f.pr.base.ref = baseRef;
+    await f.start();
+    f.get.mockRejectedValueOnce(new Error("Current PR unavailable"));
+    await expect(f.finish("success")).rejects.toThrow("Current PR unavailable");
+    expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+      "pending",
+      "failure",
+    ]);
+  });
+
   it.each(["pull_request_target", "workflow_run"])(
     "starts different candidate commits from %s events without waiting for one another",
     async (event) => {
@@ -319,9 +415,10 @@ describe("candidate upgrade admission status", () => {
       });
       await expect(f.start()).rejects.toThrow("Candidate upgrade PR changed during discovery");
       expect(f.outputs).toEqual({});
-      expect(f.status).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ state: "pending" }),
-      );
+      expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+        "pending",
+        "failure",
+      ]);
     },
   );
 
@@ -562,7 +659,7 @@ describe("candidate upgrade admission status", () => {
   });
 
   it.each(["main", "v0"])(
-    "preserves the survivor status when superseded %s discovery fails",
+    "restores the survivor after queued %s discovery fails",
     async (baseRef) => {
       const f = fixture();
       f.pr.base.ref = baseRef;
@@ -572,16 +669,24 @@ describe("candidate upgrade admission status", () => {
       const writes = vi.fn(async (_value: unknown) => ({}));
       f.status.mockImplementation(writes);
       survivor.status.mockImplementation(writes);
+      const schedule = admissionScheduler();
+      let refresh: Promise<unknown> = Promise.resolve();
       f.list.mockImplementationOnce(async () => {
         f.pr.state = "closed";
-        await survivor.start();
-        await survivor.finish("success", survivor.pr.base.ref);
+        refresh = schedule(survivor, async () => {
+          await survivor.start();
+          await survivor.finish("success", survivor.pr.base.ref);
+        });
         throw new Error("PR discovery failed");
       });
-      await expect(f.start()).rejects.toThrow("Candidate upgrade PR changed during discovery");
-      expect(f.status).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ state: "pending" }),
+      await expect(schedule(f, () => f.start())).rejects.toThrow(
+        "Candidate upgrade PR changed during discovery",
       );
+      expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+        "pending",
+        "failure",
+      ]);
+      await refresh;
       expect(writes).toHaveBeenLastCalledWith(
         expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),
       );
@@ -589,14 +694,17 @@ describe("candidate upgrade admission status", () => {
     },
   );
 
-  it("does not invalidate failed discovery when current PR identity cannot be read", async () => {
+  it("settles failed discovery when current PR identity cannot be read", async () => {
     const f = fixture();
     f.get
       .mockResolvedValueOnce({ data: structuredClone(f.pr) })
       .mockRejectedValueOnce(new Error("current PR unavailable"));
     f.list.mockRejectedValueOnce(new Error("PR discovery failed"));
     await expect(f.start()).rejects.toThrow("current PR unavailable");
-    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
+    expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+      "pending",
+      "failure",
+    ]);
     expect(f.outputs).toEqual({});
   });
 
@@ -642,12 +750,15 @@ describe("candidate upgrade admission status", () => {
     },
   );
 
-  it("rejects retargeted admission without replacing the shared status", async () => {
+  it("settles retargeted admission without approving the new branch", async () => {
     const f = fixture();
     await f.start();
     f.pr.base.ref = "v0";
     await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
-    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
+    expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+      "pending",
+      "failure",
+    ]);
   });
 
   it.each(["main", "v0"])(
@@ -666,9 +777,10 @@ describe("candidate upgrade admission status", () => {
       f.pr.base.ref = baseRef === "main" ? "v0" : "main";
       releaseListing({ data: [structuredClone(f.pr)] });
       await expect(report).rejects.toThrow("Upgrade admission did not pass");
-      expect(f.status).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ sha: head, context: "check-hash", state: "pending" }),
-      );
+      expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+        "pending",
+        "failure",
+      ]);
       expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ state: "success" }));
     },
   );
@@ -710,7 +822,10 @@ describe("candidate upgrade admission status", () => {
     await f.start();
     f.pr.state = "closed";
     await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
-    expect(f.status).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ state: "pending" }));
+    expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+      "pending",
+      "failure",
+    ]);
   });
 
   it.each([
@@ -718,41 +833,48 @@ describe("candidate upgrade admission status", () => {
     ["v0", "identity"],
     ["main", "report"],
     ["v0", "report"],
-  ] as const)(
-    "preserves the survivor status after a superseded %s %s writer finishes",
-    async (baseRef, phase) => {
-      const obsolete = fixture();
-      obsolete.pr.base.ref = baseRef;
-      const survivor = fixture(124);
-      survivor.pr.head.ref = "codex/survivor";
-      survivor.pr.base.ref = baseRef === "main" ? "v0" : "main";
-      const writes = vi.fn(async (_value: unknown) => ({}));
-      obsolete.status.mockImplementation(writes);
-      survivor.status.mockImplementation(writes);
+  ] as const)("restores the survivor after a queued %s %s writer fails", async (baseRef, phase) => {
+    const obsolete = fixture();
+    obsolete.pr.base.ref = baseRef;
+    const survivor = fixture(124);
+    survivor.pr.head.ref = "codex/survivor";
+    survivor.pr.base.ref = baseRef === "main" ? "v0" : "main";
+    const writes = vi.fn(async (_value: unknown) => ({}));
+    obsolete.status.mockImplementation(writes);
+    survivor.status.mockImplementation(writes);
+    const entered = admissionSignal();
+    let releaseListing!: (value: { data: unknown[] }) => void;
+    const schedule = admissionScheduler();
+    const report = schedule(obsolete, async () => {
       await { identity: () => Promise.resolve(), report: () => obsolete.start() }[phase]();
-      let releaseListing!: (value: { data: unknown[] }) => void;
-      obsolete.list.mockReturnValueOnce(
-        new Promise((resolve) => {
+      obsolete.list.mockImplementationOnce(() => {
+        entered.resolve();
+        return new Promise((resolve) => {
           releaseListing = resolve;
-        }),
-      );
-      const report = {
+        });
+      });
+      await {
         identity: () => obsolete.start(),
         report: () => obsolete.finish("success", baseRef),
       }[phase]();
-      obsolete.pr.state = "closed";
+    });
+    const rejected = expect(report).rejects.toThrow(/Upgrade admission|Candidate upgrade PR/);
+    await entered.promise;
+    obsolete.pr.state = "closed";
+    const refresh = schedule(survivor, async () => {
       await survivor.start();
       await survivor.finish("success", survivor.pr.base.ref);
-      releaseListing({ data: [structuredClone(survivor.pr)] });
-      await expect(report).rejects.toThrow(/Upgrade admission|Candidate upgrade PR/);
-      expect(obsolete.status).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ state: "pending" }),
-      );
-      expect(writes).toHaveBeenLastCalledWith(
-        expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),
-      );
-    },
-  );
+    });
+    releaseListing({ data: [structuredClone(survivor.pr)] });
+    await rejected;
+    expect(obsolete.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual(
+      ["pending", "failure"],
+    );
+    await refresh;
+    expect(writes).toHaveBeenLastCalledWith(
+      expect.objectContaining({ sha: head, context: "check-hash", state: "success" }),
+    );
+  });
 
   // source-shape-contract: security -- GitHub must relay every review change to the trusted admission controller so dismissed approvals cannot leave candidate authorization stale.
   it.each([
@@ -1075,9 +1197,14 @@ describe("candidate upgrade admission status", () => {
 
   it.each(["head", "base"] as const)("denies stale success when the %s changes", async (key) => {
     const f = fixture();
+    await f.start();
     f.pr[key].sha = "c".repeat(40);
     await expect(f.finish("success")).rejects.toThrow("Upgrade admission did not pass");
-    expect(f.status).not.toHaveBeenCalled();
+    expect(f.status.mock.calls.map(([value]) => (value as { state: string }).state)).toEqual([
+      "pending",
+      "failure",
+    ]);
+    expect(f.status).not.toHaveBeenCalledWith(expect.objectContaining({ sha: "c".repeat(40) }));
   });
 
   it.each(["main", "v0"])("reports success only for the unique current %s PR", async (baseRef) => {
