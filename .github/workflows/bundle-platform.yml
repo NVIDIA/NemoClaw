@@ -151,6 +151,12 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           platform: ${{ inputs.platform }}
+      - name: Test the Slack scorecard
+        if: inputs.unit && inputs.platform == 'linux_amd64'
+        run: |
+          rustfmt --edition 2024 --check tools/ci/e2e-scorecard-workflow.rs
+          rustc --edition=2024 -D warnings --test tools/ci/e2e-scorecard-workflow.rs -o "$RUNNER_TEMP/scorecard-tests"
+          "$RUNNER_TEMP/scorecard-tests"
       - name: Check formatting
         if: inputs.unit
         run: cargo ci fmt
