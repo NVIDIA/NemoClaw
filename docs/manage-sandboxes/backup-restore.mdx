@@ -123,7 +123,7 @@ Do not edit SQLite rows or remove the session database to bypass the refusal.
 If a backup credential scan detects credential material, move credentials into supported OpenShell credential storage or bindings.
 Remove them from the native home.
 Then retry the backup.
-Backup refusals include the matched rule (`rule: ...`) or inspection category (`category: ...`) without printing matched bytes.
+Credential-content and inspection backup refusals include the matched rule (`rule: ...`) or inspection category (`category: ...`) without printing matched bytes (deadline refusals instead report that the backup deadline was exceeded).
 If a refusal reports an inspection category (such as `archive-inspection`, `extraction`, or `sqlite-inspection`), inspect or repair the reported file so NemoClaw can verify it is credential-free before retrying.
 
 <AgentOnly variant="hermes">
