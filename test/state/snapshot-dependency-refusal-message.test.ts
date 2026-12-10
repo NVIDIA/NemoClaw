@@ -126,6 +126,13 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       "(rule: credential-fingerprint)",
     ],
     [
+      "dependency lockfile with malformed-host URL password",
+      "node_modules/example/yarn.lock",
+      `# yarn lockfile v1\n\nexample@1.0.0:\n  version "1.0.0"\n  resolved "https://build-user:opaqueInvalidHostPass99@[invalid/example.tgz"\n`,
+      "opaqueInvalidHostPass99",
+      "(rule: credential-assignment)",
+    ],
+    [
       "node_modules package manifest with opaque URL password",
       "node_modules/example/package.json",
       JSON.stringify({

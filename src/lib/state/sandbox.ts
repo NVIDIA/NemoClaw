@@ -1284,8 +1284,10 @@ function dependencyStringCredentialRule(value: string): CredentialFindingRule | 
       }
       nonUrlContent = nonUrlContent.replace(candidate, "");
     } catch {
-      // Package managers own malformed dependency URL validation. The bounded
-      // detector below still rejects high-confidence credential material.
+      if (textContainsHighConfidenceCredential(candidate)) return "credential-fingerprint";
+      if (/^[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*:[^@/\s?#]+@/iu.test(candidate)) {
+        return "credential-assignment";
+      }
     }
   }
   return textContainsHighConfidenceCredential(nonUrlContent) ? "credential-fingerprint" : null;
