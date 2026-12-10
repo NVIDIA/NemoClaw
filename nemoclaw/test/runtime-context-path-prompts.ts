@@ -158,6 +158,9 @@ export const longSetupPrompt = `${setupStep}\n`.repeat(8);
 // Operational workflows using non-search verbs keep their tools when no external signal is present (#15202).
 export const operationalToolPrompts = [
   "Investigate incident 1234 on cluster X.",
+  "Show information about incident 1234.",
+  "Get information about incident 1234.",
+  "Find information about incident 1234.",
   "Find the root cause of the failure in incident 1234.",
   "Review incident 1234 on cluster X.",
   "Check storage health for job 1234 on cluster X.",

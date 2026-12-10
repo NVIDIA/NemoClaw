@@ -541,7 +541,7 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
         (namesWebPlace(source) || namesHostname || outsideLocalScope)) ||
       (!localWork &&
         lookupRequest &&
-        /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?|information\s+(?:about|on|regarding)|CVE-\d{4}-\d+|security\s+advisor(?:y|ies))\b/iu.test(
+        /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?|CVE-\d{4}-\d+|security\s+advisor(?:y|ies))\b/iu.test(
           source,
         )) ||
       // Current-information requests need the same admission decision whether
