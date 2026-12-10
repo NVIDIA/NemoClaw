@@ -26,20 +26,36 @@ jobs:
         shell: bash
         run: "true"
       # Match the controller-owned runner name, including unique-label jobs.
-      - name: Check RTX WSL identity and build tools
-        if: startsWith(runner.name, 'rtx-spark-')
+      - name: Check managed runner identity and build tools
+        if: startsWith(runner.name, 'gb300-') || startsWith(runner.name, 'gb10-') || startsWith(runner.name, 'rtx-spark-')
+        env:
+          HARDWARE_RUNNER: ${{ runner.name }}
         shell: bash
         run: |
           test "$(uname -s)" = Linux
           test "$(uname -m)" = aarch64
           kernel=$(uname -r)
-          case "$kernel" in
-            *[Mm]icrosoft*WSL2*) ;;
-            *) echo 'Expected a WSL2 kernel' >&2; exit 1 ;;
+          test -n "$kernel"
+          case "$HARDWARE_RUNNER" in
+            rtx-spark-*)
+              case "$kernel" in
+                *[Mm]icrosoft*WSL2*) ;;
+                *) echo 'Expected a WSL2 kernel for RTX Spark' >&2; exit 1 ;;
+              esac
+              ;;
+            gb300-*|gb10-*)
+              case "$kernel" in
+                *[Mm]icrosoft*|*[Ww][Ss][Ll]*)
+                  echo 'Expected native Linux for GB300 or DGX Spark' >&2
+                  exit 1
+                  ;;
+              esac
+              ;;
+            *) echo 'Unrecognized managed runner' >&2; exit 1 ;;
           esac
-          printf 'RTX runner: Linux aarch64, kernel %s\n' "$kernel"
+          printf 'Managed runner: Linux aarch64, kernel %s\n' "$kernel"
           for tool in rustc cargo cc make pkg-config protoc git python3 docker; do
-            command -v "$tool"
+            command -v "$tool" > /dev/null
             "$tool" --version
           done
           docker buildx version
