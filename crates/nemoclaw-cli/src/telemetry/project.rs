@@ -191,7 +191,7 @@ fn host_word(endpoint: &str, kind: InferenceProviderKind) -> InferenceHost {
         InferenceHost::Local
     } else if within("build.nvidia.com") || within("integrate.api.nvidia.com") {
         InferenceHost::BuildNvidiaCom
-    } else if within("inference.nvidia.com") {
+    } else if within("inference.nvidia.com") || within("inference-api.nvidia.com") {
         InferenceHost::InferenceNvidiaCom
     } else if within("openai.com") {
         InferenceHost::Openai
@@ -453,6 +453,10 @@ mod tests {
             ("https://build.nvidia.com/v1", InferenceHost::BuildNvidiaCom),
             (
                 "https://inference.nvidia.com/v1",
+                InferenceHost::InferenceNvidiaCom,
+            ),
+            (
+                "https://inference-api.nvidia.com/v1",
                 InferenceHost::InferenceNvidiaCom,
             ),
             ("https://API.OpenAI.com./v1", InferenceHost::Openai),

@@ -118,11 +118,11 @@ The Purpose column names the product question that each field answers.
 - Harness IDs have no format rule beyond their length.
 - For `inferenceHosts`, the sender matches the endpoint host on the machine and sends the matched word, never the address.
   - A provider that uses a managed service, a loopback or private address, or a name with no dot or under `localhost`, `local`, or `internal` is `local`.
-  - Each vendor preset that onboarding offers has its own word: `build.nvidia.com` (also `integrate.api.nvidia.com`), `inference.nvidia.com`, `openai` (`openai.com`), `anthropic` (`anthropic.com`), `openrouter` (`openrouter.ai`), `gemini` (`generativelanguage.googleapis.com`), and `nous` (`nousresearch.com`).
+  - Each vendor preset that onboarding offers has its own word: `build.nvidia.com` (also `integrate.api.nvidia.com`), `inference.nvidia.com` (also `inference-api.nvidia.com`, its API address), `openai` (`openai.com`), `anthropic` (`anthropic.com`), `openrouter` (`openrouter.ai`), `gemini` (`generativelanguage.googleapis.com`), and `nous` (`nousresearch.com`).
     A test fails when a vendor preset has no word of its own.
   - Any other readable host, a public IP address included, is `custom-openai` or `custom-anthropic`, by the provider kind of the configuration.
   - Only an endpoint that cannot be read as a URL with a host is `other`.
-  - Schema 5.0 sent `other` for every unmatched host, so 5.0's `other` equals 5.1's `openrouter`, `gemini`, `nous`, `custom-openai`, `custom-anthropic`, and `other` together.
+  - Schema 5.0 sent `other` for every unmatched host, so 5.0's `other` equals 5.1's `openrouter`, `gemini`, `nous`, `custom-openai`, `custom-anthropic`, and `other` together, plus the `inference.nvidia.com` records that came from `inference-api.nvidia.com`.
 - For `effect`, the sender reads the OpenTofu actions in `OperationResult.changes` (`create`, `update`, `delete`, `read`, or `no-op`).
   A replace shows as `delete` and `create`.
   The sender maps them to one word:
