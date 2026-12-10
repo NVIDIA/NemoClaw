@@ -191,17 +191,16 @@ fn finds_nested_yaml_without_following_directory_links() {
 
 fn insert_fixture(expected: &mut BTreeMap<String, String>, path: &Path, fixture: String) {
     let name = path.file_stem().unwrap().to_str().unwrap();
-    match expected.entry(format!("{name}.tf.json")) {
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(fixture);
-        }
-        std::collections::btree_map::Entry::Occupied(_) => {
-            panic!(
-                "duplicate contract fixture {name}.tf.json from {}",
-                path.display()
-            );
-        }
-    }
+    let name = format!("{name}.tf.json");
+    // These names share an output directory on case-insensitive filesystems.
+    assert!(
+        !expected
+            .keys()
+            .any(|existing| existing.eq_ignore_ascii_case(&name)),
+        "duplicate contract fixture {name} from {}",
+        path.display()
+    );
+    expected.insert(name, fixture);
 }
 
 #[test]
@@ -211,6 +210,37 @@ fn rejects_same_fixture_name_across_directories() {
     for path in ["agents/example.yaml", "features/nested/example.yaml"] {
         insert_fixture(&mut expected, Path::new(path), String::new());
     }
+}
+
+#[test]
+#[should_panic(expected = "duplicate contract fixture EXAMPLE.tf.json")]
+fn rejects_fixture_names_that_differ_only_in_ascii_case() {
+    let mut expected = BTreeMap::new();
+    for path in ["agents/example.yaml", "features/nested/EXAMPLE.yaml"] {
+        insert_fixture(&mut expected, Path::new(path), String::new());
+    }
+}
+
+#[test]
+fn preserves_case_in_distinct_fixture_names() {
+    let mut expected = BTreeMap::new();
+    insert_fixture(
+        &mut expected,
+        Path::new("agents/Example.yaml"),
+        "first".into(),
+    );
+    insert_fixture(
+        &mut expected,
+        Path::new("features/nested/Other.yaml"),
+        "second".into(),
+    );
+    assert_eq!(
+        expected,
+        BTreeMap::from([
+            ("Example.tf.json".into(), "first".into()),
+            ("Other.tf.json".into(), "second".into()),
+        ])
+    );
 }
 
 #[test]
