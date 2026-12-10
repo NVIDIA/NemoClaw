@@ -300,6 +300,12 @@ The OpenShell CLI has no command that starts a gateway, and `openshell status` o
   The procedure requires an explicit provider attachment. Repeat the attachment after rebuilding if the sandbox still needs Tavily.
 </AgentOnly>
 
+<AgentOnly variant="hermes">
+<Warning>
+The rebuild backup excludes Hermes' top-level `/sandbox/.cache` directory. Move any needed files out of `/sandbox/.cache` to `workspace/`, or download them to your host, before running `$$nemoclaw <sandbox-name> rebuild`. The rebuild preserves `workspace/.cache`.
+</Warning>
+</AgentOnly>
+
 ```bash
 $$nemoclaw <sandbox-name> rebuild
 ```
