@@ -10,7 +10,7 @@ on:
 permissions: {}
 jobs:
   signal:
-    if: ${{ github.repository == 'NVIDIA/NemoClaw' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw' }}
+    if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'v0') && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw' }}
     runs-on: ubuntu-latest
     timeout-minutes: 1
     steps:

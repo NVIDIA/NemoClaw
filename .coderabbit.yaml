@@ -20,6 +20,11 @@ reviews:
     enabled: true
     drafts: false
 
+  # Cache archives have no text diff. Keep their manifests and verification code
+  # in review scope; CI authenticates the archive bytes against the locked graph.
+  path_filters:
+    - "!tools/mcp-tool-discovery-runtime/npm-cache-seed/*.tgz"
+
   # E2E recommendations intentionally do not live here. The unified PR Review
   # Advisor derives them from each PR diff and the current workflows instead of
   # a duplicated, manually synchronized path-to-job catalog.

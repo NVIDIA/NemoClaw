@@ -377,6 +377,12 @@ function stageOptimizedSandboxBuildContext(
     path.join(rootDir, "scripts", "lib", "refresh-openclaw-wechat-placeholder.py"),
     path.join(stagedScriptsDir, "lib", "refresh-openclaw-wechat-placeholder.py"),
   );
+  for (const helper of ["migrate-legacy-layout.py", "prepare-codex-acp-state.py"]) {
+    fs.copyFileSync(
+      path.join(rootDir, "scripts", "lib", helper),
+      path.join(stagedScriptsDir, "lib", helper),
+    );
+  }
   // Build-time messaging applier used by OpenClaw and Hermes Dockerfiles.
   fs.cpSync(
     path.join(rootDir, "src", "lib", "messaging"),
@@ -424,6 +430,13 @@ function stageOptimizedSandboxBuildContext(
     "patch-openclaw-backup-archive.mts",
     "managed-archive.mts",
     "patch-npm-archive-ingress.mts",
+    "managed-tar8.mts",
+    "npm-tar8-migration.mts",
+    "openclaw-tar8-backup-reader.mts",
+    "openclaw-tar8-bootstrap.mts",
+    "openclaw-tar8-library.mts",
+    "openclaw-tar8-migration.mts",
+    "openclaw-tar8-worker-reader.mts",
     "managed-worker-archive.mts",
     "managed-backup-archive.mts",
     "patch-openclaw-archive-ingress.mts",

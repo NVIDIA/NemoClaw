@@ -408,6 +408,8 @@ Use the recovery guidance that matches the reported check:
 
 A gateway that reports no live inference route does not stop the rebuild. Replacement onboarding configures and verifies the recorded route before it recreates the sandbox.
 
+A policy written by an older release can list the same host and port with different TLS settings, which the current OpenShell refuses. Rebuild and the installer upgrade then stop before changing the sandbox and name the presets involved. Remove them with `$$nemoclaw <name> policy remove <preset> --yes`, rerun the upgrade or rebuild, then add them back with `$$nemoclaw <name> policy add <preset> --yes`.
+
 <AgentOnly variant="openclaw">
   The rebuild command preserves the mounted workspace and carries the complete
   current OpenShell policy into sandbox recreation. For that one replacement

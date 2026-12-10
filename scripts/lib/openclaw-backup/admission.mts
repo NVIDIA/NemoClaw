@@ -239,6 +239,10 @@ export function validateHardlinks(
     while (hardlinks.has(target) && ++depth <= 40) target = hardlinks.get(target)!;
     if (!files.has(target))
       throw new Error("Backup hardlink must resolve to an archived regular file.");
+    if (name.startsWith(target + "/") || target.startsWith(name + "/"))
+      throw new Error(
+        "Backup hardlink path cannot be an ancestor or descendant of its regular-file target.",
+      );
     hardlinks.set(name, target);
   }
 }

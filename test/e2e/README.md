@@ -175,7 +175,7 @@ for both onboarding calls, rebuild, restart, consumer, credential scan and sibli
 denial. Its catalogue job adds both DCode scenario budgets to the existing
 75-minute routing allowance, for a total of 243 minutes. This preserves the
 inherited suite's overall limit instead of summing every per-test failure guard.
-Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main`, so
+Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main` or `v0`, so
 a candidate's job-timeout change applies only after it reaches that commit.
 The protected managed-image GPU job allows 90 minutes, with 60 minutes for setup and providers,
 15 minutes for rollback, and 15 minutes reserved for cleanup, evidence, and runner headroom.
@@ -188,20 +188,25 @@ restores the original home mode and umask in cleanup. Local runs and preinstalle
 Launchable validation retain their original home permissions. Deterministic
 permission denials remain owned by `src/lib/state/launch-readiness-lease.test.ts`.
 
+OpenClaw launch evidence reads inline or zstd-compressed SQLite transcript rows.
+Inline-only schemas can omit the compression columns.
+Compressed payloads and their expanded data must each fit within 4 MiB.
+The verifier checks the recorded expanded length and UTF-8 before validating
+message order and transcript-prefix digests.
+
 The native Podman row of Hermes GPU startup installs its reviewed host prerequisites before candidate checkout.
 It uses the pinned host-dependency action for `conmon`, `fuse-overlayfs`, `golang-github-containers-common`, `iptables`, `nftables`, `slirp4netns`, and `uidmap`.
 The container configuration package supplies Podman's standard image policy and seccomp files.
 The install refuses package removals, preserving the runner's Docker and containerd packages and their supplied runtime.
 
-- `.github/workflows/e2e.yaml` compares the commits before and after each push to `main`.
+- `.github/workflows/e2e.yaml` compares the commits before and after each push to `main` or `v0`.
   It selects targets and jobs that own changed files, then publishes the `Relevant E2E` check.
   It also supports trusted manual dispatches for the latest PR commit.
-  Full manual runs dispatched against `main` publish the `Release qualification` check for the candidate commit SHA.
-  Each trusted push to `main` selects the CPU-only `jetson-nvmap-gpu` proof.
+  Full manual runs dispatched against either branch publish the `Release qualification` check for the candidate commit SHA.
 - `.github/workflows/hosted-runner-recovery.yaml` evaluates first-attempt
-  failures from approved `main` workflows and requests one full rerun only when
+  failures from approved `main` or `v0` workflows and requests one full rerun only when
   every non-passing job has authenticated GitHub-hosted runner-loss evidence.
-- `.github/workflows/e2e-main-retry.yaml` evaluates eligible `E2E main` push
+- `.github/workflows/e2e-main-retry.yaml` evaluates eligible `E2E main` and `E2E v0` push
   attempts and uploads attempt evidence. It never authorizes a broad failed-job
   rerun; retry decisions belong to bounded operation-level policies.
 - The `staging-brev-launchable` job in `.github/workflows/e2e.yaml` validates
@@ -211,7 +216,7 @@ The install refuses package removals, preserving the runner's Docker and contain
   It does not run onboarding or inference and does not satisfy release
   qualification.
 - `.github/workflows/platform-vitest-main.yaml` publishes `CI / Platform Compatibility` for Ubuntu 26.04, macOS, and WSL.
-  Its independent macOS live job and WSL shard 1 run live E2E only when the workflow tests `main` and Docker is available.
+  Its independent macOS live job and WSL shard 1 run live E2E only when the workflow tests `main` or `v0` and Docker is available.
   This workflow does not publish or satisfy `Release qualification`.
 - `.github/workflows/portable-profile-e2e.yaml` publishes experimental portable-profile evidence.
 - The explicit-only `portable-hermes-finalization` job in `.github/workflows/e2e.yaml`
@@ -308,22 +313,22 @@ NEMOCLAW_RUN_LIVE_E2E=1 npx vitest run --project e2e-live test/e2e/live/openclaw
 ### Protected DGX Spark qualification
 
 The explicit-only `llama-cpp-dgx-spark-qualification` job uses the existing unified
-E2E workflow. Dispatch it against `main` with `targets` empty,
+E2E workflow. Dispatch it against the PR's trusted base branch (`v0`, or legacy `main`) with `targets` empty,
 `jobs=llama-cpp-dgx-spark-qualification`, `allow_dgx_spark_runner_queue=true`, and
 the current same-repository PR's `pr_number`, `checkout_repository=NVIDIA/NemoClaw`,
-`checkout_sha`, and `base_sha`. Set `workflow_sha` to the trusted main revision
-used by the dispatch. The workflow must contain this caller on main before it can
+`checkout_sha`, and `base_sha`. Set `workflow_sha` to the trusted branch revision
+used by the dispatch. The workflow must contain this caller on that branch before it can
 run; dispatching candidate workflow code on the protected runner is not supported.
 
 The hosted plan job authenticates the open PR and exact revisions. It loads candidate
 manifest and activation data without executing candidate code. Candidate runner,
-approval environment, and staged model path must match trusted main. Executable
-llama.cpp image build inputs must also match trusted main; the candidate's digest-bound
+approval environment, and staged model path must match the trusted workflow revision. Executable
+llama.cpp image build inputs must also match that revision; the candidate's digest-bound
 plan supplies the pinned source, CUDA, recipe, and agent qualification inputs.
 
 The configured runner must be a physical DGX Spark with NVIDIA GB10, a supported
 Docker/NVIDIA runtime, OpenShell prerequisites, and the exact locally staged GGUF.
-Administrators must restrict the runner group to the trusted main workflow and
+Administrators must restrict the runner group to the trusted base-branch workflow and
 protect the configured environment with required approval. The workflow does not
 create those protections or download the model. Runs serialize without cancelling
 active qualification, use an owned loopback registry, and build the trusted CLI.
@@ -599,6 +604,11 @@ requires a complete directory listing to establish absence; request failures nev
 Neither reader executes candidate scripts or grants merge permission.
 Missing permission evidence fails closed.
 
+A `v0` PR needing review-based OpenShell trust requires a branch-aware reader in its captured base.
+The controller executes that base's `tools/e2e/candidate-openshell-version.mts`; deploying the controller alone does not update the reader.
+If the captured base predates that reader, synchronize the PR with a `v0` base containing it and obtain a new review.
+Synchronization changes the merge parents, so an earlier approval cannot establish admission for the updated inputs.
+
 After merge, the verifier reads the registry beside its trusted checkout, never
 from the candidate working directory. Normal branch protection and independent
 review govern that transition. An open PR's temporary admission is not merge authority.
@@ -611,7 +621,28 @@ When `check-hash` is required, both that status and the native hash check must p
 Review events refresh the commit status. Candidate SDK packaging runs only when admission
 succeeds and the PR requires a new SDK archive. Rejected admission produces no candidate
 SDK artifact. If the native hash check failed before approval, rerun that job after approval.
-An interrupted refresh remains pending or fails; it cannot reuse an earlier success.
+Admission rejects observed multiple open PRs at the same candidate SHA because `check-hash` is commit-wide.
+The controller scans open PRs across source branches before releasing outputs and again before reporting success.
+Malformed or duplicate results and exhausted pagination bounds cannot establish uniqueness.
+The paginated API is not a snapshot. Concurrent changes can hide a PR across page boundaries without producing duplicate records.
+Bounded scans cannot establish atomic, repository-wide uniqueness.
+GitHub PR changes and status writes are not atomic. A new or reopened PR after the final read
+can share an earlier status. A later controller refresh may invalidate it;
+scheduling or API failures can prevent that refresh.
+Admission writers queue by candidate SHA, including writers from different source branches and event types.
+Each event can write only to its captured SHA. An older event cannot invalidate a successor commit.
+The controller uses GitHub's maximum pending queue and does not cancel a running writer.
+Events known to be stale are rejected before status writes.
+If GitHub identity reads fail before invalidation, an earlier success can remain visible.
+After attempting invalidation, the queued writer reports failure on later errors, even when its PR closes or changes.
+Failed discovery or identity validation releases no admission outputs.
+If GitHub cannot accept the terminal status or the runner stops, the result can remain pending; inspect the run and refresh the survivor.
+Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
+Closing a conflicting PR does not refresh admission for the surviving PR.
+Wait for competing admission runs on that SHA to finish before refreshing the survivor.
+After resolving the ambiguity, rerun that PR's admission workflow or trigger its review-submission, editing, or dismissal signal.
+Confirm the new admission result before proceeding.
+Privileged consumers must retain their live, PR-bound admission checks.
 
 For a new OpenShell TypeScript SDK version, the same approval also binds the root
 and plugin manifests, lockfiles, and SDK archive identity in `ci/reviewed-npm-audit.json`.
@@ -636,7 +667,7 @@ If CI starts before the approved artifact exists, wait for the admission workflo
 SDK job, then rerun CI. Changed or revoked approval cannot reuse the older artifact.
 
 The protected runtime controller uses candidate approval for source projection as described under [Push and Manual PR E2E](#push-and-manual-pr-e2e).
-Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to the Jetson operator.
+Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to an external operator.
 Those boundaries require their own supported implementation and validation.
 Passing the hash check is not full E2E qualification.
 
@@ -644,8 +675,7 @@ Unchanged runs pass the selected base revision and complete cohort receipt to ev
 Changed-input runs pass the authenticated candidate catalog separately to those consumers.
 The candidate CLI artifact cannot contain the catalog.
 The GitHub token remains available only to the trusted planner and is not included in the candidate CLI artifact.
-The manual E2E planner still selects the AMD64 candidate catalog and does not dispatch changed-input PR runs to Jetson.
-The trusted publication job reports this exclusion before the Jetson job is skipped.
+The manual E2E planner selects the AMD64 candidate catalog.
 
 The same-repository `Images / Build, Test, and Publish Managed Images` PR workflow also runs the
 OpenClaw managed-image MCP discovery and lifecycle scope in two independent matrix jobs. Each job
@@ -908,9 +938,9 @@ removed. Their production-image security coverage now belongs to
 installer, process, Docker, OpenShell, `/proc`, and sandbox boundaries in E2E tests when those
 boundaries are the behavior under test.
 
-The managed-image test retains final-image module loading, system shell environment loading,
-protected blueprint directories, and writable plugin state. Source tests own environment generation
-and blueprint apply/snapshot logic; the image test does not repeat the fake-OpenShell apply sequence
+The managed-image test retains final-image module loading, runtime environment loading for sandbox
+shells and exclusion for root shells, protected blueprint directories, and writable plugin state.
+Source tests own environment generation and blueprint apply/snapshot logic; the image test does not repeat the fake-OpenShell apply sequence
 or its progress messages. Configuration hash, seal, and normalizer checks ended with those retired
 implementations. `test/e2e-non-root-smoke.sh`, run by `pr-self-hosted.yaml`, retains the entrypoint
 check under `no-new-privileges`.
@@ -1272,7 +1302,7 @@ The execution profile owns the credentials available to its target step:
 `common-egress-agent` runs 4 isolated scenario shards.
 The balanced OpenClaw shard also checks the installed no-search configuration and sends a fresh documentation-search request.
 Its structured reply must report unavailable search and contain no installation-documentation result; reduced tool evidence must show no successful fetch or search-provider call, execution, or result.
-This fresh turn must disclose the known disabled-search state without tool activity. Its payload and final visible answer must both satisfy the unavailable-search reply contract. C1 opts into `finalReplyContract: "unavailable-search"`; missing or fabricated `meta.finalAssistantVisibleText` rejects an otherwise successful CLI turn deterministically. Final text cannot override a failed or replay-risk CLI response. C1 rejects every tool call, execution, and result, including generic search, file reads, shell commands, memory access, and unknown tools. This restriction belongs to the unavailable-search evidence check. The Personal fetch scenario retains its progressive tool disclosure support.
+This fresh turn must disclose the known disabled-search state without tool activity. Its payload and final visible answer must both satisfy the unavailable-search reply contract. C1 opts into `finalReplyContract: "unavailable-search"`; missing or fabricated `meta.finalAssistantVisibleText` rejects an otherwise successful CLI turn deterministically. Final text cannot override a failed or replay-risk CLI response. C1 rejects every tool call, execution, and result, including generic search, file reads, shell commands, memory access, and unknown tools. This restriction belongs to the unavailable-search evidence check. Direct-fetch hook and tool behavior is covered by the real-distribution integration proof.
 The plugin, agent manifest, and blueprint require OpenClaw 2026.9.2 or newer. Image builds enforce the blueprint minimum and include only the current reviewed runtime pins. Rebuild coverage uses the exact managed image. Historical gateway-upgrade coverage injects a reviewed archive into the frozen old installer; it does not use the current Dockerfiles. Generated configuration grants conversation-hook access only to the NemoClaw plugin. Before gateway startup, the entrypoint also reconciles that grant in restored native configuration, preserving unrelated plugin settings. Both root and non-root startup apply it after offline restoration. Direct OpenClaw commands reconcile the grant without rotating an existing valid gateway token. OpenClaw requires this opt-in for the prompt, turn-admission and completion hooks; without it, prompt filtering and lifecycle cleanup cannot run. The real-distribution proof checks the generated grant against the pinned loader policy before exercising those hooks. The real-distribution proof exercises the OpenClaw 2026.9.2 compatibility minimum, including propagation of the prompt hook’s tool allowlist. The source hook tests own prompt construction and tool denial.
 
 When search is disabled, requests for web research receive an empty per-turn tool allowlist before inference. This keeps discovery and substitute tools out of those requests. Search, research, look-up, find and related discovery requests without a supplied source identify external research, as do provider requests such as “Google” and requests for official installation documentation. A local task or supplied URL does not exempt a separate request for web research. Questions about local work, such as “What files are in the current directory?”, keep their tools without naming a local path. Searches targeting the project, current directory, logs, memory or a supplied URL retain their tools. A local term in the research topic does not identify a local source. Direct URL retrieval also keeps its tools. Words inside a supplied URL do not establish intent to search the web. The real distribution harness verifies prompt-hook propagation and the runtime prompt-policy and filtering contract. The execution hook also blocks search-provider calls and discovery immediately.
@@ -1288,32 +1318,26 @@ Changes to `agents/openclaw/manifest.yaml`, `nemoclaw-blueprint/blueprint.yaml`,
 Each attempt records bounded reply diagnostics before validation, including parse and surrounding-prose status, expected field names, extra-field count, search-status category, and documentation value type.
 Artifacts retain no raw reply, arbitrary field names, queries, URLs, or retrieved content.
 The negative-path reducer uses no expected fetch URL; its validator checks the unavailable-search behavior directly.
-Each scenario supplies its validator and diagnostic projector together. Unavailable-search artifacts contain only fixed counts for tool activity, discovery, successful fetches, provider mentions, and completion, plus the same acceptance result. Both rejected completed turns and failed-turn collection use that projector. Personal fetch retains its own evidence projector and expected-content diagnostics.
+Each scenario supplies its validator and diagnostic projector together. Unavailable-search artifacts contain only fixed counts for tool activity, discovery, successful fetches, provider mentions, and completion, plus the same acceptance result. Both rejected completed turns and failed-turn collection use that projector.
+C2 and C3 verify the policies installed by ordinary OpenClaw and Hermes open onboarding.
+C3 also verifies the Hermes Nous managed-tool policy presets.
+These scenarios do not ask a model to retrieve third-party reference content.
+Dedicated Hermes E2E targets retain lifecycle and inference coverage.
+C3 retires its Hermes agent terminal-tool reference-fetch assertion; those targets do not replace that fetch proof.
+The OpenClaw integration proof does not establish Hermes terminal-tool egress.
+
 The Personal public-fetch shard exercises ordinary onboarding with an explicit Personal selection; it does not exercise Portable profile selection.
-It uses OpenClaw as one representative agent witness, runs with `nvidia-inference`, sets web search to `none`, and receives neither a Brave Search nor a Tavily Search API key.
-The Personal and C2 OpenClaw public-reference agent assertions disable ordinary agent-attempt shell artifacts because OpenClaw stdout can contain fetched content and complete URLs.
-OpenShell SSH configuration stays in a private temporary file outside the artifact directory.
-The assertion attempts removal after it finishes and fails if the directory remains.
-A failed agent attempt retains only schema metadata, the attempt number, failure class, exit code, signal, timeout state, and one allowlisted diagnostic summary.
-Raw OpenClaw session and trajectory JSONL stay inside the sandbox. Reduced agent evidence artifacts retain schema metadata, the source hostname and protocol, bounded aggregate counts, and status booleans while omitting fetched content, complete URLs and queries, tool names, and provider values.
-When a redacted agent turn fails with tool-evidence validation enabled, the helper also attempts a read-only session reduction before cleanup.
-The failure artifact records fixed collection status and the existing aggregate tool-evidence projection, without raw session data or command errors.
-This diagnostic read cannot accept the failed turn or change its retry classification.
-Both scenarios collect bounded session tool-result diagnostics even when the agent reply fails its assertion.
-At most 64 tool-result records retain numeric HTTP status, a tool-error flag, and a call-pairing flag.
-HTTP status comes from a numeric tool-result field or the fixed `Web fetch failed (NNN):` prefix in an OpenClaw `web_fetch` error result.
-These records exclude raw content, URLs, and credentials.
-An agent's final text alone does not establish the HTTP result.
-Missing tool-result evidence remains unavailable; collection does not add retries or change the fetch and reply assertions.
-After an unsuccessful agent assertion, both scenarios make one separate sandbox curl request to the same expected HTTPS URL.
-The probe uses a 15-second curl limit within a 20-second command limit and does not follow redirects.
-Its artifact records HTTP status, exit code, signal, and timeout state, or marks the probe unavailable.
-It does not retain response bodies, headers, or raw errors.
-This separate request cannot establish the original `web_fetch` response and never changes success or retry decisions.
-Diagnostic write errors after a failed turn preserve the original retry classification.
-Required evidence for a successful turn must still be saved.
-The Personal live assertions require `web_fetch` for one fixed public reference, reject `web_search` and Brave Search or Tavily Search use, permit public access from curl, and deny loopback and link-local targets.
-C2 retains its expected-reply and parsed-result checks; its tool-result diagnostics do not add the Personal validation contract.
+It runs with `nvidia-inference`, sets web search to `none`, and receives neither a Brave Search nor a Tavily Search API key.
+It verifies the active Personal policy, absent search credentials, public HTTPS access through curl, and denial of loopback and link-local targets.
+It does not run a model-driven reference fetch or contact Wikimedia.
+
+The real-distribution integration harness owns keyless native OpenClaw `web_fetch` request and response behavior.
+`test/helpers/openclaw-real-worker-proxy-proof.ts` uses generated no-search configuration with the pinned worker's native tool, hostname checks, proxy selection and response parsing.
+Only the final HTTP transport is redirected to a loopback fixture; no external website or inference endpoint is contacted.
+The fixture verifies successful JSON retrieval, HTTP 403 and 429 propagation, and exactly one request per invocation.
+It runs for both embedded and split worker layouts in `openclaw-real-patched-dist-harness.test.ts`.
+The existing `network-policy` live target separately proves that the installed native tool obeys real OpenShell allow and deny rules against controlled host-gateway servers.
+Integration fixture results do not establish live OpenShell enforcement.
 
 The `concurrent-gateway-ports` target records the original dashboard listener before and after its raw, unscoped OpenShell restart.
 A separate observed forward uses an ephemeral localhost port and records readiness, exit status, signal, and allowlisted sandbox-state or bind-failure flags.
@@ -2179,7 +2203,7 @@ release-required selections.
 
 A manual run with `include_staging_brev_launchable=true` and empty `jobs` and
 `targets` selectors runs the default workflow E2E selection plus `staging
-Brev Launchable`. The workflow names this selection `E2E full main`, with the
+Brev Launchable`. The workflow names this selection `E2E full <branch>` (`main` or `v0`), with the
 correlation ID when one was supplied, so maintainers can find the newest full
 manual run without scanning every run's jobs.
 
@@ -2197,7 +2221,7 @@ One job or workflow runs at a time, and up to 100 pending entries wait without r
 GitHub cancels new entries when the queue is full. Entries run in the order they enter the group;
 that order can differ from workflow dispatch order.
 
-For a full manual run dispatched against `main`, `Release qualification` waits
+For a full manual run dispatched against `main` or `v0`, `Release qualification` waits
 for every E2E job that does not require a separate opt-in, including `Exact staging Brev Launchable`. The strict aggregate reports whether that full run
 passed; it does not authorize or reject a tag. For a release decision, report
 the newest identifiable full run, its timestamps, tested commit SHA, workflow
@@ -2251,21 +2275,10 @@ declaration path, loopback endpoint parsing, port checks, and conflict checks.
 An unavailable resolver or rejected declaration leaves that probe failed;
 it does not substitute port 8080 or prevent workspace cleanup.
 
-Manual ordinary and full runs exclude the Jetson nvmap job unless `allow_jetson_dispatch` is `true`.
-Set `allow_jetson_dispatch=true` to select `jetson-nvmap-gpu` after the
-operator-owned dispatch service is available at the repository variable
-`JETSON_DISPATCH_URL`. Refer to the
-[Jetson dispatch controller](docs/jetson-dispatch.md) for the trusted workflow,
-HTTP contract, and evidence boundary that NemoClaw owns.
-Each trusted push to `main` selects `jetson-nvmap-gpu` without changing the
-manual input default.
-Full manual `main` dispatches require `allow_jetson_dispatch=false`.
-Jetson push results and opt-in hardware results do not enter the strict full-run
-qualification set.
-
 ### Hosted-Runner Recovery
 
 `Automation / Recover Platform CI Runner` can request one full rerun for an eligible `CI / Platform Compatibility` push.
+Recovery queues are separate for each source workflow and branch; newer runs on the same branch remain serialized.
 It does not handle `E2E main`.
 The complete non-passing job listing must contain only authenticated hosted-runner-loss evidence for the workflow's approved runner labels.
 An ordinary assertion failure, mixed failure set, incomplete listing, custom or self-hosted label, changed evidence, or ambiguous pagination prevents recovery.
@@ -2561,10 +2574,8 @@ E2E does not run automatically for pull requests.
 Pull requests retain deterministic CI, including the `e2e-support` Vitest project.
 Each push to `main` compares `github.event.before` with `github.sha`.
 The planner selects catalogue targets, tagged credential-free tests, registry targets, and retained workflow jobs that own changed files.
-The planner also selects the CPU-only `jetson-nvmap-gpu` proof for every trusted push.
 Changes to the central workflow, planner, or shared execution helpers select the complete default E2E set.
-If no other E2E target owns a changed file, `Relevant E2E` requires only the Jetson proof.
-Otherwise, `Relevant E2E` requires every selected workflow job to pass.
+`Relevant E2E` requires every selected workflow job to pass.
 For trusted manual PR runs, the same check also records selected results and references the existing dispatch receipt.
 The [review queue evidence contract](../../tools/pr-review-advisor/REVIEW-QUEUE.md#results) defines artifact validation and incomplete results.
 The central workflow has no scheduled trigger.
@@ -2653,8 +2664,7 @@ Unreviewed releases, inconsistent pins, and modified installer templates fail ad
 Adding release trust remains a reviewed change; selecting an already trusted version needs no
 version-specific workflow change. A focused pass is not full release qualification.
 PRs from forks, including other NVIDIA repositories, are rejected before candidate execution.
-The run skips `jetson-nvmap-gpu` unless `allow_jetson_dispatch` is `true`.
-Jetson and Launchable retain their operator and image-producer requirements.
+Launchable retains its image-producer requirements.
 The trusted workflow definition remains on `main` and binds the latest PR commit to the current PR base SHA.
 It does not run GitHub's synthetic merge commit.
 Before candidate execution, the workflow uploads a `nemoclaw-e2e-dispatch-v2` receipt for the trusted manual run.
@@ -2794,7 +2804,6 @@ recorded base SHA and `checkout_repository` to `NVIDIA/NemoClaw`, while leaving 
 or automatically replay the base.
 
 For the default same-repository PR revision selection, leave `jobs` and `targets` empty and keep `include_staging_brev_launchable=false`.
-Keep `allow_jetson_dispatch=false` for the default PR revision selection.
 To select the protected managed-image runtime qualification, set `jobs=managed-image-protected-runtime`.
 The 90-minute job records its start before checkout. Setup and provider qualification share the first
 60 minutes; rollback and final inventory share the next 15 minutes. Commands retain their individual

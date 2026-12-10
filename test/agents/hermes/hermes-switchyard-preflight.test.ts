@@ -105,6 +105,40 @@ function run(caseName: string) {
 }
 
 describe("protected Switchyard publication", () => {
+  it.skipIf(process.platform !== "linux")(
+    "reads protected routing files when ancestor directory listings are denied (#13866)",
+    () => {
+      const directory = fs.mkdtempSync(path.resolve(".switchyard-preflight-test-"));
+      const probe = String.raw`
+import importlib.util, os, pathlib, sys
+spec = importlib.util.spec_from_file_location("preflight", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.ROOT_UID = os.getuid()
+directory = pathlib.Path(sys.argv[2])
+protected = directory / "routing.toml"
+protected.write_text("routing")
+protected.chmod(0o444)
+original_open = os.open
+def restricted_open(path, flags, *args, **kwargs):
+    assert not flags & os.O_DIRECTORY or flags & os.O_PATH or path == str(directory)
+    return original_open(path, flags, *args, **kwargs)
+m.os.open = restricted_open
+assert m.read_protected(protected) == b"routing"
+print("verified")
+`;
+      try {
+        const result = spawnSync(python, ["-I", "-c", probe, helper, directory], {
+          encoding: "utf8",
+          timeout: 10_000,
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toBe("verified\n");
+      } finally {
+        fs.rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
   it("publishes a fully validated configuration and matches the host fingerprint (#13864)", () => {
     expect(run("valid")).toMatchObject({
       accepted: true,

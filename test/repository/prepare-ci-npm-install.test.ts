@@ -96,7 +96,7 @@ function reviewedConfigSource(
   return JSON.stringify({
     archiveGraphId: "reviewed-archive-graph",
     archivePackages: [],
-    archiveTarVersion: "7.5.21",
+    archiveTarVersion: "8.1.0",
     artifactDirectory: "artifacts/reviewed-npm-audit",
     exceptionFile: "ci/npm-audit-exceptions.json",
     lockedGraphs: [],
