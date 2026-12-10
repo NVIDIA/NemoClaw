@@ -116,8 +116,10 @@ export function projectProtectedOpenShellSdk(
   admittedSdk?: ReviewedSourceRegistryPackage,
 ): { sdkVersion: string; sdkIntegrity: string; files: Record<string, string> } {
   const selected = sdkManifest(candidate.packageSource);
-  // The official 0.1.11 public SDK retains the deprecated 0.1.10 re-export wrapper.
-  const expectedSdkVersion = releaseVersion === "0.1.11" ? "0.1.10" : releaseVersion;
+  // The official 0.1.12 public SDK retains the deprecated 0.1.10 re-export wrapper.
+  const expectedSdkVersion = ["0.1.11", "0.1.12"].includes(releaseVersion)
+    ? "0.1.10"
+    : releaseVersion;
   if (selected.version !== expectedSdkVersion)
     throw new Error("Protected SDK must match the selected OpenShell runtime");
   const baseline = sdkManifest(trusted.packageSource);

@@ -2,9 +2,7 @@
   "schemaVersion": 1,
   "releases": [
     {
-      "brevTemplateSha256": [
-        "e44a3952cd5f6be9f017a5b69028c2068a746060bff31c3f05eecbb36cd7237c"
-      ],
+      "brevTemplateSha256": ["e44a3952cd5f6be9f017a5b69028c2068a746060bff31c3f05eecbb36cd7237c"],
       "formula": {
         "asset": "openshell.rb",
         "sha256": "e760d5c41f5d3fd7a430a87e1efdf813c44848689c76a10029c8f65ed4f4eb4b",
@@ -51,9 +49,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -153,9 +149,7 @@
             "openshell-x86_64-unknown-linux-musl.tar.gz",
             "openshell-aarch64-unknown-linux-musl.tar.gz"
           ],
-          "manifests": [
-            "openshell-checksums-sha256.txt"
-          ]
+          "manifests": ["openshell-checksums-sha256.txt"]
         },
         "installer": {
           "assets": [
@@ -180,6 +174,89 @@
         "3404b35030ce0adef3998dcdedf27245610534ddefaa741e125539b3d2e1a735"
       ],
       "version": "0.0.116"
+    },
+    {
+      "brevTemplateSha256": ["c8da917dad375cd347070f643b66cba414934d2158595d1ed5138405fef1d26c"],
+      "formula": {
+        "asset": "openshell.rb",
+        "sha256": "d602ed1e8642345bb9723700d2fb35ad4f2761d04c4c7dc53b807076eede28a6",
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.12/openshell.rb"
+      },
+      "installerTemplateSha256": [
+        "0c5aed2fa9c9db2052e14d6554c159e04577e603e4d70f5934a68b6ab841fdbd"
+      ],
+      "manifests": [
+        {
+          "asset": "openshell-checksums-sha256.txt",
+          "sha256": "0b520b2ba92173a9dd17dc2f56cad89ea0d35d151c275f901e6a788a07c89831"
+        },
+        {
+          "asset": "openshell-gateway-checksums-sha256.txt",
+          "sha256": "19bc031d2480688274140063fa7f09e314aa08f4bd0664adca0de1299ada5aa2"
+        },
+        {
+          "asset": "openshell-sandbox-checksums-sha256.txt",
+          "sha256": "3a222a9298b6ce80fd905bbba3bba3411f3a58d015cdab93c9ecbc7c47ddfe82"
+        }
+      ],
+      "sandboxBuilds": [
+        {
+          "required": false,
+          "sha256": "4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f"
+        },
+        {
+          "required": false,
+          "sha256": "d258b6f8dda66b40d9a83daeae84c6f86634e61f6d11a45951ffde5ea74d1f86"
+        }
+      ],
+      "supervisor": {
+        "image": "quay.io/ai-openshell/supervisor",
+        "manifestDigest": "sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f",
+        "required": false,
+        "runtimeTemplateSha256": [
+          "86016e5000225f1bc252af109677c17328d9642ba0c0c893e4fe2dc7133c91bc"
+        ]
+      },
+      "pinLayout": {
+        "brev": {
+          "assets": [
+            "openshell-x86_64-unknown-linux-musl.tar.gz",
+            "openshell-aarch64-unknown-linux-musl.tar.gz"
+          ],
+          "manifests": ["openshell-checksums-sha256.txt"]
+        },
+        "installer": {
+          "assets": [
+            "openshell-x86_64-unknown-linux-musl.tar.gz",
+            "openshell-aarch64-unknown-linux-musl.tar.gz",
+            "openshell-aarch64-apple-darwin.tar.gz",
+            "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz",
+            "openshell-gateway-aarch64-unknown-linux-gnu.tar.gz",
+            "openshell-gateway-aarch64-apple-darwin.tar.gz",
+            "openshell-sandbox-x86_64-unknown-linux-musl.tar.gz",
+            "openshell-sandbox-aarch64-unknown-linux-musl.tar.gz",
+            "openshell.rb",
+            "openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz",
+            "openshell-driver-docker-aarch64-unknown-linux-gnu.tar.gz",
+            "openshell-driver-docker-aarch64-apple-darwin.tar.gz",
+            "openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz",
+            "openshell-driver-podman-aarch64-unknown-linux-gnu.tar.gz",
+            "openshell-driver-podman-aarch64-apple-darwin.tar.gz",
+            "openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz",
+            "openshell-driver-vm-aarch64-unknown-linux-gnu.tar.gz",
+            "openshell-driver-vm-aarch64-apple-darwin.tar.gz"
+          ],
+          "manifests": [
+            "openshell-checksums-sha256.txt",
+            "openshell-gateway-checksums-sha256.txt",
+            "openshell-sandbox-checksums-sha256.txt"
+          ]
+        }
+      },
+      "featureGateTemplateSha256": [
+        "e99f1713a013f14dd1d128fc4afb825dc7c57d67dca46ea44364bb3f10df889a"
+      ],
+      "version": "0.1.12"
     }
   ],
   "revokedTemplateSha256": []
