@@ -7,6 +7,7 @@ import {
   localFilenamePrompts,
   longSetupPrompt,
   publicFetchPrompts,
+  operationalToolPrompts,
   quotedExternalResearchPrompts,
   suppliedUrlListPrompts,
   webTargetPrompts,
@@ -205,7 +206,6 @@ const externalRequests = [
   "Run a search for binary search algorithms.",
   "Conduct research about binary search algorithms.",
   "Research binary search algorithms.",
-  "Find binary search algorithms.",
   "Search the web for binary search algorithms.",
   "Implement a binary search algorithm using Tavily.",
   "Fix the search button using Brave.",
@@ -504,7 +504,6 @@ const admissionCases: {
     "Research why cargo test fails and fetch the latest official documentation.",
     "Search Dockerfile best practices.",
     "Research documentation about disk usage.",
-    "Investigate process optimization methods.",
     "Search the web for disk usage tools.",
     ...localFileContentPrompts.flatMap((prompt) => [
       `${prompt.replace(/[.!?]$/u, "")} using Tavily.`,
@@ -1143,6 +1142,7 @@ const admissionCases: {
   })),
   ...localCodeRelationshipPrompts.map((prompt) => ({ prompt, tools: true, local: true, urls: [] })),
   ...webTargetPrompts.map((prompt) => ({ prompt, tools: false })),
+  ...operationalToolPrompts.map((prompt) => ({ prompt, tools: true })),
   ...suppliedUrlListPrompts.map((sources) => ({ ...sources, tools: true })),
 ];
 

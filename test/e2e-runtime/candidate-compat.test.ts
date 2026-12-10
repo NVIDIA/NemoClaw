@@ -63,7 +63,10 @@ function response(body: unknown, status = 200): Response {
   });
 }
 
-function releaseMetadata(version = VERSION, selectedAssets = ASSETS) {
+function releaseMetadata(
+  version = VERSION,
+  selectedAssets: Array<{ name: string; role: string }> = ASSETS,
+) {
   return {
     assets: selectedAssets.map(({ name }, index) => ({
       browser_download_url: `https://github.com/ai-openshell/openshell/releases/download/v${version}/${name}`,
@@ -98,6 +101,28 @@ function receipt(overrides: Partial<CandidateReceipt> = {}): CandidateReceipt {
 }
 
 describe("OpenShell candidate compatibility contract", () => {
+  it("requires all released external drivers when resolving OpenShell 0.1.12", async () => {
+    const fetcher = async () => response(releaseMetadata("0.1.12", ASSETS));
+    const result = await resolveCandidate({
+      component: "openshell",
+      candidate: "0.1.12",
+      nemoclawSha: SHA,
+      fetcher,
+    });
+    expect(result.artifacts).toHaveLength(6);
+    expect(result.artifacts[3]?.role).toBe("driver-docker");
+    expect(result.artifacts[4]?.role).toBe("driver-podman");
+    expect(result.artifacts[5]?.role).toBe("driver-vm");
+    await expect(
+      resolveCandidate({
+        component: "openshell",
+        candidate: "0.1.12",
+        nemoclawSha: SHA,
+        fetcher: async () => response(releaseMetadata("0.1.12", ASSETS.slice(0, 3))),
+      }),
+    ).rejects.toThrow("missing openshell-driver-docker");
+  });
+
   it("links failed evidence to validated jobs and falls back to the workflow run", () => {
     const source = readFileSync(resolve(".github/workflows/candidate-compatibility.yaml"), "utf8");
     const workflow = parseYaml(source) as {

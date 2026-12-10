@@ -224,7 +224,13 @@ export function packReviewedNpmArchive(
   try {
     const packJson = npmRunner(
       ["pack", request.packageSpec, "--pack-destination", rootDirectory, "--json"],
-      request,
+      {
+        ...request,
+        env: {
+          ...(request.env ?? process.env),
+          NEMOCLAW_REVIEWED_NPM_INTEGRITY: request.expectedIntegrity,
+        },
+      },
     );
     let parsed: unknown;
     try {

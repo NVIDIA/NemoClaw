@@ -166,7 +166,7 @@ function localPath(value: string): boolean {
 }
 // Public code and package hosts are web sources, like a hostname or the web itself.
 const WEB_PLACE =
-  /^(?:the\s+)?(?:web|internet|online|github|gitlab|bitbucket|codeberg|sourceforge|sourcegraph|stack\s*overflow|hugging\s*face|npm(?:js)?|pypi|docker\s*hub)$/iu;
+  /^(?:the\s+)?(?:web|internet|online|google|bing|duckduckgo|brave|tavily|github|gitlab|bitbucket|codeberg|sourceforge|sourcegraph|stack\s*overflow|hugging\s*face|npm(?:js)?|pypi|docker\s*hub)$/iu;
 const PLACE =
   /\b(?:(on|from|at|via|in|inside|within|across|throughout)\s+((?:the\s+)?[\w.:/-]+(?:\s+(?:overflow|face|hub))?)|site:\s*([\w.:/-]+))/giu;
 function webPlace(place: string): boolean {
@@ -527,25 +527,49 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       );
     const informationRequest =
       action?.index === 0 || /^(?:the\s+)?(?:official|latest|recent|alternative)\b/iu.test(source);
+    const namesHostname = source
+      .split(/\s+/u)
+      .some((token) => HOSTNAME.test(token.replace(/^[`"'(]+|[`"'),.;:!?]+$/gu, "")));
+    const outsideLocalScope =
+      /\boutside\s+(?:the|this|our|my|your)\s+(?:repo(?:sitory)?|workspace|sandbox|codebase|project)\b/iu.test(
+        source,
+      );
+    const lookupRequest =
+      /^(?:search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query|fetch|retrieve|get|provide|show|give|list)\b/iu.test(
+        source,
+      );
     const externalResearch =
+      // Explicit search/research verbs without a local target still require search.
+      // General operational verbs (investigate, find, locate, query, etc.) keep
+      // tools unless the request signals an external host, live data, or published docs.
       (!localWork &&
-        /^(?:(?:do|run|perform|conduct)\s+(?:(?:a|an|some)\s+)?(?:search|research|investigation)|search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query)\b/iu.test(
+        /^(?:(?:do|run|perform|conduct)\s+(?:(?:a|an|some)\s+)?(?:search|research)|search|research|look\s+up|browse)\b/iu.test(
+          source,
+        )) ||
+      (!localWork &&
+        informationRequest &&
+        (namesWebPlace(source) || namesHostname || outsideLocalScope)) ||
+      (!localWork &&
+        lookupRequest &&
+        /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?|CVE-\d{4}-\d+|security\s+advisor(?:y|ies))\b/iu.test(
           source,
         )) ||
       // Current-information requests need the same admission decision whether
       // phrased as questions or instructions. Local and supplied sources keep
       // their existing exceptions below.
       (!localWork &&
-        /^(?:what|where|which|who|when|how|provide|show|give|tell|list|report|return|print|output|present|identify|describe|explain|summarize|fetch|retrieve|read|get|need|want)\b/iu.test(
-          source,
-        ) &&
+        informationRequest &&
         /\b(?:current|latest|recent|today(?:['’]s)?|now|live|up[ -]to[ -]date)\b/iu.test(source)) ||
       (!localWork &&
-        informationRequest &&
-        /\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
-        /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
-          source,
-        ));
+        ((informationRequest &&
+          /\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
+          /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
+            source,
+          )) ||
+          (lookupRequest &&
+            /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|best\s+practices)\b/iu.test(
+              source,
+            ))));
     const supplied = localSource || suppliedUrl;
     const needsSearch =
       providerRequest ||

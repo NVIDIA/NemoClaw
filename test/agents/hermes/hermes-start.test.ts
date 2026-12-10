@@ -310,6 +310,7 @@ function runTirithExplicitCommandDispatch(mode: "non-root" | "root") {
       "verify_config_integrity() { :; }",
       "verify_hermes_config_integrity() { :; }",
       "ensure_hermes_config_root_mode() { :; }",
+      "ensure_hermes_cross_uid_state_dir() { :; }",
       "validate_hermes_env_secret_boundary() { :; }",
       "validate_hermes_runtime_env_secret_boundary() { :; }",
       "ensure_hermes_runtime_api_server_key() { :; }",
@@ -370,6 +371,7 @@ function runHermesRootStartupMutableRootPreflight(initialMode = 0o750) {
       'validate_hermes_env_secret_boundary() { printf "env-boundary mode=%s\\n" "$(dir_mode)"; }',
       'validate_hermes_runtime_env_secret_boundary() { printf "runtime-boundary mode=%s\\n" "$(dir_mode)"; }',
       'migrate_legacy_hermes_dashboard_state() { printf "dashboard-migration mode=%s\\n" "$(dir_mode)"; }',
+      "ensure_hermes_cross_uid_state_dir() { :; }",
       "refresh_hermes_provider_placeholders() { :; }",
       "configure_messaging_channels() { :; }",
       'retry_tirith_marker_if_needed() { printf "tirith-state=%s\\n" "$TIRITH_RETRY_MARKER_CLEARED"; }',
@@ -437,7 +439,7 @@ function runTirithFinalizerPathResolution(installed: boolean) {
   }
 }
 
-type HermesStateDir = "sessions" | "gateway" | "runtime";
+type HermesStateDir = "sessions" | "gateway" | "runtime" | "tmp";
 
 function runHermesGatewayRuntimeCleanup(opts: {
   liveGateway?: boolean;
@@ -646,12 +648,12 @@ function runHermesGatewayRuntimeCleanup(opts: {
       return [entry, entryMode];
     };
     const requiredDirs = Object.fromEntries(
-      "sessions gateway runtime cron logs logs/curator hooks image_cache audio_cache"
+      "sessions gateway runtime cron logs logs/curator hooks image_cache audio_cache tmp"
         .split(" ")
         .map((entry) => modeEntry(entry, 0o777)),
     );
     const requiredDirFullModes = Object.fromEntries(
-      ["sessions", "gateway", "runtime", "cron", "logs", "logs/curator"].map((entry) =>
+      ["sessions", "gateway", "runtime", "cron", "logs", "logs/curator", "tmp"].map((entry) =>
         modeEntry(entry, 0o7777),
       ),
     );
@@ -911,6 +913,7 @@ describe("agents/hermes/start.sh runtime shell env", () => {
     expect(run.envFileContent).toContain(
       'export HERMES_LAZY_INSTALL_TARGET="/sandbox/.hermes/lazy-packages"',
     );
+    expect(run.envFileContent).toContain(`export SQLITE_TMPDIR="${run.hermesHome}/tmp"`);
     expect(run.envFileContent).toContain('export HERMES_TUI_DIR="/opt/hermes/ui-tui"');
     expect(run.envFileContent).not.toContain("AWS_EC2_METADATA_DISABLED");
     expect(run.envFileContent).not.toContain('HERMES_TUI_DIR="${HERMES_TUI_DIR:-');
@@ -1257,6 +1260,7 @@ describe("agents/hermes/start.sh gateway runtime cleanup", () => {
       cron: "2770",
       logs: "2770",
       "logs/curator": "2770",
+      tmp: "2770",
     });
     expect(run.agentLogMode).toBe("660");
     expect(run.historyKind).toBe("regular");
@@ -1271,6 +1275,8 @@ describe("agents/hermes/start.sh gateway runtime cleanup", () => {
     ["gateway", "file", "is not a directory"],
     ["runtime", "symlink", "is a symlink"],
     ["runtime", "file", "is not a directory"],
+    ["tmp", "symlink", "is a symlink"],
+    ["tmp", "file", "is not a directory"],
   ] as const)("refuses an unsafe %s %s without mutation", (name, kind, message) => {
     const run = runHermesGatewayRuntimeCleanup({ unsafeState: [name, kind] });
     expect(run.result.status).not.toBe(0);
@@ -1434,6 +1440,7 @@ describe("agents/hermes/start.sh gateway runtime cleanup", () => {
     expect(run.legacyPidIsSymlink).toBe(true);
     expect(run.killLog).toBe("");
     expect(run.result.stderr).toContain("Existing Hermes gateway process detected");
+    expect(run.requiredDirFullModes.tmp).toBe("2770");
   });
 });
 

@@ -786,6 +786,8 @@ def _report_cli_adapter_error(exc: _CliAdapterError) -> int:
 
 def main(argv: list[str]) -> int:
     os.environ["HERMES_SKIP_CHMOD"] = "1"
+    if not os.environ.get("SQLITE_TMPDIR"):
+        os.environ["SQLITE_TMPDIR"] = f"{_MANAGED_HERMES_HOME}/tmp"
     real_hermes = _resolve_real_hermes()
     guard_path = _resolve_guard()
     if argv[:1] == ["dashboard"] and not _load_dashboard_api_server_key():
