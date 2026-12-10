@@ -119,6 +119,13 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       "(rule: credential-assignment)",
     ],
     [
+      "dependency lockfile with malformed percent-encoded fingerprint username",
+      "node_modules/example/yarn.lock",
+      `# yarn lockfile v1\n\nexample@1.0.0:\n  version "1.0.0"\n  resolved "https://ghp_${"abcdef0123456789"}%ZZ@registry.example.test/example.tgz"\n`,
+      `ghp_${"abcdef0123456789"}`,
+      "(rule: credential-fingerprint)",
+    ],
+    [
       "node_modules package manifest with opaque URL password",
       "node_modules/example/package.json",
       JSON.stringify({
@@ -168,6 +175,32 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       }
     },
   );
+
+  it("accepts a dependency lockfile with a credential-free resolved URL username", () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-lockfile-ok-"));
+    try {
+      const nativeRoot = path.join(fixture, "native-home");
+      writeNativeFile(
+        nativeRoot,
+        "node_modules/example/yarn.lock",
+        `# yarn lockfile v1\n\nexample@1.0.0:\n  version "1.0.0"\n  resolved "https://build-user@registry.example.test/example.tgz"\n`,
+      );
+      writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: "/sandbox",
+          directory: nativeRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+
+      expect(backup.success, backup.error).toBe(true);
+      expect(backup.manifest?.backupPath).toBeTruthy();
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
 
   it("accepts a credential-free package.json under .hermes/lazy-packages", () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-lazy-pkg-ok-"));

@@ -80,11 +80,11 @@ import { isSshTransportFailure } from "./ssh-transport.js";
 import {
   DCODE_QUICKJS_DIAGNOSTIC,
   formatDcodeScanDiagnostic,
-  type NativeScanDiagnostic,
   inspectExtractedDcodeSessionsDatabase,
   inspectExtractedOpenClawDatabase,
   normalizeDcodeSessionDiagnostic,
 } from "./snapshot/sqlite-credential-scan.js";
+import type { NativeScanDiagnostic } from "./snapshot/native-scan-diagnostic.js";
 import { withoutOpenClawSqliteMachineAuthority } from "./snapshot/openclaw-sqlite-sanitizer.js";
 import { nemoclawStateRoot } from "./state-root.js";
 import {
@@ -1262,14 +1262,16 @@ function dependencyStringCredentialRule(value: string): CredentialFindingRule | 
         }
       };
       if (url.password) {
-        const decodedPassword = decodeUrlPart(url.password);
-        return decodedPassword !== null && textContainsHighConfidenceCredential(decodedPassword)
+        // Fall back to the raw password so malformed percent-encoding cannot downgrade a fingerprint.
+        const decodedPassword = decodeUrlPart(url.password) ?? url.password;
+        return textContainsHighConfidenceCredential(decodedPassword)
           ? "credential-fingerprint"
           : "credential-assignment";
       }
       if (url.username) {
-        const decodedUsername = decodeUrlPart(url.username);
-        if (decodedUsername !== null && textContainsHighConfidenceCredential(decodedUsername)) {
+        // Fall back to the raw username so malformed percent-encoding cannot hide a fingerprint.
+        const decodedUsername = decodeUrlPart(url.username) ?? url.username;
+        if (textContainsHighConfidenceCredential(decodedUsername)) {
           return "credential-fingerprint";
         }
       }
