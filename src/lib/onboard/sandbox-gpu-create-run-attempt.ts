@@ -372,6 +372,23 @@ function requiresRuntimePatchApplication(input: {
   return !input.portableLifecycle;
 }
 
+/** Finish a durable CPU handoff without replaying the retired container replacement. */
+function canFinalizeLegacyCpuHandoff(input: SandboxGpuCreateFlowInput): boolean {
+  return (
+    input.resumeVerifiedCreate?.route === "compatibility" &&
+    input.resumeVerifiedCreate.finalHandoffCommitStarted === true &&
+    /^[0-9a-f]{64}$/u.test(input.resumeVerifiedCreate.finalHandoffRuntimeId ?? "") &&
+    !input.sandboxGpuConfig.sandboxGpuEnabled &&
+    input.gpuRoutePlan === "none" &&
+    input.initialGpuRoute === "none" &&
+    input.portableLifecycle !== true &&
+    input.hermesPortableLifecycle !== true &&
+    input.verifyCreatedSandboxBeforeEffects !== undefined &&
+    input.revalidateVerifiedSandboxBeforeEffect !== undefined &&
+    input.persistResumedFinalHandoffAcknowledgement !== undefined
+  );
+}
+
 export function createSandboxGpuCreateAttemptRunner(
   input: SandboxGpuCreateFlowInput,
   deps: SandboxGpuCreateFlowDeps & {
@@ -430,7 +447,9 @@ export function createSandboxGpuCreateAttemptRunner(
       timeout: SANDBOX_READY_PROBE_TIMEOUT_MS,
     });
   const runAttempt = async (route: SelectedDockerGpuRoute) => {
-    assertNativeDockerGpuRoute(route);
+    const finalizeLegacyCpuHandoff =
+      route === "compatibility" && canFinalizeLegacyCpuHandoff(input);
+    if (!finalizeLegacyCpuHandoff) assertNativeDockerGpuRoute(route);
     const deferPostCreateEffects = input.verifyCreatedSandboxBeforeEffects !== undefined;
     const hasRequiredLegacyUlimits =
       input.managedImage !== true && (input.requiredUlimits?.length ?? 0) > 0;
@@ -511,13 +530,13 @@ export function createSandboxGpuCreateAttemptRunner(
     const runtimePatch = portableRuntimePatch
       ? portableRuntimePatch
       : createDockerGpuSandboxCreatePatch({
-          route,
+          route: finalizeLegacyCpuHandoff ? "none" : route,
           // Managed images already launch their canonical command directly and must
           // keep the exact runtime OpenShell created. Legacy/custom images retain the
           // restart-safe clone used to persist commands and DCode resource limits.
-          persistStartupCommand: persistRestartSafeStartup,
+          persistStartupCommand: !finalizeLegacyCpuHandoff && persistRestartSafeStartup,
           // Managed images retain the authenticated runtime created by OpenShell.
-          externalRecreation: input.managedImage === true,
+          externalRecreation: finalizeLegacyCpuHandoff || input.managedImage === true,
           sandboxName: input.sandboxName,
           gpuDevice: input.sandboxGpuConfig.sandboxGpuDevice,
           openshellSandboxCommand: input.sandboxStartupCommand,
@@ -712,6 +731,18 @@ export function createSandboxGpuCreateAttemptRunner(
       if (liveIdentityFingerprint !== input.resumeVerifiedCreate.liveIdentityFingerprint) {
         throw new Error(
           `Cannot resume sandbox '${input.sandboxName}': its live identity changed after the verified checkpoint.`,
+        );
+      }
+      if (
+        finalizeLegacyCpuHandoff &&
+        !(deps.verifyExactFinalHandoffRuntime ?? isExactOpenShellDockerSandboxReplacement)(
+          input.sandboxName,
+          input.resumeVerifiedCreate.finalHandoffRuntimeId!,
+          false,
+        )
+      ) {
+        throw new Error(
+          "Legacy CPU final handoff could not prove the exact replacement runtime before recovery effects.",
         );
       }
       resumedSandboxId = identity.sandboxId;

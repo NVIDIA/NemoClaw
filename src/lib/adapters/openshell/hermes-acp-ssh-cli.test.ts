@@ -142,7 +142,7 @@ function harness(
     captureOpenShell,
     createTempConfig,
     createSessionStatusNonce: () => SESSION_STATUS_NONCE,
-    openshellVersion: vi.fn(() => "0.1.10"),
+    openshellVersion: vi.fn(() => "0.1.11"),
     platform: "linux",
     resolveOpenshell: () => "/usr/bin/openshell",
     spawnSsh,

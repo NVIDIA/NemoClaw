@@ -1018,7 +1018,7 @@ function installVerifiedSandboxCreateFixture(registry, options) {
       sandboxName,
       lifecycleGeneration: transaction.targetGeneration,
       sandboxIdentityFingerprint,
-      createAttemptNonce,
+      ...(createAttemptNonce !== undefined ? { createAttemptNonce } : {}),
       route: "compatibility",
     };
     pendingEntry = {

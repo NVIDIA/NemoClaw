@@ -469,6 +469,12 @@ describe("durable final-handoff publication", () => {
         2,
         authority.sandboxName,
         replacementRuntimeId,
+        false,
+      );
+      expect(deps.verifyExactFinalHandoffRuntime).toHaveBeenNthCalledWith(
+        3,
+        authority.sandboxName,
+        replacementRuntimeId,
         true,
       );
       expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();

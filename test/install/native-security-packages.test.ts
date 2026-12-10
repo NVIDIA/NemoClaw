@@ -152,8 +152,12 @@ const ZLIB_HASHES = {
   arm64: "209aa5cf671e97b9eb0410844fa6df4cae2e75b0c72e7802ab6c8ece13e6ddef",
 } as const;
 const ZLIB_VERSION = "1:1.3.dfsg+really1.3.1-1+b1";
+const ZLIB_SNAPSHOT_FILES = {
+  amd64: "6521c4fb859cda27142c655d2aa30c9d31e40ff7",
+  arm64: "37dbdb01f106b4b2246e8b4e2a09988081baae4d",
+} as const;
 const zlibSnapshotUrl = (arch: keyof typeof ZLIB_HASHES) =>
-  `https://snapshot.debian.org/archive/debian/20250810T000000Z/pool/main/z/zlib/zlib1g_1.3.dfsg%2Breally1.3.1-1%2Bb1_${arch}.deb`;
+  `https://snapshot.debian.org/file/${ZLIB_SNAPSHOT_FILES[arch]}`;
 
 function runZlibHarness(
   architecture: keyof typeof ZLIB_HASHES,

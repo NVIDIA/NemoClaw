@@ -293,7 +293,24 @@ describe("protected OpenShell SDK projection", () => {
   });
 });
 
-function sdk0110Fixture() {
+function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11") {
+  const graph = structuredClone(sdk0110Evidence.packages);
+  const publicSdk = graph["node_modules/@ai-openshell/sdk"];
+  const releases = {
+    "0.1.10": publicSdk,
+    "0.1.11": {
+      ...publicSdk,
+      version: "0.1.11",
+      resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.11.tgz",
+      integrity:
+        "sha512-ebESICKASi4u7DK+Llxm2DwbWPGTk7UmH1a9kjKYZKpaRfu2rtj8aYzzmCHrA4L+UpxeeVrx/gjiqXj25tjIQQ==",
+    },
+  };
+  graph["node_modules/@ai-openshell/sdk"] = releases[releaseVersion];
+  return graph;
+}
+
+function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11") {
   const f = sdkFixture();
   const manifest = JSON.parse(f.trusted.packageSource);
   manifest.bundleDependencies = [sdkName, "unrelated"];
@@ -309,7 +326,7 @@ function sdk0110Fixture() {
   candidateManifest.scripts.build = "unreviewed-build";
   candidateManifest.dependencies.unrelated = "9.0.0";
   const candidateLock = structuredClone(trustedLock);
-  Object.assign(candidateLock.packages, structuredClone(sdk0110Evidence.packages));
+  Object.assign(candidateLock.packages, sdkGraphEvidence(releaseVersion));
   candidateLock.packages[""] = candidateManifest;
   candidateLock.packages["node_modules/unrelated"].version = "9.0.0";
   const sdk = sdk0110Evidence.packages[sdkLocation];
@@ -329,71 +346,78 @@ function sdk0110Fixture() {
   };
 }
 
-describe("protected OpenShell 0.1.10 SDK graph", () => {
-  it("projects the reviewed bridge, public SDK, and peers while retaining trusted host configuration", () => {
-    const { candidate, trusted, admitted } = sdk0110Fixture();
-    const result = projectProtectedOpenShellSdk(candidate, trusted, "0.1.10", admitted);
-    const manifest = JSON.parse(result.files["package.json"]!);
-    const lock = JSON.parse(result.files["package-lock.json"]!);
-    expect(result.sdkVersion).toBe("0.1.10");
-    expect(result.sdkIntegrity).toBe(admitted.integrity);
-    expect(manifest.scripts).toEqual({ build: "trusted-build" });
-    expect(manifest.dependencies).toEqual({ unrelated: "1.0.0" });
-    expect(manifest.bundleDependencies).toEqual(["@ai-openshell/sdk", sdkName, "unrelated"]);
-    expect(lock.packages["node_modules/unrelated"]).toEqual({ version: "1.0.0" });
-    expect(lock.packages[""]).toEqual(manifest);
-    expect(
-      Object.fromEntries(
-        Object.keys(sdk0110Evidence.packages).map((location) => [
-          location,
-          lock.packages[location],
-        ]),
-      ),
-    ).toEqual(sdk0110Evidence.packages);
-    expect(manifest.optionalDependencies).toEqual({
-      "@nvidia/openshell-sdk": "0.1.10",
-      "@ai-openshell/sdk": "0.1.10",
-      "@bufbuild/protobuf": "2.17.0",
-      "@connectrpc/connect": "2.3.0",
-      "@connectrpc/connect-node": "2.3.0",
+describe.each(["0.1.10", "0.1.11"] as const)(
+  "protected OpenShell %s SDK graph",
+  (releaseVersion) => {
+    it("projects the reviewed bridge, public SDK, and peers while retaining trusted host configuration", () => {
+      const { candidate, trusted, admitted } = sdk0110Fixture(releaseVersion);
+      const result = projectProtectedOpenShellSdk(candidate, trusted, releaseVersion, admitted);
+      const manifest = JSON.parse(result.files["package.json"]!);
+      const lock = JSON.parse(result.files["package-lock.json"]!);
+      expect(result.sdkVersion).toBe("0.1.10");
+      expect(result.sdkIntegrity).toBe(admitted.integrity);
+      expect(manifest.scripts).toEqual({ build: "trusted-build" });
+      expect(manifest.dependencies).toEqual({ unrelated: "1.0.0" });
+      expect(manifest.bundleDependencies).toEqual(["@ai-openshell/sdk", sdkName, "unrelated"]);
+      expect(lock.packages["node_modules/unrelated"]).toEqual({ version: "1.0.0" });
+      expect(lock.packages[""]).toEqual(manifest);
+      expect(
+        Object.fromEntries(
+          Object.keys(sdk0110Evidence.packages).map((location) => [
+            location,
+            lock.packages[location],
+          ]),
+        ),
+      ).toEqual(sdkGraphEvidence(releaseVersion));
+      expect(manifest.optionalDependencies).toEqual({
+        "@nvidia/openshell-sdk": "0.1.10",
+        "@ai-openshell/sdk": releaseVersion,
+        "@bufbuild/protobuf": "2.17.0",
+        "@connectrpc/connect": "2.3.0",
+        "@connectrpc/connect-node": "2.3.0",
+      });
     });
-  });
 
-  it("requires an admitted compatibility archive before considering its reviewed graph", () => {
-    const { candidate, trusted } = sdk0110Fixture();
-    expect(() => projectProtectedOpenShellSdk(candidate, trusted, "0.1.10")).toThrow(/not trusted/);
-  });
+    it("requires an admitted compatibility archive before considering its reviewed graph", () => {
+      const { candidate, trusted } = sdk0110Fixture(releaseVersion);
+      expect(() => projectProtectedOpenShellSdk(candidate, trusted, releaseVersion)).toThrow(
+        /not trusted/,
+      );
+    });
 
-  it.each(
-    Object.keys(sdk0110Evidence.packages).flatMap((location) =>
-      ["version", "resolved", "integrity"].map((field) => ({ location, field })),
-    ),
-  )("rejects a substituted $location $field", ({ location, field }) => {
-    const { candidate, trusted, admitted } = sdk0110Fixture();
-    const lock = JSON.parse(candidate.lockSource);
-    lock.packages[location][field] = "substituted";
-    candidate.lockSource = JSON.stringify(lock);
-    expect(() => projectProtectedOpenShellSdk(candidate, trusted, "0.1.10", admitted)).toThrow();
-  });
+    it.each(
+      Object.keys(sdk0110Evidence.packages).flatMap((location) =>
+        ["version", "resolved", "integrity"].map((field) => ({ location, field })),
+      ),
+    )("rejects a substituted $location $field", ({ location, field }) => {
+      const { candidate, trusted, admitted } = sdk0110Fixture(releaseVersion);
+      const lock = JSON.parse(candidate.lockSource);
+      lock.packages[location][field] = "substituted";
+      candidate.lockSource = JSON.stringify(lock);
+      expect(() =>
+        projectProtectedOpenShellSdk(candidate, trusted, releaseVersion, admitted),
+      ).toThrow();
+    });
 
-  it("rejects a nested SDK that shadows the reviewed public package", () => {
-    const { candidate, trusted, admitted } = sdk0110Fixture();
-    const lock = JSON.parse(candidate.lockSource);
-    lock.packages[`${sdkLocation}/node_modules/@ai-openshell/sdk`] =
-      lock.packages["node_modules/@ai-openshell/sdk"];
-    candidate.lockSource = JSON.stringify(lock);
-    expect(() => projectProtectedOpenShellSdk(candidate, trusted, "0.1.10", admitted)).toThrow(
-      /base-trusted/,
-    );
-  });
+    it("rejects a nested SDK that shadows the reviewed public package", () => {
+      const { candidate, trusted, admitted } = sdk0110Fixture(releaseVersion);
+      const lock = JSON.parse(candidate.lockSource);
+      lock.packages[`${sdkLocation}/node_modules/@ai-openshell/sdk`] =
+        lock.packages["node_modules/@ai-openshell/sdk"];
+      candidate.lockSource = JSON.stringify(lock);
+      expect(() =>
+        projectProtectedOpenShellSdk(candidate, trusted, releaseVersion, admitted),
+      ).toThrow(/base-trusted/);
+    });
 
-  it("rejects added dependency authority in a reviewed archive record", () => {
-    const { candidate, trusted, admitted } = sdk0110Fixture();
-    const lock = JSON.parse(candidate.lockSource);
-    lock.packages[sdkLocation].dependencies.unrelated = "9.0.0";
-    candidate.lockSource = JSON.stringify(lock);
-    expect(() => projectProtectedOpenShellSdk(candidate, trusted, "0.1.10", admitted)).toThrow(
-      /base-trusted/,
-    );
-  });
-});
+    it("rejects added dependency authority in a reviewed archive record", () => {
+      const { candidate, trusted, admitted } = sdk0110Fixture(releaseVersion);
+      const lock = JSON.parse(candidate.lockSource);
+      lock.packages[sdkLocation].dependencies.unrelated = "9.0.0";
+      candidate.lockSource = JSON.stringify(lock);
+      expect(() =>
+        projectProtectedOpenShellSdk(candidate, trusted, releaseVersion, admitted),
+      ).toThrow(/base-trusted/);
+    });
+  },
+);

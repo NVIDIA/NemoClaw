@@ -9,8 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
-import { redact, run, runCapture, runCaptureEx } from "../../src/lib/runner";
-import { PINNED_OPEN_SHELL_V0110_SHA256 as PINNED_OPEN_SHELL_SHA256 } from "../helpers/openshell-release-fixtures";
+import { redact, run, runCapture, runCaptureEx, shellQuote } from "../../src/lib/runner";
+import { V0111_INSTALLER_CHECKSUM_MANIFESTS } from "../helpers/openshell-release-fixtures";
 import { prepareInstallerBin } from "../support/openshell-installed-version";
 
 const require = createRequire(import.meta.url);
@@ -1113,21 +1113,13 @@ describe("regression guards", () => {
           if [ -n "$out" ]; then
             case "$(basename "$out")" in
             openshell-checksums-sha256.txt)
-              printf '%s\n' \
-                '${PINNED_OPEN_SHELL_SHA256.cliLinuxX64}  openshell-x86_64-unknown-linux-musl.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.cliLinuxArm64}  openshell-aarch64-unknown-linux-musl.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.cliDarwinArm64}  openshell-aarch64-apple-darwin.tar.gz' > "$out"
+              printf '%s' ${shellQuote(V0111_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-gateway-checksums-sha256.txt)
-              printf '%s\n' \
-                '${PINNED_OPEN_SHELL_SHA256.gatewayLinuxX64}  openshell-gateway-x86_64-unknown-linux-gnu.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.gatewayLinuxArm64}  openshell-gateway-aarch64-unknown-linux-gnu.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.gatewayDarwinArm64}  openshell-gateway-aarch64-apple-darwin.tar.gz' > "$out"
+              printf '%s' ${shellQuote(V0111_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-gateway-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-sandbox-checksums-sha256.txt)
-              printf '%s\n' \
-                '${PINNED_OPEN_SHELL_SHA256.sandboxLinuxX64}  openshell-sandbox-x86_64-unknown-linux-musl.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.sandboxLinuxArm64}  openshell-sandbox-aarch64-unknown-linux-musl.tar.gz' > "$out"
+              printf '%s' ${shellQuote(V0111_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-sandbox-checksums-sha256.txt")!)} > "$out"
               ;;
             *)
               : > "$out"
@@ -1141,9 +1133,13 @@ describe("regression guards", () => {
         export -f sha256sum
         strings() { echo "request-body-credential-rewrite websocket-credential-rewrite allow_all_known_mcp_methods"; }
         export -f strings
+        codesign() { if [ "\${1:-}" = "-d" ]; then printf '%s\\n' '<plist version="1.0"><dict><key>com.apple.security.hypervisor</key><true/></dict></plist>'; fi; return 0; }; export -f codesign
         tar() {
           local mode="\${1:-}" archive="\${2:-}" expected="" destination=""
           case "$(basename "$archive")" in
+          openshell-driver-docker-*) expected="openshell-driver-docker" ;;
+          openshell-driver-podman-*) expected="openshell-driver-podman" ;;
+          openshell-driver-vm-*) expected="openshell-driver-vm" ;;
           openshell-gateway-*) expected="openshell-gateway" ;;
           openshell-sandbox-*) expected="openshell-sandbox" ;;
           openshell-*) expected="openshell" ;;
@@ -1166,7 +1162,7 @@ describe("regression guards", () => {
               shift || true
             done
             [ -n "$destination" ] || return 2
-            printf '%s\n' '#!/bin/sh' 'echo "0.1.10"' > "$destination/$expected"
+            printf '%s\n' '#!/bin/sh' 'echo "0.1.11"' > "$destination/$expected"
             chmod +x "$destination/$expected"
             ;;
           *) return 2 ;;
@@ -1230,21 +1226,13 @@ describe("regression guards", () => {
           if [ -n "$out" ]; then
             case "$(basename "$out")" in
             openshell-checksums-sha256.txt)
-              printf '%s\n' \
-                '${PINNED_OPEN_SHELL_SHA256.cliLinuxX64}  openshell-x86_64-unknown-linux-musl.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.cliLinuxArm64}  openshell-aarch64-unknown-linux-musl.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.cliDarwinArm64}  openshell-aarch64-apple-darwin.tar.gz' > "$out"
+              printf '%s' ${shellQuote(V0111_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-gateway-checksums-sha256.txt)
-              printf '%s\n' \
-                '${PINNED_OPEN_SHELL_SHA256.gatewayLinuxX64}  openshell-gateway-x86_64-unknown-linux-gnu.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.gatewayLinuxArm64}  openshell-gateway-aarch64-unknown-linux-gnu.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.gatewayDarwinArm64}  openshell-gateway-aarch64-apple-darwin.tar.gz' > "$out"
+              printf '%s' ${shellQuote(V0111_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-gateway-checksums-sha256.txt")!)} > "$out"
               ;;
             openshell-sandbox-checksums-sha256.txt)
-              printf '%s\n' \
-                '${PINNED_OPEN_SHELL_SHA256.sandboxLinuxX64}  openshell-sandbox-x86_64-unknown-linux-musl.tar.gz' \
-                '${PINNED_OPEN_SHELL_SHA256.sandboxLinuxArm64}  openshell-sandbox-aarch64-unknown-linux-musl.tar.gz' > "$out"
+              printf '%s' ${shellQuote(V0111_INSTALLER_CHECKSUM_MANIFESTS.get("openshell-sandbox-checksums-sha256.txt")!)} > "$out"
               ;;
             *)
               : > "$out"
@@ -1258,9 +1246,13 @@ describe("regression guards", () => {
         export -f sha256sum
         strings() { echo "request-body-credential-rewrite websocket-credential-rewrite allow_all_known_mcp_methods"; }
         export -f strings
+        codesign() { if [ "\${1:-}" = "-d" ]; then printf '%s\\n' '<plist version="1.0"><dict><key>com.apple.security.hypervisor</key><true/></dict></plist>'; fi; return 0; }; export -f codesign
         tar() {
           local mode="\${1:-}" archive="\${2:-}" expected="" destination=""
           case "$(basename "$archive")" in
+          openshell-driver-docker-*) expected="openshell-driver-docker" ;;
+          openshell-driver-podman-*) expected="openshell-driver-podman" ;;
+          openshell-driver-vm-*) expected="openshell-driver-vm" ;;
           openshell-gateway-*) expected="openshell-gateway" ;;
           openshell-sandbox-*) expected="openshell-sandbox" ;;
           openshell-*) expected="openshell" ;;
@@ -1283,7 +1275,7 @@ describe("regression guards", () => {
               shift || true
             done
             [ -n "$destination" ] || return 2
-            printf '%s\n' '#!/bin/sh' 'echo "0.1.10"' > "$destination/$expected"
+            printf '%s\n' '#!/bin/sh' 'echo "0.1.11"' > "$destination/$expected"
             chmod +x "$destination/$expected"
             ;;
           *) return 2 ;;
@@ -1305,6 +1297,7 @@ describe("regression guards", () => {
           timeout: 5000,
         });
         const out = (result.stdout || "") + (result.stderr || "");
+        expect(result.status, out).toBe(0);
         expect(out).toContain("falling back to curl");
         expect(out).toContain("CURL_FALLBACK");
         expect(fs.readFileSync(checksumLog, "utf-8")).toContain("SHA256SUM -c -");

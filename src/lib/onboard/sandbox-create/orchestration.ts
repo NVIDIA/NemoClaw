@@ -3702,7 +3702,10 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
                 managedStartupProtocol = null;
                 managedBootstrapCreateRoute = identity.route;
                 const createAttemptNonce = identity.createAttemptNonce;
-                if (identity.route === "compatibility") {
+                if (
+                  identity.route === "compatibility" &&
+                  resumeVerifiedCreateInput?.finalHandoffCommitStarted !== true
+                ) {
                   if (!createAttemptNonce) {
                     throw new Error(
                       "Compatibility reconciliation has no exact create-attempt authority.",

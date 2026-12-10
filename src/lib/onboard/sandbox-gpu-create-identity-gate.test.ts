@@ -226,6 +226,111 @@ describe("created sandbox identity gate", () => {
     ]);
   });
 
+  it("finishes a fenced legacy CPU handoff without creating or replacing its runtime", async () => {
+    const input = noGpuInput();
+    input.resumeVerifiedCreate = {
+      route: "compatibility",
+      liveIdentityFingerprint: ALPHA_SANDBOX_ID_FINGERPRINT,
+      createAttemptNonce: "a".repeat(62),
+      finalHandoffCommitStarted: true,
+      finalHandoffRuntimeId: "b".repeat(64),
+    };
+    input.verifyCreatedSandboxBeforeEffects = vi.fn();
+    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
+    input.persistResumedFinalHandoffAcknowledgement = vi.fn();
+    const patch = createGpuPatchFixture();
+    mocks.createDockerGpuSandboxCreatePatch.mockReturnValue(patch);
+    const deps = createGpuFlowDeps();
+
+    await expect(runSandboxGpuCreateFlow(input, deps)).resolves.toMatchObject({
+      origin: "resumed",
+      route: "compatibility",
+    });
+
+    expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+    expect(mocks.createDockerGpuSandboxCreatePatch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        route: "none",
+        persistStartupCommand: false,
+        externalRecreation: true,
+      }),
+    );
+    expect(patch.ensureApplied).not.toHaveBeenCalled();
+    expect(patch.maybeApplyDuringCreate).not.toHaveBeenCalled();
+    expect(deps.verifyExactFinalHandoffRuntime).toHaveBeenNthCalledWith(
+      1,
+      "alpha",
+      "b".repeat(64),
+      false,
+    );
+    expect(deps.verifyExactFinalHandoffRuntime).toHaveBeenNthCalledWith(
+      2,
+      "alpha",
+      "b".repeat(64),
+      false,
+    );
+    expect(deps.verifyExactFinalHandoffRuntime).toHaveBeenNthCalledWith(
+      3,
+      "alpha",
+      "b".repeat(64),
+      true,
+    );
+    expect(input.persistResumedFinalHandoffAcknowledgement).toHaveBeenCalledOnce();
+  });
+
+  it("refuses legacy CPU recovery effects when its fenced runtime is unavailable", async () => {
+    const input = noGpuInput();
+    input.resumeVerifiedCreate = {
+      route: "compatibility",
+      liveIdentityFingerprint: ALPHA_SANDBOX_ID_FINGERPRINT,
+      createAttemptNonce: "a".repeat(62),
+      finalHandoffCommitStarted: true,
+      finalHandoffRuntimeId: "b".repeat(64),
+    };
+    input.verifyCreatedSandboxBeforeEffects = vi.fn();
+    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
+    input.persistResumedFinalHandoffAcknowledgement = vi.fn();
+    const deps = createGpuFlowDeps();
+    vi.mocked(deps.verifyExactFinalHandoffRuntime!).mockReturnValue(false);
+
+    await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow(
+      "Legacy CPU final handoff could not prove the exact replacement runtime before recovery effects",
+    );
+
+    expect(input.verifyCreatedSandboxBeforeEffects).not.toHaveBeenCalled();
+    expect(input.revalidateVerifiedSandboxBeforeEffect).not.toHaveBeenCalled();
+    expect(input.persistResumedFinalHandoffAcknowledgement).not.toHaveBeenCalled();
+    expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+    expect(deps.runOpenshell).not.toHaveBeenCalledWith(
+      expect.arrayContaining(["start"]),
+      expect.anything(),
+    );
+  });
+
+  it("does not admit a GPU handoff through legacy CPU finalization", async () => {
+    const input = noGpuInput();
+    input.sandboxGpuConfig.sandboxGpuEnabled = true;
+    input.resumeVerifiedCreate = {
+      route: "compatibility",
+      liveIdentityFingerprint: ALPHA_SANDBOX_ID_FINGERPRINT,
+      createAttemptNonce: "a".repeat(62),
+      finalHandoffCommitStarted: true,
+      finalHandoffRuntimeId: "b".repeat(64),
+    };
+    input.verifyCreatedSandboxBeforeEffects = vi.fn();
+    input.revalidateVerifiedSandboxBeforeEffect = vi.fn();
+    input.persistResumedFinalHandoffAcknowledgement = vi.fn();
+    const deps = createGpuFlowDeps();
+
+    await expect(runSandboxGpuCreateFlow(input, deps)).rejects.toThrow(
+      "Legacy Docker GPU compatibility has been removed",
+    );
+
+    expect(mocks.createDockerGpuSandboxCreatePatch).not.toHaveBeenCalled();
+    expect(mocks.streamSandboxCreate).not.toHaveBeenCalled();
+    expect(deps.runOpenshell).not.toHaveBeenCalled();
+  });
+
   it.each([false, true])(
     "rejects a retired compatibility resume before effects (handoff=%s)",
     async (finalHandoffCommitStarted) => {

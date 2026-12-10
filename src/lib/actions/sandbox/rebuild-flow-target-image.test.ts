@@ -13,6 +13,7 @@ import {
   originalSandboxName,
   snapshotEnv,
 } from "../../../../test/helpers/rebuild-flow-generic-harness";
+import { cliOpenShellInstalledVersionObserver } from "../../../../test/helpers/rebuild-flow-harness";
 import { fingerprintBuildContext } from "../../adapters/fs/build-context-fingerprint";
 import { createBuildContextVerifier } from "./rebuild-prepared-image-context";
 
@@ -323,7 +324,11 @@ describe("rebuildSandbox flow: target image", () => {
     },
   );
 
-  it("rebuilds a known-remote target even when the session belongs to another sandbox (#5735)", async () => {
+  it("rebuilds a legacy remote target on OpenShell 0.0.116 despite another sandbox session (#5735)", async () => {
+    vi.spyOn(cliOpenShellInstalledVersionObserver, "observeInstalledVersion").mockReturnValue({
+      ok: true,
+      version: "0.0.116",
+    });
     const restoreEnv = snapshotEnv(["NVIDIA_INFERENCE_API_KEY"]);
     process.env.NVIDIA_INFERENCE_API_KEY = "nvapi-key"; // pass credential preflight
     try {

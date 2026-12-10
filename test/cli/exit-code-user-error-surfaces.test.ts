@@ -248,7 +248,14 @@ describe("onboard dashboard-port exhaustion exits non-zero (#5974)", () => {
     // scans the component set for all required capability markers. Keeping
     // those contracts current prevents this fixture from reaching the network
     // installer before it reaches the dashboard-port check.
-    for (const component of ["openshell", "openshell-gateway", "openshell-sandbox"]) {
+    for (const component of [
+      "openshell",
+      "openshell-gateway",
+      "openshell-sandbox",
+      "openshell-driver-docker",
+      "openshell-driver-podman",
+      "openshell-driver-vm",
+    ]) {
       fs.writeFileSync(
         path.join(binDir, component),
         [
@@ -258,7 +265,7 @@ describe("onboard dashboard-port exhaustion exits non-zero (#5974)", () => {
           'if [ "${1:-}" = gateway ] && [ "${2:-}" = info ]; then printf "No gateway metadata found\\n"; exit 1; fi',
           'if [ "${1:-}" = gateway ] && [ "${2:-}" = list ]; then printf "[]\\n"; exit 0; fi',
           'case "${1:-}" in',
-          '  -V|--version) printf "%s 0.1.10\\n" "${0##*/}"; exit 0;;',
+          '  -V|--version) printf "%s 0.1.11\\n" "${0##*/}"; exit 0;;',
           "esac",
           "exit 1",
         ].join("\n"),

@@ -721,7 +721,7 @@ describe("blueprint identity wrapper", () => {
     process.env.OKTA_CLIENT_ID = "client-id";
     process.env.OKTA_REFRESH_TOKEN = "refresh-secret";
     process.env.OKTA_CLIENT_SECRET = "client-secret";
-    vi.stubEnv("BLUEPRINT_TEST_CREDENTIAL", "host-secret-not-rotated");
+    vi.stubEnv("OPENAI_API_KEY", "host-secret-not-rotated");
     responseQueue([
       ["sandbox get test-sandbox", [{ exitCode: 0, stdout: "Name: test-sandbox", stderr: "" }]],
       [
@@ -739,7 +739,7 @@ describe("blueprint identity wrapper", () => {
     const input = blueprint({ identity: oktaIdentity() });
     const inference = input.components!.inference!.profiles!.default!;
     inference.timeout_secs = 300;
-    inference.credential_env = "BLUEPRINT_TEST_CREDENTIAL";
+    inference.credential_env = "OPENAI_API_KEY";
     const observer = vi.fn(async () => "verified-native-identity");
     const preparer = vi.fn(async () => {
       const commands = mockExeca.mock.calls.map(([, args]) => (args ?? []).join(" "));

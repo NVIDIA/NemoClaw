@@ -27,6 +27,7 @@ import {
   registry,
   rebuildOnboardDependencies,
   openClawLifecycle,
+  sandboxList,
 } from "../../../../test/helpers/rebuild-flow-harness";
 
 const enforceRemovedImmutabilityMigrationBoundaryReal = enforceRemovedImmutabilityMigrationBoundary;
@@ -969,26 +970,36 @@ describe("rebuildSandbox flow: lifecycle", () => {
     expect(harness.removeSandboxRegistryEntryWithReceiptSpy).not.toHaveBeenCalled();
   });
 
-  it("disposes the base-image handoff when live-state preflight fails (#7144)", async () => {
+  it("disposes the base-image handoff when the final live-state preflight fails (#7144)", async () => {
     const disposeImageRef = vi.fn(() => true);
+    const baseImagePreflight = {
+      ok: true,
+      imageRef: `nemoclaw-hermes-sandbox-base-local:rebuild-123-${"a".repeat(16)}-image-${"b".repeat(64)}`,
+      overrideEnvVar: "NEMOCLAW_HERMES_SANDBOX_BASE_IMAGE_REF",
+      disposeImageRef,
+    };
     const harness = createRebuildFlowHarness({
-      sandboxInventory: { sandboxes: [] },
       reconciledSandboxGatewayState: {
         state: "unknown",
         output: "indeterminate",
       },
-      baseImagePreflight: {
-        ok: true,
-        imageRef: `nemoclaw-hermes-sandbox-base-local:rebuild-123-${"a".repeat(16)}-image-${"b".repeat(64)}`,
-        overrideEnvVar: "NEMOCLAW_HERMES_SANDBOX_BASE_IMAGE_REF",
-        disposeImageRef,
-      },
+      baseImagePreflight,
+    });
+    harness.ensureRebuildAgentBaseImageSpy.mockImplementationOnce(() => {
+      // The initial observation succeeds; lose the source only after acquiring the image lease.
+      vi.mocked(sandboxList.captureSandboxListWithGatewayRecovery).mockResolvedValue({
+        result: { ok: true, value: { sandboxes: [] } },
+        recoveryAttempted: false,
+        recoverySucceeded: false,
+      });
+      return baseImagePreflight;
     });
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
     ).rejects.toThrow("Could not confirm live state");
 
+    expect(harness.ensureRebuildAgentBaseImageSpy).toHaveBeenCalledOnce();
     expect(disposeImageRef).toHaveBeenCalledOnce();
     expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
     expect(harness.onboardSpy).not.toHaveBeenCalled();

@@ -634,6 +634,7 @@
       "live": "test/e2e/live/common-egress-agent.test.ts",
       "liveSources": [
         "test/e2e/live/common-egress-agent-helpers.ts",
+        "test/e2e/live/common-egress-onboard-skip.ts",
         "test/e2e/live/openclaw-agent-assertion.ts",
         "test/e2e/live/openclaw-admin-scope.ts",
         "test/e2e/fixtures/admin-approval-connect.ts",

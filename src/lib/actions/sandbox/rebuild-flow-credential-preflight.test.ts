@@ -44,6 +44,15 @@ function configureSession(
   });
 }
 
+/** Exercise retained shared-provider credential safety on its supported legacy runtime. */
+function configureLegacyNvidiaSession(harness: Harness): void {
+  vi.spyOn(cliOpenShellInstalledVersionObserver, "observeInstalledVersion").mockReturnValue({
+    ok: true,
+    version: "0.0.116",
+  });
+  configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+}
+
 function providerRuntime(
   registeredProviders: readonly string[],
   credentialKeys: Record<string, string> = {},
@@ -381,7 +390,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
           return runtime(args);
         },
       });
-      configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+      configureLegacyNvidiaSession(harness);
       await expect(
         harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
       ).rejects.toThrow("is expired before sandbox deletion");
@@ -416,7 +425,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
             : runtime(args);
         },
       });
-      configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+      configureLegacyNvidiaSession(harness);
       await expect(
         harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
       ).rejects.toThrow("is indeterminate before sandbox deletion");
@@ -494,7 +503,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
       hydrateCredentialEnv: () => null,
       runOpenshell: providerRuntime([]),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -523,7 +532,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
         credentialEnv === "NVIDIA_INFERENCE_API_KEY" ? "saved-provider-key" : null,
       runOpenshell: providerRuntime(["nvidia-nim"]),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -547,7 +556,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
         { "nvidia-nim": { NVIDIA_INFERENCE_API_KEY: 1_000 } },
       ),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
@@ -574,7 +583,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
         "nvidia-nim": "OTHER_API_KEY",
       }),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
@@ -610,7 +619,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
           expirationMap ? { "nvidia-nim": expirationMap } : {},
         ),
       });
-      configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+      configureLegacyNvidiaSession(harness);
 
       await expect(
         harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -638,7 +647,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
       },
       runOpenshell: (args) => (backedUp ? mismatchedProvider(args) : validProvider(args)),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
@@ -665,7 +674,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
           ? { status: 0, output: "not-json", stdout: "not-json", stderr: "" }
           : registeredProvider(args),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -686,7 +695,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
       hydrateCredentialEnv: () => "host-provider-key",
       runOpenshell: providerRuntime([]),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -1108,7 +1117,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
       hydrateCredentialEnv: () => null,
       runOpenshell: providerRuntime(["nvidia-nim"]),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -1128,7 +1137,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
       hydrateCredentialEnv: () => null,
       runOpenshell: providerRuntime([]),
     });
-    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
+    configureLegacyNvidiaSession(harness);
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
