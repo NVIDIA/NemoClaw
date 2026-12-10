@@ -300,6 +300,12 @@ The OpenShell CLI has no command that starts a gateway, and `openshell status` o
   The procedure requires an explicit provider attachment. Repeat the attachment after rebuilding if the sandbox still needs Tavily.
 </AgentOnly>
 
+<AgentOnly variant="hermes">
+<Warning>
+The rebuild backup excludes Hermes' top-level `/sandbox/.cache` directory. Move any needed files out of `/sandbox/.cache` to `workspace/`, or download them to your host, before running `$$nemoclaw <sandbox-name> rebuild`. The rebuild preserves `workspace/.cache`.
+</Warning>
+</AgentOnly>
+
 ```bash
 $$nemoclaw <sandbox-name> rebuild
 ```
@@ -430,7 +436,7 @@ A policy written by an older release can list the same host and port with differ
 </AgentOnly>
 
 <AgentOnly variant="hermes">
-The rebuild command transfers the complete Hermes native home, the complete current OpenShell policy, and managed MCP configuration while recreating the container.
+The rebuild command transfers the Hermes native home (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../state-and-backups/create-and-restore-snapshots), including the top-level `/sandbox/.cache` directory while preserving `workspace/.cache`), the complete current OpenShell policy, and managed MCP configuration while recreating the container.
 The opaque native-home transfer includes configuration values written through `nemohermes <name> config set`; NemoClaw does not select or merge individual configuration dotpaths.
 A capture failure stops before deletion; a restore or verification failure exits nonzero and preserves recovery state.
 For that one replacement create, NemoClaw adds baseline fields required by the current replacement image when they are absent from the live policy. Existing values, network keys, and same-name live network entries win, so host changes are not overwritten. NemoClaw does not save a desired-policy copy or enforce that handoff after OpenShell creates the sandbox.

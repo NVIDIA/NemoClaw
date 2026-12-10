@@ -2,15 +2,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  REAL_TAR,
+  restoreEnv,
+  rewriteNativeArchiveFromSource,
   writeExecutable,
   writeFakeOpenshell,
   writeFakeSsh,
+  writeLiveExcludeApplyingSsh,
+  writeNativeFile,
+  writeNoHardDereferenceTar,
+  writePortableUidStat,
   writeSnapshotRegistry,
 } from "../support/native-snapshot.ts";
 
@@ -21,93 +27,6 @@ const sandboxState = await import("../../src/lib/state/sandbox");
 
 const SDK_EXAMPLE_CONTENT = `authorization_token: 'ghp_${"exampletoken"}'`;
 const QUICKJS_WASM_NOISE = `data:application/octet-stream;base64,${["AKIA", "AAB0AAAAAAAAAKMA"].join("")}`;
-const REAL_TAR = spawnSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
-
-function restoreEnv(name: string, value: string | undefined): void {
-  value === undefined
-    ? Reflect.deleteProperty(process.env, name)
-    : Reflect.set(process.env, name, value);
-}
-
-function writeNativeFile(root: string, relativePath: string, content: string): void {
-  const full = path.join(root, relativePath);
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  fs.writeFileSync(full, content);
-}
-
-function writeNoHardDereferenceTar(binDir: string): void {
-  writeExecutable(
-    path.join(binDir, "tar"),
-    `#!/usr/bin/env node
-const { spawnSync } = require("node:child_process");
-const args = process.argv.slice(2);
-if (args.includes("--hard-dereference")) process.exit(64);
-const result = spawnSync(${JSON.stringify(REAL_TAR)}, args, { stdio: "inherit" });
-process.exit(result.status ?? 1);
-`,
-  );
-}
-
-function writePortableUidStat(binDir: string): void {
-  writeExecutable(
-    path.join(binDir, "stat"),
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-if (process.argv[2] !== "-c" || process.argv[3] !== "%u") process.exit(95);
-console.log(fs.lstatSync(process.argv.at(-1)).uid);
-`,
-  );
-}
-
-function writeLiveExcludeApplyingSsh(binDir: string): void {
-  writeExecutable(
-    path.join(binDir, "ssh"),
-    `#!/usr/bin/env node
-const fs = require("node:fs");
-const os = require("node:os");
-const path = require("node:path");
-const { spawnSync } = require("node:child_process");
-const command = process.argv.at(-1) || "";
-const root = process.env.NEMOCLAW_TEST_NATIVE_ROOT;
-if (!root) process.exit(90);
-if (command.includes("printf")) {
-  process.stdout.write(Buffer.from(["/sandbox", "/sandbox", ""].join(String.fromCharCode(0))));
-  process.exit(0);
-}
-if (!command.includes("tar -C")) process.exit(93);
-const excludes = [...command.matchAll(/--exclude='([^']+)'/g)].map((m) => m[1]);
-const gnuTar =
-  spawnSync(${JSON.stringify(REAL_TAR)}, ["--hard-dereference", "-cf", "-", "--files-from", "/dev/null"], {
-    stdio: "ignore",
-  }).status === 0;
-if (gnuTar) {
-  const result = spawnSync(
-    ${JSON.stringify(REAL_TAR)},
-    ["-C", root, "--hard-dereference", ...excludes.map((e) => "--exclude=" + e), "-cf", "-", "."],
-    { stdio: ["ignore", "inherit", "inherit"] },
-  );
-  process.exit(result.status ?? 91);
-}
-const stage = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-live-exclude-stage-"));
-try {
-  fs.cpSync(root, stage, { recursive: true, verbatimSymlinks: true });
-  for (const pattern of excludes) {
-    const trimmed = pattern.startsWith("./") ? pattern.slice(2) : pattern;
-    if (!trimmed || trimmed.includes("*")) continue;
-    fs.rmSync(path.join(stage, trimmed), { recursive: true, force: true });
-  }
-  const result = spawnSync(${JSON.stringify(REAL_TAR)}, ["-C", stage, "-cf", "-", "--", "."], {
-    env: { ...process.env, COPYFILE_DISABLE: "1" },
-    stdio: ["ignore", "inherit", "inherit"],
-  });
-  process.exit(result.status ?? 92);
-} finally {
-  fs.rmSync(stage, { recursive: true, force: true });
-}
-`,
-  );
-}
-
 afterAll(() => {
   restoreEnv("HOME", ORIGINAL_HOME);
   fs.rmSync(TMP_HOME, { recursive: true, force: true });
@@ -362,19 +281,7 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
 
         // Simulate a complete backup created before plugin-runtime-deps was excluded.
         archiveKind === "pre-exclusion-backup" &&
-          (() => {
-            const archiveFile = path.join(backupPath, "native-home.tar");
-            const tarRes = spawnSync(REAL_TAR, ["-C", sourceRoot, "-cf", archiveFile, "--", "."], {
-              env: { ...process.env, COPYFILE_DISABLE: "1" },
-            });
-            expect(tarRes.status).toBe(0);
-            const manifestPath = path.join(backupPath, "rebuild-manifest.json");
-            const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-            manifest.nativeState.sha256 = createHash("sha256")
-              .update(fs.readFileSync(archiveFile))
-              .digest("hex");
-            fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
-          })();
+          rewriteNativeArchiveFromSource(backupPath, sourceRoot);
 
         writeNativeFile(
           targetRoot,
@@ -550,17 +457,7 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
         writeNativeFile(archivedRoot, "workspace/user.txt", "archived-user-state");
         writeNativeFile(externalTarget, "plugin-runtime-deps/keep.txt", "external-keep");
         fs.symlinkSync(externalTarget, path.join(archivedRoot, stateDir));
-        const archiveFile = path.join(backupPath, "native-home.tar");
-        const tarRes = spawnSync(REAL_TAR, ["-C", archivedRoot, "-cf", archiveFile, "--", "."], {
-          env: { ...process.env, COPYFILE_DISABLE: "1" },
-        });
-        expect(tarRes.status).toBe(0);
-        const manifestPath = path.join(backupPath, "rebuild-manifest.json");
-        const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-        manifest.nativeState.sha256 = createHash("sha256")
-          .update(fs.readFileSync(archiveFile))
-          .digest("hex");
-        fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+        rewriteNativeArchiveFromSource(backupPath, archivedRoot);
 
         writeNativeFile(
           targetRoot,
@@ -811,17 +708,7 @@ process.exit(result.status ?? 1);
       writeNativeFile(archivedRoot, ".openclaw-data/plugin-runtime-deps/nested/old.txt", "stale");
       fs.chmodSync(roNested, 0o555);
       fs.chmodSync(roCache, 0o555);
-      const archiveFile = path.join(backupPath, "native-home.tar");
-      const tarRes = spawnSync(REAL_TAR, ["-C", archivedRoot, "-cf", archiveFile, "--", "."], {
-        env: { ...process.env, COPYFILE_DISABLE: "1" },
-      });
-      expect(tarRes.status).toBe(0);
-      const manifestPath = path.join(backupPath, "rebuild-manifest.json");
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-      manifest.nativeState.sha256 = createHash("sha256")
-        .update(fs.readFileSync(archiveFile))
-        .digest("hex");
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      rewriteNativeArchiveFromSource(backupPath, archivedRoot);
 
       fs.mkdirSync(targetRoot, { recursive: true });
       process.env.PATH = `${binDir}:${oldPath ?? ""}`;
@@ -890,17 +777,7 @@ process.exit(result.status ?? 1);
 
       writeNativeFile(archivedRoot, "workspace/user.txt", "archived-user-state");
       writeNativeFile(archivedRoot, ".openclaw-data", "not-a-directory");
-      const archiveFile = path.join(backupPath, "native-home.tar");
-      const tarRes = spawnSync(REAL_TAR, ["-C", archivedRoot, "-cf", archiveFile, "--", "."], {
-        env: { ...process.env, COPYFILE_DISABLE: "1" },
-      });
-      expect(tarRes.status).toBe(0);
-      const manifestPath = path.join(backupPath, "rebuild-manifest.json");
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-      manifest.nativeState.sha256 = createHash("sha256")
-        .update(fs.readFileSync(archiveFile))
-        .digest("hex");
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      rewriteNativeArchiveFromSource(backupPath, archivedRoot);
 
       writeNativeFile(
         targetRoot,
@@ -975,17 +852,7 @@ process.exit(result.status ?? 1);
       writeNativeFile(archivedRoot, ".openclaw-data/plugin-runtime-deps/old.txt", "stale");
       fs.chmodSync(roCache, 0o555);
       fs.chmodSync(roParent, 0o555);
-      const archiveFile = path.join(backupPath, "native-home.tar");
-      const tarRes = spawnSync(REAL_TAR, ["-C", archivedRoot, "-cf", archiveFile, "--", "."], {
-        env: { ...process.env, COPYFILE_DISABLE: "1" },
-      });
-      expect(tarRes.status).toBe(0);
-      const manifestPath = path.join(backupPath, "rebuild-manifest.json");
-      const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-      manifest.nativeState.sha256 = createHash("sha256")
-        .update(fs.readFileSync(archiveFile))
-        .digest("hex");
-      fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+      rewriteNativeArchiveFromSource(backupPath, archivedRoot);
 
       writeNativeFile(targetRoot, ".openclaw-data/state.txt", "replacement-state");
       writeNativeFile(
