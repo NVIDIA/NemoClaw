@@ -2205,7 +2205,7 @@ Expected output:
 ```
 
 If a non-Portable sandbox runs an older Hermes version than this NemoClaw release expects, `status` and `connect` add an `Update` line that points to `nemohermes <name> rebuild`.
-The rebuild reuses the existing sandbox name and transfers the complete native home while OpenShell keeps credential stores under its lifecycle.
+The rebuild reuses the existing sandbox name and transfers the native home (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` directory while keeping `workspace/.cache`) while OpenShell keeps credential stores under its lifecycle.
 
 Portable Hermes does not support `rebuild`.
 Replace an older Portable Hermes image through a fresh Portable onboarding run:
@@ -3657,9 +3657,12 @@ A sandbox onboarded with an explicit GPU opt-out (stored as `sandboxGpuMode: "0"
 If replacement onboarding returns nonzero, rebuild stops before post-create state restoration and retains recovery state.
 
 <AgentOnly variant="hermes">
-  Rebuild transfers the complete Hermes native home/workspace, including configuration and unknown
-  agent-written paths. NemoClaw then reapplies host-owned gateway, managed inference-route,
-  credential, and policy settings from recorded host state. Refer to [Rebuild While Preserving
+  Rebuild transfers the Hermes native home/workspace, including configuration and unknown
+  agent-written paths, while excluding the replacement-owned and generation-local paths listed in
+  [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots)
+  (including Hermes' top-level `.cache` directory; `workspace/.cache` remains transferred).
+  NemoClaw then reapplies host-owned gateway, managed inference-route, credential, and policy
+  settings from recorded host state. Refer to [Rebuild While Preserving
   State](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#rebuild-while-preserving-state)
   for capture, verification, and failure handling.
 </AgentOnly>
