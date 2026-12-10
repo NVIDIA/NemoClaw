@@ -25,3 +25,21 @@ jobs:
       - name: Confirm job execution
         shell: bash
         run: "true"
+      # Match the controller-owned runner name, including unique-label jobs.
+      - name: Check RTX WSL identity and build tools
+        if: startsWith(runner.name, 'rtx-spark-')
+        shell: bash
+        run: |
+          test "$(uname -s)" = Linux
+          test "$(uname -m)" = aarch64
+          kernel=$(uname -r)
+          case "$kernel" in
+            *[Mm]icrosoft*WSL2*) ;;
+            *) echo 'Expected a WSL2 kernel' >&2; exit 1 ;;
+          esac
+          printf 'RTX runner: Linux aarch64, kernel %s\n' "$kernel"
+          for tool in rustc cargo cc make pkg-config protoc git python3 docker; do
+            command -v "$tool"
+            "$tool" --version
+          done
+          docker buildx version
