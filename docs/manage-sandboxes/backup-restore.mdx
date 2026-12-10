@@ -107,6 +107,13 @@ NemoClaw also excludes OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.
 Similarly named paths under `workspace/` remain archived and credential-scanned.
 
 </AgentOnly>
+
+<AgentOnly variant="hermes">
+
+NemoClaw also excludes Hermes' top-level `.cache` directory from Hermes backups, discards archived `.cache` copies from older archives during restore, and preserves any replacement `.cache` directory.
+Similarly named paths under `workspace/` remain archived and credential-scanned.
+
+</AgentOnly>
 NemoClaw sanitizes machine-local authority from the durable OpenClaw database copy and rejects an archive that still contains one of those database companions, because replaying it could restore removed authority.
 
 For Deep Agents Code, NemoClaw scans `sessions.db-journal`, `sessions.db-shm`, and `sessions.db-wal` for credential material before it publishes a backup.
