@@ -638,7 +638,8 @@
         "test/e2e/live/openclaw-agent-assertion.ts",
         "test/e2e/live/openclaw-admin-scope.ts",
         "test/e2e/fixtures/admin-approval-connect.ts",
-        "test/e2e/fixtures/admin-approval-connect.sh"
+        "test/e2e/fixtures/admin-approval-connect.sh",
+        "test/e2e/live/hermes-reference-proof.ts"
       ],
       "fast": [
         "test/agents/openclaw/openclaw-real-patched-dist-harness.test.ts",
@@ -656,7 +657,8 @@
         "test/e2e/support/managed-image-activation-diagnostics.test.ts",
         "test/e2e/support/legacy-managed-volume-fixture.test.ts",
         "test/e2e/support/managed-image-startup-redaction.test.ts",
-        "test/security/admin-approval-helper.test.ts"
+        "test/security/admin-approval-helper.test.ts",
+        "test/e2e/support/hermes-reference-proof.test.ts"
       ]
     },
     {

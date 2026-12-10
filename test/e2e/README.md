@@ -1367,10 +1367,11 @@ Artifacts retain no raw reply, arbitrary field names, queries, URLs, or retrieve
 The negative-path reducer uses no expected fetch URL; its validator checks the unavailable-search behavior directly.
 Each scenario supplies its validator and diagnostic projector together. Unavailable-search artifacts contain only fixed counts for tool activity, discovery, successful fetches, provider mentions, and completion, plus the same acceptance result. Both rejected completed turns and failed-turn collection use that projector.
 C2 and C3 verify the policies installed by ordinary OpenClaw and Hermes open onboarding.
-C3 also verifies the Hermes Nous managed-tool policy presets.
-These scenarios do not ask a model to retrieve third-party reference content.
+C2 requires a native OpenClaw web-fetch result for the fixed public Wikidata reference.
+C3 verifies the Hermes Nous managed-tool policy presets and the fixed terminal command that fetches that reference.
+The Hermes check requires a successful paired terminal call and result from the current request and session.
+A fresh per-attempt token prevents prior-session or cached output from supplying that proof.
 Dedicated Hermes E2E targets retain lifecycle and inference coverage.
-C3 retires its Hermes agent terminal-tool reference-fetch assertion; those targets do not replace that fetch proof.
 The OpenClaw integration proof does not establish Hermes terminal-tool egress.
 
 The Personal public-fetch shard exercises ordinary onboarding with an explicit Personal selection; it does not exercise Portable profile selection.
