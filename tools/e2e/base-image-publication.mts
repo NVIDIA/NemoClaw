@@ -19,7 +19,13 @@ const WORKFLOW_NAMES = new Set([
 ]);
 const API_ROOT = "https://api.github.com";
 const RUN_URL_ROOT = `https://github.com/${REPOSITORY}/actions/runs`;
-const WORKFLOW_URL = `https://github.com/${REPOSITORY}/blob/${MAIN_BRANCH}/${WORKFLOW_PATH}`;
+// GitHub builds workflow html_url from the repository's current default branch.
+const WORKFLOW_URL_BRANCHES = [MAIN_BRANCH, "v0", "v1"] as const;
+const WORKFLOW_URLS = new Set(
+  WORKFLOW_URL_BRANCHES.map(
+    (branch) => `https://github.com/${REPOSITORY}/blob/${branch}/${WORKFLOW_PATH}`,
+  ),
+);
 const PAGE_SIZE = 100;
 const MAX_API_PAGES = 10;
 const MAX_CHANGED_PATHS = 6_000;
@@ -207,6 +213,13 @@ function exactString(value: unknown, expected: string, label: string): string {
 function trustedWorkflowName(value: unknown, label: string): string {
   if (typeof value !== "string" || !WORKFLOW_NAMES.has(value)) {
     throw new Error(`${label} must be one of ${[...WORKFLOW_NAMES].join(", ")}`);
+  }
+  return value;
+}
+
+function trustedWorkflowUrl(value: unknown, label: string): string {
+  if (typeof value !== "string" || !WORKFLOW_URLS.has(value)) {
+    throw new Error(`${label} must be one of ${[...WORKFLOW_URLS].join(", ")}`);
   }
   return value;
 }
@@ -460,13 +473,17 @@ export function resolveFirstParentHistory(
   };
 }
 
-export function validateWorkflow(payload: unknown): number {
+export function validateWorkflow(payload: unknown, allowDeleted = false): number {
   const workflow = asRecord(payload);
   const workflowId = positiveSafeInteger(workflow.id, "base-image workflow id");
   trustedWorkflowName(workflow.name, "base-image workflow name");
   exactString(workflow.path, WORKFLOW_PATH, "base-image workflow path");
-  exactString(workflow.state, "active", "base-image workflow state");
-  exactString(workflow.html_url, WORKFLOW_URL, "base-image workflow URL");
+  // GitHub marks workflows absent from the default branch as deleted.
+  // Publications still require verified runs and publisher jobs.
+  if (!(allowDeleted && workflow.state === "deleted")) {
+    exactString(workflow.state, "active", "base-image workflow state");
+  }
+  trustedWorkflowUrl(workflow.html_url, "base-image workflow URL");
   exactString(
     workflow.url,
     `${API_ROOT}/repos/${REPOSITORY}/actions/workflows/${workflowId}`,
@@ -897,13 +914,14 @@ export async function waitForBaseImagePublication(
     }
     return options.request(path, Math.min(requestedBudgetMs ?? remainingMs, remainingMs));
   };
-  const workflowId = validateWorkflow(
-    await request(`/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}`),
-  );
   const branches = options.branches ?? [MAIN_BRANCH];
   if (branches.length === 0 || new Set(branches).size !== branches.length) {
     throw new Error("base-image publication branches must be distinct and non-empty");
   }
+  const workflowId = validateWorkflow(
+    await request(`/repos/${REPOSITORY}/actions/workflows/${WORKFLOW_FILE}`),
+    branches[0] === "v0",
+  );
   while (true) {
     const workflowRuns: unknown[] = [];
     for (const branch of branches) {

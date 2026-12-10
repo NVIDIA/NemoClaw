@@ -102,6 +102,9 @@ jobs:
           echo "DOCS_ONLY_FROM_REF=$DOCS_ONLY_FROM_REF" >> "$GITHUB_ENV"
 
       - name: Run docs-only hook checks
+        env:
+          # The growth guardrail hook otherwise compares against origin/v0.
+          NEMOCLAW_GROWTH_BASE_REF: origin/${{ github.base_ref }}
         run: npx prek run --from-ref "$DOCS_ONLY_FROM_REF" --to-ref HEAD
 
       - name: Verify platform matrix is in sync

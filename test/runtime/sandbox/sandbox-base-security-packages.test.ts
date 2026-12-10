@@ -20,6 +20,7 @@ import {
   baseAptSecurityFunctions,
 } from "../../helpers/base-apt-security-functions";
 import { dockerRunCommandBetween, runLoggedDockerShell } from "../../helpers/dockerfile-run-shell";
+import { stagePipSecurityFixture } from "../../helpers/pip-security-fixture";
 import {
   stageFixedParser,
   useRealPatchedParser,
@@ -68,8 +69,8 @@ const SECURITY_IMAGES = [
 const ARCHITECTURES = ["amd64", "arm64"] as const;
 const EXPECTED_SECURITY_PACKAGE_INVENTORY = [
   "zlib1g=1:1.3.dfsg+really1.3.1-1+b1+nemoclaw1",
-  "libc6=2.41-12+deb13u5",
-  "libc-bin=2.41-12+deb13u5",
+  "libc6=2.41-12+deb13u6",
+  "libc-bin=2.41-12+deb13u6",
   "bsdutils=1:2.41.5-0+deb13u1",
   "login=1:4.16.0-2+really2.41.5-0+deb13u1",
   "mount=2.41.5-0+deb13u1",
@@ -252,9 +253,11 @@ function sandboxSecurityCommand(
       ? ""
       : dockerRunCommandBetween(dockerfile, image.additionalStartMarker, image.endMarker),
   ];
-  const command = commands
-    .filter(Boolean)
-    .join("\n")
+  const command = stagePipSecurityFixture(
+    image.name,
+    commands.filter(Boolean).join("\n"),
+    nativeSecurityDebs,
+  )
     .replaceAll("/var/lib/apt/lists", lists)
     .replaceAll("/tmp/nemoclaw-debian-security", debianSecurityDebs)
     .replaceAll("/tmp/nemoclaw-native-security", nativeSecurityDebs)
@@ -306,7 +309,7 @@ function baseAptSecurityFunctionsForPublishedHermes(
 ): string[] {
   return baseAptSecurityFunctions(architecture).map((definition) =>
     definition
-      .replaceAll("2.41-12+deb13u5", glibcVersion)
+      .replaceAll("2.41-12+deb13u6", glibcVersion)
       .replace(
         'nemoclaw-python3.13-htmlparser-fix) printf "3.13.5-2+deb13u5+nemoclaw1"',
         'nemoclaw-python3.13-htmlparser-fix) printf "3.13.5-2+deb13u4+nemoclaw1"',
@@ -374,8 +377,8 @@ describe("sandbox base security packages", () => {
   );
 
   const stalePackageCases = [
-    ["libc6", "2.41-12+deb13u4"],
-    ["libc-bin", "2.41-12+deb13u4"],
+    ["libc6", "2.41-12+deb13u5"],
+    ["libc-bin", "2.41-12+deb13u5"],
     ["util-linux", "2.41-5"],
     ["login", "1:4.16.0-2+really2.41-5"],
     ["libpcre2-8-0", "10.46-1~deb13u1"],
@@ -459,6 +462,17 @@ describe("sandbox base security packages", () => {
         );
         expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: "" });
         expect(calls).toContain("dpkg-install");
+        const firstInstall = calls.split("\n").find((line) => line.startsWith("apt-get install "));
+        expect(
+          firstInstall?.split(" ").filter((arg) => /\/python3-pip(?:-whl)?\.deb$/.test(arg)),
+        ).toEqual(
+          image.name === "Hermes"
+            ? [
+                path.join(prepared.nativeSecurityDebs, "python3-pip.deb"),
+                path.join(prepared.nativeSecurityDebs, "python3-pip-whl.deb"),
+              ]
+            : [],
+        );
         expect(calls).toContain(
           `download https://snapshot-cloudflare.debian.org/archive/debian/20260811T082421Z/pool/main/e/expat/libexpat1_2.8.3-1_${architecture}.deb`,
         );
@@ -466,7 +480,7 @@ describe("sandbox base security packages", () => {
           "download https://deb.debian.org/debian/pool/main/v/vim/vim-common_9.2.0858-1_all.deb",
         );
         expect(calls).toContain(
-          `download https://snapshot-cloudflare.debian.org/archive/debian/20260811T082421Z/pool/main/v/vim/vim-tiny_9.2.0858-1_${architecture}.deb`,
+          `download https://snapshot.debian.org/file/${BASE_APT_SECURITY_HASHES[architecture].vimTinySnapshotFile}`,
         );
         expect(fs.readFileSync(prepared.inventory, "utf-8")).toBe(
           securityInventory(architecture, image.expectedInventory),
@@ -486,7 +500,7 @@ describe("sandbox base security packages", () => {
           `libjq1_1.8.2-1_${architecture}.deb`,
           `jq_1.8.2-1_${architecture}.deb`,
           "vim-common_9.2.0858-1_all.deb",
-          `vim-tiny_9.2.0858-1_${architecture}.deb`,
+          BASE_APT_SECURITY_HASHES[architecture].vimTinySnapshotFile,
         ]);
         expect(prepared.debianSecurityDebs).not.toBe(prepared.nativeSecurityDebs);
         expect(fs.existsSync(prepared.debianSecurityDebs)).toBe(false);
@@ -616,7 +630,7 @@ describe("sandbox base security packages", () => {
         tmp,
         architecture,
         PUBLISHED_HERMES_SECURITY_PACKAGE_INVENTORY.map((spec) =>
-          spec.replace("2.41-12+deb13u4", "2.41-12+deb13u5").replace("3.5.7-1~deb13u3", openssl),
+          spec.replace("2.41-12+deb13u4", "2.41-12+deb13u6").replace("3.5.7-1~deb13u3", openssl),
         ),
       );
 
@@ -634,7 +648,7 @@ describe("sandbox base security packages", () => {
               "}",
             ].join("\n"),
             ...useRealPatchedParser(
-              baseAptSecurityFunctionsForPublishedHermes(architecture, "2.41-12+deb13u5"),
+              baseAptSecurityFunctionsForPublishedHermes(architecture, "2.41-12+deb13u6"),
               prepared.pythonShim,
             ),
           ],

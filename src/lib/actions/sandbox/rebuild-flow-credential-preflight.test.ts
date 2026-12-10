@@ -358,15 +358,15 @@ describe("rebuildSandbox flow: credential preflight", () => {
       const expires = start + 60_000;
       let inventoryReads = 0;
       const runtime = providerRuntime(
-        ["nvidia-prod"],
+        ["nvidia-nim"],
         {},
         {
-          "nvidia-prod": { NVIDIA_INFERENCE_API_KEY: expires },
+          "nvidia-nim": { NVIDIA_INFERENCE_API_KEY: expires },
         },
       );
       const harness = createRebuildFlowHarness({
         sandboxEntry: {
-          provider: "nvidia-prod",
+          provider: "nvidia-nim",
           model: MODEL,
           credentialEnv: "NVIDIA_INFERENCE_API_KEY",
         },
@@ -379,7 +379,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
           return runtime(args);
         },
       });
-      configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+      configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
       await expect(
         harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
       ).rejects.toThrow("is expired before sandbox deletion");
@@ -396,10 +396,10 @@ describe("rebuildSandbox flow: credential preflight", () => {
     "preserves the sandbox when provider inventory becomes %s during backup (#10394)",
     async (failure) => {
       let backedUp = false;
-      const runtime = providerRuntime(["nvidia-prod"]);
+      const runtime = providerRuntime(["nvidia-nim"]);
       const harness = createRebuildFlowHarness({
         sandboxEntry: {
-          provider: "nvidia-prod",
+          provider: "nvidia-nim",
           model: MODEL,
           credentialEnv: "NVIDIA_INFERENCE_API_KEY",
         },
@@ -414,7 +414,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
             : runtime(args);
         },
       });
-      configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+      configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
       await expect(
         harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
       ).rejects.toThrow("is indeterminate before sandbox deletion");
@@ -463,21 +463,21 @@ describe("rebuildSandbox flow: credential preflight", () => {
   it("aborts before backup when the target provider and credential are missing", async () => {
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
       hydrateCredentialEnv: () => null,
       runOpenshell: providerRuntime([]),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
-    ).rejects.toThrow("Missing gateway provider: nvidia-prod");
+    ).rejects.toThrow("Missing gateway provider: nvidia-nim");
 
     const output = diagnostics(harness);
-    expect(output).toContain("provider 'nvidia-prod' is not registered in OpenShell");
+    expect(output).toContain("provider 'nvidia-nim' is not registered in OpenShell");
     expect(output).toContain("NVIDIA_INFERENCE_API_KEY");
     expect(output).not.toContain("provider credential not found");
     expect(output).not.toContain("export NVIDIA_INFERENCE_API_KEY=<your-key>");
@@ -491,15 +491,15 @@ describe("rebuildSandbox flow: credential preflight", () => {
   it("continues when canonical hydration supplies a saved provider credential", async () => {
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
       hydrateCredentialEnv: (credentialEnv) =>
         credentialEnv === "NVIDIA_INFERENCE_API_KEY" ? "saved-provider-key" : null,
-      runOpenshell: providerRuntime(["nvidia-prod"]),
+      runOpenshell: providerRuntime(["nvidia-nim"]),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -512,25 +512,25 @@ describe("rebuildSandbox flow: credential preflight", () => {
   it("aborts before backup when the selected provider credential is expired (#10394)", async () => {
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
       hydrateCredentialEnv: () => "saved-provider-key",
       runOpenshell: providerRuntime(
-        ["nvidia-prod"],
+        ["nvidia-nim"],
         {},
-        { "nvidia-prod": { NVIDIA_INFERENCE_API_KEY: 1_000 } },
+        { "nvidia-nim": { NVIDIA_INFERENCE_API_KEY: 1_000 } },
       ),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
-    ).rejects.toThrow("Expired gateway provider credential: nvidia-prod/NVIDIA_INFERENCE_API_KEY");
+    ).rejects.toThrow("Expired gateway provider credential: nvidia-nim/NVIDIA_INFERENCE_API_KEY");
 
     expect(diagnostics(harness)).toContain(
-      "provider 'nvidia-prod' credential NVIDIA_INFERENCE_API_KEY is expired",
+      "provider 'nvidia-nim' credential NVIDIA_INFERENCE_API_KEY is expired",
     );
     expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
     expect(harness.onboardSpy).not.toHaveBeenCalled();
@@ -541,23 +541,23 @@ describe("rebuildSandbox flow: credential preflight", () => {
   it("aborts before backup when the provider lacks the selected credential key (#10394)", async () => {
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
       hydrateCredentialEnv: () => "saved-provider-key",
-      runOpenshell: providerRuntime(["nvidia-prod"], {
-        "nvidia-prod": "OTHER_API_KEY",
+      runOpenshell: providerRuntime(["nvidia-nim"], {
+        "nvidia-nim": "OTHER_API_KEY",
       }),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
-    ).rejects.toThrow("Missing gateway provider credential: nvidia-prod/NVIDIA_INFERENCE_API_KEY");
+    ).rejects.toThrow("Missing gateway provider credential: nvidia-nim/NVIDIA_INFERENCE_API_KEY");
 
     expect(diagnostics(harness)).toContain(
-      "provider 'nvidia-prod' no longer exposes credential NVIDIA_INFERENCE_API_KEY",
+      "provider 'nvidia-nim' no longer exposes credential NVIDIA_INFERENCE_API_KEY",
     );
     expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
     expect(harness.onboardSpy).not.toHaveBeenCalled();
@@ -575,18 +575,18 @@ describe("rebuildSandbox flow: credential preflight", () => {
     async (_case, expirationMap) => {
       const harness = createRebuildFlowHarness({
         sandboxEntry: {
-          provider: "nvidia-prod",
+          provider: "nvidia-nim",
           model: MODEL,
           credentialEnv: "NVIDIA_INFERENCE_API_KEY",
         },
         hydrateCredentialEnv: () => "saved-provider-key",
         runOpenshell: providerRuntime(
-          ["nvidia-prod"],
+          ["nvidia-nim"],
           {},
-          expirationMap ? { "nvidia-prod": expirationMap } : {},
+          expirationMap ? { "nvidia-nim": expirationMap } : {},
         ),
       });
-      configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+      configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
       await expect(
         harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -598,13 +598,13 @@ describe("rebuildSandbox flow: credential preflight", () => {
 
   it("preserves the sandbox when the provider loses the selected credential key during backup (#10394)", async () => {
     let backedUp = false;
-    const validProvider = providerRuntime(["nvidia-prod"]);
-    const mismatchedProvider = providerRuntime(["nvidia-prod"], {
-      "nvidia-prod": "OTHER_API_KEY",
+    const validProvider = providerRuntime(["nvidia-nim"]);
+    const mismatchedProvider = providerRuntime(["nvidia-nim"], {
+      "nvidia-nim": "OTHER_API_KEY",
     });
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
@@ -614,7 +614,7 @@ describe("rebuildSandbox flow: credential preflight", () => {
       },
       runOpenshell: (args) => (backedUp ? mismatchedProvider(args) : validProvider(args)),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes", "--force"], { throwOnError: true }),
@@ -628,10 +628,10 @@ describe("rebuildSandbox flow: credential preflight", () => {
   });
 
   it("aborts before backup when provider expiry metadata cannot be verified (#10394)", async () => {
-    const registeredProvider = providerRuntime(["nvidia-prod"]);
+    const registeredProvider = providerRuntime(["nvidia-nim"]);
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
@@ -641,13 +641,13 @@ describe("rebuildSandbox flow: credential preflight", () => {
           ? { status: 0, output: "not-json", stdout: "not-json", stderr: "" }
           : registeredProvider(args),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
-    ).rejects.toThrow("Could not verify gateway provider: nvidia-prod");
+    ).rejects.toThrow("Could not verify gateway provider: nvidia-nim");
 
-    expect(diagnostics(harness)).toContain("could not verify provider 'nvidia-prod' in OpenShell");
+    expect(diagnostics(harness)).toContain("could not verify provider 'nvidia-nim' in OpenShell");
     expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
     expectNoSandboxDelete(harness.runOpenshellSpy);
   });
@@ -655,18 +655,18 @@ describe("rebuildSandbox flow: credential preflight", () => {
   it("does not let a host credential bypass a missing gateway provider", async () => {
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
       hydrateCredentialEnv: () => "host-provider-key",
       runOpenshell: providerRuntime([]),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
-    ).rejects.toThrow("Missing gateway provider: nvidia-prod");
+    ).rejects.toThrow("Missing gateway provider: nvidia-nim");
 
     expect(diagnostics(harness)).not.toContain("missing from gateway; recreating it");
     expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
@@ -1059,17 +1059,17 @@ describe("rebuildSandbox flow: credential preflight", () => {
     expect(harness.backupSandboxStateSpy).toHaveBeenCalledOnce();
   });
 
-  it("reuses a registered nvidia-prod provider without a host key", async () => {
+  it("reuses a registered nvidia-nim provider without a host key", async () => {
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
       hydrateCredentialEnv: () => null,
-      runOpenshell: providerRuntime(["nvidia-prod"]),
+      runOpenshell: providerRuntime(["nvidia-nim"]),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
@@ -1079,21 +1079,21 @@ describe("rebuildSandbox flow: credential preflight", () => {
     expect(harness.backupSandboxStateSpy).toHaveBeenCalledOnce();
   });
 
-  it("rejects nvidia-prod when both gateway registration and host key are missing", async () => {
+  it("rejects nvidia-nim when both gateway registration and host key are missing", async () => {
     const harness = createRebuildFlowHarness({
       sandboxEntry: {
-        provider: "nvidia-prod",
+        provider: "nvidia-nim",
         model: MODEL,
         credentialEnv: "NVIDIA_INFERENCE_API_KEY",
       },
       hydrateCredentialEnv: () => null,
       runOpenshell: providerRuntime([]),
     });
-    configureSession(harness, "nvidia-prod", "NVIDIA_INFERENCE_API_KEY");
+    configureSession(harness, "nvidia-nim", "NVIDIA_INFERENCE_API_KEY");
 
     await expect(
       harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
-    ).rejects.toThrow("Missing gateway provider: nvidia-prod");
+    ).rejects.toThrow("Missing gateway provider: nvidia-nim");
 
     expect(diagnostics(harness)).toContain("Sandbox is untouched");
     expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();

@@ -11,6 +11,7 @@ export interface CandidateUpgradeIdentity {
   prNumber: number;
   candidateSha: string;
   baseSha: string;
+  baseRef?: string;
 }
 
 export type UpgradeRequest = (path: string) => Promise<unknown>;
@@ -36,7 +37,8 @@ function assertIdentity(identity: CandidateUpgradeIdentity): void {
     !Number.isSafeInteger(identity.prNumber) ||
     identity.prNumber < 1 ||
     !SHA.test(identity.candidateSha) ||
-    !SHA.test(identity.baseSha)
+    !SHA.test(identity.baseSha) ||
+    (identity.baseRef !== undefined && identity.baseRef !== "main" && identity.baseRef !== "v0")
   )
     throw new Error("Upgrade admission requires a PR number and immutable candidate/base commits");
 }
@@ -45,7 +47,7 @@ function assertPullRequest(
   value: unknown,
   identity: CandidateUpgradeIdentity,
   mergeSha?: string,
-): string {
+): { author: string; baseRef: string } {
   const pr = record(value);
   const head = record(pr.head);
   const base = record(pr.base);
@@ -57,14 +59,15 @@ function assertPullRequest(
     pr.state !== "open" ||
     head.sha !== identity.candidateSha ||
     base.sha !== identity.baseSha ||
-    base.ref !== "main" ||
+    (base.ref !== "main" && base.ref !== "v0") ||
+    (identity.baseRef !== undefined && base.ref !== identity.baseRef) ||
     record(head.repo).full_name !== REPOSITORY ||
     record(base.repo).full_name !== REPOSITORY ||
     typeof author.login !== "string" ||
     !PR_AUTHOR_LOGIN.test(author.login)
   )
     throw new Error("Upgrade admission no longer matches the open upstream PR");
-  return author.login.toLowerCase();
+  return { author: author.login.toLowerCase(), baseRef: base.ref };
 }
 
 async function reviews(request: UpgradeRequest, prNumber: number): Promise<RecordValue[]> {
@@ -210,7 +213,7 @@ export async function readApprovedCandidateUpgrade(
     throw new Error("Upgrade admission requires a bounded, unique source selection");
   }
   const prPath = `${PREFIX}/pulls/${identity.prNumber}`;
-  const author = assertPullRequest(await request(prPath), identity, mergeSha);
+  const { author, baseRef } = assertPullRequest(await request(prPath), identity, mergeSha);
   const before = await currentDecision(request, identity, author, selection);
   if (mergeSha !== undefined) {
     const merge = record(await request(`${PREFIX}/git/commits/${mergeSha}`));
@@ -232,8 +235,9 @@ export async function readApprovedCandidateUpgrade(
       mergeSha ?? identity.candidateSha,
       path,
     );
-  if (assertPullRequest(await request(prPath), identity, mergeSha) !== author) {
-    throw new Error("Upgrade admission PR author changed during source acquisition");
+  const confirmed = assertPullRequest(await request(prPath), identity, mergeSha);
+  if (confirmed.author !== author || confirmed.baseRef !== baseRef) {
+    throw new Error("Upgrade admission PR author or base branch changed during source acquisition");
   }
   const after = await currentDecision(request, identity, author, selection);
   if (before.id !== after.id || before.login !== after.login || before.commit !== after.commit) {

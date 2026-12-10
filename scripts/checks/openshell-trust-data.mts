@@ -46,7 +46,7 @@ function layout(value: unknown) {
 
 /** Official origins are version-bound; artifact and template admission remains separate. */
 export function openShellReleaseOrigins(version: string) {
-  return version === "0.1.10"
+  return ["0.1.10", "0.1.11", "0.1.12"].includes(version)
     ? { repository: "ai-openshell/openshell", supervisor: "quay.io/ai-openshell/supervisor" }
     : { repository: "NVIDIA/OpenShell", supervisor: "ghcr.io/nvidia/openshell/supervisor" };
 }

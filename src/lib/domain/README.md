@@ -70,7 +70,7 @@ Managed OpenClaw exports `harness.interfaces.dashboard` when the retained port a
 registry and remote bind agrees with recorded preparation. It retains the port 18789 dashboard
 marker because the v1alpha1 target disables the dashboard when the block is absent. Loopback bind
 remains implicit. Legacy registry entries may omit the port only for the canonical
-loopback/default-port profile. Custom URLs, WSL exposure and device-auth changes remain unsupported.
+loopback/default-port profile. Retained WSL host-exposure provenance has no container-config effect and is omitted from portable v1 export. Custom URLs and device-auth changes remain unsupported.
 Export does not establish that a dashboard listener is currently running.
 
 `config/verify-agent-interfaces.ts` owns retained dashboard and API checks for both agents.

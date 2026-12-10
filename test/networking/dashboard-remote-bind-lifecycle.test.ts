@@ -150,6 +150,7 @@ describe("remote dashboard bind production lifecycle", () => {
       "    && check_metadata /usr/local/lib/nemoclaw/preloads/sandbox-safety-net.js 'root:root:644'",
     ],
     ["optional plugin installation", ". /scripts/lib/install-openclaw-optional-plugins.sh"],
+    ["sandbox shell hooks", "    && chmod 444 /etc/bash.bashrc"],
   ])("rejects config rewrites appended to checked-in %s (#6024)", (_label, instructionTail) => {
     vi.stubEnv("NEMOCLAW_DASHBOARD_BIND", "0.0.0.0");
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-remote-bind-metadata-"));

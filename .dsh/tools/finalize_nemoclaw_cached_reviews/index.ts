@@ -1,5 +1,5 @@
 /**
- * Plan or submit guarded final reviews from exact-commit cached recommendations.
+ * Inspect cached recommendations and required checks without submitting reviews.
  */
 export default async function finalize_nemoclaw_cached_reviews(input: {
   workdir: string;
@@ -124,7 +124,7 @@ export default async function finalize_nemoclaw_cached_reviews(input: {
     (number) =>
       "Read PR #" +
       number +
-      " and its exact-head cached recommendation; reject closed, draft, active/decisive maintainer review, stale identity, incomplete required checks, or unmergeable approval; submit only with apply:true",
+      " and its exact-head cached recommendation; reject closed, draft, active/decisive maintainer review, stale identity, incomplete required checks, or unmergeable approval; return advisory results for a separately authorized human review",
   );
   const results = new Array(numbers.length);
   let cursor = 0;
@@ -213,55 +213,13 @@ export default async function finalize_nemoclaw_cached_reviews(input: {
             continue;
           }
           if (recommendation.result === "REQUEST_CHANGES") {
-            const latest = await viewPr(number);
-            if (
-              latest.state !== "OPEN" ||
-              latest.isDraft ||
-              latest.headRefOid !== pr.headRefOid ||
-              latest.reviews?.some(
-                (review) =>
-                  review.author?.login &&
-                  review.author.login !== latest.author?.login &&
-                  ["OWNER", "MEMBER", "COLLABORATOR"].includes(review.authorAssociation ?? "") &&
-                  ["PENDING", "APPROVED", "CHANGES_REQUESTED"].includes(review.state ?? ""),
-              )
-            ) {
-              results[index] = {
-                number,
-                url: latest.url,
-                commit: latest.headRefOid,
-                status: "STALE",
-                recommendation,
-              };
-              continue;
-            }
-            if (input.apply !== true)
-              results[index] = {
-                number,
-                url: pr.url,
-                commit: pr.headRefOid,
-                status: "REQUEST_CHANGES_DRY_RUN",
-                recommendation,
-              };
-            else {
-              const review = await tools.submit_nemoclaw_pr_review({
-                number,
-                event: "request-changes",
-                body: recommendation.reviewBody?.trim() || recommendation.summary,
-                expectedHeadSha: pr.headRefOid,
-                repo,
-                workdir: input.workdir,
-                apply: true,
-              });
-              results[index] = {
-                number,
-                url: pr.url,
-                commit: pr.headRefOid,
-                status: "REQUEST_CHANGES",
-                recommendation,
-                review,
-              };
-            }
+            results[index] = {
+              number,
+              url: pr.url,
+              commit: pr.headRefOid,
+              status: "HUMAN_REVIEW_REQUIRED",
+              recommendation,
+            };
             continue;
           }
           if (recommendation.result !== "APPROVE") {
@@ -350,35 +308,15 @@ export default async function finalize_nemoclaw_cached_reviews(input: {
             };
             continue;
           }
-          if (input.apply !== true)
-            results[index] = {
-              number,
-              url: pr.url,
-              commit: pr.headRefOid,
-              status: "APPROVE_DRY_RUN",
-              recommendation,
-              gates,
-            };
-          else {
-            const review = await tools.submit_nemoclaw_pr_review({
-              number,
-              event: "approve",
-              body: recommendation.reviewBody?.trim() || recommendation.summary,
-              expectedHeadSha: pr.headRefOid,
-              repo,
-              workdir: input.workdir,
-              apply: true,
-            });
-            results[index] = {
-              number,
-              url: pr.url,
-              commit: pr.headRefOid,
-              status: "APPROVE",
-              recommendation,
-              gates,
-              review,
-            };
-          }
+          // Text produced while reading a PR is advice, not approval authority.
+          results[index] = {
+            number,
+            url: pr.url,
+            commit: pr.headRefOid,
+            status: "HUMAN_REVIEW_REQUIRED",
+            recommendation,
+            gates,
+          };
         } catch (error) {
           results[index] = {
             number,
@@ -393,21 +331,15 @@ export default async function finalize_nemoclaw_cached_reviews(input: {
     repo,
     requested: numbers.length,
     concurrency,
-    dryRun: input.apply !== true,
+    dryRun: true,
     results,
     humanDecisions: results.filter((entry) => entry?.status === "PRODUCT_DECISION_HUMAN_REQUIRED"),
   };
   return {
-    applied:
-      input.apply === true &&
-      results.some((entry) => entry?.status === "APPROVE" || entry?.status === "REQUEST_CHANGES"),
-    mode: input.apply === true ? "apply" : "dry-run",
+    applied: false,
+    mode: "read-only",
     plan,
-    notes: [
-      input.apply === true
-        ? "Review writes remained exact-head guarded."
-        : "No GitHub review, cache, branch, session, index, commit, or push mutation was performed.",
-    ],
+    notes: ["Cached recommendations never authorize GitHub reviews. No mutation was performed."],
     resultJson: JSON.stringify(payload),
   };
 }
