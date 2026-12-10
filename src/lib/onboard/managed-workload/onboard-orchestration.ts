@@ -33,6 +33,7 @@ export {
   completeProviderManagedStartup,
   finalizeProviderManagedStartupSharedState,
   releaseProviderManagedStartupHold,
+  stageOpenClawManagedStartupBackupQuiesce,
   refreshManagedStartupCorporateCaTrust,
   type ProviderManagedStartupTransaction,
 } from "../runtime-provider/access";
@@ -618,7 +619,7 @@ export async function prepareOnboardSandboxWorkloadLaunch(
     if (!profile) throw new Error("Managed sandbox workload is missing its startup profile.");
     dashboardRemoteBindPrepared =
       profile.profile.dashboard.agent === "openclaw"
-        ? profile.profile.dashboard.mode === "remote"
+        ? profile.profile.dashboard.bindAddress === "0.0.0.0"
         : profile.profile.dashboard.agent === "hermes" &&
           profile.profile.dashboard.mode === "loopback-forwarded" &&
           launchInput.env?.NEMOCLAW_DASHBOARD_BIND === "0.0.0.0";

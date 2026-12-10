@@ -226,7 +226,7 @@ describe("declarative llama.cpp server image", () => {
     >["qualification"];
 
     expect(output).toMatchObject({
-      publication_allowed_ref: "refs/heads/main",
+      publication_allowed_ref: "refs/heads/v0",
       publication_candidate_tag_template: "llama-cpp-candidate-{runId}-{runAttempt}",
       publication_enabled: String(manifest.spec?.publication?.enabled),
       publication_platforms: '["linux/amd64","linux/arm64"]',
@@ -514,7 +514,7 @@ describe("declarative llama.cpp server image", () => {
   it.each([
     ["an unexpected publication field", addUnexpectedPublicationField(manifestSource)],
     ["automatic publication", manifestSource.replace("workflow_dispatch", "push")],
-    ["an untrusted ref", manifestSource.replace("refs/heads/main", "refs/heads/release")],
+    ["an untrusted ref", manifestSource.replace("refs/heads/v0", "refs/heads/release")],
     [
       "a mutable repository reference",
       manifestSource.replace(
@@ -542,10 +542,17 @@ describe("declarative llama.cpp server image", () => {
       manifestSource.replace("https://slsa.dev/provenance/v1", "https://slsa.dev/provenance/v0.2"),
     ],
     [
-      "a signing identity outside main",
+      "a signing identity outside the publication branch",
       manifestSource.replace(
-        "llama-cpp-image-attest.yaml@refs/heads/main",
+        "llama-cpp-image-attest.yaml@refs/heads/v0",
         "llama-cpp-image-attest.yaml@refs/heads/feature",
+      ),
+    ],
+    [
+      "a historical main signer paired with v0 publication",
+      manifestSource.replace(
+        "llama-cpp-image-attest.yaml@refs/heads/v0",
+        "llama-cpp-image-attest.yaml@refs/heads/main",
       ),
     ],
     [
@@ -640,6 +647,21 @@ describe("declarative llama.cpp server image", () => {
     ],
   ])("rejects %s in the publication contract (#8250)", (_case, candidate) => {
     expect(() => loadLlamaCppImageConfig(candidate)).toThrow();
+  });
+
+  it.each([
+    ["build", "ca-certificates", "20260816ubuntu0.24.04.1"],
+    ["runtime", "ca-certificates", "20260816ubuntu0.24.04.1"],
+    ["build", "libssl-dev", "3.0.13-0ubuntu3.16"],
+    ["runtime", "libssl3t64", "3.0.13-0ubuntu3.16"],
+    ["build", "libssl-dev", "3.0.13-0ubuntu3.17"],
+    ["runtime", "libssl3t64", "latest"],
+  ] as const)("rejects the %s package %s at unreviewed version %s", (stage, name, version) => {
+    const candidate = YAML.parse(manifestSource) as ImageManifest;
+    candidate.spec![stage]!.packages![name] = version;
+    expect(() => loadLlamaCppImageConfig(YAML.stringify(candidate))).toThrow(
+      "invalid llama.cpp server image build or runtime contract",
+    );
   });
 
   it("builds only the pinned non-root llama-server runtime surfaces (#8231)", () => {

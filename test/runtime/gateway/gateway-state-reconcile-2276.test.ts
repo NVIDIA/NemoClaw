@@ -81,7 +81,7 @@ function writeDefaultRegistry(gatewayName: string, gatewayPort: number) {
         [SANDBOX_NAME]: {
           name: SANDBOX_NAME,
           model: "nvidia/nemotron-3-super-120b-a12b",
-          provider: "nvidia-prod",
+          provider: "nvidia-nim",
           gpuEnabled: false,
           sandboxGpuMode: "0",
           gatewayName,
@@ -101,7 +101,7 @@ function writeDefaultSession(gatewayName: string) {
     JSON.stringify({
       version: 1,
       sandboxName: SANDBOX_NAME,
-      provider: "nvidia-prod",
+      provider: "nvidia-nim",
       metadata: { gatewayName, fromDockerfile: null },
     }),
     { mode: 0o600 },
@@ -181,17 +181,17 @@ if (args[0] === "sandbox" && args[1] === "list") {
 }
 
 if (args[0] === "inference" && args[1] === "get") {
-  process.stdout.write("Gateway inference:\\n  Provider: nvidia-prod\\n  Model: nvidia/nemotron-3-super-120b-a12b\\n");
+  process.stdout.write("Gateway inference:\\n  Provider: nvidia-nim\\n  Model: nvidia/nemotron-3-super-120b-a12b\\n");
   process.exit(0);
 }
 
 if (args[0] === "provider" && args[1] === "get") {
-  process.stdout.write("Name: nvidia-prod\\nType: nvidia\\nCredential keys: NVIDIA_INFERENCE_API_KEY\\nConfig keys: <none>\\n");
+  process.stdout.write("Name: nvidia-nim\\nType: nvidia\\nCredential keys: NVIDIA_INFERENCE_API_KEY\\nConfig keys: <none>\\n");
   process.exit(0);
 }
 
 if (args[0] === "provider" && args[1] === "list") {
-  process.stdout.write('[{"name":"nvidia-prod","credential_keys":["NVIDIA_INFERENCE_API_KEY"]}]\\n');
+  process.stdout.write('[{"name":"nvidia-nim","credential_keys":["NVIDIA_INFERENCE_API_KEY"]}]\\n');
   process.exit(0);
 }
 
