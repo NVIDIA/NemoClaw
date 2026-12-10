@@ -296,35 +296,70 @@ describe("managed startup OpenClaw backup-quiesce staging", () => {
   });
 
   it("writes the backup-quiesce marker atomically with owner-only mode and refuses symlinks", () => {
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-quiesce-stager-"));
-    try {
-      const stateRoot = path.join(tmpRoot, ".openclaw");
-      const readyPath = path.join(tmpRoot, "nemoclaw-post-upgrade-doctor-ready");
-      fs.mkdirSync(stateRoot, { mode: 0o700 });
-      fs.writeFileSync(readyPath, "stale\n", { mode: 0o600 });
+    const withFixture = (
+      run: (paths: {
+        readonly tmpRoot: string;
+        readonly stateRoot: string;
+        readonly readyPath: string;
+      }) => void,
+    ) => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-quiesce-stager-"));
+      try {
+        const stateRoot = path.join(tmpRoot, ".openclaw");
+        const readyPath = path.join(tmpRoot, "nemoclaw-post-upgrade-doctor-ready");
+        fs.mkdirSync(stateRoot, { mode: 0o700 });
+        run({ tmpRoot, stateRoot, readyPath });
+      } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
+      }
+    };
 
+    const readRegularMarker = (markerPath: string) => {
+      const fd = fs.openSync(markerPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try {
+        return {
+          mode: fs.fstatSync(fd).mode & 0o777,
+          content: fs.readFileSync(fd, "utf8"),
+        };
+      } finally {
+        fs.closeSync(fd);
+      }
+    };
+
+    withFixture(({ stateRoot, readyPath }) => {
+      fs.writeFileSync(readyPath, "stale\n", { mode: 0o600 });
       const script = ownerLease.buildOpenClawBackupQuiesceMarkerStager({ stateRoot, readyPath });
       const first = spawnSync("python3", ["-I", "-"], { input: script, encoding: "utf8" });
       expect(first.status, first.stderr).toBe(0);
       const markerPath = path.join(stateRoot, ".nemoclaw-post-upgrade-doctor");
-      expect(fs.readFileSync(markerPath, "utf8")).toBe("nemoclaw-openclaw-backup-quiesce-v1\n");
-      expect(fs.lstatSync(markerPath).mode & 0o777).toBe(0o600);
+      expect(readRegularMarker(markerPath)).toEqual({
+        mode: 0o600,
+        content: "nemoclaw-openclaw-backup-quiesce-v1\n",
+      });
       expect(fs.existsSync(readyPath)).toBe(false);
       expect(fs.readdirSync(stateRoot)).toEqual([".nemoclaw-post-upgrade-doctor"]);
 
       // Retrying over an existing regular marker succeeds cleanly.
       const retry = spawnSync("python3", ["-I", "-"], { input: script, encoding: "utf8" });
       expect(retry.status, retry.stderr).toBe(0);
-      expect(fs.readFileSync(markerPath, "utf8")).toBe("nemoclaw-openclaw-backup-quiesce-v1\n");
+      expect(readRegularMarker(markerPath)).toEqual({
+        mode: 0o600,
+        content: "nemoclaw-openclaw-backup-quiesce-v1\n",
+      });
+    });
 
-      // Symlinked marker is refused without writing a replacement.
-      fs.unlinkSync(markerPath);
+    // Symlinked marker is refused without writing a replacement.
+    withFixture(({ stateRoot, readyPath }) => {
+      const markerPath = path.join(stateRoot, ".nemoclaw-post-upgrade-doctor");
       fs.symlinkSync("/etc/hosts", markerPath);
+      const script = ownerLease.buildOpenClawBackupQuiesceMarkerStager({ stateRoot, readyPath });
       const symlinkMarker = spawnSync("python3", ["-I", "-"], { input: script, encoding: "utf8" });
       expect(symlinkMarker.status).not.toBe(0);
       expect(fs.lstatSync(markerPath).isSymbolicLink()).toBe(true);
+    });
 
-      // Symlinked state root is refused.
+    // Symlinked state root is refused.
+    withFixture(({ tmpRoot, stateRoot, readyPath }) => {
       const symlinkRoot = path.join(tmpRoot, "link-openclaw");
       fs.symlinkSync(stateRoot, symlinkRoot);
       const symlinkState = spawnSync("python3", ["-I", "-"], {
@@ -335,15 +370,15 @@ describe("managed startup OpenClaw backup-quiesce staging", () => {
         encoding: "utf8",
       });
       expect(symlinkState.status).not.toBe(0);
+    });
 
-      // Symlinked stale ready receipt is refused.
-      fs.unlinkSync(markerPath);
+    // Symlinked stale ready receipt is refused.
+    withFixture(({ stateRoot, readyPath }) => {
       fs.symlinkSync("/etc/hosts", readyPath);
+      const script = ownerLease.buildOpenClawBackupQuiesceMarkerStager({ stateRoot, readyPath });
       const symlinkReady = spawnSync("python3", ["-I", "-"], { input: script, encoding: "utf8" });
       expect(symlinkReady.status).not.toBe(0);
-      expect(fs.existsSync(markerPath)).toBe(false);
-    } finally {
-      fs.rmSync(tmpRoot, { recursive: true, force: true });
-    }
+      expect(fs.existsSync(path.join(stateRoot, ".nemoclaw-post-upgrade-doctor"))).toBe(false);
+    });
   });
 });
