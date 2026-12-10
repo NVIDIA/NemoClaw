@@ -15,7 +15,7 @@ The gateway operator installs them with Helm and `kubectl`, and NemoClaw needs n
 | [pod-monitor.yaml](pod-monitor.yaml) | OpenShell's PodMonitor, which scrapes each replica's metrics port |
 
 Every setting is a documented value of the OpenShell chart, at the version NemoClaw pins.
-OpenShell's guides explain them: [High Availability](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/high-availability.mdx), [Managing Certificates](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/managing-certificates.mdx), [Access Control](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/access-control.mdx), [Ingress](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/ingress.mdx), [OpenShift](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/openshift.mdx), and [Gateway Metrics](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/observability/gateway-metrics.mdx).
+OpenShell's guides explain them: [High Availability](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/high-availability.mdx), [Managing Certificates](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/managing-certificates.mdx), [Access Control](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/access-control.mdx), [Ingress](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/ingress.mdx), [OpenShift](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/openshift.mdx), and [Gateway Metrics](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/observability/gateway-metrics.mdx).
 
 ## Prerequisites
 
@@ -70,7 +70,7 @@ A contract test renders `values.yaml`, alone and with `values-openshift.yaml`, i
 The live kind case `kind-kubernetes-external` runs a NemoClaw deployment against the pinned chart with its own certificates and an OIDC token, but not with these files.
 
 CI doesn't install these files.
-They ran once by hand, on a three-node k3d cluster behind Envoy Gateway, as [#15121](https://github.com/NVIDIA/NemoClaw/issues/15121) records.
+They ran once by hand with OpenShell 0.1.10, on a three-node k3d cluster behind Envoy Gateway, as [#15121](https://github.com/NVIDIA/NemoClaw/issues/15121) records.
 One of the two gateway pods was deleted while NemoClaw applied three OpenClaw sandboxes, and the apply still succeeded.
 All three agents replied, the next plan found no changes, a reissued listener certificate needed no change to the NemoClaw document, and Prometheus scraped both replicas.
 The OpenShift variant has not run on OpenShift.

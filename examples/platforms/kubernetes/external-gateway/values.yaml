@@ -21,11 +21,14 @@ affinity:
             app.kubernetes.io/name: openshell
             app.kubernetes.io/instance: openshell
         topologyKey: kubernetes.io/hostname
-# NemoClaw's managed gateway defaults, which held 256 sandboxes on one replica.
+# The requests that OpenShell's High Availability guide suggests for an
+# initial deployment, and the limits of NemoClaw's managed gateway, which held
+# 256 sandboxes on one replica. Size both for your sandboxes and for failover,
+# when one replica takes over the other's sessions.
 resources:
   requests:
-    cpu: 250m
-    memory: 256Mi
+    cpu: 500m
+    memory: 512Mi
   limits:
     cpu: "1"
     memory: 2Gi
