@@ -337,6 +337,14 @@ fi
                 "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-openclaw-hermes-interfaces.tftest.hcl",
                 "\n",
             ),
+            (
+                "crates/nemoclaw-e2e/cases/docker-hermes-switchyard.yaml",
+                include_str!("../../nemoclaw-e2e/cases/docker-hermes-switchyard.yaml"),
+            ),
+            (
+                "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-hermes-switchyard.tftest.hcl",
+                "\n",
+            ),
             // A hosted case, which neither live suite runs.
             (
                 "crates/nemoclaw-e2e/cases/docker-openclaw-nvidia.yaml",
@@ -1293,11 +1301,19 @@ fn live_docker_runs_every_docker_case_or_only_the_requested_ones() {
     for (requested, expected) in [
         (
             None,
-            &["docker-dummy", "docker-openclaw-hermes-interfaces"][..],
+            &[
+                "docker-dummy",
+                "docker-hermes-switchyard",
+                "docker-openclaw-hermes-interfaces",
+            ][..],
         ),
         (
             Some("docker-openclaw-hermes-interfaces"),
             &["docker-openclaw-hermes-interfaces"],
+        ),
+        (
+            Some("docker-hermes-switchyard"),
+            &["docker-hermes-switchyard"],
         ),
         (Some(""), &[]),
     ] {

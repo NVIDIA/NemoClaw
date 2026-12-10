@@ -207,6 +207,41 @@ NemoClaw passes both sections to Fabric without interpreting them, and Relay own
 Set `manifest` to `/opt/nemo-relay/plugins/switchyard/relay-plugin.toml` and provide either `config.switchyard_config` or `config.switchyard_config_path`.
 Don't infer native API availability from a tracing setting.
 
+### Enabling Switchyard Routing
+
+Configure Relay's trust policy: the bundle has an integrity digest but no signature.
+The example follows the [pinned plugin's instructions](https://github.com/NVIDIA-NeMo/Switchyard/blob/45e424d050addfbbe3bed8a61f55c440e7689eda/crates/switchyard-nemo-relay-plugin/README.md#configure-relay) with an `integrity_only` override; a policy that requires signatures needs a signed artifact and its trusted public key instead.
+Relay 0.11 selects a manually authored dynamic record when its generated plugin directory has no CLI lifecycle state.
+Do not put `enabled` beside `manifest`: [Relay 0.11 accepts only `manifest` and `config`](https://github.com/NVIDIA/NeMo-Relay/blob/0.11.0/docs/configure-plugins/plugin-configuration-files.mdx#gateway-discoverable-plugin-records) in each dynamic record.
+For example, with a Switchyard deployment file mounted at `/sandbox/workspace/switchyard.toml`:
+
+```yaml
+harness:
+  kind: nvidia.fabric.hermes
+  telemetry:
+    providers:
+      relay: {}
+  relay:
+    plugins:
+      policy:
+        overrides:
+          nvidia.switchyard:
+            attestation: integrity_only
+            startup: required
+      dynamic:
+        - manifest: /opt/nemo-relay/plugins/switchyard/relay-plugin.toml
+          config:
+            switchyard_config_path: /sandbox/workspace/switchyard.toml
+```
+
+Set the agent's inference route `overrides.model` to a route ID in that Switchyard deployment.
+An unknown model bypasses Switchyard routing and continues through Relay unchanged, so an agent reply alone does not prove routing occurred.
+The plugin requires `api_key_env` for each authenticated Switchyard client; it does not forward the caller's credentials.
+Keep each client's endpoint within the sandbox's declared provider and network grants.
+
+Verify the requested route, the target model actually called, and the returned reply in the deployed sandbox.
+The [hosted Hermes parity test](../../internal-docs/contributing/live-tests.md#hosted-nvidia-parity) does not establish Relay or Switchyard routing compatibility.
+
 ## Defining and Attaching Integrations
 
 Define an integration in `spec.integrations` or a sandbox's `integrations` map and attach it through the agent's `integrationRefs`.

@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+# A bundled Hermes image routes through Relay and Switchyard inside OpenShell.
+# The fixture marks replies only when the upstream model is switchyard-target;
+# a reply from the original fixture-model does not establish routing.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: hcl-hermes-switchyard
+  uid: 156d3082-ec7b-4dbc-9320-2bfc6fa21228
+spec:
+  gateway:
+    management: managed
+    target:
+      docker:
+        engine: unix:///var/run/docker.sock
+        port: 17703
+        networkCIDR: 172.30.124.0/24
+  inferenceProviders:
+    model:
+      provider: openai
+      endpoint: http://172.30.124.1:17704/v1
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-fabric-hermes@sha256:0000000000000000000000000000000000000000000000000000000000000000
+      network:
+        tier: isolated
+      harness:
+        kind: nvidia.fabric.hermes
+        telemetry:
+          providers:
+            relay: {}
+        relay:
+          plugins:
+            policy:
+              overrides:
+                nvidia.switchyard:
+                  attestation: integrity_only
+                  startup: required
+            dynamic:
+              - manifest: /opt/nemo-relay/plugins/switchyard/relay-plugin.toml
+                config:
+                  switchyard_config:
+                    schema_version: 1
+                    llm_clients:
+                      primary:
+                        format: openai_chat
+                        base_url: http://172.30.124.1:17704/v1
+                        # A public fixture value, not a provider credential.
+                        api_key_env: NEMOCLAW_ANONYMOUS_API_KEY
+                    targets:
+                      default:
+                        id: switchyard-target
+                        llm_client: primary
+                    routes:
+                      default:
+                        id: fixture-model
+                        type: passthrough
+                        target: default
+      agent:
+        name: main
+        tools:
+          enabled: []
+        inference:
+          routes:
+            - name: primary
+              providerRef: model
+              overrides:
+                model: fixture-model

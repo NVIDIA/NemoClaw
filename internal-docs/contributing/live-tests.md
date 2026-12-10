@@ -127,6 +127,7 @@ Run blocks call these modules:
 | `docker-openclaw-nvidia` | CI / Bundle's `E2E HCL CASE` | OpenClaw on NVIDIA hosted inference; any reply. |
 | `docker-openclaw-v0-parity` | CI / Bundle's `E2E HCL CASE`, and Live / Brev | The [hosted parity](#hosted-nvidia-parity) OpenClaw document; `FOUR`. |
 | `docker-hermes-v0-parity` | CI / Bundle's `E2E HCL CASE` | The hosted parity Hermes document; `FOUR`. |
+| `docker-hermes-switchyard` | `cargo ci live-docker` | Hermes invokes the bundled Relay/Switchyard plugin inside an OpenShell sandbox. A local provider adds a reply marker only when Switchyard changes the original model to the configured passthrough target. This checks sandbox routing, not hosted credentials, adaptive routing quality, or model compatibility. |
 | `docker-openclaw-vllm` | Live / HCL, NVIDIA GPU runner | OpenClaw on a [vLLM model](#generic-models) the deployment serves; any reply. |
 | `docker-openclaw-vllm-shared` | Live / HCL, NVIDIA GPU runner | Two OpenClaw agents sharing one vLLM model with bearer authentication; any reply from each. |
 | `docker-openclaw-hermes-ollama` | Live / HCL, NVIDIA GPU runner | OpenClaw on NVIDIA hosted inference, `FOUR`; Hermes on a managed Ollama model, any reply. |
@@ -404,6 +405,7 @@ The hosted parity tests compare a reviewed, redacted v0 configuration export wit
 They implement [NVIDIA/NemoClaw issue #11810](https://github.com/NVIDIA/NemoClaw/issues/11810) for OpenClaw and [issue #12019](https://github.com/NVIDIA/NemoClaw/issues/12019) for Hermes.
 They do not run, patch, adopt, or migrate a v0 deployment, its workspace, conversations, credentials, or runtime state, and the SDK has no v0 translator.
 The Hermes scenario does not qualify Relay, Switchyard, messaging, local inference, or custom images.
+The separate `docker-hermes-switchyard` scenario exercises passthrough routing against a local fixture; its result does not qualify a customer's hosted or adaptive routing configuration.
 
 Each fixture under `crates/nemoclaw-e2e/fixtures/` holds the raw export (`v0-export.yaml`) and a `NOTICE.md` recording the producer revision and handling; the reauthored current document is the matching case in `crates/nemoclaw-e2e/cases`.
 The historical exports use an `agents` list; current v1 accepts one `agent` per sandbox.

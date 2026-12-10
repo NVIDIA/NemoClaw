@@ -402,3 +402,6 @@ The [image source checks](testing.md#image-source-checks) cover NemoClaw packagi
 Hermes Relay tracing is configured and tested by Fabric's Hermes adapter.
 Its trace files do not establish a native API listener or a fresh runtime health observation.
 Live Relay and OpenShell behavior need separate qualification at the selected Fabric revision.
+Fabric's pinned [dynamic plugin test](https://github.com/NVIDIA/NeMo-Fabric/blob/1b200fa125a43168538a234be079c8510d75ccfb/tests/adapters/test_hermes_config_builder.py) checks configuration forwarding, with and without observability; it does not load Switchyard or invoke a routed model.
+The Switchyard plugin's [upstream bundle smoke test](https://github.com/NVIDIA/NeMo-Relay-Plugins/blob/switchyard-plugin-0.3.2/plugins/switchyard-plugin/smoke_test.py) checks routing through Relay to a local provider; it does not run Hermes or an OpenShell sandbox.
+Neither test replaces a deployed Hermes routing check using the [Switchyard configuration](../../docs/agents-inference/agents.md#enabling-switchyard-routing).

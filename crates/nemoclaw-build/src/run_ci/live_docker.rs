@@ -319,6 +319,20 @@ fn prepare(
                 let model = (host.as_str(), live::free_port()?);
                 interfaces_case(&template, &uid, port, &subnet, model, &agent, &hermes)?
             }
+            SWITCHYARD_CASE => {
+                let host = subnet
+                    .strip_suffix(".0/24")
+                    .map(|prefix| format!("{prefix}.1"))
+                    .ok_or("a gateway subnet is a /24")?;
+                switchyard_case(
+                    &template,
+                    &uid,
+                    port,
+                    &subnet,
+                    (&host, live::free_port()?),
+                    &hermes,
+                )?
+            }
             other => {
                 return Err(format!(
                     "live-docker cannot bind the {other} case to its run; add its binding to run_ci/live_docker.rs"
@@ -405,6 +419,33 @@ fn dummy_case(
 
 /// The case whose agents reach this suite's stub model.
 const INTERFACES_CASE: &str = "docker-openclaw-hermes-interfaces";
+
+/// Hermes routing through its bundled Switchyard plugin to the stub model.
+const SWITCHYARD_CASE: &str = "docker-hermes-switchyard";
+
+fn switchyard_case(
+    template: &str,
+    uid: &str,
+    port: u16,
+    subnet: &str,
+    (model_host, model_port): (&str, u16),
+    hermes: &str,
+) -> Result<String> {
+    Ok(live::bind_case(
+        template,
+        &[
+            ("172.30.124.1", model_host),
+            ("17704", &model_port.to_string()),
+            ("156d3082-ec7b-4dbc-9320-2bfc6fa21228", uid),
+            ("port: 17703", &format!("port: {port}")),
+            ("172.30.124.0/24", subnet),
+            (
+                &format!("nc-fabric-hermes@sha256:{}", "0".repeat(64)),
+                hermes,
+            ),
+        ],
+    )?)
+}
 
 /// The interface case bound to one run's UID, gateway port, subnet, stub
 /// model address and port, which its model provider and a grant name,
