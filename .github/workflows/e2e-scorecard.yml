@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: E2E / Slack scorecard
+on:
+  workflow_run:
+    workflows: [CI / Bundle]
+    branches: [v1]
+    types: [completed]
+
+permissions:
+  actions: read
+
+jobs:
+  scorecard:
+    if: >-
+      github.repository == 'NVIDIA/NemoClaw' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Select Slack route
+        id: route
+        shell: bash
+        env:
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_PATH: ${{ github.event.workflow_run.path }}
+          RUN_TITLE: ${{ github.event.workflow_run.display_title }}
+        run: |
+          [[ $RUN_PATH == '.github/workflows/rust.yml' ]] || exit 0
+
+          suite=''
+          case "$RUN_EVENT:$RUN_TITLE" in
+            push:*) mode='Push'; channel=DAILY ;;
+            'workflow_dispatch:CI / Bundle (ci)') mode='Manual full run'; channel=FULLRUN ;;
+            'workflow_dispatch:CI / Bundle (brev) [Slack preview]') mode='Selective dispatch'; channel=PREVIEW; suite=Brev ;;
+            'workflow_dispatch:CI / Bundle (hcl) [Slack preview]') mode='Selective dispatch'; channel=PREVIEW; suite=HCL ;;
+            *) exit 0 ;;
+          esac
+          printf 'webhook=SLACK_WEBHOOK_URL_%s\nmode=%s\nsuite=%s\n' "$channel" "$mode" "$suite" >> "$GITHUB_OUTPUT"
+      # Read job results from GitHub without checking out code or artifacts from the completed run.
+      - name: Post E2E results
+        if: steps.route.outputs.webhook != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_MODE: ${{ steps.route.outputs.mode }}
+          SELECTED_SUITE: ${{ steps.route.outputs.suite }}
+          RUN_ACTOR: ${{ github.event.workflow_run.actor.login }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          SLACK_WEBHOOK_URL: ${{ secrets[steps.route.outputs.webhook] }}
+        run: |
+          if [[ -z $SLACK_WEBHOOK_URL ]]; then
+            echo "Slack webhook for $RUN_MODE is not configured. Skipping."
+            exit 0
+          fi
+          [[ $RUN_ID =~ ^[1-9][0-9]*$ && $RUN_ATTEMPT =~ ^[1-9][0-9]*$ ]]
+
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT"
+          actions_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions"
+          run_url="$actions_url/runs/$RUN_ID"
+          if ! jobs=$(gh api --paginate --slurp "$run/jobs?per_page=100"); then
+            echo '::warning::Job results unavailable. Sending the workflow conclusion.'
+            jobs=null
+          fi
+          payload=$(jq -e --arg url "$run_url" --arg actions "$actions_url" --arg mode "$RUN_MODE" --arg branch "$RUN_BRANCH" \
+              --arg attempt "$RUN_ATTEMPT" --arg actor "$RUN_ACTOR" \
+              --arg selected "$SELECTED_SUITE" --arg number "$RUN_NUMBER" --arg sha "$HEAD_SHA" \
+              --arg conclusion "$RUN_CONCLUSION" '
+            def e2e:
+              .name | (
+                test("^linux_(amd64|arm64) / E2E / E2E (Docker tests|Kubernetes \\(kind\\) tests|HCL [a-z0-9-]+|GPU \\([a-z0-9-]+\\) / [a-z0-9-]+)$") or
+                test("^(darwin_arm64|windows_amd64) / E2E installer$") or
+                . == "brev / Lifecycle"
+              );
+            def failure: IN("failure", "timed_out", "action_required", "startup_failure");
+            def slack: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            def slack_label: .[:100] | gsub("[\r\n]"; " ") | gsub("[|]"; "¦") | slack;
+            def section($text): {type: "section", text: {type: "mrkdwn", text: $text}};
+            def button($text; $target): {type: "button", text: {type: "plain_text", text: $text}, url: $target};
+            def gpu_case:
+              capture("^linux_(?<arch>amd64|arm64) / E2E / E2E GPU \\((?<target>[a-z0-9-]+)\\) / (?<scenario>[a-z0-9-]+)$") // {};
+            def job_link($job; $name; $step):
+              ($name | slack_label) as $text |
+              if ($job.id | type) != "number" then $text
+              else (if ($step | type) == "number" and $step > 0 and $step == ($step | floor)
+                    then "#step:\($step):1" else "" end) as $anchor |
+                   "<\($url)/job/\($job.id)\($anchor)|\($text)>"
+              end;
+            def details($title; $jobs; $with_step):
+              # Bound both the number of blocks and their escaped text. The run links to the full list.
+              ($jobs[:10] | map(. as $job | (.name | gpu_case) as $gpu |
+                (if $with_step then first(.steps[]? | select(.conclusion | failure)) else null end // {}) as $step |
+                {platform: (if $gpu.target then "Linux \($gpu.arch | ascii_upcase) · \($gpu.target | gsub("-"; " ") | ascii_upcase)" else "" end),
+                 step: ($step.name // ""), name: .name, line: job_link($job; $gpu.scenario // .name; $step.number)}
+              ) | group_by([.platform, .step])) as $groups |
+              ($groups | to_entries[] | .key as $index | (.value | sort_by(.name)) as $rows |
+                range(0; $rows | length; 3) as $offset |
+                section(([(if $index == 0 and $offset == 0 then "*\($title)*" else empty end),
+                          ($rows[0].platform | select(. != "") | slack_label),
+                          ($rows[0].step | select(. != "") | "Failed step · \(slack_label)"),
+                          ($rows[$offset:$offset+3][] | "• \(.line)")] | join("\n")))),
+              (if ($jobs | length) > 10 then section("View the run for \(($jobs | length) - 10) more jobs.") else empty end);
+            def slowest_job:
+              map(select(.conclusion == "success") | . + {
+                seconds: (try ((.completed_at | fromdateiso8601) - (.started_at | fromdateiso8601)) catch null)
+              }) | map(select(.seconds > 0)) | max_by(.seconds);
+
+            (. != null) as $have_jobs | [.[]?.jobs[]] as $jobs |
+            [$jobs[] | select(e2e)] as $tests |
+            [$tests[] | select(.conclusion | failure)] as $failures |
+            [$jobs[] | select((e2e | not) and (.conclusion | failure))] as $ci_failures |
+            [$tests[] | select(.conclusion == "cancelled")] as $cancelled |
+            ([$tests[] | select(.conclusion == "success")] | length) as $passed |
+            ([$tests[] | select(.conclusion == "skipped")] | length) as $skipped |
+            (($tests | length) - $passed - $skipped - ($failures | length) - ($cancelled | length)) as $other |
+            (if ($failures | length) > 0 then "E2E failed"
+             elif ($ci_failures | length) > 0 or ($conclusion | failure) then "CI failed"
+             elif $conclusion == "cancelled" then "Run cancelled"
+             elif ($have_jobs | not) then "E2E results unavailable"
+             elif ($cancelled | length) > 0 or $other > 0 or $conclusion != "success" then "E2E incomplete"
+             elif $passed == 0 then "No E2E jobs ran"
+             else "E2E passed" end) as $status |
+            (if $status == "E2E passed" then "good" elif ($status | endswith("failed")) then "danger" else "warning" end) as $color |
+            "\($status) on \($branch | slack)" as $headline |
+            ([(if $mode == "Push" then "Push" else $mode
+                + (if $selected != "" then " (\($selected))" else "" end)
+                + (if $actor != "" then " by \($actor | slack)" else "" end) end),
+              "Run #\($number)", $sha[:7],
+              (if $attempt != "1" then "Attempt \($attempt)" else empty end)] | join(" · ")) as $context |
+            ([{n: ($failures | length), state: "failed"}, {n: $passed, state: "passed"},
+              {n: ($cancelled | length), state: "cancelled"}, {n: $skipped, state: "skipped"},
+              {n: $other, state: "other"}] | map(select(.n > 0) | "\(.n) \(.state)") | join(" · ") |
+              if . != "" and ($status == "CI failed" or $status == "Run cancelled") then "E2E: " + . else . end) as $counts |
+            ([(if ($have_jobs | not) then "Job results unavailable."
+               elif ($tests | length) == $skipped and $status != "No E2E jobs ran" then "No E2E jobs ran." else empty end),
+              (if ($have_jobs | not) or ($conclusion == "cancelled" and $status != "Run cancelled") or
+                  ($conclusion | IN("success", "failure", "cancelled") | not) then "CI / Bundle: \($conclusion)." else empty end)]
+             | join(" ")) as $note |
+            "\($url)/attempts/\($attempt)" as $attempt_url |
+            {unfurl_links: false, unfurl_media: false, attachments: [{
+                fallback: ([$headline, $context, $counts, $note, $attempt_url] | map(select(. != "")) | join("\n")),
+                color: $color, blocks: [
+                  section("*\($headline)*"),
+                  {type: "context", elements: [{type: "plain_text", text: $context}]},
+                  (if $counts != "" then section($counts) else empty end),
+                  (if $note != "" then section($note) else empty end),
+                  details("Failed E2E jobs"; $failures; true),
+                  details("Failed CI jobs outside E2E"; $ci_failures; true),
+                  details("Cancelled E2E jobs"; $cancelled; false),
+                  (if $status == "E2E passed" then ($tests | slowest_job | select(. != null)) as $job |
+                    section("Slowest job · \(job_link($job; ($job.name | gpu_case).scenario // $job.name; null)) (\(($job.seconds / 60) | floor)m \($job.seconds % 60)s)") else empty end),
+                  {type: "actions", elements: [
+                    button("View run"; $attempt_url),
+                    button((if ($branch | length) <= 63 then "\($branch) run history" else "Branch run history" end);
+                           "\($actions)/workflows/rust.yml?query=branch%3A\($branch | @uri)")
+                  ]}
+                ]
+              }]}' <<< "$jobs")
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' --proto '=https' \
+            --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<< "$payload")
+          [[ $status == 2?? ]] || { echo "::error::Slack webhook returned HTTP $status"; exit 1; }

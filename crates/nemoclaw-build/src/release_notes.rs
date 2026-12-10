@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //! The support section that opens each release's notes: what the release
-//! ships, what has run it, and where its known issues are.
+//! ships, what has run it, and where its known issues are. A final release
+//! also needs its entry in the documentation's release notes.
 use crate::docs;
 use pulldown_cmark::{Event, LinkType, Tag};
 use std::{fs, path::Path};
@@ -12,12 +13,15 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub const SOURCE: &str = ".github/RELEASE_SUPPORT.md";
 /// The known issues, which the section must link.
 const LIMITS: &str = "docs/resources/limits.md";
+/// The documentation's release notes: an overview and one dated
+/// `YYYY-MM-DD.md` file for each release date.
+const CHANGELOG: &str = "docs/changelog";
 
 /// Render the support section for the release of `tag` from `root`, a
 /// checkout of its tagged revision. Comments are dropped, and each repository
 /// link points at the tag once its file and anchor exist there, so readers
 /// open the guides of the release they install. The section must hold a table
-/// and link Current Limits.
+/// and link Current Limits, and a final release needs its changelog entry.
 pub fn support(root: &Path, tag: &str) -> Result<String> {
     // The tag becomes a path segment of every repository link.
     if tag.len() < 2
@@ -29,6 +33,10 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
         return Err(format!("not a release tag: {tag}").into());
     }
     let root = root.canonicalize()?;
+    // Release candidates precede their entry, which merges before the final tag.
+    if !tag.contains('-') {
+        changelog_entry(&root, tag)?;
+    }
     let source = docs::local_path(&root, &root.join(SOURCE))?;
     let text = fs::read_to_string(&source)?;
     let limits = format!("https://github.com/NVIDIA/NemoClaw/blob/{tag}/{LIMITS}");
@@ -83,6 +91,52 @@ pub fn support(root: &Path, tag: &str) -> Result<String> {
         return Err(format!("{SOURCE}: link {LIMITS} for the release's known issues").into());
     }
     Ok(format!("{}\n", rendered.trim()))
+}
+
+/// Require exactly one `## <tag>` heading across `docs/changelog/YYYY-MM-DD.md`.
+fn changelog_entry(root: &Path, tag: &str) -> Result<()> {
+    let heading = format!("## {tag}");
+    let mut count = 0usize;
+    for entry in fs::read_dir(root.join(CHANGELOG))? {
+        let path = entry?.path();
+        if !path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(is_dated_entry)
+        {
+            continue;
+        }
+        let mut in_fence = false;
+        for line in fs::read_to_string(&path)?.lines() {
+            if line.trim_start().starts_with("```") {
+                in_fence = !in_fence;
+            } else if !in_fence && line.trim() == heading {
+                count += 1;
+            }
+        }
+    }
+    match count {
+        1 => Ok(()),
+        0 => Err(format!(
+            "{tag} has no release notes entry: add `## {tag}` to {CHANGELOG}/YYYY-MM-DD.md before the final tag"
+        )
+        .into()),
+        _ => Err(format!(
+            "{tag} has {count} release notes entries in {CHANGELOG}; keep one `## {tag}` heading"
+        )
+        .into()),
+    }
+}
+
+fn is_dated_entry(name: &str) -> bool {
+    let b = name.as_bytes();
+    b.len() == 13
+        && b.ends_with(b".md")
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && [0, 1, 2, 3, 5, 6, 8, 9]
+            .into_iter()
+            .all(|i| b[i].is_ascii_digit())
 }
 
 /// Require a release's notes to carry the section that [`support`] rendered.

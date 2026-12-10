@@ -1545,6 +1545,7 @@ fn store_service(
         target_port,
         domain: true,
         authorization_mode: mode as i32,
+        backend_http_version: 0,
     };
     state.services.insert(key, endpoint.clone());
     Ok(service_response(endpoint))
