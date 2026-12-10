@@ -15,7 +15,7 @@ permissions:
   pull-requests: read
 jobs:
   candidate-upgrade-admission:
-    if: ${{ github.repository == 'NVIDIA/NemoClaw' && ((github.event_name == 'pull_request_target' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'v0') && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw')) }}
+    if: ${{ github.repository == 'NVIDIA/NemoClaw' && ((github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'v0' && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw')) }}
     concurrency:
       group: candidate-upgrade-admission-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
       queue: max
@@ -87,7 +87,7 @@ jobs:
             }
             if (!Number.isSafeInteger(number) || number <= 0) throw new Error("Invalid upgrade PR number");
             const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
-            if (pr.state !== "open") return;
+            if (pr.state !== "open" || pr.base.ref !== "v0") return;
             if (context.eventName === "workflow_run" && pr.head.ref !== signal.head_branch) throw new Error("Candidate review branch changed");
             if (pr.head.repo?.full_name !== "NVIDIA/NemoClaw" || pr.base.repo?.full_name !== "NVIDIA/NemoClaw" || !["main", "v0"].includes(pr.base.ref)) throw new Error("Unsupported upgrade PR identity");
             if (!/^[a-f0-9]{40}$/.test(pr.head.sha) || !/^[a-f0-9]{40}$/.test(pr.base.sha)) throw new Error("Invalid upgrade commits");
