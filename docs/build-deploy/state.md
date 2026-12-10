@@ -80,11 +80,18 @@ flock --shared --nonblock .nemoclaw/deployment.lock sh -c '
   if [ -d .nemoclaw/kubernetes ]; then
     set -- "$@" kubernetes
   fi
-  tar -cf state-backup.tar -C .nemoclaw "$@"
+  tmp=$(mktemp ./state-backup.tar.XXXXXX)
+  trap "rm -f -- \"\$tmp\"" EXIT
+  trap "rm -f -- \"\$tmp\"; exit 129" HUP
+  trap "rm -f -- \"\$tmp\"; exit 130" INT
+  trap "rm -f -- \"\$tmp\"; exit 143" TERM
+  tar -cf "$tmp" -C .nemoclaw "$@"
+  mv -f -- "$tmp" state-backup.tar
 '
 ```
 
 If another `nemoclaw` command already holds `deployment.lock`, `flock --nonblock` exits without creating an archive.
+The command writes to a temporary file first and replaces `state-backup.tar` only after `tar` succeeds, leaving any previous archive intact if archiving fails.
 While `flock` holds the shared lock, any concurrent `nemoclaw` command on that state directory fails immediately instead of writing partial state.
 
 Treat every state backup as sensitive:
