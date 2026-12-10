@@ -86,7 +86,7 @@ flock --shared --nonblock .nemoclaw/deployment.lock sh -c '
   trap "rm -f -- \"\$tmp\"; exit 130" INT
   trap "rm -f -- \"\$tmp\"; exit 143" TERM
   tar -cf "$tmp" -C .nemoclaw "$@"
-  mv -f -- "$tmp" state-backup.tar
+  mv -f -T -- "$tmp" state-backup.tar
 '
 ```
 
