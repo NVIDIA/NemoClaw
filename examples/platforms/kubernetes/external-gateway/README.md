@@ -70,7 +70,10 @@ A contract test renders `values.yaml`, alone and with `values-openshift.yaml`, i
 The live kind case `kind-kubernetes-external` runs a NemoClaw deployment against the pinned chart with its own certificates and an OIDC token, but not with these files.
 
 CI doesn't install these files.
-They ran once by hand with OpenShell 0.1.10, on a three-node k3d cluster behind Envoy Gateway, as [#15121](https://github.com/NVIDIA/NemoClaw/issues/15121) records.
-One of the two gateway pods was deleted while NemoClaw applied three OpenClaw sandboxes, and the apply still succeeded.
-All three agents replied, the next plan found no changes, a reissued listener certificate needed no change to the NemoClaw document, and Prometheus scraped both replicas.
+They ran by hand on a three-node k3d cluster behind Envoy Gateway, with OpenShell 0.1.10 and then 0.1.12, as [#15121](https://github.com/NVIDIA/NemoClaw/issues/15121) records.
+Each run deleted one of the two gateway pods while NemoClaw applied three OpenClaw sandboxes.
+On 0.1.10 the apply succeeded.
+On 0.1.12 the deleted pod was creating a sandbox, so the apply failed with `OpenShell did not confirm whether the create took effect`.
+A second apply bound that sandbox, but OpenShell then refused to delete it, as [Current Limits](../../../../docs/resources/limits.md#data-and-cleanup) describes.
+In both runs, all three agents replied, plans found no changes before and after the listener certificate was reissued, and Prometheus scraped both replicas.
 The OpenShift variant has not run on OpenShift.
