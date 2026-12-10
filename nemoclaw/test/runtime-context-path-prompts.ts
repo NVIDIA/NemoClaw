@@ -129,6 +129,9 @@ export const webTargetPrompts = [
   "Investigate process optimization methods online.",
   "Investigate incident 1234 on cluster X. Then search the web for CVE details.",
   "Find docs for NemoClaw.",
+  "Find information on Brave about NVIDIA.",
+  "Find search results for NVIDIA.",
+  "Find NemoClaw documentation.",
   ...webLocationPrompts,
 ];
 

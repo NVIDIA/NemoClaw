@@ -165,7 +165,7 @@ function localPath(value: string): boolean {
 }
 // Public code and package hosts are web sources, like a hostname or the web itself.
 const WEB_PLACE =
-  /^(?:the\s+)?(?:web|internet|online|github|gitlab|bitbucket|codeberg|sourceforge|sourcegraph|stack\s*overflow|hugging\s*face|npm(?:js)?|pypi|docker\s*hub)$/iu;
+  /^(?:the\s+)?(?:web|internet|online|google|bing|duckduckgo|brave|tavily|github|gitlab|bitbucket|codeberg|sourceforge|sourcegraph|stack\s*overflow|hugging\s*face|npm(?:js)?|pypi|docker\s*hub)$/iu;
 const PLACE =
   /\b(?:(on|from|at|via|in|inside|within|across|throughout)\s+((?:the\s+)?[\w.:/-]+(?:\s+(?:overflow|face|hub))?)|site:\s*([\w.:/-]+))/giu;
 function webPlace(place: string): boolean {
@@ -537,7 +537,9 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
         (namesWebPlace(source) ||
           namesHostname ||
           outsideLocalScope ||
-          /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search)\b/iu.test(source))) ||
+          /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?)\b/iu.test(
+            source,
+          ))) ||
       // Current-information requests need the same admission decision whether
       // phrased as questions or instructions. Local and supplied sources keep
       // their existing exceptions below.
@@ -547,10 +549,10 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       (!localWork &&
         informationRequest &&
         ((/\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
-          /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
+          /\b(?:release\s+notes|announcements|news|sources)\b/iu.test(source)) ||
+          /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|best\s+practices)\b/iu.test(
             source,
-          )) ||
-          /\b(?:(?:documentation|docs)\s+(?:about|for|on)|best\s+practices)\b/iu.test(source)));
+          )));
     const supplied = localSource || suppliedUrl;
     const needsSearch =
       providerRequest ||
