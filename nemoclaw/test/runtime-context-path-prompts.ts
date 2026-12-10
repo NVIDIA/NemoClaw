@@ -172,4 +172,6 @@ export const operationalToolPrompts = [
   "Read src/web-search.ts.",
   "Find docs in README.md.",
   "Explain why documentation generation fails.",
+  "Explain why information about incident 1234 is missing.",
+  "Explain why the CVE-2026-1234 scanner fails.",
 ];

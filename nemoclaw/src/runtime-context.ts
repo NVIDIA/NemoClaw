@@ -524,6 +524,10 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       /\boutside\s+(?:the|this|our|my|your)\s+(?:repo(?:sitory)?|workspace|sandbox|codebase|project)\b/iu.test(
         source,
       );
+    const lookupRequest =
+      /^(?:search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query|fetch|retrieve|get|provide|show|give|list)\b/iu.test(
+        source,
+      );
     const externalResearch =
       // Explicit search/research verbs without a local target still require search.
       // General operational verbs (investigate, find, locate, query, etc.) keep
@@ -534,12 +538,12 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
         )) ||
       (!localWork &&
         informationRequest &&
-        (namesWebPlace(source) ||
-          namesHostname ||
-          outsideLocalScope ||
-          /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?|information\s+(?:about|on|regarding)|CVE-\d{4}-\d+|security\s+advisor(?:y|ies))\b/iu.test(
-            source,
-          ))) ||
+        (namesWebPlace(source) || namesHostname || outsideLocalScope)) ||
+      (!localWork &&
+        lookupRequest &&
+        /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?|information\s+(?:about|on|regarding)|CVE-\d{4}-\d+|security\s+advisor(?:y|ies))\b/iu.test(
+          source,
+        )) ||
       // Current-information requests need the same admission decision whether
       // phrased as questions or instructions. Local and supplied sources keep
       // their existing exceptions below.
@@ -547,14 +551,12 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
         informationRequest &&
         /\b(?:current|latest|recent|today(?:['’]s)?|now|live|up[ -]to[ -]date)\b/iu.test(source)) ||
       (!localWork &&
-        informationRequest &&
-        ((/\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
+        ((informationRequest &&
+          /\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
           /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
             source,
           )) ||
-          (/^(?:search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query|fetch|retrieve|get|provide|show|give|list)\b/iu.test(
-            source,
-          ) &&
+          (lookupRequest &&
             /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|best\s+practices)\b/iu.test(
               source,
             ))));
