@@ -1269,9 +1269,13 @@ function dependencyStringCredentialRule(value: string): CredentialFindingRule | 
           : "credential-assignment";
       }
       if (url.username) {
-        // Fall back to the raw username so malformed percent-encoding cannot hide a fingerprint.
-        const decodedUsername = decodeUrlPart(url.username) ?? url.username;
-        if (textContainsHighConfidenceCredential(decodedUsername)) {
+        const decodedUsername = decodeUrlPart(url.username);
+        if (decodedUsername === null) {
+          // Preserve whole-URL fingerprint scanning when username percent-decoding fails.
+          if (textContainsHighConfidenceCredential(candidate)) {
+            return "credential-fingerprint";
+          }
+        } else if (textContainsHighConfidenceCredential(decodedUsername)) {
           return "credential-fingerprint";
         }
       }

@@ -133,6 +133,19 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       "(rule: credential-assignment)",
     ],
     [
+      "dependency lockfile with malformed username and path fingerprint",
+      "node_modules/example/package-lock.json",
+      JSON.stringify({
+        packages: {
+          "node_modules/example": {
+            resolved: `https://bad%ZZ@registry.example.test/ghp_${"abcdef0123456789"}.tgz`,
+          },
+        },
+      }),
+      `ghp_${"abcdef0123456789"}`,
+      "(rule: credential-fingerprint)",
+    ],
+    [
       "node_modules package manifest with opaque URL password",
       "node_modules/example/package.json",
       JSON.stringify({
@@ -352,4 +365,44 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       fs.rmSync(fixture, { recursive: true, force: true });
     }
   });
+
+  it.each([
+    ["malformed dependency lockfile", "node_modules/example/package-lock.json", "{not valid json"],
+    [
+      "malformed dependency package manifest",
+      ".hermes/lazy-packages/example/package.json",
+      "{not valid json",
+    ],
+  ])(
+    "reports archive-inspection category for %s parser failures without dependency-removal guidance",
+    (_label, relativePath, invalidContent) => {
+      const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-malformed-dep-"));
+      try {
+        const nativeRoot = path.join(fixture, "native-home");
+        writeNativeFile(nativeRoot, relativePath, invalidContent);
+        writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+        const backup = sandboxState.backupSandboxState("alpha", {
+          nativeStateSource: {
+            root: "/sandbox",
+            directory: nativeRoot,
+            assertCurrent: () => undefined,
+          },
+        });
+
+        expect(backup.success).toBe(false);
+        expect(backup.error).toContain(relativePath);
+        expect(backup.error).toContain("(category: archive-inspection)");
+        expect(backup.error).not.toContain("(rule:");
+        expect(backup.error).not.toContain(
+          "remove the flagged dependency before retrying backup or rebuild",
+        );
+        expect(fs.readFileSync(path.join(nativeRoot, relativePath), "utf8")).toBe(invalidContent);
+        const backupRoot = path.join(TMP_HOME, ".nemoclaw", "rebuild-backups", "alpha");
+        expect(fs.existsSync(backupRoot) ? fs.readdirSync(backupRoot) : []).toEqual([]);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
 });
