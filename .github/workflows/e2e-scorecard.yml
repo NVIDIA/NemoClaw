@@ -3,6 +3,12 @@
 
 name: E2E / Slack scorecard
 on:
+  workflow_dispatch:
+    inputs:
+      preview_commit:
+        description: Exact PR revision for the one-time visual check.
+        type: string
+        required: true
   workflow_run:
     workflows: [CI / Bundle]
     branches: [v1]
@@ -12,6 +18,263 @@ permissions:
   actions: read
 
 jobs:
+  preview:
+    name: Send the PR 15232 visual check
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'NVIDIA/NemoClaw' &&
+      github.ref == 'refs/heads/revert/15210-v1-slack-scorecard' &&
+      github.actor == 'cuongdangn' && github.triggering_actor == 'cuongdangn' &&
+      github.run_attempt == 1 && inputs.preview_commit == github.sha
+    permissions: {}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Send replays of runs 4075, 4276, 4106 and 4290
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL_DAILY }}
+        shell: bash
+        run: |
+          [[ -n $SLACK_WEBHOOK_URL ]] || { echo 'Daily webhook is unavailable'; exit 1; }
+          curl --fail --silent --show-error --proto '=https' --output /dev/null \
+            --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<'CARD_4075'
+          {
+            "text": "*TEST 2 · PR #15232 · replay of run #4075*\n:x: *E2E failed on v1* · Run #4075 · `c8d3025`",
+            "unfurl_links": false,
+            "unfurl_media": false,
+            "attachments": [
+              {
+                "color": "#e52020",
+                "blocks": [
+                  {
+                    "type": "context",
+                    "elements": [
+                      {
+                        "type": "mrkdwn",
+                        "text": "Push · fix(ollama): reject a proxy endpoint on its upstream daemon's port (#14909) · 14m 52s"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "*3 failed* · 9 passed · 1 skipped"
+                    }
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "*Linux AMD64 · RTX PRO 6000* · failed at _Run the scenario_\n• <https://github.com/NVIDIA/NemoClaw/actions/runs/47948435622/job/147083270741#step:15:1|docker-openclaw-llama-cpp>\n• <https://github.com/NVIDIA/NemoClaw/actions/runs/47948435622/job/147083270892#step:15:1|docker-openclaw-vllm>\n• <https://github.com/NVIDIA/NemoClaw/actions/runs/47948435622/job/147083270881#step:15:1|docker-openclaw-vllm-shared>"
+                    }
+                  },
+                  {
+                    "type": "actions",
+                    "elements": [
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "View run"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/runs/47948435622/attempts/1",
+                        "style": "danger"
+                      },
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "v1 run history"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/workflows/rust.yml?query=branch%3Av1"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+          CARD_4075
+          curl --fail --silent --show-error --proto '=https' --output /dev/null \
+            --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<'CARD_4276'
+          {
+            "text": "*TEST 2 · PR #15232 · replay of run #4276*\n:x: *CI failed on v1* · Run #4276 · `753ff2d`",
+            "unfurl_links": false,
+            "unfurl_media": false,
+            "attachments": [
+              {
+                "color": "#e52020",
+                "blocks": [
+                  {
+                    "type": "context",
+                    "elements": [
+                      {
+                        "type": "mrkdwn",
+                        "text": "Push · chore(deps): upgrade OpenShell to 0.1.12 (#15214) · 26m 57s"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "E2E: 12 passed · 1 skipped. The failure is outside E2E."
+                    }
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "*macOS ARM64* · failed at _Execute the partition without compiling_\n• <https://github.com/NVIDIA/NemoClaw/actions/runs/48442639261/job/148809196750#step:7:1|Contract tests 1 of 1>"
+                    }
+                  },
+                  {
+                    "type": "actions",
+                    "elements": [
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "View run"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/runs/48442639261/attempts/1",
+                        "style": "danger"
+                      },
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "v1 run history"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/workflows/rust.yml?query=branch%3Av1"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+          CARD_4276
+          curl --fail --silent --show-error --proto '=https' --output /dev/null \
+            --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<'CARD_4106'
+          {
+            "text": "*TEST 2 · PR #15232 · replay of run #4106*\n:no_entry_sign: *Run cancelled on v1* · Run #4106 · `1839d24`",
+            "unfurl_links": false,
+            "unfurl_media": false,
+            "attachments": [
+              {
+                "color": "#ef9100",
+                "blocks": [
+                  {
+                    "type": "context",
+                    "elements": [
+                      {
+                        "type": "mrkdwn",
+                        "text": "Push · chore(deps): remove unused crate dependencies and move test-only deps to dev-dependencies (#15157) · 8m 55s"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "E2E: 1 cancelled · 2 skipped"
+                    }
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "*Cancelled E2E jobs*\n*Linux ARM64 · DGX SPARK*\n• <https://github.com/NVIDIA/NemoClaw/actions/runs/47978661984/job/147184526968|spark-openclaw>"
+                    }
+                  },
+                  {
+                    "type": "actions",
+                    "elements": [
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "View run"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/runs/47978661984/attempts/1"
+                      },
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "v1 run history"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/workflows/rust.yml?query=branch%3Av1"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+          CARD_4106
+          curl --fail --silent --show-error --proto '=https' --output /dev/null \
+            --header 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK_URL" <<'CARD_4290'
+          {
+            "text": "*TEST 2 · PR #15232 · replay of run #4290*\n:white_check_mark: *E2E passed on v1* · Run #4290 · `0e3db78`",
+            "unfurl_links": false,
+            "unfurl_media": false,
+            "attachments": [
+              {
+                "color": "#76b900",
+                "blocks": [
+                  {
+                    "type": "context",
+                    "elements": [
+                      {
+                        "type": "mrkdwn",
+                        "text": "Push · chore(release): add v0.1.1 changelog entry and refresh grype-ignore for rc.5 (#15233) · 17m 44s"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "12 passed · 1 skipped"
+                    }
+                  },
+                  {
+                    "type": "section",
+                    "text": {
+                      "type": "mrkdwn",
+                      "text": "Slowest · <https://github.com/NVIDIA/NemoClaw/actions/runs/48453586396/job/148838729548|docker-openclaw-vllm-shared> (7m 31s)"
+                    }
+                  },
+                  {
+                    "type": "actions",
+                    "elements": [
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "View run"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/runs/48453586396/attempts/1",
+                        "style": "primary"
+                      },
+                      {
+                        "type": "button",
+                        "text": {
+                          "type": "plain_text",
+                          "text": "v1 run history"
+                        },
+                        "url": "https://github.com/NVIDIA/NemoClaw/actions/workflows/rust.yml?query=branch%3Av1"
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+          CARD_4290
   scorecard:
     if: >-
       github.repository == 'NVIDIA/NemoClaw' &&
