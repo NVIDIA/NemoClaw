@@ -238,22 +238,16 @@ pub fn projection(
     let agent = &sandbox.agent;
     let mut authored = Value::Object(
         [
-            ("runtime", &harness.runtime),
-            ("environment", &harness.environment),
-            ("discovery", &harness.discovery),
-            ("telemetry", &harness.telemetry),
-            ("relay", &harness.relay),
-            ("instructions", &agent.instructions),
-            ("tools", &agent.tools),
-            ("skills", &agent.skills),
-            ("mcp", &agent.mcp),
-            ("workflow", &agent.workflow),
+            ("runtime", harness.runtime.as_ref()),
+            ("environment", harness.environment.as_ref()),
+            ("discovery", harness.discovery.as_ref()),
+            ("telemetry", harness.telemetry.as_ref()),
+            ("relay", harness.relay.as_ref()),
         ]
         .into_iter()
+        .chain(agent.fabric_sections()?)
         .filter_map(|(key, section)| {
-            section
-                .as_ref()
-                .map(|section| (key.to_owned(), Value::Object(section.clone())))
+            section.map(|section| (key.to_owned(), Value::Object(section.clone())))
         })
         .collect(),
     );
@@ -272,8 +266,13 @@ pub fn projection(
     for section in ["runtime", "environment", "discovery", "telemetry", "relay"] {
         provenance.insert(section.into(), format!("{harness_path}.{section}"));
     }
-    for section in ["instructions", "tools", "skills", "mcp", "workflow"] {
-        provenance.insert(section.into(), format!("{agent_path}.{section}"));
+    // A definition file's sections are authored in that file.
+    for section in crate::config::SECTIONS {
+        let authored = match &agent.definition_file {
+            Some(file) => format!("{}: spec.{section}", file.path),
+            None => format!("{agent_path}.{section}"),
+        };
+        provenance.insert(section.into(), authored);
     }
     Ok((result, provenance))
 }

@@ -196,11 +196,16 @@ fn select_docker_desktop(document: &mut Document, enabled: bool) -> Result<(), &
     Ok(())
 }
 
-/// The document in `<state-dir>/intent.json`, the deployment `destroy` removes.
+/// The document in `<state-dir>/intent.json`, the deployment `destroy` removes,
+/// with the sections its agents' definition files held when apply read them.
 fn saved_intent(state_dir: &Path) -> Option<Document> {
     let bytes = std::fs::read(state_dir.join("intent.json")).ok()?;
     let mut intent: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    serde_json::from_value(intent.get_mut("document")?.take()).ok()
+    let mut document: Document = serde_json::from_value(intent.get_mut("document")?.take()).ok()?;
+    if let Some(definitions) = intent.get_mut("definitions") {
+        document.hold_agent_definitions(&serde_json::from_value(definitions.take()).ok()?);
+    }
+    Some(document)
 }
 
 #[cfg(test)]
@@ -323,5 +328,45 @@ mod tests {
         assert_eq!(saved_intent(directory.path()), Some(document));
         std::fs::write(directory.path().join("intent.json"), "{broken").unwrap();
         assert_eq!(saved_intent(directory.path()), None);
+    }
+
+    #[test]
+    fn destroy_reads_definition_file_sections_from_the_intent_not_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("agent.yaml"),
+            "apiVersion: nemoclaw.nvidia.com/v1alpha2
+kind: NemoClawAgent
+spec:
+  mcp:
+    servers:
+      docs:
+        transport: streamable-http
+        url: https://docs.example.com/mcp
+        exposure: harness_native
+",
+        )
+        .unwrap();
+        let text = include_str!("../../../examples/agents/openclaw.yaml")
+            .replace("v1alpha1", "v1alpha2")
+            .replace(
+                "        name: main\n",
+                "        name: main\n        definitionFile:\n          path: agent.yaml\n",
+            );
+        let document = Document::parse_in(text.as_bytes(), directory.path()).unwrap();
+        let definitions: std::collections::BTreeMap<_, _> = document
+            .spec
+            .sandboxes
+            .iter()
+            .filter_map(|(name, sandbox)| Some((name.clone(), sandbox.agent.definition.clone()?)))
+            .collect();
+        assert_eq!(definitions.len(), 1);
+        let intent =
+            serde_json::json!({"version": 1, "document": document, "definitions": definitions});
+        std::fs::remove_file(directory.path().join("agent.yaml")).unwrap();
+        std::fs::write(directory.path().join("intent.json"), intent.to_string()).unwrap();
+        let saved = saved_intent(directory.path()).unwrap();
+        assert_eq!(saved, document);
+        assert!(crate::telemetry::project::config(Some(&saved)).mcp_configured);
     }
 }

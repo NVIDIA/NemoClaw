@@ -273,6 +273,7 @@ pub fn required_files(version: &str) -> Result<Vec<String>, Error> {
         helm_provider_path(&platform()?)?,
         "licenses/helm-provider-LICENSE".into(),
         crate::config::schema::SCHEMA_PATH.into(),
+        crate::config::schema::AGENT_SCHEMA_PATH.into(),
     ];
     if openshell_available() {
         files.extend([

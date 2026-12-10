@@ -24,8 +24,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    36,
-    "53af0fa79a7e8bc79c20e9470ef92c130cb89cc9a065146a86235a703845418d",
+    37,
+    "1969d8835209e5aa607759e6f8dc7e0d49893f7f6410444214b1b00f1ffe42f8",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 
@@ -48,6 +48,12 @@ pub(crate) struct Record {
     /// observed; unset until the engine answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub docker_desktop: Option<bool>,
+    /// The sections each agent's definition file held when apply read it, by
+    /// sandbox name, with the file's path and digest. The document holds only
+    /// the authored `definitionFile`, so destroy, export, and recovery read
+    /// these instead of the file.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    definitions: BTreeMap<String, crate::config::AgentDefinition>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -122,6 +128,11 @@ impl Record {
     pub fn own_engine_facts(&mut self) {
         engine_facts(self.docker_desktop, &mut self.document);
     }
+    /// Carry the recorded definition file sections into the recorded
+    /// document, which compiles from them.
+    pub fn own_definitions(&mut self) {
+        self.document.hold_agent_definitions(&self.definitions);
+    }
     pub fn allocate_missing_generations(&mut self, document: &Document) -> Result<(), Error> {
         allocate_missing_generation_values(&mut self.generations, document)
     }
@@ -131,6 +142,7 @@ impl Record {
         Ok(Self {
             version: RECORD_VERSION,
             digest: document.digest(),
+            definitions: document.agent_definitions(),
             document,
             generations,
             ..Default::default()
@@ -175,16 +187,45 @@ impl Record {
             return Ok(());
         }
         let targets = crate::compile::targets(document, &self.generations)?;
-        if self.pending_creations.iter().any(|(address, desired)| {
-            !targets
-                .iter()
-                .any(|target| &target.address == address && &target.values == desired)
-        }) {
-            return Err(Error::Conflict(
-                "unfinished creation requires its original resource configuration; retain the pending resource while revising unrelated intent",
-            ));
+        let changed: Vec<&String> = self
+            .pending_creations
+            .iter()
+            .filter(|(address, desired)| {
+                !targets
+                    .iter()
+                    .any(|target| &target.address == *address && &target.values == *desired)
+            })
+            .map(|(address, _)| address)
+            .collect();
+        if changed.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        // A pending sandbox whose definition file now holds other sections:
+        // name the file and the digest apply recorded.
+        for (sandbox, recorded) in &self.definitions {
+            let addresses = [
+                format!("openshell_sandbox.{sandbox}"),
+                format!("{}.{sandbox}", nemoclaw_fabric::agent::RESOURCE_TYPE),
+                crate::compile::agent_configuration_address(sandbox),
+            ];
+            let pending = changed.iter().any(|address| addresses.contains(address));
+            let sections = document
+                .spec
+                .sandboxes
+                .get(sandbox)
+                .and_then(|definition| definition.agent.definition.as_ref())
+                .map(|definition| &definition.sections);
+            if pending && sections != Some(&recorded.sections) {
+                return Err(Error::DefinitionChanged {
+                    sandbox: sandbox.clone(),
+                    path: recorded.path.clone(),
+                    digest: recorded.digest.clone(),
+                });
+            }
+        }
+        Err(Error::Conflict(
+            "unfinished creation requires its original resource configuration; retain the pending resource while revising unrelated intent",
+        ))
     }
     pub fn begin_apply(
         &mut self,
@@ -232,6 +273,7 @@ impl Record {
     // Keep the authored intent and recovery flags at the same checkpoint.
     fn prepare_apply(&mut self, document: &Document) {
         self.document = document.clone();
+        self.definitions = document.agent_definitions();
         self.digest = document.digest();
         self.succeeded = false;
         self.destroyed = false;
@@ -291,6 +333,7 @@ impl Record {
         }
         if self.document.validate().is_err()
             || self.digest != self.document.digest()
+            || self.definitions != self.document.agent_definitions()
             || !generations_valid
         {
             return Err(Error::State(
@@ -499,8 +542,10 @@ impl Store {
             });
         }
         let mut record: Record = serde_json::from_value(record).map_err(|_| corrupt())?;
-        // Unfinished creations were compiled with the recorded engine facts.
+        // Unfinished creations were compiled with the recorded engine facts
+        // and definition file sections.
         record.own_engine_facts();
+        record.own_definitions();
         record.validate()?;
         let _ = self.loaded.set(Some(bytes));
         Ok(Some(record))

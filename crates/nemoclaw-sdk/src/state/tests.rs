@@ -929,3 +929,86 @@ fn a_failed_apply_forgets_only_new_creations_it_never_started() {
     record.forget_unstarted_creations(&BTreeSet::new(), &BTreeSet::new());
     assert!(!record.pending(), "nothing started, so nothing is at risk");
 }
+
+const DEFINITION: &str = "apiVersion: nemoclaw.nvidia.com/v1alpha2
+kind: NemoClawAgent
+spec:
+  tools:
+    enabled: [read]
+";
+
+/// The local fixture at v1alpha2, whose assistant takes its Fabric sections
+/// from `agent.yaml` in `directory`, which this writes with `definition`.
+fn with_definition_file(directory: &std::path::Path, definition: &str) -> Document {
+    std::fs::write(directory.join("agent.yaml"), definition).unwrap();
+    let text = include_str!("../../tests/fixtures/config/local.yaml")
+        .replace("v1alpha1", "v1alpha2")
+        .replace(
+            "        name: main\n",
+            "        name: main\n        definitionFile:\n          path: agent.yaml\n",
+        );
+    Document::parse_in(text.as_bytes(), directory).unwrap()
+}
+
+#[test]
+fn the_record_keeps_definition_file_sections_for_operations_without_the_file() {
+    let files = tempfile::tempdir().unwrap();
+    let document = with_definition_file(files.path(), DEFINITION);
+    let mut record = Record::new(document.clone()).unwrap();
+    record.begin_apply(&document, BTreeMap::new());
+    let directory = tempfile::tempdir().unwrap();
+    let store = Store::open(directory.path()).unwrap();
+    store.save(&record).unwrap();
+    // Destroy, export, and recovery compile from the record alone.
+    files.close().unwrap();
+    let loaded = store.load().unwrap().unwrap();
+    assert_eq!(loaded, record);
+    assert_eq!(
+        crate::compile::targets(&loaded.document, &loaded.generations).unwrap(),
+        crate::compile::targets(&document, &record.generations).unwrap()
+    );
+}
+
+#[test]
+fn recovery_refuses_only_a_pending_sandbox_whose_definition_sections_changed() {
+    let files = tempfile::tempdir().unwrap();
+    let document = with_definition_file(files.path(), DEFINITION);
+    let mut record = Record::new(document.clone()).unwrap();
+    let creations = crate::compile::targets(&document, &record.generations)
+        .unwrap()
+        .into_iter()
+        .filter(|target| {
+            ["sandbox", "agent", crate::compile::AGENT_CONFIGURATION]
+                .contains(&target.kind.as_str())
+        })
+        .map(|target| (target.address, target.values))
+        .collect();
+    record.begin_apply(&document, creations);
+    // A comment-only edit holds the same sections.
+    let commented = with_definition_file(files.path(), &format!("# Reviewed.\n{DEFINITION}"));
+    record.validate_pending_intent(&commented).unwrap();
+    let changed =
+        with_definition_file(files.path(), &DEFINITION.replace("[read]", "[read, write]"));
+    let recorded = document.spec.sandboxes["assistant"]
+        .agent
+        .definition
+        .clone()
+        .unwrap();
+    let error = record.validate_pending_intent(&changed).unwrap_err();
+    let Error::DefinitionChanged {
+        sandbox,
+        path,
+        digest,
+    } = &error
+    else {
+        panic!("{error}");
+    };
+    assert_eq!(
+        (sandbox.as_str(), path.as_str(), digest),
+        ("assistant", "agent.yaml", &recorded.digest)
+    );
+    assert!(error.to_string().contains(&recorded.digest), "{error}");
+    // Once the creation finishes, a changed file is an ordinary revision.
+    record.finish_apply();
+    record.validate_pending_intent(&changed).unwrap();
+}

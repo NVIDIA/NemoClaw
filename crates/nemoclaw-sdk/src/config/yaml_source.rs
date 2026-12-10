@@ -5,7 +5,9 @@ use super::{ConfigError, Diagnostic};
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle};
 use std::{collections::BTreeMap, ops::ControlFlow};
 
-pub(super) fn validate_tags(text: &str) -> Result<(), ConfigError> {
+/// Refuse YAML constructs the configuration does not take. `holding` names
+/// what a document must hold, for the message that refuses an empty one.
+pub(super) fn validate_tags(text: &str, holding: &str) -> Result<(), ConfigError> {
     let mut populated = false;
     let mut documents = 0;
     for event in Parser::new_from_str(text) {
@@ -50,9 +52,9 @@ pub(super) fn validate_tags(text: &str) -> Result<(), ConfigError> {
         }
     }
     if !populated {
-        return Err(ConfigError::new(
-            "empty document; provide a NemoClaw configuration",
-        ));
+        return Err(ConfigError::from(format!(
+            "empty document; provide {holding}"
+        )));
     }
     Ok(())
 }

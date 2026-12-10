@@ -61,6 +61,8 @@ mod config_scenarios;
 mod config_schema;
 #[path = "config_validation.rs"]
 mod config_validation;
+#[path = "definition_files.rs"]
+mod definition_files;
 #[path = "deployment.rs"]
 mod deployment;
 #[path = "discovery_graph.rs"]

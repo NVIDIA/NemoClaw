@@ -39,9 +39,9 @@ From the repository root:
 cargo run --locked -p nemoclaw-build -- schema
 ```
 
-The command replaces `schemas/nemoclaw-v1alpha1.schema.json` and `docs/reference/configuration.md` from the compiled SDK.
+The command replaces `schemas/nemoclaw-v1alpha1.schema.json`, `schemas/nemoclaw-agent-v1alpha2.schema.json`, and `docs/reference/configuration.md` from the compiled SDK.
 It contacts no deployment services and creates no runtime resources.
-Review both generated diffs with the source change.
+Review the generated diffs with the source change.
 Generation fails when a public field or object has no description, when a `not` rule's failure could only be reported as the bare keyword, or when a field under `spec` or a sandbox leads to a type but belongs to no reference group.
 The reference groups each type as infrastructure inputs, agent definition, or runtime settings by that first field on the paths that reach it, and lists a type that several groups reach under shared types; add a new field to its group in the [reference generator](../../crates/nemoclaw-build/src/schema/reference.rs).
 
@@ -114,6 +114,6 @@ Review generated changes when updating those dependencies.
 
 The schema's API version identifies the document format; accepted fields can change between source revisions without changing that version.
 Use a schema from the same source revision as the SDK or CLI you run.
-Native bundles carry their matching schema at `schemas/nemoclaw-v1alpha1.schema.json`, covered by the bundle manifest's hash.
+Native bundles carry their matching schemas at `schemas/nemoclaw-v1alpha1.schema.json`, which accepts both API versions, and `schemas/nemoclaw-agent-v1alpha2.schema.json`, for the `NemoClawAgent` files that a `v1alpha2` agent's `definitionFile` names, covered by the bundle manifest's hash.
 The builder generates it from the compiled SDK and checks its source fingerprint before assembling CLI and provider binaries.
 See [bundle construction](../../docs/build-deploy/build.md#building-a-native-bundle) for rebuild and verification behavior.

@@ -77,6 +77,7 @@ impl Document {
         schema::validate_document(self)?;
         let mut errors = Errors::default();
         errors.check("/spec/gateway", self.validate_gateway());
+        errors.check("/spec/sandboxes", self.validate_definition_files());
         errors.check("/spec", self.validate_harness_references());
         errors.check("/spec", self.validate_network_references());
         let selected_providers = errors.check("/spec", self.selected_providers());

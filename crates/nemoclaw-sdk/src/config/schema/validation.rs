@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //! Shared structural contract for authored input and normalized SDK values.
-use crate::config::{API_VERSION, constraints as c};
+use crate::config::{
+    AGENT_KIND, API_VERSION, API_VERSION_V1ALPHA2, API_VERSIONS, SECTIONS, constraints as c,
+};
 use serde_json::{Value, json};
 
 pub(crate) use nemoclaw_runtime::schema::{at, forbid, property};
@@ -34,9 +36,10 @@ fn optional_string(
     );
 }
 pub(super) fn constrain(root: &mut Value, normalized: bool) {
-    property(root, "apiVersion", json!({"const": API_VERSION}));
+    property(root, "apiVersion", json!({"enum": API_VERSIONS}));
     property(root, "kind", json!({"const": c::KIND}));
     let defs = root["$defs"].as_object_mut().unwrap();
+    definition_file(defs);
     for variant in defs["Integration"]["oneOf"]
         .as_array_mut()
         .expect("tagged integration variants")
@@ -484,6 +487,16 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
             "x-nemoclaw-error": format!("a document holds at most {} sandboxes with a Docker or Podman gateway, which runs every sandbox on one host; Kubernetes and OpenShift allow {}", c::HOST_SANDBOXES, c::CLUSTER_SANDBOXES)
         }), false)
     }));
+    root["allOf"]
+        .as_array_mut()
+        .expect("document rules")
+        .push(json!({
+            "if": at("apiVersion", json!({"const": API_VERSION}), true),
+            "then": at("spec/sandboxes/*/agent/definitionFile", json!({
+                "not": {},
+                "x-nemoclaw-error": format!("definitionFile requires apiVersion {API_VERSION_V1ALPHA2}")
+            }), false)
+        }));
     root["x-nemoclaw-parser-checks"] = json!([
         "Document::parse rejects YAML aliases, anchors, merge keys, all explicit tags (including core tags such as !!binary), duplicate keys, multiple documents, and input larger than 1 MiB. It applies the compiled input schema before defaulting; Document::validate applies the normalized schema and semantic checks, including for directly constructed Rust values.",
         "The parser checks the shape of every endpoint URL and the gateway endpoint's transport and address policy; OpenShell checks inference destinations when sandboxes connect. It also checks canonical private IPv4 /24 networks, local engine socket syntax, and publication address/port/network agreement.",
@@ -497,9 +510,42 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
         "Rust resolves inferenceRef from enclosing inferences, preserves declaration scope for nested provider references, and rejects missing names and shadowing. The schema rejects inline/reference ambiguity.",
         "The parser resolves providerRef from enclosing inferenceProviders, rejects shadowing, conflicting selected names, more than 32 providers attached to one sandbox (its inference providers, web search, and api integrations, OpenShell's limit per sandbox), incompatible managed-service combinations, and compares route models and authentication with the selected provider. Provider transport and reference consistency are checked after reference resolution for both inline and shared definitions. Unselected definitions create no resources. Snapshot identity must match the service model.",
         "The parser checks memory threshold ordering and GPU/KV budget relationships; that a recipe's GPU belongs to a hardware profile's GPU family; recipe path safety, byte-length limits, environment-map conflicts, snapshot file uniqueness, directory conflicts, and total-size overflow.",
-        "Schema validation does not observe hardware, image labels, model weights, credentials, ownership, connectivity, or inference readiness. Those checks run during the relevant SDK operation."
+        "Schema validation does not observe hardware, image labels, model weights, credentials, ownership, connectivity, or inference readiness. Those checks run during the relevant SDK operation.",
+        "Only a document read from a file can name a definitionFile. Plan, apply, and compile read each one relative to the document's directory, under the document's YAML restrictions and its own 1 MiB limit, and check it against the agent definition schema; errors name the file and line. A pinned digest must match the file's bytes. The intent record keeps the sections each file held, so destroy and export do not read the file, and finishing an interrupted apply refuses a file whose sections changed for a sandbox that apply had not finished creating."
     ]);
     describe_slug_keys(root);
+}
+
+/// An agent's definitionFile: a relative path and an optional digest, in
+/// place of the sections the file holds.
+fn definition_file(defs: &mut serde_json::Map<String, Value>) {
+    let file = &mut defs["DefinitionFile"];
+    property(
+        file,
+        "path",
+        json!({
+            "pattern": c::RELATIVE_PATH,
+            "x-nemoclaw-error": "definitionFile.path must be relative to the deployment document's directory"
+        }),
+    );
+    property(
+        file,
+        "digest",
+        json!({
+            "pattern": c::SHA256_DIGEST,
+            "x-nemoclaw-error": "definitionFile.digest must be sha256: followed by the 64 lowercase hexadecimal digits of the file's SHA-256"
+        }),
+    );
+    let mut inline = forbid(&SECTIONS);
+    inline["x-nemoclaw-error"] = json!(crate::config::definition_file::INLINE_SECTIONS);
+    defs["Agent"]["dependentSchemas"] = json!({"definitionFile": inline});
+}
+
+/// The agent definition file's own rules: its version, its kind, and the
+/// sections it may hold.
+pub(super) fn constrain_agent(root: &mut Value) {
+    property(root, "apiVersion", json!({"const": API_VERSION_V1ALPHA2}));
+    property(root, "kind", json!({"const": AGENT_KIND}));
 }
 
 /// Say what a definition's name may contain wherever map keys name

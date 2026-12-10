@@ -118,9 +118,18 @@ fn incomplete_manifests_and_escaping_paths_are_rejected() {
 }
 
 #[test]
-fn bundle_requires_the_schema_in_its_integrity_manifest() {
+fn bundle_requires_each_schema_in_its_integrity_manifest() {
+    use crate::config::schema::{AGENT_SCHEMA_PATH, SCHEMA_PATH, agent_schema, input_schema};
+    for (schema, content) in [
+        (SCHEMA_PATH, input_schema()),
+        (AGENT_SCHEMA_PATH, agent_schema()),
+    ] {
+        bundle_requires_the_schema_in_its_integrity_manifest(schema, &content);
+    }
+}
+
+fn bundle_requires_the_schema_in_its_integrity_manifest(schema: &str, content: &serde_json::Value) {
     let directory = tempfile::tempdir().unwrap();
-    let schema = crate::config::schema::SCHEMA_PATH;
     let mut manifest = Manifest {
         version: "0.1.0".into(),
         rust: "1.98.1".into(),
@@ -141,15 +150,11 @@ fn bundle_requires_the_schema_in_its_integrity_manifest() {
     fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
     assert!(
         Bundle::open(directory.path()).is_err(),
-        "schema must be listed"
+        "{schema} must be listed"
     );
     let schema_path = directory.path().join(schema);
     fs::create_dir_all(schema_path.parent().unwrap()).unwrap();
-    fs::write(
-        &schema_path,
-        serde_json::to_vec(&crate::config::schema::input_schema()).unwrap(),
-    )
-    .unwrap();
+    fs::write(&schema_path, serde_json::to_vec(content).unwrap()).unwrap();
     manifest
         .files
         .insert(schema.into(), hash_file(&schema_path).unwrap());
@@ -158,12 +163,12 @@ fn bundle_requires_the_schema_in_its_integrity_manifest() {
     fs::write(&schema_path, b"{}\n").unwrap();
     assert!(
         Bundle::open(directory.path()).is_err(),
-        "changed schema must fail its hash"
+        "changed {schema} must fail its hash"
     );
     fs::remove_file(&schema_path).unwrap();
     assert!(
         Bundle::open(directory.path()).is_err(),
-        "missing schema must fail verification"
+        "missing {schema} must fail verification"
     );
 }
 

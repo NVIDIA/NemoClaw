@@ -25,7 +25,7 @@ serde_json = "1"
 The SDK build also needs the pinned Protocol Buffers compiler and native C toolchain described in the build guide.
 An application outside this workspace resolves its own dependencies and lockfile.
 Keep its SDK checkout, built bundle, and input schema matched.
-The `v1alpha1` API string alone does not establish compatibility.
+The API version string alone does not establish compatibility.
 
 ## Previewing a Deployment
 

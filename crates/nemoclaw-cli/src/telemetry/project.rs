@@ -99,8 +99,7 @@ pub fn config(document: Option<&Document>) -> Config {
         }
         config.mcp_configured |= sandbox
             .agent
-            .mcp
-            .as_ref()
+            .fabric_section("mcp")
             .is_some_and(|mcp| !mcp.is_empty());
     }
     config.web_search = match search.into_iter().collect::<Vec<_>>().as_slice() {

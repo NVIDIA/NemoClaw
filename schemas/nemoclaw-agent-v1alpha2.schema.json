@@ -1,0 +1,64 @@
+{
+  "$comment": "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. SPDX-License-Identifier: Apache-2.0. Generated from the SDK; do not edit.",
+  "$defs": {
+    "AgentSections": {
+      "additionalProperties": false,
+      "description": "The Fabric sections an agent definition holds, which NemoClaw passes to Fabric unchanged.",
+      "properties": {
+        "instructions": {
+          "additionalProperties": true,
+          "description": "Fabric's instructions section, passed to Fabric unchanged: the agent's system prompt and instruction files. Fabric validates it against the selected adapter.",
+          "type": "object"
+        },
+        "mcp": {
+          "additionalProperties": true,
+          "description": "Fabric's MCP section, passed to Fabric unchanged. NemoClaw grants no network access or credentials for the servers it names.",
+          "type": "object"
+        },
+        "skills": {
+          "additionalProperties": true,
+          "description": "Fabric's skills section, passed to Fabric unchanged, such as directories and duplicates. Paths are absolute sandbox paths, which the image or the deployment's mounts supply.",
+          "type": "object"
+        },
+        "tools": {
+          "additionalProperties": true,
+          "description": "Fabric's tools section, passed to Fabric unchanged, such as enabled, blocked, and definitions. Fabric validates tool identifiers against the selected adapter; this does not change OS-level filesystem permissions.",
+          "type": "object"
+        },
+        "workflow": {
+          "additionalProperties": true,
+          "description": "Fabric's workflow section, passed to Fabric unchanged: the registered workflow target the agent runs.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$id": "urn:nemoclaw:agent:v1alpha2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "An agent definition file: the Fabric sections of each agent whose definitionFile names it. It has no metadata; the deployment names the agent.",
+  "properties": {
+    "apiVersion": {
+      "const": "nemoclaw.nvidia.com/v1alpha2",
+      "description": "Configuration API version of the deployments that name the file.",
+      "type": "string"
+    },
+    "kind": {
+      "const": "NemoClawAgent",
+      "description": "Agent definition file kind.",
+      "type": "string"
+    },
+    "spec": {
+      "$ref": "#/$defs/AgentSections",
+      "description": "The agent's Fabric sections. Any other agent field, such as name, inference, or auth, stays in the deployment."
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "spec"
+  ],
+  "title": "NemoClaw agent definition (v1alpha2)",
+  "type": "object"
+}
