@@ -50,6 +50,23 @@ export function relatedArguments(files: string[], extra: string[] = []): string[
   ];
 }
 
+export function changedInputReport(files: string[]) {
+  return {
+    changedInputs: files,
+    mappedTests: [...new Set(files.flatMap(resolveVitestWatchTests))],
+    unmappedOpaqueInputs: files.filter(
+      (file) => /\.(?:py|sh|lock|in|ya?ml)$/.test(file) && !resolveVitestWatchTests(file).length,
+    ),
+    separateQualificationRequired: files
+      .filter((file) => file === "test/helpers/managed-npm-command-proof.mts")
+      .map((file) => ({
+        input: file,
+        workflow: ".github/workflows/managed-images.yaml",
+        reason: "The npm command proof requires real npm and tar; default Vitest does not run it.",
+      })),
+  };
+}
+
 export function main(argv = process.argv.slice(2)): number {
   const baseArguments = argv.filter((arg) => arg.startsWith("--changed="));
   if (baseArguments.length > 1) throw new Error("Expected at most one --changed=BASE");
@@ -61,16 +78,7 @@ export function main(argv = process.argv.slice(2)): number {
     files,
     argv.filter((arg) => !arg.startsWith("--changed=")),
   );
-  const unmapped = files.filter(
-    (file) => /\.(?:py|sh|lock|in|ya?ml)$/.test(file) && !resolveVitestWatchTests(file).length,
-  );
-  console.log(
-    JSON.stringify({
-      changedInputs: files,
-      mappedTests: [...new Set(files.flatMap(resolveVitestWatchTests))],
-      unmappedOpaqueInputs: unmapped,
-    }),
-  );
+  console.log(JSON.stringify(changedInputReport(files)));
   if (!args.length) {
     console.log("No changed inputs; no tests executed.");
     return 0;
