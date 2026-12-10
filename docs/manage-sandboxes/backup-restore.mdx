@@ -127,13 +127,13 @@ Backup refusals include the matched rule or inspection category without printing
 
 <AgentOnly variant="hermes">
 
-If the refusal names a third-party dependency file (such as under `.hermes/lazy-packages`, `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, remove and reinstall the dependency after backup or rebuild, and retry.
+If the refusal names a third-party dependency file (such as under `.hermes/lazy-packages`, `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, record your installed requirements, remove the flagged dependency before retrying backup or rebuild, and reinstall it after backup or rebuild succeeds.
 
 </AgentOnly>
 
 <AgentOnly variant="openclaw">
 
-If the refusal names a third-party dependency file (such as under `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, remove and reinstall the dependency after backup or rebuild, and retry.
+If the refusal names a third-party dependency file (such as under `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, record your installed requirements, remove the flagged dependency before retrying backup or rebuild, and reinstall it after backup or rebuild succeeds.
 
 </AgentOnly>
 

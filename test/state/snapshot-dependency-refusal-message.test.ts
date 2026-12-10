@@ -68,7 +68,7 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       `ghp_${"exampletoken"}`,
     ],
   ])(
-    "reports rule and dependency guidance without leaking matched bytes for %s",
+    "reports rule and ordered dependency guidance without leaking matched bytes for %s",
     (_label, agent, relativePath, content, sensitiveFragment) => {
       const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-dep-refusal-"));
       try {
@@ -88,11 +88,59 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
         expect(backup.error).toContain("credential-bearing or uninspectable content");
         expect(backup.error).toContain(relativePath);
         expect(backup.error).toContain("(rule: credential-fingerprint)");
+        expect(backup.error).toContain("record your installed requirements");
         expect(backup.error).toContain(
-          "remove and reinstall the dependency after backup or rebuild",
+          "remove the flagged dependency before retrying backup or rebuild",
         );
+        expect(backup.error).toContain("reinstall it after backup or rebuild succeeds");
         expect(backup.error).not.toContain(sensitiveFragment);
         expect(fs.readFileSync(path.join(nativeRoot, relativePath), "utf8")).toBe(content);
+        const backupRoot = path.join(TMP_HOME, ".nemoclaw", "rebuild-backups", "alpha");
+        expect(fs.existsSync(backupRoot) ? fs.readdirSync(backupRoot) : []).toEqual([]);
+      } finally {
+        fs.rmSync(fixture, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.each([
+    [
+      "dependency lockfile",
+      "node_modules/example/yarn.lock",
+      `# yarn lockfile v1\n\nexample@1.0.0:\n  version "1.0.0"\n  resolved "https://build-user:ghp_${"abcdef0123456789"}@registry.example.test/example.tgz"\n`,
+      `ghp_${"abcdef0123456789"}`,
+    ],
+    [
+      "dependency package manifest",
+      "node_modules/example/package.json",
+      JSON.stringify({ config: { apiKey: `ghp_${"0123fedcba987654"}` } }),
+      `ghp_${"0123fedcba987654"}`,
+    ],
+  ])(
+    "reports matched rule for structured %s refusals instead of generic credential-content",
+    (_label, relativePath, content, sensitiveFragment) => {
+      const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-struct-dep-refusal-"));
+      try {
+        const nativeRoot = path.join(fixture, "native-home");
+        writeNativeFile(nativeRoot, relativePath, content);
+        writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+        const backup = sandboxState.backupSandboxState("alpha", {
+          nativeStateSource: {
+            root: "/sandbox",
+            directory: nativeRoot,
+            assertCurrent: () => undefined,
+          },
+        });
+
+        expect(backup.success).toBe(false);
+        expect(backup.error).toContain(relativePath);
+        expect(backup.error).toContain("(rule: credential-fingerprint)");
+        expect(backup.error).not.toContain("(rule: credential-content)");
+        expect(backup.error).toContain(
+          "remove the flagged dependency before retrying backup or rebuild",
+        );
+        expect(backup.error).not.toContain(sensitiveFragment);
         const backupRoot = path.join(TMP_HOME, ".nemoclaw", "rebuild-backups", "alpha");
         expect(fs.existsSync(backupRoot) ? fs.readdirSync(backupRoot) : []).toEqual([]);
       } finally {
@@ -122,8 +170,37 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
       expect(backup.error).toContain("./workspace/notes.txt");
       expect(backup.error).toContain("(rule: credential-fingerprint)");
       expect(backup.error).toContain("Move credentials to supported OpenShell credential storage");
-      expect(backup.error).not.toContain("remove and reinstall the dependency");
+      expect(backup.error).not.toContain("remove the flagged dependency");
       expect(backup.error).not.toContain(token);
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
+  it("reports bearer-authorization rule without leaking bearer token values", () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-bearer-refusal-"));
+    try {
+      const nativeRoot = path.join(fixture, "native-home");
+      const token = "opaqueBearerTokenValue1234567890";
+      writeNativeFile(nativeRoot, "workspace/headers.txt", `Authorization: Bearer ${token}\n`);
+      writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: "/sandbox",
+          directory: nativeRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+
+      expect(backup.success).toBe(false);
+      expect(backup.error).toContain("credential-bearing or uninspectable content");
+      expect(backup.error).toContain("./workspace/headers.txt");
+      expect(backup.error).toContain("(rule: bearer-authorization)");
+      expect(backup.error).toContain("Move credentials to supported OpenShell credential storage");
+      expect(backup.error).not.toContain(token);
+      const backupRoot = path.join(TMP_HOME, ".nemoclaw", "rebuild-backups", "alpha");
+      expect(fs.existsSync(backupRoot) ? fs.readdirSync(backupRoot) : []).toEqual([]);
     } finally {
       fs.rmSync(fixture, { recursive: true, force: true });
     }

@@ -1159,30 +1159,46 @@ function structuredContentIsCredentialFree(entry: string, raw: string): boolean 
   return isDeepStrictEqual(stripNativeStructuredCredentials(value, normalized), value);
 }
 
-function dependencyPackageManifestIsCredentialFree(raw: string): boolean {
+function dependencyPackageManifestDiagnostic(raw: string): NativeScanDiagnostic | null {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
-    return false;
+    return { kind: "archive-inspection" };
   }
-  if (!isConfigValue(value)) return false;
-  const inspect = (candidate: unknown, parentField?: string): boolean => {
+  if (!isConfigValue(value)) return { kind: "archive-inspection" };
+  const inspect = (candidate: unknown, parentField?: string): CredentialFindingRule | null => {
     if (typeof candidate === "string") {
-      return (
-        !dependencyStringContainsCredential(candidate) &&
-        (!parentField ||
-          !isDependencyCredentialField(parentField) ||
-          !valueLooksLikeSecret(candidate))
-      );
+      const directRule = dependencyStringCredentialRule(candidate);
+      if (directRule) return directRule;
+      if (
+        parentField &&
+        isDependencyCredentialField(parentField) &&
+        valueLooksLikeSecret(candidate)
+      ) {
+        return (
+          credentialFindingRule(candidate, { opaqueAssignments: false }) ?? "credential-assignment"
+        );
+      }
+      return null;
     }
-    if (Array.isArray(candidate)) return candidate.every((child) => inspect(child));
+    if (Array.isArray(candidate)) {
+      for (const child of candidate) {
+        const rule = inspect(child);
+        if (rule) return rule;
+      }
+      return null;
+    }
     if (candidate && typeof candidate === "object") {
-      return Object.entries(candidate).every(([key, child]) => inspect(child, key));
+      for (const [key, child] of Object.entries(candidate)) {
+        const rule = inspect(child, key);
+        if (rule) return rule;
+      }
     }
-    return true;
+    return null;
   };
-  return inspect(value);
+  const rule = inspect(value);
+  return rule ? { kind: "credential-content", finding: { rule } } : null;
 }
 
 type ExtractedNativeCredentialCandidate =
@@ -1232,19 +1248,26 @@ function isDependencyCredentialField(key: string): boolean {
   return normalized.toLowerCase() === "auth" || isCredentialField(normalized);
 }
 
-function dependencyStringContainsCredential(value: string): boolean {
+function dependencyStringCredentialRule(value: string): CredentialFindingRule | null {
   const candidates = value.match(/https?:\/\/[^\s"'<>]+/gu) ?? [];
   let nonUrlContent = value;
   for (const candidate of candidates) {
     try {
       const url = new URL(candidate);
-      if (
-        url.password ||
-        (url.username && textContainsHighConfidenceCredential(decodeURIComponent(url.username)))
-      )
-        return true;
+      if (url.password) {
+        return textContainsHighConfidenceCredential(decodeURIComponent(url.password))
+          ? "credential-fingerprint"
+          : "credential-assignment";
+      }
+      if (url.username && textContainsHighConfidenceCredential(decodeURIComponent(url.username))) {
+        return "credential-fingerprint";
+      }
       for (const [key, queryValue] of url.searchParams) {
-        if (queryValue && isDependencyCredentialField(key)) return true;
+        if (queryValue && isDependencyCredentialField(key)) {
+          return textContainsHighConfidenceCredential(queryValue)
+            ? "credential-fingerprint"
+            : "credential-assignment";
+        }
       }
       nonUrlContent = nonUrlContent.replace(candidate, "");
     } catch {
@@ -1252,13 +1275,22 @@ function dependencyStringContainsCredential(value: string): boolean {
       // detector below still rejects high-confidence credential material.
     }
   }
-  return textContainsHighConfidenceCredential(nonUrlContent);
+  return textContainsHighConfidenceCredential(nonUrlContent) ? "credential-fingerprint" : null;
 }
 
-function dependencyValueContainsCredential(value: unknown, parentField?: string): boolean {
-  if (typeof value === "string") return dependencyStringContainsCredential(value);
-  if (Array.isArray(value)) return value.some((entry) => dependencyValueContainsCredential(entry));
-  if (value === null || typeof value !== "object") return false;
+function dependencyValueCredentialRule(
+  value: unknown,
+  parentField?: string,
+): CredentialFindingRule | null {
+  if (typeof value === "string") return dependencyStringCredentialRule(value);
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const rule = dependencyValueCredentialRule(entry);
+      if (rule) return rule;
+    }
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
 
   const keysAreDependencyNames =
     parentField !== undefined && DEPENDENCY_NAME_MAP_FIELDS.has(parentField);
@@ -1270,45 +1302,57 @@ function dependencyValueContainsCredential(value: unknown, parentField?: string)
       child !== undefined &&
       child !== ""
     ) {
-      return true;
+      return typeof child === "string"
+        ? (credentialFindingRule(child, { opaqueAssignments: false }) ?? "credential-assignment")
+        : "credential-assignment";
     }
-    if (dependencyValueContainsCredential(child, key)) return true;
+    const nested = dependencyValueCredentialRule(child, key);
+    if (nested) return nested;
   }
-  return false;
+  return null;
 }
 
-function yarnV1LockfileContainsCredentialOrIsMalformed(raw: string): boolean {
-  if (raw.includes("\uFFFD") || !/^# yarn lockfile v1\r?$/mu.test(raw)) return true;
+function yarnV1LockfileDiagnostic(raw: string): NativeScanDiagnostic | null {
+  if (raw.includes("\uFFFD") || !/^# yarn lockfile v1\r?$/mu.test(raw)) {
+    return { kind: "archive-inspection" };
+  }
   let selectorSeen = false;
   for (const line of raw.split(/\r?\n/u)) {
     if (!line.trim() || line.startsWith("#")) continue;
     if (!/^\s/u.test(line)) {
-      if (!line.endsWith(":")) return true;
+      if (!line.endsWith(":")) return { kind: "archive-inspection" };
       selectorSeen = true;
       continue;
     }
-    if (!selectorSeen || /\t/u.test(line)) return true;
+    if (!selectorSeen || /\t/u.test(line)) return { kind: "archive-inspection" };
     const property = /^ {2}([A-Za-z_][A-Za-z0-9_-]*)(?::|\s+)(.*)$/u.exec(line);
     if (property) {
-      if (isDependencyCredentialField(property[1]!) && property[2]!.trim()) return true;
+      if (isDependencyCredentialField(property[1]!) && property[2]!.trim()) {
+        const rule =
+          credentialFindingRule(property[2]!, { opaqueAssignments: false }) ??
+          "credential-assignment";
+        return { kind: "credential-content", finding: { rule } };
+      }
       continue;
     }
     if (/^ {4,}(?:"[^"]+"|'[^']+'|\S+)\s+(?:"[^"]*"|'[^']*'|\S+)$/u.test(line)) continue;
-    return true;
+    return { kind: "archive-inspection" };
   }
-  return !selectorSeen;
+  return selectorSeen ? null : { kind: "archive-inspection" };
 }
 
-function dependencyLockfileContainsCredential(name: string, raw: string): boolean {
-  if (dependencyStringContainsCredential(raw)) return true;
+function dependencyLockfileDiagnostic(name: string, raw: string): NativeScanDiagnostic | null {
+  const rawRule = dependencyStringCredentialRule(raw);
+  if (rawRule) return { kind: "credential-content", finding: { rule: rawRule } };
   try {
     const parsed: unknown = name.endsWith(".json") ? JSON.parse(raw) : parseYaml(raw);
-    return dependencyValueContainsCredential(parsed);
+    const rule = dependencyValueCredentialRule(parsed);
+    return rule ? { kind: "credential-content", finding: { rule } } : null;
   } catch {
-    if (name === "yarn.lock") return yarnV1LockfileContainsCredentialOrIsMalformed(raw);
+    if (name === "yarn.lock") return yarnV1LockfileDiagnostic(raw);
     // A recognized lockfile must be structurally inspectable before its opaque
     // contents can cross the host-side persistence boundary.
-    return true;
+    return { kind: "archive-inspection" };
   }
 }
 
@@ -2223,7 +2267,7 @@ function formatNativeArchiveRefusal(entry: string, diagnostic: NativeScanDiagnos
   if (diagnostic.kind === "credential-content") {
     const rule = diagnostic.finding?.rule ?? "credential-content";
     if (isNativeDependencyTreeEntry(entry)) {
-      return `${base} (rule: ${rule}) Installed third-party dependency files such as package metadata or documentation can match a token pattern. Confirm no credentials are stored there, remove and reinstall the dependency after backup or rebuild, or move real credentials to supported OpenShell credential storage and retry.`;
+      return `${base} (rule: ${rule}) Installed third-party dependency files such as package metadata or documentation can match a token pattern. Confirm no credentials are stored there, record your installed requirements, remove the flagged dependency before retrying backup or rebuild, and reinstall it after backup or rebuild succeeds; otherwise move real credentials to supported OpenShell credential storage and retry.`;
     }
     return `${base} (rule: ${rule}) Move credentials to supported OpenShell credential storage and retry.`;
   }
@@ -2457,14 +2501,25 @@ function nativeArchiveCredentialViolation(
         continue;
       }
       const raw = extractedCandidate.content.toString("utf8");
+      if (candidate.isLockfile) {
+        const diagnostic = dependencyLockfileDiagnostic(candidate.fileName, raw);
+        if (diagnostic) {
+          reportDiagnostic(diagnostic);
+          return candidate.entry;
+        }
+        continue;
+      }
+      if (candidate.isDependencyPackage) {
+        const diagnostic = dependencyPackageManifestDiagnostic(raw);
+        if (diagnostic) {
+          reportDiagnostic(diagnostic);
+          return candidate.entry;
+        }
+        continue;
+      }
       if (
-        (candidate.isLockfile && dependencyLockfileContainsCredential(candidate.fileName, raw)) ||
-        (candidate.isDependencyPackage && !dependencyPackageManifestIsCredentialFree(raw)) ||
-        (!candidate.isLockfile && candidate.isEnv && sanitizeEnvFileContent(raw) !== raw) ||
-        (!candidate.isLockfile &&
-          !candidate.isDependencyPackage &&
-          !candidate.isEnv &&
-          !structuredContentIsCredentialFree(candidate.entry, raw))
+        (candidate.isEnv && sanitizeEnvFileContent(raw) !== raw) ||
+        (!candidate.isEnv && !structuredContentIsCredentialFree(candidate.entry, raw))
       ) {
         reportDiagnostic({ kind: "credential-content" });
         return candidate.entry;
