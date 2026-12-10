@@ -147,9 +147,10 @@ jobs:
              elif ($cancelled | length) > 0 or $other > 0 or $conclusion != "success" then "E2E incomplete"
              elif $passed == 0 then "No E2E jobs ran"
              else "E2E passed" end) as $status |
-            (if $status == "E2E passed" then {color: "#76b900", emoji: ":large_green_circle:", style: "primary"}
-             elif ($status | endswith("failed")) then {color: "#e52020", emoji: ":red_circle:", style: "danger"}
-             else {color: "#ef9100", emoji: ":large_yellow_circle:"} end) as $tone |
+            (if $status == "E2E passed" then {color: "#76b900", emoji: ":white_check_mark:", style: "primary"}
+             elif ($status | endswith("failed")) then {color: "#e52020", emoji: ":x:", style: "danger"}
+             elif $status == "Run cancelled" then {color: "#ef9100", emoji: ":no_entry_sign:"}
+             else {color: "#ef9100", emoji: ":warning:"} end) as $tone |
             "\($tone.emoji) *\($status) on \($branch | slack)* · Run #\($number) · `\($sha[:7])`" as $headline |
             (($message | split("\n"))[0] // "" | sub("^\\s+"; "") | sub("\\s+$"; "") |
               if length > 100 then .[:99] + "…" else . end) as $title |
