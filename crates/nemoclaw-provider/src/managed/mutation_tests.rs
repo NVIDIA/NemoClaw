@@ -276,15 +276,11 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
     let fixtures: Vec<Value> = serde_json::from_str(include_str!("reference.json")).unwrap();
     let data = &fixtures[0];
     let spec: Spec = serde_json::from_str(data["spec"].as_str().unwrap()).unwrap();
-    let launch = serde_json::to_value(
-        spec.container("/var/lib/docker/volumes/fixture/_data")
-            .unwrap(),
-    )
-    .unwrap();
+    let launch = serde_json::to_value(spec.container(GATEWAY_DATA_PATH).unwrap()).unwrap();
     let mut config = launch.clone();
     config.as_object_mut().unwrap().remove("HostConfig");
     config.as_object_mut().unwrap().remove("NetworkingConfig");
-    let container = json!({"Id":"container","Name":format!("/{}",spec.name),"Image":"sha256:runtime","Config":config,"HostConfig":launch["HostConfig"],"NetworkSettings":{"Networks":{spec.network():{"IPAddress":spec.gateway_address().unwrap()}}},"State":{"Running":false,"StartedAt":"2026-09-14T00:00:00Z"},"Mounts":[{"Type":"volume","Name":spec.volume(),"Destination":"/var/lib/docker/volumes/fixture/_data","RW":true},{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":true}]});
+    let container = json!({"Id":"container","Name":format!("/{}",spec.name),"Image":"sha256:runtime","Config":config,"HostConfig":launch["HostConfig"],"NetworkSettings":{"Networks":{spec.network():{"IPAddress":spec.gateway_address().unwrap()}}},"State":{"Running":false,"StartedAt":"2026-09-14T00:00:00Z"},"Mounts":[{"Type":"volume","Name":spec.volume(),"Destination":GATEWAY_DATA_PATH,"RW":true},{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":true}]});
     let volume = json!({"Name":spec.volume(),"Driver":"local","Scope":"local","Mountpoint":"/var/lib/docker/volumes/fixture/_data","CreatedAt":"2026-09-14T00:00:00Z","Labels":spec.labels().unwrap(),"Options":{}});
     let network = json!({"Id":"network","Name":spec.network(),"Driver":"bridge","Internal":false,"EnableIPv6":false,"Labels":spec.labels().unwrap(),"IPAM":{"Driver":"default","Config":[{"Subnet":spec.gateway.network_cidr(),"Gateway":spec.gateway.bridge().unwrap()}]}});
     let state = Arc::new(Mutex::new(State {
@@ -297,9 +293,7 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
     let shared = state.clone();
     let required_labels = std::collections::HashMap::<String, String>::new();
     let template = container.clone();
-    let gateway_config = spec
-        .gateway_config("/var/lib/docker/volumes/fixture/_data")
-        .unwrap();
+    let gateway_config = spec.gateway_config(GATEWAY_DATA_PATH).unwrap();
     let gateway_config_text = gateway_config.clone();
     let fixture=Fixture::engine(move |request|{
         let mut state=shared.lock().unwrap();
@@ -356,7 +350,7 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
     let (starts, path, name, content) = written(0);
     assert_eq!(starts, 0);
     assert!(path.contains("/containers/container/archive?"), "{path}");
-    assert!(path.contains("_data"), "{path}");
+    assert!(path.contains("path=%2Fdata"), "{path}");
     assert_eq!(name, "gateway.toml");
     assert_eq!(content, gateway_config_text);
     engine.observe_gateway(&spec, &first.id).await.unwrap();
