@@ -3,6 +3,8 @@
 //! The openshell provider's contract fixtures are the OpenShell resources the
 //! SDK compiles for each example with an external gateway. This test fails
 //! when they differ; set NEMOCLAW_REGENERATE_FIXTURES=1 to rewrite them.
+//! Fixture basenames must be ASCII and unique ignoring case so they stay
+//! distinct on case-insensitive and Unicode-normalizing filesystems.
 
 use nemoclaw_sdk::{compile, config::Document};
 use serde_json::{Map, Value, json};
@@ -191,6 +193,11 @@ fn finds_nested_yaml_without_following_directory_links() {
 
 fn insert_fixture(expected: &mut BTreeMap<String, String>, path: &Path, fixture: String) {
     let name = path.file_stem().unwrap().to_str().unwrap();
+    assert!(
+        name.is_ascii(),
+        "contract fixture name must be ASCII: {}",
+        path.display()
+    );
     let name = format!("{name}.tf.json");
     // These names share an output directory on case-insensitive filesystems.
     assert!(
@@ -218,6 +225,27 @@ fn rejects_fixture_names_that_differ_only_in_ascii_case() {
     let mut expected = BTreeMap::new();
     for path in ["agents/example.yaml", "features/nested/EXAMPLE.yaml"] {
         insert_fixture(&mut expected, Path::new(path), String::new());
+    }
+}
+
+#[test]
+fn rejects_non_ascii_fixture_names_without_changing_existing_fixtures() {
+    let original = BTreeMap::from([("existing.tf.json".into(), "original".into())]);
+    for path in [
+        "agents/Äpfel.yaml",
+        "features/nested/äpfel.yaml",
+        "agents/caf\u{e9}.yaml",
+        "features/nested/cafe\u{301}.yaml",
+    ] {
+        let mut expected = original.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            insert_fixture(&mut expected, Path::new(path), String::new());
+        }));
+        assert!(
+            result.is_err(),
+            "non-ASCII fixture name was accepted: {path}"
+        );
+        assert_eq!(expected, original);
     }
 }
 
