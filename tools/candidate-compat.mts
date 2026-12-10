@@ -15,7 +15,7 @@ export type Artifact = {
   digestAlgorithm: "sha256";
   kind: "archive";
   name: string;
-  role: "cli" | "gateway" | "sandbox";
+  role: "cli" | "gateway" | "sandbox" | "driver-docker" | "driver-podman" | "driver-vm";
   url: string;
 };
 
@@ -175,6 +175,24 @@ function artifact(input: Artifact, expectedPathPrefix: string): Artifact {
   return { ...input, url: url.href };
 }
 
+/** Keep receipt parsing and downloaded artifacts on the same release layout. */
+function openShellAssets(version: string): Array<{ name: string; role: Artifact["role"] }> {
+  const sandboxLibc = version === "0.0.116" || !version.startsWith("0.0.") ? "musl" : "gnu";
+  const core: Array<{ name: string; role: Artifact["role"] }> = [
+    { name: "openshell-x86_64-unknown-linux-musl.tar.gz", role: "cli" },
+    { name: "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz", role: "gateway" },
+    { name: `openshell-sandbox-x86_64-unknown-linux-${sandboxLibc}.tar.gz`, role: "sandbox" },
+  ];
+  if (version !== "0.1.11" && version !== "0.1.12") return core;
+  return [
+    ...core,
+    ...(["driver-docker", "driver-podman", "driver-vm"] as const).map((role) => ({
+      name: `openshell-${role}-x86_64-unknown-linux-gnu.tar.gz`,
+      role,
+    })),
+  ];
+}
+
 async function resolveOpenShell(
   candidate: string,
   fetcher: FetchLike,
@@ -185,7 +203,7 @@ async function resolveOpenShell(
   const metadata = record(
     await fetchJson(
       fetcher,
-      `https://api.github.com/repos/NVIDIA/OpenShell/releases/tags/${tag}`,
+      `https://api.github.com/repos/ai-openshell/openshell/releases/tags/${tag}`,
       token,
     ),
     "OpenShell release",
@@ -195,20 +213,7 @@ async function resolveOpenShell(
     throw new Error("OpenShell release tag does not match the requested candidate");
   }
   if (!Array.isArray(metadata.assets)) throw new Error("OpenShell release assets must be an array");
-  const requiredAssets = [
-    {
-      name: "openshell-x86_64-unknown-linux-musl.tar.gz",
-      role: "cli" as const,
-    },
-    {
-      name: "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz",
-      role: "gateway" as const,
-    },
-    {
-      name: "openshell-sandbox-x86_64-unknown-linux-gnu.tar.gz",
-      role: "sandbox" as const,
-    },
-  ];
+  const requiredAssets = openShellAssets(version);
   const releaseAssets = metadata.assets.map((item) => record(item, "OpenShell asset"));
   const artifacts = requiredAssets.map(({ name, role }) => {
     const assetMetadata = releaseAssets.find((item) => item.name === name);
@@ -226,13 +231,13 @@ async function resolveOpenShell(
         role,
         url: stringField(assetMetadata, "browser_download_url", `OpenShell asset ${name}`),
       },
-      `/NVIDIA/OpenShell/releases/download/${tag}/`,
+      `/ai-openshell/openshell/releases/download/${tag}/`,
     );
   });
   return {
     artifacts,
     component: "openshell",
-    officialSource: `github:NVIDIA/OpenShell:release:${String(metadata.id)}`,
+    officialSource: `github:ai-openshell/openshell:release:${String(metadata.id)}`,
     requestedCandidate: candidate,
     resolvedCandidate: version,
   };
@@ -261,7 +266,12 @@ export async function resolveCandidate(input: {
   };
 }
 
-function parseArtifact(value: unknown, resolvedCandidate: string, index: number): Artifact {
+function parseArtifact(
+  value: unknown,
+  resolvedCandidate: string,
+  index: number,
+  sourceRepository: string,
+): Artifact {
   const input = record(value, `candidate artifact ${index}`);
   const digestAlgorithm = stringField(input, "digestAlgorithm", `candidate artifact ${index}`);
   if (digestAlgorithm !== "sha256") {
@@ -276,20 +286,7 @@ function parseArtifact(value: unknown, resolvedCandidate: string, index: number)
     throw new Error(`candidate artifact ${index} has an unsafe name`);
   }
 
-  const expected = [
-    {
-      name: "openshell-x86_64-unknown-linux-musl.tar.gz",
-      role: "cli" as const,
-    },
-    {
-      name: "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz",
-      role: "gateway" as const,
-    },
-    {
-      name: "openshell-sandbox-x86_64-unknown-linux-gnu.tar.gz",
-      role: "sandbox" as const,
-    },
-  ][index];
+  const expected = openShellAssets(resolvedCandidate)[index];
   if (!expected || name !== expected.name || input.role !== expected.role) {
     throw new Error(`candidate artifact ${index} does not match the resolved component`);
   }
@@ -302,7 +299,7 @@ function parseArtifact(value: unknown, resolvedCandidate: string, index: number)
       role: expected.role,
       url: stringField(input, "url", `candidate artifact ${index}`),
     },
-    `/NVIDIA/OpenShell/releases/download/v${resolvedCandidate}/`,
+    `/${sourceRepository}/releases/download/v${resolvedCandidate}/`,
   );
 }
 
@@ -331,18 +328,19 @@ export function parseCandidateReceipt(
   if (!FULL_SHA.test(nemoclawSha)) throw new Error("candidate receipt has an invalid NemoClaw SHA");
   if (!Array.isArray(input.artifacts))
     throw new Error("candidate receipt artifacts must be an array");
-  const expectedArtifactCount = 3;
+  const expectedArtifactCount = openShellAssets(resolvedCandidate).length;
   if (input.artifacts.length !== expectedArtifactCount) {
     throw new Error(`candidate receipt for ${component} has an invalid artifact count`);
   }
-  const artifacts = input.artifacts.map((item, index) =>
-    parseArtifact(item, resolvedCandidate, index),
-  );
   const officialSource = stringField(input, "officialSource", "candidate receipt");
-  const sourcePattern = /^github:NVIDIA\/OpenShell:release:[1-9][0-9]*$/u;
-  if (!sourcePattern.test(officialSource)) {
+  const sourcePattern = /^github:(NVIDIA\/OpenShell|ai-openshell\/openshell):release:[1-9][0-9]*$/u;
+  const source = sourcePattern.exec(officialSource);
+  if (!source) {
     throw new Error("candidate receipt has an invalid official source");
   }
+  const artifacts = input.artifacts.map((item, index) =>
+    parseArtifact(item, resolvedCandidate, index, source[1]!),
+  );
   if (input.resolvedCommit !== undefined) {
     throw new Error("candidate receipt has an invalid resolved commit");
   }
@@ -604,6 +602,9 @@ const ROLE_BINARY: Record<Artifact["role"], string> = {
   cli: "openshell",
   gateway: "openshell-gateway",
   sandbox: "openshell-sandbox",
+  "driver-docker": "openshell-driver-docker",
+  "driver-podman": "openshell-driver-podman",
+  "driver-vm": "openshell-driver-vm",
 };
 
 const INSTALLER_FEATURE_MARKERS = [
@@ -661,7 +662,10 @@ export function verifyCandidateInvocations(input: {
         role: fields[0],
       };
     });
-  const requiredRoles = input.lane === "installer" ? ["cli", "gateway", "sandbox"] : ["gateway"];
+  const requiredRoles =
+    input.lane === "installer"
+      ? openShellAssets(input.receipt.resolvedCandidate).map(({ role }) => role)
+      : ["gateway"];
   if (input.lane !== "installer" && input.lane !== "live:openshell-gateway-auth-contract") {
     throw new Error(`unsupported candidate-aware lane: ${input.lane}`);
   }
