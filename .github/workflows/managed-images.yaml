@@ -65,6 +65,7 @@ on:
       - "test/helpers/archive-proof-npm.mts"
       - "test/helpers/backup-archive-fixture.ts"
       - "test/helpers/managed-*-archive-proof.mts"
+      - "test/helpers/managed-npm-command-proof.mts"
       - "test/helpers/openclaw-real-agent-reload-proof.ts"
       - "test/helpers/openclaw-real-legacy-migration-proof.ts"
       - "test/helpers/openclaw-real-worker-directory.ts"

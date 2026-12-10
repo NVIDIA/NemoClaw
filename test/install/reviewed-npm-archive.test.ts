@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   packReviewedNpmArchive,
   type ReviewedNpmArchiveRequest,
@@ -17,7 +18,7 @@ import {
   verifyReviewedNpmMetadata,
 } from "../../scripts/lib/reviewed-npm-archive.mts";
 
-const INTEGRITY = `sha512-${"a".repeat(88)}`;
+const INTEGRITY = `sha512-${createHash("sha512").update("reviewed bytes").digest("base64")}`;
 const PACKAGE_SPEC = "@example/reviewed@1.2.3";
 const TARBALL_URL = "https://registry.npmjs.org/@example/reviewed/-/reviewed-1.2.3.tgz";
 const CACHE_PACKAGE_SPEC = "@example/cache-one@1.0.0";
@@ -118,7 +119,7 @@ function cachedArchivePackResponse(
       ? mutation.filename
       : `${reviewed.packageSpec.replaceAll(/[^0-9A-Za-z.-]/g, "-")}.tgz`;
   !filename.includes("/") && !filename.includes("\\")
-    ? fs.writeFileSync(path.join(destination, filename), "reviewed cache bytes")
+    ? fs.writeFileSync(path.join(destination, filename), "reviewed bytes")
     : undefined;
   return JSON.stringify([
     {
@@ -132,6 +133,7 @@ function cachedArchivePackResponse(
 }
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -203,6 +205,77 @@ describe("reviewed npm archive", () => {
     expect(archive.archivePath).toBe(path.join(archive.rootDirectory, "reviewed-1.2.3.tgz"));
     removeReviewedNpmArchive(archive);
   });
+
+  it("binds the committed integrity to the parser even when the caller supplies a different pin", () => {
+    const calls: Array<{ args: readonly string[]; request: ReviewedNpmArchiveRequest }> = [];
+    const reviewed = request();
+    const archive = packReviewedNpmArchive(
+      { ...reviewed, env: { NEMOCLAW_REVIEWED_NPM_INTEGRITY: "untrusted" } },
+      cachedArchiveRunner(calls),
+    );
+    expect(calls.at(-1)?.request.env?.NEMOCLAW_REVIEWED_NPM_INTEGRITY).toBe(
+      reviewed.expectedIntegrity,
+    );
+    removeReviewedNpmArchive(archive);
+  });
+
+  it.skipIf(process.platform === "win32").each(["filtered", "inherited"])(
+    "preserves the %s environment through metadata and pack child processes",
+    (mode) => {
+      vi.stubEnv("GH_TOKEN", "sentinel-filtered-gh-token");
+      vi.stubEnv("GITHUB_TOKEN", "sentinel-filtered-github-token");
+      vi.stubEnv("REVIEWED_NPM_TEST_INHERITED", "inherited-marker");
+      vi.stubEnv("NEMOCLAW_REVIEWED_NPM_INTEGRITY", undefined);
+      const reviewed = request();
+      const root = reviewed.tempDirectory as string;
+      const capture = path.join(root, "environment.jsonl");
+      const executable = path.join(root, "npm-probe");
+      fs.writeFileSync(
+        executable,
+        `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(capture)}, JSON.stringify({
+  command: args[0],
+  githubToken: Object.hasOwn(process.env, "GITHUB_TOKEN"),
+  ghToken: Object.hasOwn(process.env, "GH_TOKEN"),
+  inherited: process.env.REVIEWED_NPM_TEST_INHERITED ?? null,
+  pin: process.env.NEMOCLAW_REVIEWED_NPM_INTEGRITY ?? null,
+}) + "\\n");
+if (args[0] === "view") {
+  console.log(args[2] === "dist.integrity" ? ${JSON.stringify(INTEGRITY)} : ${JSON.stringify(TARBALL_URL)});
+} else {
+  const destination = args[args.indexOf("--pack-destination") + 1];
+  fs.writeFileSync(path.join(destination, "reviewed.tgz"), "reviewed bytes");
+  console.log(JSON.stringify([{ filename: "reviewed.tgz", integrity: ${JSON.stringify(INTEGRITY)} }]));
+}
+`,
+        { mode: 0o700 },
+      );
+      const archive = packReviewedNpmArchive({
+        ...reviewed,
+        npmExecutable: executable,
+        ...(mode === "filtered" ? { env: { PATH: process.env.PATH } } : {}),
+      });
+      const observations = fs
+        .readFileSync(capture, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(observations).toEqual(
+        ["view", "view", "pack"].map((command) => ({
+          command,
+          githubToken: mode === "inherited",
+          ghToken: mode === "inherited",
+          inherited: mode === "inherited" ? "inherited-marker" : null,
+          pin: command === "pack" ? INTEGRITY : null,
+        })),
+      );
+      removeReviewedNpmArchive(archive);
+      expect(fs.existsSync(archive.rootDirectory)).toBe(false);
+    },
+  );
 
   it("rejects npm 12 pack JSON containing more than one result", () => {
     expect(() =>

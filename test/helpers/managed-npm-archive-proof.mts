@@ -13,6 +13,7 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import { findPackageJSON } from "node:module";
 import { archive, linkDepthEntries, rawEntry, record } from "./backup-archive-fixture.ts";
+import { verifyManagedNpmCommands } from "./managed-npm-command-proof.mts";
 
 const npmRoot = path.resolve(process.argv[2]!);
 const load = async (filename: string) =>
@@ -403,6 +404,7 @@ try {
   );
   assert.equal(await fs.readFile(remoteHeader, "utf8"), "#define REMOTE 1\n");
   assert.equal(checksumRequests - requestsBefore, 2, "one checksum request per concurrent install");
+  await verifyManagedNpmCommands(npmRoot, scratch);
   assert.equal(
     (await fs.readdir(scratch)).some(
       (name) =>
