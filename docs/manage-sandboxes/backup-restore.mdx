@@ -82,7 +82,7 @@ Partial damage, other providers, missing bindings, and ambiguous routes remain r
 
 Before recovery, update NemoClaw and use its matching managed Hermes image.
 Both the CLI and image must contain the recovery change; an older or custom image is not qualified for this path.
-Rebuild replaces the sandbox and transfers its sanitized native home, including recoverable user settings, Discord configuration, and `workspace/.cache`, while excluding Hermes' top-level `/sandbox/.cache` directory. Save any needed files under `/sandbox/.cache` before running `$$nemoclaw <sandbox-name> rebuild`.
+Rebuild replaces the sandbox and transfers its sanitized native home, including recoverable user settings, Discord configuration, and `workspace/.cache`, while excluding Hermes' top-level `/sandbox/.cache` directory. Move any needed files out of `/sandbox/.cache` to a persisted path such as `workspace/`, or download them to the host, before running `$$nemoclaw <sandbox-name> rebuild`.
 Keep any existing failure backup until recovery is verified.
 
 ```bash
