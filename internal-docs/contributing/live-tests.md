@@ -207,11 +207,12 @@ Before Spark dispatch, complete the capacity checks in [#13934](https://github.c
 
 On controller-managed GB300 (`gb300-`), DGX Spark (`gb10-`), and RTX Spark
 (`rtx-spark-`) runners, the connectivity workflow also checks Linux ARM64
-identity and invokes Rust, Cargo, the C compiler, make, pkg-config, protoc, Git,
-Python, Docker, and Buildx from the Actions job environment. GB300 and DGX Spark
-require native Linux; RTX Spark requires a WSL2 kernel. The shared checks apply
-to unique-label and shared-label dispatches, install nothing, and fail the job
-when identity or a required tool is unavailable. GPU execution requires
+identity and invokes the C compiler, make, jq, Python, Docker, and Buildx from
+the Actions job environment. GB300 and DGX Spark require native Linux; RTX Spark
+requires a WSL2 kernel. The shared checks apply to unique-label and shared-label
+dispatches, install nothing, and fail the job when identity or a required host
+tool is unavailable. Rust/Cargo and protoc belong to the repository's existing
+CI setup and are not required before that setup runs. GPU execution requires
 separate evidence.
 
 The shared HCL workflow downloads CI / Bundle's Linux ARM64 bundle, test executable, and images on the selected host, or pulls a v1 commit's pushed images when no image input changed since, and binds its existing GTC example to them, a fresh UID, state, and nonoverlapping subnet:

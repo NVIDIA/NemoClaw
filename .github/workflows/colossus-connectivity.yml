@@ -54,7 +54,7 @@ jobs:
             *) echo 'Unrecognized managed runner' >&2; exit 1 ;;
           esac
           printf 'Managed runner: Linux aarch64, kernel %s\n' "$kernel"
-          for tool in rustc cargo cc make pkg-config protoc git python3 docker; do
+          for tool in cc make jq python3 docker; do
             command -v "$tool" > /dev/null
             "$tool" --version
           done
