@@ -914,6 +914,18 @@ describe("E2E workflow plan", () => {
     );
   });
 
+  it("selects the Hermes reference target when its terminal proof helper changes", () => {
+    const changedFiles = ["test/e2e/live/hermes-reference-proof.ts"];
+    const plan = buildE2eWorkflowPlan({}, { changedFiles });
+
+    expect(catalogueTargetsForChangedFiles(changedFiles).map((target) => target.id)).toEqual([
+      "common-egress-agent-hermes-open-reference",
+    ]);
+    expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toContain(
+      "common-egress-agent-hermes-open-reference",
+    );
+  });
+
   it("maps the trusted main Personal stock selector to the candidate public-fetch target", () => {
     const legacyId = "common-egress-agent-openclaw-personal-stock-price";
     const canonicalId = "common-egress-agent-openclaw-personal-public-fetch";

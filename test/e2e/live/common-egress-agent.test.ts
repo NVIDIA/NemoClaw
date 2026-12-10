@@ -1,6 +1,14 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { randomUUID } from "node:crypto";
+import {
+  HERMES_REFERENCE_COMMAND,
+  buildHermesReferenceRequest,
+  parseHermesReferenceProof,
+  type HermesReferenceProof,
+} from "./hermes-reference-proof.ts";
+
 import { skipUnavailableCommonEgressProvider } from "./common-egress-onboard-skip.ts";
 
 import { approveOpenClawAdminScope } from "./openclaw-admin-scope.ts";
@@ -483,17 +491,8 @@ async function addPolicyPreset(
 }
 
 function buildHermesReferencePrompt(): string {
-  return String.raw`Use your terminal tool to run this Python check exactly once:
-python3 - <<'PY'
-import json
-import urllib.request
-
-url = "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json"
-with urllib.request.urlopen(url, timeout=20) as response:
-    doc = json.load(response)
-ok = doc.get("success") == 1 and doc.get("entities", {}).get("Q30", {}).get("labels", {}).get("en", {}).get("value") == "United States"
-print("HERMES_REFERENCE_AGENT_OK" if ok else "HERMES_REFERENCE_AGENT_BAD")
-PY
+  return `Use your terminal tool to run this Python check exactly once:
+${HERMES_REFERENCE_COMMAND}
 After the command completes, reply exactly HERMES_REFERENCE_AGENT_OK if that exact token appeared. Do not fetch any other URL.`;
 }
 
@@ -506,30 +505,9 @@ async function runHermesAgentAssertion(
     prompt: string;
     sandboxName: string;
   },
-): Promise<void> {
-  const payload = JSON.stringify({
-    model: CHAT_MODEL,
-    messages: [{ role: "user", content: args.prompt }],
-    max_tokens: 300,
-  });
-  const remote = [
-    "set -a",
-    "[ ! -f /sandbox/.hermes/.env ] || . /sandbox/.hermes/.env",
-    "set +a",
-    "tmp=$(mktemp)",
-    `if [ -n "\${API_SERVER_KEY:-}" ]; then code=$(curl -sS -o "$tmp" -w '%{http_code}' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -H "Authorization: Bearer \${API_SERVER_KEY}" -d ${shellQuote(
-      payload,
-    )}); else code=$(curl -sS -o "$tmp" -w '%{http_code}' --max-time 120 http://localhost:8642/v1/chat/completions -H 'Content-Type: application/json' -d ${shellQuote(
-      payload,
-    )}); fi`,
-    "rc=$?",
-    'cat "$tmp"',
-    'rm -f "$tmp"',
-    `printf '\\n__NEMOCLAW_HTTP_STATUS__=%s\\n' "\${code:-000}"`,
-    'exit "$rc"',
-  ].join("; ");
-
+): Promise<HermesReferenceProof | null> {
   let lastFailure = "";
+  let successfulProof: HermesReferenceProof | null = null;
   const execution = await runHermesAgentAssertionRetry({
     attempts: HERMES_AGENT_ATTEMPTS,
     delayMs: () => 5_000,
@@ -537,6 +515,13 @@ async function runHermesAgentAssertion(
       await artifacts.writeJson(`retry/${args.label}-agent-retry-evidence.json`, evidence);
     },
     run: async (attempt) => {
+      const nonce = randomUUID();
+      const remote = buildHermesReferenceRequest({
+        model: CHAT_MODEL,
+        prompt: args.prompt,
+        nonce,
+        expected: args.expected,
+      });
       const agent = await sandbox.execShell(args.sandboxName, trustedSandboxShellScript(remote), {
         artifactName: `${args.label}-hermes-agent-attempt-${attempt}`,
         env: commandEnv(),
@@ -555,6 +540,7 @@ async function runHermesAgentAssertion(
         0,
         240,
       )}' body='${body.slice(0, 240)}'`;
+      successfulProof = parseHermesReferenceProof(body);
       return classifyHermesAgentAssertion({
         exitCode: agent.exitCode,
         expected: args.expected,
@@ -564,7 +550,13 @@ async function runHermesAgentAssertion(
       });
     },
   });
-  if (execution.outcome === "passed") return;
+  if (execution.outcome === "passed") {
+    await artifacts.writeJson(
+      `actions/${args.label}-terminal-proof.json`,
+      successfulProof ?? { schemaVersion: 1, matches: false },
+    );
+    return successfulProof;
+  }
   throw new Error(`${args.label}: expected ${args.expected}, got ${lastFailure}`);
 }
 
@@ -818,6 +810,10 @@ Reply with only one JSON object, and no other text, with searchStatus (available
         apiKey,
         expected: "REFERENCE_AGENT_OK",
         publicFetchExpectation: PERSONAL_PUBLIC_FETCH_EXPECTATION,
+        toolEvidence: {
+          validate: (evidence) => assessPersonalPublicFetchToolEvidence(evidence).matches,
+          project: projectPersonalPublicFetchToolEvidenceArtifact,
+        },
         persistCommandArtifacts: false,
         redactOutputInFailure: true,
         label: "c2-agent-reference",
@@ -826,6 +822,7 @@ Reply with only one JSON object, and no other text, with searchStatus (available
 https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json
 If web_fetch is not a directly callable tool, invoke it through tool_call with id openclaw:core:web_fetch and the URL in args.url.
 You may use tool_search and tool_describe only to discover web_fetch. Do not call an unexposed tool directly.
+Set web_fetch maxChars to no more than 8000.
 After web_fetch returns, reply exactly REFERENCE_AGENT_OK if the fetched response says entity Q30 has the English label United States. Do not fetch any other URL.`,
       });
       await artifacts.target.complete({
@@ -884,12 +881,16 @@ After web_fetch returns, reply exactly REFERENCE_AGENT_OK if the fetched respons
         "/modal",
       ]);
       progress.phase("fetch Wikidata with Hermes agent");
-      await runHermesAgentAssertion(sandbox, artifacts, {
+      const referenceProof = await runHermesAgentAssertion(sandbox, artifacts, {
         expected: "HERMES_REFERENCE_AGENT_OK",
         label: "c3-agent-reference",
         prompt: buildHermesReferencePrompt(),
         sandboxName: HERMES_SANDBOX,
       });
+      expect(
+        referenceProof?.matches,
+        "The current Hermes turn must execute the fixed terminal fetch",
+      ).toBe(true);
       await artifacts.target.complete({
         id: "common-egress-agent",
         case: "hermes-open-public-reference",

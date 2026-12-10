@@ -922,38 +922,44 @@ esac`,
     expect(openshellLog).toBe("");
   });
 
-  it("stops before upgrade mutations when a legacy sandbox name exceeds the OpenShell 0.0.99 limit (#8497)", async () => {
-    const incompatibleName = "abcdefghijklmnopqrst";
-    const registryJson = JSON.stringify({
-      sandboxes: {
-        [incompatibleName]: {
-          name: incompatibleName,
-          nemoclawVersion: "0.0.89",
-          fromDockerfile: false,
+  it.each(["0.0.99", "0.1.11"])(
+    "stops before mutations when a legacy sandbox name exceeds the OpenShell %s limit (#8497)",
+    async (targetVersion) => {
+      const incompatibleName = "abcdefghijklmnopqrst";
+      const registryJson = JSON.stringify({
+        sandboxes: {
+          [incompatibleName]: {
+            name: incompatibleName,
+            nemoclawVersion: "0.0.89",
+            fromDockerfile: false,
+          },
         },
-      },
-    });
-    const { result, cliLog, openshellLog, registry } = await runPreinstallUpgradeGuard(
-      { NON_INTERACTIVE: "1" },
-      {
-        currentMaxOpenshellVersion: "0.0.99",
-        currentMinOpenshellVersion: "0.0.99",
-        hasOldCli: false,
-        openshellVersion: "0.0.85",
-        registryJson,
-      },
-    );
+      });
+      const { result, cliLog, openshellLog, registry } = await runPreinstallUpgradeGuard(
+        { NON_INTERACTIVE: "1" },
+        {
+          currentMaxOpenshellVersion: targetVersion,
+          currentMinOpenshellVersion: targetVersion,
+          hasOldCli: false,
+          openshellVersion: "0.0.85",
+          registryJson,
+        },
+      );
 
-    const output = result.stdout + result.stderr;
-    expect(result.status).not.toBe(0);
-    expect(output).toContain(JSON.stringify(incompatibleName));
-    expect(output).toContain("1-19");
-    expect(output).toContain("stopped before preparing the current CLI");
-    expect(output).toContain("replacement sandbox with a compatible name");
-    expect(cliLog).toBe("");
-    expect(openshellLog).toBe("");
-    expect(registry).toBe(registryJson);
-  });
+      const output = result.stdout + result.stderr;
+      expect(result.status).not.toBe(0);
+      expect(output).toContain(JSON.stringify(incompatibleName));
+      expect(output).toContain("cannot be recreated by the supported OpenShell release");
+      expect(output).toContain("OpenShell upgrade blocked by incompatible existing sandbox names");
+      expect(output).not.toContain("0.0.116");
+      expect(output).toContain("1-19");
+      expect(output).toContain("stopped before preparing the current CLI");
+      expect(output).toContain("replacement sandbox with a compatible name");
+      expect(cliLog).toBe("");
+      expect(openshellLog).toBe("");
+      expect(registry).toBe(registryJson);
+    },
+  );
 
   it("continues the OpenShell 0.0.99 upgrade when an existing sandbox name is exactly 19 characters (#8497)", async () => {
     const compatibleName = "abcdefghij123456789";
