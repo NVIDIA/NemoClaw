@@ -8,6 +8,10 @@ FROM ghcr.io/ggml-org/llama.cpp@sha256:48f9775defb9f661099330bd5ca1ffdfedb06d40a
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade \
         apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 \
+        libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 \
+        dbus=1.14.10-4ubuntu4.2 dbus-bin=1.14.10-4ubuntu4.2 dbus-daemon=1.14.10-4ubuntu4.2 \
+        dbus-session-bus-common=1.14.10-4ubuntu4.2 dbus-system-bus-common=1.14.10-4ubuntu4.2 \
+        dbus-user-session=1.14.10-4ubuntu4.2 libdbus-1-3=1.14.10-4ubuntu4.2 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=supervisor /nemoclaw-runtime /usr/local/bin/nemoclaw-runtime
 COPY --from=supervisor /supervisor-source.tar.gz /rust-COPYRIGHT-library.html /opt/nemoclaw/source/
