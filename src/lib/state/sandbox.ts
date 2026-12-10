@@ -60,7 +60,8 @@ import {
   npmConfigContainsCredentialDirective,
   sanitizeEnvFileContent,
   stripCredentials,
-  textContainsCredential,
+  credentialFindingRule,
+  type CredentialFindingRule,
   textContainsHighConfidenceCredential,
   valueLooksLikeSecret,
 } from "../security/credential-filter.js";
@@ -1771,7 +1772,7 @@ function scanNativeTarFilePayload(
   dependencyBinary: boolean,
   dcodeSidecar: boolean,
   deadlineMs: number | undefined,
-): boolean | null | "deadline" {
+): CredentialFindingRule | false | null | "deadline" {
   const chunk = Buffer.allocUnsafe(NATIVE_CREDENTIAL_SCAN_CHUNK_BYTES);
   let remaining = size;
   let offset = position;
@@ -1795,7 +1796,7 @@ function scanNativeTarFilePayload(
         raw = raw.slice(0, diagnosticStart);
       }
     }
-    if (npmConfig && npmConfigContainsCredentialDirective(raw)) return true;
+    if (npmConfig && npmConfigContainsCredentialDirective(raw)) return "credential-assignment";
     // Provider profiles describe whether injected material is secret with a
     // boolean schema field. Mask only that declaration; an opaque string in
     // the same field (or any other credential assignment) still fails closed.
@@ -1813,14 +1814,13 @@ function scanNativeTarFilePayload(
               .replaceAll(HERMES_OPENROUTER_TEMPLATE, "unused")
               .replaceAll(NVIDIA_INFERENCE_PLACEHOLDER, "unused")
           : raw;
-    if (
-      textContainsCredential(credentialScanInput, {
-        ...credentialOptions,
-        privateKeyHeader,
-        scannedPrefixLength: overlap.length,
-      })
-    ) {
-      return true;
+    const matchedRule = credentialFindingRule(credentialScanInput, {
+      ...credentialOptions,
+      privateKeyHeader,
+      scannedPrefixLength: overlap.length,
+    });
+    if (matchedRule) {
+      return matchedRule;
     }
     overlap = nextOverlap;
     offset += count;
@@ -2218,6 +2218,22 @@ function extractSelectedNativeArchiveMembers(
   return retried;
 }
 
+function formatNativeArchiveRefusal(entry: string, diagnostic: NativeScanDiagnostic): string {
+  const base = `Rebuild was aborted because the native state archive contains credential-bearing or uninspectable content at '${entry}'.`;
+  if (diagnostic.kind === "credential-content") {
+    const rule = diagnostic.finding?.rule ?? "credential-content";
+    if (isNativeDependencyTreeEntry(entry)) {
+      return `${base} (rule: ${rule}) Installed third-party dependency files such as package metadata or documentation can match a token pattern. Confirm no credentials are stored there, remove and reinstall the dependency after backup or rebuild, or move real credentials to supported OpenShell credential storage and retry.`;
+    }
+    return `${base} (rule: ${rule}) Move credentials to supported OpenShell credential storage and retry.`;
+  }
+  const category =
+    diagnostic.kind === "sqlite-inspection"
+      ? `sqlite-inspection/${diagnostic.reason}`
+      : diagnostic.kind;
+  return `${base} (category: ${category}) Archive or file inspection could not verify that the content is credential-free. Inspect the reported path and retry.`;
+}
+
 function nativeArchiveRawCredentialViolation(
   archivePath: string,
   deadlineMs: number | undefined,
@@ -2275,8 +2291,11 @@ function nativeArchiveRawCredentialViolation(
         );
         if (violation === "deadline") return { entry, deadlineExpired: true };
         if (violation === null) return "native state credential scan";
-        if (violation) reportDiagnostic({ kind: "credential-content" });
-        return violation ? entry : null;
+        if (violation) {
+          reportDiagnostic({ kind: "credential-content", finding: { rule: violation } });
+          return entry;
+        }
+        return null;
       },
       deadlineMs,
     );
@@ -3186,7 +3205,7 @@ function backupNativeSandboxState(
       return nativeStateFailure(
         agentName === "langchain-deepagents-code"
           ? formatDcodeScanDiagnostic(credentialViolation, scanDiagnostic)
-          : `Rebuild was aborted because the native state archive contains credential-bearing or uninspectable content at '${credentialViolation}'. Move credentials to supported OpenShell credential storage and retry.`,
+          : formatNativeArchiveRefusal(credentialViolation, scanDiagnostic),
       );
     }
     if (backupDeadlineExpired(options.deadlineMs)) {

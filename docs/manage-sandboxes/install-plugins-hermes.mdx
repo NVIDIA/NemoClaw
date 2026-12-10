@@ -93,6 +93,8 @@ nemohermes <name> rebuild --yes
 nemohermes <name> exec -- hermes plugins list
 ```
 
+Backup and rebuild scan `/sandbox/.hermes/lazy-packages` fail-closed. Third-party package metadata or documentation can occasionally trigger a `credential-fingerprint` refusal without containing a secret (for example, `pypi-` package slugs in `dist-info/METADATA` files). NemoClaw does not bypass credential scanning for dependency trees: inspect the reported path, confirm no user credentials are stored there, record your installed package requirements, remove the flagged package or clear `/sandbox/.hermes/lazy-packages`, run `backup-all` or `rebuild`, and reinstall the packages afterward.
+
 ## Network and Credential Boundaries
 
 Hermes plugins still run inside OpenShell network policy. Permit only the

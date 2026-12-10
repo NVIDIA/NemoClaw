@@ -123,6 +123,19 @@ Do not edit SQLite rows or remove the session database to bypass the refusal.
 If a backup credential scan detects credential material, move credentials into supported OpenShell credential storage or bindings.
 Remove them from the native home.
 Then retry the backup.
+Backup refusals include the matched rule or inspection category without printing matched bytes.
+
+<AgentOnly variant="hermes">
+
+If the refusal names a third-party dependency file (such as under `.hermes/lazy-packages`, `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, remove and reinstall the dependency after backup or rebuild, and retry.
+
+</AgentOnly>
+
+<AgentOnly variant="openclaw">
+
+If the refusal names a third-party dependency file (such as under `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, remove and reinstall the dependency after backup or rebuild, and retry.
+
+</AgentOnly>
 
 Unknown agent paths transfer when their archive paths and link targets have no line breaks and their content is inspectable and credential-free.
 For a line break in a path or link target, [Recover and Rebuild Sandboxes](../operate-sandboxes/recover-and-rebuild-sandboxes) explains how to rename the path or recreate the link.
