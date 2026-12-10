@@ -132,6 +132,7 @@ export const webTargetPrompts = [
   "Find information on Brave about NVIDIA.",
   "Find search results for NVIDIA.",
   "Find NemoClaw documentation.",
+  "Find information about CVE-2026-1234.",
   ...webLocationPrompts,
 ];
 
@@ -170,4 +171,5 @@ export const operationalToolPrompts = [
   "Fix the URL docs.nvidia.com in README.md.",
   "Read src/web-search.ts.",
   "Find docs in README.md.",
+  "Explain why documentation generation fails.",
 ];

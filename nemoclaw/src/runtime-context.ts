@@ -537,7 +537,7 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
         (namesWebPlace(source) ||
           namesHostname ||
           outsideLocalScope ||
-          /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?)\b/iu.test(
+          /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?|information\s+(?:about|on|regarding)|CVE-\d{4}-\d+|security\s+advisor(?:y|ies))\b/iu.test(
             source,
           ))) ||
       // Current-information requests need the same admission decision whether
@@ -549,10 +549,15 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       (!localWork &&
         informationRequest &&
         ((/\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
-          /\b(?:release\s+notes|announcements|news|sources)\b/iu.test(source)) ||
-          /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|best\s+practices)\b/iu.test(
+          /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
             source,
-          )));
+          )) ||
+          (/^(?:search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query|fetch|retrieve|get|provide|show|give|list)\b/iu.test(
+            source,
+          ) &&
+            /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|best\s+practices)\b/iu.test(
+              source,
+            ))));
     const supplied = localSource || suppliedUrl;
     const needsSearch =
       providerRequest ||
