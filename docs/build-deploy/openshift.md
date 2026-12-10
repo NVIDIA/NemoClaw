@@ -24,7 +24,7 @@ OpenShift's default security context constraint (SCC), `restricted-v2`, admits a
 ## Preparing the Cluster and Images
 
 Before the first plan, the cluster needs the following, which the platform operator provides for a managed gateway and the gateway's operator for an external one.
-NemoClaw checks none of them, and OpenShell's [OpenShift guide](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/openshift.mdx) states the last two:
+NemoClaw checks none of them, and OpenShell's [OpenShift guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/openshift.mdx) states the last two:
 
 - Agent Sandbox, a StorageClass, and a network plugin that enforces NetworkPolicy, as [Preparing the Cluster](kubernetes.md#preparing-the-cluster) describes.
 - Nodes sized as [Sandbox Count and Cluster Size](kubernetes.md#sandbox-count-and-cluster-size) describes.
@@ -100,7 +100,7 @@ To deploy with a managed gateway on OpenShift, follow [Deploying With a Managed 
 | `supervisor.podSecurityContext.runAsUser`, `runAsGroup`, and `fsGroup` | The shared supervisor Deployment that the chart adds for all sandboxes with `supervisor_topology = "gateway"` in the `openshell.drivers.kubernetes` table of [`spec.gateway.config`](usage.md#configuring-a-managed-gateway) | UID and group 65534 |
 
 `restricted-v2` then runs the gateway as the first UID of the range in the namespace's `openshift.io/sa.scc.uid-range` annotation, with the first group of its `openshift.io/sa.scc.supplemental-groups` range as `fsGroup`.
-[The chart's OpenShift install](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/deploy/helm/openshell/README.md#install-on-openshift) sets the gateway's values the same way, and [the chart's OpenShift overlay](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/deploy/helm/openshell/ci/values-openshift-scc.yaml) sets the shared supervisor's.
+[The chart's OpenShift install](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/deploy/helm/openshell/README.md#install-on-openshift) sets the gateway's values the same way, and [the chart's OpenShift overlay](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/deploy/helm/openshell/ci/values-openshift-scc.yaml) sets the shared supervisor's.
 The chart's other security settings stay, including `runAsNonRoot`, the dropped capabilities, and the seccomp profile.
 NemoClaw stops setting these values once the chart leaves the IDs to OpenShift ([NVIDIA/OpenShell#5483](https://github.com/ai-openshell/openshell/issues/5483), tracked in [#13828](https://github.com/NVIDIA/NemoClaw/issues/13828)), and the `openshift` target stays.
 
@@ -175,7 +175,7 @@ Set `spec.gateway.management` to `external` and `spec.gateway.target` to `opensh
 The target is fixed after the first plan, so plan refuses a later switch between the two.
 The gateway must report OpenShell's `kubernetes` compute driver, because OpenShift runs that driver, and [Connecting to the External Gateway](kubernetes.md#connecting-to-the-external-gateway) lists this check and the others with their messages.
 
-The gateway's operator installs the OpenShell chart with `securityContext.runAsUser` and `podSecurityContext.fsGroup` set to `null`, as the TLS installs in OpenShell's [OpenShift guide](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/openshift.mdx) do, so that `restricted-v2` admits the gateway.
+The gateway's operator installs the OpenShell chart with `securityContext.runAsUser` and `podSecurityContext.fsGroup` set to `null`, as the TLS installs in OpenShell's [OpenShift guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/openshift.mdx) do, so that `restricted-v2` admits the gateway.
 That guide leaves the shared supervisor's IDs unchanged, so with `supervisor_topology = "gateway"`, the operator also sets the supervisor values that [Running Under restricted-v2](#running-under-restricted-v2) lists to `null`.
 That guide publishes the gateway through a pass-through Route, on OpenShift 4.19 or later, or through the Gateway API with a BackendTLSPolicy, on OpenShift 4.22 or later, and the choice decides the deployment's TLS settings:
 

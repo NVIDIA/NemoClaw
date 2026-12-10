@@ -31,8 +31,8 @@ Both cases need the following before the first plan:
 - [Size the cluster](#sandbox-count-and-cluster-size) for the sandboxes you declare, at most 256 per document.
 
 When the gateway authenticates with OIDC, as with the `oidc` profile, the token that NemoClaw sends, from `token.env` or an external gateway's `credential`, must carry the gateway's `admin_role` role.
-That role is `openshell-admin` in the `realm_access.roles` claim by default, and the token needs none when the gateway leaves both `admin_role` and `user_role` empty ([OIDC settings](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/authentication.mdx#oidc)).
-NemoClaw reads the gateway's version and drivers and creates and deletes its workspace, which OpenShell allows only to a Platform Admin ([role model](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/workspaces.mdx#understand-the-role-model)), so without the role, plan fails with `observation permission denied`.
+That role is `openshell-admin` in the `realm_access.roles` claim by default, and the token needs none when the gateway leaves both `admin_role` and `user_role` empty ([OIDC settings](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/authentication.mdx#oidc)).
+NemoClaw reads the gateway's version and drivers and creates and deletes its workspace, which OpenShell allows only to a Platform Admin ([role model](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/workspaces.mdx#understand-the-role-model)), so without the role, plan fails with `observation permission denied`.
 If the gateway sets `scopes_claim`, the token also needs `config:read`, `config:write`, `workspace:read`, `workspace:write`, `sandbox:read`, `sandbox:write`, `provider:read`, and `provider:write`, or `openshell:all`.
 
 ### Preparing Agent Images
@@ -73,7 +73,7 @@ The cluster operator installs the following before the first apply, and NemoClaw
 |---|---|---|
 | [Agent Sandbox 1.0.3](https://github.com/kubernetes-sigs/agent-sandbox/releases/tag/v1.0.3), installed from its `sandbox.yaml` manifest, with its controller running in `agent-sandbox-system` | Runs the sandboxes that OpenShell creates | The chart's preflight stops the install |
 | A StorageClass for the gateway's 1 GiB volume and each sandbox's 2 GiB workspace claim: the cluster's default, or the classes that the target's [`dataStorageClass`](#choosing-the-gateways-storageclass-and-resources) and the `workspace_storage_class` setting in the `openshell.drivers.kubernetes` table name, as [the placement example](../../examples/platforms/kubernetes/sandbox-placement.yaml) shows | Holds the gateway's database and each sandbox's `/sandbox` files | The gateway's claim stays pending, and apply fails when Helm's wait times out; a sandbox's claim stays pending, its pod does not start, and OpenShell deletes the sandbox after five minutes |
-| A network plugin that enforces ingress and egress NetworkPolicy in the deployment's namespace, as [OpenShell requires](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/setup.mdx#prerequisites) | OpenShell's NetworkPolicies stop each sandbox's workload pod from reaching the network except through its supervisor, and the development issuer's policy admits only the gateway | Nothing reports it: Kubernetes accepts NetworkPolicies that no plugin enforces |
+| A network plugin that enforces ingress and egress NetworkPolicy in the deployment's namespace, as [OpenShell requires](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/setup.mdx#prerequisites) | OpenShell's NetworkPolicies stop each sandbox's workload pod from reaching the network except through its supervisor, and the development issuer's policy admits only the gateway | Nothing reports it: Kubernetes accepts NetworkPolicies that no plugin enforces |
 
 [Current limits](../resources/limits.md#platforms-models-and-placement) lists the clusters and configurations that no test covers.
 
@@ -129,7 +129,7 @@ After an apply, create a new deployment with a new `metadata.uid`, a new state d
 
 To authenticate through your identity provider, set `authentication.profile` to `oidc` and the following fields, as [managed-oidc.yaml](../../examples/platforms/kubernetes/managed-oidc.yaml) does:
 
-- `openshell.gateway.oidc` in [`spec.gateway.config`](usage.md#configuring-a-managed-gateway): OpenShell's OIDC settings in OpenShell's names, such as `issuer` and `audience`, as its [gateway authentication guide](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/authentication.mdx#oidc) describes.
+- `openshell.gateway.oidc` in [`spec.gateway.config`](usage.md#configuring-a-managed-gateway): OpenShell's OIDC settings in OpenShell's names, such as `issuer` and `audience`, as its [gateway authentication guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/authentication.mdx#oidc) describes.
   Plan fails without this table, and omitted settings take OpenShell's defaults, such as `realm_access.roles` for `roles_claim` and `openshell-admin` for `admin_role`.
   The example sets `roles_claim: groups`, `admin_role: openshell-admins`, and `user_role: openshell-users`: set them to the claim and role names that your issuer puts in tokens, or delete them to take the defaults.
 - `authentication.caConfigMap`: optional, a ConfigMap in the namespace whose `ca.crt` verifies the issuer's certificate, for an issuer that a private CA signed.
@@ -410,10 +410,10 @@ Keep the state directory, because destroy needs it.
 
 ### Reaching an External Gateway Through an Ingress
 
-When a Gateway API ingress terminates TLS in front of the gateway, the gateway operator installs OpenShell behind it with OpenShell's [Kubernetes ingress guide](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/ingress.mdx), at the version that [What the Gateway Operator Provides](#what-the-gateway-operator-provides) names, in a setup that no automated test covers ([current limits](../resources/limits.md#platforms-models-and-placement)).
+When a Gateway API ingress terminates TLS in front of the gateway, the gateway operator installs OpenShell behind it with OpenShell's [Kubernetes ingress guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/ingress.mdx), at the version that [What the Gateway Operator Provides](#what-the-gateway-operator-provides) names, in a setup that no automated test covers ([current limits](../resources/limits.md#platforms-models-and-placement)).
 NemoClaw needs these choices from the operator:
 
-- The guide's [end-to-end TLS](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/ingress.mdx#end-to-end-tls-backendtlspolicy) setup, because its `server.disableTls=true` setup sends bearer tokens unencrypted from the ingress to the gateway pod, and its plaintext setup gives an `http://` endpoint, which NemoClaw accepts only on a literal loopback address.
+- The guide's [end-to-end TLS](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/ingress.mdx#end-to-end-tls-backendtlspolicy) setup, because its `server.disableTls=true` setup sends bearer tokens unencrypted from the ingress to the gateway pod, and its plaintext setup gives an `http://` endpoint, which NemoClaw accepts only on a literal loopback address.
 - An OIDC issuer, because the ingress forwards no client certificate, and for an issuer with a private CA, the chart's `server.oidc.caConfigMapName` naming a ConfigMap, created before the install in the release's namespace, whose `ca.crt` verifies it.
 - No request timeout on the chart's `GRPCRoute`, because agent starts and agent requests run as `openshell sandbox exec` streams, and NemoClaw waits up to 90 seconds for a sandbox deletion.
   By default, Envoy Gateway ends any request longer than 15 seconds, so the operator disables the timeout with a `BackendTrafficPolicy` on the chart's route, with the gateway cluster's kubeconfig and context in place of `$NEMOCLAW_CLUSTER_KUBECONFIG` and `my-cluster`.
@@ -446,7 +446,7 @@ In the deployment, delete `tls.certificate` and `tls.key`, and set the other fie
 | `tls.ca` | The CA that signed the certificate in the Secret that the listener's `certificateRefs` names, `openshell-ingress-tls` in the guide, which is the chart's own CA only when the listener reuses the chart's server certificate Secret. Omit `tls` when a publicly trusted CA signed it. |
 
 [Service URLs](../agents-inference/interfaces.md#exposing-a-service-through-the-gateway) skip the gateway's sign-in, so prefer [`openshell forward service`](../agents-inference/interfaces.md#forwarding-a-native-service).
-They need the operator's `enable_gateway_service_routing: true`, and behind an ingress also a route of their own, as the guide's [Route Sandbox Service Traffic](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/kubernetes/ingress.mdx#route-sandbox-service-traffic) section describes, and they name the gateway pod's port 8080, which the ingress does not serve.
+They need the operator's `enable_gateway_service_routing: true`, and behind an ingress also a route of their own, as the guide's [Route Sandbox Service Traffic](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/kubernetes/ingress.mdx#route-sandbox-service-traffic) section describes, and they name the gateway pod's port 8080, which the ingress does not serve.
 
 ### Destroying an External-Gateway Deployment
 

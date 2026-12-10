@@ -19,6 +19,7 @@ Choose an example, copy it to your own deployment directory, and replace the val
 | [in-cluster-vllm.yaml](vllm/in-cluster-vllm.yaml) | Managed, `development` profile | One OpenClaw agent on a vLLM server you run, with a key | [A model server in the cluster](../../../docs/build-deploy/kubernetes.md#using-a-model-server-in-the-cluster) |
 | [in-cluster-ollama.yaml](ollama/in-cluster-ollama.yaml) | Managed, `development` profile | One OpenClaw agent on an Ollama server you run, without a key | The same, for a server without a key |
 | [external-gateway.yaml](external-gateway.yaml) | External | Three OpenClaw agents on an inference endpoint you name | [An external gateway](../../../docs/build-deploy/kubernetes.md#deploying-with-an-external-gateway), reached with TLS and a bearer token |
+| [Multi-tenancy](multi-tenancy/README.md) | External, OIDC | One Hermes agent per team on hosted NVIDIA inference | Apply one tenant inventory and a shared template, let one team change its assistant through Git, and add a team while preserving existing namespaces and data |
 | [gpu-autoscaling/](gpu-autoscaling/README.md) | Managed, `development` or `oidc` profile | OpenClaw and Hermes on GPU inference pods that Kubernetes scales | One sandbox per user on a shared, autoscaled model Service, with a load script |
 
 [OpenShift examples](../openshift/README.md) holds `published-route.yaml` and the OpenShift versions of `managed-development.yaml` and `external-gateway.yaml`.
