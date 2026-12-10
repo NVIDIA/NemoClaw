@@ -96,6 +96,11 @@
           "slug": "openshift"
         },
         {
+          "title": "Planning Tenancy on Kubernetes and OpenShift",
+          "source": "docs/build-deploy/tenancy.md",
+          "slug": "tenancy"
+        },
+        {
           "title": "Defining Once or Configuring Inline",
           "source": "docs/build-deploy/configuration-references.md",
           "slug": "configuration-references"
