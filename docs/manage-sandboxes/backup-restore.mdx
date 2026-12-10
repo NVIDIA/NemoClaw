@@ -82,7 +82,7 @@ Partial damage, other providers, missing bindings, and ambiguous routes remain r
 
 Before recovery, update NemoClaw and use its matching managed Hermes image.
 Both the CLI and image must contain the recovery change; an older or custom image is not qualified for this path.
-Rebuild replaces the sandbox and transfers its sanitized native home, including recoverable user settings and Discord configuration.
+Rebuild replaces the sandbox and transfers its sanitized native home, including recoverable user settings, Discord configuration, and `workspace/.cache`, while excluding Hermes' top-level `/sandbox/.cache` directory. Save any needed files under `/sandbox/.cache` before running `$$nemoclaw <sandbox-name> rebuild`.
 Keep any existing failure backup until recovery is verified.
 
 ```bash
@@ -180,7 +180,7 @@ Backups created by older NemoClaw versions from a selective per-agent path inven
 
 ## Destroy
 
-`$$nemoclaw <name> destroy` removes NemoClaw-owned managed state volumes and, for Deep Agents Code, clears the complete retained `/sandbox` root before asking OpenShell to delete the sandbox. Download files you need before destroy. To replace software while preserving the complete native state, use `$$nemoclaw <name> rebuild`.
+`$$nemoclaw <name> destroy` removes NemoClaw-owned managed state volumes and, for Deep Agents Code, clears the complete retained `/sandbox` root before asking OpenShell to delete the sandbox. Download files you need before destroy. To replace software while preserving native state (apart from the replacement-owned and generation-local exclusions above, such as Hermes' top-level `/sandbox/.cache`), use `$$nemoclaw <name> rebuild`.
 
 ## Related Topics
 
