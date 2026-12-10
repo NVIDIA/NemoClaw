@@ -917,7 +917,7 @@ The output should include a `web` mapping with `backend: tavily`. If it does not
 
 <AgentOnly variant="openclaw,hermes">
 
-Rerunning onboarding with a different provider recreates the sandbox because the provider configuration and credential attachment are build-time inputs. NemoClaw validates the replacement key before it removes the existing sandbox, then transfers the complete native home/workspace during recreation. Credential-bearing or uninspectable native content stops recreation before replacement instead of being stripped from the transfer. Move credentials to supported OpenShell storage or bindings and retry. If the configuration is correct but the egress probe fails, keep the matching preset applied and inspect the blocked request with `openshell term` before widening any policy rule.
+Rerunning onboarding with a different provider recreates the sandbox because the provider configuration and credential attachment are build-time inputs. NemoClaw validates the replacement key before it removes the existing sandbox, then transfers the native home/workspace during recreation (excluding the replacement-owned and generation-local paths in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` while keeping `workspace/.cache`). Credential-bearing or uninspectable native content stops recreation before replacement instead of being stripped from the transfer. Move credentials to supported OpenShell storage or bindings and retry. If the configuration is correct but the egress probe fails, keep the matching preset applied and inspect the blocked request with `openshell term` before widening any policy rule.
 
 </AgentOnly>
 
@@ -1178,7 +1178,7 @@ Inspect the process separately with `ps -p <PID> -o user=,args=`. Stop it only w
 
 Rerunning `$$nemoclaw onboard --non-interactive` with a replacement `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `WECHAT_BOT_TOKEN`, or `MSTEAMS_APP_PASSWORD` previously reported success while the sandbox kept using the old credential.
 When you rerun onboarding, NemoClaw evaluates every active messaging credential binding and compares each supplied credential with its SHA-256 hash in the sandbox registry.
-When you provide a replacement credential, NemoClaw runs the channel's configured checks before it transfers the complete native home/workspace, destroys the sandbox, recreates it, and restores the transfer.
+When you provide a replacement credential, NemoClaw runs the channel's configured checks before it transfers the native home/workspace (excluding the replacement-owned and generation-local paths in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` while keeping `workspace/.cache`), destroys the sandbox, recreates it, and restores the transfer.
 If an available pre-recreation check fails, onboarding stops before the transfer or deletion.
 Discord verifies the replacement token before recreation.
 Rejected, rate-limited, unreachable, or timed-out verification leaves the existing sandbox unchanged.
@@ -1815,7 +1815,7 @@ To upgrade the sandbox while preserving workspace state, run:
 $$nemoclaw <name> rebuild
 ```
 
-The rebuild command transfers the complete native home and workspace, destroys the old sandbox, recreates it with the current image, and restores that state. Keep an independent host copy if you need an additional safety net.
+The rebuild command transfers the native home and workspace (excluding the replacement-owned and generation-local paths in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` while keeping `workspace/.cache`), destroys the old sandbox, recreates it with the current image, and restores that state. Keep an independent host copy if you need an additional safety net.
 
 ### Sandbox shows as stopped
 
