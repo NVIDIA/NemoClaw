@@ -21,6 +21,7 @@ export function stagePipSecurityFixture({
     return { pipVersionFile, pipSeed, systemPythonShim: pythonShim };
   }
   const pipPythonShim = path.join(tmp, "usr-bin", "pip-probe-python3");
+  fs.mkdirSync(path.dirname(pipPythonShim), { recursive: true });
   // Model installed and seeded pip independently. Package payload tests and
   // image builds execute the real wheel and venv; this fixture checks wiring.
   fs.writeFileSync(

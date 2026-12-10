@@ -37,7 +37,7 @@ def unpack_wheel(wheel, destination):
             else:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(archive.read(member))
-                target.chmod(0o644)
+                target.chmod(0o755 if (member.external_attr >> 16) & 0o111 else 0o644)
         metadata = (destination / DIST_INFO / "METADATA").read_text()
         if "Name: pip\n" not in metadata or f"Version: {VERSION}\n" not in metadata:
             raise ValueError("Unexpected pip wheel metadata")
@@ -93,6 +93,10 @@ def build_packages(wheel, output):
                 f"{hashlib.md5(path.read_bytes(), usedforsecurity=False).hexdigest()}  {path.relative_to(root)}\n"
                 for path in files
             ))
+            # Package payloads must remain readable by sandbox users with any build umask.
+            root.chmod(0o755)
+            for entry in root.rglob("*"):
+                entry.chmod(0o755 if entry.is_dir() or entry.stat().st_mode & 0o111 else 0o644)
             subprocess.run([
                 "dpkg-deb", "--build", "--root-owner-group", str(root), str(output / f"{name}.deb")
             ], check=True)
