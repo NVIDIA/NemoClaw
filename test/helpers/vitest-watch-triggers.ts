@@ -312,6 +312,10 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)scripts\/security\/build-pip-security-packages\.py$/,
+    testsToRun: runTests("test/install/pip-security-packages.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)agents\/hermes\/install-switchyard\.py$/,
     testsToRun: runTests("test/agents/hermes/hermes-switchyard-package.test.ts"),
   },
