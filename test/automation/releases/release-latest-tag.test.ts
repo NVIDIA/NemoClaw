@@ -64,6 +64,19 @@ type Fixture = {
   firstCommit: string;
 };
 
+// Since the v1 cutover, release history lives on v0 and main holds only the installer scripts.
+function pushInstallerOnlyMain(work: string): void {
+  run(work, ["git", "checkout", "--quiet", "--orphan", "installer-main"]);
+  run(work, ["git", "rm", "-r", "--quiet", "--cached", "."]);
+  fs.writeFileSync(path.join(work, "install.sh"), "#!/usr/bin/env bash\n");
+  run(work, ["git", "add", "install.sh"]);
+  run(work, ["git", "commit", "-m", "initialize installer-only main"]);
+  run(work, ["git", "push", "origin", "installer-main:main"]);
+  run(work, ["git", "checkout", "--quiet", "--force", "v0"]);
+  run(work, ["git", "branch", "-D", "installer-main"]);
+  fs.rmSync(path.join(work, "install.sh"), { force: true });
+}
+
 function createFixture(): Fixture {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-release-latest-"));
   tempRoots.push(root);
@@ -94,9 +107,10 @@ function createFixture(): Fixture {
   fs.writeFileSync(path.join(work, "file.txt"), "initial\n");
   run(work, ["git", "add", "file.txt"]);
   run(work, ["git", "commit", "-m", "initial"]);
-  run(work, ["git", "branch", "-M", "main"]);
+  run(work, ["git", "branch", "-M", "v0"]);
   run(work, ["git", "remote", "add", "origin", remote]);
-  run(work, ["git", "push", "-u", "origin", "main"]);
+  run(work, ["git", "push", "-u", "origin", "v0"]);
+  pushInstallerOnlyMain(work);
   const firstCommit = run(work, ["git", "rev-parse", "HEAD"]).trim();
 
   return { root, work, remote, summary, firstCommit };
@@ -106,7 +120,7 @@ function commit(fixture: Fixture, text: string): string {
   fs.appendFileSync(path.join(fixture.work, "file.txt"), `${text}\n`);
   run(fixture.work, ["git", "add", "file.txt"]);
   run(fixture.work, ["git", "commit", "-m", text]);
-  run(fixture.work, ["git", "push", "origin", "main"]);
+  run(fixture.work, ["git", "push", "origin", "v0"]);
   return run(fixture.work, ["git", "rev-parse", "HEAD"]).trim();
 }
 
@@ -552,6 +566,36 @@ describe("release-latest-tag.sh", () => {
     expect(remoteCommit(fixture, `refs/tags/${nextTag}`)).toBe(releaseCommit);
   });
 
+  it("releases from v0 when an unrelated history has a higher lightweight tag", () => {
+    const fixture = createFixture();
+    pushTag(fixture, "v0.0.1", fixture.firstCommit);
+    const releaseCommit = commit(fixture, "planned release commit");
+    const tree = run(fixture.work, ["git", "rev-parse", "HEAD^{tree}"]).trim();
+    const unrelated = run(fixture.work, [
+      "git",
+      "commit-tree",
+      tree,
+      "-m",
+      "separate history",
+    ]).trim();
+    run(fixture.work, ["git", "push", "origin", `${unrelated}:refs/heads/v1`]);
+    pushTag(fixture, "v0.1.0", unrelated, false);
+    const planPath = path.join(fixture.root, "release", "plan.json");
+    const { plan } = createPlan(fixture, planPath, releaseCommit);
+
+    const cut = cutFromPlan(fixture, planPath, confirmationFor(plan));
+    expect(cut.status, String(cut.stderr)).toBe(0);
+    const promotion = runReleaseLatest(fixture, "v0.0.2");
+
+    expect(promotion.status, String(promotion.stderr)).toBe(0);
+    expect(remoteCommit(fixture, "refs/tags/v0.0.2")).toBe(releaseCommit);
+    expect(remoteObject(fixture, "refs/tags/latest")).toBe(
+      remoteObject(fixture, "refs/tags/v0.0.2"),
+    );
+    expect(remoteObject(fixture, "refs/tags/v0.1.0")).toBe(unrelated);
+    expect(remoteCommit(fixture, "refs/heads/v1")).toBe(unrelated);
+  });
+
   it("promotes latest to the newest annotated semver tag without touching lkg", () => {
     const fixture = createFixture();
     pushTag(fixture, "lkg", fixture.firstCommit);
@@ -673,7 +717,7 @@ describe("release-latest-tag.sh", () => {
     expect(result.stderr).toContain("latest remote semver tag is v0.0.2");
   });
 
-  it("rejects a higher semver tag on an older main commit so latest cannot move backward", () => {
+  it("rejects a higher semver tag on an older v0 commit so latest cannot move backward", () => {
     const fixture = createFixture();
     const olderCommit = fixture.firstCommit;
     const newerCommit = commit(fixture, "newer already released commit");
@@ -689,7 +733,7 @@ describe("release-latest-tag.sh", () => {
     expect(remoteCommit(fixture, "refs/tags/latest")).toBe(newerCommit);
   });
 
-  it("rejects a higher semver tag on an older main commit even when latest is missing", () => {
+  it("rejects a higher semver tag on an older v0 commit even when latest is missing", () => {
     const fixture = createFixture();
     const olderCommit = fixture.firstCommit;
     const newerCommit = commit(fixture, "newer already released commit");
@@ -713,19 +757,19 @@ describe("release-latest-tag.sh", () => {
     ).not.toBe(0);
   });
 
-  it("rejects a semver tag whose commit is not reachable from main", () => {
+  it("rejects a semver tag whose commit is not reachable from v0", () => {
     const fixture = createFixture();
     run(fixture.work, ["git", "checkout", "--orphan", "release-orphan"]);
     fs.writeFileSync(path.join(fixture.work, "file.txt"), "orphan\n");
     run(fixture.work, ["git", "add", "file.txt"]);
     run(fixture.work, ["git", "commit", "-m", "orphan release"]);
     pushTag(fixture, "v0.0.1");
-    run(fixture.work, ["git", "checkout", "main"]);
+    run(fixture.work, ["git", "checkout", "v0"]);
 
     const result = runReleaseLatest(fixture, "v0.0.1");
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("is not reachable from refs/remotes/origin/main");
+    expect(result.stderr).toContain("is not reachable from refs/remotes/origin/v0");
   });
 
   it("signs the release brief verbatim and pushes only the tag without hooks or gh", () => {
@@ -1065,7 +1109,7 @@ describe("release-latest-tag.sh", () => {
   });
 
   it.each(["release-cut-tag.sh", path.join("release", "remote.mts")])(
-    "rejects canonical release writes when scripts/%s differs from origin/main",
+    "rejects canonical release writes when scripts/%s differs from origin/v0",
     (changedScript) => {
       const fixture = createFixture();
       pushTag(fixture, "v0.0.1", fixture.firstCommit);
@@ -1121,7 +1165,7 @@ describe("release-latest-tag.sh", () => {
       );
 
       expect(result.status).not.toBe(0);
-      expect(result.stderr).toContain("Release cutter files differ from refreshed origin/main");
+      expect(result.stderr).toContain("Release cutter files differ from refreshed origin/v0");
       expect(localTagObject(fixture, "v0.0.2")).toBe("");
     },
   );
@@ -1297,23 +1341,23 @@ describe("release-latest-tag.sh", () => {
     expect(localTagObject(fixture, "v0.0.2")).toBe("");
   });
 
-  it("keeps a candidate valid when main advances and the worktree has unrelated changes", () => {
+  it("keeps a candidate valid when v0 advances and the worktree has unrelated changes", () => {
     const fixture = createFixture();
     pushTag(fixture, "v0.0.1", fixture.firstCommit);
     const releaseCommit = commit(fixture, "planned release commit");
     const planPath = path.join(fixture.root, "release", "plan.json");
     fs.writeFileSync(path.join(fixture.work, "uncommitted.txt"), "unrelated local work\n");
     const { plan } = createPlan(fixture, planPath, releaseCommit);
-    const laterCommit = commit(fixture, "later main commit");
+    const laterCommit = commit(fixture, "later v0 commit");
 
     const result = cutFromPlan(fixture, planPath, confirmationFor(plan));
 
     expect(result.status).toBe(0);
     expect(remoteCommit(fixture, "refs/tags/v0.0.2")).toBe(releaseCommit);
-    expect(remoteCommit(fixture, "refs/heads/main")).toBe(laterCommit);
+    expect(remoteCommit(fixture, "refs/heads/v0")).toBe(laterCommit);
   });
 
-  it("rejects a candidate that is no longer reachable from origin/main", () => {
+  it("rejects a candidate that is no longer reachable from origin/v0", () => {
     const fixture = createFixture();
     pushTag(fixture, "v0.0.1", fixture.firstCommit);
     const releaseCommit = commit(fixture, "planned release commit");
@@ -1324,18 +1368,18 @@ describe("release-latest-tag.sh", () => {
       "--git-dir",
       fixture.remote,
       "update-ref",
-      "refs/heads/main",
+      "refs/heads/v0",
       fixture.firstCommit,
     ]);
 
     const result = cutFromPlan(fixture, planPath, confirmationFor(plan));
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("Candidate commit is not reachable from origin/main");
+    expect(result.stderr).toContain("Candidate commit is not reachable from origin/v0");
     expect(localTagObject(fixture, "v0.0.2")).toBe("");
   });
 
-  it("rejects a candidate that does not follow the previous release", () => {
+  it("rejects planning when no remote release belongs to v0 history", () => {
     const fixture = createFixture();
     const tree = run(fixture.work, ["git", "rev-parse", "HEAD^{tree}"]).trim();
     const orphanRelease = run(fixture.work, [
@@ -1356,7 +1400,7 @@ describe("release-latest-tag.sh", () => {
     );
 
     expect(result.status).not.toBe(0);
-    expect(result.stderr).toContain("does not follow previous release v0.0.1");
+    expect(result.stderr).toContain("No remote semver tags found in origin/v0 history");
     expect(fs.existsSync(planPath)).toBe(false);
   });
 

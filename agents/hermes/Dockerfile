@@ -6,7 +6,7 @@
 # Layers PR-specific code (plugin, config, startup script) on top of the
 # pre-built Hermes base image. Mirrors the OpenClaw Dockerfile structure.
 
-ARG BASE_IMAGE=ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@sha256:fd4c0fafa288b6e29911e928a75487fd3c821b7ab2e4bc0eed92fb275f392e3d
+ARG BASE_IMAGE=ghcr.io/nvidia/nemoclaw/hermes-sandbox-base@sha256:9d47398a6a126b894225d587d44bd607c628ead28a835ee478c33cea3f0973cd
 ARG NEMOCLAW_CORPORATE_CA_B64=
 ARG NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION=0
 # BuildKit supplies this automatic platform argument. The Portable staged
@@ -72,7 +72,7 @@ COPY --from=switchyard-verified /opt/nemo-relay/plugins/switchyard/ /opt/nemo-re
 # Copying a scratch /tmp would replace the runtime's sticky writable mode.
 COPY scripts/security/standalone-security-package-inventory.mts /opt/nemoclaw-security/scripts/security/security-package-inventory.mts
 
-COPY agents/hermes/plugin/__init__.py agents/hermes/plugin/plugin.yaml /opt/nemoclaw-hermes-plugin/
+COPY agents/hermes/plugin/__init__.py agents/hermes/plugin/plugin.yaml agents/hermes/plugin/switchyard_events.py /opt/nemoclaw-hermes-plugin/
 # Channel-owned Google Chat runtime asset, loaded by the plugin beside its own
 # __init__.py.
 COPY src/lib/messaging/channels/googlechat/runtime/hermes-adapter.py /opt/nemoclaw-hermes-plugin/googlechat_adapter.py
@@ -115,6 +115,7 @@ COPY agents/hermes/sharp-security-probes.mts /usr/local/libexec/nemoclaw-hermes-
 COPY --from=mcp-tool-discovery-runtime /opt/mcp-tool-discovery-runtime/dist/ /usr/local/lib/nemoclaw/mcp-tool-discovery-runtime/
 COPY nemoclaw-blueprint/ /opt/nemoclaw-blueprint/
 COPY scripts/lib/sandbox-init.sh /usr/local/lib/nemoclaw/sandbox-init.sh
+COPY scripts/lib/migrate-legacy-layout.py /usr/local/lib/nemoclaw/migrate-legacy-layout.py
 COPY scripts/lib/corporate-ca-runtime.sh /usr/local/lib/nemoclaw/corporate-ca-runtime.sh
 COPY scripts/lib/entrypoint-env-wrapper.sh /usr/local/lib/nemoclaw/entrypoint-env-wrapper.sh
 COPY scripts/lib/sandbox-rlimits.sh /usr/local/lib/nemoclaw/sandbox-rlimits.sh
@@ -1446,7 +1447,7 @@ RUN if [ "$NEMOCLAW_DARWIN_VM_COMPAT" = "1" ]; then \
 RUN chmod 755 \
         /usr/local/lib/nemoclaw/hermes-wrapper.py \
         /usr/local/lib/nemoclaw/validate-hermes-cli-adapter.py \
-    && chmod 444 /usr/local/share/nemoclaw/hermes-cli-adapter-v1.json
+    && chmod 444 /usr/local/share/nemoclaw/hermes-cli-adapter-v1.json /usr/local/lib/nemoclaw/migrate-legacy-layout.py
 
 RUN check_metadata() { \
         path="$1"; \

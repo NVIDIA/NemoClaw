@@ -1,0 +1,53 @@
+{/*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/}
+
+## v0.0.146
+
+NemoClaw v0.0.146 improves upgrade recovery, strengthens OpenClaw backup validation, and updates configuration exports for NemoClaw Agent Configs.
+
+### Upgrade and Sandbox Recovery
+
+- Upgrades and rebuilds detect conflicting legacy network-policy TLS settings before deleting a sandbox.
+  The error names presets to remove and add back after the upgrade.
+  A rebuild interrupted after deletion can resume from its retained backup with `rebuild --yes`.
+  Related change: [PR #15037](https://github.com/NVIDIA/NemoClaw/pull/15037).
+- When OpenShell does not return a durable sandbox identity, onboarding reports that creation is unconfirmed and retains recovery evidence.
+  Available create output appears as a bounded, redacted tail.
+  Related change: [PR #14659](https://github.com/NVIDIA/NemoClaw/pull/14659).
+- `nemoclaw tunnel stop` leaves the gateway inside the sandbox running.
+  Stopping host tunnels no longer stops the OpenClaw container's main process.
+  Related change: [PR #14459](https://github.com/NVIDIA/NemoClaw/pull/14459).
+- Deep Agents documentation explains how to release an occupied thread by closing its other session or restarting the sandbox.
+  Restarting ends active sessions and preserves workspace files, credentials, and the registry entry.
+  Related change: [PR #14446](https://github.com/NVIDIA/NemoClaw/pull/14446).
+
+### Backup and Dependency Safety
+
+- OpenClaw validates a bounded archive copy before parsing, verification, or restoration.
+  Restored files are staged before publication, and validation or extraction failures before publication leave an existing destination unchanged.
+  Archive checks reject hard links that are ancestors or descendants of their regular-file targets.
+  Related changes: [PR #15009](https://github.com/NVIDIA/NemoClaw/pull/15009), [PR #15011](https://github.com/NVIDIA/NemoClaw/pull/15011), [PR #15017](https://github.com/NVIDIA/NemoClaw/pull/15017), and [PR #15044](https://github.com/NVIDIA/NemoClaw/pull/15044).
+- Managed runtime dependencies pin patched `cross-spawn` and `ws` versions, and managed archive consumers use `tar` 8.1.0.
+  Hermes messaging installs preserve the reviewed HTTP dependency versions.
+  Related changes: [PR #14956](https://github.com/NVIDIA/NemoClaw/pull/14956), [PR #14973](https://github.com/NVIDIA/NemoClaw/pull/14973), [PR #15038](https://github.com/NVIDIA/NemoClaw/pull/15038), and [PR #14940](https://github.com/NVIDIA/NemoClaw/pull/14940).
+- Base images refresh pinned Debian security packages, including OpenSSL, and use Debian snapshots for pinned Vim and zlib packages.
+  Failed base-image compatibility probes report the rejected check and a bounded local image identity without printing container output.
+  Related changes: [PR #14752](https://github.com/NVIDIA/NemoClaw/pull/14752), [PR #15052](https://github.com/NVIDIA/NemoClaw/pull/15052), [PR #14715](https://github.com/NVIDIA/NemoClaw/pull/14715), [PR #14913](https://github.com/NVIDIA/NemoClaw/pull/14913), and [PR #14930](https://github.com/NVIDIA/NemoClaw/pull/14930).
+
+### Inference and Configuration
+
+- `nemoclaw config export` writes the current v1 configuration shape with a comment report of omitted, changed, and placeholder settings.
+  Review that report before using the export with NemoClaw Agent Configs.
+  Related change: [PR #14602](https://github.com/NVIDIA/NemoClaw/pull/14602).
+- Hermes can record bounded Switchyard routing evidence with turn ancestry, classifier decisions, call roles, and model hashes.
+  The records exclude prompts, answers, private reasoning, credentials, and token metrics.
+  Missing, failed, truncated, or uncorrelated capture does not establish adaptive routing.
+  Related change: [PR #14663](https://github.com/NVIDIA/NemoClaw/pull/14663).
+- Ollama proxy health checks require a successful backend response.
+  A running proxy with an unavailable Ollama backend is reported as unhealthy.
+  Related change: [PR #14467](https://github.com/NVIDIA/NemoClaw/pull/14467).
+- The hosted Classic installer displays a v1 availability notice and links to the NemoClaw Agent Configs installation guide.
+  The public v0 guide has its own product URL.
+  Related changes: [PR #15078](https://github.com/NVIDIA/NemoClaw/pull/15078) and [PR #14718](https://github.com/NVIDIA/NemoClaw/pull/14718).

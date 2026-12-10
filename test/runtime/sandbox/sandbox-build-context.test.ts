@@ -252,6 +252,8 @@ describe("sandbox build context staging", () => {
     writeFixture(path.join("scripts", "checks", "materialize-locked-npm-cache-seed.mts"));
     writeFixture(path.join("scripts", "checks", "verify-managed-messaging-offline-install.mts"));
     writeFixture(path.join("scripts", "lib", "sandbox-init.sh"));
+    writeFixture(path.join("scripts", "lib", "migrate-legacy-layout.py"));
+    writeFixture(path.join("scripts", "lib", "prepare-codex-acp-state.py"));
     writeFixture(path.join("scripts", "lib", "corporate-ca-runtime.sh"));
     writeFixture(path.join("scripts", "lib", "entrypoint-env-wrapper.sh"));
     writeFixture(path.join("scripts", "lib", "gateway-supervisor.sh"));

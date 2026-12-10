@@ -322,6 +322,53 @@ describe("unavailable-search tool evidence", () => {
     },
   );
 
+  it("rejects session tool activity hidden by a final model snapshot", () => {
+    const evidence = reduceOpenClawToolEvidence(
+      JSON.stringify({
+        message: {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: "hidden", name: "exec", arguments: { provider: "tavily" } },
+          ],
+        },
+      }),
+      [
+        {
+          type: "model.completed",
+          data: {
+            messagesSnapshot: [
+              { role: "assistant", content: [{ type: "text", text: "Search unavailable" }] },
+            ],
+          },
+        },
+        { type: "trace.artifacts", data: { finalStatus: "success" } },
+      ]
+        .map((event) => JSON.stringify(event))
+        .join("\n"),
+    );
+    expect(evidence.toolCalls).toContainEqual({ name: "exec" });
+    expect(evidence.providerMentions).toContain("tavily");
+    expect(hasUnavailableSearchToolEvidence(evidence)).toBe(false);
+  });
+
+  it.each([
+    {
+      session: "private-session-must-not-remain",
+      trajectory: JSON.stringify({ type: "trace.artifacts", data: { finalStatus: "success" } }),
+    },
+    { session: "", trajectory: "private-trajectory-must-not-remain" },
+  ])(
+    "rejects malformed activity without retaining raw input: $session $trajectory",
+    ({ session, trajectory }) => {
+      const evidence = reduceOpenClawToolEvidence(session, trajectory);
+      expect(evidence.errors.length).toBeGreaterThan(0);
+      expect(hasUnavailableSearchToolEvidence(evidence)).toBe(false);
+      expect(JSON.stringify(evidence)).not.toMatch(
+        /private-(?:session|trajectory)-must-not-remain/,
+      );
+    },
+  );
+
   it("accepts a completed turn without tool activity", () => {
     const evidence = reduceOpenClawToolEvidence(
       "",

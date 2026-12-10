@@ -33,6 +33,13 @@ For a managed LangChain Deep Agents Code sandbox recreated for a verified provid
 
 <AgentOnly variant="openclaw">
 
+Before OpenClaw parses, verifies, or restores a backup, it creates one bounded, validated archive copy.
+It stages restored files in the destination filesystem and publishes them only after restoration completes.
+If validation or extraction fails before publication, NemoClaw leaves an existing destination unchanged.
+It removes an empty destination it created when staging cleanup succeeds.
+Absolute links within archived OpenClaw state resolve within the restored copy.
+NemoClaw rejects a backup when a hard link is an ancestor or descendant of its regular-file target.
+
 NemoClaw checks restored OpenClaw state before running the pinned `2026.9.5` and `2026.9.7` migration runtimes.
 It runs each runtime only when the database schemas and recorded writer version are compatible with that runtime.
 It skips an intermediate runtime when the restored state is too new for it.
@@ -93,6 +100,13 @@ Preserve that backup and inspect the reported cause before another mutation; rep
 
 Hermes PID and lock receipts, OpenClaw's post-upgrade doctor marker, warm-up sessions, and transient SQLite write-ahead-log, shared-memory, and rollback-journal companions, and NemoClaw's configuration and blueprint cache are replacement-owned or generation-local.
 The replacement keeps its fresh copies instead of restoring the retired sandbox's values.
+
+<AgentOnly variant="openclaw">
+
+NemoClaw also excludes OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches from OpenClaw backups, discards retired copies from older archives during restore, and preserves any replacement copies.
+Similarly named paths under `workspace/` remain archived and credential-scanned.
+
+</AgentOnly>
 NemoClaw sanitizes machine-local authority from the durable OpenClaw database copy and rejects an archive that still contains one of those database companions, because replaying it could restore removed authority.
 
 For Deep Agents Code, NemoClaw scans `sessions.db-journal`, `sessions.db-shm`, and `sessions.db-wal` for credential material before it publishes a backup.

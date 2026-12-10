@@ -6,7 +6,7 @@ name: CI / Main Branch
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, v0]
     paths-ignore:
       - "docs/**"
       - "**/*.md"
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   package-openshell-sdk:
-    if: github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main'
+    if: github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')
     permissions:
       contents: read
       packages: read
@@ -252,6 +252,14 @@ jobs:
 
       - name: Install reviewed npm
         uses: ./.github/actions/setup-reviewed-npm
+
+      - name: Prove runner npm archive handling
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm_root="$(npm root --global)/npm"
+          node test/helpers/ci-npm-archive-proof.mts "$npm_root"
+          node test/helpers/managed-npm-archive-proof.mts "$npm_root"
 
       - name: Install test dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund

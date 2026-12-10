@@ -216,7 +216,7 @@ ADD --chmod=0444 --checksum=sha256:4ddc509f4a86499a5455e73eeed2101a56d3e3261ae22
 ADD --chmod=0444 --checksum=sha256:4430fdc71f2cf3b5e297113b9a692da2d6cff96cf84da00f0ecef5e5a6e74d0c https://registry.npmjs.org/core-util-is/-/core-util-is-1.0.3.tgz /core-util-is-1.0.3.tgz
 ADD --chmod=0444 --checksum=sha256:32242124397140800e1238a252b4cd74669d58c81b655d9d3721789b56c1c1ff https://registry.npmjs.org/cors/-/cors-2.8.6.tgz /cors-2.8.6.tgz
 ADD --chmod=0444 --checksum=sha256:d6d93c286125fed567b986a576ff1daa74e72d56bb63fe28248ca17cfcb00cee https://registry.npmjs.org/croner/-/croner-10.0.1.tgz /croner-10.0.1.tgz
-ADD --chmod=0444 --checksum=sha256:45f2ecc5c1000c8043132b2b69fede0148a67d90ff07ce3eac8da7c74c2d3aa2 https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz /cross-spawn-7.1.0.tgz
+ADD --chmod=0444 --checksum=sha256:362828f7bf26b4140738209c146c9ba65aa9e1ffa9005a289ac9e24b26fc7c05 https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.1.tgz /cross-spawn-7.1.1.tgz
 ADD --chmod=0444 --checksum=sha256:7c35ad92211a399ed536174c12ede417bc8b96100895cad78be9010e9c84419f https://registry.npmjs.org/css-select/-/css-select-7.0.0.tgz /css-select-7.0.0.tgz
 ADD --chmod=0444 --checksum=sha256:1eccce8f4d523832253a082815495f823b8621d0aab6a2eea5853d0d37eb4417 https://registry.npmjs.org/css-what/-/css-what-8.0.0.tgz /css-what-8.0.0.tgz
 ADD --chmod=0444 --checksum=sha256:3c5d870a99e6d22f185a606adb757937975a6cecbbc7eeacd7340382438be599 https://registry.npmjs.org/cssom/-/cssom-0.5.0.tgz /cssom-0.5.0.tgz
@@ -726,6 +726,7 @@ COPY scripts/nemoclaw-start.sh /usr/local/bin/nemoclaw-start
 COPY scripts/managed-startup-hold.sh /usr/local/bin/nemoclaw-managed-startup-hold
 COPY nemoclaw-blueprint/scripts/*.js /usr/local/lib/nemoclaw/preloads/
 COPY --from=runtime-preload-builder /opt/nemoclaw-root/dist/lib/messaging/channels/ /usr/local/lib/nemoclaw/preloads-compiled-channels/
+COPY --chmod=0444 scripts/lib/prepare-codex-acp-state.py scripts/lib/migrate-legacy-layout.py /usr/local/lib/nemoclaw/
 COPY scripts/codex-acp-wrapper.sh /usr/local/bin/nemoclaw-codex-acp
 COPY scripts/generate-openclaw-config.mts scripts/validate-openclaw-tool-search.mts /scripts/
 COPY --from=managed-startup-runtime-builder /out/managed-startup-image-runtime.cjs /usr/local/lib/nemoclaw/managed-startup-image-runtime.cjs
@@ -940,7 +941,7 @@ RUN --mount=type=secret,id=nemoclaw-mcporter-audit-receipt,required=false \
     if [ -z "$EXPECTED_INTEGRITY" ]; then \
         echo "ERROR: OpenClaw ${OPENCLAW_VERSION} has no committed npm integrity pin" >&2; exit 1; \
     fi; \
-    OPENCLAW_LOCK_SHA256=acbd413ebf384e95819cff950d8bd6e50fafc2600df4c74f836e2e0fa215d7fa; \
+    OPENCLAW_LOCK_SHA256=bc9df915cace8e19af6c659da59c951d12c6c460c2dec5c9d4d27f7b6086f349; \
     ACTUAL_OPENCLAW_LOCK_SHA256="$(sha256sum /usr/local/lib/nemoclaw/openclaw-runtime/package-lock.json | awk '{print $1}')"; \
     [ "$ACTUAL_OPENCLAW_LOCK_SHA256" = "$OPENCLAW_LOCK_SHA256" ] \
         || { echo "ERROR: OpenClaw lock SHA-256 mismatch (expected $OPENCLAW_LOCK_SHA256, found $ACTUAL_OPENCLAW_LOCK_SHA256)" >&2; exit 1; }; \
@@ -2082,11 +2083,8 @@ RUN set -eu; \
         chmod 660 /sandbox/.openclaw/openclaw.json; \
     fi
 
-# System-wide shell hooks cover login/interactive shells with other users or HOME values.
-# Replay Dockerfile.base's hooks and helper modes for pre-v0.0.69 bases.
-# Remove after v0.0.69 is required and test/runtime/sandbox/sandbox-provisioning.test.ts
-# covers these files (#2704).
-# hadolint ignore=SC2028,DL4006
+# System-wide shell hooks: refresh older hooks. Quoted commands run in the login shell.
+# hadolint ignore=SC2028,SC2016,DL4006
 RUN chmod 444 /usr/local/lib/nemoclaw/sandbox-rlimits.sh \
     && if ! grep -q "sandbox-rlimits.sh" /etc/profile.d/nemoclaw-rlimits.sh 2>/dev/null; then \
         printf '%s\n' \
@@ -2095,17 +2093,17 @@ RUN chmod 444 /usr/local/lib/nemoclaw/sandbox-rlimits.sh \
             > /etc/profile.d/nemoclaw-rlimits.sh \
         && chmod 444 /etc/profile.d/nemoclaw-rlimits.sh; \
     fi \
-    && if ! grep -q "/tmp/nemoclaw-proxy-env.sh" /etc/profile.d/nemoclaw-proxy.sh 2>/dev/null; then \
+    && if ! grep -Fq '[ "$(/usr/bin/id -un)" = sandbox ]' /etc/profile.d/nemoclaw-proxy.sh 2>/dev/null; then \
         printf '%s\n' \
-            '# NemoClaw runtime proxy config — see /tmp/nemoclaw-proxy-env.sh (#2704)' \
-            '[ -f /tmp/nemoclaw-proxy-env.sh ] && . /tmp/nemoclaw-proxy-env.sh' \
+            '# NemoClaw runtime proxy config (#2704)' \
+            'if [ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ]; then . /tmp/nemoclaw-proxy-env.sh; fi' \
             > /etc/profile.d/nemoclaw-proxy.sh \
         && chmod 444 /etc/profile.d/nemoclaw-proxy.sh; \
     fi \
     && (chmod 644 /etc/bash.bashrc 2>/dev/null || true) \
     && { printf '%s\n' \
-          '# NemoClaw runtime proxy config — see /tmp/nemoclaw-proxy-env.sh (#2704)' \
-          '[ -f /tmp/nemoclaw-proxy-env.sh ] && . /tmp/nemoclaw-proxy-env.sh' \
+          '# NemoClaw runtime proxy config (#2704)' \
+          'if [ "$(/usr/bin/id -un)" = sandbox ] && [ -f /tmp/nemoclaw-proxy-env.sh ]; then . /tmp/nemoclaw-proxy-env.sh; fi' \
           '' \
           '# NemoClaw sandbox resource limits — see sandbox-rlimits.sh (#2173)' \
           '[ -f /usr/local/lib/nemoclaw/sandbox-rlimits.sh ] && . /usr/local/lib/nemoclaw/sandbox-rlimits.sh && harden_resource_limits --quiet && verify_resource_limits --quiet || true' \

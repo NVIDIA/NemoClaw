@@ -30,11 +30,13 @@ import type { Session } from "../../state/onboard-session";
 import * as onboardSession from "../../state/onboard-session";
 import * as registry from "../../state/registry";
 import type { RebuildManifest } from "../../state/sandbox";
+import * as sandboxState from "../../state/sandbox";
 import type { RebuildRecreateOnboardOpts } from "./rebuild-gpu-opt-out";
 import {
   clearRebuildRecoveryBackup,
   findRebuildRecoveryBackup,
   fingerprintRebuildRecreateTargetIntent,
+  classifyRetainedRebuildRecovery,
   isRebuildRecoveryCleanupOnly,
   markRebuildRecoveryCleanupOnly,
   observeRebuildSandbox,
@@ -503,6 +505,30 @@ describe("rebuild replacement journal", () => {
     expect(session.checkpoint?.sandboxRecreate?.phase).toBe("deleted");
   });
 
+  it("resumes a stranded replacement whose earlier create failed after deletion (#14323)", () => {
+    mocks.captureOpenshell.mockReturnValue(absentProbe());
+    const first = open();
+    onboardSession.updateSession((current) => {
+      current.checkpoint = {
+        ...(current.checkpoint as NonNullable<Session["checkpoint"]>),
+        sandboxRecreate: {
+          ...(current.checkpoint?.sandboxRecreate as NonNullable<
+            NonNullable<Session["checkpoint"]>["sandboxRecreate"]
+          >),
+          phase: "creating",
+        },
+      };
+      return current;
+    });
+
+    const resumed = open();
+    expect(resumed.id).toBe(first.id);
+    expect(resumed.sourceConfirmedAbsent).toBe(true);
+    expect(resumed.beginDelete()).toBe("missing");
+    expect(() => resumed.confirmDeleted()).not.toThrow();
+    expect(session.checkpoint?.sandboxRecreate?.phase).toBe("creating");
+  });
+
   it("stops before the next mutation when the source outlives its delete", () => {
     const journal = open();
     journal.beginDelete();
@@ -824,6 +850,52 @@ describe("rebuild replacement recovery backup", () => {
 
     clearRebuildRecoveryBackup({ ...identity(), backupManifest: manifest }, deps());
     expect(fs.existsSync(recordPath)).toBe(false);
+  });
+
+  it("reports a journal-bound backup as resumable through rebuild's lookup (#14323)", () => {
+    recordRebuildRecoveryBackup({ ...recordedIdentity(), backupManifest: manifest }, deps());
+    const session = onboardSession.createSession({ sandboxName: "alpha" });
+    session.checkpoint = {
+      ...(session.checkpoint as NonNullable<Session["checkpoint"]>),
+      sandboxRecreate: {
+        id: transactionId,
+        sandboxName: "alpha",
+        gatewayName: "nemoclaw-18080",
+        gatewayPort: 18_080,
+      } as NonNullable<NonNullable<Session["checkpoint"]>["sandboxRecreate"]>,
+    };
+    vi.spyOn(onboardSession, "loadRebuildSession").mockReturnValue(session);
+    vi.spyOn(registry, "getSandbox").mockReturnValue({
+      name: "alpha",
+      agent: "openclaw",
+    } as registry.SandboxEntry);
+    const listBackups = vi.spyOn(sandboxState, "listBackups").mockReturnValue([manifest]);
+    vi.spyOn(sandboxState, "validateRebuildRecoveryManifest").mockImplementation(
+      (_name, _agent, value) => ({ ok: true, manifest: value }) as never,
+    );
+
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({ kind: "resumable" });
+    // Same root as rebuild's lookup: the invoking CLI's, not the journaled port's.
+    expect(listBackups).toHaveBeenCalledWith("alpha");
+    session.checkpoint = {
+      ...session.checkpoint,
+      sandboxRecreate: { ...session.checkpoint.sandboxRecreate!, id: otherTransactionId },
+    };
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({ kind: "none" });
+    session.checkpoint = {
+      ...session.checkpoint,
+      sandboxRecreate: { ...session.checkpoint.sandboxRecreate!, id: transactionId },
+    };
+    // An accepted replacement leaves only cleanup, so rebuild would not recreate it.
+    markRebuildRecoveryCleanupOnly({ ...identity(), backupManifest: manifest }, deps());
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({ kind: "none" });
+    // A damaged marker is not proof that nothing was kept: surface its repair guidance.
+    fs.chmodSync(path.join(backupPath, ".nemoclaw-rebuild-recovery.json"), 0o644);
+    expect(classifyRetainedRebuildRecovery("alpha")).toEqual({
+      kind: "unverified",
+      detail: expect.stringContaining("is invalid or unreadable (file authority is invalid)"),
+    });
+    vi.restoreAllMocks();
   });
 
   it("reports marker removal when the directory sync fails afterward", () => {

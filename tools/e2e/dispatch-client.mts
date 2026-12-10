@@ -3,22 +3,18 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import {
-  decodeJetsonArtifactArchive,
-  JETSON_DISPATCH_AUDIENCE,
-  JETSON_DISPATCH_TARGET,
+  decodeDispatchArtifactArchive,
+  DGX_STATION_DISPATCH_AUDIENCE,
   dispatchJobId,
   type DispatchArtifact,
   type DispatchRequest,
   type DispatchStatus,
-  MAX_JETSON_DISPATCH_ARTIFACT_RESPONSE_BYTES,
+  MAX_DISPATCH_ARTIFACT_RESPONSE_BYTES,
   parseDispatchArtifact,
-  parseJetsonDispatchRequest,
-  type JetsonDispatchRequest,
   parseDispatchStatusResponse,
-} from "./jetson-dispatch-contract.mts";
+} from "./dispatch-contract.mts";
 import { writePrivateRegularFile } from "./private-file.mts";
 
 const MAX_STATUS_BYTES = 64 * 1024;
@@ -27,21 +23,21 @@ const MAX_WAIT_MS = 54 * 60_000;
 const MAX_CONSECUTIVE_POLL_FAILURES = 3;
 const OIDC_TOKEN_CACHE_MS = 4 * 60_000;
 
-type JetsonCancellationFailure =
+type DispatchCancellationFailure =
   | "authorization-failed"
   | "dispatcher-http-error"
   | "invalid-response"
   | "job-not-found"
   | "request-timeout"
   | "transport-error";
-type JetsonCancellationReason =
+type DispatchCancellationReason =
   | "controller-deadline"
   | "recovery-receipt-failure"
   | "signal"
   | "submission-outcome-unknown"
   | "status-request-failures";
-type JetsonCancellationResult =
-  | { outcome: "failed"; failure: JetsonCancellationFailure; receiptWritten: boolean }
+type DispatchCancellationResult =
+  | { outcome: "failed"; failure: DispatchCancellationFailure; receiptWritten: boolean }
   | { outcome: "succeeded"; receiptWritten: boolean };
 
 export function printableDispatchError(error: unknown): string {
@@ -59,7 +55,7 @@ function record(value: unknown, name: string): Record<string, unknown> {
 
 export function dispatcherBaseUrl(
   value: string | undefined,
-  variable = "JETSON_DISPATCH_URL",
+  variable = "DGX_STATION_DISPATCH_URL",
 ): URL {
   if (!value) throw new Error(`${variable} is required`);
   const url = new URL(value);
@@ -103,7 +99,7 @@ export function createGitHubOidcTokenProvider(
     if (requestUrl.protocol !== "https:") {
       throw new Error("GitHub OIDC request URL must use HTTPS");
     }
-    requestUrl.searchParams.set("audience", options.audience ?? JETSON_DISPATCH_AUDIENCE);
+    requestUrl.searchParams.set("audience", options.audience ?? DGX_STATION_DISPATCH_AUDIENCE);
     const response = await fetchImpl(requestUrl, {
       headers: { Authorization: `Bearer ${requestToken}` },
       signal: AbortSignal.timeout(15_000),
@@ -157,11 +153,11 @@ export async function dispatcherRequest(options: {
     /^[0-9]+$/u.test(contentLength) &&
     Number(contentLength) > options.maxBytes
   ) {
-    throw new Error("Jetson dispatcher response is too large");
+    throw new Error("dispatcher response is too large");
   }
   if (!response.body) {
     if (response.ok && options.method === "DELETE") return undefined;
-    throw new Error("Jetson dispatcher returned an empty response");
+    throw new Error("dispatcher returned an empty response");
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -172,25 +168,25 @@ export async function dispatcherRequest(options: {
     responseBytes += value.length;
     if (responseBytes > options.maxBytes) {
       await reader.cancel();
-      throw new Error("Jetson dispatcher response is too large");
+      throw new Error("dispatcher response is too large");
     }
     chunks.push(value);
   }
   const bytes = Buffer.concat(chunks, responseBytes);
   if (responseBytes === 0) {
     if (response.ok && options.method === "DELETE") return undefined;
-    throw new Error("Jetson dispatcher returned an empty response");
+    throw new Error("dispatcher returned an empty response");
   }
   let payload: unknown;
   try {
     payload = JSON.parse(bytes.toString("utf8"));
   } catch {
-    throw new Error("Jetson dispatcher returned invalid JSON");
+    throw new Error("dispatcher returned invalid JSON");
   }
   if (!response.ok) {
-    const error = record(payload, "Jetson dispatcher error").error;
+    const error = record(payload, "dispatcher error").error;
     throw new Error(
-      `Jetson dispatcher returned HTTP ${response.status}: ${typeof error === "string" ? error.slice(0, 500) : "request failed"}`,
+      `dispatcher returned HTTP ${response.status}: ${typeof error === "string" ? error.slice(0, 500) : "request failed"}`,
     );
   }
   return payload;
@@ -200,13 +196,13 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-function writeJetsonRecoveryReceipt(
+function writeDispatchRecoveryReceipt(
   receiptFile: string,
   dispatch: Pick<DispatchStatus, "jobId" | "request">,
   cancellation?: {
-    failure?: JetsonCancellationFailure;
+    failure?: DispatchCancellationFailure;
     outcome: "failed" | "pending" | "succeeded";
-    reason: JetsonCancellationReason;
+    reason: DispatchCancellationReason;
   },
 ): void {
   writePrivateRegularFile(
@@ -224,7 +220,7 @@ function writeJetsonRecoveryReceipt(
   );
 }
 
-function classifyCancellationFailure(error: unknown): JetsonCancellationFailure {
+function classifyCancellationFailure(error: unknown): DispatchCancellationFailure {
   const message = error instanceof Error ? error.message : "";
   if (error instanceof Error && ["AbortError", "TimeoutError"].includes(error.name)) {
     return "request-timeout";
@@ -238,21 +234,23 @@ function classifyCancellationFailure(error: unknown): JetsonCancellationFailure 
   return "transport-error";
 }
 
-async function cancelJetsonDispatch(options: {
+async function cancelDispatch(options: {
   baseUrl: URL;
   dispatch: Pick<DispatchStatus, "jobId" | "request">;
-  reason: JetsonCancellationReason;
+  reason: DispatchCancellationReason;
   receiptFile: string;
   request: typeof dispatcherRequest;
-}): Promise<JetsonCancellationResult> {
+}): Promise<DispatchCancellationResult> {
   const cancellation = { outcome: "pending", reason: options.reason } as const;
   try {
-    writeJetsonRecoveryReceipt(options.receiptFile, options.dispatch, cancellation);
+    writeDispatchRecoveryReceipt(options.receiptFile, options.dispatch, cancellation);
   } catch {
     // The cancellation request must continue when the local recovery receipt cannot be updated.
   }
 
-  let result: { outcome: "failed"; failure: JetsonCancellationFailure } | { outcome: "succeeded" };
+  let result:
+    | { outcome: "failed"; failure: DispatchCancellationFailure }
+    | { outcome: "succeeded" };
   try {
     await options.request({
       baseUrl: options.baseUrl,
@@ -267,7 +265,7 @@ async function cancelJetsonDispatch(options: {
 
   let receiptWritten = true;
   try {
-    writeJetsonRecoveryReceipt(options.receiptFile, options.dispatch, {
+    writeDispatchRecoveryReceipt(options.receiptFile, options.dispatch, {
       outcome: result.outcome,
       reason: options.reason,
       ...(result.outcome === "failed" ? { failure: result.failure } : {}),
@@ -275,10 +273,10 @@ async function cancelJetsonDispatch(options: {
   } catch {
     receiptWritten = false;
   }
-  return { ...result, receiptWritten } as JetsonCancellationResult;
+  return { ...result, receiptWritten } as DispatchCancellationResult;
 }
 
-function cancellationResultMessage(result: JetsonCancellationResult): string {
+function cancellationResultMessage(result: DispatchCancellationResult): string {
   const outcome =
     result.outcome === "succeeded"
       ? "cancellation request succeeded"
@@ -286,49 +284,49 @@ function cancellationResultMessage(result: JetsonCancellationResult): string {
   return result.receiptWritten ? outcome : `${outcome}; recovery receipt update failed`;
 }
 
-export type CancelJetsonDispatch = (
-  reason: JetsonCancellationReason,
+export type CancelDispatch = (
+  reason: DispatchCancellationReason,
   options?: { retryJobNotFound?: boolean },
-) => Promise<JetsonCancellationResult>;
+) => Promise<DispatchCancellationResult>;
 
-export function createJetsonCancellation(options: {
+export function createDispatchCancellation(options: {
   baseUrl: URL;
   dispatch: Pick<DispatchStatus, "jobId" | "request">;
   receiptFile: string;
   request: typeof dispatcherRequest;
-}): CancelJetsonDispatch {
-  let inFlight: Promise<JetsonCancellationResult> | undefined;
-  let retry: Promise<JetsonCancellationResult> | undefined;
+}): CancelDispatch {
+  let inFlight: Promise<DispatchCancellationResult> | undefined;
+  let retry: Promise<DispatchCancellationResult> | undefined;
   return (reason, callOptions) => {
-    inFlight ??= cancelJetsonDispatch({ ...options, reason });
+    inFlight ??= cancelDispatch({ ...options, reason });
     if (!callOptions?.retryJobNotFound) return inFlight;
     retry ??= inFlight.then((result) =>
       result.outcome === "failed" && result.failure === "job-not-found"
-        ? cancelJetsonDispatch({ ...options, reason })
+        ? cancelDispatch({ ...options, reason })
         : result,
     );
     return retry;
   };
 }
 
-export async function submitJetsonDispatch(options: {
+export async function submitDispatch(options: {
   baseUrl: URL;
-  cancel?: CancelJetsonDispatch;
+  cancel?: CancelDispatch;
   dispatchRequest: DispatchRequest;
   receiptFile: string;
   request?: typeof dispatcherRequest;
   stopping?: () => boolean;
-}): Promise<{ cancel: CancelJetsonDispatch; status: DispatchStatus }> {
+}): Promise<{ cancel: CancelDispatch; status: DispatchStatus }> {
   const jobId = dispatchJobId(options.dispatchRequest);
   const dispatch = { jobId, request: options.dispatchRequest };
-  writeJetsonRecoveryReceipt(options.receiptFile, dispatch);
+  writeDispatchRecoveryReceipt(options.receiptFile, dispatch);
   if (options.stopping?.()) {
-    throw new Error(`Jetson dispatch ${jobId} stopped before submission`);
+    throw new Error(`dispatch ${jobId} stopped before submission`);
   }
   const request = options.request ?? dispatcherRequest;
   const cancel =
     options.cancel ??
-    createJetsonCancellation({
+    createDispatchCancellation({
       baseUrl: options.baseUrl,
       dispatch,
       receiptFile: options.receiptFile,
@@ -351,21 +349,21 @@ export async function submitJetsonDispatch(options: {
     const reason = options.stopping?.() ? "signal" : "submission-outcome-unknown";
     const cancellation = await cancel(reason, { retryJobNotFound: true });
     throw new Error(
-      `Jetson dispatch ${jobId} submission outcome was not confirmed; ${cancellationResultMessage(cancellation)}`,
+      `dispatch ${jobId} submission outcome was not confirmed; ${cancellationResultMessage(cancellation)}`,
     );
   }
   if (options.stopping?.()) {
     const cancellation = await cancel("signal", { retryJobNotFound: true });
     throw new Error(
-      `Jetson dispatch ${jobId} cancellation requested; ${cancellationResultMessage(cancellation)}`,
+      `dispatch ${jobId} cancellation requested; ${cancellationResultMessage(cancellation)}`,
     );
   }
   return { cancel, status };
 }
 
-export async function pollJetsonDispatch(options: {
+export async function pollDispatch(options: {
   baseUrl: URL;
-  cancel?: CancelJetsonDispatch;
+  cancel?: CancelDispatch;
   deadlineMs: number;
   initialStatus: DispatchStatus;
   now?: () => number;
@@ -379,7 +377,7 @@ export async function pollJetsonDispatch(options: {
   const jobId = options.initialStatus.jobId;
   const cancel =
     options.cancel ??
-    createJetsonCancellation({
+    createDispatchCancellation({
       baseUrl: options.baseUrl,
       dispatch: options.initialStatus,
       receiptFile: options.receiptFile,
@@ -389,24 +387,24 @@ export async function pollJetsonDispatch(options: {
   let consecutiveFailures = 0;
   let status = options.initialStatus;
   try {
-    writeJetsonRecoveryReceipt(options.receiptFile, status);
+    writeDispatchRecoveryReceipt(options.receiptFile, status);
   } catch {
     const cancellation = await cancel("recovery-receipt-failure");
     throw new Error(
-      `Jetson dispatch ${jobId} was accepted but its recovery receipt could not be written; ${cancellationResultMessage(cancellation)}`,
+      `dispatch ${jobId} was accepted but its recovery receipt could not be written; ${cancellationResultMessage(cancellation)}`,
     );
   }
   while (status.state !== "completed") {
     if (options.stopping?.()) {
       const cancellation = await cancel("signal");
       throw new Error(
-        `Jetson dispatch ${jobId} cancellation requested; ${cancellationResultMessage(cancellation)}`,
+        `dispatch ${jobId} cancellation requested; ${cancellationResultMessage(cancellation)}`,
       );
     }
     if (now() >= options.deadlineMs) {
       const cancellation = await cancel("controller-deadline");
       throw new Error(
-        `Jetson dispatch ${jobId} did not complete before the controller deadline; ${cancellationResultMessage(cancellation)}`,
+        `dispatch ${jobId} did not complete before the controller deadline; ${cancellationResultMessage(cancellation)}`,
       );
     }
     await wait(POLL_INTERVAL_MS);
@@ -421,35 +419,22 @@ export async function pollJetsonDispatch(options: {
         options.initialStatus.request,
       );
       if (status.jobId !== jobId) {
-        throw new Error("Jetson dispatcher status does not match the accepted job");
+        throw new Error("dispatcher status does not match the accepted job");
       }
       consecutiveFailures = 0;
-      console.log(`Jetson dispatch state: ${status.state}`);
+      console.log(`dispatch state: ${status.state}`);
     } catch {
       consecutiveFailures += 1;
       if (consecutiveFailures >= MAX_CONSECUTIVE_POLL_FAILURES) {
         const cancellation = await cancel("status-request-failures");
         throw new Error(
-          `Jetson dispatch ${jobId} status failed ${MAX_CONSECUTIVE_POLL_FAILURES} consecutive times; ${cancellationResultMessage(cancellation)}`,
+          `dispatch ${jobId} status failed ${MAX_CONSECUTIVE_POLL_FAILURES} consecutive times; ${cancellationResultMessage(cancellation)}`,
         );
       }
-      console.warn("Jetson dispatch status request failed; retrying");
+      console.warn("dispatch status request failed; retrying");
     }
   }
   return status;
-}
-
-export function jetsonDispatchRequestFromEnvironment(
-  environment: NodeJS.ProcessEnv = process.env,
-): JetsonDispatchRequest {
-  return parseJetsonDispatchRequest({
-    schemaVersion: 2,
-    target: JETSON_DISPATCH_TARGET,
-    candidateSha: environment.JETSON_DISPATCH_CANDIDATE_SHA,
-    managedImageRevision: environment.JETSON_DISPATCH_MANAGED_IMAGE_REVISION,
-    workflowRunId: environment.GITHUB_RUN_ID,
-    workflowRunAttempt: Number(environment.GITHUB_RUN_ATTEMPT),
-  });
 }
 
 export async function runDispatchClient(options: {
@@ -468,7 +453,7 @@ export async function runDispatchClient(options: {
   const receiptFile = path.join(artifactDirectory, options.receiptName);
 
   const jobId = dispatchJobId(request);
-  const cancelDispatch = createJetsonCancellation({
+  const cancelDispatch = createDispatchCancellation({
     baseUrl,
     dispatch: { jobId, request },
     receiptFile,
@@ -492,7 +477,7 @@ export async function runDispatchClient(options: {
 
   try {
     submissionStarted = true;
-    const submission = await submitJetsonDispatch({
+    const submission = await submitDispatch({
       baseUrl,
       cancel: cancelDispatch,
       dispatchRequest: request,
@@ -503,7 +488,7 @@ export async function runDispatchClient(options: {
     const dispatched = submission.status;
     console.log(`${request.target} dispatch accepted as ${jobId}`);
     const deadline = Date.now() + MAX_WAIT_MS;
-    await pollJetsonDispatch({
+    await pollDispatch({
       baseUrl,
       cancel: cancelDispatch,
       deadlineMs: deadline,
@@ -517,7 +502,7 @@ export async function runDispatchClient(options: {
       baseUrl,
       method: "GET",
       path: `v1/jobs/${jobId}/artifact`,
-      maxBytes: MAX_JETSON_DISPATCH_ARTIFACT_RESPONSE_BYTES,
+      maxBytes: MAX_DISPATCH_ARTIFACT_RESPONSE_BYTES,
     });
     const artifact: DispatchArtifact = parseDispatchArtifact(artifactValue, jobId);
     const { artifactArchiveBase64, ...artifactReceipt } = artifact;
@@ -525,7 +510,7 @@ export async function runDispatchClient(options: {
     if (artifactArchiveBase64 !== undefined) {
       writePrivateRegularFile(
         path.join(artifactDirectory, options.archiveName),
-        decodeJetsonArtifactArchive(artifactArchiveBase64),
+        decodeDispatchArtifactArchive(artifactArchiveBase64),
       );
     }
     console.log(`${request.target} dispatch conclusion: ${artifact.status.conclusion}`);
@@ -534,21 +519,4 @@ export async function runDispatchClient(options: {
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
   }
-}
-
-async function main(): Promise<void> {
-  await runDispatchClient({
-    request: jetsonDispatchRequestFromEnvironment(),
-    baseUrl: dispatcherBaseUrl(process.env.JETSON_DISPATCH_URL),
-    artifactDirectory: process.env.E2E_ARTIFACT_DIR ?? "",
-    receiptName: "jetson-dispatch.json",
-    archiveName: "jetson-e2e-artifacts.tar.gz",
-  });
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main().catch((error) => {
-    console.error(printableDispatchError(error));
-    process.exitCode = 1;
-  });
 }

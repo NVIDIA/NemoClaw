@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a run-unique candidate from main
+        description: Publish a run-unique candidate from v0
         required: true
         default: false
         type: boolean
@@ -45,7 +45,7 @@ concurrency:
 
 jobs:
   config:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || inputs.publisher_call
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0' || inputs.publisher_call
     name: Compile declarative image configuration
     runs-on: ubuntu-24.04
     timeout-minutes: 10

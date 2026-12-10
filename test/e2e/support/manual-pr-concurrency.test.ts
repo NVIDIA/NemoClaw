@@ -14,7 +14,6 @@ function scheduling(overrides: Record<string, string | boolean | number> = {}) {
     pr_number: "123",
     jobs: "",
     targets: "",
-    allow_jetson_dispatch: false,
     include_staging_brev_launchable: false,
     native_hermes_gpu_diagnostic: false,
     ...overrides,
@@ -94,7 +93,6 @@ describe("manual PR comparison scheduling", () => {
 
   it.each<Record<string, string | boolean | number>>([
     { checkout_sha: "", base_sha: "" },
-    { allow_jetson_dispatch: true },
     { jobs: "llama-cpp-dgx-spark-qualification" },
     { jobs: "dgx-station-express" },
     { jobs: "staging-brev-launchable" },
@@ -153,7 +151,7 @@ describe("manual PR comparison scheduling", () => {
       "",
     );
     expect(validateE2eWorkflow(workflow)).toContain(
-      "workflow concurrency must not cancel an active baseline, Jetson, or Launchable dispatch",
+      "workflow concurrency must not cancel an active baseline or Launchable dispatch",
     );
   });
 });

@@ -53,10 +53,8 @@ credentials that may remain accessible.
 Protected managed-image qualification supplies `NVIDIA_API_KEY` only to trusted qualification code.
 If its verified cleanup refuses removal, inspect the temporary NIM container and rotate the key.
 
-Jetson and DGX Spark remain disabled in the standard commands below. Enable them only with the
-operator and runner approvals documented by the workflow. See
-[Jetson Dispatch Controller](../../../../test/e2e/docs/jetson-dispatch.md). GitHub can require an
-authorized environment reviewer before DGX Spark qualification starts.
+DGX Spark requires the runner approval documented by the workflow.
+GitHub can require an authorized environment reviewer before qualification starts.
 
 ## Resolve the Commit to Test
 
@@ -106,7 +104,6 @@ gh workflow run .github/workflows/e2e.yaml \
   -f "jobs=${E2E_JOBS}" \
   -f inference_mode=mock \
   -f "include_staging_brev_launchable=${INCLUDE_LAUNCHABLE}" \
-  -f allow_jetson_dispatch=false \
   -f "correlation_id=${CORRELATION_ID}"
 ```
 
