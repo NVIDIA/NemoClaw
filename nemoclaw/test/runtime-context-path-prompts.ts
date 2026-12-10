@@ -125,6 +125,9 @@ export const webTargetPrompts = [
   "Get the latest news from nvidia.tech",
   "Find the latest release notes on nvidia.tech.",
   "Read the official docs from nemoclaw.build",
+  "Find binary search algorithms online.",
+  "Investigate process optimization methods online.",
+  "Investigate incident 1234 on cluster X. Then search the web for CVE details.",
   ...webLocationPrompts,
 ];
 
@@ -146,3 +149,19 @@ const setupStep = [
   "- Use the exec and read tools for all file operations.",
 ].join("\n");
 export const longSetupPrompt = `${setupStep}\n`.repeat(8);
+
+// Operational workflows using non-search verbs keep their tools when no external signal is present (#15202).
+export const operationalToolPrompts = [
+  "Investigate incident 1234 on cluster X.",
+  "Find the root cause of the failure in incident 1234.",
+  "Review incident 1234 on cluster X.",
+  "Check storage health for job 1234 on cluster X.",
+  "Query metrics for cluster X.",
+  "Locate pod api-7f8b in namespace prod.",
+  "Discover active alerts on cluster X.",
+  "Explore latency regressions in service checkout.",
+  "Gather diagnostic bundles for job 1234.",
+  "Consult the incident runbook for alert 55.",
+  "Look for anomalies in order 999.",
+  "Fix the URL docs.nvidia.com in README.md.",
+];

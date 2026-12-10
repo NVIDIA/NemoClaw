@@ -8,7 +8,6 @@ const DEFAULT_PLUGIN_CONFIG: NemoClawConfig = {
   blueprintRegistry: "ghcr.io/nvidia/nemoclaw-blueprint",
   sandboxName: "openclaw",
   inferenceProvider: "nvidia",
-  disabledSearchGate: true,
 };
 
 export function getPluginConfig(api: OpenClawPluginApi): NemoClawConfig {
@@ -30,9 +29,5 @@ export function getPluginConfig(api: OpenClawPluginApi): NemoClawConfig {
       typeof raw["inferenceProvider"] === "string"
         ? raw["inferenceProvider"]
         : DEFAULT_PLUGIN_CONFIG.inferenceProvider,
-    disabledSearchGate:
-      typeof raw["disabledSearchGate"] === "boolean"
-        ? raw["disabledSearchGate"]
-        : DEFAULT_PLUGIN_CONFIG.disabledSearchGate,
   };
 }

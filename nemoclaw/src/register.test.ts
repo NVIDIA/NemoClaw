@@ -427,16 +427,14 @@ describe("getPluginConfig", () => {
     expect(config.blueprintRegistry).toBe("ghcr.io/nvidia/nemoclaw-blueprint");
     expect(config.sandboxName).toBe("openclaw");
     expect(config.inferenceProvider).toBe("nvidia");
-    expect(config.disabledSearchGate).toBe(true);
   });
 
   it("returns defaults when pluginConfig has non-string values", () => {
     const api = createMockApi();
-    api.pluginConfig = { blueprintVersion: 42, sandboxName: true, disabledSearchGate: "false" };
+    api.pluginConfig = { blueprintVersion: 42, sandboxName: true };
     const config = getPluginConfig(api);
     expect(config.blueprintVersion).toBe("latest");
     expect(config.sandboxName).toBe("openclaw");
-    expect(config.disabledSearchGate).toBe(true);
   });
 
   it("uses string values from pluginConfig", () => {
@@ -446,14 +444,12 @@ describe("getPluginConfig", () => {
       blueprintRegistry: "ghcr.io/custom/registry",
       sandboxName: "custom-sandbox",
       inferenceProvider: "openai",
-      disabledSearchGate: false,
     };
     const config = getPluginConfig(api);
     expect(config.blueprintVersion).toBe("2.0.0");
     expect(config.blueprintRegistry).toBe("ghcr.io/custom/registry");
     expect(config.sandboxName).toBe("custom-sandbox");
     expect(config.inferenceProvider).toBe("openai");
-    expect(config.disabledSearchGate).toBe(false);
   });
 });
 
@@ -1321,10 +1317,9 @@ describe("disabled web search before_tool_call hook (#13594)", () => {
     ).toMatchObject({ block: true, blockReason: expect.stringContaining("Memory write blocked") });
   });
 
-  it("skips the disabled-search gate when disabledSearchGate is false", () => {
+  it("allows unrelated plugin and shell tools on operational prompts while still blocking search tools and memory secrets (#15202)", () => {
     const api = createMockApi();
     api.config = { tools: { web: { search: { enabled: false } } } };
-    api.pluginConfig = { disabledSearchGate: false };
     register(api);
 
     const admission = vi
@@ -1334,9 +1329,9 @@ describe("disabled web search before_tool_call hook (#13594)", () => {
     expect(admission).toBeDefined();
     expect(handler).toBeDefined();
 
-    const ctx = { runId: "gate-disabled" };
-    expect(admission!({ prompt: "Investigate incident 1234 on cluster X." }, ctx)).toBeUndefined();
-    expect(admission!({ prompt: "" }, {})).toBeUndefined();
+    const ctx = { runId: "incident-run", sessionKey: "agent:main:test", sessionId: "s1" };
+    const prompt = "Investigate incident 1234 on cluster X.";
+    expect(admission!({ prompt, runId: ctx.runId }, ctx)).toBeUndefined();
     expect(handler!({ toolName: "my_plugin_tool", params: { id: "1234" } }, ctx)).toBeUndefined();
     expect(
       handler!({ toolName: "exec", params: { command: "mycli --help" } }, ctx),
@@ -1353,5 +1348,11 @@ describe("disabled web search before_tool_call hook (#13594)", () => {
         ctx,
       ),
     ).toMatchObject({ block: true, blockReason: expect.stringContaining("Memory write blocked") });
+    expect(
+      handler!({ toolName: "web_search", params: { query: "incident 1234" } }, ctx),
+    ).toMatchObject({
+      block: true,
+      blockReason: expect.stringContaining("Web search is unavailable"),
+    });
   });
 });

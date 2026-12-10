@@ -219,7 +219,6 @@ export interface NemoClawConfig {
   blueprintRegistry: string;
   sandboxName: string;
   inferenceProvider: string;
-  disabledSearchGate?: boolean;
 }
 
 function registeredProviderForConfig(route: ReturnType<typeof readNativeRoute>): ProviderPlugin {
@@ -280,9 +279,8 @@ function blocksDisabledSearch(
   event: BeforeToolCallEvent,
   deniedSearchRuns: DeniedSearchState,
   aliases: readonly string[],
-  gateEnabled = true,
 ): boolean {
-  if (!gateEnabled || configuredSearchEnabled(config) !== false) {
+  if (configuredSearchEnabled(config) !== false) {
     deniedSearchRuns.clear();
     return false;
   }
@@ -358,15 +356,13 @@ export default function register(api: OpenClawPluginApi): void {
 
   if (route.managedModel) api.registerProvider(registeredProviderForConfig(route));
 
-  const gateEnabled = pluginConfig.disabledSearchGate !== false;
-
   // 3. Enforce disabled search and block secrets in memory writes.
   // Search can be disabled after load, so enforcement hooks are mandatory even when currently enabled.
   try {
     api.on(
       "before_agent_run",
       (...args: readonly PluginValue[]): BeforeAgentRunResult | undefined => {
-        if (!gateEnabled || configuredSearchEnabled(api.config) !== false) {
+        if (configuredSearchEnabled(api.config) !== false) {
           deniedSearchRuns.clear();
           return undefined;
         }
@@ -432,7 +428,6 @@ export default function register(api: OpenClawPluginApi): void {
             { toolName: event.toolName, params: event.params, runId },
             deniedSearchRuns,
             identities,
-            gateEnabled,
           )
         ) {
           return {

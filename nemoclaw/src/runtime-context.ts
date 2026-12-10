@@ -485,7 +485,8 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       ) ||
       /\bonline(?=\s*(?:[.!?]|$)|\s+(?:for|about|using|with|via|today|now|please)\b)/iu.test(
         source,
-      );
+      ) ||
+      /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search)\b/iu.test(source);
     // A local source must be the action's target or an explicit source location.
     // Words in the requested research topic do not grant access to substitutes.
     const subject = source
@@ -517,25 +518,37 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       );
     const informationRequest =
       action?.index === 0 || /^(?:the\s+)?(?:official|latest|recent|alternative)\b/iu.test(source);
+    const namesHostname = source
+      .split(/\s+/u)
+      .some((token) => HOSTNAME.test(token.replace(/^[`"'(]+|[`"'),.;:!?]+$/gu, "")));
+    const outsideLocalScope =
+      /\boutside\s+(?:the|this|our|my|your)\s+(?:repo(?:sitory)?|workspace|sandbox|codebase|project)\b/iu.test(
+        source,
+      );
     const externalResearch =
+      // Explicit search/research verbs without a local target still require search.
+      // General operational verbs (investigate, find, locate, query, etc.) keep
+      // tools unless the request signals an external host, live data, or published docs.
       (!localWork &&
-        /^(?:(?:do|run|perform|conduct)\s+(?:(?:a|an|some)\s+)?(?:search|research|investigation)|search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query)\b/iu.test(
+        /^(?:(?:do|run|perform|conduct)\s+(?:(?:a|an|some)\s+)?(?:search|research)|search|research|look\s+up|browse)\b/iu.test(
           source,
         )) ||
+      (!localWork &&
+        informationRequest &&
+        (namesWebPlace(source) || namesHostname || outsideLocalScope)) ||
       // Current-information requests need the same admission decision whether
       // phrased as questions or instructions. Local and supplied sources keep
       // their existing exceptions below.
       (!localWork &&
-        /^(?:what|where|which|who|when|how|provide|show|give|tell|list|report|return|print|output|present|identify|describe|explain|summarize|fetch|retrieve|read|get|need|want)\b/iu.test(
-          source,
-        ) &&
+        informationRequest &&
         /\b(?:current|latest|recent|today(?:['’]s)?|now|live|up[ -]to[ -]date)\b/iu.test(source)) ||
       (!localWork &&
         informationRequest &&
-        /\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
-        /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
-          source,
-        ));
+        ((/\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
+          /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
+            source,
+          )) ||
+          /\b(?:documentation\s+(?:about|for|on)|best\s+practices)\b/iu.test(source)));
     const supplied = localSource || suppliedUrl;
     const needsSearch =
       providerRequest ||
@@ -656,13 +669,9 @@ export function registerRuntimeContext(api: OpenClawPluginApi, pluginConfig: Nem
     // A tool-call denial happens after the model has already attempted discovery.
     // Keep local work and direct URL retrieval available without using them as
     // substitutes for research whose source the user has not supplied.
+    const { scope } = classifySearchTurn(prompt);
     const searchDisabled = configuredSearchEnabled(api.config) === false;
-    const gateEnabled = pluginConfig.disabledSearchGate !== false;
-    let unavailableSearch = false;
-    if (searchDisabled && gateEnabled) {
-      const { scope } = classifySearchTurn(prompt);
-      unavailableSearch = scope === "external" || scope === "missing";
-    }
+    const unavailableSearch = searchDisabled && (scope === "external" || scope === "missing");
     return {
       prependSystemContext: buildRuntimeContextText(getRuntimeSummary(pluginConfig), api.config),
       ...(unavailableSearch ? { toolsAllow: [] } : {}),
