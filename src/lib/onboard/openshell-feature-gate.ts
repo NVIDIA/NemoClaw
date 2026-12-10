@@ -80,9 +80,9 @@ const PINNED_SANDBOX_BUILD_VERSIONS = new Map<string, string>([
   // OpenShell v0.1.7 standalone sandbox binaries.
   ["b4ae1d60b238c84e290bcd08a962997e5c36ed04237fa59b09b5799b11363feb", "0.1.7"],
   ["d13966b032b07d75c917d3fbb7471e608edfdf1f25e9d922e5aa7c779cf6ad21", "0.1.7"],
-  // OpenShell v0.1.11 standalone sandbox binaries.
-  ["33debccbdeb0a969f6dd8692ab9a43e65b2cc899c05db64d253abd2e0476ddfe", "0.1.11"],
-  ["3bf8f81432b3f32810cb29b8d800f781a81dce9a69b77af460897f88f312626f", "0.1.11"],
+  // OpenShell v0.1.12 standalone sandbox binaries.
+  ["4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f", "0.1.12"],
+  ["d258b6f8dda66b40d9a83daeae84c6f86634e61f6d11a45951ffde5ea74d1f86", "0.1.12"],
   // OpenShell v0.1.10 standalone sandbox binaries.
   ["31c58b2d4acadd1fd9b13033522e77b55bd80e00fe51e786579b00d9597a4900", "0.1.10"],
   ["ccb9ad59659888333bcf9e54aeeaae129ec3d6bacc2850a8036d6ba09e060cdc", "0.1.10"],
@@ -228,7 +228,7 @@ export function hasRequiredOpenshellMessagingFeatures(options: {
   }
   if (!REQUIRED_OPENSHELL_MCP_FEATURES.every((marker) => foundMarkers.has(marker))) return false;
 
-  // OpenShell 0.1.2, 0.1.3, 0.1.5, 0.1.7, 0.1.9, 0.1.10, and 0.1.11 enforce policy in the supervisor image. Only
+  // OpenShell 0.1.2, 0.1.3, 0.1.5, 0.1.7, 0.1.9, 0.1.10, and 0.1.12 enforce policy in the supervisor image. Only
   // their exact pinned sandbox artifacts use that split here; version text alone
   // cannot exempt another sandbox from the legacy marker check. Runtime policy
   // verification remains mandatory before credential or provider changes.
@@ -247,7 +247,7 @@ export function hasRequiredOpenshellMessagingFeatures(options: {
           pinnedVersion === "0.1.7" ||
           pinnedVersion === "0.1.9" ||
           pinnedVersion === "0.1.10" ||
-          pinnedVersion === "0.1.11") &&
+          pinnedVersion === "0.1.12") &&
           pinnedVersion === openshellVersion)
       );
     } catch {

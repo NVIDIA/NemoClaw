@@ -9,4 +9,4 @@ export const HERMES_LIFECYCLE_DEFINITION = Object.freeze({
 });
 
 /** OpenShell runtime selected by the Hermes CLI; independent of the first lifecycle API. */
-export const HERMES_CLI_OPENSHELL_VERSION = "0.1.11" as const;
+export const HERMES_CLI_OPENSHELL_VERSION = "0.1.12" as const;

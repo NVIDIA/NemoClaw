@@ -157,7 +157,7 @@ export const HERMES_PORTABLE_BUILD_CONTEXT_FILES = [
   { path: "scripts/security/standalone-security-package-inventory.mts", mode: "100644" },
   { path: "scripts/upgrade-bundled-npm.mts", mode: "100755" },
   {
-    path: "src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.11.json",
+    path: "src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json",
     mode: "100644",
   },
   { path: "src/lib/hermes-managed-route.ts", mode: "100644" },

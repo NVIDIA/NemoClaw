@@ -163,7 +163,7 @@
     "vitest": "^4.1.9"
   },
   "optionalDependencies": {
-    "@ai-openshell/sdk": "0.1.11",
+    "@ai-openshell/sdk": "0.1.12",
     "@bufbuild/protobuf": "2.17.0",
     "@connectrpc/connect": "2.3.0",
     "@connectrpc/connect-node": "2.3.0",

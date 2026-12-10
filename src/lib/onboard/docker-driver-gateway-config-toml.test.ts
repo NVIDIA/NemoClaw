@@ -144,6 +144,22 @@ function writePreScopedGatewayConfig(
 }
 
 describe("docker-driver-gateway config TOML", () => {
+  it.each([{}, { OPENSHELL_GATEWAY_CONFIG_DIR: "/unmanaged/gateway.d" }])(
+    "disables implicit and inherited gateway drop-ins when preparing managed configuration (%j)",
+    (extraEnv) => {
+      const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-gateway-drop-ins-"));
+      try {
+        const env = baseGatewayEnv(stateDir);
+        Object.assign(env, extraEnv);
+        prepareDockerDriverGatewayConfigEnv(env, stateDir, "/usr/bin/openshell-sandbox");
+        expect(env.OPENSHELL_GATEWAY_CONFIG_DIR).toBe("");
+        expect(fs.existsSync(env.OPENSHELL_GATEWAY_CONFIG)).toBe(true);
+      } finally {
+        fs.rmSync(stateDir, { recursive: true, force: true });
+      }
+    },
+  );
+
   it.each(
     (["docker", "podman"] as const).flatMap((driver) =>
       ([1, 2] as const).flatMap((schema) =>

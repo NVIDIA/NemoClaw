@@ -144,7 +144,7 @@ const MACOS_METHOD_START = `MACOS_INSTALL_METHOD="\${_NEMOCLAW_OPENSHELL_INSTALL
 const MACOS_METHOD_END = "esac\n";
 
 export function installerReleaseTemplate(source: string, version: string): string {
-  if (version === "0.1.11") return source;
+  if (version === "0.1.12") return source;
   {
     const start = source.indexOf("installed_driver_component_path() {");
     const end = source.indexOf('OPENSHELL_FEATURE_CHECK_ERROR=""', start);
@@ -161,7 +161,7 @@ export function installerReleaseTemplate(source: string, version: string): strin
     source = source.slice(0, start) + "" + source.slice(end);
   }
   source = source.replace(
-    "    # OpenShell v0.1.11 standalone sandbox binaries.\n    33debccbdeb0a969f6dd8692ab9a43e65b2cc899c05db64d253abd2e0476ddfe | 3bf8f81432b3f32810cb29b8d800f781a81dce9a69b77af460897f88f312626f)\n      printf '%s\\n' \"0.1.11\"\n      ;;\n",
+    "    # OpenShell v0.1.12 standalone sandbox binaries.\n    4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f | d258b6f8dda66b40d9a83daeae84c6f86634e61f6d11a45951ffde5ea74d1f86)\n      printf '%s\\n' \"0.1.12\"\n      ;;\n",
     "",
   );
   source = source.replace(
@@ -188,9 +188,9 @@ export function installerReleaseTemplate(source: string, version: string): strin
     'for asset_name in "${ASSETS[@]}"; do\n  case "$asset_name" in\n    openshell-gateway-*) checksum_file="openshell-gateway-checksums-sha256.txt" ;;\n    openshell-sandbox-*) checksum_file="openshell-sandbox-checksums-sha256.txt" ;;\n    *) checksum_file="openshell-checksums-sha256.txt" ;;\n  esac\n  checksum_line="$(openshell_checksum_line "$tmpdir/$checksum_file" "$asset_name")" \\\n    || fail "OpenShell checksum file $checksum_file does not list $asset_name"',
     'for i in "${!ASSETS[@]}"; do\n  asset_name="${ASSETS[$i]}"\n  checksum_file="${CHECKSUM_FILES[$i]}"\n  checksum_line="$(openshell_checksum_line "$tmpdir/$checksum_file" "$asset_name")" \\\n    || fail "OpenShell checksum file $checksum_file does not list $asset_name"',
   );
-  source = source.replace("0.1.9, 0.1.10, and 0.1.11 enforce", "0.1.9, and 0.1.10 enforce");
-  source = source.replace("0.1.10 | 0.1.11)", "0.1.10)");
-  source = source.replace("exact stable OpenShell 0.1.11", "exact stable OpenShell 0.1.10");
+  source = source.replace("0.1.9, 0.1.10, and 0.1.12 enforce", "0.1.9, and 0.1.10 enforce");
+  source = source.replace("0.1.10 | 0.1.12)", "0.1.10)");
+  source = source.replace("exact stable OpenShell 0.1.12", "exact stable OpenShell 0.1.10");
   if (version === "0.1.10") return source;
   const v0110SandboxBuild = String.raw`    # OpenShell v0.1.10 standalone sandbox binaries.
     31c58b2d4acadd1fd9b13033522e77b55bd80e00fe51e786579b00d9597a4900 | ccb9ad59659888333bcf9e54aeeaae129ec3d6bacc2850a8036d6ba09e060cdc)

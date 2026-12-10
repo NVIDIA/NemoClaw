@@ -8,7 +8,7 @@ import { HERMES_LIFECYCLE_DEFINITION, HERMES_CLI_OPENSHELL_VERSION } from "./her
 
 describe("Hermes lifecycle definition", () => {
   it("keeps the managed CLI runtime separate from the frozen first API", () => {
-    expect(HERMES_CLI_OPENSHELL_VERSION).toBe("0.1.11");
+    expect(HERMES_CLI_OPENSHELL_VERSION).toBe("0.1.12");
     expect(HERMES_LIFECYCLE_DEFINITION.openshellVersion).toBe("0.1.5");
   });
   it("matches the packaged Hermes manifest version (#10613)", () => {

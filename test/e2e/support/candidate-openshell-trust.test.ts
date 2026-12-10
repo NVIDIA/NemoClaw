@@ -87,7 +87,7 @@ describe("reviewed candidate OpenShell trust", () => {
         readFileSync(join(root, path), "utf8"),
       ]),
     ) as Record<keyof typeof CANDIDATE_OPENSHELL_SOURCES, string>;
-    expect(validateInstallerSources(sources, releases).releaseVersion).toBe("0.1.11");
+    expect(validateInstallerSources(sources, releases).releaseVersion).toBe("0.1.12");
   });
 
   it.each(

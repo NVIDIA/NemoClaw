@@ -922,7 +922,7 @@ esac`,
     expect(openshellLog).toBe("");
   });
 
-  it.each(["0.0.99", "0.1.11"])(
+  it.each(["0.0.99", "0.1.12"])(
     "stops before mutations when a legacy sandbox name exceeds the OpenShell %s limit (#8497)",
     async (targetVersion) => {
       const incompatibleName = "abcdefghijklmnopqrst";

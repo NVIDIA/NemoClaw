@@ -27,7 +27,7 @@ export const NEMOCLAW_OPENSHELL_GATEWAY_USER_SERVICE = "nemoclaw-openshell-gatew
 export const OPENSHELL_GATEWAY_HOMEBREW_SERVICE = "openshell";
 export const OPENSHELL_GATEWAY_HOMEBREW_TAP = "nvidia/openshell";
 export const OPENSHELL_GATEWAY_HOMEBREW_FORMULA_SHA256 =
-  "d6b40a5d99ad09ef5204d2094ef1f2caa82939ba77ad7c972246864fbfab875e";
+  "d602ed1e8642345bb9723700d2fb35ad4f2761d04c4c7dc53b807076eede28a6";
 export const NEMOCLAW_OPENSHELL_GATEWAY_USER_SERVICE_MARKER =
   "NEMOCLAW_MANAGED_OPENSHELL_GATEWAY=1";
 export const NEMOCLAW_OPENSHELL_GATEWAY_USER_SERVICE_MARKER_LINE = `# ${NEMOCLAW_OPENSHELL_GATEWAY_USER_SERVICE_MARKER}`;
@@ -289,7 +289,7 @@ export function checkUpstreamGatewayVersion(
       version,
       message:
         `  Refusing the system OpenShell gateway service: ${binaryPath} is a development build. ` +
-        "Install exact stable OpenShell 0.1.11 before retrying NemoClaw.",
+        "Install exact stable OpenShell 0.1.12 before retrying NemoClaw.",
     };
   }
   const bounds = (opts.getUpstreamGatewayVersionBounds ?? defaultUpstreamGatewayVersionBounds)();

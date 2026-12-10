@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.11.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json";
 import {
   prepareInstallerBin,
   runCommandWithInstalledVersion,
@@ -20,7 +20,7 @@ import {
   CANDIDATE_RUNTIME_ENABLED,
   OPENSHELL_FEATURE_MARKERS,
   OPENSHELL_MCP_FEATURE_MARKER,
-  PINNED_OPEN_SHELL_V0111_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0112_SHA256 as PINNED_OPEN_SHELL_SHA256,
   trustedFormulaBoundaryEvents,
   ZERO_SHA256,
 } from "../helpers/openshell-release-fixtures";
@@ -1264,8 +1264,8 @@ exit 0`,
     expect(result.stdout).toMatch(/below minimum.*upgrading/);
   });
 
-  it("reinstalls the pinned release when openshell 0.1.12 is above MAX_VERSION", () => {
-    const result = runCommandWithInstalledVersion("0.1.12");
+  it("reinstalls the pinned release when openshell 0.1.13 is above MAX_VERSION", () => {
+    const result = runCommandWithInstalledVersion("0.1.13");
     expect(result.status).not.toBe(0);
     expect(result.stdout).toContain(
       `above the maximum (${REQUIRED_OPENSHELL_VERSION}) supported by this NemoClaw release`,

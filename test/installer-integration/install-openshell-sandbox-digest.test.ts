@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.11.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json";
 import { runCommandWithInstalledVersion } from "../support/openshell-installed-version";
 
 const REQUIRED_OPENSHELL_VERSION = credentialBoundaryManifest.openshellVersion;

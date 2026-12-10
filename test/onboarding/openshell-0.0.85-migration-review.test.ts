@@ -71,15 +71,15 @@ describe("OpenShell migration executable contracts", () => {
           "lib",
           "actions",
           "sandbox",
-          "openshell-child-visible-credentials.v0.1.11.json",
+          "openshell-child-visible-credentials.v0.1.12.json",
         ),
         "utf8",
       ),
     ) as { openshellVersion: string };
 
-    expect(blueprint).toContain('min_openshell_version: "0.1.11"');
-    expect(blueprint).toContain('max_openshell_version: "0.1.11"');
-    expect(manifest.openshellVersion).toBe("0.1.11");
+    expect(blueprint).toContain('min_openshell_version: "0.1.12"');
+    expect(blueprint).toContain('max_openshell_version: "0.1.12"');
+    expect(manifest.openshellVersion).toBe("0.1.12");
   });
   it("does not reintroduce newline-only code transports at migrated consumers", () => {
     const migratedConsumers = [

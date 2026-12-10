@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 
-import { OPENSHELL_V0111_QUALIFICATION } from "../fixtures/openshell-v0116-qualification.ts";
+import { OPENSHELL_V0112_QUALIFICATION } from "../fixtures/openshell-v0116-qualification.ts";
 
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 const TLS_SERVER_NAME_REMOVE = "remove(openshell_core::sandbox_env::GATEWAY_TLS_SERVER_NAME);";
@@ -276,7 +276,7 @@ export const OPENSHELL_V0110_TLS_SERVER_NAME_SOURCES: readonly OpenShellTlsServe
     },
   ]);
 
-export const OPENSHELL_V0111_TLS_SERVER_NAME_SOURCES: readonly OpenShellTlsServerNameSource[] =
+export const OPENSHELL_V0112_TLS_SERVER_NAME_SOURCES: readonly OpenShellTlsServerNameSource[] =
   Object.freeze([
     {
       ...OPENSHELL_V012_TLS_SERVER_NAME_SOURCES[0]!,
@@ -353,11 +353,11 @@ type VerificationResult = {
 
 export async function verifyOpenShellTlsServerNameSourceBoundary(
   fetchSource: typeof fetch = fetch,
-  reviewedSources: readonly OpenShellTlsServerNameSource[] = OPENSHELL_V0111_TLS_SERVER_NAME_SOURCES,
+  reviewedSources: readonly OpenShellTlsServerNameSource[] = OPENSHELL_V0112_TLS_SERVER_NAME_SOURCES,
   qualification: Readonly<{
     sourceRevision: string;
     version: string;
-  }> = OPENSHELL_V0111_QUALIFICATION,
+  }> = OPENSHELL_V0112_QUALIFICATION,
 ): Promise<{
   drivers: VerificationResult[];
   regressions: VerificationResult[];
@@ -367,7 +367,7 @@ export async function verifyOpenShellTlsServerNameSourceBoundary(
   const drivers: VerificationResult[] = [];
   const regressions: VerificationResult[] = [];
   for (const reviewedSource of reviewedSources) {
-    const repository = ["0.1.10", "0.1.11"].includes(qualification.version)
+    const repository = ["0.1.10", "0.1.12"].includes(qualification.version)
       ? "ai-openshell/openshell"
       : "NVIDIA/OpenShell";
     const url =

@@ -12,7 +12,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as installerPins from "../../../scripts/checks/extract-installer-pins.mts";
 import { runCandidateOpenShellCli } from "../../support/candidate-openshell-version-cli";
 import evidence from "../fixtures/openshell-runtime-provenance-v0.1.7.json" with { type: "json" };
-import evidence0111 from "../fixtures/openshell-runtime-provenance-v0.1.11.json" with { type: "json" };
+import evidence0111 from "../fixtures/openshell-runtime-provenance-v0.1.12.json" with { type: "json" };
 import evidence0110 from "../fixtures/openshell-runtime-provenance-v0.1.10.json" with { type: "json" };
 import evidence019 from "../fixtures/openshell-runtime-provenance-v0.1.9.json" with { type: "json" };
 import {
@@ -80,7 +80,7 @@ describe("candidate OpenShell selection", () => {
     },
     { scenario: "reviewed 0.1.7", upgradeVersion: "0.1.7", expectedVersion: "0.1.7" },
     { scenario: "reviewed 0.1.10", upgradeVersion: "0.1.10", expectedVersion: "0.1.10" },
-    { scenario: "reviewed 0.1.11", upgradeVersion: "0.1.11", expectedVersion: "0.1.11" },
+    { scenario: "reviewed 0.1.12", upgradeVersion: "0.1.12", expectedVersion: "0.1.12" },
     {
       scenario: "already selected release",
       upgradeVersion: pinnedVersion,
@@ -95,7 +95,7 @@ describe("candidate OpenShell selection", () => {
           ? expected017Runtime
           : expectedVersion === "0.1.10"
             ? expectedRuntimeFromEvidence(evidence0110)
-            : expectedVersion === "0.1.11"
+            : expectedVersion === "0.1.12"
               ? expectedRuntimeFromEvidence(evidence0111)
               : reviewedOpenShellMcpRuntime(expectedVersion);
       expect(actual.selected).toBe(expectedVersion);
@@ -293,7 +293,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
     ["0.1.7", evidence],
     ["0.1.9", evidence019],
     ["0.1.10", evidence0110],
-    ["0.1.11", evidence0111],
+    ["0.1.12", evidence0111],
   ] as const)(
     "binds OpenShell %s to the reviewed upstream release evidence",
     (version, release) => {
@@ -326,9 +326,9 @@ describe("reviewed candidate MCP runtime evidence", () => {
         "openshell-credential-generation-window",
         "openshell-credential-generation-window",
       ],
-      ["0.1.11", "mcp-bridge", "mcp-bridge-deepagents"],
+      ["0.1.12", "mcp-bridge", "mcp-bridge-deepagents"],
       [
-        "0.1.11",
+        "0.1.12",
         "openshell-credential-generation-window",
         "openshell-credential-generation-window",
       ],
@@ -383,7 +383,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
       [binary, job, artifact, "0.1.7", role],
       [binary, job, artifact, "0.1.9", role],
       [binary, job, artifact, "0.1.10", role],
-      [binary, job, artifact, "0.1.11", role],
+      [binary, job, artifact, "0.1.12", role],
     ]),
   )(
     "rejects an altered %s binary in %s before writing %s provenance for OpenShell %s (%s)",

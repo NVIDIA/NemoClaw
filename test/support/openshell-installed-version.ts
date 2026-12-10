@@ -10,7 +10,7 @@ import {
   OPENSHELL_FEATURE_MARKERS,
   OPENSHELL_MCP_FEATURE_MARKER,
   OPENSHELL_REWRITE_FEATURE_MARKERS,
-  PINNED_OPEN_SHELL_V0111_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0112_SHA256 as PINNED_OPEN_SHELL_SHA256,
 } from "../helpers/openshell-release-fixtures";
 
 const SCRIPTS = path.join(import.meta.dirname, "../..", "scripts");

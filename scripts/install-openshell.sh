@@ -209,10 +209,10 @@ info "Detected $OS_LABEL ($ARCH_LABEL)"
 # round-trippable base policies: WebSocket text frames, provider-shaped
 # aliases, REST request bodies, MCP/JSON-RPC L7 enforcement, and
 # `policy get --base` for MCP/JSON-RPC-safe read-modify-write operations.
-MIN_VERSION="0.1.11"
+MIN_VERSION="0.1.12"
 # Maximum version validated for this NemoClaw release. Newer OpenShell builds
 # may change sandbox semantics; upgrade NemoClaw before upgrading past this.
-MAX_VERSION="0.1.11"
+MAX_VERSION="0.1.12"
 # Pin fresh installs to this version. The TS installer normally overrides this
 # via NEMOCLAW_OPENSHELL_PIN_VERSION after resolving the highest published
 # OpenShell release that satisfies the blueprint's max_openshell_version
@@ -220,7 +220,7 @@ MAX_VERSION="0.1.11"
 PIN_VERSION="$MAX_VERSION"
 # Keep the base-trusted template selector aligned with the immutable release;
 # the dev channel is rejected below and cannot consume it.
-DEV_MIN_VERSION="0.1.11"
+DEV_MIN_VERSION="0.1.12"
 
 CHANNEL="${NEMOCLAW_OPENSHELL_CHANNEL:-auto}"
 case "$CHANNEL" in
@@ -536,68 +536,68 @@ try {
 openshell_pinned_sha256() {
   local release_tag="$1" asset="$2"
   case "${release_tag}:${asset}" in
-    v0.1.11:openshell-x86_64-unknown-linux-musl.tar.gz)
-      printf '%s\n' "2e967c253b3dcd1a2e8a46d1fba87204e47959c3afa4bea5bd53d48e57481c00"
+    v0.1.12:openshell-x86_64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "c7a405a031cd2900d04a6489980a01653b6adac003b821dba0d5cc0e46240b5d"
       ;;
-    v0.1.11:openshell-aarch64-unknown-linux-musl.tar.gz)
-      printf '%s\n' "d1aa7dc4c729ca40eece0491405120c545bc3e23150623a76c53ac3711e007b8"
+    v0.1.12:openshell-aarch64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "8eb74835466f39ca82d053462441680704b858410eacc42a9d5d9b735ea9f6bd"
       ;;
-    v0.1.11:openshell-aarch64-apple-darwin.tar.gz)
-      printf '%s\n' "084df6eccc025af3ff73e9cb8adad6f8e0af87d2e5fb27756fe8595b70a0fcb8"
+    v0.1.12:openshell-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "d0d13a5a7b8e7b6d9d2a51ea626325c5fbb4f061b01b822d45310346c2677041"
       ;;
-    v0.1.11:openshell-gateway-x86_64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "c8b298875cbcdaaf35227e081194db21ad65944e5da2814f31c1583d563a9b2a"
+    v0.1.12:openshell-gateway-x86_64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "7bc66d05fce1f374f5d1b3a03b85ffb3feeb89a90c3caec60fed597b7577b6b5"
       ;;
-    v0.1.11:openshell-gateway-aarch64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "924892e157eda4a886b1eacb5587872218f1118d9fb8ff1aee38b88edaa7fca1"
+    v0.1.12:openshell-gateway-aarch64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "bff0f1361bcf15a30f87785aff6ae8882ed9a087662b0a57edb7fd008fdc1599"
       ;;
-    v0.1.11:openshell-gateway-aarch64-apple-darwin.tar.gz)
-      printf '%s\n' "2c3652b46acc7a6b57938dcc72344677225cf91b8c1ce17bcee1870f3fe2b05a"
+    v0.1.12:openshell-gateway-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "5b38d9f77a8ed0eee448dea8d2266dae0f4bbc880f6769e7604bf595c93ef6cc"
       ;;
-    v0.1.11:openshell-sandbox-x86_64-unknown-linux-musl.tar.gz)
-      printf '%s\n' "74205a8435b64313ccb9aae22822d2536763f6d4ff894a712c40a3c79e915279"
+    v0.1.12:openshell-sandbox-x86_64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "7e6c96f67a13edbbc6f2c7e15ba449301e8279757e22c9c0bc8c94735d3a994e"
       ;;
-    v0.1.11:openshell-sandbox-aarch64-unknown-linux-musl.tar.gz)
-      printf '%s\n' "add9c6de47a099e9b963a8bfd4a467e03dd0528d393d27d34beca62f81770d56"
+    v0.1.12:openshell-sandbox-aarch64-unknown-linux-musl.tar.gz)
+      printf '%s\n' "07843e91676a078374b538fea167e7b2617215a7fb13426b10b3329718d43314"
       ;;
-    v0.1.11:openshell-checksums-sha256.txt)
-      printf '%s\n' "3bcc9c77aaf6f600d48a774bb8ae1eb93fa54a1079ed995b2b8cfdc1222c6efb"
+    v0.1.12:openshell-checksums-sha256.txt)
+      printf '%s\n' "0b520b2ba92173a9dd17dc2f56cad89ea0d35d151c275f901e6a788a07c89831"
       ;;
-    v0.1.11:openshell-gateway-checksums-sha256.txt)
-      printf '%s\n' "a33a3dd9ff76ef82787226097a5f96e085a8eeb3d8eb1f8c92d44b8f570877bb"
+    v0.1.12:openshell-gateway-checksums-sha256.txt)
+      printf '%s\n' "19bc031d2480688274140063fa7f09e314aa08f4bd0664adca0de1299ada5aa2"
       ;;
-    v0.1.11:openshell-sandbox-checksums-sha256.txt)
-      printf '%s\n' "a997ec0fb162041a88039413ce2a0e7826fbf859c459448c7e0ed6ce205a7861"
+    v0.1.12:openshell-sandbox-checksums-sha256.txt)
+      printf '%s\n' "3a222a9298b6ce80fd905bbba3bba3411f3a58d015cdab93c9ecbc7c47ddfe82"
       ;;
-    v0.1.11:openshell.rb)
-      printf '%s\n' "d6b40a5d99ad09ef5204d2094ef1f2caa82939ba77ad7c972246864fbfab875e"
+    v0.1.12:openshell.rb)
+      printf '%s\n' "d602ed1e8642345bb9723700d2fb35ad4f2761d04c4c7dc53b807076eede28a6"
       ;;
-    v0.1.11:openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "41b1c9097b5010d5936858514244eb094109e8bf2f14bb32531b4cbbe2168ba0"
+    v0.1.12:openshell-driver-docker-x86_64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "ac78851c1913aebde0fa952266f8cdd77515b67941ed3abaa165e81fd4733efc"
       ;;
-    v0.1.11:openshell-driver-docker-aarch64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "434370a807c61f4eb61135d14fc6ea5200ce80c1fa783ccc8f95ab0e325964e0"
+    v0.1.12:openshell-driver-docker-aarch64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "4e9e7d5cf543296038d632f5d9b785417246a631b7d93c766fc61215632632de"
       ;;
-    v0.1.11:openshell-driver-docker-aarch64-apple-darwin.tar.gz)
-      printf '%s\n' "e4bc0e36cae9766ca24ba08430ccbda00136938ac2dc230004a148ecb2869344"
+    v0.1.12:openshell-driver-docker-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "30d916b71fd0aac722815693044cd97f6a4ed624d4dd8e75bc9c26d401ea5ca7"
       ;;
-    v0.1.11:openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "a03a30fff93c214bd032d9f198c9b2da508ceb3930867121bbf9b8a22e25ea87"
+    v0.1.12:openshell-driver-podman-x86_64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "e962ca10ab26b733dbbee164295d65f454513e2b256a0695e31b01300a873766"
       ;;
-    v0.1.11:openshell-driver-podman-aarch64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "cb0fe4b009c055104d847877a5e2ad0d0e1bf3b13e69c4ab1d2c53950d0ed6a9"
+    v0.1.12:openshell-driver-podman-aarch64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "51856d4912095fcad4e53daf86d9c9a2a0025040bb09e447266a5bead6d4266b"
       ;;
-    v0.1.11:openshell-driver-podman-aarch64-apple-darwin.tar.gz)
-      printf '%s\n' "48754fe4398db8760fa29de30acc3f3e41e7c31f199462b65a4fcf5f3d029961"
+    v0.1.12:openshell-driver-podman-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "b8611d0a0f9d00010eeadbe6a39670dfa96cea39d28227534ddc179ca20165dc"
       ;;
-    v0.1.11:openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "397a9b6dacec67be66b4397017e4d7eed71f3e6e5887be3cc7635d49b3b6e28d"
+    v0.1.12:openshell-driver-vm-x86_64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "df6795e74153642dfcb41b4ea385029c9eff74f82f0acfc24cdd0f340a72fa46"
       ;;
-    v0.1.11:openshell-driver-vm-aarch64-unknown-linux-gnu.tar.gz)
-      printf '%s\n' "e1a04b78645c1fbd7b8c18cf2767ad339f770f423b242309761ee1ee44322c40"
+    v0.1.12:openshell-driver-vm-aarch64-unknown-linux-gnu.tar.gz)
+      printf '%s\n' "be0f8bf2e8372c045631424a1254cd7f22259cb6dc2a7f4c768cd0dd2ddf9e13"
       ;;
-    v0.1.11:openshell-driver-vm-aarch64-apple-darwin.tar.gz)
-      printf '%s\n' "9b0f39817a8367201cc088741bed606e8b25783b596fc095739f2243b083bc04"
+    v0.1.12:openshell-driver-vm-aarch64-apple-darwin.tar.gz)
+      printf '%s\n' "f1c11371e44e00e1597b40b822dfb88ef1939ec04836a08e0e515d2700f22788"
       ;;
     *)
       return 1
@@ -708,9 +708,9 @@ file_sha256() {
 pinned_sandbox_build_version() {
   local digest="$1"
   case "$digest" in
-    # OpenShell v0.1.11 standalone sandbox binaries.
-    33debccbdeb0a969f6dd8692ab9a43e65b2cc899c05db64d253abd2e0476ddfe | 3bf8f81432b3f32810cb29b8d800f781a81dce9a69b77af460897f88f312626f)
-      printf '%s\n' "0.1.11"
+    # OpenShell v0.1.12 standalone sandbox binaries.
+    4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f | d258b6f8dda66b40d9a83daeae84c6f86634e61f6d11a45951ffde5ea74d1f86)
+      printf '%s\n' "0.1.12"
       ;;
     # OpenShell v0.1.10 standalone sandbox binaries.
     31c58b2d4acadd1fd9b13033522e77b55bd80e00fe51e786579b00d9597a4900 | ccb9ad59659888333bcf9e54aeeaae129ec3d6bacc2850a8036d6ba09e060cdc)
@@ -995,7 +995,7 @@ openshell_has_required_messaging_features() {
     return 1
   fi
 
-  # OpenShell 0.1.2, 0.1.3, 0.1.5, 0.1.7, 0.1.9, 0.1.10, and 0.1.11 enforce MCP policy in their supervisor images.
+  # OpenShell 0.1.2, 0.1.3, 0.1.5, 0.1.7, 0.1.9, 0.1.10, and 0.1.12 enforce MCP policy in their supervisor images.
   # Require a pinned sandbox digest matching the CLI, not version text alone.
   # Runtime policy verification still precedes credential/provider changes.
   if [ -z "$sandbox_bin" ] || [ ! -f "$sandbox_bin" ]; then
@@ -1014,7 +1014,7 @@ openshell_has_required_messaging_features() {
     sandbox_version="$(pinned_sandbox_build_version "$sandbox_digest")" || return 1
     openshell_version="$(component_build_version "$openshell_bin" cli)" || return 1
     case "$sandbox_version" in
-      0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9 | 0.1.10 | 0.1.11)
+      0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9 | 0.1.10 | 0.1.12)
         [ "$sandbox_version" = "$openshell_version" ] && return 0
         ;;
     esac

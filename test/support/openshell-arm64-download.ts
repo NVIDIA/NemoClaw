@@ -5,11 +5,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.11.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json";
 import {
   OPENSHELL_FEATURE_MARKERS,
   OPENSHELL_MCP_FEATURE_MARKER,
-  PINNED_OPEN_SHELL_V0111_SHA256 as PINNED_OPEN_SHELL_SHA256,
+  PINNED_OPEN_SHELL_V0112_SHA256 as PINNED_OPEN_SHELL_SHA256,
 } from "../helpers/openshell-release-fixtures";
 
 import { prepareInstallerBin } from "./openshell-installed-version";

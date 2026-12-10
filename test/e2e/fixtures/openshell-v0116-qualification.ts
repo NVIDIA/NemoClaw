@@ -57,9 +57,9 @@ export function exactGatewayRelease(versionOutput: string): string | null {
   return tokens[0]!.trim().replace(/^v/u, "");
 }
 
-export const OPENSHELL_V0111_QUALIFICATION = Object.freeze({
-  sourceRevision: "2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2",
+export const OPENSHELL_V0112_QUALIFICATION = Object.freeze({
+  sourceRevision: "2b9b535669d7348d109ca3193a8114eb30d53435",
   supervisorImage:
-    "quay.io/ai-openshell/supervisor@sha256:32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820",
-  version: "0.1.11",
+    "quay.io/ai-openshell/supervisor@sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f",
+  version: "0.1.12",
 });

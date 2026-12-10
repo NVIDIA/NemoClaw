@@ -79,7 +79,7 @@ describe("OpenShell version helpers", () => {
     ["0.1.8", false],
     ["0.1.9", true],
     ["0.1.9-dev", false],
-    ["0.1.11", true],
+    ["0.1.12", true],
     ["0.1.5-dev", false],
   ] as const)("classifies native projection for OpenShell %s as %s", (version, expected) => {
     expect(usesOpenShellNativeProjection(version)).toBe(expected);
@@ -445,7 +445,7 @@ describe("computeOpenshellInstallEnv", () => {
       },
     );
     expect(result.env).toBe(null);
-    expect(errors.join("\n")).toContain("requires exact stable OpenShell 0.1.11");
+    expect(errors.join("\n")).toContain("requires exact stable OpenShell 0.1.12");
   });
 
   it("overlays MIN/MAX/PIN env vars from blueprint when latest exceeds max", () => {
@@ -531,7 +531,7 @@ describe("OpenShell release discovery", () => {
   it.each([
     { transport: "gh", expectedCalls: [ghCall] },
     { transport: "curl", expectedCalls: [ghCall, curlCall] },
-  ])("discovers and pins 0.1.11 through $transport", ({ transport, expectedCalls }) => {
+  ])("discovers and pins 0.1.12 through $transport", ({ transport, expectedCalls }) => {
     const script = `
       const childProcess = require("node:child_process");
       const calls = [];
@@ -540,18 +540,18 @@ describe("OpenShell release discovery", () => {
         calls.push({command, args});
         if (command === "gh") return {
           status: ${transport === "gh" ? 0 : 1},
-          stdout: JSON.stringify([{tagName: "v0.1.12"}, {tagName: "v0.1.11"}]),
+          stdout: JSON.stringify([{tagName: "v0.1.13"}, {tagName: "v0.1.12"}]),
         };
         if (command === "curl") return {
           status: 0,
-          stdout: JSON.stringify([{tag_name: "v0.1.12"}, {tag_name: "v0.1.11"}]),
+          stdout: JSON.stringify([{tag_name: "v0.1.13"}, {tag_name: "v0.1.12"}]),
         };
         throw new Error("Unexpected command: " + command);
       };
       const { computeOpenshellInstallEnv } = require(${JSON.stringify(path.join(repoRoot, "src/lib/onboard/openshell-pin.ts"))});
       const result = computeOpenshellInstallEnv({}, {
-        getBlueprintMinOpenshellVersion: () => "0.1.11",
-        getBlueprintMaxOpenshellVersion: () => "0.1.11",
+        getBlueprintMinOpenshellVersion: () => "0.1.12",
+        getBlueprintMaxOpenshellVersion: () => "0.1.12",
         versionGte: (a, b) => a.localeCompare(b, undefined, {numeric: true}) >= 0,
         log: () => {},
       });
@@ -565,9 +565,9 @@ describe("OpenShell release discovery", () => {
     expect(result.status, result.stderr).toBe(0);
     const observed = JSON.parse(result.stdout);
     expect(observed.result.env).toMatchObject({
-      NEMOCLAW_OPENSHELL_MIN_VERSION: "0.1.11",
-      NEMOCLAW_OPENSHELL_MAX_VERSION: "0.1.11",
-      NEMOCLAW_OPENSHELL_PIN_VERSION: "0.1.11",
+      NEMOCLAW_OPENSHELL_MIN_VERSION: "0.1.12",
+      NEMOCLAW_OPENSHELL_MAX_VERSION: "0.1.12",
+      NEMOCLAW_OPENSHELL_PIN_VERSION: "0.1.12",
     });
     expect(observed.calls).toEqual(expectedCalls);
   });

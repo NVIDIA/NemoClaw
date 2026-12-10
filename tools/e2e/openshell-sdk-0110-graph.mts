@@ -91,7 +91,7 @@ export function projectReviewedOpenShell0110Graph(
   dependencies: JsonObject,
   releaseVersion = "0.1.10",
 ): void {
-  if (releaseVersion !== "0.1.10" && releaseVersion !== "0.1.11") {
+  if (!["0.1.10", "0.1.11", "0.1.12"].includes(releaseVersion)) {
     throw new Error("Protected OpenShell SDK graph has no reviewed runtime release");
   }
   const reviewedGraph = structuredClone(REVIEWED_GRAPH);
@@ -101,6 +101,14 @@ export function projectReviewedOpenShell0110Graph(
       resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.11.tgz",
       integrity:
         "sha512-ebESICKASi4u7DK+Llxm2DwbWPGTk7UmH1a9kjKYZKpaRfu2rtj8aYzzmCHrA4L+UpxeeVrx/gjiqXj25tjIQQ==",
+    });
+  }
+  if (releaseVersion === "0.1.12") {
+    Object.assign(reviewedGraph["node_modules/@ai-openshell/sdk"]!, {
+      version: "0.1.12",
+      resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.12.tgz",
+      integrity:
+        "sha512-WQSq/D+umNt6SXFNmia5WC/OkUml101XO7E7pui6sRHT7ekU2oXQseLBeIweFlhym84zjW39IdtTmudYzFyzWg==",
     });
   }
   const locations = reviewedNpmDependencyLocations(candidate, "@nvidia/openshell-sdk");

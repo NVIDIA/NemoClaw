@@ -14,9 +14,9 @@ const TRANSACTION = path.join(
   "hermes",
   "mcp-config-transaction.py",
 );
-const MANIFEST_NAME = "openshell-child-visible-credentials.v0.1.11.json";
+const MANIFEST_NAME = "openshell-child-visible-credentials.v0.1.12.json";
 const validManifest: Record<string, unknown> = {
-  openshellVersion: "0.1.11",
+  openshellVersion: "0.1.12",
   rawChildValueKeys: ["RAW_CHILD_VALUE"],
   rewrittenChildValueKeys: ["REWRITTEN_CHILD_VALUE"],
   runtimeControlKeys: ["RUNTIME_CONTROL"],

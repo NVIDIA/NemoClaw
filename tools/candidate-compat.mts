@@ -183,7 +183,7 @@ function openShellAssets(version: string): Array<{ name: string; role: Artifact[
     { name: "openshell-gateway-x86_64-unknown-linux-gnu.tar.gz", role: "gateway" },
     { name: `openshell-sandbox-x86_64-unknown-linux-${sandboxLibc}.tar.gz`, role: "sandbox" },
   ];
-  if (version !== "0.1.11") return core;
+  if (version !== "0.1.11" && version !== "0.1.12") return core;
   return [
     ...core,
     ...(["driver-docker", "driver-podman", "driver-vm"] as const).map((role) => ({

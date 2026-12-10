@@ -91,6 +91,8 @@ describe("docker-driver-gateway compatibility container", () => {
           "OPENSHELL_DOCKER_SUPERVISOR_BIN",
           "--env",
           "OPENSHELL_GATEWAY_CONFIG",
+          "--env",
+          "OPENSHELL_GATEWAY_CONFIG_DIR",
           "ubuntu:24.04@sha256:786a8b558f7be160c6c8c4a54f9a57274f3b4fb1491cf65146521ae77ff1dc54",
           "/opt/nemoclaw/openshell-gateway",
         ]),
@@ -103,6 +105,7 @@ describe("docker-driver-gateway compatibility container", () => {
       expect(launch.env.OPENSHELL_DOCKER_SUPERVISOR_BIN).toBe(sandboxBin);
       expect(launch.env.DOCKER_HOST).toBe(`unix://${dockerSocket}`);
       expect(launch.env.OPENSHELL_BIND_ADDRESS).toBe("127.0.0.1");
+      expect(launch.env.OPENSHELL_GATEWAY_CONFIG_DIR).toBe("");
       const configPath = launch.env.OPENSHELL_GATEWAY_CONFIG;
       expect(configPath).toBe(path.join(stateDir, "openshell-gateway.toml"));
       expect(configPath).toBeDefined();

@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { customProviderRebuildEntry } from "../../src/lib/actions/sandbox/rebuild-flow-test-fixtures";
-import { OPENSHELL_V0111_QUALIFICATION } from "../e2e/fixtures/openshell-v0116-qualification";
+import { OPENSHELL_V0112_QUALIFICATION } from "../e2e/fixtures/openshell-v0116-qualification";
 import { execTimeout, testTimeoutOptions } from "../helpers/timeouts";
 
 const REPO_ROOT = path.join(import.meta.dirname, "../..");
@@ -193,7 +193,7 @@ wait();`,
 const fs = require("fs");
 const a = process.argv.slice(2);
 const requiredFeatures = "request-body-credential-rewrite websocket-credential-rewrite allow_all_known_mcp_methods";
-if (a[0] === "-V" || a[0] === "--version") { process.stdout.write("openshell 0.1.11\\n"); process.exit(0); }
+if (a[0] === "-V" || a[0] === "--version") { process.stdout.write("openshell 0.1.12\\n"); process.exit(0); }
 if (a[0] === "sandbox" && a[1] === "list") { process.stdout.write("${sandboxName} Ready\\n"); process.exit(0); }
 if (a[0] === "sandbox" && a[1] === "ssh-config") { process.stdout.write("${sshConfig}\\n"); process.exit(0); }
 if (a[0] === "sandbox" && a[1] === "provider" && a[2] === "list") {
@@ -287,7 +287,7 @@ process.exit(0);
       path.join(tmpDir, component),
       `#!/usr/bin/env node
 const requiredFeatures = "request-body-credential-rewrite websocket-credential-rewrite allow_all_known_mcp_methods";
-if (process.argv[2] === "-V" || process.argv[2] === "--version") process.stdout.write("${component} 0.1.11\\n");
+if (process.argv[2] === "-V" || process.argv[2] === "--version") process.stdout.write("${component} 0.1.12\\n");
 process.exit(0);
 `,
       { mode: 0o755 },
@@ -358,8 +358,8 @@ if (a[0] === "inspect") {
   if (format === "{{json .NetworkSettings.Ports}}") process.stdout.write(JSON.stringify({"${gatewayPort}/tcp":[{HostPort:"${gatewayPort}"}]}) + "\\n");
   if (format === "{{.Config.Image}}") {
     const image = a.includes("openshell-cluster-${gatewayName}")
-      ? "nvcr.io/nvidia/openshell/cluster:${OPENSHELL_V0111_QUALIFICATION.version}"
-      : "${OPENSHELL_V0111_QUALIFICATION.supervisorImage}";
+      ? "nvcr.io/nvidia/openshell/cluster:${OPENSHELL_V0112_QUALIFICATION.version}"
+      : "${OPENSHELL_V0112_QUALIFICATION.supervisorImage}";
     process.stdout.write(image + "\\n");
   }
   process.exit(0);

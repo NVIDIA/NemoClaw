@@ -33,7 +33,7 @@ import {
 } from "../../tools/candidate-compat.mts";
 
 const SHA = "a".repeat(40);
-const VERSION = "0.1.11";
+const VERSION = "0.1.12";
 const E2E_SOURCES = readFileSync(resolve(".github/workflows/e2e.yaml"), "utf8");
 const ASSETS = [
   { name: "openshell-x86_64-unknown-linux-musl.tar.gz", role: "cli" as const },
@@ -364,8 +364,8 @@ describe("OpenShell candidate compatibility contract", () => {
   });
 
   it.each([
-    "https://github.com/unrelated/openshell/releases/download/v0.1.11/asset.tar.gz",
-    "https://github.com/ai-openshell/openshell-evil/releases/download/v0.1.11/asset.tar.gz",
+    "https://github.com/unrelated/openshell/releases/download/v0.1.12/asset.tar.gz",
+    "https://github.com/ai-openshell/openshell-evil/releases/download/v0.1.12/asset.tar.gz",
     "https://github.com/ai-openshell/openshell/releases/download/v9.9.9/asset.tar.gz",
   ])("rejects an artifact outside the canonical release path %s", async (url) => {
     const metadata = releaseMetadata();

@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createLinuxArm64DownloadFixture } from "../support/openshell-arm64-download";
 import { writeExecutable } from "../support/openshell-installed-version";
 
-import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.11.json";
+import credentialBoundaryManifest from "../../src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.12.json";
 
 const REQUIRED_OPENSHELL_VERSION = credentialBoundaryManifest.openshellVersion;
 const SCRIPT = path.join(import.meta.dirname, "../..", "scripts", "install-openshell.sh");
@@ -207,18 +207,17 @@ function stat {
         [
           "-c",
           `
-source "$1/scripts/install.sh" >/dev/null 2>&1
-NEMOCLAW_SOURCE_ROOT="$1"
-_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR="$2"
+source ./scripts/install.sh >/dev/null 2>&1
+NEMOCLAW_SOURCE_ROOT="$PWD"
+_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR="$1"
 spin() { shift; "$@"; }
 install_nemoclaw_openshell_gateway_user_service() { :; }
 maybe_install_openshell_during_install force
-[ "$(command -v openshell)" = "$2/openshell" ]
-[ "$NEMOCLAW_OPENSHELL_BIN" = "$2/openshell" ]
-[ "$(resolve_openshell_gateway_bin_for_service)" = "$2/openshell-gateway" ]
+[ "$(command -v openshell)" = "$1/openshell" ]
+[ "$NEMOCLAW_OPENSHELL_BIN" = "$1/openshell" ]
+[ "$(resolve_openshell_gateway_bin_for_service)" = "$1/openshell-gateway" ]
 `,
           "test",
-          path.resolve(import.meta.dirname, "../.."),
           privateBin,
         ],
         {
@@ -230,6 +229,7 @@ maybe_install_openshell_during_install force
             NEMOCLAW_OPENSHELL_CHANNEL: "stable",
             PATH: `${fakeBin}:${privateBin}:/usr/bin:/bin`,
           },
+          cwd: path.resolve(import.meta.dirname, "../.."),
           encoding: "utf8",
         },
       );
@@ -264,18 +264,17 @@ maybe_install_openshell_during_install force
         [
           "-c",
           `
-source "$1/scripts/install.sh" >/dev/null 2>&1
-NEMOCLAW_SOURCE_ROOT="$1"
-_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR="$2"
+source ./scripts/install.sh >/dev/null 2>&1
+NEMOCLAW_SOURCE_ROOT="$PWD"
+_NEMOCLAW_PREPARED_OPENSHELL_INSTALL_DIR="$1"
 spin() { shift; "$@"; }
 install_nemoclaw_openshell_gateway_user_service() { :; }
 maybe_install_openshell_during_install force
 `,
           "test",
-          path.resolve(import.meta.dirname, "../.."),
           preparation.stdout.trim(),
         ],
-        { env, encoding: "utf8" },
+        { env, cwd: path.resolve(import.meta.dirname, "../.."), encoding: "utf8" },
       );
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("Unsafe prepared executable directory");
