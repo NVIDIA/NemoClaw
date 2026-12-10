@@ -776,7 +776,7 @@ impl Lifecycle {
     }
 
     /// As [`Lifecycle::start`], for `input` read as a file in `directory`, so
-    /// its agents can name definition files there.
+    /// its agents can name agent files there.
     pub(crate) async fn start_in(input: &str, directory: &Path) -> Self {
         Self::start_with(Document::parse_in(input.as_bytes(), directory).unwrap()).await
     }
@@ -895,8 +895,8 @@ impl Lifecycle {
             String::from_utf8_lossy(&exported.stderr)
         );
         let exported = Document::parse(exported.stdout.as_slice()).unwrap();
-        // Export writes the sections of each agent definition file inline.
-        assert_eq!(exported, self.document.clone().with_inline_definitions());
+        // Export writes the sections of each agent file inline.
+        assert_eq!(exported, self.document.clone().with_inline_agent_files());
         let reapplied = self
             .deployment
             .apply(&exported, &self.cancel)

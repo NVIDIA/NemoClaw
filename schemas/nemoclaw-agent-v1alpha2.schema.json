@@ -3,7 +3,7 @@
   "$defs": {
     "AgentSections": {
       "additionalProperties": false,
-      "description": "The Fabric sections an agent definition holds, which NemoClaw passes to Fabric unchanged.",
+      "description": "The Fabric sections an agent file holds, which NemoClaw passes to Fabric unchanged.",
       "properties": {
         "instructions": {
           "additionalProperties": true,
@@ -37,7 +37,7 @@
   "$id": "urn:nemoclaw:agent:v1alpha2",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "An agent definition file: the Fabric sections of each agent whose definitionFile names it. It has no metadata; the deployment names the agent.",
+  "description": "An agent file: the Fabric sections of each agent whose `file` names it. It has no metadata; the deployment names the agent.",
   "properties": {
     "apiVersion": {
       "const": "nemoclaw.nvidia.com/v1alpha2",
@@ -46,7 +46,7 @@
     },
     "kind": {
       "const": "NemoClawAgent",
-      "description": "Agent definition file kind.",
+      "description": "Agent file kind.",
       "type": "string"
     },
     "spec": {
@@ -59,6 +59,6 @@
     "kind",
     "spec"
   ],
-  "title": "NemoClaw agent definition (v1alpha2)",
+  "title": "NemoClaw agent file (v1alpha2)",
   "type": "object"
 }

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! A v1alpha2 agent that takes its Fabric sections from a definition file,
+//! A v1alpha2 agent that takes its Fabric sections from an agent file,
 //! and every file the reader refuses, as internal-docs/design/configuration-concerns.md
 //! lists them.
 use nemoclaw_sdk::{
@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
-const DEFINITION: &str = "# The researcher's definition.
+const AGENT_FILE: &str = "# The researcher's agent file.
 apiVersion: nemoclaw.nvidia.com/v1alpha2
 kind: NemoClawAgent
 spec:
@@ -61,15 +61,15 @@ spec:
     )
 }
 
-const NAMES_FILE: &str = "        definitionFile:\n          path: agents/researcher.yaml\n";
+const NAMES_FILE: &str = "        file:\n          path: agents/researcher.yaml\n";
 
-/// A directory holding a deployment and its definition files.
+/// A directory holding a deployment and its agent files.
 struct Directory(tempfile::TempDir);
 
 impl Directory {
-    fn new(definition: &str) -> Self {
+    fn new(contents: &str) -> Self {
         let directory = Self(tempfile::tempdir().unwrap());
-        directory.write("agents/researcher.yaml", definition.as_bytes());
+        directory.write("agents/researcher.yaml", contents.as_bytes());
         directory
     }
 
@@ -116,8 +116,8 @@ fn rejection(result: Result<Document, ConfigError>) -> String {
 }
 
 #[test]
-fn an_agent_takes_its_fabric_sections_from_its_definition_file() {
-    let directory = Directory::new(DEFINITION);
+fn an_agent_takes_its_fabric_sections_from_its_agent_file() {
+    let directory = Directory::new(AGENT_FILE);
     let from_file = directory
         .parse(&deployment("v1alpha2", NAMES_FILE))
         .unwrap();
@@ -144,18 +144,18 @@ fn an_agent_takes_its_fabric_sections_from_its_definition_file() {
     // The file only moves the sections: the sandbox compiles as if they were
     // inline.
     assert_eq!((configuration, rows), compiled(&inline));
-    let definition = from_file.spec.sandboxes["researcher"]
+    let resolved = from_file.spec.sandboxes["researcher"]
         .agent
-        .definition
+        .resolved_file
         .as_ref()
         .unwrap();
-    assert_eq!(definition.path, "agents/researcher.yaml");
-    assert_eq!(definition.digest, sha256(DEFINITION.as_bytes()));
+    assert_eq!(resolved.path, "agents/researcher.yaml");
+    assert_eq!(resolved.digest, sha256(AGENT_FILE.as_bytes()));
 }
 
 #[test]
 fn a_pinned_digest_takes_only_the_file_it_names() {
-    let directory = Directory::new(DEFINITION);
+    let directory = Directory::new(AGENT_FILE);
     let pinned = |digest: &str| {
         deployment(
             "v1alpha2",
@@ -163,14 +163,14 @@ fn a_pinned_digest_takes_only_the_file_it_names() {
         )
     };
     directory
-        .parse(&pinned(&sha256(DEFINITION.as_bytes())))
+        .parse(&pinned(&sha256(AGENT_FILE.as_bytes())))
         .unwrap();
-    let edited = DEFINITION.replace("read]", "read, write]");
+    let edited = AGENT_FILE.replace("read]", "read, write]");
     directory.write("agents/researcher.yaml", edited.as_bytes());
-    let text = pinned(&sha256(DEFINITION.as_bytes()));
+    let text = pinned(&sha256(AGENT_FILE.as_bytes()));
     let refusal = rejection(directory.parse(&text));
     assert!(
-        refusal.starts_with("spec.sandboxes.researcher.agent.definitionFile.digest (line 32, column 19): the definition file's SHA-256 digest differs from digest"),
+        refusal.starts_with("spec.sandboxes.researcher.agent.file.digest (line 32, column 19): the agent file's SHA-256 digest differs from digest"),
         "{refusal}"
     );
     directory
@@ -180,7 +180,7 @@ fn a_pinned_digest_takes_only_the_file_it_names() {
 
 #[test]
 fn agents_that_name_one_file_each_take_its_sections() {
-    let directory = Directory::new(DEFINITION);
+    let directory = Directory::new(AGENT_FILE);
     let mut text = deployment("v1alpha2", NAMES_FILE);
     let researcher = text.split_once("    researcher:\n").unwrap().1.to_owned();
     text.push_str(&format!(
@@ -198,12 +198,12 @@ fn agents_that_name_one_file_each_take_its_sections() {
 
 #[test]
 fn a_comment_only_edit_leaves_the_compiled_agent_unchanged() {
-    let directory = Directory::new(DEFINITION);
+    let directory = Directory::new(AGENT_FILE);
     let text = deployment("v1alpha2", NAMES_FILE);
     let before = directory.parse(&text).unwrap();
     directory.write(
         "agents/researcher.yaml",
-        format!("{DEFINITION}# Reviewed by the research team.\n").as_bytes(),
+        format!("{AGENT_FILE}# Reviewed by the research team.\n").as_bytes(),
     );
     let after = directory.parse(&text).unwrap();
     assert_eq!(compiled(&before), compiled(&after));
@@ -211,7 +211,7 @@ fn a_comment_only_edit_leaves_the_compiled_agent_unchanged() {
     let digest = |document: &Document| {
         document.spec.sandboxes["researcher"]
             .agent
-            .definition
+            .resolved_file
             .as_ref()
             .unwrap()
             .digest
@@ -221,7 +221,7 @@ fn a_comment_only_edit_leaves_the_compiled_agent_unchanged() {
     // A changed section is a changed deployment.
     directory.write(
         "agents/researcher.yaml",
-        DEFINITION.replace("[read]", "[read, write]").as_bytes(),
+        AGENT_FILE.replace("[read]", "[read, write]").as_bytes(),
     );
     let changed = directory.parse(&text).unwrap();
     assert_ne!(compiled(&before).0, compiled(&changed).0);
@@ -229,14 +229,14 @@ fn a_comment_only_edit_leaves_the_compiled_agent_unchanged() {
 }
 
 #[test]
-fn inlined_definitions_need_no_file_and_compile_to_the_same_agent() {
-    let directory = Directory::new(DEFINITION);
+fn inlined_sections_need_no_file_and_compile_to_the_same_agent() {
+    let directory = Directory::new(AGENT_FILE);
     let document = directory
         .parse(&deployment("v1alpha2", NAMES_FILE))
         .unwrap();
-    let inlined = document.clone().with_inline_definitions();
+    let inlined = document.clone().with_inline_agent_files();
     let agent = &inlined.spec.sandboxes["researcher"].agent;
-    assert!(agent.definition_file.is_none() && agent.definition.is_none());
+    assert!(agent.file.is_none() && agent.resolved_file.is_none());
     assert_eq!(agent.tools.as_ref().unwrap()["enabled"][0], "read");
     // The inlined text, which export writes, reads without the file.
     let reread = Document::parse(inlined.yaml().unwrap().as_bytes()).unwrap();
@@ -244,48 +244,48 @@ fn inlined_definitions_need_no_file_and_compile_to_the_same_agent() {
 }
 
 #[test]
-fn only_a_document_read_from_a_file_can_name_a_definition_file() {
+fn only_a_document_read_from_a_file_can_name_an_agent_file() {
     let refusal = rejection(Document::parse(
         deployment("v1alpha2", NAMES_FILE).as_bytes(),
     ));
     assert!(
         refusal.starts_with(
-            "spec.sandboxes.researcher.agent.definitionFile (line 31, column 11): definitionFile.path is relative to the document's directory, and this document was read without one"
+            "spec.sandboxes.researcher.agent.file (line 31, column 11): agent.file.path is relative to the document's directory, and this document was read without one"
         ),
         "{refusal}"
     );
 }
 
 #[test]
-fn the_deployment_refuses_definition_files_it_cannot_take() {
-    let directory = Directory::new(DEFINITION);
+fn the_deployment_refuses_agent_files_it_cannot_take() {
+    let directory = Directory::new(AGENT_FILE);
     for (agent, expected) in [
         (
-            "        definitionFile:\n          path: /etc/agents/researcher.yaml\n".to_owned(),
-            "spec.sandboxes.researcher.agent.definitionFile.path (line 31, column 17): definitionFile.path must be relative to the deployment document's directory",
+            "        file:\n          path: /etc/agents/researcher.yaml\n".to_owned(),
+            "spec.sandboxes.researcher.agent.file.path (line 31, column 17): agent.file.path must be relative to the deployment document's directory",
         ),
         (
-            "        definitionFile:\n          path: C:\\agents\\researcher.yaml\n".to_owned(),
-            "spec.sandboxes.researcher.agent.definitionFile.path (line 31, column 17): definitionFile.path must be relative",
+            "        file:\n          path: C:\\agents\\researcher.yaml\n".to_owned(),
+            "spec.sandboxes.researcher.agent.file.path (line 31, column 17): agent.file.path must be relative",
         ),
         (
             format!("{NAMES_FILE}        tools:\n          enabled: [read]\n"),
-            "spec.sandboxes.researcher.agent (line 23, column 9): an agent with definitionFile sets none of instructions, tools, skills, mcp, and workflow inline",
+            "spec.sandboxes.researcher.agent (line 23, column 9): an agent that names agent.file sets none of instructions, tools, skills, mcp, and workflow inline",
         ),
         (
-            "        definitionFile:\n          path: agents/missing.yaml\n".to_owned(),
-            "spec.sandboxes.researcher.agent.definitionFile.path (line 31, column 17): definitionFile.path names no readable file",
+            "        file:\n          path: agents/missing.yaml\n".to_owned(),
+            "spec.sandboxes.researcher.agent.file.path (line 31, column 17): agent.file.path names no readable file",
         ),
         (
             format!("{NAMES_FILE}          digest: sha256:ABC\n"),
-            "spec.sandboxes.researcher.agent.definitionFile.digest (line 32, column 19): definitionFile.digest must be sha256: followed by the 64 lowercase hexadecimal digits",
+            "spec.sandboxes.researcher.agent.file.digest (line 32, column 19): agent.file.digest must be sha256: followed by the 64 lowercase hexadecimal digits",
         ),
         (
             format!(
                 "{NAMES_FILE}          digest: {}\n",
                 sha256(b"another file")
             ),
-            "spec.sandboxes.researcher.agent.definitionFile.digest (line 32, column 19): the definition file's SHA-256 digest differs from digest",
+            "spec.sandboxes.researcher.agent.file.digest (line 32, column 19): the agent file's SHA-256 digest differs from digest",
         ),
     ] {
         let refusal = rejection(directory.parse(&deployment("v1alpha2", &agent)));
@@ -293,70 +293,70 @@ fn the_deployment_refuses_definition_files_it_cannot_take() {
     }
     let refusal = rejection(directory.parse(&deployment("v1alpha1", NAMES_FILE)));
     assert!(
-        refusal.starts_with("spec.sandboxes.researcher.agent.definitionFile (line 31, column 11): definitionFile requires apiVersion nemoclaw.nvidia.com/v1alpha2"),
+        refusal.starts_with("spec.sandboxes.researcher.agent.file (line 31, column 11): agent.file requires apiVersion nemoclaw.nvidia.com/v1alpha2"),
         "{refusal}"
     );
 }
 
 #[test]
-fn a_definition_file_is_refused_with_its_name_and_line() {
+fn an_agent_file_is_refused_with_its_name_and_line() {
     let cases = [
         (
-            DEFINITION.replace(
+            AGENT_FILE.replace(
                 "kind: NemoClawAgent\n",
                 "kind: NemoClawAgent\nmetadata:\n  name: researcher\n",
             ),
             "agents/researcher.yaml: document root (line 4, column 1): unknown field",
         ),
         (
-            DEFINITION.replace("spec:\n", "spec:\n  name: researcher\n"),
+            AGENT_FILE.replace("spec:\n", "spec:\n  name: researcher\n"),
             "agents/researcher.yaml: spec (line 5, column 3): unknown field",
         ),
         (
-            DEFINITION.replace(
+            AGENT_FILE.replace(
                 "spec:\n",
                 "spec:\n  inference:\n    routes: [{name: primary, providerRef: local}]\n",
             ),
             "agents/researcher.yaml: spec (line 5, column 3): unknown field",
         ),
         (
-            DEFINITION.replace("spec:\n", "spec:\n  auth:\n    method: api-key\n"),
+            AGENT_FILE.replace("spec:\n", "spec:\n  auth:\n    method: api-key\n"),
             "agents/researcher.yaml: spec (line 5, column 3): unknown field",
         ),
         (
-            DEFINITION.replace("kind: NemoClawAgent", "kind: NemoClawConfig"),
+            AGENT_FILE.replace("kind: NemoClawAgent", "kind: NemoClawConfig"),
             "agents/researcher.yaml: kind (line 3, column 7): must be \"NemoClawAgent\"",
         ),
         (
-            DEFINITION.replace("v1alpha2", "v1alpha1"),
+            AGENT_FILE.replace("v1alpha2", "v1alpha1"),
             "agents/researcher.yaml: apiVersion (line 2, column 13): must be \"nemoclaw.nvidia.com/v1alpha2\"",
         ),
         (
-            DEFINITION.replace(
+            AGENT_FILE.replace(
                 "tools:\n    enabled: [read]",
                 "tools: &tools\n    enabled: [read]",
             ),
             "agents/researcher.yaml: YAML resource limit exceeded; anchors, aliases, and merge keys are disabled",
         ),
         (
-            DEFINITION.replace("enabled: [read]", "enabled: [!!str read]"),
+            AGENT_FILE.replace("enabled: [read]", "enabled: [!!str read]"),
             "agents/researcher.yaml: explicit YAML tags are not allowed at line 6, column 15",
         ),
         (
-            format!("{DEFINITION}---\n{DEFINITION}"),
+            format!("{AGENT_FILE}---\n{AGENT_FILE}"),
             "agents/researcher.yaml: multiple YAML documents are not allowed",
         ),
         (
             "# Nothing yet.\n".to_owned(),
-            "agents/researcher.yaml: empty document; provide a NemoClawAgent definition",
+            "agents/researcher.yaml: empty document; provide a NemoClawAgent file",
         ),
         (
-            format!("{DEFINITION}# {}\n", "x".repeat(1 << 20)),
-            "agents/researcher.yaml: definition file exceeds 1 MiB",
+            format!("{AGENT_FILE}# {}\n", "x".repeat(1 << 20)),
+            "agents/researcher.yaml: agent file exceeds 1 MiB",
         ),
     ];
-    for (definition, expected) in cases {
-        let directory = Directory::new(&definition);
+    for (contents, expected) in cases {
+        let directory = Directory::new(&contents);
         let refusal = rejection(directory.parse(&deployment("v1alpha2", NAMES_FILE)));
         assert!(refusal.starts_with(expected), "{expected}\n{refusal}");
     }
@@ -364,7 +364,7 @@ fn a_definition_file_is_refused_with_its_name_and_line() {
 
 #[test]
 fn diagnostics_report_the_file_apart_from_its_place_in_it() {
-    let directory = Directory::new(&DEFINITION.replace("spec:\n", "spec:\n  name: researcher\n"));
+    let directory = Directory::new(&AGENT_FILE.replace("spec:\n", "spec:\n  name: researcher\n"));
     let error = directory
         .parse(&deployment("v1alpha2", NAMES_FILE))
         .unwrap_err();
@@ -379,14 +379,14 @@ fn diagnostics_report_the_file_apart_from_its_place_in_it() {
 }
 
 #[test]
-fn a_definition_file_can_live_outside_the_document_directory() {
-    let directory = Directory::new(DEFINITION);
-    directory.write("shared/researcher.yaml", DEFINITION.as_bytes());
+fn an_agent_file_can_live_outside_the_document_directory() {
+    let directory = Directory::new(AGENT_FILE);
+    directory.write("shared/researcher.yaml", AGENT_FILE.as_bytes());
     let nested = directory.0.path().join("deployments");
     std::fs::create_dir(&nested).unwrap();
     let text = deployment(
         "v1alpha2",
-        "        definitionFile:\n          path: ../shared/researcher.yaml\n",
+        "        file:\n          path: ../shared/researcher.yaml\n",
     );
     let document = Document::parse_in(text.as_bytes(), &nested).unwrap();
     assert_eq!(

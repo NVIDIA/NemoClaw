@@ -13,7 +13,7 @@ pub struct ConfigError {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Diagnostic {
     /// The file that holds the error, when it isn't the document itself: an
-    /// agent definition file, as the document's `definitionFile.path` names it.
+    /// agent file, as the document's `agent.file.path` names it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// The field or object in the schema's path style, such as

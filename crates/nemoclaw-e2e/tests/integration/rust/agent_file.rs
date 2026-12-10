@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! An agent that takes its Fabric sections from a definition file, through the
+//! An agent that takes its Fabric sections from an agent file, through the
 //! SDK and the bundle's CLI. The deployment records the sections it read, so
 //! only changed sections replace the sandbox, and export and destroy read no
 //! file.
@@ -8,7 +8,7 @@ use crate::deployment::Lifecycle;
 use nemoclaw_sdk::config::Document;
 use std::{fs, path::Path};
 
-const DEFINITION: &str = "# The assistant's definition.
+const AGENT_FILE: &str = "# The assistant's agent file.
 apiVersion: nemoclaw.nvidia.com/v1alpha2
 kind: NemoClawAgent
 spec:
@@ -22,36 +22,35 @@ fn deployment() -> String {
         .replace("v1alpha1", "v1alpha2")
         .replace(
             "        name: main\n",
-            "        name: main\n        definitionFile:\n          path: agents/assistant.yaml\n",
+            "        name: main\n        file:\n          path: agents/assistant.yaml\n",
         )
 }
 
-fn write_definition(directory: &Path, definition: &str) {
+fn write_agent_file(directory: &Path, contents: &str) {
     fs::create_dir_all(directory.join("agents")).unwrap();
-    fs::write(directory.join("agents/assistant.yaml"), definition).unwrap();
+    fs::write(directory.join("agents/assistant.yaml"), contents).unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires a verified NEMOCLAW_TEST_BUNDLE"]
-async fn an_agent_definition_file_replaces_only_on_changed_sections_and_destroys_without_the_file()
-{
+async fn an_agent_file_replaces_only_on_changed_sections_and_destroys_without_the_file() {
     let files = tempfile::tempdir().unwrap();
-    write_definition(files.path(), DEFINITION);
+    write_agent_file(files.path(), AGENT_FILE);
     let lifecycle = Lifecycle::start_in(&deployment(), files.path()).await;
     let effects = lifecycle.apply().await;
     let cancel = &lifecycle.cancel;
     let effects_now = || lifecycle.fixture.state.lock().unwrap().effects;
     // The deployment read from its file again, with the file holding
-    // `definition`, and the fixture gateway the lifecycle points at.
-    let reread = |definition: &str| {
-        write_definition(files.path(), definition);
+    // `contents`, and the fixture gateway the lifecycle points at.
+    let reread = |contents: &str| {
+        write_agent_file(files.path(), contents);
         let mut document = Document::parse_in(deployment().as_bytes(), files.path()).unwrap();
         document.spec.gateway = lifecycle.document.spec.gateway.clone();
         document
     };
 
     // A comment-only edit holds the same sections: apply changes nothing.
-    let commented = reread(&format!("{DEFINITION}# Reviewed by the team.\n"));
+    let commented = reread(&format!("{AGENT_FILE}# Reviewed by the team.\n"));
     let applied = lifecycle
         .deployment
         .apply(&commented, cancel)
@@ -61,7 +60,7 @@ async fn an_agent_definition_file_replaces_only_on_changed_sections_and_destroys
     assert_eq!(effects_now(), effects);
 
     // A changed section replaces the sandbox.
-    let changed = reread(&DEFINITION.replace("[read]", "[read, write]"));
+    let changed = reread(&AGENT_FILE.replace("[read]", "[read, write]"));
     let planned = lifecycle.deployment.plan(&changed, cancel).await.unwrap();
     assert!(
         planned.changes.iter().any(|change| {
@@ -81,7 +80,7 @@ async fn an_agent_definition_file_replaces_only_on_changed_sections_and_destroys
     lifecycle.export_and_reapply_unchanged(effects).await;
 
     // Moving the sections back into a file changes nothing either.
-    let moved = reread(DEFINITION);
+    let moved = reread(AGENT_FILE);
     let applied = lifecycle.deployment.apply(&moved, cancel).await.unwrap();
     assert!(applied.changes.is_empty(), "{:?}", applied.changes);
     assert_eq!(effects_now(), effects);

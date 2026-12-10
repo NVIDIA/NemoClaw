@@ -222,9 +222,9 @@ pub(super) fn exported(
             _ => {}
         }
     }
-    // Export reads only state, so it writes the sections each definition
+    // Export reads only state, so it writes the sections each agent
     // file held inline.
-    let document = document.with_inline_definitions();
+    let document = document.with_inline_agent_files();
     document.validate()?;
     Ok(document)
 }
@@ -518,10 +518,10 @@ mod tests {
         assert!(exported_examples > 20, "examples were not found");
     }
 
-    /// An agent whose Fabric sections came from a definition file exports
+    /// An agent whose Fabric sections came from an agent file exports
     /// them inline, from state alone: the file is gone when export runs.
     #[test]
-    fn export_writes_definition_file_sections_inline() {
+    fn export_writes_agent_file_sections_inline() {
         let files = tempfile::tempdir().unwrap();
         std::fs::write(
             files.path().join("agent.yaml"),
@@ -532,7 +532,7 @@ mod tests {
             .replace("v1alpha1", "v1alpha2")
             .replace(
                 "        name: main\n",
-                "        name: main\n        definitionFile:\n          path: agent.yaml\n",
+                "        name: main\n        file:\n          path: agent.yaml\n",
             );
         let mut document = Document::parse_in(text.as_bytes(), files.path()).unwrap();
         document.defaults();
@@ -541,9 +541,9 @@ mod tests {
         files.close().unwrap();
         let exported = exported(document.clone(), &generations, &observations).unwrap();
         let agent = &exported.spec.sandboxes["assistant"].agent;
-        assert!(agent.definition_file.is_none() && agent.definition.is_none());
+        assert!(agent.file.is_none() && agent.resolved_file.is_none());
         assert_eq!(agent.tools.as_ref().unwrap()["enabled"][0], "read");
-        assert_eq!(exported, document.with_inline_definitions());
+        assert_eq!(exported, document.with_inline_agent_files());
     }
 
     /// Export refreshes with only the graph's provider configuration. Each

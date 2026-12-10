@@ -393,7 +393,7 @@ Add a schema comment for editor completion, descriptions, and diagnostics:
 Editors using [YAML Language Server](https://github.com/redhat-developer/yaml-language-server) resolve the path relative to the YAML file.
 Update it when copying examples.
 Select `schemas/nemoclaw-v1alpha1.schema.json` from the matching bundle or CLI source revision.
-It covers `v1alpha1` and `v1alpha2` documents; for an [agent definition file](../agents-inference/agents.md#keeping-an-agent-definition-in-its-own-file), select `schemas/nemoclaw-agent-v1alpha2.schema.json`.
+It covers `v1alpha1` and `v1alpha2` documents; for an [agent file](../agents-inference/agents.md#using-an-agent-file), select `schemas/nemoclaw-agent-v1alpha2.schema.json`.
 The API version alone is insufficient.
 
 Keep `$schema` in the comment.

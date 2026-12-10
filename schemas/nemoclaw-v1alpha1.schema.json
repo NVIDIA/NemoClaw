@@ -4,8 +4,8 @@
     "Agent": {
       "additionalProperties": false,
       "dependentSchemas": {
-        "definitionFile": {
-          "errorMessage": "an agent with definitionFile sets none of instructions, tools, skills, mcp, and workflow inline; they come from the file",
+        "file": {
+          "errorMessage": "an agent that names agent.file sets none of instructions, tools, skills, mcp, and workflow inline; they come from the file",
           "not": {
             "anyOf": [
               {
@@ -35,7 +35,7 @@
               }
             ]
           },
-          "x-nemoclaw-error": "an agent with definitionFile sets none of instructions, tools, skills, mcp, and workflow inline; they come from the file"
+          "x-nemoclaw-error": "an agent that names agent.file sets none of instructions, tools, skills, mcp, and workflow inline; they come from the file"
         }
       },
       "description": "One agent instance with its own inference choices, tools, and integrations.",
@@ -66,8 +66,8 @@
           "$ref": "#/$defs/AgentAuth",
           "description": "Require API-key authentication through the selected routed provider. The provider must supply a credential."
         },
-        "definitionFile": {
-          "$ref": "#/$defs/DefinitionFile",
+        "file": {
+          "$ref": "#/$defs/AgentFile",
           "description": "Requires apiVersion nemoclaw.nvidia.com/v1alpha2. A NemoClawAgent file that holds this agent's instructions, tools, skills, mcp, and workflow, which the agent then sets none of inline. Plan, apply, and compile read it, so only a document read from a file can name one. The deployment keeps the agent's name, inference, integrations, and auth and the sandbox's network, so editing the file cannot change what the sandbox reaches or which credentials it receives. Apply replaces the sandbox only when the sections the file holds change; destroy and export do not read it."
         },
         "inference": {
@@ -148,6 +148,34 @@
       },
       "required": [
         "method"
+      ],
+      "type": "object"
+    },
+    "AgentFile": {
+      "additionalProperties": false,
+      "description": "The NemoClawAgent file an agent takes its Fabric sections from.",
+      "properties": {
+        "digest": {
+          "description": "The file's SHA-256 digest: `sha256:` followed by the 64 lowercase hexadecimal digits that sha256sum prints for it. Plan refuses a file with other bytes, so changing the file needs a deployment edit, as changing an image does. Omission follows the file.",
+          "errorMessage": "agent.file.digest must be sha256: followed by the 64 lowercase hexadecimal digits of the file's SHA-256",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "patternErrorMessage": "agent.file.digest must be sha256: followed by the 64 lowercase hexadecimal digits of the file's SHA-256",
+          "type": "string",
+          "x-nemoclaw-error": "agent.file.digest must be sha256: followed by the 64 lowercase hexadecimal digits of the file's SHA-256"
+        },
+        "path": {
+          "description": "Path of the file, relative to the deployment document's directory; it can leave that directory through `..` or a symbolic link. An absolute path is refused, so the document and its agent files can move together.",
+          "errorMessage": "agent.file.path must be relative to the deployment document's directory",
+          "maxLength": 4096,
+          "minLength": 1,
+          "pattern": "^([^/\\\\A-Za-z]|[A-Za-z]$|[A-Za-z][^:])",
+          "patternErrorMessage": "agent.file.path must be relative to the deployment document's directory",
+          "type": "string",
+          "x-nemoclaw-error": "agent.file.path must be relative to the deployment document's directory"
+        }
+      },
+      "required": [
+        "path"
       ],
       "type": "object"
     },
@@ -470,34 +498,6 @@
         "minComputeCapability",
         "minGpuMemoryBytes",
         "minDriverMajor"
-      ],
-      "type": "object"
-    },
-    "DefinitionFile": {
-      "additionalProperties": false,
-      "description": "The NemoClawAgent file an agent takes its Fabric sections from.",
-      "properties": {
-        "digest": {
-          "description": "The file's SHA-256 digest: `sha256:` followed by the 64 lowercase hexadecimal digits that sha256sum prints for it. Plan refuses a file with other bytes, so changing the definition needs a deployment edit, as changing an image does. Omission follows the file.",
-          "errorMessage": "definitionFile.digest must be sha256: followed by the 64 lowercase hexadecimal digits of the file's SHA-256",
-          "pattern": "^sha256:[0-9a-f]{64}$",
-          "patternErrorMessage": "definitionFile.digest must be sha256: followed by the 64 lowercase hexadecimal digits of the file's SHA-256",
-          "type": "string",
-          "x-nemoclaw-error": "definitionFile.digest must be sha256: followed by the 64 lowercase hexadecimal digits of the file's SHA-256"
-        },
-        "path": {
-          "description": "Path of the file, relative to the deployment document's directory; it can leave that directory through `..` or a symbolic link. An absolute path is refused, so the document and its definition files can move together.",
-          "errorMessage": "definitionFile.path must be relative to the deployment document's directory",
-          "maxLength": 4096,
-          "minLength": 1,
-          "pattern": "^([^/\\\\A-Za-z]|[A-Za-z]$|[A-Za-z][^:])",
-          "patternErrorMessage": "definitionFile.path must be relative to the deployment document's directory",
-          "type": "string",
-          "x-nemoclaw-error": "definitionFile.path must be relative to the deployment document's directory"
-        }
-      },
-      "required": [
-        "path"
       ],
       "type": "object"
     },
@@ -6379,10 +6379,10 @@
                   "properties": {
                     "agent": {
                       "properties": {
-                        "definitionFile": {
-                          "errorMessage": "definitionFile requires apiVersion nemoclaw.nvidia.com/v1alpha2",
+                        "file": {
+                          "errorMessage": "agent.file requires apiVersion nemoclaw.nvidia.com/v1alpha2",
                           "not": {},
-                          "x-nemoclaw-error": "definitionFile requires apiVersion nemoclaw.nvidia.com/v1alpha2"
+                          "x-nemoclaw-error": "agent.file requires apiVersion nemoclaw.nvidia.com/v1alpha2"
                         }
                       }
                     }
@@ -6441,6 +6441,6 @@
     "The parser resolves providerRef from enclosing inferenceProviders, rejects shadowing, conflicting selected names, more than 32 providers attached to one sandbox (its inference providers, web search, and api integrations, OpenShell's limit per sandbox), incompatible managed-service combinations, and compares route models and authentication with the selected provider. Provider transport and reference consistency are checked after reference resolution for both inline and shared definitions. Unselected definitions create no resources. Snapshot identity must match the service model.",
     "The parser checks memory threshold ordering and GPU/KV budget relationships; that a recipe's GPU belongs to a hardware profile's GPU family; recipe path safety, byte-length limits, environment-map conflicts, snapshot file uniqueness, directory conflicts, and total-size overflow.",
     "Schema validation does not observe hardware, image labels, model weights, credentials, ownership, connectivity, or inference readiness. Those checks run during the relevant SDK operation.",
-    "Only a document read from a file can name a definitionFile. Plan, apply, and compile read each one relative to the document's directory, under the document's YAML restrictions and its own 1 MiB limit, and check it against the agent definition schema; errors name the file and line. A pinned digest must match the file's bytes. The intent record keeps the sections each file held, so destroy and export do not read the file, and finishing an interrupted apply refuses a file whose sections changed for a sandbox that apply had not finished creating."
+    "Only a document read from a file can name an agent file. Plan, apply, and compile read each one relative to the document's directory, under the document's YAML restrictions and its own 1 MiB limit, and check it against the agent file schema; errors name the file and line. A pinned digest must match the file's bytes. The intent record keeps the sections each file held, so destroy and export do not read the file, and finishing an interrupted apply refuses a file whose sections changed for a sandbox that apply had not finished creating."
   ]
 }

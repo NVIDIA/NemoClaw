@@ -213,7 +213,7 @@ fn malformed_yaml_examples_stop_documentation_generation() {
 }
 
 #[test]
-fn agent_definition_examples_are_checked_against_their_own_schema() {
+fn agent_file_examples_are_checked_against_their_own_schema() {
     let root = fixture();
     let example = |spec: &str| {
         format!(
@@ -235,7 +235,7 @@ fn agent_definition_examples_are_checked_against_their_own_schema() {
     assert!(!result.status.success(), "an agent field must fail");
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(
-        stderr.contains("invalid agent definition example") && stderr.contains("unknown field"),
+        stderr.contains("invalid agent file example") && stderr.contains("unknown field"),
         "{stderr}"
     );
 }

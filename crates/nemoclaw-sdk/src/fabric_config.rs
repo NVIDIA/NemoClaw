@@ -266,9 +266,9 @@ pub fn projection(
     for section in ["runtime", "environment", "discovery", "telemetry", "relay"] {
         provenance.insert(section.into(), format!("{harness_path}.{section}"));
     }
-    // A definition file's sections are authored in that file.
+    // An agent file's sections are authored in that file.
     for section in crate::config::SECTIONS {
-        let authored = match &agent.definition_file {
+        let authored = match &agent.file {
             Some(file) => format!("{}: spec.{section}", file.path),
             None => format!("{agent_path}.{section}"),
         };

@@ -25,7 +25,7 @@ use std::{
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
     37,
-    "1969d8835209e5aa607759e6f8dc7e0d49893f7f6410444214b1b00f1ffe42f8",
+    "fa7acb5b5f12165d233db13f23d4e04f69b551d453f9385712f137ec15f9dc1a",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 
@@ -48,12 +48,12 @@ pub(crate) struct Record {
     /// observed; unset until the engine answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub docker_desktop: Option<bool>,
-    /// The sections each agent's definition file held when apply read it, by
+    /// The sections each agent's file held when apply read it, by
     /// sandbox name, with the file's path and digest. The document holds only
-    /// the authored `definitionFile`, so destroy, export, and recovery read
+    /// the authored `agent.file`, so destroy, export, and recovery read
     /// these instead of the file.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    definitions: BTreeMap<String, crate::config::AgentDefinition>,
+    agent_files: BTreeMap<String, crate::config::ResolvedAgentFile>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -128,10 +128,10 @@ impl Record {
     pub fn own_engine_facts(&mut self) {
         engine_facts(self.docker_desktop, &mut self.document);
     }
-    /// Carry the recorded definition file sections into the recorded
+    /// Carry the recorded agent file sections into the recorded
     /// document, which compiles from them.
-    pub fn own_definitions(&mut self) {
-        self.document.hold_agent_definitions(&self.definitions);
+    pub fn own_agent_files(&mut self) {
+        self.document.hold_agent_files(&self.agent_files);
     }
     pub fn allocate_missing_generations(&mut self, document: &Document) -> Result<(), Error> {
         allocate_missing_generation_values(&mut self.generations, document)
@@ -142,7 +142,7 @@ impl Record {
         Ok(Self {
             version: RECORD_VERSION,
             digest: document.digest(),
-            definitions: document.agent_definitions(),
+            agent_files: document.resolved_agent_files(),
             document,
             generations,
             ..Default::default()
@@ -200,9 +200,9 @@ impl Record {
         if changed.is_empty() {
             return Ok(());
         }
-        // A pending sandbox whose definition file now holds other sections:
+        // A pending sandbox whose agent file now holds other sections:
         // name the file and the digest apply recorded.
-        for (sandbox, recorded) in &self.definitions {
+        for (sandbox, recorded) in &self.agent_files {
             let addresses = [
                 format!("openshell_sandbox.{sandbox}"),
                 format!("{}.{sandbox}", nemoclaw_fabric::agent::RESOURCE_TYPE),
@@ -213,10 +213,10 @@ impl Record {
                 .spec
                 .sandboxes
                 .get(sandbox)
-                .and_then(|definition| definition.agent.definition.as_ref())
-                .map(|definition| &definition.sections);
+                .and_then(|configured| configured.agent.resolved_file.as_ref())
+                .map(|resolved| &resolved.sections);
             if pending && sections != Some(&recorded.sections) {
-                return Err(Error::DefinitionChanged {
+                return Err(Error::AgentFileChanged {
                     sandbox: sandbox.clone(),
                     path: recorded.path.clone(),
                     digest: recorded.digest.clone(),
@@ -273,7 +273,7 @@ impl Record {
     // Keep the authored intent and recovery flags at the same checkpoint.
     fn prepare_apply(&mut self, document: &Document) {
         self.document = document.clone();
-        self.definitions = document.agent_definitions();
+        self.agent_files = document.resolved_agent_files();
         self.digest = document.digest();
         self.succeeded = false;
         self.destroyed = false;
@@ -333,7 +333,7 @@ impl Record {
         }
         if self.document.validate().is_err()
             || self.digest != self.document.digest()
-            || self.definitions != self.document.agent_definitions()
+            || self.agent_files != self.document.resolved_agent_files()
             || !generations_valid
         {
             return Err(Error::State(
@@ -543,9 +543,9 @@ impl Store {
         }
         let mut record: Record = serde_json::from_value(record).map_err(|_| corrupt())?;
         // Unfinished creations were compiled with the recorded engine facts
-        // and definition file sections.
+        // and agent file sections.
         record.own_engine_facts();
-        record.own_definitions();
+        record.own_agent_files();
         record.validate()?;
         let _ = self.loaded.set(Some(bytes));
         Ok(Some(record))

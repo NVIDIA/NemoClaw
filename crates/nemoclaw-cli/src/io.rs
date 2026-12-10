@@ -6,7 +6,7 @@ use std::{fs::File, io::Write, path::Path};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 /// The document in `file`, or on standard input when `file` is `-`. Only a
-/// document read from a file can name definition files, which are relative
+/// document read from a file can name agent files, which are relative
 /// to the file's directory.
 pub(crate) async fn document<R: AsyncRead + Unpin>(
     file: &Path,

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+mod agent_file;
 mod agent_inference;
 pub(crate) mod constraints;
-mod definition_file;
-pub use definition_file::{AGENT_KIND, SECTIONS};
+pub use agent_file::{AGENT_KIND, SECTIONS};
 #[doc(hidden)]
 pub use nemoclaw_openshell::credential_metadata;
 mod engine_endpoint;
@@ -41,7 +41,7 @@ pub use types::*;
 pub use validation::{is_fabric_harness, valid_name, validate_endpoint, validate_endpoint_url};
 
 pub const API_VERSION: &str = "nemoclaw.nvidia.com/v1alpha1";
-/// The API version that adds agent definition files (`agent.definitionFile`).
+/// The API version that adds agent files (`agent.file`).
 /// Every other field is the same as in [`API_VERSION`].
 pub const API_VERSION_V1ALPHA2: &str = "nemoclaw.nvidia.com/v1alpha2";
 /// The API versions this SDK reads.
@@ -90,7 +90,7 @@ fn read_yaml(input: impl Read, holding: &str) -> Result<(String, serde_json::Val
 impl Document {
     /// Read, default, and validate a configuration document. A document read
     /// this way, such as from standard input, has no directory to read
-    /// definition files from, so an agent's `definitionFile` is refused; use
+    /// agent files from, so an agent's `file` is refused; use
     /// [`Document::parse_in`] for a document read from a file.
     ///
     /// # Errors
@@ -100,12 +100,12 @@ impl Document {
     }
 
     /// As [`Document::parse`], for a document read from a file in
-    /// `directory`: each agent's `definitionFile` names a file relative to
+    /// `directory`: each agent's `file` names a file relative to
     /// it, whose sections the agent then holds.
     ///
     /// # Errors
     /// Returns an error for unreadable, oversized, malformed, or invalid input,
-    /// including definition files, whose errors name the file.
+    /// including agent files, whose errors name the file.
     pub fn parse_in(input: impl Read, directory: &std::path::Path) -> Result<Self, ConfigError> {
         Self::read(input, Some(directory))
     }
@@ -120,15 +120,15 @@ impl Document {
         let located = |document: &Self, error| document.locate(error, Some(&text));
         match directory {
             Some(directory) => document
-                .read_definition_files(directory)
+                .read_agent_files(directory)
                 .map_err(|error| located(&document, error))?,
             None => {
-                if let Some(pointer) = document.definition_file_pointer() {
+                if let Some(pointer) = document.agent_file_pointer() {
                     return Err(located(
                         &document,
                         ConfigError::at(
                             pointer,
-                            "definitionFile.path is relative to the document's directory, and this document was read without one, as from standard input or onboarding; plan, apply, or compile the document's file",
+                            "agent.file.path is relative to the document's directory, and this document was read without one, as from standard input or onboarding; plan, apply, or compile the document's file",
                         ),
                     ));
                 }
@@ -163,17 +163,17 @@ impl Document {
                 inference.routes.sort_by(|a, b| a.name.cmp(&b.name));
             }
         }
-        // The sections a definition file holds are intent, as inline ones
+        // The sections an agent file holds are intent, as inline ones
         // are; the file's other bytes, such as comments, are not.
-        let definitions: std::collections::BTreeMap<_, _> = canonical
-            .agent_definitions()
+        let files: std::collections::BTreeMap<_, _> = canonical
+            .resolved_agent_files()
             .into_iter()
-            .map(|(sandbox, definition)| (sandbox, definition.sections))
+            .map(|(sandbox, resolved)| (sandbox, resolved.sections))
             .collect();
-        let json = if definitions.is_empty() {
+        let json = if files.is_empty() {
             serde_json::to_string(&canonical)
         } else {
-            serde_json::to_string(&(&canonical, definitions))
+            serde_json::to_string(&(&canonical, files))
         }
         .expect("configuration contains only serializable values")
         .replace('&', "\\u0026")

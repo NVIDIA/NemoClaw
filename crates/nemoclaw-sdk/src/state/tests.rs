@@ -930,7 +930,7 @@ fn a_failed_apply_forgets_only_new_creations_it_never_started() {
     assert!(!record.pending(), "nothing started, so nothing is at risk");
 }
 
-const DEFINITION: &str = "apiVersion: nemoclaw.nvidia.com/v1alpha2
+const AGENT_FILE: &str = "apiVersion: nemoclaw.nvidia.com/v1alpha2
 kind: NemoClawAgent
 spec:
   tools:
@@ -938,22 +938,22 @@ spec:
 ";
 
 /// The local fixture at v1alpha2, whose assistant takes its Fabric sections
-/// from `agent.yaml` in `directory`, which this writes with `definition`.
-fn with_definition_file(directory: &std::path::Path, definition: &str) -> Document {
-    std::fs::write(directory.join("agent.yaml"), definition).unwrap();
+/// from `agent.yaml` in `directory`, which this writes with `contents`.
+fn with_agent_file(directory: &std::path::Path, contents: &str) -> Document {
+    std::fs::write(directory.join("agent.yaml"), contents).unwrap();
     let text = include_str!("../../tests/fixtures/config/local.yaml")
         .replace("v1alpha1", "v1alpha2")
         .replace(
             "        name: main\n",
-            "        name: main\n        definitionFile:\n          path: agent.yaml\n",
+            "        name: main\n        file:\n          path: agent.yaml\n",
         );
     Document::parse_in(text.as_bytes(), directory).unwrap()
 }
 
 #[test]
-fn the_record_keeps_definition_file_sections_for_operations_without_the_file() {
+fn the_record_keeps_agent_file_sections_for_operations_without_the_file() {
     let files = tempfile::tempdir().unwrap();
-    let document = with_definition_file(files.path(), DEFINITION);
+    let document = with_agent_file(files.path(), AGENT_FILE);
     let mut record = Record::new(document.clone()).unwrap();
     record.begin_apply(&document, BTreeMap::new());
     let directory = tempfile::tempdir().unwrap();
@@ -970,9 +970,9 @@ fn the_record_keeps_definition_file_sections_for_operations_without_the_file() {
 }
 
 #[test]
-fn recovery_refuses_only_a_pending_sandbox_whose_definition_sections_changed() {
+fn recovery_refuses_only_a_pending_sandbox_whose_agent_file_sections_changed() {
     let files = tempfile::tempdir().unwrap();
-    let document = with_definition_file(files.path(), DEFINITION);
+    let document = with_agent_file(files.path(), AGENT_FILE);
     let mut record = Record::new(document.clone()).unwrap();
     let creations = crate::compile::targets(&document, &record.generations)
         .unwrap()
@@ -985,17 +985,16 @@ fn recovery_refuses_only_a_pending_sandbox_whose_definition_sections_changed() {
         .collect();
     record.begin_apply(&document, creations);
     // A comment-only edit holds the same sections.
-    let commented = with_definition_file(files.path(), &format!("# Reviewed.\n{DEFINITION}"));
+    let commented = with_agent_file(files.path(), &format!("# Reviewed.\n{AGENT_FILE}"));
     record.validate_pending_intent(&commented).unwrap();
-    let changed =
-        with_definition_file(files.path(), &DEFINITION.replace("[read]", "[read, write]"));
+    let changed = with_agent_file(files.path(), &AGENT_FILE.replace("[read]", "[read, write]"));
     let recorded = document.spec.sandboxes["assistant"]
         .agent
-        .definition
+        .resolved_file
         .clone()
         .unwrap();
     let error = record.validate_pending_intent(&changed).unwrap_err();
-    let Error::DefinitionChanged {
+    let Error::AgentFileChanged {
         sandbox,
         path,
         digest,

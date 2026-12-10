@@ -11,7 +11,7 @@ pub fn schema_bytes() -> Vec<u8> {
     pretty(&input_schema())
 }
 
-/// The agent definition file's JSON Schema, as the repository and bundle hold it.
+/// The agent file's JSON Schema, as the repository and bundle hold it.
 pub fn agent_schema_bytes() -> Vec<u8> {
     pretty(&agent_schema())
 }

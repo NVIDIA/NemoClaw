@@ -3,7 +3,7 @@
 
 # Compatibility Across Releases
 
-NemoClaw Agent Configs is in alpha and uses the `v1alpha1` and `v1alpha2` configuration schemas; `v1alpha2` adds an agent's `definitionFile`.
+NemoClaw Agent Configs is in alpha and uses the `v1alpha1` and `v1alpha2` configuration schemas; `v1alpha2` adds `agent.file`.
 This page says what a release guarantees across releases, and what it does not.
 
 ## Using One Release Together

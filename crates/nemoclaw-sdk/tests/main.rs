@@ -31,6 +31,8 @@ mod support;
 mod transport;
 mod travel_team;
 
+#[path = "agent_files.rs"]
+mod agent_files;
 #[path = "agent_runtimes.rs"]
 mod agent_runtimes;
 #[path = "agent_tools.rs"]
@@ -61,8 +63,6 @@ mod config_scenarios;
 mod config_schema;
 #[path = "config_validation.rs"]
 mod config_validation;
-#[path = "definition_files.rs"]
-mod definition_files;
 #[path = "deployment.rs"]
 mod deployment;
 #[path = "discovery_graph.rs"]

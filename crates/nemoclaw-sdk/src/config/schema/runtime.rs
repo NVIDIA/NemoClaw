@@ -597,7 +597,7 @@ pub(crate) fn validate_input(value: &Value, source: Option<&str>) -> Result<(), 
         .map_err(|error| locate(error, value, source))
 }
 
-/// An agent definition file's schema errors, placed in its `source`.
+/// An agent file's schema errors, placed in its `source`.
 pub(crate) fn validate_agent_input(value: &Value, source: &str) -> Result<(), ConfigError> {
     static AGENT: LazyLock<jsonschema::Validator> =
         LazyLock::new(|| compile(super::agent_schema_ref()));

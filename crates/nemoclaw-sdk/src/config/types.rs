@@ -578,20 +578,16 @@ pub struct Agent {
     #[schemars(default, with = "super::AgentAuth")]
     /// Require API-key authentication through the selected routed provider. The provider must supply a credential.
     pub auth: Option<super::AgentAuth>,
-    #[serde(
-        rename = "definitionFile",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[schemars(default, with = "DefinitionFile")]
+    #[serde(rename = "file", default, skip_serializing_if = "Option::is_none")]
+    #[schemars(default, with = "AgentFile")]
     /// Requires apiVersion nemoclaw.nvidia.com/v1alpha2. A NemoClawAgent file that holds this agent's instructions, tools, skills, mcp, and workflow, which the agent then sets none of inline. Plan, apply, and compile read it, so only a document read from a file can name one. The deployment keeps the agent's name, inference, integrations, and auth and the sandbox's network, so editing the file cannot change what the sandbox reaches or which credentials it receives. Apply replaces the sandbox only when the sections the file holds change; destroy and export do not read it.
-    pub definition_file: Option<DefinitionFile>,
-    /// The sections plan read from `definition_file`. Not part of the
+    pub file: Option<AgentFile>,
+    /// The sections plan read from `file`. Not part of the
     /// configuration: the intent record keeps them, so destroy and export
     /// do not read the file.
     #[serde(skip)]
     #[schemars(skip)]
-    pub definition: Option<AgentDefinition>,
+    pub resolved_file: Option<ResolvedAgentFile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "FabricSection")]
     /// Fabric's instructions section, passed to Fabric unchanged: the agent's system prompt and instruction files. Fabric validates it against the selected adapter.
@@ -621,21 +617,21 @@ pub type FabricSection = serde_json::Map<String, serde_json::Value>;
 #[schemars(!default)]
 #[serde(default, deny_unknown_fields)]
 /// The NemoClawAgent file an agent takes its Fabric sections from.
-pub struct DefinitionFile {
+pub struct AgentFile {
     #[serde(rename = "path")]
     #[schemars(length(min = 1, max = 4096))]
-    /// Path of the file, relative to the deployment document's directory; it can leave that directory through `..` or a symbolic link. An absolute path is refused, so the document and its definition files can move together.
+    /// Path of the file, relative to the deployment document's directory; it can leave that directory through `..` or a symbolic link. An absolute path is refused, so the document and its agent files can move together.
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "String")]
-    /// The file's SHA-256 digest: `sha256:` followed by the 64 lowercase hexadecimal digits that sha256sum prints for it. Plan refuses a file with other bytes, so changing the definition needs a deployment edit, as changing an image does. Omission follows the file.
+    /// The file's SHA-256 digest: `sha256:` followed by the 64 lowercase hexadecimal digits that sha256sum prints for it. Plan refuses a file with other bytes, so changing the file needs a deployment edit, as changing an image does. Omission follows the file.
     pub digest: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(!default)]
 #[serde(default, deny_unknown_fields)]
-/// The Fabric sections an agent definition holds, which NemoClaw passes to Fabric unchanged.
+/// The Fabric sections an agent file holds, which NemoClaw passes to Fabric unchanged.
 pub struct AgentSections {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(default, with = "FabricSection")]
@@ -662,13 +658,13 @@ pub struct AgentSections {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(!default)]
 #[serde(default, deny_unknown_fields)]
-/// An agent definition file: the Fabric sections of each agent whose definitionFile names it. It has no metadata; the deployment names the agent.
+/// An agent file: the Fabric sections of each agent whose `file` names it. It has no metadata; the deployment names the agent.
 pub struct AgentDocument {
     #[serde(rename = "apiVersion")]
     /// Configuration API version of the deployments that name the file.
     pub api_version: String,
     #[serde(rename = "kind")]
-    /// Agent definition file kind.
+    /// Agent file kind.
     pub kind: String,
     #[serde(rename = "spec")]
     /// The agent's Fabric sections. Any other agent field, such as name, inference, or auth, stays in the deployment.
@@ -677,10 +673,10 @@ pub struct AgentDocument {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-/// The sections an agent's definition file held when plan read it, with the
+/// The sections an agent's file held when plan read it, with the
 /// file's path and digest.
-pub struct AgentDefinition {
-    /// The file's path, as `definitionFile.path` names it.
+pub struct ResolvedAgentFile {
+    /// The file's path, as `agent.file.path` names it.
     pub path: String,
     /// `sha256:` and the SHA-256 of the file's bytes.
     pub digest: String,
