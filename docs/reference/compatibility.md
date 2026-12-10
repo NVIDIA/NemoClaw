@@ -48,8 +48,8 @@ Keep the release that created a deployment until you have destroyed it, then cre
 The providers refuse state recorded under an older version of a resource's schema.
 They do not upgrade it.
 
-The current OpenShell update mounts a managed Docker or Podman gateway's retained volume at `/data` inside the gateway instead of the engine's volume mountpoint.
-It cannot manage a gateway created with the earlier mount: plan reports `managed persistent storage binding drifted` before changing resources.
+The OpenShell 0.1.12 update mounts a managed Docker or Podman gateway's retained volume at `/data` inside the gateway instead of the engine's volume mountpoint.
+It cannot manage a gateway created by an earlier release: plan reports `managed persistent storage binding drifted` before changing resources.
 Use the original bundle and state directory to destroy that deployment, then create a new deployment with the current bundle, a fresh `metadata.uid`, and a fresh state directory.
 Destroy retains the old gateway volume; remove it only after following [Removing Retained Resources](../build-deploy/usage.md#removing-retained-resources).
 

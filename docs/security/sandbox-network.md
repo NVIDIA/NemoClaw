@@ -21,7 +21,7 @@ Those grants use only the selected adapter's executable paths resolved during im
 In an inference provider's `endpoint` or an API integration's `endpoints`, enclose a literal IPv6 address in URL brackets, such as `http://[fd00::1]:11434/v1`.
 NemoClaw grants only that address as a `/128` destination, not its surrounding network.
 It writes the policy host without URL brackets.
-Until OpenShell resolves [#6294](https://github.com/ai-openshell/openshell/issues/6294), write the literal in the same canonical compressed form that NemoClaw writes in the policy host, inside the URL's required brackets: an equivalent expanded representation can receive HTTP 403.
+Until OpenShell resolves [#6294](https://github.com/ai-openshell/openshell/issues/6294), use the canonical compressed form inside the URL's required brackets: an equivalent expanded form can receive HTTP 403.
 The same bracketed, canonical spelling is required for an `openshell_inference` `server.endpoint` or `openshell_api` `endpoints` URL in a direct [OpenTofu provider configuration](../reference/provider.md#inference-providers).
 
 To grant a few more endpoints without restating the preset, add named `grants` to it:
