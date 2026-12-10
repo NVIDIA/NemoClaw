@@ -228,6 +228,25 @@ async fn a_completed_kubernetes_destroy_and_its_preview_keep_retained_storage_wi
     unchanged();
 }
 
+#[tokio::test]
+async fn plan_and_apply_refuse_lost_state_after_a_successful_apply() {
+    let scripted = fresh();
+    let deployment = applied(&scripted).await;
+    let saved = scripted.intent();
+    // The scripted apply writes a state file with no bindings.
+    let plan = deployment.plan(&original(), &uncancelled()).await;
+
+    fs::remove_file(scripted.state().join("terraform.tfstate")).unwrap();
+    let mut changed = original();
+    changed.metadata.name = "renamed-agent".into();
+    let apply = deployment.apply(&changed, &uncancelled()).await;
+
+    assert_applies(&scripted, 1, "reapply after state loss");
+    assert_record(&scripted, &saved, "reapply after state loss");
+    assert_conflict(plan, "terraform.tfstate", "plan after state loss");
+    assert_conflict(apply, "terraform.tfstate", "apply after state loss");
+}
+
 /// A retried destroy whose OpenTofu state was lost is refused, not reported as
 /// finished. The state is the only record of what the interrupted destroy left,
 /// so a missing one is not confirmed absence of the resources.

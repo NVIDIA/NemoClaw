@@ -273,6 +273,11 @@ impl Deployment {
         self.initialize(&bundle, &store, &compiled.graph, cancel)
             .await?;
         let bindings = store.bindings(&bundle.tofu(), cancel).await?;
+        if record.succeeded() && bindings.is_empty() {
+            return Err(Error::Conflict(
+                "terraform.tfstate is missing or has no managed resources after a successful apply. Restore the matching state directory before retrying",
+            ));
+        }
         let expected = expected_bindings(&compiled, &bindings)?;
         (self.progress)(Progress::Planning);
         let plan = self
