@@ -128,6 +128,7 @@ export const webTargetPrompts = [
   "Find binary search algorithms online.",
   "Investigate process optimization methods online.",
   "Investigate incident 1234 on cluster X. Then search the web for CVE details.",
+  "Find docs for NemoClaw.",
   ...webLocationPrompts,
 ];
 
@@ -164,4 +165,6 @@ export const operationalToolPrompts = [
   "Consult the incident runbook for alert 55.",
   "Look for anomalies in order 999.",
   "Fix the URL docs.nvidia.com in README.md.",
+  "Read src/web-search.ts.",
+  "Find docs in README.md.",
 ];

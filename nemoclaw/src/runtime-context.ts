@@ -485,8 +485,7 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       ) ||
       /\bonline(?=\s*(?:[.!?]|$)|\s+(?:for|about|using|with|via|today|now|please)\b)/iu.test(
         source,
-      ) ||
-      /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search)\b/iu.test(source);
+      );
     // A local source must be the action's target or an explicit source location.
     // Words in the requested research topic do not grant access to substitutes.
     const subject = source
@@ -535,7 +534,10 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
         )) ||
       (!localWork &&
         informationRequest &&
-        (namesWebPlace(source) || namesHostname || outsideLocalScope)) ||
+        (namesWebPlace(source) ||
+          namesHostname ||
+          outsideLocalScope ||
+          /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search)\b/iu.test(source))) ||
       // Current-information requests need the same admission decision whether
       // phrased as questions or instructions. Local and supplied sources keep
       // their existing exceptions below.
@@ -548,7 +550,7 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
           /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
             source,
           )) ||
-          /\b(?:documentation\s+(?:about|for|on)|best\s+practices)\b/iu.test(source)));
+          /\b(?:(?:documentation|docs)\s+(?:about|for|on)|best\s+practices)\b/iu.test(source)));
     const supplied = localSource || suppliedUrl;
     const needsSearch =
       providerRequest ||
