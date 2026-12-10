@@ -3613,7 +3613,7 @@ $$nemoclaw my-assistant upload ./agent-skills/ /sandbox/.deepagents/agent/skills
 
 ### `$$nemoclaw <name> rebuild`
 
-Upgrade a sandbox to the current agent version while preserving its complete native home/workspace. The command captures that complete tree and the current OpenShell policy in private temporary handoffs, destroys the old sandbox, recreates it with the current image, and restores the complete tree.
+Upgrade a sandbox to the current agent version while preserving its native home/workspace. The command captures that tree (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` directory while keeping `workspace/.cache`) and the current OpenShell policy in private temporary handoffs, destroys the old sandbox, recreates it with the current image, and restores the captured tree.
 
 <AgentOnly variant="hermes">
 
@@ -3814,7 +3814,7 @@ The retry is complete when the command exits zero and reports that the sandbox w
 
 ### `$$nemoclaw backup-all`
 
-Back up each registered sandbox's OpenShell native home/workspace to `~/.nemoclaw/rebuild-backups/`, excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches, while keeping similarly named `workspace/` paths). A registered docker-driver sandbox whose container is stopped is started for the duration of the backup and returned to its stopped state afterward. If the container cannot be returned to the stopped state, the command fails and reports that the container was left running. Sandboxes that are not running and cannot be started this way are skipped with remediation guidance.
+Back up each registered sandbox's OpenShell native home/workspace to `~/.nemoclaw/rebuild-backups/`, excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including OpenClaw's retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches and Hermes' top-level `.cache` directory, while keeping similarly named `workspace/` paths). A registered docker-driver sandbox whose container is stopped is started for the duration of the backup and returned to its stopped state afterward. If the container cannot be returned to the stopped state, the command fails and reports that the container was left running. Sandboxes that are not running and cannot be started this way are skipped with remediation guidance.
 
 For a stopped sandbox, `backup-all` first asks OpenShell to start it in a separate bounded operation.
 After OpenShell accepts the start, one lifecycle transaction waits for SSH readiness, captures state, and returns the sandbox to `Stopped`.

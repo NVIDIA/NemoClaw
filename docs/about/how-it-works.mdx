@@ -81,7 +81,7 @@ Agent-specific integration : Each supported agent runtime receives the configura
 
 Resumable lifecycle : NemoClaw records lifecycle progress and reconciles managed resources after supported interruptions or partial operations.
 
-OpenShell-native state : Routine lifecycle operations keep the native home/workspace in OpenShell storage. Rebuild and recreation transfer that complete tree without a NemoClaw path allowlist; OpenShell-owned credential stores remain outside it.
+OpenShell-native state : Routine lifecycle operations keep the native home/workspace in OpenShell storage. Rebuild and recreation transfer that tree without a NemoClaw path allowlist, excluding only the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including Hermes' top-level `.cache` directory, while `workspace/.cache` remains transferred); OpenShell-owned credential stores remain outside it.
 
 <AgentOnly variant="openclaw,hermes">
 
