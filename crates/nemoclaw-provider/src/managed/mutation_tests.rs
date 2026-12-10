@@ -17,12 +17,10 @@ struct State {
     /// Archive uploads: the start count at the time, the request path, and the archive.
     writes: Vec<(usize, String, Vec<u8>)>,
 }
-/// A gateway recorded before NemoClaw decided its OpenShell telemetry may
-/// carry either setting, or none, so observing it reports no drift and the
-/// plan that records a setting replaces it. A gateway recorded with a setting
-/// must carry exactly that one.
+/// A gateway's container environment must carry the exact OpenShell telemetry
+/// setting its specification records, or none when the specification omits it.
 #[test]
-fn a_gateways_telemetry_setting_is_drift_only_once_it_is_recorded() {
+fn a_gateways_telemetry_setting_must_match_its_spec() {
     let fixtures: Vec<Value> = serde_json::from_str(include_str!("reference.json")).unwrap();
     let mut spec: Spec = serde_json::from_str(fixtures[0]["spec"].as_str().unwrap()).unwrap();
     let data = "/var/lib/docker/volumes/fixture/_data";
@@ -46,18 +44,26 @@ fn a_gateways_telemetry_setting_is_drift_only_once_it_is_recorded() {
             "sha256:runtime",
         )
     };
-    spec.telemetry = None;
-    for setting in [None, Some("true"), Some("false")] {
-        assert!(verify(&spec, setting).is_ok(), "{setting:?}");
-    }
-    spec.telemetry = Some(false);
-    assert!(verify(&spec, Some("false")).is_ok());
-    for setting in [None, Some("true")] {
-        let drift = verify(&spec, setting).unwrap_err().to_string();
-        assert!(
-            drift.contains("environment drifted"),
-            "{setting:?}: {drift}"
-        );
+    for (recorded, expected) in [
+        (None, None),
+        (Some(true), Some("true")),
+        (Some(false), Some("false")),
+    ] {
+        spec.telemetry = recorded;
+        for setting in [None, Some("true"), Some("false")] {
+            if setting == expected {
+                assert!(
+                    verify(&spec, setting).is_ok(),
+                    "{recorded:?} vs {setting:?}"
+                );
+            } else {
+                let drift = verify(&spec, setting).unwrap_err().to_string();
+                assert!(
+                    drift.contains("environment drifted"),
+                    "{recorded:?} vs {setting:?}: {drift}"
+                );
+            }
+        }
     }
 }
 
@@ -270,15 +276,11 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
     let fixtures: Vec<Value> = serde_json::from_str(include_str!("reference.json")).unwrap();
     let data = &fixtures[0];
     let spec: Spec = serde_json::from_str(data["spec"].as_str().unwrap()).unwrap();
-    let launch = serde_json::to_value(
-        spec.container("/var/lib/docker/volumes/fixture/_data")
-            .unwrap(),
-    )
-    .unwrap();
+    let launch = serde_json::to_value(spec.container(GATEWAY_DATA_PATH).unwrap()).unwrap();
     let mut config = launch.clone();
     config.as_object_mut().unwrap().remove("HostConfig");
     config.as_object_mut().unwrap().remove("NetworkingConfig");
-    let container = json!({"Id":"container","Name":format!("/{}",spec.name),"Image":"sha256:runtime","Config":config,"HostConfig":launch["HostConfig"],"NetworkSettings":{"Networks":{spec.network():{"IPAddress":spec.gateway_address().unwrap()}}},"State":{"Running":false,"StartedAt":"2026-09-14T00:00:00Z"},"Mounts":[{"Type":"volume","Name":spec.volume(),"Destination":"/var/lib/docker/volumes/fixture/_data","RW":true},{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":true}]});
+    let container = json!({"Id":"container","Name":format!("/{}",spec.name),"Image":"sha256:runtime","Config":config,"HostConfig":launch["HostConfig"],"NetworkSettings":{"Networks":{spec.network():{"IPAddress":spec.gateway_address().unwrap()}}},"State":{"Running":false,"StartedAt":"2026-09-14T00:00:00Z"},"Mounts":[{"Type":"volume","Name":spec.volume(),"Destination":GATEWAY_DATA_PATH,"RW":true},{"Type":"bind","Source":"/var/run/docker.sock","Destination":"/var/run/docker.sock","RW":true}]});
     let volume = json!({"Name":spec.volume(),"Driver":"local","Scope":"local","Mountpoint":"/var/lib/docker/volumes/fixture/_data","CreatedAt":"2026-09-14T00:00:00Z","Labels":spec.labels().unwrap(),"Options":{}});
     let network = json!({"Id":"network","Name":spec.network(),"Driver":"bridge","Internal":false,"EnableIPv6":false,"Labels":spec.labels().unwrap(),"IPAM":{"Driver":"default","Config":[{"Subnet":spec.gateway.network_cidr(),"Gateway":spec.gateway.bridge().unwrap()}]}});
     let state = Arc::new(Mutex::new(State {
@@ -291,9 +293,7 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
     let shared = state.clone();
     let required_labels = std::collections::HashMap::<String, String>::new();
     let template = container.clone();
-    let gateway_config = spec
-        .gateway_config("/var/lib/docker/volumes/fixture/_data")
-        .unwrap();
+    let gateway_config = spec.gateway_config(GATEWAY_DATA_PATH).unwrap();
     let gateway_config_text = gateway_config.clone();
     let fixture=Fixture::engine(move |request|{
         let mut state=shared.lock().unwrap();
@@ -350,7 +350,7 @@ async fn gateway_failed_startup_and_explicit_recovery_keep_container_and_storage
     let (starts, path, name, content) = written(0);
     assert_eq!(starts, 0);
     assert!(path.contains("/containers/container/archive?"), "{path}");
-    assert!(path.contains("_data"), "{path}");
+    assert!(path.contains("path=%2Fdata"), "{path}");
     assert_eq!(name, "gateway.toml");
     assert_eq!(content, gateway_config_text);
     engine.observe_gateway(&spec, &first.id).await.unwrap();

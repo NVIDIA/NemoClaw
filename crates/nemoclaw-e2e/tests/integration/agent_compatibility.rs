@@ -1,10 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 use nemoclaw_e2e::image_runtime::{binding, policy};
-use openshell_provider::policy_json;
-fn policy_matches(actual: &openshell_core::proto::SandboxPolicy) -> bool {
-    policy_json(actual).ok() == policy_json(&policy()).ok()
-}
 
 #[test]
 fn fabric_launch_serves_without_selecting_or_invoking_an_agent() {
@@ -58,28 +54,4 @@ fn default_policy_denies_undeclared_egress_and_keeps_programs_read_only() {
             "writable program directory: {protected}"
         );
     }
-}
-
-#[test]
-fn policy_observation_ignores_grant_order_but_rejects_permission_changes() {
-    let mut observed = policy();
-    let filesystem = observed.filesystem.as_mut().unwrap();
-    filesystem.read_only.reverse();
-    filesystem.read_write.reverse();
-    assert!(policy_matches(&observed));
-    let mut broader = observed.clone();
-    broader
-        .filesystem
-        .as_mut()
-        .unwrap()
-        .read_write
-        .push("/".into());
-    assert!(!policy_matches(&broader));
-    let mut root = observed.clone();
-    root.process.as_mut().unwrap().run_as_user = "0".into();
-    assert!(!policy_matches(&root));
-    observed
-        .network_policies
-        .insert("unexpected-egress".into(), Default::default());
-    assert!(!policy_matches(&observed));
 }

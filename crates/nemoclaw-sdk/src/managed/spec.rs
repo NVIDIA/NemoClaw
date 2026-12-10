@@ -36,8 +36,9 @@ pub struct Spec {
     pub process: Option<Process>,
     /// Whether the gateway sends OpenShell telemetry, decided when the
     /// deployment is compiled and recorded with the gateway, so a later run
-    /// with another switch value reproduces it. A gateway recorded before
-    /// NemoClaw set it has none, and its container keeps OpenShell's default.
+    /// with another switch value reproduces it. Absent for storage, managed
+    /// services, and gateways that omit `openshell_telemetry`, whose container
+    /// keeps OpenShell's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<bool>,
 }
@@ -103,6 +104,12 @@ pub struct ImageLaunch {
 pub const RUNTIME_ENTRYPOINT: &str = "/usr/local/bin/nemoclaw-runtime";
 /// Where a runtime keeps its data, such as downloaded models.
 pub const RUNTIME_DATA_PATH: &str = "/data";
+/// Where a managed gateway mounts its persistent data volume inside the container.
+///
+/// Keeping this short prevents OpenShell's launched compute-driver Unix socket
+/// (`$XDG_STATE_HOME/openshell/run/<driver>/.../driver.sock`) from exceeding
+/// `SUN_LEN`, regardless of the engine's host volume mountpoint.
+pub const GATEWAY_DATA_PATH: &str = "/data";
 /// The environment variable that carries a runtime's contract.
 pub const RUNTIME_SPEC_ENV: &str = "NEMOCLAW_RUNTIME_SPEC";
 /// Process limits a runtime needs: unlimited locked memory for GPU transfers,
@@ -224,8 +231,8 @@ pub const CONFIG_ATTRIBUTE: &str = "gateway_config";
 /// register APF with a Docker gateway; absent otherwise.
 pub const APF_ATTRIBUTE: &str = "apf_registration";
 /// Whether the gateway sends OpenShell telemetry, `true` or `false`, as the
-/// deployment decided when it was compiled; absent for a gateway recorded
-/// before NemoClaw set it.
+/// deployment decided when it was compiled; when omitted, the container keeps
+/// OpenShell's default.
 pub const TELEMETRY_ATTRIBUTE: &str = "openshell_telemetry";
 /// Docker gateway data does not depend on the listen port, so its storage
 /// records this port instead of the gateway's.

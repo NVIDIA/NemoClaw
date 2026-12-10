@@ -2,21 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Engine, hardware, and image facts read from the selected engine's API.
-use crate::engine::Engines;
-use nemoclaw_sdk::{
-    discovery::{
-        DiscoveryRequest, EngineObservation, GatewayPrerequisitesObservation, ObservationStatus,
-    },
-    hardware_discovery::HardwareObservation,
+use crate::{
+    DiscoveryRequest, EngineObservation, EngineProbe, GatewayPrerequisitesObservation,
+    HardwareObservation, ObservationStatus, engine::Engines,
 };
+use nemoclaw_backend::Error;
 use std::time::Duration;
 
 /// The gateway prerequisite failures that make an engine unusable for a
 /// gateway, rather than unverified.
-fn unmet_prerequisite(error: &nemoclaw_sdk::Error) -> bool {
+fn unmet_prerequisite(error: &Error) -> bool {
     matches!(
         error,
-        nemoclaw_sdk::Error::Conflict(
+        Error::Conflict(
             "managed rootless Podman requires an API that reports pasta networking for OpenShell callbacks"
                 | "Podman sandbox driver requires a Podman engine socket"
         )
@@ -24,7 +22,7 @@ fn unmet_prerequisite(error: &nemoclaw_sdk::Error) -> bool {
 }
 
 /// One bounded `/info` read: the engine's reply, its error, or `None` on timeout.
-type InfoRead = Option<Result<bollard::models::SystemInfo, nemoclaw_sdk::Error>>;
+type InfoRead = Option<Result<bollard::models::SystemInfo, Error>>;
 async fn read_info(engines: &dyn Engines, endpoint: &str) -> InfoRead {
     let work = async { engines.engine(endpoint)?.info().await };
     tokio::time::timeout(Duration::from_secs(5), work)
@@ -33,18 +31,16 @@ async fn read_info(engines: &dyn Engines, endpoint: &str) -> InfoRead {
 }
 
 /// Whether the engine is Docker Desktop, which names itself in `/info`'s
-/// `OperatingSystem`; `None` when the engine can't be read.
+/// `OperatingSystem`. Returns `None` when the read fails or omits the field.
 pub async fn docker_desktop(engines: &dyn Engines, endpoint: &str) -> Option<bool> {
     let info = read_info(engines, endpoint).await?.ok()?;
-    Some(
-        info.operating_system
-            .is_some_and(|name| name.contains("Docker Desktop")),
-    )
+    info.operating_system
+        .map(|name| name.contains("Docker Desktop"))
 }
 
 /// The SDK's engine probe, reading each engine through its Docker API.
 pub struct DirectEngineProbe;
-impl nemoclaw_sdk::EngineProbe for DirectEngineProbe {
+impl EngineProbe for DirectEngineProbe {
     fn docker_desktop<'a>(
         &'a self,
         engine: &'a str,
