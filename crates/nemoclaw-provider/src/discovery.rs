@@ -6,9 +6,9 @@
 use crate::provider::ConfiguredBackend;
 use async_trait::async_trait;
 use nemoclaw_discovery::{
-    Engines, GATEWAY_PORT_TAKEN, check_gateway_port, observe_gateway_prerequisites,
+    DiscoveryRequest, Engines, GATEWAY_PORT_TAKEN, ObservationStatus, check_gateway_port,
+    observe_gateway_prerequisites,
 };
-use nemoclaw_sdk::discovery::{DiscoveryRequest, ObservationStatus};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tf_provider::{

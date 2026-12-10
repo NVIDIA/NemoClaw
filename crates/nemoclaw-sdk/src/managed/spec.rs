@@ -104,6 +104,12 @@ pub struct ImageLaunch {
 pub const RUNTIME_ENTRYPOINT: &str = "/usr/local/bin/nemoclaw-runtime";
 /// Where a runtime keeps its data, such as downloaded models.
 pub const RUNTIME_DATA_PATH: &str = "/data";
+/// Where a managed gateway mounts its persistent data volume inside the container.
+///
+/// Keeping this short prevents OpenShell's launched compute-driver Unix socket
+/// (`$XDG_STATE_HOME/openshell/run/<driver>/.../driver.sock`) from exceeding
+/// `SUN_LEN`, regardless of the engine's host volume mountpoint.
+pub const GATEWAY_DATA_PATH: &str = "/data";
 /// The environment variable that carries a runtime's contract.
 pub const RUNTIME_SPEC_ENV: &str = "NEMOCLAW_RUNTIME_SPEC";
 /// Process limits a runtime needs: unlimited locked memory for GPU transfers,

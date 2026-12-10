@@ -109,7 +109,7 @@ fn plan_queries_list_the_reads_of_a_managed_gateway_with_a_hosted_route() {
     assert_eq!(
         queries[0],
         DiscoveryQuery::Gateway(GatewayRequest {
-            gateway: document.spec.gateway.clone(),
+            connection: document.spec.gateway.connection(),
             compute_drivers: vec![ComputeDriver::Docker],
         })
     );

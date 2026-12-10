@@ -5,7 +5,6 @@
 
 A coding agent can read the NemoClaw Agent Configs guides as Markdown and apply them to your setup.
 Give it the documentation task prompt, install the user-guide skill, or both.
-When the docs MCP server answers, the agent can also search the guide through it.
 Before the agent runs operational commands, check the guide and version that its answer cites.
 
 ## Choosing the Documentation Source
@@ -22,33 +21,6 @@ Choose a source by its use:
 
 For NemoClaw v0 guides, start with the [parent NemoClaw Markdown index](https://docs.nvidia.com/nemoclaw/llms.txt).
 Before running commands from a hosted guide, confirm that it matches your installed version.
-
-## Configuring the Docs MCP Server
-
-Fern, which hosts the guide, provides a docs MCP server.
-Its `searchDocs` and `keywordSearch` tools search the documentation and return source URLs, and `fetchPage` returns a page.
-Its `askDocs` tool returns AI-written answers; use search and `fetchPage` instead, and check each command against the Markdown page.
-The NemoClaw Agent Configs server URL is `https://docs.nvidia.com/nemoclaw/v1/_mcp/server`.
-
-<Warning>
-
-The server doesn't answer yet: it returns HTTP 404 because Fern's Ask AI is disabled for the site.
-Search results might also include NemoClaw v0 pages.
-Enabling the server and limiting its results to these guides are tracked in [#15073](https://github.com/NVIDIA/NemoClaw/issues/15073).
-Until then, use the Markdown pages and indexes above.
-
-</Warning>
-
-For Claude Code, run:
-
-```sh
-claude mcp add --transport http nemoclaw-v1-docs https://docs.nvidia.com/nemoclaw/v1/_mcp/server
-```
-
-For Cursor, add `https://docs.nvidia.com/nemoclaw/v1/_mcp/server` to the MCP server configuration.
-For other MCP clients, configure a streamable HTTP MCP server at that URL.
-Use only results whose URLs start with `https://docs.nvidia.com/nemoclaw/v1/`.
-Generic Markdown headers on the hosted pages might advertise an MCP server or point at the unversioned index; they don't establish that the server answers or that its search is limited to NemoClaw Agent Configs.
 
 ## Giving an Agent the Documentation Task
 
@@ -91,7 +63,6 @@ The skill checks the intended product version and available commands and options
 If it can't find a matching NemoClaw Agent Configs source, it doesn't substitute NemoClaw v0 guidance.
 The skill only routes documentation.
 Reading it does not install software or change deployment resources.
-A rehearsal of this installation prompt in each assistant client is tracked in [#15072](https://github.com/NVIDIA/NemoClaw/issues/15072).
 
 ## Preparing a Deployment From a NemoClaw v0 Export
 
