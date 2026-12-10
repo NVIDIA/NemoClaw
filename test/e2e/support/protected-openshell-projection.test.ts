@@ -293,11 +293,18 @@ describe("protected OpenShell SDK projection", () => {
   });
 });
 
-function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.12") {
+function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12") {
   const graph = structuredClone(sdk0110Evidence.packages);
   const publicSdk = graph["node_modules/@ai-openshell/sdk"];
   const releases = {
     "0.1.10": publicSdk,
+    "0.1.11": {
+      ...publicSdk,
+      version: "0.1.11",
+      resolved: "https://registry.npmjs.org/@ai-openshell/sdk/-/sdk-0.1.11.tgz",
+      integrity:
+        "sha512-ebESICKASi4u7DK+Llxm2DwbWPGTk7UmH1a9kjKYZKpaRfu2rtj8aYzzmCHrA4L+UpxeeVrx/gjiqXj25tjIQQ==",
+    },
     "0.1.12": {
       ...publicSdk,
       version: "0.1.12",
@@ -310,7 +317,7 @@ function sdkGraphEvidence(releaseVersion: "0.1.10" | "0.1.12") {
   return graph;
 }
 
-function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.12") {
+function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.11" | "0.1.12") {
   const f = sdkFixture();
   const manifest = JSON.parse(f.trusted.packageSource);
   manifest.bundleDependencies = [sdkName, "unrelated"];
@@ -346,7 +353,7 @@ function sdk0110Fixture(releaseVersion: "0.1.10" | "0.1.12") {
   };
 }
 
-describe.each(["0.1.10", "0.1.12"] as const)(
+describe.each(["0.1.10", "0.1.11", "0.1.12"] as const)(
   "protected OpenShell %s SDK graph",
   (releaseVersion) => {
     it("projects the reviewed bridge, public SDK, and peers while retaining trusted host configuration", () => {

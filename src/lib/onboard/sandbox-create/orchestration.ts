@@ -63,7 +63,10 @@ import {
   type OwnedSandboxRecreateRuntime,
 } from "../onboard-recreate-journal";
 import { managedImageRuntimeIdentity } from "../managed-image/agents";
-import type { ProviderManagedStartupTransaction } from "../managed-startup/provider-root-apply";
+import type {
+  completeProviderManagedStartup,
+  ProviderManagedStartupTransaction,
+} from "../managed-startup/provider-root-apply";
 import {
   managedStartupStateRoots,
   type ManagedStartupStateRoot,
@@ -251,6 +254,68 @@ export function finalizeOrdinaryCreateRequest(input: {
         }
       : {}),
   });
+}
+
+/**
+ * Keep a recreated managed OpenClaw replacement held in backup quiesce until
+ * its authoritative post-create consumer promotes and releases the gate:
+ * - rebuildPolicySourcePath: set only by rebuild-recreate-phase.ts (which
+ *   clears NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE so restoreBackupPath is
+ *   null inside inner onboard); outer rebuild-pipeline.ts unconditionally runs
+ *   runRebuildRestorePhase and runRebuildPostRestorePhase for OpenClaw even
+ *   when backupManifest is null.
+ * - restoreBackupPath: standalone onboard recreate/restore; finalizeCreatedSandbox
+ *   enters backup quiesce, restores state, and runs post-restore Doctor.
+ */
+export function shouldHoldOpenClawInBackupQuiesceBeforeRelease(input: {
+  readonly agent: string;
+  readonly rebuildPolicySourcePath?: string | null;
+  readonly restoreBackupPath?: string | null;
+}): boolean {
+  return (
+    input.agent === "openclaw" &&
+    (Boolean(input.rebuildPolicySourcePath) || Boolean(input.restoreBackupPath))
+  );
+}
+
+/** Execute the verified managed-startup completion handoff with OpenClaw quiesce wiring. */
+export function completeManagedStartupForVerifiedCreate(
+  input: {
+    readonly runtimeProvider: Parameters<
+      typeof completeProviderManagedStartup
+    >[0]["runtimeProvider"];
+    readonly sandboxName: string;
+    readonly sandboxId: string;
+    readonly bootstrapIdentity: string;
+    readonly request: Parameters<typeof completeProviderManagedStartup>[0]["request"];
+    readonly rebuildPolicySourcePath?: string | null;
+    readonly restoreBackupPath?: string | null;
+    readonly expectedContainerId?: string | null;
+  },
+  callbacks: Parameters<typeof completeProviderManagedStartup>[1],
+  runtime: {
+    readonly completeProviderManagedStartup: typeof completeProviderManagedStartup;
+  } & NonNullable<Parameters<typeof completeProviderManagedStartup>[2]>,
+): ProviderManagedStartupTransaction | null {
+  return runtime.completeProviderManagedStartup(
+    {
+      runtimeProvider: input.runtimeProvider,
+      sandboxName: input.sandboxName,
+      sandboxId: input.sandboxId,
+      bootstrapIdentity: input.bootstrapIdentity,
+      request: input.request,
+      ...(shouldHoldOpenClawInBackupQuiesceBeforeRelease({
+        agent: input.request.agent,
+        rebuildPolicySourcePath: input.rebuildPolicySourcePath,
+        restoreBackupPath: input.restoreBackupPath,
+      })
+        ? { holdOpenClawInBackupQuiesce: true as const }
+        : {}),
+      ...(input.expectedContainerId ? { expectedContainerId: input.expectedContainerId } : {}),
+    },
+    callbacks,
+    runtime,
+  );
 }
 
 export function beginRecreateDeleteAfterPolicyPreflight<T>(input: {
@@ -3594,14 +3659,16 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
                       providerPreparationDeps,
                       context.revalidateSandboxIdentity,
                       () =>
-                        managedWorkloadOnboard.completeProviderManagedStartup(
+                        completeManagedStartupForVerifiedCreate(
                           {
                             runtimeProvider: managedStartupRuntimeProvider,
                             sandboxName,
                             sandboxId: identity.sandboxId,
                             bootstrapIdentity: managedBootstrapIdentity,
                             request: managedStartupRootApplyRequest,
-                            ...(expectedContainerId ? { expectedContainerId } : {}),
+                            rebuildPolicySourcePath: createIntent?.rebuildPolicySourcePath,
+                            restoreBackupPath,
+                            expectedContainerId,
                           },
                           {
                             onApplied(transaction) {
