@@ -123,6 +123,21 @@ Do not edit SQLite rows or remove the session database to bypass the refusal.
 If a backup credential scan detects credential material, move credentials into supported OpenShell credential storage or bindings.
 Remove them from the native home.
 Then retry the backup.
+<AgentOnly variant="hermes">
+
+Credential-content and inspection backup refusals include the matched rule (`rule: ...`) or inspection category (`category: ...`) without printing matched bytes (deadline refusals instead report that the backup deadline was exceeded).
+If a refusal reports an inspection category (such as `archive-inspection`, `extraction`, or `sqlite-inspection`), inspect or repair the reported file so NemoClaw can verify it is credential-free before retrying.
+If a refusal reports a credential rule (`rule: ...`) for a third-party dependency file (such as under `.hermes/lazy-packages`, `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, record your installed requirements, remove the flagged dependency before retrying backup or rebuild, and reinstall it after backup or rebuild succeeds. Because a backup taken after removal does not contain that dependency, keep the recorded requirements with the backup and reinstall the dependency after any later restore to add it back to the restored sandbox. If a retry fails before backup or rebuild succeeds, reinstall the removed dependency from your recorded requirements and verify the affected plugin or application works again.
+
+</AgentOnly>
+
+<AgentOnly variant="openclaw">
+
+Credential-content and inspection backup refusals include the matched rule (`rule: ...`) or inspection category (`category: ...`) without printing matched bytes (deadline refusals instead report that the backup deadline was exceeded).
+If a refusal reports an inspection category (such as `archive-inspection`, `extraction`, or `sqlite-inspection`), inspect or repair the reported file so NemoClaw can verify it is credential-free before retrying.
+If a refusal reports a credential rule (`rule: ...`) for a third-party dependency file (such as under `node_modules`, `site-packages`, or `.venv`), verify it contains no user credentials, record your installed requirements, remove the flagged dependency before retrying backup or rebuild, and reinstall it after backup or rebuild succeeds. Because a backup taken after removal does not contain that dependency, keep the recorded requirements with the backup and reinstall the dependency after any later restore to add it back to the restored sandbox. If a retry fails before backup or rebuild succeeds, reinstall the removed dependency from your recorded requirements and verify the affected plugin or application works again.
+
+</AgentOnly>
 
 Unknown agent paths transfer when their archive paths and link targets have no line breaks and their content is inspectable and credential-free.
 For a line break in a path or link target, [Recover and Rebuild Sandboxes](../operate-sandboxes/recover-and-rebuild-sandboxes) explains how to rename the path or recreate the link.
