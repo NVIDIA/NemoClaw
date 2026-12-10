@@ -122,7 +122,7 @@
         "agent",
         "benchmark-adapter"
       ],
-      "purpose": "Nooa Bench adapter configuration; this does not execute a benchmark."
+      "purpose": "Nooa Bench adapter configuration."
     },
     {
       "path": "examples/agents/fabric-nooa.yaml",
@@ -973,7 +973,7 @@
       "capabilities": [
         "managed-inference"
       ],
-      "purpose": "OpenClaw with ordinary Qwen3-4B vLLM on DGX Spark."
+      "purpose": "OpenClaw with Qwen3-4B and vLLM on DGX Spark."
     },
     {
       "path": "examples/platforms/docker/vllm/dgx-station/deepagents-dgx-station.yaml",
@@ -1116,7 +1116,7 @@
       "capabilities": [
         "managed-inference"
       ],
-      "purpose": "OpenClaw with ordinary Qwen3-4B vLLM on DGX Station."
+      "purpose": "OpenClaw with Qwen3-4B and vLLM on DGX Station."
     },
     {
       "path": "examples/platforms/docker/vllm/remote/amd64/full-featured-openclaw.yaml",

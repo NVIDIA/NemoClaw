@@ -1,7 +1,6 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
-//! Catalog metadata is a rule over every canonical YAML, like the example schema
-//! check. Use the SDK's reference resolution instead of interpreting filenames.
+//! Keep the catalog in sync with every YAML example, resolving references through the SDK.
 
 use nemoclaw_sdk::config::Document;
 use serde_json::{Value, json};
@@ -125,7 +124,7 @@ fn catalog_covers_canonical_yaml_and_matches_declared_configuration() {
                 .iter()
                 .any(|runtime| runtime["management"] == "external"),
             external_inference,
-            "{path}: external inference runtimes (software is curated from the walkthrough)"
+            "{path}: external inference"
         );
     }
     assert_eq!(
