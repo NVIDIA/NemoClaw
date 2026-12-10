@@ -110,7 +110,8 @@ RUN --mount=type=bind,source=scripts/security/security-package-inventory.mts,tar
     apt-get update && apt-get install -y --no-install-recommends \
         build-essential=12.12 \
         python3=3.13.5-1 \
-        python3-pip=25.1.1+dfsg-1 \
+        /tmp/nemoclaw-native-security/python3-pip.deb \
+        /tmp/nemoclaw-native-security/python3-pip-whl.deb \
         python3-venv=3.13.5-1 \
         curl=8.14.1-2+deb13u7 \
         git=1:2.47.3-0+deb13u1 \
@@ -207,8 +208,6 @@ RUN --mount=type=bind,source=scripts/security/security-package-inventory.mts,tar
         /tmp/nemoclaw-native-security/libssh2-1t64.deb \
         /tmp/nemoclaw-native-security/nemoclaw-python3.13-htmlparser-fix.deb \
         /tmp/nemoclaw-native-security/zlib1g.deb \
-        /tmp/nemoclaw-native-security/python3-pip.deb \
-        /tmp/nemoclaw-native-security/python3-pip-whl.deb \
     && apt-get install -y --no-install-recommends \
         /tmp/nemoclaw-native-security/perl-base.deb \
         /tmp/nemoclaw-native-security/perl.deb \

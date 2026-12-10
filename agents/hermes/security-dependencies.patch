@@ -1351,17 +1351,16 @@ index 1e8d9340f0..1b24d709b1 100644
 
  [package.optional-dependencies]
 diff --git a/.npmrc b/.npmrc
-index 0e25208461..7a65afddae 100644
+index 0e25208461..31b0ca1051 100644
 --- a/.npmrc
 +++ b/.npmrc
-@@ -61,3 +61,7 @@
+@@ -61,3 +61,6 @@
  # ink needs
  min-release-age-exclude[]=lightningcss
  min-release-age-exclude[]=postcss
 +
 +# Allow the pinned security fixes during the normal release aging window.
 +min-release-age-exclude[]=cross-spawn
-+min-release-age-exclude[]=proxy-addr
 diff --git a/package.json b/package.json
 index 406b73b205..847a9938eb 100644
 --- a/package.json
