@@ -467,9 +467,8 @@ impl Operations {
     }
 
     /// Open a connection to the running gateway for one command: supply its
-    /// client certificate and token, and either dial its ClusterIP Service
-    /// directly when running in a pod (no kubeconfig) or forward a free
-    /// loopback port to the gateway pod when running outside the cluster.
+    /// client certificate and token, and dial its Service from inside the
+    /// cluster or forward a free loopback port to the gateway pod.
     pub async fn connect(&self, spec: &Spec) -> Result<Connection, Error> {
         let (authentication, material) = self.read_auth(spec, false).await?;
         if authentication.running != Some(true) {
@@ -514,8 +513,7 @@ impl Operations {
             environment.insert(name.to_owned(), path.to_string_lossy().into_owned());
         }
         // A development token is signed here; an existing issuer's token
-        // comes from the variable token.env names (or `{token.env}_FILE`),
-        // refreshed by its tooling.
+        // comes from the variable token.env names, refreshed by its tooling.
         let authentication = &target.authentication;
         let token = match authentication.profile {
             crate::config::KubernetesAuthenticationProfile::Development => {
@@ -525,24 +523,16 @@ impl Operations {
             crate::config::KubernetesAuthenticationProfile::Oidc => authentication
                 .token
                 .as_ref()
-                .and_then(|token| {
-                    use nemoclaw_backend::Secrets as _;
-                    nemoclaw_backend::EnvironmentSecrets
-                        .resolve(&token.env)
-                        .ok()
-                })
+                .and_then(|token| std::env::var(&token.env).ok())
                 .filter(|token| !token.trim().is_empty())
                 .ok_or(ObservationError::Backend(
                     "the variable token.env names holds no OIDC token; obtain one from your identity provider",
                 ))?,
         };
         environment.insert(super::TOKEN_ENV.to_owned(), token);
-        // Without a kubeconfig, NemoClaw runs inside the cluster and reaches
-        // the gateway directly through its ClusterIP Service DNS name, whose
-        // server certificate always lists `<name>.<namespace>.svc`. Omitting
-        // `.cluster.local` works on custom cluster domains and avoids wildcard
-        // search-domain lookups under `ndots:5`; avoiding port-forward removes
-        // the need for `pods/portforward` RBAC.
+        // Without a kubeconfig NemoClaw runs in the cluster, so it dials the
+        // Service name the gateway certificate lists. Omitting `.cluster.local`
+        // keeps custom cluster domains working.
         if target.kubeconfig.is_none() {
             let endpoint = format!(
                 "https://{}.{}.svc:{GATEWAY_PORT}",

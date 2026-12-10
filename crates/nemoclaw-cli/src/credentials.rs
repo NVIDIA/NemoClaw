@@ -431,47 +431,6 @@ mod tests {
         assert!(resolver.resolve("SEARCH_KEY").is_err());
     }
 
-    #[tokio::test]
-    async fn file_backed_credentials_satisfy_non_interactive_fulfillment_and_env_takes_precedence()
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let api_file = dir.path().join("api-key");
-        let gateway_file = dir.path().join("gateway-token");
-        std::fs::write(&api_file, "file-api-secret\n").unwrap();
-        std::fs::write(&gateway_file, "file-gateway-secret\r\n").unwrap();
-
-        let env = BTreeMap::from([
-            ("API_KEY_FILE", api_file.to_str().unwrap().to_owned()),
-            ("GATEWAY_TOKEN", "direct-gateway-secret".to_owned()),
-            (
-                "GATEWAY_TOKEN_FILE",
-                gateway_file.to_str().unwrap().to_owned(),
-            ),
-        ]);
-        let lookup =
-            |name: &str| nemoclaw_sdk::resolve_env_or_file(name, |var| env.get(var).cloned()).ok();
-        let mut prompts = Vec::new();
-        let mut input = tokio::io::BufReader::new(&b""[..]).lines();
-        let secrets = fulfill_references(
-            ["API_KEY", "GATEWAY_TOKEN"],
-            true,
-            lookup,
-            PromptMode::Visible,
-            &mut input,
-            &mut prompts,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
-
-        assert!(prompts.is_empty());
-        assert_eq!(secrets.resolve("API_KEY").unwrap(), "file-api-secret");
-        assert_eq!(
-            secrets.resolve("GATEWAY_TOKEN").unwrap(),
-            "direct-gateway-secret"
-        );
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn terminal_echo_is_restored_when_credential_input_is_cancelled() {

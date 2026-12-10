@@ -34,8 +34,7 @@ impl Connection {
             _forward: Some(forward),
         }
     }
-    /// A direct in-cluster connection to the gateway's ClusterIP Service,
-    /// without a local listener or `pods/portforward` tunnel.
+    /// A connection that dials the gateway Service from inside the cluster.
     pub(super) fn direct(endpoint: String, environment: BTreeMap<String, String>) -> Self {
         Self {
             endpoint,
@@ -43,9 +42,8 @@ impl Connection {
             _forward: None,
         }
     }
-    /// The HTTPS endpoint the gateway answers on: a loopback forward when
-    /// running outside the cluster, or the gateway's in-cluster Service DNS
-    /// name when running in a pod.
+    /// The HTTPS endpoint the gateway answers on: a loopback forward, or its
+    /// Service name inside the cluster.
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }

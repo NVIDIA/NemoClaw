@@ -54,7 +54,7 @@ To build the images yourself, follow [Building Agent Images](build.md#building-a
 
 With `management: managed`, NemoClaw installs the pinned OpenShell chart in the target's namespace with the bundle's Helm provider, not a Helm CLI, and creates the namespace if it does not exist.
 It names the Helm release, written `<release>` on this page, after the deployment's OpenShell workspace with `-gateway` appended, such as `nc-0123456789abcdef-gateway`.
-With `kubeconfig`, NemoClaw and its OpenTofu providers reach the gateway through a port forward that each command opens on a free local port, and when running in a pod without `kubeconfig`, they dial the gateway's ClusterIP Service directly, so the document names no gateway address unless you [publish the gateway](#publishing-the-gateway-outside-the-cluster); to reach it yourself, forward a port as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows.
+NemoClaw and its OpenTofu providers reach the gateway through a port forward that each command opens on a free local port, or through the gateway's Service when they run in the cluster without `kubeconfig`, so the document names no gateway address unless you [publish the gateway](#publishing-the-gateway-outside-the-cluster); to reach it yourself, forward a port as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows.
 
 To deploy with a managed gateway, follow these sections in order:
 
@@ -147,8 +147,8 @@ To authenticate through the issuer, follow these steps:
      --from-file=ca.crt=/path/to/issuer-ca.pem
    ```
 
-2. Before each plan, apply, or destroy, and whenever the token expires, get an access token for the audience from your identity provider, and put it in the variable that `token.env` names (or write it to a file whose path is in `${token.env}_FILE`, such as `NEMOCLAW_GATEWAY_TOKEN_FILE`).
-   For an identity provider that issues machine tokens with OAuth 2.0 `client_credentials` (using `curl` and `jq`, with `OIDC_TOKEN_ENDPOINT` set to an `https://` URL and `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE` set in the shell):
+2. Before each plan, apply, or destroy, and whenever the token expires, get an access token for the audience from your identity provider, and put it in the variable that `token.env` names, such as `NEMOCLAW_GATEWAY_TOKEN`, or in a file whose path `NEMOCLAW_GATEWAY_TOKEN_FILE` holds.
+   With OAuth 2.0 client credentials, set `OIDC_TOKEN_ENDPOINT`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE`, and run:
 
    ```sh
    NEMOCLAW_GATEWAY_TOKEN="$(
@@ -164,8 +164,8 @@ To authenticate through the issuer, follow these steps:
    export NEMOCLAW_GATEWAY_TOKEN
    ```
 
-   `OIDC_TOKEN_ENDPOINT` must use `https://` (`--proto '=https'` fails before sending the secret if an `http://` URL is set).
-   Adjust the `audience` or `scope` parameter to match your identity provider's token endpoint; piping the secret to `--data-urlencode 'client_secret@-'` keeps it off `curl`'s command line and preserves characters such as quotes and backslashes.
+   Replace `audience` with `scope` if your identity provider asks for it.
+   The secret reaches `curl` on stdin, not its command line.
    NemoClaw runs no sign-in flow and stores no token, and a token of only whitespace fails with `the variable token.env names holds no OIDC token`.
    Use a token that stays valid for the whole command, which for a first apply can include Helm's 600-second wait, because NemoClaw reads it once per command and never refreshes it.
 
@@ -252,7 +252,7 @@ Keep the original state directory. Use the next action that matches the preview 
 ### Publishing the Gateway Outside the Cluster
 
 The target's `expose` publishes the gateway at `expose.endpoint`, where other clients, such as the OpenShell CLI with the `oidc` profile, dial it without a port forward.
-With `kubeconfig`, NemoClaw's own plan, apply, and destroy still use port forwards, so they still need `pods/portforward` ([current limits](../resources/limits.md#platforms-models-and-placement)); in-pod runs without `kubeconfig` dial the ClusterIP Service directly.
+With `kubeconfig`, NemoClaw's own plan, apply, and destroy still use port forwards, so they still need `pods/portforward` ([current limits](../resources/limits.md#platforms-models-and-placement)); without `kubeconfig` they dial the gateway's Service.
 On the `kubernetes` target, `expose` takes `endpoint` and `service`, and `service` sets the OpenShell chart's own gateway Service to `NodePort` at the endpoint's port, which passes TLS and client certificates through to the gateway unchanged.
 Plan refuses a `route`, which only the `openshift` target takes, as [Publishing the Gateway Through a Route](openshift.md#publishing-the-gateway-through-a-route) describes.
 A published gateway on a cluster other than kind is untested, and `expose.service` takes no `LoadBalancer` yet ([current limits](../resources/limits.md#platforms-models-and-placement)).
@@ -363,12 +363,8 @@ To run NemoClaw in a pod, follow these steps:
    ```
 
 4. Bind the ClusterRole with a ClusterRoleBinding, and the Role with a RoleBinding in the namespace, both to the service account.
-5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and the credentials that the document's references name.
-   When `kubeconfig` is omitted, NemoClaw dials the managed gateway's ClusterIP Service (`https://<release>.<namespace>.svc:8080`) directly instead of opening a port-forward tunnel, so the Role does not need `pods/portforward`.
-   The pod must allow DNS resolution and TCP egress on port `8080` to that Service.
-   Before removing `pods/portforward`, verify gateway reachability from the pod against an applied deployment with `nemoclaw export --state-dir <dir>` or `nemoclaw plan --state-dir <dir> deployment.yaml` (omit `--state-dir` only when state is in `.nemoclaw`).
-   Keep `{apiGroups: [""], resources: [pods/portforward], verbs: [get, create]}` on the Role while any older in-pod binary or `kubeconfig` client shares that service account, and restore that rule before rolling back to a build that port-forwards.
-   Supply each credential either directly in `NAME` or from a mounted Secret or projected volume file by setting `NAME_FILE` to that file's path ([Credential Resolution](../reference/cli.md#credential-resolution)).
+5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and each credential that the document's references name, in `NAME` or in a mounted file whose path `NAME_FILE` holds ([Credential Resolution](../reference/cli.md#credential-resolution)).
+   Without `kubeconfig`, NemoClaw dials the gateway's Service, `https://<release>.<namespace>.svc:8080`, so the pod needs DNS and egress to that port.
 
 These rules cover plan, a first apply, export, and destroy with `workspace_mode: shared`, which NemoClaw sets, and OpenShell's default supervisor topology, but not what the chart's Roles and PodDisruptionBudget need with `supervisor_topology: gateway`.
 They grant no `patch` or `update` on the chart's StatefulSets, Deployments, Services, or ConfigMaps, so if an apply that upgrades the gateway's release, such as after a `resources` or `spec.gateway.config` change, fails with a permission error, add those verbs to the Role.
@@ -411,13 +407,13 @@ To change one of them before any apply, plan again with a new state directory, a
 
 From the directory holding `deployment.yaml`, follow these steps:
 
-1. Set the variables that the document names, such as these for the example without a client certificate (set `GATEWAY_TOKEN_FILE` and `INFERENCE_API_KEY_FILE` to mounted secret files, or fetch a token with the OAuth 2.0 `client_credentials` request in [Authenticating Through an Existing OIDC Issuer](#authenticating-through-an-existing-oidc-issuer) and run `export GATEWAY_TOKEN="$NEMOCLAW_GATEWAY_TOKEN"` instead of setting `GATEWAY_TOKEN_FILE`):
+1. Set the variables that the document names, such as these for the example without a client certificate:
 
    ```sh
+   export GATEWAY_TOKEN="$(REPLACE_WITH_TOKEN_COMMAND)"
    export GATEWAY_CA="$PWD/gateway-ca.pem"
    export NEMOCLAW_AGENT_IMAGE_METADATA="$PWD/openclaw.metadata.json"
-   export GATEWAY_TOKEN_FILE="/run/secrets/gateway-token"
-   export INFERENCE_API_KEY_FILE="/run/secrets/inference-api-key"
+   export INFERENCE_API_KEY="$(REPLACE_WITH_KEY_COMMAND)"
    ```
 
    Plan and apply ask for an unset variable that they read, and with `--non-interactive` fail instead ([Credential Resolution](../reference/cli.md#credential-resolution)).

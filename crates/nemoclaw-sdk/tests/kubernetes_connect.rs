@@ -288,9 +288,6 @@ async fn an_oidc_connection_without_its_token_names_tokenenv() {
     }
 }
 
-/// Without a kubeconfig, NemoClaw runs inside the cluster and dials the
-/// gateway's ClusterIP Service directly instead of opening a loopback port or
-/// calling `pods/portforward`.
 #[tokio::test]
 async fn an_in_cluster_connection_dials_the_gateway_service_directly_without_port_forward() {
     for target_kind in ["kubernetes", "openshift"] {

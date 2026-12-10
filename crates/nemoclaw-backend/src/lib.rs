@@ -21,7 +21,7 @@ pub use observation::{
 };
 pub use secrets::{
     ENV_VAR_PATTERN, EnvironmentSecrets, RESERVED_KUBERNETES_STATE_ENV,
-    RESERVED_SECRET_ENV_PREFIXES, Secrets, resolve_env_or_file, validate_secret_reference,
+    RESERVED_SECRET_ENV_PREFIXES, Secrets, validate_secret_reference,
 };
 
 /// Names the directory, in the deployment's private state, where providers

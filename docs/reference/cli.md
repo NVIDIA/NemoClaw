@@ -142,9 +142,7 @@ Plan and apply derive credential requirements from the parsed document.
 Apply requires every credential reference.
 Plan requires only the gateway, cluster, and image metadata references, which it reads.
 It takes inference, web search, and API integration credentials from the environment when they are set, and reports a missing one as deferred work.
-Each command checks a matching nonempty environment variable (`NAME`) first; when `NAME` is unset or empty, it reads the file path in `NAME_FILE` (such as a mounted Kubernetes Secret or projected volume file) and strips trailing line endings (`\r` and `\n`).
-Direct `NAME` values always take precedence over `NAME_FILE`.
-Each command prompts only for unresolved required references.
+Each command uses a matching nonempty environment variable `NAME` first, then the contents of the file whose path `NAME_FILE` holds, such as a mounted Secret, without trailing line breaks, and prompts only for unresolved required references.
 Terminal prompts hide entered values.
 When configuration is read from stdin, the required references must already be satisfied by nonempty `NAME` or `NAME_FILE` values because stdin is occupied by the document stream.
 The CLI retains collected values only in memory for the current operation and supplies them through the SDK secrets boundary.

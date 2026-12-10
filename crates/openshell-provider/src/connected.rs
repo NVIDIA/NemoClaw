@@ -63,10 +63,7 @@ impl ConnectedOpenShellGateway {
         nemoclaw_openshell::capabilities(&self.client).await
     }
 
-    async fn provider(
-        &self,
-        want: &Row,
-    ) -> Result<(proto::Provider, Option<crate::credential::Submitted>), ObservationError> {
+    async fn provider(&self, want: &Row) -> Result<proto::Provider, ObservationError> {
         let api = value(want, "provider_type") == "api";
         let (kind, endpoint_key, secret_key) = match value(want, "provider_type") {
             "api"
@@ -152,65 +149,50 @@ impl ConnectedOpenShellGateway {
         } else {
             None
         };
-        let (credential, resolved_from_env) = if !source.is_empty() {
+        let credential = if !source.is_empty() {
             if !value(want, "credential_env").is_empty() {
                 return Err(ObservationError::BindingMismatch);
             }
-            (
-                self.services
-                    .resolve_credential_source(
-                        source,
-                        value(want, "owner"),
-                        value(want, "endpoint"),
-                    )
-                    .await?,
-                false,
-            )
+            self.services
+                .resolve_credential_source(source, value(want, "owner"), value(want, "endpoint"))
+                .await?
         } else {
             match value(want, "credential_env") {
-                "" => ("empty".into(), false),
-                reference => (self.secrets.resolve(reference)?, true),
+                "" => "empty".into(),
+                reference => self.secrets.resolve(reference)?,
             }
         };
         let mut labels = labels(want);
         labels.insert(CREDENTIAL.into(), value(want, "credential_env").into());
-        let submitted = (resolved_from_env && value(want, crate::credential::REGISTER) == "true")
-            .then(|| crate::credential::Submitted::new(credential.clone()));
-        let r#type = profile
-            .as_ref()
-            .map(|p| p.id.clone())
-            .unwrap_or_else(|| kind.into());
-        let credentials: HashMap<String, String> = match profile {
-            Some(profile) => profile
-                .credentials
-                .first()
-                .map(|c| [(c.name.clone(), credential)].into())
-                .unwrap_or_default(),
-            None => [(secret_key.into(), credential)].into(),
-        };
-        let submitted = submitted.filter(|_| !credentials.is_empty());
-        Ok((
-            proto::Provider {
-                metadata: Some(proto::ObjectMeta {
-                    name: value(want, "name").into(),
-                    labels,
-                    annotations: credential_metadata::pack(source)?,
-                    ..Default::default()
-                }),
-                r#type,
-                profile_workspace: value(want, "workspace").into(),
-                config: if endpoint_key.is_empty() {
-                    Default::default()
-                } else {
-                    // An API records its endpoint list; inference its server.
-                    let endpoint = if api { "endpoints_json" } else { "endpoint" };
-                    [(endpoint_key.into(), value(want, endpoint).into())].into()
-                },
-                credentials,
+        Ok(proto::Provider {
+            metadata: Some(proto::ObjectMeta {
+                name: value(want, "name").into(),
+                labels,
+                annotations: credential_metadata::pack(source)?,
                 ..Default::default()
+            }),
+            r#type: profile
+                .as_ref()
+                .map(|p| p.id.clone())
+                .unwrap_or_else(|| kind.into()),
+            profile_workspace: value(want, "workspace").into(),
+            config: if endpoint_key.is_empty() {
+                Default::default()
+            } else {
+                // An API records its endpoint list; inference its server.
+                let endpoint = if api { "endpoints_json" } else { "endpoint" };
+                [(endpoint_key.into(), value(want, endpoint).into())].into()
             },
-            submitted,
-        ))
+            credentials: match profile {
+                Some(profile) => profile
+                    .credentials
+                    .first()
+                    .map(|c| [(c.name.clone(), credential)].into())
+                    .unwrap_or_default(),
+                None => [(secret_key.into(), credential)].into(),
+            },
+            ..Default::default()
+        })
     }
 
     pub(crate) async fn create_workspace(&self, want: &Row) -> Result<String, ObservationError> {
@@ -234,16 +216,12 @@ impl ConnectedOpenShellGateway {
         Ok(row["id"].clone())
     }
 
-    pub(crate) async fn create_provider(
-        &self,
-        want: &Row,
-    ) -> Result<(String, Option<crate::credential::Submitted>), ObservationError> {
+    pub(crate) async fn create_provider(&self, want: &Row) -> Result<String, ObservationError> {
         let name = value(want, "name");
         let workspace = value(want, "workspace");
-        let (provider, submitted) = self.provider(want).await?;
         let response = crate::creation::create(
             proto::CreateProviderRequest {
-                provider: Some(provider),
+                provider: Some(self.provider(want).await?),
                 workspace_scope: Some(proto::workspace_selector(workspace)),
                 ..Default::default()
             },
@@ -257,7 +235,7 @@ impl ConnectedOpenShellGateway {
         .await?;
         let row = base(response.provider.and_then(|p| p.metadata), name, false)?;
         verify_identity(want, &row)?;
-        Ok((row["id"].clone(), submitted))
+        Ok(row["id"].clone())
     }
 
     pub(crate) async fn create_sandbox(&self, want: &Row) -> Result<String, ObservationError> {
@@ -358,7 +336,7 @@ impl ConnectedOpenShellGateway {
         &self,
         want: &Row,
         live: &Row,
-    ) -> Result<Option<crate::credential::Submitted>, ObservationError> {
+    ) -> Result<(), ObservationError> {
         let name = value(want, "name");
         let workspace = value(want, "workspace");
         if value(live, "credential_source") != value(want, "credential_source")
@@ -391,7 +369,7 @@ impl ConnectedOpenShellGateway {
             if meta.resource_version == 0 {
                 return Err(ObservationError::Incomplete);
             }
-            let (mut provider, submitted) = self.provider(want).await?;
+            let mut provider = self.provider(want).await?;
             let mut metadata = provider
                 .metadata
                 .take()
@@ -408,9 +386,8 @@ impl ConnectedOpenShellGateway {
                 }))
                 .await
                 .map_err(|error| remote_error(&error))?;
-            return Ok(submitted);
         }
-        Ok(None)
+        Ok(())
     }
 
     /// Update the bound sandbox's configuration without a policy. A gateway

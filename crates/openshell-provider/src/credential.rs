@@ -38,27 +38,6 @@ pub(crate) fn digest(value: &str) -> Result<String, ObservationError> {
         .map_err(|_| ObservationError::Backend("cannot digest a credential"))
 }
 
-/// The exact credential value submitted to OpenShell for one registration
-/// create or update, held until the gateway acknowledges the mutation and
-/// readback settles so the recorded digest matches what OpenShell received.
-pub(crate) struct Submitted(String);
-
-impl Submitted {
-    pub(crate) fn new(value: String) -> Self {
-        Self(value)
-    }
-
-    pub(crate) fn digest(self) -> Result<String, ObservationError> {
-        digest(&self.0)
-    }
-}
-
-impl std::fmt::Debug for Submitted {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Submitted([redacted])")
-    }
-}
-
 /// Whether `digest` was made from `value`. Verification uses the parameters
 /// the digest records.
 pub(crate) fn verifies(digest: &str, value: &str) -> bool {
@@ -67,11 +46,9 @@ pub(crate) fn verifies(digest: &str, value: &str) -> bool {
 }
 
 /// The value of the variable `name`, as the provider resolves a registration's
-/// credential: from its own environment (`NAME`, or the file `NAME_FILE`
-/// points to), and only when set and not empty.
+/// credential: from its own environment, and only when set and not empty.
 fn current(name: &str) -> Option<String> {
-    use nemoclaw_backend::Secrets as _;
-    nemoclaw_backend::EnvironmentSecrets.resolve(name).ok()
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 /// Whether a registration takes its credential from the variable it names,
@@ -132,16 +109,6 @@ mod tests {
             assert_eq!(variable, "NVIDIA_API_KEY");
             value.map(str::to_owned)
         }
-    }
-
-    #[test]
-    fn submitted_credential_redacts_debug_and_digests_its_snapshot() {
-        let submitted = Submitted::new(VALUE.into());
-        assert_eq!(format!("{submitted:?}"), "Submitted([redacted])");
-        assert!(!format!("{submitted:?}").contains(VALUE));
-        let recorded = submitted.digest().unwrap();
-        assert!(verifies(&recorded, VALUE));
-        assert!(!verifies(&recorded, "nvapi-other"));
     }
 
     #[test]
