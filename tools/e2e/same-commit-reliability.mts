@@ -172,7 +172,7 @@ function validateRun(value: unknown): WorkflowRun | null {
     run.path !== WORKFLOW_PATH ||
     typeof run.display_title !== "string" ||
     !run.display_title.startsWith(DISPLAY_TITLE_PREFIX) ||
-    run.head_branch !== "main" ||
+    (run.head_branch !== "main" && run.head_branch !== "v0") ||
     typeof run.head_sha !== "string" ||
     !SHA.test(run.head_sha) ||
     repository?.full_name !== REPOSITORY ||
@@ -194,7 +194,9 @@ function validateControllerRun(value: unknown, expectedId: number): ControllerRu
     (run.status !== "in_progress" && run.status !== "completed") ||
     run.event !== "workflow_run" ||
     run.path !== CONTROLLER_WORKFLOW_PATH ||
-    run.head_branch !== "main" ||
+    // workflow_run controllers execute on the default branch (now v1),
+    // independently of the main/v0 source run being reported.
+    (run.head_branch !== "main" && run.head_branch !== "v0" && run.head_branch !== "v1") ||
     typeof run.head_sha !== "string" ||
     !SHA.test(run.head_sha) ||
     repository?.full_name !== REPOSITORY ||
@@ -304,7 +306,10 @@ function parseMainRetryEvidence(
   ) {
     return { valid: false, outcome: "unclassified" };
   }
-  if (evidence.action === "ignored" && evidence.reason === "a newer E2E main push exists") {
+  if (
+    evidence.action === "ignored" &&
+    evidence.reason === `a newer E2E ${run.head_branch} push exists`
+  ) {
     return { valid: true, outcome: "superseded" };
   }
   if (evidence.action === "passed-first-attempt") {

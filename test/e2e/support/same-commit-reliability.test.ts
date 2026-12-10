@@ -97,7 +97,11 @@ describe("same-commit reliability reporter entrypoint", () => {
   });
 });
 
-function retryEvidence(runId: number, sourceSha: string): Buffer {
+function retryEvidence(
+  runId: number,
+  sourceSha: string,
+  overrides: Record<string, unknown> = {},
+): Buffer {
   return artifactZip([
     {
       name: "e2e-main-retry-evidence.json",
@@ -108,6 +112,7 @@ function retryEvidence(runId: number, sourceSha: string): Buffer {
         sourceAttempt: 1,
         action: "passed-first-attempt",
         reason: "source run passed",
+        ...overrides,
       }),
     },
   ]);
@@ -916,49 +921,67 @@ describe("same-commit E2E reliability", () => {
     });
   });
 
-  it("accepts trusted-main evidence only from the canonical retry controller", async () => {
-    const archive = retryEvidence(101, SHA_B);
-    const name = "e2e-main-retry-101-1";
-    const result = await normalizeReliabilityRun(
-      workflowRun({
-        event: "push",
-        conclusion: "success",
-        display_title: "E2E main",
-      }),
-      {
-        requestJson: mappedRequest([
-          [
-            `repos/${REPOSITORY}/actions/runs/101/artifacts?per_page=100`,
-            { total_count: 0, artifacts: [] },
-          ],
-          [
-            `repos/${REPOSITORY}/actions/artifacts?name=${name}&per_page=100`,
-            {
-              total_count: 1,
-              artifacts: [
-                {
-                  id: 7,
-                  name,
-                  size_in_bytes: archive.length,
-                  expired: false,
-                  workflow_run: { id: 202 },
-                },
-              ],
-            },
-          ],
-          [`repos/${REPOSITORY}/actions/runs/202`, controllerRun(202)],
-        ]),
-        requestArchive: async () => archive,
-      },
-    );
+  it.each([
+    ["main", "main", "passed-first-attempt"],
+    ["v0", "v1", "passed-first-attempt"],
+    ["main", "main", "superseded"],
+    ["v0", "v1", "superseded"],
+  ])(
+    "accepts %s source evidence from the canonical controller on %s (%s)",
+    async (sourceBranch, controllerBranch, outcome) => {
+      const archive = retryEvidence(
+        101,
+        SHA_B,
+        outcome === "superseded"
+          ? { action: "ignored", reason: `a newer E2E ${sourceBranch} push exists` }
+          : {},
+      );
+      const name = "e2e-main-retry-101-1";
+      const result = await normalizeReliabilityRun(
+        workflowRun({
+          event: "push",
+          conclusion: "success",
+          display_title: `E2E ${sourceBranch}`,
+          head_branch: sourceBranch,
+        }),
+        {
+          requestJson: mappedRequest([
+            [
+              `repos/${REPOSITORY}/actions/runs/101/artifacts?per_page=100`,
+              { total_count: 0, artifacts: [] },
+            ],
+            [
+              `repos/${REPOSITORY}/actions/artifacts?name=${name}&per_page=100`,
+              {
+                total_count: 1,
+                artifacts: [
+                  {
+                    id: 7,
+                    name,
+                    size_in_bytes: archive.length,
+                    expired: false,
+                    workflow_run: { id: 202 },
+                  },
+                ],
+              },
+            ],
+            [
+              `repos/${REPOSITORY}/actions/runs/202`,
+              controllerRun(202, { head_branch: controllerBranch }),
+            ],
+          ]),
+          requestArchive: async () => archive,
+        },
+      );
 
-    expect(result).toMatchObject({
-      candidateSha: SHA_B,
-      source: "trusted-main",
-      outcome: "passed-first-attempt",
-      evidence: "complete",
-    });
-  });
+      expect(result).toMatchObject({
+        candidateSha: SHA_B,
+        source: "trusted-main",
+        outcome,
+        evidence: "complete",
+      });
+    },
+  );
 
   it("rejects trusted-main evidence from an untrusted workflow", async () => {
     const archive = retryEvidence(101, SHA_B);
