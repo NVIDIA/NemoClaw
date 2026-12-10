@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
+import { prepareWslNvidiaCdi } from "./wsl-nvidia-cdi/prepare";
 
 vi.mock("../adapters/docker", () => ({
   dockerInfoFormat: vi.fn(),
@@ -9,7 +10,6 @@ vi.mock("../adapters/docker", () => ({
 
 import type { SandboxGpuConfig } from "./sandbox-gpu-mode";
 import {
-  dockerNvidiaRuntimeAvailable,
   formatSandboxGpuPassthroughNote,
   parseDockerRuntimeNames,
   sandboxGpuRemediationLines,
@@ -50,26 +50,17 @@ describe("sandbox GPU preflight routing", () => {
     expect(parseDockerRuntimeNames("<no value>")).toEqual([]);
   });
 
-  it("checks Jetson sandbox GPU support through Docker NVIDIA runtime availability", () => {
-    const dockerInfo = vi.fn(() => '{"runc":{},"nvidia":{}}');
-    expect(dockerNvidiaRuntimeAvailable({ dockerInfoFormat: dockerInfo })).toBe(true);
-
-    expect(() =>
-      validateSandboxGpuPreflight(sandboxGpuConfig({ hostGpuPlatform: "jetson" }), {
-        platform: "linux",
-        dockerInfoFormat: dockerInfo,
-        getDockerCdiSpecDirs: vi.fn(() => {
-          throw new Error("Jetson preflight must not require CDI");
-        }),
-        findReadableNvidiaCdiSpecFiles: vi.fn(() => {
-          throw new Error("Jetson preflight must not inspect CDI specs");
-        }),
-      }),
-    ).not.toThrow();
-    expect(dockerInfo).toHaveBeenCalledWith(
-      "{{json .Runtimes}}",
-      expect.objectContaining({ ignoreError: true }),
-    );
+  it("requires native CDI on Jetson instead of the retired NVIDIA runtime swap", () => {
+    const find = vi.fn(() => ["/etc/cdi/nvidia.yaml"]);
+    validateSandboxGpuPreflight(sandboxGpuConfig({ hostGpuPlatform: "jetson" }), {
+      platform: "linux",
+      env: {},
+      release: "6.8.0-generic",
+      procVersion: "Linux version 6.8.0-generic",
+      getDockerCdiSpecDirs: () => ["/etc/cdi"],
+      findReadableNvidiaCdiSpecFiles: find,
+    });
+    expect(find).toHaveBeenCalledWith(["/etc/cdi"]);
   });
 
   it("keeps generic Linux sandbox GPU preflight on the CDI path", () => {
@@ -182,26 +173,27 @@ describe("sandbox GPU preflight routing", () => {
     }
   });
 
-  it("skips CDI spec validation on Docker Desktop WSL so Docker --gpus can be used", () => {
+  it("does not prepare CDI during preflight when sandbox GPU is disabled", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const getDockerCdiSpecDirs = vi.fn(() => ["/etc/cdi"]);
     const findReadableNvidiaCdiSpecFiles = vi.fn(() => []);
+    const prepareWslNvidiaCdi = vi.fn(() => true);
 
     try {
       expect(() =>
-        validateSandboxGpuPreflight(sandboxGpuConfig(), {
+        validateSandboxGpuPreflight(sandboxGpuConfig({ sandboxGpuEnabled: false }), {
           platform: "linux",
           env: { WSL_DISTRO_NAME: "Ubuntu" },
           dockerInfoFormat: vi.fn(() => '"Docker Desktop"'),
           getDockerCdiSpecDirs,
           findReadableNvidiaCdiSpecFiles,
+          prepareWslNvidiaCdi,
         }),
       ).not.toThrow();
       expect(getDockerCdiSpecDirs).not.toHaveBeenCalled();
       expect(findReadableNvidiaCdiSpecFiles).not.toHaveBeenCalled();
-      expect(logSpy.mock.calls.map((call) => call[0]).join("\n")).toContain(
-        "Docker --gpus compatibility path",
-      );
+      expect(prepareWslNvidiaCdi).not.toHaveBeenCalled();
+      expect(logSpy).not.toHaveBeenCalled();
     } finally {
       logSpy.mockRestore();
     }
@@ -236,6 +228,68 @@ describe("sandbox GPU preflight routing", () => {
     }
   });
 
+  it("checks daemon CDI before native GPU creation on x86 WSL", () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      validateSandboxGpuPreflight(sandboxGpuConfig(), {
+        platform: "linux",
+        env: { WSL_DISTRO_NAME: "Ubuntu" },
+        dockerInfoFormat: vi.fn(() => '"Docker Desktop"'),
+        prepareWslNvidiaCdi: () =>
+          prepareWslNvidiaCdi({
+            arch: "x64",
+            isWsl: () => true,
+            dockerCapture: () =>
+              JSON.stringify({
+                OperatingSystem: "Docker Desktop",
+                DiscoveredDevices: [{ Source: "cdi", ID: "nvidia.com/gpu=all" }],
+              }),
+          }),
+      });
+      expect(log.mock.calls.flat().join("\n")).toContain("native OpenShell GPU creation");
+    } finally {
+      log.mockRestore();
+    }
+  });
+  it("uses prepared Desktop CDI without looking for specs in the Ubuntu filesystem", () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const findReadableNvidiaCdiSpecFiles = vi.fn(() => []);
+    const prepareWslNvidiaCdi = vi.fn(() => true);
+    try {
+      validateSandboxGpuPreflight(sandboxGpuConfig(), {
+        platform: "linux",
+        env: { WSL_DISTRO_NAME: "Ubuntu" },
+        dockerInfoFormat: vi.fn(() => '"Docker Desktop"'),
+        prepareWslNvidiaCdi,
+        findReadableNvidiaCdiSpecFiles,
+      });
+      expect(prepareWslNvidiaCdi).toHaveBeenCalledTimes(1);
+      expect(findReadableNvidiaCdiSpecFiles).not.toHaveBeenCalled();
+      expect(logSpy.mock.calls.flat().join("\n")).toContain("native OpenShell GPU creation");
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it("stops preflight on preparation failure without suggesting compatibility recreation", () => {
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    try {
+      expect(() =>
+        validateSandboxGpuPreflight(sandboxGpuConfig(), {
+          platform: "linux",
+          env: { WSL_DISTRO_NAME: "Ubuntu" },
+          dockerInfoFormat: vi.fn(() => '"Docker Desktop"'),
+          prepareWslNvidiaCdi: () => {
+            throw new Error("requires NAT");
+          },
+        }),
+      ).toThrow("requires NAT");
+      expect(logSpy).not.toHaveBeenCalled();
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it("keeps generic Linux CDI remediation outside Docker Desktop WSL", () => {
     expect(sandboxGpuRemediationLines().join("\n")).toContain("sudo nvidia-ctk");
     expect(sandboxGpuRemediationLines({ wslDockerDesktop: true }).join("\n")).toContain(
@@ -246,7 +300,7 @@ describe("sandbox GPU preflight routing", () => {
     );
   });
 
-  it("exits with an explicit Jetson NVIDIA runtime message when runtime support is missing", () => {
+  it("rejects Jetson GPU setup when native CDI is missing", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const exitSpy = vi.spyOn(process, "exit").mockImplementation(((
       code?: number | string | null,
@@ -258,13 +312,16 @@ describe("sandbox GPU preflight routing", () => {
       expect(() =>
         validateSandboxGpuPreflight(sandboxGpuConfig({ hostGpuPlatform: "jetson" }), {
           platform: "linux",
-          dockerInfoFormat: vi.fn(() => '{"runc":{}}'),
+          env: {},
+          release: "6.8.0-generic",
+          procVersion: "Linux version 6.8.0-generic",
+          getDockerCdiSpecDirs: () => [],
+          findReadableNvidiaCdiSpecFiles: () => [],
         }),
       ).toThrow("exit:1");
       const message = errorSpy.mock.calls.map((call) => call[0]).join("\n");
-      expect(message).toContain("Docker NVIDIA runtime was not detected");
-      expect(message).toContain("NVIDIA Container Runtime semantics, not CDI");
-      expect(message).toContain("nvidia-ctk runtime configure --runtime=docker");
+      expect(message).toContain("Docker CDI GPU support was not detected");
+      expect(message).toContain("nvidia-ctk cdi generate");
     } finally {
       errorSpy.mockRestore();
       exitSpy.mockRestore();

@@ -13,11 +13,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { nativeProviderRebuildScenario } from "../../../src/lib/actions/sandbox/rebuild-flow-test-fixtures";
 import { makeFakeCurlScript } from "../../../src/lib/inference/onboard-probes-curl-harness";
 
 const REPO_ROOT = path.join(import.meta.dirname, "../../..");
 const NODE_BIN = path.dirname(process.execPath);
 const tmpFixtures: string[] = [];
+const nativeInference = nativeProviderRebuildScenario(false);
 
 afterEach(() => {
   tmpFixtures.splice(0).forEach((dir) => {
@@ -117,10 +119,10 @@ function completeSession(sandboxName: string) {
     failure: null,
     agent: null,
     sandboxName,
-    provider: "nvidia-nim",
+    provider: nativeInference.overrides.sandboxEntry.provider,
     model: "meta/llama-3.3-70b-instruct",
     endpointUrl: null,
-    credentialEnv: "NVIDIA_INFERENCE_API_KEY",
+    credentialEnv: nativeInference.overrides.sandboxEntry.credentialEnv,
     hermesAuthMethod: null,
     preferredInferenceApi: null,
     nimContainer: null,
@@ -162,8 +164,8 @@ printf '200'
 
   const sandboxEntry = (name: string) => ({
     name,
+    ...nativeInference.overrides.sandboxEntry,
     model: "meta/llama-3.3-70b-instruct",
-    provider: "nvidia-nim",
     gpuEnabled: false,
     sandboxGpuMode: "0",
     gatewayName: "nemoclaw",
@@ -205,6 +207,7 @@ printf '200'
     path.join(tmpDir, "openshell"),
     `#!/usr/bin/env node
 const a = process.argv.slice(2);
+if (a[0] === "-V" || a[0] === "--version") { process.stdout.write("openshell 0.1.11\\n"); process.exit(0); }
 if (a[0]==="sandbox" && a[1]==="list")       { process.stdout.write("my-assistant\\n"); process.exit(0); }
 if (a[0]==="sandbox" && a[1]==="ssh-config") { process.stdout.write("${sshConfig}\\n"); process.exit(0); }
 if (a[0]==="sandbox" && a[1]==="delete") {
@@ -217,7 +220,8 @@ if (a[0]==="gateway" && a[1]==="info")       { process.stdout.write("Gateway: ne
 if (a[0]==="gateway" && a[1]==="select")     { process.exit(0); }
 if (a[0]==="inference" && a[1]==="get")      { process.stdout.write('{"provider":"nvidia-nim","model":"meta/llama-3.3-70b-instruct"}\\n'); process.exit(0); }
 if (a[0]==="inference")                      { process.exit(0); }
-if (a[0]==="provider" && a[1]==="get")       { process.exit(0); }
+if (a[0]==="provider" && a[1]==="get")       { process.stdout.write(${JSON.stringify(nativeInference.overrides.runOpenshell(["provider", "get"])!.stdout)}); process.exit(0); }
+if (a[0]==="provider" && a[1]==="list")      { process.stdout.write(${JSON.stringify(nativeInference.overrides.runOpenshell(["provider", "list"])!.stdout)}); process.exit(0); }
 if (a[0]==="provider")                       { process.exit(0); }
 if (a.some((value, index) => value === "forward" && a[index + 1] === "list")) {
   require("node:fs").writeFileSync(${JSON.stringify(forwardListMarker)}, "called", { mode: 0o600 });
@@ -293,7 +297,7 @@ function runRebuild(tmpDir: string) {
       NEMOCLAW_NON_INTERACTIVE: "1",
       NEMOCLAW_NO_CONNECT_HINT: "1",
       NO_COLOR: "1",
-      NVIDIA_INFERENCE_API_KEY: "nvapi-test-key-for-rebuild",
+      NIM_API_KEY: "nvapi-test-key-for-rebuild",
     },
     timeout: 60_000,
   });

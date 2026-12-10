@@ -432,6 +432,14 @@ ${script}`,
     await expect(selectHermesRootEntrypoint(["src/lib/hermes-managed-route.ts"])).resolves.toBe(
       "selected=true",
     );
+    await expect(
+      selectHermesRootEntrypoint(["src/lib/inference/native-provider/catalog.ts"]),
+    ).resolves.toBe("selected=true");
+    await expect(
+      selectHermesRootEntrypoint([
+        "src/lib/actions/sandbox/openshell-child-visible-credentials.v0.1.11.json",
+      ]),
+    ).resolves.toBe("selected=true");
   });
 
   // source-shape-contract: security -- Changed-file discovery failures must stop trusted copied-PR qualification instead of silently skipping it

@@ -131,6 +131,27 @@ describe("Hermes portable staged build context", testTimeoutOptions(30_000), () 
     expect(
       fs.statSync(path.join(inferredContext, "agents/hermes/check-native-credentials.ts")).isFile(),
     ).toBe(true);
+    fs.mkdirSync(path.join(stateDir, ".hermes"));
+    const generated = spawnSync(
+      process.execPath,
+      [path.join(inferredContext, "agents/hermes/generate-config.ts")],
+      {
+        cwd: inferredContext,
+        env: {
+          HOME: stateDir,
+          PATH: process.env.PATH,
+          NEMOCLAW_MODEL: "synthetic-model",
+          NEMOCLAW_UPSTREAM_PROVIDER: "openai-api",
+          NEMOCLAW_INFERENCE_BASE_URL: "https://api.openai.com/v1",
+          NEMOCLAW_INFERENCE_API: "openai-completions",
+        },
+        encoding: "utf8",
+      },
+    );
+    expect(generated.status, generated.stderr).toBe(0);
+    expect(fs.readFileSync(path.join(stateDir, ".hermes/config.yaml"), "utf8")).toContain(
+      "https://api.openai.com/v1",
+    );
     expect(
       fs.statSync(path.join(inferredContext, "agents/hermes/qualify-switchyard-judge.py")).isFile(),
     ).toBe(true);

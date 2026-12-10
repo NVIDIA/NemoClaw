@@ -44,7 +44,7 @@ function makeHelpers(overrides: Partial<DockerDriverGatewayRuntimeDeps> = {}): {
     loadDockerDriverGatewayEnv: createGatewayEnvLoader(dockerDriverGatewayEnv),
     runCapture,
     shouldUseOpenshellDevChannel: () => false,
-    supportedOpenshellFallbackVersion: "0.0.116",
+    supportedOpenshellFallbackVersion: "0.1.11",
     ...overrides,
   };
   return {
@@ -90,6 +90,79 @@ describe("docker-driver gateway runtime helpers", () => {
     vi.restoreAllMocks();
   });
 
+  it.each(["docker", "podman"])(
+    "resolves the separate %s driver beside the real gateway behind a symlink",
+    (driverName) => {
+      const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-driver-components-"));
+      try {
+        const binDir = path.join(tempDir, "package", "bin");
+        fs.mkdirSync(binDir, { recursive: true });
+        const gateway = path.join(binDir, "openshell-gateway");
+        fs.writeFileSync(gateway, "gateway fixture");
+        const link = path.join(tempDir, "openshell-gateway");
+        fs.symlinkSync(gateway, link);
+        const driver = path.join(binDir, `openshell-driver-${driverName}`);
+        fs.writeFileSync(driver, "driver fixture", { mode: 0o755 });
+        withEnv({ NEMOCLAW_OPENSHELL_GATEWAY_BIN: link }, () => {
+          expect(makeHelpers().helpers.resolveOpenShellComputeDriverBinary(driverName)).toBe(
+            driver,
+          );
+        });
+      } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("uses gateway-prefix libexec before a sibling driver", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-driver-components-"));
+    try {
+      const binDir = path.join(tempDir, "bin");
+      const libexecDir = path.join(tempDir, "libexec");
+      fs.mkdirSync(binDir);
+      fs.mkdirSync(libexecDir);
+      const gateway = path.join(binDir, "openshell-gateway");
+      const driver = path.join(libexecDir, "openshell-driver-docker");
+      fs.writeFileSync(gateway, "gateway fixture");
+      fs.writeFileSync(driver, "driver fixture", { mode: 0o755 });
+      fs.writeFileSync(path.join(binDir, "openshell-driver-docker"), "sibling fixture", {
+        mode: 0o755,
+      });
+      withEnv(
+        { NEMOCLAW_OPENSHELL_GATEWAY_BIN: gateway, NEMOCLAW_GATEWAY_RUNTIME: "docker" },
+        () => {
+          expect(makeHelpers().helpers.resolveOpenShellComputeDriverBinary()).toBe(driver);
+          fs.chmodSync(driver, 0o644);
+          expect(makeHelpers().helpers.resolveOpenShellComputeDriverBinary("docker")).toBeNull();
+        },
+      );
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects a non-executable driver and a missing gateway", () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-driver-components-"));
+    try {
+      const gateway = path.join(tempDir, "openshell-gateway");
+      fs.writeFileSync(gateway, "gateway fixture");
+      fs.writeFileSync(path.join(tempDir, "openshell-driver-test-missing"), "not executable", {
+        mode: 0o644,
+      });
+      withEnv({ NEMOCLAW_OPENSHELL_GATEWAY_BIN: gateway }, () => {
+        expect(
+          makeHelpers().helpers.resolveOpenShellComputeDriverBinary("test-missing"),
+        ).toBeNull();
+        fs.unlinkSync(gateway);
+        expect(
+          makeHelpers().helpers.resolveOpenShellComputeDriverBinary("test-missing"),
+        ).toBeNull();
+      });
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   it("uses env-configured state, gateway, sandbox, network, and fallback version values", () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-gateway-runtime-"));
     const stateDir = path.join(tempDir, "state");
@@ -105,7 +178,7 @@ describe("docker-driver gateway runtime helpers", () => {
         },
         () => {
           const { helpers } = makeHelpers({
-            supportedOpenshellFallbackVersion: "0.0.116",
+            supportedOpenshellFallbackVersion: "0.1.11",
           });
 
           expect(helpers.getDockerDriverGatewayStateDir()).toBe(path.resolve(stateDir));
@@ -119,7 +192,7 @@ describe("docker-driver gateway runtime helpers", () => {
           expect(env.OPENSHELL_DOCKER_NETWORK_NAME).toBe("custom-openshell-docker");
           expect(env.OPENSHELL_DOCKER_SUPERVISOR_BIN).toBe(path.resolve(sandboxBin));
           expect(env.OPENSHELL_DOCKER_SUPERVISOR_IMAGE).toBe(
-            "ghcr.io/nvidia/openshell/supervisor@sha256:c8c42aef16c200063e32cbf72e553e4ead027085427b555efafd95063ecead42",
+            "quay.io/ai-openshell/supervisor@sha256:32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820",
           );
           expect(env.OPENSHELL_GATEWAY_CONFIG).toBe(
             path.join(path.resolve(stateDir), "openshell-gateway.toml"),
@@ -209,7 +282,7 @@ describe("docker-driver gateway runtime helpers", () => {
     withTemporaryGatewayState(() => {
       const explicit = makeHelpers({ shouldUseOpenshellDevChannel: () => true });
       expect(() => explicit.helpers.getDockerDriverGatewayEnv("openshell 0.0.72", "linux")).toThrow(
-        "exact stable OpenShell 0.0.116",
+        "exact stable OpenShell 0.1.11",
       );
 
       const detected = makeHelpers({
@@ -217,25 +290,25 @@ describe("docker-driver gateway runtime helpers", () => {
       });
       expect(() =>
         detected.helpers.getDockerDriverGatewayEnv("openshell 0.0.72-dev.8+g7bce1223", "linux"),
-      ).toThrow("exact stable OpenShell 0.0.116");
+      ).toThrow("exact stable OpenShell 0.1.11");
     });
   });
 
-  it("pins the stable 0.0.116 supervisor and rejects a foreign override", () => {
+  it("pins the stable 0.1.11 supervisor and rejects a foreign override", () => {
     const image = (fallback: string) =>
       makeHelpers({
-        getBlueprintMaxOpenshellVersion: () => "0.0.116",
+        getBlueprintMaxOpenshellVersion: () => "0.1.11",
         supportedOpenshellFallbackVersion: fallback,
       }).helpers.getDockerDriverGatewayEnv(null, "linux").OPENSHELL_DOCKER_SUPERVISOR_IMAGE;
     const stable = withTemporaryGatewayState(() =>
-      withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: undefined }, () => image("0.0.116")),
+      withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: undefined }, () => image("0.1.11")),
     );
     const qualified =
-      "ghcr.io/nvidia/openshell/supervisor@sha256:c8c42aef16c200063e32cbf72e553e4ead027085427b555efafd95063ecead42";
+      "quay.io/ai-openshell/supervisor@sha256:32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820";
     expect(stable).toBe(qualified);
     expect(
       withTemporaryGatewayState(() =>
-        withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: qualified }, () => image("0.0.116")),
+        withEnv({ OPENSHELL_DOCKER_SUPERVISOR_IMAGE: qualified }, () => image("0.1.11")),
       ),
     ).toBe(qualified);
     expect(() =>
@@ -244,7 +317,7 @@ describe("docker-driver gateway runtime helpers", () => {
           {
             OPENSHELL_DOCKER_SUPERVISOR_IMAGE: "registry.example.test/supervisor@sha256:override",
           },
-          () => image("0.0.116"),
+          () => image("0.1.11"),
         ),
       ),
     ).toThrow("requires the reviewed Docker supervisor image");
@@ -254,7 +327,7 @@ describe("docker-driver gateway runtime helpers", () => {
     const { helpers } = makeHelpers();
 
     expect(() => helpers.getDockerDriverGatewayEnv("openshell 0.0.106", "linux")).toThrow(
-      "requires exact stable OpenShell 0.0.116; found 0.0.106",
+      "requires exact stable OpenShell 0.1.11; found 0.0.106",
     );
   });
 
