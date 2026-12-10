@@ -169,6 +169,38 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
     },
   );
 
+  it("accepts a credential-free package.json under .hermes/lazy-packages", () => {
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-lazy-pkg-ok-"));
+    try {
+      const nativeRoot = path.join(fixture, "native-home");
+      writeNativeFile(
+        nativeRoot,
+        ".hermes/lazy-packages/example/package.json",
+        JSON.stringify({ name: "example", version: "1.0.0", license: "MIT" }),
+      );
+      writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
+
+      const backup = sandboxState.backupSandboxState("alpha", {
+        nativeStateSource: {
+          root: "/sandbox",
+          directory: nativeRoot,
+          assertCurrent: () => undefined,
+        },
+      });
+
+      expect(backup.success, backup.error).toBe(true);
+      expect(backup.manifest?.backupPath).toBeTruthy();
+      sandboxState.inspectNativeSandboxState(backup.manifest!.backupPath, (root: string) => {
+        const archived = JSON.parse(
+          fs.readFileSync(path.join(root, ".hermes/lazy-packages/example/package.json"), "utf8"),
+        );
+        expect(archived).toEqual({ name: "example", version: "1.0.0", license: "MIT" });
+      });
+    } finally {
+      fs.rmSync(fixture, { recursive: true, force: true });
+    }
+  });
+
   it("reports rule without dependency-reinstall copy for non-dependency files", () => {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-nondep-refusal-"));
     try {
