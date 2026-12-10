@@ -3241,6 +3241,7 @@ if [ "$(id -u)" -ne 0 ]; then
   # anchor, so use the same locked-aware mutable verifier as OpenClaw. Repeat
   # this preparation before the native gateway reads runtime inputs.
   prepare_hermes_nonroot_runtime || exit 1
+  ensure_hermes_cross_uid_state_dir tmp || exit 1
 
   if [ ${#NEMOCLAW_CMD[@]} -gt 0 ]; then
     exec "${NEMOCLAW_CMD[@]}"
@@ -3270,6 +3271,7 @@ fi
 
 export HERMES_HOME="${HERMES_DIR}"
 prepare_hermes_root_runtime
+ensure_hermes_cross_uid_state_dir tmp || exit 1
 
 if [ ${#NEMOCLAW_CMD[@]} -gt 0 ]; then
   exec "${STEP_DOWN_PREFIX_SANDBOX[@]}" "${NEMOCLAW_CMD[@]}"

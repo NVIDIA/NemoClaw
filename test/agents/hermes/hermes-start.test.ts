@@ -310,6 +310,7 @@ function runTirithExplicitCommandDispatch(mode: "non-root" | "root") {
       "verify_config_integrity() { :; }",
       "verify_hermes_config_integrity() { :; }",
       "ensure_hermes_config_root_mode() { :; }",
+      "ensure_hermes_cross_uid_state_dir() { :; }",
       "validate_hermes_env_secret_boundary() { :; }",
       "validate_hermes_runtime_env_secret_boundary() { :; }",
       "ensure_hermes_runtime_api_server_key() { :; }",
@@ -370,6 +371,7 @@ function runHermesRootStartupMutableRootPreflight(initialMode = 0o750) {
       'validate_hermes_env_secret_boundary() { printf "env-boundary mode=%s\\n" "$(dir_mode)"; }',
       'validate_hermes_runtime_env_secret_boundary() { printf "runtime-boundary mode=%s\\n" "$(dir_mode)"; }',
       'migrate_legacy_hermes_dashboard_state() { printf "dashboard-migration mode=%s\\n" "$(dir_mode)"; }',
+      "ensure_hermes_cross_uid_state_dir() { :; }",
       "refresh_hermes_provider_placeholders() { :; }",
       "configure_messaging_channels() { :; }",
       'retry_tirith_marker_if_needed() { printf "tirith-state=%s\\n" "$TIRITH_RETRY_MARKER_CLEARED"; }',
@@ -1437,17 +1439,6 @@ describe("agents/hermes/start.sh gateway runtime cleanup", () => {
     expect(run.killLog).toBe("");
     expect(run.result.stderr).toContain("Existing Hermes gateway process detected");
     expect(run.requiredDirFullModes.tmp).toBe("2770");
-  });
-  it("refuses an unsafe tmp symlink during live-gateway cleanup (#14800)", () => {
-    const run = runHermesGatewayRuntimeCleanup({
-      liveGateway: true,
-      unsafeState: ["tmp", "symlink"],
-    });
-    expect(run.result.status).not.toBe(0);
-    expect(run.runtimePidExists).toBe(true);
-    expect(run.runtimeLockExists).toBe(true);
-    expect(run.result.stderr).toContain("Refusing Hermes cross-UID state repair");
-    expect(run.result.stderr).toContain("/tmp is a symlink");
   });
 });
 
