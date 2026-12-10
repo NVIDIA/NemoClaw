@@ -1254,13 +1254,24 @@ function dependencyStringCredentialRule(value: string): CredentialFindingRule | 
   for (const candidate of candidates) {
     try {
       const url = new URL(candidate);
+      const decodeUrlPart = (part: string): string | null => {
+        try {
+          return decodeURIComponent(part);
+        } catch {
+          return null;
+        }
+      };
       if (url.password) {
-        return textContainsHighConfidenceCredential(decodeURIComponent(url.password))
+        const decodedPassword = decodeUrlPart(url.password);
+        return decodedPassword !== null && textContainsHighConfidenceCredential(decodedPassword)
           ? "credential-fingerprint"
           : "credential-assignment";
       }
-      if (url.username && textContainsHighConfidenceCredential(decodeURIComponent(url.username))) {
-        return "credential-fingerprint";
+      if (url.username) {
+        const decodedUsername = decodeUrlPart(url.username);
+        if (decodedUsername !== null && textContainsHighConfidenceCredential(decodedUsername)) {
+          return "credential-fingerprint";
+        }
       }
       for (const [key, queryValue] of url.searchParams) {
         if (queryValue && isDependencyCredentialField(key)) {
@@ -2378,8 +2389,7 @@ function nativeArchiveCredentialViolation(
     if (entry.endsWith("/")) continue;
     const fileName = path.posix.basename(entry).toLowerCase();
     const isLockfile = isDependencyLockfile(fileName);
-    const segments = path.posix.normalize(entry.replace(/^\.\//u, "")).split("/");
-    const isDependencyPackage = fileName === "package.json" && segments.includes("node_modules");
+    const isDependencyPackage = fileName === "package.json" && isNativeDependencyTreeEntry(entry);
     const dcodeSessionsDatabaseRole = dcodeSessionsDatabaseEntryRole(entry);
     const isOpenClawDatabase = isOpenClawDatabaseEntry(entry);
     const isSensitive = isSensitiveFile(fileName);

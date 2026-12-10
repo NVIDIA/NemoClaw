@@ -105,20 +105,40 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
 
   it.each([
     [
-      "dependency lockfile",
+      "dependency lockfile with fingerprint password",
       "node_modules/example/yarn.lock",
       `# yarn lockfile v1\n\nexample@1.0.0:\n  version "1.0.0"\n  resolved "https://build-user:ghp_${"abcdef0123456789"}@registry.example.test/example.tgz"\n`,
       `ghp_${"abcdef0123456789"}`,
+      "(rule: credential-fingerprint)",
     ],
     [
-      "dependency package manifest",
+      "dependency lockfile with malformed percent-encoded password",
+      "node_modules/example/yarn.lock",
+      `# yarn lockfile v1\n\nexample@1.0.0:\n  version "1.0.0"\n  resolved "https://build-user:bad%ZZpassword@registry.example.test/example.tgz"\n`,
+      "bad%ZZpassword",
+      "(rule: credential-assignment)",
+    ],
+    [
+      "node_modules package manifest with opaque URL password",
       "node_modules/example/package.json",
-      JSON.stringify({ config: { apiKey: `ghp_${"0123fedcba987654"}` } }),
-      `ghp_${"0123fedcba987654"}`,
+      JSON.stringify({
+        repository: "https://build-user:opaquePassword1234@registry.example.test/pkg.git",
+      }),
+      "opaquePassword1234",
+      "(rule: credential-assignment)",
+    ],
+    [
+      "Hermes lazy-packages package manifest with opaque credential field",
+      ".hermes/lazy-packages/example/package.json",
+      JSON.stringify({
+        config: { resolved: "https://build-user:opaqueLazyPass5678@registry.example.test/pkg.git" },
+      }),
+      "opaqueLazyPass5678",
+      "(rule: credential-assignment)",
     ],
   ])(
     "reports matched rule for structured %s refusals instead of generic credential-content",
-    (_label, relativePath, content, sensitiveFragment) => {
+    (_label, relativePath, content, sensitiveFragment, expectedRule) => {
       const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-struct-dep-refusal-"));
       try {
         const nativeRoot = path.join(fixture, "native-home");
@@ -135,7 +155,7 @@ describe("native backup credential refusal diagnostics (#14987)", () => {
 
         expect(backup.success).toBe(false);
         expect(backup.error).toContain(relativePath);
-        expect(backup.error).toContain("(rule: credential-fingerprint)");
+        expect(backup.error).toContain(expectedRule);
         expect(backup.error).not.toContain("(rule: credential-content)");
         expect(backup.error).toContain(
           "remove the flagged dependency before retrying backup or rebuild",
