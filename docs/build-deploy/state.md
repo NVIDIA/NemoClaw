@@ -104,7 +104,7 @@ From the directory that holds `state-backup.tar` and `deployment.yaml`:
    ```sh
    (
      umask 077
-     mkdir -m 0700 restored-state
+     mkdir -m 0700 restored-state &&
      tar -xf state-backup.tar -C restored-state
    )
    ```
