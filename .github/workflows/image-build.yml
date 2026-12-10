@@ -312,6 +312,43 @@ jobs:
         run: |
           docker run --rm --entrypoint /app/llama-server nc-prototype-llama-cpp:rust-v1 --version
           docker run --rm nc-prototype-llama-cpp:rust-v1 --version
+      - name: Capture and verify supervisor build evidence
+        env:
+          TARGET: ${{ matrix.target }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          arch="${PLATFORM#linux_}"
+          ev="$RUNNER_TEMP/supervisor-evidence"
+          mkdir -p "$ev"
+          docker buildx bake supervisor-evidence --set "supervisor-evidence.output=type=local,dest=$ev"
+          cid=$(docker create "nc-prototype-$TARGET:rust-v1")
+          trap 'docker rm "$cid" > /dev/null' EXIT
+          docker cp "$cid:/usr/local/bin/nemoclaw-runtime" "$RUNNER_TEMP/extracted-nemoclaw-runtime"
+          # Keep the linker map and build record outside the runtime image.
+          if docker cp "$cid:/opt/nemoclaw/source/nemoclaw-runtime.map.gz" /dev/null 2> /dev/null; then
+            echo "::error::Runtime image must not contain the supervisor linker map"
+            exit 1
+          fi
+          cargo run --locked -q -p nemoclaw-build --no-default-features --target-dir target/ci-runner -- \
+            release-source-map verify-supervisor \
+            --executable "$RUNNER_TEMP/extracted-nemoclaw-runtime" \
+            --evidence "$ev/supervisor-evidence.json" \
+            --lockfile "$ev/Cargo.lock" \
+            --linker-map "$ev/nemoclaw-runtime.map.gz" \
+            --crate-name tokio | tee "$ev/supervisor-verification.json"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf \
+            "$ev/supervisor-evidence-linux-$arch.tar.gz" -C "$ev" \
+            supervisor-evidence.json Cargo.lock nemoclaw-runtime.map.gz
+      - name: Upload supervisor build evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supervisor-evidence-${{ matrix.target }}-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/supervisor-evidence/supervisor-evidence-linux-*.tar.gz
+            ${{ runner.temp }}/supervisor-evidence/supervisor-evidence.json
+            ${{ runner.temp }}/supervisor-evidence/supervisor-verification.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: inputs.scan && contains(fromJSON(needs.selection.outputs.runtimes), matrix.target)
         with:

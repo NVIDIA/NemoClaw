@@ -744,6 +744,14 @@ fn final_release_stages_internally_and_promotes_the_same_verified_digests_after_
         )
     );
 
+    // Staging also uploads source-map.json covering every staged platform digest.
+    let source_map: Value = serde_json::from_slice(
+        &fs::read(fx.root.path().join("fixture/draft-assets/source-map.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(source_map["release"], tag);
+    assert_eq!(source_map["platforms"].as_array().unwrap().len(), 4);
+
     // assess verifies staged digests in CI_PACKAGE (still nothing pushed to v1/*).
     let inv_bytes = fs::read(fx.root.path().join("fixture/draft-assets/inventory.json")).unwrap();
     let inv_sha = sha256_hex(&inv_bytes);

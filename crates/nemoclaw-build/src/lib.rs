@@ -23,6 +23,7 @@ pub mod scenarios;
 #[cfg(feature = "sdk")]
 pub mod schema;
 mod source;
+pub mod source_map;
 mod version;
 pub use source::{SOURCE_ROOTS, hex, source_inputs, source_version};
 pub use version::{BUNDLE_VERSION_FILE, Run, build_kind, bundle_version, stamped_version};

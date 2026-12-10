@@ -104,6 +104,21 @@ The proxy and supervisor Dockerfiles compile from their retained archives with C
 Original license files remain inside each vendor directory.
 Image filesystem changes and different toolchain or platform inputs can change the resulting binary; these commands do not promise identical binary hashes.
 
+### Verifying the Supervisor Linker Map
+
+The `supervisor-evidence` Bake target exports `nemoclaw-runtime.map.gz`, `Cargo.lock`, and `supervisor-evidence.json` outside the runtime image.
+Releases attach these files as `supervisor-evidence-linux-amd64.tar.gz` and `supervisor-evidence-linux-arm64.tar.gz`.
+To verify an extracted `/usr/local/bin/nemoclaw-runtime` executable and trace a linked third-party crate to its version and source:
+
+```sh
+cargo run --locked -p nemoclaw-build --no-default-features -- release-source-map verify-supervisor \
+  --executable ./nemoclaw-runtime \
+  --evidence ./supervisor-evidence.json \
+  --lockfile ./Cargo.lock \
+  --linker-map ./nemoclaw-runtime.map.gz \
+  --crate-name tokio
+```
+
 ## Tokenizers and Pi Notices
 
 mini-swe-agent retains Tokenizers 0.23.1's original source distribution at `/opt/nemoclaw/source/tokenizers/tokenizers-source.tar.gz`, including its `tokenizers/LICENSE` Apache-2.0 text.

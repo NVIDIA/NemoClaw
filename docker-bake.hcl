@@ -99,6 +99,11 @@ target "supervisor" {
   args = { SOURCE_DATE_EPOCH = SOURCE_DATE_EPOCH }
 }
 
+target "supervisor-evidence" {
+  inherits = ["supervisor"]
+  target = "supervisor-evidence"
+}
+
 target "_runtime" {
   context = "."
   contexts = { supervisor = "target:supervisor" }

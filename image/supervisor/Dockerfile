@@ -28,20 +28,37 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry --mount=type=cache,targe
     tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner -cf - . \
       | gzip -n > /out/supervisor-source.tar.gz
 
-# Compile exactly the retained archive, offline, from its vendored sources, and
-# keep the notices of the Rust standard library the executable links.
+# Compile exactly the retained archive, offline, from its vendored sources,
+# keep the notices of the Rust standard library the executable links, and
+# capture the linker map and build record outside the runtime image.
 FROM ${RUST_IMAGE} AS build
+ARG RUST_IMAGE
 COPY --from=source /out/supervisor-source.tar.gz /out/supervisor-source.tar.gz
+COPY --from=source /source/Cargo.lock /evidence/Cargo.lock
 RUN set -eu; \
-    mkdir /workspace; \
+    mkdir -p /workspace /evidence; \
     tar -xzf /out/supervisor-source.tar.gz -C /workspace; \
     cd /workspace; \
-    cargo build --locked --offline --release -p nemoclaw-runtime --target-dir /target; \
+    cargo rustc --locked --offline --release -p nemoclaw-runtime --bin nemoclaw-runtime \
+      --target-dir /target -- -C link-arg=-Wl,-Map=/evidence/nemoclaw-runtime.map; \
     install -m 0755 /target/release/nemoclaw-runtime /out/nemoclaw-runtime; \
-    install -m 0644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /out/rust-COPYRIGHT-library.html
+    install -m 0644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /out/rust-COPYRIGHT-library.html; \
+    exe_sha=$(sha256sum /out/nemoclaw-runtime | cut -d' ' -f1); \
+    src_sha=$(sha256sum /out/supervisor-source.tar.gz | cut -d' ' -f1); \
+    lock_sha=$(sha256sum /evidence/Cargo.lock | cut -d' ' -f1); \
+    map_sha=$(sha256sum /evidence/nemoclaw-runtime.map | cut -d' ' -f1); \
+    gzip -n /evidence/nemoclaw-runtime.map; \
+    map_gz_sha=$(sha256sum /evidence/nemoclaw-runtime.map.gz | cut -d' ' -f1); \
+    arch=$(dpkg --print-architecture); \
+    printf '{"schema_version":1,"platform":"linux/%s","rust_image":"%s","executable":"/usr/local/bin/nemoclaw-runtime","executable_sha256":"%s","source_archive":"/opt/nemoclaw/source/supervisor-source.tar.gz","source_archive_sha256":"%s","lockfile":"/opt/nemoclaw/source/supervisor/Cargo.lock","lockfile_sha256":"%s","linker_map":"nemoclaw-runtime.map.gz","linker_map_sha256":"%s","linker_map_gz_sha256":"%s"}\n' \
+      "$arch" "$RUST_IMAGE" "$exe_sha" "$src_sha" "$lock_sha" "$map_sha" "$map_gz_sha" > /evidence/supervisor-evidence.json
 
 # Keep the locked build inventory visible to image SBOM catalogers, which
 # cannot discover Rust dependencies from the stripped executable or tarball.
 FROM scratch AS supervisor
 COPY --from=source /source/Cargo.lock /Cargo.lock
 COPY --from=build /out/ /
+
+# Export the linker map, lockfile, and build record outside the runtime image.
+FROM scratch AS supervisor-evidence
+COPY --from=build /evidence/ /

@@ -153,6 +153,46 @@ jobs:
             sh .github/scripts/image-sbom.sh "$CI_PACKAGE:$name-$tag" "linux/${PLATFORM#linux_}"
           done
           docker logout ghcr.io
+      - name: Capture and verify supervisor build evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          arch="${PLATFORM#linux_}"
+          tag="$GITHUB_SHA-$arch"
+          ev="$RUNNER_TEMP/supervisor-evidence"
+          mkdir -p "$ev"
+          docker buildx bake --builder runtimes supervisor-evidence \
+            --set "supervisor-evidence.output=type=local,dest=$ev"
+          printf '%s\n' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          for name in vllm ollama llama-cpp; do
+            ref="$CI_PACKAGE:$name-$tag"
+            docker pull --quiet --platform "linux/$arch" "$ref" > /dev/null
+            cid=$(docker create --platform "linux/$arch" "$ref")
+            docker cp "$cid:/usr/local/bin/nemoclaw-runtime" "$RUNNER_TEMP/extracted-$name-runtime"
+            docker rm "$cid" > /dev/null
+            cargo run --locked -q --target-dir target/ci-runner -p nemoclaw-build --no-default-features -- \
+              release-source-map verify-supervisor \
+              --executable "$RUNNER_TEMP/extracted-$name-runtime" \
+              --evidence "$ev/supervisor-evidence.json" \
+              --lockfile "$ev/Cargo.lock" \
+              --linker-map "$ev/nemoclaw-runtime.map.gz" \
+              --crate-name tokio > "$ev/supervisor-verification-$name.json"
+          done
+          cp "$ev/supervisor-evidence.json" "$ev/supervisor-evidence-linux-$arch.json"
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf \
+            "$ev/supervisor-evidence-linux-$arch.tar.gz" -C "$ev" \
+            supervisor-evidence.json Cargo.lock nemoclaw-runtime.map.gz
+      - name: Upload supervisor build evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: supervisor-evidence-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/supervisor-evidence/supervisor-evidence-linux-*.tar.gz
+            ${{ runner.temp }}/supervisor-evidence/supervisor-evidence-linux-*.json
+          if-no-files-found: error
+          retention-days: 7
   bundles:
     name: Find the CLI bundles CI checked
     runs-on: ubuntu-24.04
@@ -949,6 +989,7 @@ jobs:
     outputs:
       inventory_sha256: ${{ steps.draft.outputs.inventory_sha256 }}
       sboms_sha256: ${{ steps.draft.outputs.sboms_sha256 }}
+      source_map_sha256: ${{ steps.draft.outputs.source_map_sha256 }}
       cli_checksums: ${{ steps.pack.outputs.checksums }}
     needs: [select, build, runtimes, security-controller, preflight, bundles, sign-windows, sign-macos, windows-installer, macos-installer, sign-macos-installer-3s, sign-macos-installer]
     if: >-
@@ -980,6 +1021,12 @@ jobs:
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.1
+      - name: Download supervisor build evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: supervisor-evidence-*
+          path: ${{ runner.temp }}/supervisor-evidence
+          merge-multiple: true
       - name: List the release images
         id: images
         env:
@@ -1251,6 +1298,26 @@ jobs:
             echo '|---|---|---|'
             jq -r '.[] | "| `\(.platform)` | `\(.reference)` | `\(.asset)` |"' "$sboms/sboms.json"
           } >> "$notes"
+          cargo run --locked -q -p nemoclaw-build --no-default-features -- release-source-map generate \
+            --inventory "$inventory" \
+            --sboms "$sboms/sboms.json" \
+            --sbom-directory "$sboms" \
+            --version-pins "$pins" \
+            --versions versions.json \
+            --references image/source-references.json \
+            --root . \
+            --supervisor-evidence "$RUNNER_TEMP/supervisor-evidence" \
+            --tag "$TAG" \
+            --output "$RUNNER_TEMP/source-map.json" \
+            --summary-output "$RUNNER_TEMP/source-map-summary.md"
+          {
+            echo
+            echo '## Source-delivery evidence'
+            echo
+            echo '`source-map.json` maps every shipped platform image digest to its base image source, retained in-image source archives and relinking kits, OS source descriptors, supervisor linker-map build records (`supervisor-evidence-linux-*.tar.gz`), supplier gaps, and documented dispositions. Release assets have no scheduled expiry; external OS and Bun archive hosting decisions are tracked in #15077.'
+            echo
+            cat "$RUNNER_TEMP/source-map-summary.md"
+          } >> "$notes"
           docker logout ghcr.io
           # Inventories and package details stay in the private draft, never the public run summary.
           prerelease=
@@ -1271,6 +1338,12 @@ jobs:
           echo "inventory_sha256=$(sha256sum "$inventory" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "sboms_sha256=$(sha256sum "$sboms/sboms.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$sboms"/*.spdx.json "$sboms/sboms.json" "$sboms/inventory.json"
+          echo "source_map_sha256=$(sha256sum "$RUNNER_TEMP/source-map.json" | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$RUNNER_TEMP/source-map.json"
+          shopt -s nullglob
+          for archive in "$RUNNER_TEMP"/supervisor-evidence/supervisor-evidence-linux-*.tar.gz; do
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "$archive"
+          done
   security-controller:
     name: Freeze the trusted security controller
     runs-on: ubuntu-24.04
@@ -1442,6 +1515,27 @@ jobs:
             echo "::error::The draft's notes don't carry the support matrix and known issues that .github/RELEASE_SUPPORT.md renders at $TAG."
             exit 1
           fi
+      - name: Check the staged source map
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          INVENTORY_SHA256: ${{ needs.stage.outputs.inventory_sha256 }}
+          SBOMS_SHA256: ${{ needs.stage.outputs.sboms_sha256 }}
+          SOURCE_MAP_SHA256: ${{ needs.stage.outputs.source_map_sha256 }}
+        run: |
+          dir="$RUNNER_TEMP/source-map-check"
+          mkdir -p "$dir"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
+            --pattern inventory.json --pattern sboms.json --pattern source-map.json
+          printf '%s  %s\n' \
+            "$INVENTORY_SHA256" "$dir/inventory.json" \
+            "$SBOMS_SHA256" "$dir/sboms.json" \
+            "$SOURCE_MAP_SHA256" "$dir/source-map.json" | sha256sum --check --strict > /dev/null
+          cargo run --locked -q -p nemoclaw-build --no-default-features -- release-source-map check \
+            --source-map "$dir/source-map.json" \
+            --inventory "$dir/inventory.json" \
+            --sboms "$dir/sboms.json" \
+            --require-supervisor-evidence
       - name: Assess the staged release
         id: gate
         uses: ./.github/actions/release-assessment

@@ -66,4 +66,5 @@ mod release_staging;
 mod schema;
 #[cfg(target_os = "linux")]
 mod setup_rust;
+mod source_map;
 mod workflows;

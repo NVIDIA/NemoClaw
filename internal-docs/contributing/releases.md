@@ -284,3 +284,12 @@ The assets stay private with the draft: release candidates and internal packages
 No release attests the inventories yet ([#13521](https://github.com/NVIDIA/NemoClaw/issues/13521)).
 A Syft failure fails the job that runs it, before staging uploads any SBOM asset; rerun it.
 Assets are named by digest, so a rerun can't overwrite another image's inventory.
+
+## Source-Delivery Evidence
+
+Staging generates `source-map.json` from `inventory.json`, the checksummed SPDX documents in `sboms.json`, `version-pins.json`, `versions.json`, the repository Dockerfiles, and the reusable reference seed in `image/source-references.json`.
+Each runtime image job (`runtimes` in `release.yml` and `image-build.yml`) also captures the NemoClaw runtime supervisor's linker map, `Cargo.lock`, and SHA-256 build record outside the runtime image in `supervisor-evidence-linux-{amd64,arm64}.tar.gz` and verifies the extracted `/usr/local/bin/nemoclaw-runtime` executable against it.
+
+- **Location:** Published as GitHub Release assets (`source-map.json`, `supervisor-evidence-linux-amd64.tar.gz`, and `supervisor-evidence-linux-arm64.tar.gz`) alongside `inventory.json`, `sboms.json`, `version-pins.json`, and the platform SPDX files. Retained source archives and relinking kits inside images remain under `/opt/nemoclaw/source/` (and `/usr/share/doc/nemoclaw-ollama-proxy/` for the proxy); see [image/SOURCES.md](../../image/SOURCES.md).
+- **Retention:** GitHub Release assets have no scheduled expiry. Hosting and retention decisions for external OS and Bun source archives remain tracked in [#15077](https://github.com/NVIDIA/NemoClaw/issues/15077).
+- **Validation:** Assessment checks `source-map.json` against `inventory.json` and `sboms.json` with `nemoclaw-build release-source-map check --require-supervisor-evidence`, surfacing missing or stale references for disposition before publication.
