@@ -112,6 +112,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## nvidia/nemotron-3.5-super-vl-120b-a12b
 
+- [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
 - [travel-team.yaml](../features/travel-team/travel-team.yaml)
 - [openclaw.yaml](../onboarding/openclaw.yaml)
 - [hosted-nvidia.yaml](../platforms/kubernetes/hosted-inference/hosted-nvidia.yaml)

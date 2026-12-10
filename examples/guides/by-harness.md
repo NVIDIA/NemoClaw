@@ -17,6 +17,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## hermes
 
+- [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
 - [mcp.yaml](../features/mcp.yaml)
 - [plugins.yaml](../features/plugins.yaml)
 - [fabric-hermes.yaml](../agents/fabric-hermes.yaml)
