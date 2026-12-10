@@ -5,6 +5,9 @@
 
 These indexes link to the canonical configurations. They do not copy YAML files or establish compatibility beyond each example's documented requirements and validation.
 
+For programmatic selection across dimensions, use the [JSON catalog and queries](../catalog.md).
+When changing examples, follow the [catalog and guide maintenance procedure](../catalog.md#maintain-the-catalog-and-guides).
+
 | Start with | Guide |
 |---|---|
 | Hardware | [By hardware](by-hardware.md) |

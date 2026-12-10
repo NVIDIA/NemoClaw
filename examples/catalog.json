@@ -1,0 +1,1681 @@
+{
+  "$comment": "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. SPDX-License-Identifier: Apache-2.0.",
+  "$schema": "../schemas/example-catalog.schema.json",
+  "version": 1,
+  "examples": [
+    {
+      "path": "examples/agents/fabric-claude.yaml",
+      "harnesses": [
+        "nvidia.fabric.claude"
+      ],
+      "models": [
+        "fixture-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent"
+      ],
+      "purpose": "Claude with an Anthropic Messages-compatible endpoint."
+    },
+    {
+      "path": "examples/agents/fabric-codex.yaml",
+      "harnesses": [
+        "nvidia.fabric.codex"
+      ],
+      "models": [
+        "fixture-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent"
+      ],
+      "purpose": "Codex with an OpenAI Responses-compatible endpoint."
+    },
+    {
+      "path": "examples/agents/fabric-hermes.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "qwen3:1.7b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent"
+      ],
+      "purpose": "Hermes with one external model route."
+    },
+    {
+      "path": "examples/agents/fabric-mini-swe-agent.yaml",
+      "harnesses": [
+        "nvidia.fabric.mini-swe-agent"
+      ],
+      "models": [
+        "fixture-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent"
+      ],
+      "purpose": "Mini SWE Agent with explicit cost tracking."
+    },
+    {
+      "path": "examples/agents/fabric-nooa-bench.yaml",
+      "harnesses": [
+        "nvidia.fabric.nooa.bench-agent"
+      ],
+      "models": [
+        "fixture-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent",
+        "benchmark-adapter"
+      ],
+      "purpose": "Nooa Bench adapter configuration; this does not execute a benchmark."
+    },
+    {
+      "path": "examples/agents/fabric-nooa.yaml",
+      "harnesses": [
+        "nvidia.fabric.nooa"
+      ],
+      "models": [
+        "fixture-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent",
+        "workflow"
+      ],
+      "purpose": "Nooa with the coding-agent workflow target."
+    },
+    {
+      "path": "examples/agents/fabric-openclaw.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent"
+      ],
+      "purpose": "OpenClaw with one external model route."
+    },
+    {
+      "path": "examples/agents/fabric-opencode.yaml",
+      "harnesses": [
+        "nvidia.fabric.opencode"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent"
+      ],
+      "purpose": "OpenCode with its Bun-based harness."
+    },
+    {
+      "path": "examples/agents/fabric-pi.yaml",
+      "harnesses": [
+        "nvidia.fabric.pi"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent",
+        "model-metadata"
+      ],
+      "purpose": "Pi with explicit context, input, and cost metadata."
+    },
+    {
+      "path": "examples/agents/fabric-remote-agent.yaml",
+      "harnesses": [
+        "nvidia.fabric.remote-agent"
+      ],
+      "models": [
+        "fixture-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent",
+        "remote-agent"
+      ],
+      "purpose": "Remote Agent adapter with an operator-supplied agent API root."
+    },
+    {
+      "path": "examples/agents/fabric.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents"
+      ],
+      "models": [
+        "qwen3:1.7b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent"
+      ],
+      "purpose": "LangChain Deep Agents with one external model route."
+    },
+    {
+      "path": "examples/agents/openclaw.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "example-reasoning-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent",
+        "inference-tuning",
+        "image-inspection"
+      ],
+      "purpose": "OpenClaw with explicit Docker image inspection, Responses API, and an output-token limit."
+    },
+    {
+      "path": "examples/features/application-container.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "example-reasoning-model"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "application-container"
+      ],
+      "purpose": "Application container beside an OpenClaw agent; the operator supplies the application image."
+    },
+    {
+      "path": "examples/features/explicit-policy.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3.5:0.8b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "network-policy"
+      ],
+      "purpose": "Explicit sandbox network policy for an existing endpoint."
+    },
+    {
+      "path": "examples/features/hermes-auth.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "moonshotai/kimi-k2.6"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent-authentication"
+      ],
+      "purpose": "Hermes API-key authentication for a Nous endpoint."
+    },
+    {
+      "path": "examples/features/inline-inference.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "inline-inference"
+      ],
+      "purpose": "Provider defined inline at its consuming route."
+    },
+    {
+      "path": "examples/features/mcp.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes",
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "mcp",
+        "multiple-sandboxes"
+      ],
+      "purpose": "OpenClaw and Hermes using an external Streamable HTTP MCP server."
+    },
+    {
+      "path": "examples/features/multiple-models.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:32b",
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "multiple-models"
+      ],
+      "purpose": "Two agents select different subsets of fast and smart models at one provider."
+    },
+    {
+      "path": "examples/features/multiple-providers.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:4b",
+        "replace-with-supported-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "multiple-providers"
+      ],
+      "purpose": "Local and hosted providers with shared inference definitions."
+    },
+    {
+      "path": "examples/features/multiple-sandboxes.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents",
+        "nvidia.fabric.openclaw",
+        "nvidia.fabric.pi"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "multiple-sandboxes",
+        "shared-inference"
+      ],
+      "purpose": "Five sandboxes across three harnesses share inference."
+    },
+    {
+      "path": "examples/features/plugins.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes",
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "plugins",
+        "multiple-sandboxes"
+      ],
+      "purpose": "Bundled and external plugins for OpenClaw and Hermes."
+    },
+    {
+      "path": "examples/features/travel-team/travel-team.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "nemotron-3-nano:30b",
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "ollama",
+          "management": "managed"
+        },
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "travel",
+        "web-search",
+        "multiple-sandboxes",
+        "multiple-providers"
+      ],
+      "purpose": "Six Hermes roles with local and hosted inference; authenticated booking requires the HCL variant."
+    },
+    {
+      "path": "examples/features/web-search.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "qwen3:4b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "web-search",
+        "multiple-sandboxes"
+      ],
+      "purpose": "Two Hermes agents share Brave search integration."
+    },
+    {
+      "path": "examples/onboarding/openclaw.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "agent",
+        "hosted-inference"
+      ],
+      "purpose": "Starter managed Docker gateway and OpenClaw with NVIDIA hosted inference."
+    },
+    {
+      "path": "examples/platforms/docker/gateway-only.yaml",
+      "harnesses": [],
+      "models": [],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [],
+      "hardware": [],
+      "capabilities": [
+        "gateway-only"
+      ],
+      "purpose": "Managed Docker gateway without declared sandboxes."
+    },
+    {
+      "path": "examples/platforms/docker/ollama/dgx-spark/managed-hermes.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "nemotron-3-nano:4b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "ollama",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "Hermes with Nemotron Nano 4B, 64K context, and a 16 GiB GPU budget."
+    },
+    {
+      "path": "examples/platforms/docker/ollama/dgx-spark/managed-ollama-gpu.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:0.6b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "ollama",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "inference-tuning"
+      ],
+      "purpose": "OpenClaw with the same GPU target and explicit sequence and output limits."
+    },
+    {
+      "path": "examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:0.6b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "ollama",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "OpenClaw with Qwen3-0.6B, 32K context, and a 16 GiB GPU budget."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/deepagents-dgx-spark.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents"
+      ],
+      "models": [
+        "nemotron-3-super"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "Deep Agents with Nemotron Super on DGX Spark."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/deepagents-team.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents"
+      ],
+      "models": [
+        "nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "multiple-sandboxes",
+        "shared-inference"
+      ],
+      "purpose": "Two Deep Agents share Nemotron Lightning with separate workspaces and tool settings."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "nemotron-3-super"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "Hermes with Nemotron Super on DGX Spark."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/local-and-hosted.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/Qwen3.8-27B-NVFP4",
+        "replace-with-your-hosted-model"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        },
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "multiple-providers"
+      ],
+      "purpose": "OpenClaw selects local Qwen3.8-27B or an operator-selected hosted model."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/openclaw-dgx-spark.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nemotron-3-super"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "OpenClaw with Nemotron Super on DGX Spark."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/pi-small.yaml",
+      "harnesses": [
+        "nvidia.fabric.pi"
+      ],
+      "models": [
+        "Qwen/Qwen3-4B"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "model-metadata"
+      ],
+      "purpose": "Pi with Qwen3-4B and explicit model metadata."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/shared-model.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents",
+        "nvidia.fabric.openclaw",
+        "nvidia.fabric.pi"
+      ],
+      "models": [
+        "nvidia/Qwen3.6-35B-A3B-NVFP4"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "multiple-sandboxes",
+        "shared-inference"
+      ],
+      "purpose": "Pi, OpenClaw, and Deep Agents share Qwen3.6-35B-A3B."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/two-models.yaml",
+      "harnesses": [
+        "nvidia.fabric.pi"
+      ],
+      "models": [
+        "Qwen/Qwen3-4B",
+        "nvidia/Qwen3.6-27B-NVFP4"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "multiple-models"
+      ],
+      "purpose": "Pi selects fast and smart routes backed by two managed model services."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-spark/vllm.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "Qwen/Qwen3-4B"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "OpenClaw with ordinary Qwen3-4B vLLM on DGX Spark."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-station/deepagents-dgx-station.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents"
+      ],
+      "models": [
+        "nemotron-3-super"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-station"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "Deep Agents with Nemotron 3 Super on DGX Station."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "nemotron-3.5-super-vl"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-station"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "Hermes with Nemotron 3.5 Super VL on DGX Station."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nemotron-3.5-super-vl"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-station"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "OpenClaw with Nemotron 3.5 Super VL on DGX Station."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-station/shared-model.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw",
+        "nvidia.fabric.pi"
+      ],
+      "models": [
+        "Qwen/Qwen3-4B"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-station"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "multiple-sandboxes",
+        "shared-inference"
+      ],
+      "purpose": "Pi and OpenClaw share Qwen3-4B on DGX Station."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/dgx-station/vllm.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "Qwen/Qwen3-4B"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-station"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "OpenClaw with ordinary Qwen3-4B vLLM on DGX Station."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/remote/amd64/full-featured-openclaw.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia-nemotron-3.5-lightning-30b-a3b-nvfp4"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "architecture": "amd64",
+          "minComputeCapability": 90,
+          "minDriverMajor": 580,
+          "minGpuMemoryBytes": 96000000000
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "remote-inference",
+        "multiple-sandboxes",
+        "network-policy"
+      ],
+      "purpose": "Three OpenClaw sandboxes share SSH-managed AMD64 vLLM and policy."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/rtx-spark-wsl2/deepagents-windows-wsl2-rtx-spark.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents"
+      ],
+      "models": [
+        "nemotron-3-super"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "rtx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "Deep Agents with Nemotron Super on RTX Spark with WSL2."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/rtx-spark-wsl2/hermes-windows-wsl2-rtx-spark.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "nemotron-3-super"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "rtx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "Hermes with Nemotron Super on RTX Spark with WSL2."
+    },
+    {
+      "path": "examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nemotron-3-super"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "docker"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "rtx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference"
+      ],
+      "purpose": "OpenClaw with Nemotron Super on RTX Spark with WSL2."
+    },
+    {
+      "path": "examples/platforms/kubernetes/external-gateway.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "example-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "external-gateway",
+        "multiple-sandboxes"
+      ],
+      "purpose": "Three OpenClaw sandboxes on an operator-managed Kubernetes gateway."
+    },
+    {
+      "path": "examples/platforms/kubernetes/gpu-autoscaling/openclaw-ollama.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "llama3.2:3b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "ollama",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "autoscaling",
+        "multiple-sandboxes"
+      ],
+      "purpose": "Two OpenClaw sandboxes use an operator-managed Ollama service for autoscaling exercises."
+    },
+    {
+      "path": "examples/platforms/kubernetes/gpu-autoscaling/two-runtimes.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes",
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "llama3.2:3b",
+        "nvidia/NVIDIA-Nemotron-3-Nano-4B-FP8"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "ollama",
+          "management": "external"
+        },
+        {
+          "runtime": "vllm",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "autoscaling",
+        "multiple-sandboxes",
+        "multiple-providers"
+      ],
+      "purpose": "OpenClaw and Hermes use operator-managed Ollama and vLLM services."
+    },
+    {
+      "path": "examples/platforms/kubernetes/hosted-inference/hosted-nvidia.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes",
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "hosted-inference",
+        "persistent-storage",
+        "multiple-sandboxes"
+      ],
+      "purpose": "OpenClaw and Hermes use NVIDIA hosted inference with persistent storage."
+    },
+    {
+      "path": "examples/platforms/kubernetes/managed-development.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3-ultra-550b-a55b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "managed-gateway",
+        "multiple-sandboxes"
+      ],
+      "purpose": "Managed development gateway with three OpenClaw sandboxes."
+    },
+    {
+      "path": "examples/platforms/kubernetes/managed-oidc.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes",
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "gateway-authentication",
+        "multiple-sandboxes"
+      ],
+      "purpose": "OIDC-authenticated gateway with OpenClaw and Hermes."
+    },
+    {
+      "path": "examples/platforms/kubernetes/multi-tenancy/deployment.yaml",
+      "harnesses": [
+        "nvidia.fabric.hermes"
+      ],
+      "models": [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "multi-tenancy",
+        "external-gateway"
+      ],
+      "purpose": "Hermes tenant deployment on an existing shared gateway; use the tenant inventory walkthrough."
+    },
+    {
+      "path": "examples/platforms/kubernetes/ollama/in-cluster-ollama.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "qwen3:0.6b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "ollama",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "external-inference"
+      ],
+      "purpose": "OpenClaw uses an existing in-cluster Ollama endpoint."
+    },
+    {
+      "path": "examples/platforms/kubernetes/published-nodeport.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "gateway-publication"
+      ],
+      "purpose": "Managed gateway published through its chart's NodePort service."
+    },
+    {
+      "path": "examples/platforms/kubernetes/sandbox-placement.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "sandbox-placement",
+        "persistent-storage"
+      ],
+      "purpose": "Sandbox driver configuration selects placement and storage."
+    },
+    {
+      "path": "examples/platforms/kubernetes/vllm/in-cluster-vllm.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "Qwen/Qwen3-4B"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "kubernetes"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "external-inference"
+      ],
+      "purpose": "OpenClaw uses an existing in-cluster vLLM endpoint."
+    },
+    {
+      "path": "examples/platforms/openshift/external-gateway.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "example-model"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "openshift"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "external-gateway",
+        "multiple-sandboxes"
+      ],
+      "purpose": "Three OpenClaw sandboxes on an operator-managed OpenShift gateway."
+    },
+    {
+      "path": "examples/platforms/openshift/managed-development.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3-ultra-550b-a55b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "openshift"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "managed-gateway",
+        "multiple-sandboxes"
+      ],
+      "purpose": "Managed development gateway using OpenShift namespace-assigned identities."
+    },
+    {
+      "path": "examples/platforms/openshift/published-route.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia/nemotron-3.5-super-vl-120b-a12b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "openshift"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "gateway-publication"
+      ],
+      "purpose": "Managed OpenShift gateway published through a Route."
+    },
+    {
+      "path": "examples/platforms/podman/managed-podman.yaml",
+      "harnesses": [
+        "nvidia.fabric.langchain.deepagents"
+      ],
+      "models": [
+        "qwen3:1.7b"
+      ],
+      "gateway": {
+        "management": "managed",
+        "backend": "podman"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "unspecified",
+          "management": "external"
+        }
+      ],
+      "hardware": [],
+      "capabilities": [
+        "managed-gateway"
+      ],
+      "purpose": "Managed rootless Podman gateway with Deep Agents and an existing model endpoint."
+    },
+    {
+      "path": "examples/platforms/podman/vllm/remote/amd64/nemotron-amd64.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "nvidia-nemotron-3.5-lightning-30b-a3b-nvfp4"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "podman"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "architecture": "amd64",
+          "minComputeCapability": 90,
+          "minDriverMajor": 580,
+          "minGpuMemoryBytes": 96000000000
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "remote-inference"
+      ],
+      "purpose": "OpenClaw on an external Podman gateway uses SSH-managed AMD64 vLLM."
+    },
+    {
+      "path": "examples/platforms/podman/vllm/remote/dgx-spark/remote-vllm.yaml",
+      "harnesses": [
+        "nvidia.fabric.openclaw"
+      ],
+      "models": [
+        "Qwen/Qwen3-4B"
+      ],
+      "gateway": {
+        "management": "external",
+        "backend": "podman"
+      },
+      "inferenceRuntimes": [
+        {
+          "runtime": "vllm",
+          "management": "managed"
+        }
+      ],
+      "hardware": [
+        {
+          "profile": "dgx-spark"
+        }
+      ],
+      "capabilities": [
+        "managed-inference",
+        "remote-inference"
+      ],
+      "purpose": "OpenClaw on an external Podman gateway uses SSH-managed DGX Spark vLLM."
+    }
+  ]
+}

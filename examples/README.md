@@ -20,6 +20,7 @@ Each community recipe lists its required NemoClaw version, credentials, and setu
 | Run inference locally or deploy to another environment | [Platform configurations](platforms/README.md) |
 | Author resources directly in OpenTofu HCL | [HCL projects](features/README.md#hcl-projects) |
 | Find examples by hardware, harness, runtime, model, or capability | [Discovery guides](guides/README.md) |
+| Filter canonical YAMLs programmatically | [JSON catalog and queries](catalog.md) |
 | Prepare a GTC DC target | [GTC DC readiness index](gtc-dc/README.md) |
 
 `agents/` contains the smallest configurations that demonstrate each harness.
@@ -103,5 +104,5 @@ Moving a file or passing configuration checks does not qualify another model, ha
 
 ## Existing Deployments
 
-The organization preserves filenames and configuration values, including variants with similar settings.
+The [variant audit](catalog.md#variant-and-test-input-audit) records retained distinctions and replacements for redundant source examples.
 Existing deployments must keep their own identity, configuration, and state when using these examples for reference.

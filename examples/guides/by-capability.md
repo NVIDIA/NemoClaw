@@ -27,7 +27,7 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## Inference Routing
 
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
+- [openclaw.yaml](../agents/openclaw.yaml)
 - [inline-inference.yaml](../features/inline-inference.yaml)
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
