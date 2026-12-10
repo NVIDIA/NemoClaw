@@ -228,35 +228,37 @@ enum AssessmentFormat {
     Json,
     Sarif,
 }
+#[derive(clap::Args)]
+struct SourceMapGenerateArgs {
+    #[arg(long)]
+    inventory: PathBuf,
+    #[arg(long)]
+    sboms: PathBuf,
+    #[arg(long)]
+    sbom_directory: PathBuf,
+    #[arg(long)]
+    version_pins: PathBuf,
+    #[arg(long)]
+    versions: PathBuf,
+    #[arg(long)]
+    references: PathBuf,
+    #[arg(long, default_value = ".")]
+    root: PathBuf,
+    #[arg(long)]
+    supervisor_evidence: Option<PathBuf>,
+    #[arg(long)]
+    previous: Option<PathBuf>,
+    #[arg(long)]
+    tag: String,
+    #[arg(long)]
+    output: Option<PathBuf>,
+    #[arg(long)]
+    summary_output: Option<PathBuf>,
+}
 #[derive(Subcommand)]
 enum SourceMapAction {
     /// Generate a versioned release source-delivery map from staged release inputs.
-    Generate {
-        #[arg(long)]
-        inventory: PathBuf,
-        #[arg(long)]
-        sboms: PathBuf,
-        #[arg(long)]
-        sbom_directory: PathBuf,
-        #[arg(long)]
-        version_pins: PathBuf,
-        #[arg(long)]
-        versions: PathBuf,
-        #[arg(long)]
-        references: PathBuf,
-        #[arg(long, default_value = ".")]
-        root: PathBuf,
-        #[arg(long)]
-        supervisor_evidence: Option<PathBuf>,
-        #[arg(long)]
-        previous: Option<PathBuf>,
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        output: Option<PathBuf>,
-        #[arg(long)]
-        summary_output: Option<PathBuf>,
-    },
+    Generate(Box<SourceMapGenerateArgs>),
     /// Verify a staged source map against inventory.json and sboms.json.
     Check {
         #[arg(long)]
@@ -823,38 +825,25 @@ async fn main() -> Result<()> {
     if let Action::ReleaseSourceMap { action } = &cli.command {
         use nemoclaw_build::source_map;
         match action {
-            SourceMapAction::Generate {
-                inventory,
-                sboms,
-                sbom_directory,
-                version_pins,
-                versions,
-                references,
-                root,
-                supervisor_evidence,
-                previous,
-                tag,
-                output,
-                summary_output,
-            } => {
+            SourceMapAction::Generate(args) => {
                 let (json_text, summary_md) = source_map::generate(&source_map::GenerateInputs {
-                    inventory,
-                    sboms,
-                    sbom_directory,
-                    version_pins,
-                    versions,
-                    references,
-                    root,
-                    supervisor_evidence: supervisor_evidence.as_deref(),
-                    previous: previous.as_deref(),
-                    tag,
+                    inventory: &args.inventory,
+                    sboms: &args.sboms,
+                    sbom_directory: &args.sbom_directory,
+                    version_pins: &args.version_pins,
+                    versions: &args.versions,
+                    references: &args.references,
+                    root: &args.root,
+                    supervisor_evidence: args.supervisor_evidence.as_deref(),
+                    previous: args.previous.as_deref(),
+                    tag: &args.tag,
                 })?;
-                if let Some(path) = output {
+                if let Some(path) = &args.output {
                     fs::write(path, &json_text)?;
                 } else {
                     print!("{json_text}");
                 }
-                if let Some(path) = summary_output {
+                if let Some(path) = &args.summary_output {
                     fs::write(path, &summary_md)?;
                 }
             }
