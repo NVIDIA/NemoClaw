@@ -20,6 +20,7 @@ import {
   baseAptSecurityFunctions,
 } from "../../helpers/base-apt-security-functions";
 import { dockerRunCommandBetween, runLoggedDockerShell } from "../../helpers/dockerfile-run-shell";
+import { stagePipSecurityFixture } from "../../helpers/pip-security-fixture";
 import {
   stageFixedParser,
   useRealPatchedParser,
@@ -240,6 +241,12 @@ function sandboxSecurityCommand(
   fs.mkdirSync(path.dirname(fakePythonLink), { recursive: true });
   fs.writeFileSync(path.join(nativeSecurityDebs, "libssh2-1t64.deb"), "fixed libssh2");
   fs.writeFileSync(path.join(nativeSecurityDebs, "zlib1g.deb"), "fixed zlib");
+  const { pipVersionFile, pipSeed, systemPythonShim } = stagePipSecurityFixture({
+    imageName: image.name,
+    nativeSecurityDebs,
+    pythonShim,
+    tmp,
+  });
   fs.writeFileSync(
     path.join(nativeSecurityDebs, "nemoclaw-python3.13-htmlparser-fix.deb"),
     "fixed parser package",
@@ -261,10 +268,19 @@ function sandboxSecurityCommand(
     .replaceAll("/usr/local/share/nemoclaw/security-packages.txt", inventory)
     .replaceAll("/usr/local/share/nemoclaw", inventoryDirectory)
     .replaceAll("/usr/local/bin/python", fakePythonLink)
-    .replaceAll("/usr/bin/python3", pythonShim)
+    .replaceAll("/usr/bin/python3", systemPythonShim)
+    .replaceAll("/tmp/nemoclaw-pip-seed-probe", pipSeed)
+    .replaceAll(
+      "/usr/lib/python3/dist-packages/pip-25.1.1.dist-info",
+      path.join(tmp, "old-pip-metadata"),
+    )
+    .replaceAll(
+      "/usr/share/python-wheels/pip-25.1.1-py3-none-any.whl",
+      path.join(tmp, "old-pip-wheel"),
+    )
     .replaceAll("/usr/lib/python3.13/html/parser.py", fixedParser);
   return {
-    command: stageInventoryRenderer(command, inventory, true),
+    command: `pip_security_version_file=${quoteShell(pipVersionFile)}\n${stageInventoryRenderer(command, inventory, true)}`,
     inventory,
     debianSecurityDebs,
     nativeSecurityDebs,
