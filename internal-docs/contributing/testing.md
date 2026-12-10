@@ -269,7 +269,7 @@ Plain `cargo ci` skips the bundle, contract, and integration steps that its plan
 | `contract` | Each partition's nextest run | 300 s | 16 s | 32 s |
 | `integration` | Each partition's nextest run | 300 s | 90 s | 180 s |
 | `live-docker` | Its nextest commands together | 360 s | 180 s | 360 s |
-| `live-kind` | Its nextest commands, one per HCL case, together | 360 s | 160 s | 320 s |
+| `live-kind` | Its nextest commands, one per HCL case, together | 240 s | 160 s | 320 s |
 
 Its `binaries` section budgets each provider's contract binary by its nextest name: the binary's test times summed across a platform's contract partitions, and a limit for any one of its tests:
 
@@ -462,7 +462,7 @@ Each platform in [CI / Bundle](../../.github/workflows/rust.yml) runs [one workf
 1. `Unit build and test` runs `cargo ci fmt`, `clippy`, `build`, the first unit test partition, and `schema`; it runs `archive` only when contract, integration, or live jobs need the executables. On Linux, it runs `docker buildx version` before the tests, so the Bake tests' first Docker call doesn't spend their time limit reading the Docker CLI and Buildx from disk. At the same time, the other unit partitions build the test executables on separate runners. Linux AMD64 uses `slice:1/3`, `slice:2/3`, and `slice:3/3`; other platforms use `slice:1/2` and `slice:2/2`. Only the first partition runs doctests.
 2. When the plan selects a bundle, `Build bundle` runs `cargo ci bundle` on a separate runner at the same time. On Windows, where one runner compiles the bundle slower than the unit job runs, three `Build bundle` jobs for the CLI, the NemoClaw providers, and the OpenShell and Fabric providers instead compile their release executables in parallel with `cargo ci bundle --executables`, and `Build bundle tool` builds the build tool beside them. `Build bundle` then assembles them with `nemoclaw-build bundle --prebuilt`, which compiles nothing.
 3. When selected and the build and bundle jobs finish, `Contract tests N of M` and `Integration tests N of M` run their layers in partitions. On Linux, `Contract timing report` and `Integration timing report` then report each whole suite and check the binary budgets; `CI / Bundle` reports the macOS and Windows suites in `PLATFORM / Contract timing report` and `PLATFORM / Integration timing report`, on Ubuntu, after the platform's jobs finish.
-4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and `E2E Kubernetes (kind) tests` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU (rtx-pro-6000)` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
+4. On Linux, when the plan selects the live suites, `E2E build images` runs `cargo ci live-images` at the same time as the build and bundle jobs, because it reads neither job's artifacts. When all three finish, the [E2E platform workflow](../../.github/workflows/e2e-platform.yml) runs `E2E Docker tests` and, for each selected kind case, `E2E Kubernetes (kind) CASE` from the platform's archive, bundle, and live images. Linux AMD64 also runs `E2E HCL CASE` for the selected HCL cases that use NVIDIA hosted inference, and `E2E GPU (rtx-pro-6000)` for those on the NVIDIA GPU runner, from the same artifacts; see [live suites](#live-suites).
 
 When a pull request changes no image input since a `v1` commit that pushed the live images, the plan names that commit instead, and the live jobs pull its images; a fork's pull request, which cannot read the package, builds them.
 
@@ -524,7 +524,7 @@ Use `Fixture::engine` for a fake engine so that the test runs on every platform;
 
 ### Live Suites
 
-`E2E Docker tests` and `E2E Kubernetes (kind) tests` run on the Linux platforms only, from that platform's archive, bundle, and live images, after enabling Docker's containerd image store on the runner.
+`E2E Docker tests` and `E2E Kubernetes (kind) CASE` run on the Linux platforms only, from that platform's archive, bundle, and live images, after enabling Docker's containerd image store on the runner.
 They run whenever the shared validation plan selects them: on every `v1` push and manual run, and on a pull request whose changes reach the live build.
 On a pull request, the plan compares the merge commit with its first parent, the PR base.
 A file inside a crate counts when that crate is in the live build: the packages whose tests run live and the CLI and providers the bundle ships, with their dependencies.
@@ -536,7 +536,7 @@ Each case runs where its document's needs are met, in this order:
 
 | The case document | Runs in |
 |---|---|
-| Has a `kubernetes` gateway runtime | `E2E Kubernetes (kind) tests` |
+| Has a `kubernetes` gateway runtime | `E2E Kubernetes (kind) CASE` |
 | Has an `openshift` gateway runtime | No CI job; [by hand on OpenShift](live-tests.md#openshift-gateway) |
 | Declares a `vllm` or `ollama` service | Live / HCL on the NVIDIA GPU runner |
 | Reads `NVIDIA_INFERENCE_API_KEY` | `E2E HCL CASE`, on NVIDIA hosted inference |
@@ -545,7 +545,7 @@ Each case runs where its document's needs are met, in this order:
 kind can't stand in for OpenShift: a managed `openshift` gateway gets its `fsGroup` only from OpenShift.
 Only the hosted and GPU jobs receive the key, and a GPU case receives it only when it reads it.
 `E2E Docker tests` binds each case to its run with code in `run_ci/live_docker.rs`, and refuses a case without it.
-`E2E Kubernetes (kind) tests` runs only HCL cases, so it is skipped when none is selected; `cargo ci live-docker` and `live-kind` take the selection as `--hcl-cases`, and without it run every case placed on them.
+`E2E Kubernetes (kind) CASE` runs one selected HCL case in each job, so another case adds a runner rather than time, and no job runs when none is selected; `cargo ci live-docker` and `live-kind` take the selection as `--hcl-cases`, and without it run every case placed on them.
 
 Whenever the plan selects a hosted case, Linux AMD64 runs it as `linux_amd64 / E2E / E2E HCL CASE`, from the same test archive, bundle, and live images as the live suites, except on a fork's pull request, which cannot use the inference secret.
 On `v1` pushes and manual runs, it also calls [Live / HCL](../../.github/workflows/hcl-e2e.yml) as `linux_amd64 / E2E / E2E GPU (rtx-pro-6000)` for the GPU cases; NVIDIA's GPU runners refuse `pull_request` jobs. Separately, CI / Bundle's `hardware` suite runs on bot-admitted copied PR branches and runs the affected qualified hardware cases for open, non-draft v1 PRs. Those runs report no `Test /` checks and remain outside merge requirements; see [hardware dispatch](live-tests.md#dgx-station-and-spark-on-colossus).

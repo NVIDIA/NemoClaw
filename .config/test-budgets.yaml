@@ -82,13 +82,11 @@ live-docker:
 # at 140 s) but passed on retry at 111.6 s and 77.6 s; raised from 140 s.
 # On December 8, six v1 runs took 87.9-123.7 s for the development case,
 # 50.6-81.1 s for the OIDC case, and 138.5-204.8 s for the step. #15121 adds
-# a third case, kind-kubernetes-external, which installs the pinned chart as
-# an external gateway: on an x86_64 workstation it took 71.4 s, between the
-# development case's 123.6 s and the OIDC case's 62.7 s, and the step took
-# 257.7 s. If it takes as long as the OIDC case on CI, the slowest step would
-# take about 290 s, so the wall budget was raised from 240 s to 360 s.
+# a third case, kind-kubernetes-external, which took 71.4 s on an x86_64
+# workstation, and runs each kind case in its own job, so in CI the step runs
+# one case.
 live-kind:
-  wall_seconds: 360
+  wall_seconds: 240
   test_seconds: 160
 
 # Each provider's contract tests, measured on linux_amd64 and linux_arm64 in
