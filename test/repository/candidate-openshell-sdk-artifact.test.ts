@@ -200,15 +200,40 @@ describe("candidate SDK artifact provenance", () => {
     );
   });
 
-  it("selects an archive produced after a PR review refresh on main", () => {
+  it.each(["main", "v1"])(
+    "selects an archive produced after a PR review refresh on %s",
+    (branch) => {
+      const f = fixture();
+      f.run.event = "workflow_run";
+      f.run.head_branch = branch;
+      f.run.head_sha = "d".repeat(40);
+      const result = f.execute();
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.output).toContain("artifact_id=42");
+    },
+  );
+
+  it.each(["v0", "feature", "attacker"])("rejects a review-refresh producer on %s", (branch) => {
     const f = fixture();
     f.run.event = "workflow_run";
-    f.run.head_branch = "main";
-    f.run.head_sha = "d".repeat(40);
+    f.run.head_branch = branch;
     const result = f.execute();
-    expect(result.status, result.stderr).toBe(0);
-    expect(result.output).toContain("artifact_id=42");
+    expect(result.status).not.toBe(0);
+    expect(result.output).not.toContain("artifact_id=");
   });
+
+  it.each(["repository", "head_repository"] as const)(
+    "rejects a v1 review-refresh producer from a different %s",
+    (key) => {
+      const f = fixture();
+      f.run.event = "workflow_run";
+      f.run.head_branch = "v1";
+      f.run[key].full_name = "attacker/NemoClaw";
+      const result = f.execute();
+      expect(result.status).not.toBe(0);
+      expect(result.output).not.toContain("artifact_id=");
+    },
+  );
 
   it.each([
     ["path", ".github/workflows/pr.yaml"],

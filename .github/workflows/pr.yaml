@@ -415,7 +415,7 @@ jobs:
               and .status == "completed" and .conclusion == "success"
               and ((.event == "pull_request_target" and .head_sha == $sha
                 and any(.pull_requests[]?; .number == $pr and .head.sha == $sha and .base.sha == $base))
-                or (.event == "workflow_run" and .head_branch == "main"))
+                or (.event == "workflow_run" and (.head_branch == "main" or .head_branch == "v1")))
             else
               (.path | split("@")[0]) == ".github/workflows/main.yaml" and .head_branch == "main"
               and (.event == "push" or .event == "workflow_dispatch")
