@@ -138,6 +138,10 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
             }),
         );
     }
+    let reserved_secret_prefixes = format!(
+        "^(?:{})",
+        nemoclaw_backend::RESERVED_SECRET_ENV_PREFIXES.join("|")
+    );
     for (name, kind) in [("SecretRef", "secret"), ("FileRef", "file")] {
         property(
             &mut defs[name],
@@ -145,8 +149,8 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
             json!({
                 "pattern": c::ENV,
                 "not": {"anyOf": [
-                    {"const": "NEMOCLAW_KUBERNETES_STATE"},
-                    {"pattern": "^(?:NEMOCLAW_MANAGED_K8S_|HELM_|KUBE_|KUBERNETES_SERVICE_)"}
+                    {"const": nemoclaw_backend::RESERVED_KUBERNETES_STATE_ENV},
+                    {"pattern": reserved_secret_prefixes}
                 ]},
                 "x-nemoclaw-error": format!("{kind} reference must name a valid environment variable that does not shadow managed Kubernetes runtime controls")
             }),
@@ -183,8 +187,8 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
                 "pattern": c::ENV,
                 "not": {"anyOf": [
                     reserved,
-                    {"const": "NEMOCLAW_KUBERNETES_STATE"},
-                    {"pattern": "^(?:NEMOCLAW_MANAGED_K8S_|HELM_|KUBE_|KUBERNETES_SERVICE_)"}
+                    {"const": nemoclaw_backend::RESERVED_KUBERNETES_STATE_ENV},
+                    {"pattern": reserved_secret_prefixes}
                 ]}
             },
             "x-nemoclaw-error": "Kubernetes environment names must be unique variable names that do not shadow process, trust, proxy, or cluster controls"
@@ -253,7 +257,7 @@ pub(super) fn constrain(root: &mut Value, normalized: bool) {
     property(
         &mut defs["Spec"],
         "sandboxes",
-        json!({"minProperties":1,"propertyNames": {"pattern": c::SLUG}}),
+        json!({"propertyNames": {"pattern": c::SLUG}}),
     );
     defs["Sandbox"]["allOf"] = json!([]);
     // No published agent image exists to default to, so every runtime needs an

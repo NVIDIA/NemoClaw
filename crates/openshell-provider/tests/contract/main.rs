@@ -282,11 +282,12 @@ fn every_type_has_a_contract_test() {
                 .unwrap()
                 .into_keys(),
         )
+        .map(|kind| format!("openshell_{kind}"))
         .collect();
     let sources = nemoclaw_test_fixtures::tofu::contract_sources(CONTRACT);
     let missing: Vec<_> = types
         .iter()
-        .filter(|kind| !sources.contains(&format!("openshell_{kind}")))
+        .filter(|kind| !nemoclaw_test_fixtures::tofu::declares(&sources, kind))
         .collect();
     assert!(
         missing.is_empty(),

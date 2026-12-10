@@ -197,17 +197,20 @@ impl ConnectedOpenShellGateway {
 
     pub(crate) async fn create_workspace(&self, want: &Row) -> Result<String, ObservationError> {
         let name = value(want, "name");
-        let response = self
-            .client
-            .raw_grpc()
-            .create_workspace(self.request(proto::CreateWorkspaceRequest {
+        let response = crate::creation::create(
+            proto::CreateWorkspaceRequest {
                 name: name.into(),
                 labels: labels(want),
                 ..Default::default()
-            }))
-            .await
-            .map_err(|error| remote_rejection(RejectableOperation::CreateWorkspace, &error))?
-            .into_inner();
+            },
+            self.retry_window,
+            |status| remote_rejection(RejectableOperation::CreateWorkspace, status),
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.create_workspace(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         let row = base(response.workspace.and_then(|w| w.metadata), name, false)?;
         verify_identity(want, &row)?;
         Ok(row["id"].clone())
@@ -216,17 +219,20 @@ impl ConnectedOpenShellGateway {
     pub(crate) async fn create_provider(&self, want: &Row) -> Result<String, ObservationError> {
         let name = value(want, "name");
         let workspace = value(want, "workspace");
-        let response = self
-            .client
-            .raw_grpc()
-            .create_provider(self.request(proto::CreateProviderRequest {
+        let response = crate::creation::create(
+            proto::CreateProviderRequest {
                 provider: Some(self.provider(want).await?),
                 workspace_scope: Some(proto::workspace_selector(workspace)),
                 ..Default::default()
-            }))
-            .await
-            .map_err(|error| remote_error(&error))?
-            .into_inner();
+            },
+            self.retry_window,
+            remote_error,
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.create_provider(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         let row = base(response.provider.and_then(|p| p.metadata), name, false)?;
         verify_identity(want, &row)?;
         Ok(row["id"].clone())
@@ -235,13 +241,16 @@ impl ConnectedOpenShellGateway {
     pub(crate) async fn create_sandbox(&self, want: &Row) -> Result<String, ObservationError> {
         let name = value(want, "name");
         let grants = self.sandbox_cluster_grants(want).await?;
-        let response = self
-            .client
-            .raw_grpc()
-            .create_sandbox(self.request(create_sandbox_request(want, &grants)?))
-            .await
-            .map_err(|error| remote_rejection(RejectableOperation::CreateSandbox, &error))?
-            .into_inner();
+        let response = crate::creation::create(
+            create_sandbox_request(want, &grants)?,
+            self.retry_window,
+            |status| remote_rejection(RejectableOperation::CreateSandbox, status),
+            |message| {
+                let (mut client, request) = (self.client.raw_grpc(), self.request(message));
+                async move { Ok(client.create_sandbox(request).await?.into_inner()) }
+            },
+        )
+        .await?;
         let row = base(response.sandbox.and_then(|s| s.metadata), name, false)?;
         verify_identity(want, &row)?;
         Ok(row["id"].clone())
@@ -546,10 +555,10 @@ impl ConnectedOpenShellGateway {
         if let Err(status) = result
             && status.code() != tonic::Code::NotFound
         {
-            let operation = if kind == "provider_profile" {
-                RejectableOperation::DeleteProviderProfile
-            } else {
-                RejectableOperation::DeleteProvider
+            let operation = match kind {
+                "provider_profile" => RejectableOperation::DeleteProviderProfile,
+                "workspace" => RejectableOperation::DeleteWorkspace,
+                _ => RejectableOperation::DeleteProvider,
             };
             return Err(remote_rejection(operation, &status));
         }

@@ -20,9 +20,8 @@ serde_json.workspace = true
 toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
 
 [dev-dependencies]
-base64 = "0.22.1"
+async-trait.workspace = true
 nemoclaw-provider = { path = "../nemoclaw-provider" }
-reqwest.workspace = true
 toml = { version = "1.1", default-features = false, features = ["parse", "serde"] }
 tokio = { workspace = true, features = ["net", "test-util"] }
 
@@ -39,14 +38,14 @@ nemoclaw-openshell = { path = "../nemoclaw-openshell" }
 nemoclaw-fabric = { path = "../nemoclaw-fabric", default-features = false }
 # Only the endpoint policy and retained identity types, without the engine client.
 nemoclaw-docker = { path = "../nemoclaw-docker", default-features = false }
+# Only the request and observation types and EngineProbe, without the engine or HTTP clients.
+nemoclaw-discovery = { path = "../nemoclaw-discovery", default-features = false }
 nemoclaw-runtime = { path = "../nemoclaw-runtime", default-features = false }
 nemo-fabric-core = { git = "https://github.com/NVIDIA/NeMo-Fabric", rev = "1b200fa125a43168538a234be079c8510d75ccfb" }
 futures-util.workspace = true
 jsonschema.workspace = true
 strsim.workspace = true
-reqwest.workspace = true
 schemars.workspace = true
-async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true
@@ -56,7 +55,6 @@ regex.workspace = true
 url.workspace = true
 ipnet.workspace = true
 openshell-core.workspace = true
-openshell-policy.workspace = true
 tokio = { workspace = true, features = ["process", "io-util", "fs"] }
 tempfile.workspace = true
 getrandom.workspace = true

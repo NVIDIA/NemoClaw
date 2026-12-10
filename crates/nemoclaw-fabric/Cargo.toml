@@ -23,7 +23,6 @@ nemo-fabric-core = { git = "https://github.com/NVIDIA/NeMo-Fabric", rev = "1b200
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-thiserror.workspace = true
 tokio = { workspace = true, features = ["time"], optional = true }
 
 [dev-dependencies]

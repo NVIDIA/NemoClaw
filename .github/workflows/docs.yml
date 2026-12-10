@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
-# Adapted from main's Fern workflows; see fern/NOTICE.md.
+# Adapted from v0's Fern workflows, written when v0 was the main branch; see fern/NOTICE.md.
 name: CD / Documentation
 on:
   # Stacked v1 PRs target feature branches, so do not filter by base branch.
@@ -190,6 +190,11 @@ jobs:
           path: .build/docs-tool
       - name: Make the build tool executable
         run: chmod +x "$NEMOCLAW_BUILD"
+      # Staging refuses the same tag, so its guides and its release ship together.
+      - name: Require the tag's release notes entry
+        env:
+          TAG: ${{ github.ref_name }}
+        run: '"$NEMOCLAW_BUILD" release-notes --tag "$TAG" > /dev/null'
       - name: Publish the tagged v1 product
         env:
           FERN_TOKEN: ${{ secrets.FERN_TOKEN }}

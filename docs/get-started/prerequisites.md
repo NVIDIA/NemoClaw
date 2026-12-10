@@ -65,7 +65,7 @@ Keep both CLIs, the YAML, and deployment state on the Linux filesystem under you
    Expect both a client and a server.
 7. Continue with the path you chose:
 
-   - For a release deployment, <a href="./install?language=linux#installing-on-linux-or-macos">install the Linux bundle from the Linux and macOS Archives tab</a>.
+   - For a release deployment, [install the Linux bundle from its archive](install.md?language=linux#installing-on-linux-or-macos).
      The archive procedure maps the Ubuntu architecture to the Linux bundle. Follow the post-install link to the OpenClaw tutorial.
    - For a source build, continue to [Preparing the Shell and Docker](from-source.md#preparing-the-shell-and-docker).
 
@@ -88,7 +88,7 @@ The gateway's authentication determines which client to use for agent access:
 This procedure is for gateways that require a separately configured client.
 
 Match the `components.gateway.version` pin in the release's [`version-pins.json`](../reference/compatibility.md#using-one-release-together) or the `openshell` pin in `versions.json` for a source build.
-NemoClaw v0.1.0 pins OpenShell 0.1.10.
+This revision pins OpenShell 0.1.12.
 If `command -v openshell` selects a compatible client and `openshell --version` confirms the pin, reuse it.
 
 On Linux, WSL2, and macOS on Apple silicon, the NemoClaw bundle already includes the pinned client at `libexec/openshell`: `/usr/local/nemoclaw/libexec/openshell` for the macOS package, or `dist/PLATFORM/libexec/openshell` in an extracted archive or a source build.
@@ -99,7 +99,7 @@ Install the standalone archive only when neither client matches the pin.
 <Warning>
 
 Use the standalone archive to preserve existing clients and gateways.
-The [general OpenShell installer](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/about/installation.mdx) also installs and starts a gateway.
+The [general OpenShell installer](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/about/installation.mdx) also installs and starts a gateway.
 On macOS it can reinstall an existing OpenShell Homebrew formula and restart its gateway service.
 
 </Warning>
@@ -107,7 +107,7 @@ On macOS it can reinstall an existing OpenShell Homebrew formula and restart its
 1. In an empty download directory, select the archive for the shell running NemoClaw.
    For a source checkout with a different OpenShell pin, confirm the archive and checksum filenames on that version's [release page](https://github.com/ai-openshell/openshell/releases).
 
-   | Client shell | Archive for OpenShell 0.1.10 |
+   | Client shell | Archive for OpenShell 0.1.12 |
    |---|---|
    | macOS on Apple silicon | `openshell-aarch64-apple-darwin.tar.gz` |
    | Linux or WSL2 ARM64 | `openshell-aarch64-unknown-linux-musl.tar.gz` |
@@ -119,7 +119,7 @@ On macOS it can reinstall an existing OpenShell Homebrew formula and restart its
    The block extracts only after both downloads and the checksum check succeed.
 
    ```sh
-   OPENSHELL_VERSION=0.1.10
+   OPENSHELL_VERSION=0.1.12
    ARCHIVE=openshell-x86_64-unknown-linux-musl.tar.gz
    CHECKSUM_FILE=openshell-checksums-sha256.txt
    OPENSHELL_RELEASE="https://github.com/ai-openshell/openshell/releases/download/v$OPENSHELL_VERSION"
@@ -158,7 +158,7 @@ On macOS it can reinstall an existing OpenShell Homebrew formula and restart its
    Expect `$OPENSHELL_DIR/openshell` and the pinned version.
    If a shell alias or function takes precedence, use the absolute path `"$OPENSHELL_DIR/openshell"` for the OpenShell commands in the guide.
 
-If you use an external gateway that requires authentication, use its operator-provided credentials to [configure an OpenShell profile](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/authentication.mdx).
+If you use an external gateway that requires authentication, use its operator-provided credentials to [configure an OpenShell profile](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/authentication.mdx).
 
 ## Client and Build Tools
 

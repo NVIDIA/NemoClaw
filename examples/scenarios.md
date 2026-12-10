@@ -14,7 +14,7 @@ A row whose needs the machine lacks is reported as skipped, with the need it lac
 | On | ID | Scenario | Example | Needs | Model |
 |---|---|---|---|---|---|
 | ✅ | DOCKER-OPENCLAW | OpenClaw on a managed Docker gateway | [onboarding/openclaw.yaml](onboarding/openclaw.yaml) | docker | stub |
-| ⏸️ | SPARK-HERMES | Hermes with Nemotron Super on DGX Spark | [gtc-dc/hermes-dgx-spark.yaml](gtc-dc/hermes-dgx-spark.yaml) | linux, arm64, docker, gpu GB10 | Nemotron 3 Super on vLLM |
+| ✅ | SPARK-HERMES | Hermes with Nemotron Super on DGX Spark | [platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml](platforms/docker/vllm/dgx-spark/hermes-dgx-spark.yaml) | linux, arm64, docker, gpu GB10 | Nemotron 3 Super on vLLM |
 | ✅ | SPARK-OPENCLAW | OpenClaw with Nemotron Super on DGX Spark | [gtc-dc/openclaw-dgx-spark.yaml](gtc-dc/openclaw-dgx-spark.yaml) | linux, arm64, docker, gpu GB10 | Nemotron 3 Super on vLLM |
 | ✅ | STATION-HERMES | Hermes with Nemotron 3.5 Super VL on DGX Station | [gtc-dc/hermes-dgx-station.yaml](gtc-dc/hermes-dgx-station.yaml) | linux, arm64, docker, gpu GB300 | Nemotron 3.5 Super VL on vLLM |
 | ✅ | STATION-OPENCLAW | OpenClaw with Nemotron 3.5 Super VL on DGX Station | [gtc-dc/openclaw-dgx-station.yaml](gtc-dc/openclaw-dgx-station.yaml) | linux, arm64, docker, gpu GB300 | Nemotron 3.5 Super VL on vLLM |

@@ -70,21 +70,19 @@ enum Action {
         #[arg(long)]
         source_revision: String,
     },
-    /// Check public release metadata and immutable monitoring inputs.
-    ReleaseMonitorVerify {
-        #[arg(long)]
-        release_id: u64,
-        /// Local gate.json after verification of the tag workflow attestation.
-        #[arg(long)]
-        receipt: PathBuf,
+    /// Print the support section that opens the release notes of TAG, with
+    /// repository links at the tag, or check that a release body carries it.
+    /// Fails for a final tag without its `docs/changelog` entry.
+    #[cfg(feature = "sdk")]
+    ReleaseNotes {
         #[arg(long)]
         tag: String,
+        /// The checkout of the tagged revision.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+        /// A release body to check for the section instead of printing it.
         #[arg(long)]
-        release_metadata: PathBuf,
-        #[arg(long)]
-        inventory: PathBuf,
-        #[arg(long)]
-        sboms: PathBuf,
+        check: Option<PathBuf>,
     },
     /// Render repository Markdown into Fern pages and check local links.
     #[cfg(feature = "sdk")]
@@ -320,6 +318,11 @@ enum ImageAction {
         /// answer the registry's token challenge.
         #[arg(long)]
         registry: bool,
+        /// With --registry, the exact bytes of IMAGE's index when the registry
+        /// holds only the platforms it lists, as `docker buildx imagetools
+        /// create --dry-run` prints it, without the final newline.
+        #[arg(long, requires = "registry")]
+        root: Option<PathBuf>,
         /// Where to write the bundle; refuses an existing file.
         #[arg(long)]
         output: PathBuf,
@@ -709,33 +712,6 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
-    if let Action::ReleaseMonitorVerify {
-        release_id,
-        receipt,
-        tag,
-        release_metadata,
-        inventory,
-        sboms,
-    } = &cli.command
-    {
-        let verification = assessment_cli::monitor_verify(
-            *release_id,
-            tag,
-            release_metadata,
-            receipt,
-            inventory,
-            sboms,
-        );
-        if let Err(error) = &verification {
-            eprintln!("{error}");
-        }
-        let verified = verification.is_ok();
-        println!(
-            "{}",
-            serde_json::json!({"verified":verified,"publication_authorized":false})
-        );
-        std::process::exit(if verified { 0 } else { 3 });
-    }
     if let Action::ReleaseGate(args) = &cli.command {
         let status = assessment_cli::gate(args).unwrap_or_else(|error| {
             eprintln!("{error}");
@@ -756,26 +732,42 @@ async fn main() -> Result<()> {
         std::process::exit(if valid { 0 } else { 3 });
     }
     if let Action::ReleaseAssess { inputs, format } = cli.command {
-        use nemoclaw_build::release_assessment::{self, Assessment};
-        let result = inputs.assess().map(|(_, assessment)| assessment);
-        let assessment = result.unwrap_or_else(Assessment::incomplete);
+        use nemoclaw_build::release_assessment::{self, Assessment, ScanOutput};
+        let include_sarif = matches!(format, AssessmentFormat::Sarif);
+        let output = inputs
+            .assess(include_sarif)
+            .map(|(_, output)| output)
+            .unwrap_or_else(|err| ScanOutput {
+                assessment: Assessment::incomplete(err),
+                sarif_runs: Vec::new(),
+            });
         match format {
             AssessmentFormat::Text => {
-                print!("{}", release_assessment::report::text(&assessment));
+                print!("{}", release_assessment::report::text(&output.assessment));
             }
             AssessmentFormat::Json => {
-                serde_json::to_writer_pretty(std::io::stdout().lock(), &assessment)?;
+                serde_json::to_writer_pretty(std::io::stdout().lock(), &output.assessment)?;
                 println!();
             }
             AssessmentFormat::Sarif => {
                 serde_json::to_writer_pretty(
                     std::io::stdout().lock(),
-                    &release_assessment::sarif::document(&assessment),
+                    &release_assessment::sarif::merge(&output.assessment, &output.sarif_runs, None),
                 )?;
                 println!();
             }
         }
-        std::process::exit(assessment_cli::exit_code(assessment.status));
+        std::process::exit(assessment_cli::exit_code(output.assessment.status));
+    }
+    #[cfg(feature = "sdk")]
+    if let Action::ReleaseNotes { tag, root, check } = &cli.command {
+        use nemoclaw_build::release_notes;
+        let section = release_notes::support(root, tag)?;
+        match check {
+            Some(body) => release_notes::check(&fs::read_to_string(body)?, &section, tag)?,
+            None => print!("{section}"),
+        }
+        return Ok(());
     }
     #[cfg(feature = "sdk")]
     if let Action::Docs { check, revision } = cli.command {
@@ -850,16 +842,30 @@ async fn main() -> Result<()> {
                 image,
                 registry: false,
                 output,
+                ..
             } => nemoclaw_build::images::export_metadata(&image, &output),
             ImageAction::ExportMetadata {
                 image,
                 registry: true,
+                root,
                 output,
             } => {
                 let credentials = std::env::var("NEMOCLAW_REGISTRY_USERNAME")
                     .ok()
                     .zip(std::env::var("NEMOCLAW_REGISTRY_PASSWORD").ok());
-                let bundle = nemoclaw_build::images::registry_metadata(&image, credentials).await?;
+                let bundle = match root {
+                    Some(root) => {
+                        let root = std::fs::read(&root)
+                            .map_err(|error| format!("cannot read {}: {error}", root.display()))?;
+                        nemoclaw_build::images::unpushed_registry_metadata(
+                            &image,
+                            &root,
+                            credentials,
+                        )
+                        .await?
+                    }
+                    None => nemoclaw_build::images::registry_metadata(&image, credentials).await?,
+                };
                 nemoclaw_build::images::write_bundle(&bundle, &output)
             }
         }
@@ -1081,7 +1087,10 @@ async fn main() -> Result<()> {
     }
     match cli.command {
         #[cfg(feature = "sdk")]
-        Action::Schema { .. } | Action::Docs { .. } | Action::Fern { .. } => {
+        Action::Schema { .. }
+        | Action::Docs { .. }
+        | Action::Fern { .. }
+        | Action::ReleaseNotes { .. } => {
             unreachable!("documentation generation returned before build tool checks")
         }
         #[cfg(feature = "sdk")]
@@ -1092,7 +1101,6 @@ async fn main() -> Result<()> {
         | Action::ReleaseMonitorPlan { .. }
         | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }
-        | Action::ReleaseMonitorVerify { .. }
         | Action::ReleaseAssess { .. }
         | Action::Images { .. }
         | Action::Changes { .. }

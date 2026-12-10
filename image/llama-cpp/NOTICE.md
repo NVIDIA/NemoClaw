@@ -3,11 +3,12 @@
 
 # llama.cpp Runtime Sources
 
-This artifact extends llama.cpp's `server-cuda13-b12679` image, pinned by the multi-platform manifest digest in its Dockerfile.
-That image is llama.cpp's daily build of release [b12679](https://github.com/ggml-org/llama.cpp/releases/tag/b12679), from source revision [`af5c58347fdbc2cd19e65b278e81c8f528f8a175`](https://github.com/ggml-org/llama.cpp/tree/af5c58347fdbc2cd19e65b278e81c8f528f8a175), with CUDA 13.5 on Ubuntu 24.04.
+This artifact extends llama.cpp's `server-cuda13-v1.1.1` image, pinned by the multi-platform manifest digest in its Dockerfile.
+The overlay updates Ubuntu's apt packages to the security versions pinned in the Dockerfile.
+That image is llama.cpp's build of release [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1), from source revision [`1579b02545274244eb159d204218d8dfab37baf0`](https://github.com/ggml-org/llama.cpp/tree/1579b02545274244eb159d204218d8dfab37baf0), with CUDA 13.5 on Ubuntu 24.04.
 On both ARM64 and AMD64, its CUDA backend carries machine code for `sm_86`, `sm_89`, `sm_103` (GB300), `sm_120a`, and `sm_121a` (GB10), and PTX for `sm_75`, `sm_80`, and `sm_90`.
 CUDA 13.5 needs NVIDIA driver 580 or newer.
-[llama.cpp](https://github.com/ggml-org/llama.cpp) is distributed under its [MIT license](https://github.com/ggml-org/llama.cpp/blob/af5c58347fdbc2cd19e65b278e81c8f528f8a175/LICENSE).
+[llama.cpp](https://github.com/ggml-org/llama.cpp) is distributed under its [MIT license](https://github.com/ggml-org/llama.cpp/blob/1579b02545274244eb159d204218d8dfab37baf0/LICENSE).
 
 The upstream image keeps no llama.cpp license, so the overlay retains these unmodified license files from that revision in `/opt/nemoclaw/source/`, downloaded with the SHA-256 that `versions.json` pins:
 

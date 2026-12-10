@@ -138,8 +138,30 @@ fn preserves_links_to_named_anchors_after_a_heading_rename() {
 }
 
 #[test]
+fn keeps_the_query_on_links_to_published_pages() {
+    let root = fixture();
+    fs::write(
+        root.path().join("docs/start.md"),
+        "# Start\n\nUse the [Linux tab](state.md?language=linux#keep-data).\n",
+    )
+    .unwrap();
+    assert_success(generate(root.path(), false));
+    let start = fs::read_to_string(root.path().join("fern/_generated/pages/start.mdx")).unwrap();
+    assert!(
+        start.contains("(/nemoclaw/v1/state?language=linux#keep-data)"),
+        "the Fern route keeps the query that selects a tab: {start}"
+    );
+}
+
+#[test]
 fn missing_files_and_anchors_fail_before_replacing_the_previous_output() {
-    for destination in ["absent.md", "state.md#missing", "#missing"] {
+    for destination in [
+        "absent.md",
+        "state.md#missing",
+        "#missing",
+        "state.md?language=linux#missing",
+        "?language=linux#start",
+    ] {
         let root = fixture();
         assert_success(generate(root.path(), false));
         let output = root.path().join("fern/_generated/pages/start.mdx");
@@ -272,7 +294,7 @@ fn renders_the_pinned_shared_guide_without_a_v1_source_copy() {
     git(&["commit", "--quiet", "-m", "Shared guide"]);
     let pin = git(&["rev-parse", "HEAD"]);
     fs::write(
-        root.join("fern/main-source.json"),
+        root.join("fern/v0-source.json"),
         serde_json::json!({"revision": pin.trim()}).to_string(),
     )
     .unwrap();
@@ -281,7 +303,7 @@ fn renders_the_pinned_shared_guide_without_a_v1_source_copy() {
         root.join("fern/pages.json"),
         serde_json::json!({"sections": [{"title":"Resources", "pages":[{
             "title":"Shared", "slug":"resources/shared", "source":"docs/shared.mdx",
-            "from-main":true
+            "from-v0":true
         }]}]})
         .to_string(),
     )

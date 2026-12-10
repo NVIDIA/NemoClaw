@@ -11,7 +11,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub mod diagnostics;
 pub mod model_cache;
+#[cfg(unix)]
+pub mod supervised;
 
 /// One `CI / Bundle` step, in workflow order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

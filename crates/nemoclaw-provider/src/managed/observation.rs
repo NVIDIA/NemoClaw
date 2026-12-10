@@ -5,7 +5,7 @@ use crate::config::ComputeDriver;
 #[path = "observation_tests.rs"]
 mod tests;
 
-use super::{GATEWAY_KIND, GENERATION_LABEL, OWNER_LABEL, Spec};
+use super::{GATEWAY_DATA_PATH, GATEWAY_KIND, GENERATION_LABEL, OWNER_LABEL, Spec};
 use crate::{Error, ObservationError, docker::Engine};
 use bollard::models::{ContainerInspectResponse, NetworkInspect, Volume};
 use serde_json::{Value, json};
@@ -242,15 +242,7 @@ pub(crate) fn verify_container(
     }
     let mut expected_env = environment(image_env);
     expected_env.extend(environment(expected.env.as_deref()));
-    let mut actual_env = environment(config.env.as_deref());
-    // A gateway recorded before NemoClaw decided its OpenShell telemetry may
-    // have been created with either setting, or none; replacing it records one.
-    if spec.telemetry.is_none() {
-        for env in [&mut expected_env, &mut actual_env] {
-            env.remove(nemoclaw_sdk::managed::OPENSHELL_TELEMETRY_ENV);
-        }
-    }
-    if actual_env != expected_env {
+    if environment(config.env.as_deref()) != expected_env {
         return Err(Error::Conflict("managed runtime environment drifted"));
     }
     let mounts = container
@@ -406,7 +398,7 @@ impl Engine {
             verify_container(
                 spec,
                 &container,
-                &volume.mountpoint,
+                GATEWAY_DATA_PATH,
                 image_config.env.as_deref(),
                 image_id,
             )?;
@@ -423,7 +415,7 @@ impl Engine {
             let signing = self
                 .read_file(
                     &container_id,
-                    &format!("{}/tls/jwt/public.pem", volume.mountpoint),
+                    &format!("{GATEWAY_DATA_PATH}/tls/jwt/public.pem"),
                     128 << 10,
                 )
                 .await?
@@ -432,8 +424,7 @@ impl Engine {
                 .read_file(
                     &container_id,
                     &format!(
-                        "{}/state/openshell/gateway/credentials/key-encryption-key.bin",
-                        volume.mountpoint
+                        "{GATEWAY_DATA_PATH}/state/openshell/gateway/credentials/key-encryption-key.bin"
                     ),
                     32,
                 )
@@ -448,7 +439,7 @@ impl Engine {
                 spec: spec.clone(),
                 id: actual,
                 container_id,
-                data_path: volume.mountpoint,
+                data_path: GATEWAY_DATA_PATH.into(),
                 running: state.running.ok_or(ObservationError::Incomplete)?,
                 started_at: state.started_at.unwrap_or_default(),
             }))
