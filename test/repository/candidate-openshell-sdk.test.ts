@@ -30,6 +30,37 @@ afterEach(() => {
 });
 
 describe("admitted candidate SDK packages", () => {
+  it.each(["main", "v0"])(
+    "removes SDK output after retargeting from admitted %s during packaging",
+    async (baseRef) => {
+      const f = candidateSdkFixture();
+      f.pr.base.ref = baseRef;
+      const root = mkdtempSync(join(tmpdir(), "nemoclaw-sdk-retarget-"));
+      roots.push(root);
+      const archivePath = join(root, "input.tgz");
+      writeFileSync(archivePath, f.bytes);
+      const pack = vi.fn(() => {
+        f.pr.base.ref = baseRef === "main" ? "v0" : "main";
+        return { archivePath, rootDirectory: root };
+      });
+      const output = join(root, "output");
+      await expect(
+        packageCandidateOpenShellSdkIfRequired(
+          output,
+          { ...sdkCandidateIdentity, baseRef },
+          f.request,
+          {
+            readAuditConfig: () => f.trustedSource,
+            pack,
+            remove: vi.fn(),
+          },
+        ),
+      ).rejects.toThrow("no longer matches");
+      expect(pack).toHaveBeenCalledOnce();
+      expect(existsSync(output)).toBe(false);
+    },
+  );
+
   it("packages a newly approved SDK with a commit-bound artifact name", async () => {
     const f = candidateSdkFixture();
     const root = mkdtempSync(join(tmpdir(), "nemoclaw-candidate-sdk-publication-"));

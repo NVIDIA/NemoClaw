@@ -657,14 +657,17 @@ describe("managed workload onboard orchestration", () => {
   });
 
   it.each([
-    ["openclaw", undefined, false, false],
-    ["openclaw", "0.0.0.0", false, true],
-    ["hermes", undefined, true, false],
-    ["hermes", "0.0.0.0", true, true],
-    ["hermes", "0.0.0.0", false, false],
+    ["openclaw", undefined, false, false, "http://127.0.0.1:18789", false],
+    ["openclaw", "0.0.0.0", false, false, "http://127.0.0.1:18789", true],
+    ["openclaw", undefined, true, false, "http://127.0.0.1:18789", false],
+    ["openclaw", "0.0.0.0", true, false, "http://127.0.0.1:18789", true],
+    ["openclaw", undefined, false, false, "https://dashboard.example.com:18789", false],
+    ["hermes", undefined, false, true, "http://127.0.0.1:18789", false],
+    ["hermes", "0.0.0.0", false, true, "http://127.0.0.1:18789", true],
+    ["hermes", "0.0.0.0", false, false, "http://127.0.0.1:18789", false],
   ] as const)(
-    "records %s remote preparation for bind=%s dashboard=%s",
-    async (agentName, dashboardBindAddress, enabled, expected) => {
+    "records %s remote preparation for bind=%s wsl=%s dashboard=%s url=%s",
+    async (agentName, dashboardBindAddress, wslExposure, enabled, chatUiUrl, expected) => {
       const hermesDashboardState = {
         enabled,
         config: enabled
@@ -683,11 +686,11 @@ describe("managed workload onboard orchestration", () => {
           primaryModelRef: agentName === "openclaw" ? "openai/gpt-5.4" : null,
           compatibility: agentName === "openclaw" ? {} : null,
         },
-        chatUiUrl: "http://127.0.0.1:18789",
+        chatUiUrl,
         effectiveDashboardPort: 18_789,
         manageDashboard: true,
         dashboardBindAddress,
-        wslExposure: false,
+        wslExposure,
         hermesDashboardState,
         webSearch: null,
         toolDisclosure: "progressive",
@@ -719,7 +722,7 @@ describe("managed workload onboard orchestration", () => {
         },
         launchInput: {
           agent: null,
-          chatUiUrl: "http://127.0.0.1:18789",
+          chatUiUrl,
           sandboxName: "managed-openclaw",
           env: { NEMOCLAW_DASHBOARD_BIND: dashboardBindAddress },
           extraPlaceholderKeys: [],

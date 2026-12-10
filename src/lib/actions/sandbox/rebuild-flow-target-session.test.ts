@@ -8,7 +8,11 @@ import {
   installRebuildFlowTestHooks,
   snapshotEnv,
 } from "../../../../test/helpers/rebuild-flow-generic-harness";
-import { cliOpenShellInstalledVersionObserver } from "../../../../test/helpers/rebuild-flow-harness";
+import {
+  cliOpenShellInstalledVersionObserver,
+  sandboxList,
+  gatewayState,
+} from "../../../../test/helpers/rebuild-flow-harness";
 import type { ServingProfileProvenance } from "../../inference/serving/profile-provenance";
 
 const savedProfileProvenance: ServingProfileProvenance = {
@@ -33,6 +37,65 @@ const savedProfileProvenance: ServingProfileProvenance = {
 
 describe("rebuildSandbox flow: target session", () => {
   installRebuildFlowTestHooks();
+
+  it("refuses an absent source before replacement onboarding preflight", async () => {
+    const harness = createRebuildFlowHarness({ staleRecovery: true });
+    const before = structuredClone(harness.getSandboxEntry());
+
+    await expect(
+      harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
+    ).rejects.toThrow(
+      "Cannot rebuild an absent sandbox without its authoritative OpenShell policy",
+    );
+
+    expect(harness.preflightAuthoritativeRebuildTargetSpy).not.toHaveBeenCalled();
+    expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
+    expectNoSandboxDelete(harness.runOpenshellSpy);
+    expect(harness.onboardSpy).not.toHaveBeenCalled();
+    expect(harness.getSandboxEntry()).toEqual(before);
+  });
+
+  it("refuses a source that disappears during replacement onboarding preflight", async () => {
+    const harness = createRebuildFlowHarness({
+      // Missing-field normalization has separate coverage below; keep this
+      // registry fixture normalized so the race preserves an exact snapshot.
+      sandboxEntry: {
+        compatibleEndpointReasoning: null,
+        compatibleEndpointReasoningEffort: null,
+        credentialEnv: null,
+        endpointUrl: null,
+        fromDockerfile: null,
+        hermesAuthMethod: null,
+        preferredInferenceApi: null,
+        webSearchEnabled: false,
+        webSearchProvider: null,
+      },
+      preflightAuthoritativeRebuildTarget: async () => {
+        vi.mocked(sandboxList.captureSandboxListWithGatewayRecovery).mockResolvedValue({
+          result: { ok: true, value: { sandboxes: [] } },
+          recoveryAttempted: false,
+          recoverySucceeded: false,
+        });
+        vi.mocked(gatewayState.getReconciledSandboxGatewayState).mockResolvedValue({
+          state: "missing",
+          output: "",
+        });
+      },
+    });
+    const before = structuredClone(harness.getSandboxEntry());
+
+    await expect(
+      harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
+    ).rejects.toThrow(
+      "Cannot rebuild an absent sandbox without its authoritative OpenShell policy",
+    );
+
+    expect(harness.preflightAuthoritativeRebuildTargetSpy).toHaveBeenCalledOnce();
+    expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
+    expectNoSandboxDelete(harness.runOpenshellSpy);
+    expect(harness.onboardSpy).not.toHaveBeenCalled();
+    expect(harness.getSandboxEntry()).toEqual(before);
+  });
 
   it.each(["alpha", "other"])(
     "preserves saved profile metadata with current session %s (#11417)",

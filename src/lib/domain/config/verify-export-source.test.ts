@@ -1171,8 +1171,9 @@ function dashboardSnapshot(
   port = 19000,
   bind: "127.0.0.1" | "0.0.0.0" = "0.0.0.0",
   environment: ManagedStartupProfileBuilderInput["environment"] = {},
+  wslExposure = false,
 ) {
-  const chain = buildChain({ port, bindOverride: bind });
+  const chain = buildChain({ port, bindOverride: bind, isWsl: wslExposure });
   const workload = managedWorkload(
     profileInput({
       dashboard: {
@@ -1181,7 +1182,7 @@ function dashboardSnapshot(
         url: chain.accessUrl,
         port: chain.port,
         bindAddress: bind,
-        wslExposure: false,
+        wslExposure,
       },
       environment,
     }),
@@ -1342,6 +1343,40 @@ describe("dashboard settings export", () => {
   });
 
   it.each([
+    [18789, "127.0.0.1"],
+    [19000, "0.0.0.0"],
+  ] as const)("exports WSL OpenClaw dashboard port %s bind %s (#15177)", async (port, bind) => {
+    const wsl = await exportSnapshots([dashboardSnapshot(port, bind, {}, true)]);
+    const native = await exportSnapshots([dashboardSnapshot(port, bind)]);
+    expect(wsl.outcome).toMatchObject({ ok: true, completion: { kind: "stdout" } });
+    expect(wsl.writeStdout.mock.calls).toEqual(native.writeStdout.mock.calls);
+  });
+
+  it("rejects stale remote-bind preparation and custom URLs on WSL OpenClaw (#15177)", async () => {
+    const observed = dashboardSnapshot(18789, "127.0.0.1", {}, true);
+    const drifted = await exportSnapshots([
+      { ...observed, registry: { ...observed.registry, dashboardRemoteBindPrepared: true } },
+    ]);
+    expect(drifted.outcome).toMatchObject({
+      ok: false,
+      failure: {
+        findings: expect.arrayContaining([expect.objectContaining({ category: "drifted" })]),
+      },
+    });
+    const customUrl = await exportSnapshots([
+      changeRetainedProfile(observed, (p) => {
+        p.dashboard!.url = "https://dashboard.example.com:18789";
+      }),
+    ]);
+    expect(customUrl.outcome).toMatchObject({
+      ok: false,
+      failure: {
+        findings: expect.arrayContaining([expect.objectContaining({ category: "unsupported" })]),
+      },
+    });
+  });
+
+  it.each([
     [
       "custom URL",
       (p: Record<string, Record<string, unknown>>) => {
@@ -1358,12 +1393,6 @@ describe("dashboard settings export", () => {
       "URL path",
       (p: Record<string, Record<string, unknown>>) => {
         p.dashboard!.url = "http://127.0.0.1:19000/custom";
-      },
-    ],
-    [
-      "WSL exposure",
-      (p: Record<string, Record<string, unknown>>) => {
-        p.dashboard!.wslExposure = true;
       },
     ],
     [

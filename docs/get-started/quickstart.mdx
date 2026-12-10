@@ -298,7 +298,7 @@ Use these details when your first-run path needs more control.
     </Note>
 
     If registered sandboxes already exist, the installer first checks their names and the installed OpenShell version.
-    This release requires OpenShell `0.1.10` for those sandboxes.
+    This release requires OpenShell `0.1.11` for those sandboxes.
     An out-of-range, missing, or unreadable installed version stops the installer before backup or gateway retirement, leaving the gateway and sandboxes unchanged.
     For an eligible upgrade, the installer prepares the current NemoClaw CLI and requires a fresh backup of every registered sandbox before recovery.
     It keeps an in-range OpenShell gateway; component replacement also requires an empty retained sandbox inventory.
@@ -315,7 +315,7 @@ Use these details when your first-run path needs more control.
     For pre-fingerprint OpenClaw and Hermes registry entries, confirm that every listed sandbox used a NemoClaw-managed image before recovery onto the current managed image.
     In non-interactive runs, set `NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE` to the JSON array of printed names only after you verify every named sandbox used a managed image.
     Legacy managed-image confirmation never overrides recorded custom-image evidence.
-    A custom OpenClaw sandbox uses the same validated whole-home transfer; OpenClaw's native plugin and package state is restored with every other path under the OpenShell-provided native home.
+    A custom OpenClaw sandbox uses the same validated whole-home transfer; OpenClaw's native plugin and package state is restored with the native home, except for the replacement-owned and generation-local exclusions (including the retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches; similarly named `workspace/` paths remain archived and credential-scanned) documented in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots).
     If a backup is skipped or fails, or automatic rebuild fails or is blocked, the installer exits nonzero before generic onboarding begins.
 
     The inference prompt presents these choices.
@@ -403,7 +403,7 @@ Use these details when your first-run path needs more control.
     New OpenClaw Ollama, standalone vLLM, and llama.cpp selections also use attached providers.
     For these new local attachments, `status`, `connect`, and `start` probe the recorded provider endpoint.
     Remaining custom shared selections retain `inference.local` on OpenShell `0.0.x`.
-    Native local onboarding on `0.1.10` remains unqualified for this upgrade.
+    Native local onboarding on `0.1.11` remains unqualified for this upgrade.
     The wizard asks whether to enable web search and offers Brave Search or Tavily Search.
     Provide `BRAVE_API_KEY` for Brave Search or `TAVILY_API_KEY` for Tavily Search when prompted.
     NemoClaw validates the selected key before it creates the sandbox, registers a sandbox-scoped OpenShell provider, and writes only an OpenShell resolver placeholder into the OpenClaw configuration.

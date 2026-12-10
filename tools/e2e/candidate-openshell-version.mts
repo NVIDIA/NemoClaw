@@ -23,7 +23,7 @@ export async function candidateOpenShellVersion(
   repository: string,
   candidateSha: string,
   request: (path: string) => Promise<unknown>,
-  review?: { prNumber: number; baseSha: string },
+  review?: { prNumber: number; baseSha: string; baseRef?: string },
 ): Promise<string> {
   if (repository !== "NVIDIA/NemoClaw" || !/^[0-9a-f]{40}$/u.test(candidateSha)) {
     throw new Error("OpenShell selection requires an exact NVIDIA/NemoClaw candidate SHA");
@@ -140,6 +140,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       ? {
           prNumber: Number(process.env.UPGRADE_PR_NUMBER),
           baseSha: process.env.UPGRADE_BASE_SHA ?? "",
+          baseRef: process.env.UPGRADE_BASE_REF,
         }
       : undefined,
   );

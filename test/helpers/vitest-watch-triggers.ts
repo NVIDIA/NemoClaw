@@ -59,6 +59,16 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)\.github\/workflows\/candidate-(?:upgrade-admission|review-signal)\.yaml$/,
+    testsToRun: runTests(
+      "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+    ),
+  },
+  {
+    pattern: /(?:^|\/)\.github\/workflows\/pr-self-hosted\.yaml$/,
+    testsToRun: runTests("test/e2e/support/pr-self-hosted-llama-selector.test.ts"),
+  },
+  {
     pattern: /(?:^|\/)\.github\/workflows\/native-runtime-qualification-collector\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
@@ -234,20 +244,30 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern: /(?:^|\/)test\/helpers\/(?:onboard-fixture-contract\.json|onboard-script-mocks\.cjs)$/,
     testsToRun: runTests(
+      "test/agents/hermes/hermes-config-transaction-wiring.test.ts",
+      "test/credentials/rebuild-credential-hydration.test.ts",
+      "test/credentials/rebuild-credential-preflight.test.ts",
       "test/helpers/onboard-created-sandbox-fixture.test.ts",
       "test/onboarding/onboard-custom-dockerfile.test.ts",
       "test/onboarding/onboard-extra-provider-reconciliation.test.ts",
+      "test/onboarding/onboard-failed-backup-route.test.ts",
       "test/onboarding/onboard-fresh-create-identity.test.ts",
+      "test/onboarding/onboard-fsm-live-slices.test.ts",
+      "test/onboarding/onboard-inference-smoke.test.ts",
       "test/onboarding/onboard-installer-restore-intent.test.ts",
       "test/onboarding/onboard-messaging.test.ts",
+      "test/onboarding/onboard-pi-native-lifecycle.test.ts",
       "test/onboarding/onboard-prepared-build-context.test.ts",
+      "test/onboarding/onboard-prepared-gateway-handoff.test.ts",
       "test/onboarding/onboard-reservation-recreate.test.ts",
       "test/onboarding/onboard-sandbox-build.test.ts",
       "test/onboarding/onboard-sandbox-recreation.test.ts",
       "test/onboarding/onboard-script-mocks-contract.test.ts",
       "test/onboarding/onboard-terminal-dashboard.test.ts",
       "test/onboarding/onboard.test.ts",
+      "test/runtime/gateway/gateway-state-reconcile-2276.test.ts",
       "test/security/shellquote-sandbox.test.ts",
+      "test/security/strict-tool-call-probe.test.ts",
       "test/repository/source-require-loader.test.ts",
     ),
   },
@@ -621,7 +641,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   },
   {
     pattern:
-      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs(?:-v1)?\.yaml|test\/helpers\/post-merge-docs-fixtures\.ts|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
+      /(?:^|\/)(?:\.github\/workflows\/post-merge-docs\.yaml|test\/helpers\/post-merge-docs-fixtures\.ts|tools\/post-merge-docs\/(?:review-policy\.yaml|[^/]+\.mts))$/,
     testsToRun: runTests(
       "test/generation/post-merge-docs.test.ts",
       "test/generation/post-merge-docs-v1.test.ts",

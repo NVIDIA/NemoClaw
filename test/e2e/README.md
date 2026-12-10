@@ -175,7 +175,7 @@ for both onboarding calls, rebuild, restart, consumer, credential scan and sibli
 denial. Its catalogue job adds both DCode scenario budgets to the existing
 75-minute routing allowance, for a total of 243 minutes. This preserves the
 inherited suite's overall limit instead of summing every per-test failure guard.
-Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main`, so
+Manual PR runs use the catalogue and job timeout from the trusted workflow commit on `main` or `v0`, so
 a candidate's job-timeout change applies only after it reaches that commit.
 The protected managed-image GPU job allows 90 minutes, with 60 minutes for setup and providers,
 15 minutes for rollback, and 15 minutes reserved for cleanup, evidence, and runner headroom.
@@ -199,14 +199,14 @@ It uses the pinned host-dependency action for `conmon`, `fuse-overlayfs`, `golan
 The container configuration package supplies Podman's standard image policy and seccomp files.
 The install refuses package removals, preserving the runner's Docker and containerd packages and their supplied runtime.
 
-- `.github/workflows/e2e.yaml` compares the commits before and after each push to `main`.
+- `.github/workflows/e2e.yaml` compares the commits before and after each push to `main` or `v0`.
   It selects targets and jobs that own changed files, then publishes the `Relevant E2E` check.
   It also supports trusted manual dispatches for the latest PR commit.
-  Full manual runs dispatched against `main` publish the `Release qualification` check for the candidate commit SHA.
+  Full manual runs dispatched against either branch publish the `Release qualification` check for the candidate commit SHA.
 - `.github/workflows/hosted-runner-recovery.yaml` evaluates first-attempt
-  failures from approved `main` workflows and requests one full rerun only when
+  failures from approved `main` or `v0` workflows and requests one full rerun only when
   every non-passing job has authenticated GitHub-hosted runner-loss evidence.
-- `.github/workflows/e2e-main-retry.yaml` evaluates eligible `E2E main` push
+- `.github/workflows/e2e-main-retry.yaml` evaluates eligible `E2E main` and `E2E v0` push
   attempts and uploads attempt evidence. It never authorizes a broad failed-job
   rerun; retry decisions belong to bounded operation-level policies.
 - The `staging-brev-launchable` job in `.github/workflows/e2e.yaml` validates
@@ -216,7 +216,7 @@ The install refuses package removals, preserving the runner's Docker and contain
   It does not run onboarding or inference and does not satisfy release
   qualification.
 - `.github/workflows/platform-vitest-main.yaml` publishes `CI / Platform Compatibility` for Ubuntu 26.04, macOS, and WSL.
-  Its independent macOS live job and WSL shard 1 run live E2E only when the workflow tests `main` and Docker is available.
+  Its independent macOS live job and WSL shard 1 run live E2E only when the workflow tests `main` or `v0` and Docker is available.
   This workflow does not publish or satisfy `Release qualification`.
 - `.github/workflows/portable-profile-e2e.yaml` publishes experimental portable-profile evidence.
 - The explicit-only `portable-hermes-finalization` job in `.github/workflows/e2e.yaml`
@@ -313,22 +313,22 @@ NEMOCLAW_RUN_LIVE_E2E=1 npx vitest run --project e2e-live test/e2e/live/openclaw
 ### Protected DGX Spark qualification
 
 The explicit-only `llama-cpp-dgx-spark-qualification` job uses the existing unified
-E2E workflow. Dispatch it against `main` with `targets` empty,
+E2E workflow. Dispatch it against the PR's trusted base branch (`v0`, or legacy `main`) with `targets` empty,
 `jobs=llama-cpp-dgx-spark-qualification`, `allow_dgx_spark_runner_queue=true`, and
 the current same-repository PR's `pr_number`, `checkout_repository=NVIDIA/NemoClaw`,
-`checkout_sha`, and `base_sha`. Set `workflow_sha` to the trusted main revision
-used by the dispatch. The workflow must contain this caller on main before it can
+`checkout_sha`, and `base_sha`. Set `workflow_sha` to the trusted branch revision
+used by the dispatch. The workflow must contain this caller on that branch before it can
 run; dispatching candidate workflow code on the protected runner is not supported.
 
 The hosted plan job authenticates the open PR and exact revisions. It loads candidate
 manifest and activation data without executing candidate code. Candidate runner,
-approval environment, and staged model path must match trusted main. Executable
-llama.cpp image build inputs must also match trusted main; the candidate's digest-bound
+approval environment, and staged model path must match the trusted workflow revision. Executable
+llama.cpp image build inputs must also match that revision; the candidate's digest-bound
 plan supplies the pinned source, CUDA, recipe, and agent qualification inputs.
 
 The configured runner must be a physical DGX Spark with NVIDIA GB10, a supported
 Docker/NVIDIA runtime, OpenShell prerequisites, and the exact locally staged GGUF.
-Administrators must restrict the runner group to the trusted main workflow and
+Administrators must restrict the runner group to the trusted base-branch workflow and
 protect the configured environment with required approval. The workflow does not
 create those protections or download the model. Runs serialize without cancelling
 active qualification, use an owned loopback registry, and build the trusted CLI.
@@ -615,6 +615,11 @@ requires a complete directory listing to establish absence; request failures nev
 Neither reader executes candidate scripts or grants merge permission.
 Missing permission evidence fails closed.
 
+A `v0` PR needing review-based OpenShell trust requires a branch-aware reader in its captured base.
+The controller executes that base's `tools/e2e/candidate-openshell-version.mts`; deploying the controller alone does not update the reader.
+If the captured base predates that reader, synchronize the PR with a `v0` base containing it and obtain a new review.
+Synchronization changes the merge parents, so an earlier approval cannot establish admission for the updated inputs.
+
 After merge, the verifier reads the registry beside its trusted checkout, never
 from the candidate working directory. Normal branch protection and independent
 review govern that transition. An open PR's temporary admission is not merge authority.
@@ -627,7 +632,28 @@ When `check-hash` is required, both that status and the native hash check must p
 Review events refresh the commit status. Candidate SDK packaging runs only when admission
 succeeds and the PR requires a new SDK archive. Rejected admission produces no candidate
 SDK artifact. If the native hash check failed before approval, rerun that job after approval.
-An interrupted refresh remains pending or fails; it cannot reuse an earlier success.
+Admission rejects observed multiple open PRs at the same candidate SHA because `check-hash` is commit-wide.
+The controller scans open PRs across source branches before releasing outputs and again before reporting success.
+Malformed or duplicate results and exhausted pagination bounds cannot establish uniqueness.
+The paginated API is not a snapshot. Concurrent changes can hide a PR across page boundaries without producing duplicate records.
+Bounded scans cannot establish atomic, repository-wide uniqueness.
+GitHub PR changes and status writes are not atomic. A new or reopened PR after the final read
+can share an earlier status. A later controller refresh may invalidate it;
+scheduling or API failures can prevent that refresh.
+Admission writers queue by candidate SHA, including writers from different source branches and event types.
+Each event can write only to its captured SHA. An older event cannot invalidate a successor commit.
+The controller uses GitHub's maximum pending queue and does not cancel a running writer.
+Events known to be stale are rejected before status writes.
+If GitHub identity reads fail before invalidation, an earlier success can remain visible.
+After attempting invalidation, the queued writer reports failure on later errors, even when its PR closes or changes.
+Failed discovery or identity validation releases no admission outputs.
+If GitHub cannot accept the terminal status or the runner stops, the result can remain pending; inspect the run and refresh the survivor.
+Do not use a commit status as PR-specific approval. Resolve API failures or commit ambiguity and confirm a fresh result for the intended PR.
+Closing a conflicting PR does not refresh admission for the surviving PR.
+Wait for competing admission runs on that SHA to finish before refreshing the survivor.
+After resolving the ambiguity, rerun that PR's admission workflow or trigger its review-submission, editing, or dismissal signal.
+Confirm the new admission result before proceeding.
+Privileged consumers must retain their live, PR-bound admission checks.
 
 For a new OpenShell TypeScript SDK version, the same approval also binds the root
 and plugin manifests, lockfiles, and SDK archive identity in `ci/reviewed-npm-audit.json`.
@@ -2299,7 +2325,7 @@ release-required selections.
 
 A manual run with `include_staging_brev_launchable=true` and empty `jobs` and
 `targets` selectors runs the default workflow E2E selection plus `staging
-Brev Launchable`. The workflow names this selection `E2E full main`, with the
+Brev Launchable`. The workflow names this selection `E2E full <branch>` (`main` or `v0`), with the
 correlation ID when one was supplied, so maintainers can find the newest full
 manual run without scanning every run's jobs.
 
@@ -2317,7 +2343,7 @@ One job or workflow runs at a time, and up to 100 pending entries wait without r
 GitHub cancels new entries when the queue is full. Entries run in the order they enter the group;
 that order can differ from workflow dispatch order.
 
-For a full manual run dispatched against `main`, `Release qualification` waits
+For a full manual run dispatched against `main` or `v0`, `Release qualification` waits
 for every E2E job that does not require a separate opt-in, including `Exact staging Brev Launchable`. The strict aggregate reports whether that full run
 passed; it does not authorize or reject a tag. For a release decision, report
 the newest identifiable full run, its timestamps, tested commit SHA, workflow
@@ -2374,6 +2400,7 @@ it does not substitute port 8080 or prevent workspace cleanup.
 ### Hosted-Runner Recovery
 
 `Automation / Recover Platform CI Runner` can request one full rerun for an eligible `CI / Platform Compatibility` push.
+Recovery queues are separate for each source workflow and branch; newer runs on the same branch remain serialized.
 It does not handle `E2E main`.
 The complete non-passing job listing must contain only authenticated hosted-runner-loss evidence for the workflow's approved runner labels.
 An ordinary assertion failure, mixed failure set, incomplete listing, custom or self-hosted label, changed evidence, or ambiguous pagination prevents recovery.

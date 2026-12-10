@@ -322,6 +322,14 @@ export async function runRebuildPreflightPhase(
     let retainOnboardLock = false;
     try {
       assertRebuildEntryUnchanged(sandboxName, JSON.stringify(expectedSandboxEntry), bail);
+      // Refuse an absent source before checking replacement provider bindings.
+      // Prepared recovery retains its existing validation and cleanup ordering.
+      const resolveLiveState = () =>
+        resolveRebuildLiveState(sandboxName, expectedSandboxEntry, log, bail, {
+          authoritativeRecoveryPolicyAvailable:
+            recoveryManifest !== null && readRebuildPolicyHandoff(recoveryManifest) !== null,
+        });
+      if (recoveryManifest === null && !(await resolveLiveState())) return null;
       const preparedTarget = await prepareRebuildTargetPreflights({
         sandboxName,
         sandboxEntry: expectedSandboxEntry,
@@ -346,16 +354,8 @@ export async function runRebuildPreflightPhase(
       baseImagePreflight = preparedTarget.baseImagePreflight;
       preparedImage = preparedTarget.preparedImage;
 
-      const liveState = await resolveRebuildLiveState(
-        sandboxName,
-        expectedSandboxEntry,
-        log,
-        bail,
-        {
-          authoritativeRecoveryPolicyAvailable:
-            recoveryManifest !== null && readRebuildPolicyHandoff(recoveryManifest) !== null,
-        },
-      );
+      // Keep the final observation after target preparation: the source can change.
+      const liveState = await resolveLiveState();
       if (!liveState) return null;
       stoppedSource = await prepareRebuildStoppedAgentState(
         expectedSandboxEntry,
