@@ -492,6 +492,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
       "test/e2e/support/managed-podman-docker-guard.test.ts",
       "test/inference/managed/managed-image-mcp-bridge-publication.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
     ),
   },
