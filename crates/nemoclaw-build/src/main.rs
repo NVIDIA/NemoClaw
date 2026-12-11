@@ -36,6 +36,41 @@ enum Action {
     },
     /// Freshly assess and bind private release evidence; never publish anything.
     ReleaseGate(assessment_cli::GateArgs),
+    /// Triage unignored stable and RC SBOM scans into deduplicated remediation units.
+    ReleaseTriage {
+        #[arg(long)]
+        stable_tag: String,
+        #[arg(long)]
+        stable_inventory: PathBuf,
+        #[arg(long)]
+        stable_sboms: PathBuf,
+        #[arg(long)]
+        stable_sbom_directory: PathBuf,
+        #[arg(long, requires_all = ["rc_inventory", "rc_sboms", "rc_sbom_directory"])]
+        rc_tag: Option<String>,
+        #[arg(long, requires_all = ["rc_tag", "rc_sboms", "rc_sbom_directory"])]
+        rc_inventory: Option<PathBuf>,
+        #[arg(long, requires_all = ["rc_tag", "rc_inventory", "rc_sbom_directory"])]
+        rc_sboms: Option<PathBuf>,
+        #[arg(long, requires_all = ["rc_tag", "rc_inventory", "rc_sboms"])]
+        rc_sbom_directory: Option<PathBuf>,
+        #[arg(long)]
+        grype: PathBuf,
+        #[arg(long)]
+        database: PathBuf,
+        #[arg(long)]
+        max_db_age_hours: std::num::NonZeroU64,
+        #[arg(long, default_value = "120")]
+        timeout_seconds: std::num::NonZeroU64,
+        #[arg(long)]
+        ignore_config: PathBuf,
+        #[arg(long)]
+        supported_images: String,
+        #[arg(long)]
+        open_work: Option<PathBuf>,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Verify index and platform digests against the expected release inventory.
     ReleaseVerifyPromotion {
         #[arg(long)]
@@ -759,6 +794,74 @@ async fn main() -> Result<()> {
         }
         std::process::exit(assessment_cli::exit_code(output.assessment.status));
     }
+    if let Action::ReleaseTriage {
+        stable_tag,
+        stable_inventory,
+        stable_sboms,
+        stable_sbom_directory,
+        rc_tag,
+        rc_inventory,
+        rc_sboms,
+        rc_sbom_directory,
+        grype,
+        database,
+        max_db_age_hours,
+        timeout_seconds,
+        ignore_config,
+        supported_images,
+        open_work,
+        output,
+    } = cli.command
+    {
+        use nemoclaw_build::release_remediation::triage::{
+            BundleInput, TriageRequest, parse_supported_images, run_triage,
+        };
+        let max_db_age_seconds = max_db_age_hours
+            .get()
+            .checked_mul(3600)
+            .ok_or("database age exceeds the supported duration")?;
+        let rc = match (rc_tag, rc_inventory, rc_sboms, rc_sbom_directory) {
+            (Some(tag), Some(inventory), Some(sboms), Some(sbom_directory)) => Some(BundleInput {
+                tag,
+                inventory,
+                sboms,
+                sbom_directory,
+            }),
+            (None, None, None, None) => None,
+            _ => return Err("RC bundle requires all four --rc-* flags".into()),
+        };
+        let plan = run_triage(&TriageRequest {
+            stable: BundleInput {
+                tag: stable_tag,
+                inventory: stable_inventory,
+                sboms: stable_sboms,
+                sbom_directory: stable_sbom_directory,
+            },
+            rc,
+            grype,
+            database,
+            max_database_age: Duration::from_secs(max_db_age_seconds),
+            timeout: Duration::from_secs(timeout_seconds.get()),
+            ignore_config,
+            supported_images: parse_supported_images(&supported_images)?,
+            open_work,
+        })?;
+        plan.validate()?;
+        let mut encoded = serde_json::to_string_pretty(&plan)?;
+        encoded.push('\n');
+        match output {
+            Some(path) => {
+                if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(&path, encoded)?;
+            }
+            None => {
+                print!("{encoded}");
+            }
+        }
+        return Ok(());
+    }
     #[cfg(feature = "sdk")]
     if let Action::ReleaseNotes { tag, root, check } = &cli.command {
         use nemoclaw_build::release_notes;
@@ -1102,6 +1205,7 @@ async fn main() -> Result<()> {
         | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }
         | Action::ReleaseAssess { .. }
+        | Action::ReleaseTriage { .. }
         | Action::Images { .. }
         | Action::Changes { .. }
         | Action::SuiteTiming { .. }

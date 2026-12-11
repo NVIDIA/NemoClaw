@@ -63,6 +63,9 @@ mod release_pins;
 #[cfg(all(unix, feature = "sdk"))]
 #[path = "release_staging.rs"]
 mod release_staging;
+#[cfg(unix)]
+#[path = "release_triage.rs"]
+mod release_triage;
 #[path = "schema.rs"]
 mod schema;
 #[cfg(target_os = "linux")]
