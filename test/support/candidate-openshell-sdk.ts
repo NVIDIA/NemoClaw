@@ -201,8 +201,11 @@ export function sparseSdkWorkflowCheckout(root: string, workflowPath: string, jo
   );
   for (const checkout of checkouts) {
     for (const entry of checkout.with["sparse-checkout"].trim().split(/\s+/u)) {
-      mkdirSync(dirname(join(root, entry)), { recursive: true });
-      cpSync(entry, join(root, entry), { recursive: true });
+      // Git sparse checkout permits paths absent from the selected revision.
+      if (existsSync(entry)) {
+        mkdirSync(dirname(join(root, entry)), { recursive: true });
+        cpSync(entry, join(root, entry), { recursive: true });
+      }
     }
   }
 }

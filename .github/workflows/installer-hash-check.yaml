@@ -66,6 +66,7 @@ jobs:
             '9daa989354dcdf3756165337877bf659d9d27dc6' || github.event.pull_request.base.sha }}
           path: .trusted-installer-hash
           persist-credentials: false
+          # Keep legacy import paths for trusted checkouts of pre-removal bases.
           sparse-checkout: |
             .github/actions/ci-installer-hash-check
             scripts/check-installer-hash.sh
@@ -74,6 +75,7 @@ jobs:
             ci/openshell-upgrade-trust.json
             tools/e2e/candidate-openshell-trust.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
           sparse-checkout-cone-mode: false
 
