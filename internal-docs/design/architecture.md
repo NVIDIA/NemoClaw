@@ -122,6 +122,7 @@ See [CLI output](../../docs/reference/cli.md#output-and-failure) for the user co
 
 Desired-state YAML passes through the SDK's [configuration validation](../contributing/configuration-schema.md).
 Configuration retains credential references, not values.
+[Configuration concerns](configuration-concerns.md) records which settings describe the infrastructure, the agent, and the runtime, and the v1alpha2 design for taking an agent's definition from a file of its own.
 
 The [authoring library](../../crates/nemoclaw-authoring/src/lib.rs) retains sparse authored values while a frontend answers questions.
 It materializes an SDK `Document` only after the current question and validation gates pass.

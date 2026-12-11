@@ -27,6 +27,7 @@ Use the [public guide](../docs/README.md) for deployment tasks. The pages here r
 |---|---|
 | Scope and upstream boundaries | [Accepted scope](design/scope.md) |
 | Authoring, ownership, and validation | [Authoring domain](design/authoring-domain.md) |
+| Infrastructure, agent, and runtime settings | [Configuration concerns](design/configuration-concerns.md) |
 | Partial-document onboarding | [Onboarding journeys](design/onboarding-journeys.md) |
 | SDK, OpenTofu, and retained state | [Architecture](design/architecture.md) and [apply flow](design/apply-flow.md) |
 | Process lifetime and Fabric ownership | [Runtime](design/runtime.md) and [Fabric management](design/fabric-management.md) |
