@@ -330,6 +330,7 @@ describe("authenticated MCP live fixtures", () => {
     const boundary = Math.floor(phrase.length / 2);
     diagnostic.inspect(`https://user:password@proxy.invalid/ ${phrase.slice(0, boundary)}`);
     diagnostic.inspect(`${phrase.slice(boundary)} token=secret-value`);
+    expect(diagnostic.categories()).toEqual([category]);
     diagnostic.inspect("x".repeat(128 * 1024));
     diagnostic.inspect(phrase);
     expect(diagnostic.categories()).toEqual([category]);
