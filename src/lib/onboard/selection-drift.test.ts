@@ -177,6 +177,27 @@ describe("selection drift helpers", () => {
     },
   );
 
+  it.each([
+    ["ollama-local", "llama3.2", "llama3.2:latest", false],
+    ["ollama-local", "llama3.2:latest", "llama3.2", false],
+    ["ollama-local", "llama3.2:latest", "llama3.2:1b", true],
+    ["compatible-endpoint", "llama3.2", "llama3.2:latest", true],
+  ] as const)(
+    "%s model %s versus requested %s reports drift: %s",
+    (provider, existingModel, requestedModel, modelChanged) => {
+      const drift = getSelectionDrift("alpha", provider, requestedModel, {
+        runOpenshell: (args) => {
+          fs.writeFileSync(
+            path.join(args[4], "config.json"),
+            JSON.stringify({ provider, model: existingModel }),
+          );
+          return { status: 0 };
+        },
+      });
+      expect(drift).toMatchObject({ changed: modelChanged, modelChanged, unknown: false });
+    },
+  );
+
   it.each(["not json", "{}"])(
     "does not authorize recreation without a readable selection record: %s",
     (record) => {
