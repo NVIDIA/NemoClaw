@@ -26,7 +26,7 @@ See [migration](../../docs/get-started/migration.md) for where each earlier task
 
 ### Breaking Changes Since v0.1.0
 
-No change since `v0.1.0` affects existing deployments or documents yet.
+- OpenShell upgrades from `0.1.10` to `0.1.12` (#15214). Existing `v0.1.0` deployments must be destroyed with `v0.1.0` before upgrading.
 
 ## Support Matrix
 

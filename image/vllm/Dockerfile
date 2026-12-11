@@ -34,7 +34,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade \
         apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 \
         libssl3t64=3.0.13-0ubuntu3.18 openssl=3.0.13-0ubuntu3.18 \
-        gnupg=2.4.4-2ubuntu17.6 \
+        gnupg=2.4.4-2ubuntu17.7 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=uv-source --chmod=u=rwX,go=rX /out/uv-source.tar.gz /out/uv-cargo-source.tar.gz /opt/nemoclaw/source/
 COPY --from=sources --chmod=u=rwX,go=rX /tokenizers-source.tar.gz /opt/nemoclaw/source/tokenizers/

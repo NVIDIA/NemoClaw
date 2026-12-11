@@ -6,13 +6,13 @@ name = "openshell-sdk"
 description = "Shared async Rust client for OpenShell gateways"
 version = "0.0.0"
 edition = "2024"
-rust-version = "1.94"
+rust-version = "1.95"
 license = "Apache-2.0"
 repository = "https://github.com/ai-openshell/openshell"
 
 [dependencies]
-openshell-core = { git = "https://github.com/ai-openshell/openshell", rev = "152c59d3178039e3fbb4a5595f9fff7216a6be92", default-features = false }
-openshell-crypto = { git = "https://github.com/ai-openshell/openshell", rev = "152c59d3178039e3fbb4a5595f9fff7216a6be92", default-features = false, features = ["aws-lc"] }
+openshell-core = { git = "https://github.com/ai-openshell/openshell", rev = "2b9b535669d7348d109ca3193a8114eb30d53435", default-features = false }
+openshell-crypto = { git = "https://github.com/ai-openshell/openshell", rev = "2b9b535669d7348d109ca3193a8114eb30d53435", default-features = false, features = ["aws-lc"] }
 async-trait = "0.1"
 futures = { version = "0.3" }
 hyper = { version = "1.6", features = ["full"] }

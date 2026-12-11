@@ -1,6 +1,6 @@
 {
   "opentofu": "1.13.11",
-  "openshell": "0.1.10",
+  "openshell": "0.1.12",
   "ollama": "0.40.21",
   "platforms": {
     "linux_arm64": {
@@ -33,8 +33,8 @@
         "sha256": "77515e5576f4ea3d8d9e404237882de62518950ccd7b312371f5c03580f22fb0"
       },
       "openshell": {
-        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.10/openshell-aarch64-unknown-linux-musl.tar.gz",
-        "sha256": "a6ad4833ca22a077d844e8405eae4092b32c9ae1e53b1b2151d77374117ff4c0"
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.12/openshell-aarch64-unknown-linux-musl.tar.gz",
+        "sha256": "8eb74835466f39ca82d053462441680704b858410eacc42a9d5d9b735ea9f6bd"
       }
     },
     "linux_amd64": {
@@ -67,14 +67,14 @@
         "sha256": "24a942352667cf49bed467c51a951f17a6c13e0cdf1c505b01b41f75a1a60d0f"
       },
       "openshell": {
-        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.10/openshell-x86_64-unknown-linux-musl.tar.gz",
-        "sha256": "2467a09d839bb9af43bf1d649d72e77e596578cbd8e567b6e55a0c504c222f5f"
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.12/openshell-x86_64-unknown-linux-musl.tar.gz",
+        "sha256": "c7a405a031cd2900d04a6489980a01653b6adac003b821dba0d5cc0e46240b5d"
       }
     },
     "darwin_arm64": {
       "openshell": {
-        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.10/openshell-aarch64-apple-darwin.tar.gz",
-        "sha256": "52ec0b11a183e69086d048c1dfd921a424e2c23617647d9df3e5938df3bf3caa"
+        "url": "https://github.com/ai-openshell/openshell/releases/download/v0.1.12/openshell-aarch64-apple-darwin.tar.gz",
+        "sha256": "d0d13a5a7b8e7b6d9d2a51ea626325c5fbb4f061b01b822d45310346c2677041"
       },
       "tofu": {
         "url": "https://github.com/opentofu/opentofu/releases/download/v1.13.11/tofu_1.13.11_darwin_arm64.zip",
@@ -145,12 +145,12 @@
   "rust": "1.100.0",
   "protobuf": "36.2",
   "nextest": "0.9.152",
-  "openshellRevision": "152c59d3178039e3fbb4a5595f9fff7216a6be92",
+  "openshellRevision": "2b9b535669d7348d109ca3193a8114eb30d53435",
   "images": {
-    "gateway": "quay.io/ai-openshell/gateway@sha256:9ee945079d1f9b784d59232ba38e133b9b2797b821dc5cadb4abfccb51902f1d",
-    "supervisor": "quay.io/ai-openshell/supervisor@sha256:3bfb2f5a145a9e93495870682bf5fda242df76e0f3017a9279355e7606fbf3f2",
-    "sandboxRuntime": "quay.io/ai-openshell/sandbox@sha256:32464032861d3efa30259099a6a9c5541f6b3a5b6bef4eb273d70a7e5d7e994d",
-    "gatewayChart": "oci://quay.io/ai-openshell/charts/openshell@sha256:b6f9327acd42c9f4628628c76c33b4264b5b7445c34eaaf57b9256b5e0c1fa5f",
+    "gateway": "quay.io/ai-openshell/gateway@sha256:c171c95261db6e0d9e245057f21b70896ac9c435d2bc383415914ee72fab3a8c",
+    "supervisor": "quay.io/ai-openshell/supervisor@sha256:3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f",
+    "sandboxRuntime": "quay.io/ai-openshell/sandbox@sha256:df6123b3de3b546e669165facec25e66fd949da08ba458effb90e48746f20362",
+    "gatewayChart": "oci://quay.io/ai-openshell/charts/openshell@sha256:b54e51396fbbbb1ef00b9272590a261c62455ea880ce6f6c0f4c15dbcb3afd94",
     "developmentIssuer": "docker.io/nginxinc/nginx-unprivileged@sha256:f5116ed4606f3eb015dd4a8e28cb9b351476dc0ad4bc6e9f93b19cec130cdf03",
     "kindNode": "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
   },
@@ -730,11 +730,11 @@
   },
   "openshellNotices": {
     "openshell-LICENSE": {
-      "url": "https://raw.githubusercontent.com/ai-openshell/openshell/152c59d3178039e3fbb4a5595f9fff7216a6be92/LICENSE",
+      "url": "https://raw.githubusercontent.com/ai-openshell/openshell/2b9b535669d7348d109ca3193a8114eb30d53435/LICENSE",
       "sha256": "d07c0367e2861e7fe70fa1b679f879f4fa2f9138ade4457d44ecf8b2e135bb45"
     },
     "openshell-THIRD-PARTY-NOTICES": {
-      "url": "https://raw.githubusercontent.com/ai-openshell/openshell/152c59d3178039e3fbb4a5595f9fff7216a6be92/THIRD-PARTY-NOTICES",
+      "url": "https://raw.githubusercontent.com/ai-openshell/openshell/2b9b535669d7348d109ca3193a8114eb30d53435/THIRD-PARTY-NOTICES",
       "sha256": "38553317c4658e42d36b5a59ec7a580a03efe830842eab84cefa2bf35234ac05"
     }
   },
