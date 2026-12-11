@@ -37,6 +37,13 @@ import {
   listSandboxNamesInGatewayRoot,
 } from "../state/registry/cross-port";
 import { buildSubprocessEnv } from "../subprocess-env";
+import { redactUrlTokenFull } from "../security/redact-url";
+import {
+  replaceUrlTokens,
+  SECRET_BLOCK_PATTERNS,
+  STRUCTURED_TOKEN_PATTERNS,
+  TOKEN_PREFIX_PATTERNS,
+} from "../security/secret-patterns";
 import { registerTunnelOrigin } from "./allowed-origins";
 import { resolveExplicitGatewayPortEnv } from "./gateway-port-resolution";
 import * as gatewayStop from "./gateway-stop";
@@ -643,7 +650,7 @@ function extractTryCloudflareUrl(log: string): string | null {
     try {
       const url = new URL(candidate);
       if (url.protocol !== "https:") continue;
-      if (url.hostname === "trycloudflare.com" || url.hostname.endsWith(".trycloudflare.com")) {
+      if (url.hostname.endsWith(".trycloudflare.com")) {
         url.hash = "";
         return url.toString();
       }
@@ -834,6 +841,81 @@ function readCloudflaredLog(pidDir: string): string {
   }
 }
 
+const QUICK_TUNNEL_STARTUP_WAIT_SECONDS = 15;
+const CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH = 280;
+const CLOUDFLARED_DISCLAIMER_RE =
+  /thank you for trying cloudflare tunnel|account-less tunnels have no uptime guarantee/i;
+const CLOUDFLARED_ERROR_LINE_RE =
+  /\b(?:ERR|FTL|ERROR|FATAL)\b|failed to|error\b|invalid\b|refused\b/i;
+
+function stripUnsafeControlChars(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 0x1b && text[i + 1] === "[") {
+      i += 2;
+      while (i < text.length) {
+        const c = text.charCodeAt(i);
+        if (c >= 0x40 && c <= 0x7e) break;
+        i += 1;
+      }
+      out += " ";
+      continue;
+    }
+    out += code < 0x20 || code === 0x7f ? " " : text[i]!;
+  }
+  return out;
+}
+
+function redactDiagnosticSecrets(text: string): string {
+  let result = text;
+  for (const pattern of [
+    ...TOKEN_PREFIX_PATTERNS,
+    ...STRUCTURED_TOKEN_PATTERNS,
+    ...SECRET_BLOCK_PATTERNS,
+  ]) {
+    pattern.lastIndex = 0;
+    result = result.replace(pattern, "<REDACTED>");
+  }
+  return result
+    .replace(
+      /(\b(?:authorization|proxy-authorization)[ \t]*[:=][ \t]*(?:basic|bearer)[ \t]+)\S+/gi,
+      "$1<REDACTED>",
+    )
+    .replace(/(Bearer )\S+/gi, "$1<REDACTED>")
+    .replace(
+      /(\b(?:token|api[_-]?key|password|secret)[ \t]*[:=][ \t]*["']?)[^\s'"]+/gi,
+      "$1<REDACTED>",
+    );
+}
+
+function sanitizeCloudflaredDiagnostic(raw: string): string {
+  const withoutControls = stripUnsafeControlChars(raw);
+  const redactedUrls = replaceUrlTokens(
+    withoutControls,
+    (url) =>
+      redactUrlTokenFull(
+        url,
+        (key) => /(?:token|key|secret|pass|auth|sig|cred)/i.test(key),
+        redactDiagnosticSecrets,
+        redactDiagnosticSecrets,
+      ) ?? "<REDACTED>",
+  );
+  const cleaned = redactDiagnosticSecrets(redactedUrls).replace(/\s+/g, " ").trim();
+  if (cleaned.length <= CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH) return cleaned;
+  return `${cleaned.slice(0, CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH - 3).trimEnd()}...`;
+}
+
+function summarizeCloudflaredFailureLog(pidDir: string): string {
+  const lines = readCloudflaredLog(pidDir)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !CLOUDFLARED_DISCLAIMER_RE.test(line));
+  if (lines.length === 0) return "";
+  const errorLine = [...lines].reverse().find((line) => CLOUDFLARED_ERROR_LINE_RE.test(line));
+  return sanitizeCloudflaredDiagnostic(errorLine ?? lines[lines.length - 1]!);
+}
+
 function cloudflaredArgs(commandLine: string | null): string[] | null {
   if (commandLine === null) return null;
   const lines = commandLine.split(/\r?\n/).filter(Boolean);
@@ -888,17 +970,17 @@ function startService(
   args: string[],
   env?: Record<string, string>,
   pc: ProcessControl = REAL_PROCESS_CONTROL,
-): boolean {
+): number | null {
   const state = readCloudflaredState(pidDir, pc);
   if (state.kind === "running") {
     info(`${name} already running (PID ${String(state.pid)})`);
-    return true;
+    return state.pid;
   }
   if (state.kind === "unverified-pid-process") {
     warn(
       `${name} process identity is unavailable for PID ${String(state.pid)}; refusing to start another tunnel`,
     );
-    return false;
+    return null;
   }
 
   // Open a single fd for the log file — mirrors bash `>log 2>&1`.
@@ -921,13 +1003,13 @@ function startService(
   const pid = subprocess.pid;
   if (pid === undefined) {
     warn(`${name} failed to start`);
-    return false;
+    return null;
   }
 
   subprocess.unref();
   writePid(pidDir, name, pid);
   info(`${name} started (PID ${String(pid)})`);
-  return true;
+  return pid;
 }
 
 /** Poll for process exit after SIGTERM, escalate to SIGKILL if needed. */
@@ -1522,6 +1604,8 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
       : DASHBOARD_PORT;
   const processControl = opts.processControl ?? REAL_PROCESS_CONTROL;
   let namedTunnelStarted = false;
+  let quickTunnelStarted = false;
+  let quickTunnelPid: number | null = null;
 
   // Messaging channels are handled natively by the agent runtime
   // inside the sandbox via the OpenShell provider/placeholder/L7-proxy pipeline.
@@ -1543,143 +1627,167 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
     warn("cloudflared not found — no public URL. Install cloudflared manually if you need one.");
   }
 
-  const tunnelReady = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), async () => {
-    if (opts.pidDir === undefined) migrateLegacyCloudflaredStateLocked(opts);
-    ensurePidDir(pidDir);
+  const launchResult = await withMcpLifecycleLock(
+    cloudflaredLifecycleLockName(pidDir),
+    async () => {
+      if (opts.pidDir === undefined) migrateLegacyCloudflaredStateLocked(opts);
+      ensurePidDir(pidDir);
 
-    const recordedState = readCloudflaredState(pidDir, processControl);
-    if (recordedState.kind !== "running" && recordedState.kind !== "unverified-pid-process") {
-      const unmanagedPids = unmanagedCloudflaredPids(
-        opts,
-        recordedState.kind === "stale-pid-process" ? recordedState.pid : null,
-        true,
-      );
-      if (unmanagedPids.length > 0) {
-        throw new Error(
-          `cloudflared is already running outside NemoClaw ownership (${unmanagedPids.map((pid) => `PID ${String(pid)}`).join(", ")}). ` +
-            "Stop it through its process manager, then retry `nemoclaw tunnel start`.",
+      const recordedState = readCloudflaredState(pidDir, processControl);
+      if (recordedState.kind !== "running" && recordedState.kind !== "unverified-pid-process") {
+        const unmanagedPids = unmanagedCloudflaredPids(
+          opts,
+          recordedState.kind === "stale-pid-process" ? recordedState.pid : null,
+          true,
         );
-      }
-    }
-
-    let state = readCloudflaredState(pidDir, processControl);
-    if (state.kind === "stale-pid-file") {
-      removePid(pidDir, "cloudflared");
-      removeCloudflaredDashboardPort(pidDir);
-      state = { kind: "stopped" };
-    } else if (state.kind === "stale-pid-process") {
-      stopService(pidDir, "cloudflared", processControl);
-      state = readCloudflaredState(pidDir, processControl);
-    }
-
-    if (state.kind === "unverified-pid-process") {
-      warn(
-        `cloudflared process identity is unavailable for PID ${String(state.pid)}; refusing to replace it`,
-      );
-      throw new Error(
-        `cloudflared process identity is unavailable for PID ${String(state.pid)}; restore process inspection access, then retry`,
-      );
-    }
-
-    let runningNamedTunnel = false;
-    let runningQuickTunnel = false;
-    if (state.kind === "running") {
-      const commandLine = processControl.commandLine(state.pid);
-      const args = cloudflaredArgs(commandLine);
-      const tunnelIndex = args?.indexOf("tunnel") ?? -1;
-      runningNamedTunnel =
-        (tunnelIndex >= 0 && args?.[tunnelIndex + 1] === "run") ||
-        (args === null &&
-          Boolean(extractNamedCloudflareUrl(readCloudflaredLog(pidDir), dashboardPort)));
-      runningQuickTunnel = isQuickTunnelArgs(args) || readCloudflaredDashboardPort(pidDir) !== null;
-
-      if (
-        runningNamedTunnel &&
-        !extractNamedCloudflareUrl(readCloudflaredLog(pidDir), dashboardPort)
-      ) {
-        throw new Error(
-          `The existing named cloudflared tunnel does not confirm dashboard port ${String(dashboardPort)}; update its Cloudflare ingress before retrying.`,
-        );
-      }
-
-      if (!runningNamedTunnel && !runningQuickTunnel) {
-        throw new Error(
-          "The existing cloudflared process type cannot be confirmed; verify its tunnel target before retrying.",
-        );
-      }
-
-      const targetMatches = runningNamedTunnel
-        ? true
-        : quickTunnelTargetsDashboard(pidDir, commandLine, dashboardPort);
-      if (runningQuickTunnel && !targetMatches && !cloudflaredAvailable) {
-        throw new Error(
-          `The existing quick tunnel targets a different dashboard port and cloudflared is unavailable to replace it; restore cloudflared availability or stop the verified process, then retry for port ${String(dashboardPort)}. Its PID and target records were retained.`,
-        );
-      }
-      const needsReplacement =
-        cloudflaredAvailable && ((tunnelToken && !runningNamedTunnel) || !targetMatches);
-      if (needsReplacement) {
-        if (!stopService(pidDir, "cloudflared", processControl)) {
+        if (unmanagedPids.length > 0) {
           throw new Error(
-            "The existing cloudflared tunnel could not be stopped safely; its process state was retained.",
-          );
-        }
-        state = readCloudflaredState(pidDir, processControl);
-        if (state.kind !== "stopped" && state.kind !== "stale-pid-file") {
-          throw new Error(
-            "The previous cloudflared process remains active; refusing to start a replacement.",
+            `cloudflared is already running outside NemoClaw ownership (${unmanagedPids.map((pid) => `PID ${String(pid)}`).join(", ")}). ` +
+              "Stop it through its process manager, then retry `nemoclaw tunnel start`.",
           );
         }
       }
-    }
 
-    if (state.kind !== "running" && cloudflaredAvailable) {
-      if (tunnelToken) {
+      let state = readCloudflaredState(pidDir, processControl);
+      if (state.kind === "stale-pid-file") {
+        removePid(pidDir, "cloudflared");
         removeCloudflaredDashboardPort(pidDir);
-        namedTunnelStarted = true;
+        state = { kind: "stopped" };
+      } else if (state.kind === "stale-pid-process") {
+        stopService(pidDir, "cloudflared", processControl);
+        state = readCloudflaredState(pidDir, processControl);
+      }
+
+      if (state.kind === "unverified-pid-process") {
+        warn(
+          `cloudflared process identity is unavailable for PID ${String(state.pid)}; refusing to replace it`,
+        );
+        throw new Error(
+          `cloudflared process identity is unavailable for PID ${String(state.pid)}; restore process inspection access, then retry`,
+        );
+      }
+
+      let runningNamedTunnel = false;
+      let runningQuickTunnel = false;
+      if (state.kind === "running") {
+        const commandLine = processControl.commandLine(state.pid);
+        const args = cloudflaredArgs(commandLine);
+        const tunnelIndex = args?.indexOf("tunnel") ?? -1;
+        runningNamedTunnel =
+          (tunnelIndex >= 0 && args?.[tunnelIndex + 1] === "run") ||
+          (args === null &&
+            Boolean(extractNamedCloudflareUrl(readCloudflaredLog(pidDir), dashboardPort)));
+        runningQuickTunnel =
+          isQuickTunnelArgs(args) || readCloudflaredDashboardPort(pidDir) !== null;
+
         if (
-          !startService(
-            pidDir,
-            "cloudflared",
-            "cloudflared",
-            ["tunnel", "run"],
-            {
-              TUNNEL_TOKEN: tunnelToken,
-            },
-            processControl,
-          )
+          runningNamedTunnel &&
+          !extractNamedCloudflareUrl(readCloudflaredLog(pidDir), dashboardPort)
         ) {
-          return false;
+          throw new Error(
+            `The existing named cloudflared tunnel does not confirm dashboard port ${String(dashboardPort)}; update its Cloudflare ingress before retrying.`,
+          );
         }
-      } else {
-        // Record the selected target before starting the process so a later
-        // invocation can safely reuse it even when argv inspection is limited.
-        writeCloudflaredDashboardPort(pidDir, dashboardPort);
-        if (
-          !startService(
+
+        if (!runningNamedTunnel && !runningQuickTunnel) {
+          throw new Error(
+            "The existing cloudflared process type cannot be confirmed; verify its tunnel target before retrying.",
+          );
+        }
+
+        const targetMatches = runningNamedTunnel
+          ? true
+          : quickTunnelTargetsDashboard(pidDir, commandLine, dashboardPort);
+        if (runningQuickTunnel && !targetMatches && !cloudflaredAvailable) {
+          throw new Error(
+            `The existing quick tunnel targets a different dashboard port and cloudflared is unavailable to replace it; restore cloudflared availability or stop the verified process, then retry for port ${String(dashboardPort)}. Its PID and target records were retained.`,
+          );
+        }
+        const needsReplacement =
+          cloudflaredAvailable && ((tunnelToken && !runningNamedTunnel) || !targetMatches);
+        if (needsReplacement) {
+          if (!stopService(pidDir, "cloudflared", processControl)) {
+            throw new Error(
+              "The existing cloudflared tunnel could not be stopped safely; its process state was retained.",
+            );
+          }
+          state = readCloudflaredState(pidDir, processControl);
+          if (state.kind !== "stopped" && state.kind !== "stale-pid-file") {
+            throw new Error(
+              "The previous cloudflared process remains active; refusing to start a replacement.",
+            );
+          }
+        }
+      }
+
+      if (state.kind !== "running" && cloudflaredAvailable) {
+        if (tunnelToken) {
+          removeCloudflaredDashboardPort(pidDir);
+          namedTunnelStarted = true;
+          if (
+            startService(
+              pidDir,
+              "cloudflared",
+              "cloudflared",
+              ["tunnel", "run"],
+              {
+                TUNNEL_TOKEN: tunnelToken,
+              },
+              processControl,
+            ) === null
+          ) {
+            return { ready: false as const, spawnFailed: true as const };
+          }
+        } else {
+          // Record the selected target before starting the process so a later
+          // invocation can safely reuse it even when argv inspection is limited.
+          writeCloudflaredDashboardPort(pidDir, dashboardPort);
+          quickTunnelStarted = true;
+          const startedPid = startService(
             pidDir,
             "cloudflared",
             "cloudflared",
             ["tunnel", "--url", `http://localhost:${String(dashboardPort)}`],
             undefined,
             processControl,
-          )
-        ) {
-          return false;
+          );
+          if (startedPid === null) {
+            removeCloudflaredDashboardPort(pidDir);
+            return { ready: false as const, spawnFailed: true as const };
+          }
+          quickTunnelPid = startedPid;
         }
       }
-    }
 
-    const current = readCloudflaredState(pidDir, processControl);
-    return !cloudflaredAvailable || current.kind === "running";
-  });
+      const current = readCloudflaredState(pidDir, processControl);
+      return {
+        ready: !cloudflaredAvailable || current.kind === "running",
+        spawnFailed: false as const,
+      };
+    },
+  );
 
-  if (!tunnelReady) return;
+  if (quickTunnelStarted && launchResult.spawnFailed) {
+    throw new Error("Quick cloudflared tunnel failed to start.");
+  }
+  if (!launchResult.ready && !quickTunnelStarted) return;
 
-  // Wait for cloudflared URL
-  if (readCloudflaredState(pidDir, processControl).kind === "running") {
+  // Wait for cloudflared URL within the existing startup budget.
+  const initialPollState = readCloudflaredState(pidDir, processControl);
+  if (initialPollState.kind === "running") {
     info("Waiting for tunnel URL...");
-    for (let i = 0; i < 15; i++) {
+    for (let i = 0; i < QUICK_TUNNEL_STARTUP_WAIT_SECONDS; i++) {
+      const pollState = i === 0 ? initialPollState : readCloudflaredState(pidDir, processControl);
+      if (pollState.kind !== "running") {
+        // Confirm exit under the lifecycle lock so a concurrent replacement swap
+        // cannot be mistaken for an exited child.
+        const settledState = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () =>
+          readCloudflaredState(pidDir, processControl),
+        );
+        if (settledState.kind !== "running") {
+          break;
+        }
+      }
       if (getTunnelUrl(pidDir, dashboardPort)) {
         break;
       }
@@ -1715,6 +1823,92 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
       throw new Error(
         "The new named cloudflared tunnel did not log its ingress route; its dashboard target is unconfirmed.",
       );
+    }
+  }
+
+  if (!tunnelToken && cloudflaredAvailable) {
+    const formatDetail = (detail: string): string => (detail ? `: ${detail}` : ".");
+    const readyState = readCloudflaredState(pidDir, processControl);
+    const readyUrl = readyState.kind === "running" ? getTunnelUrl(pidDir, dashboardPort) : "";
+
+    if (!readyUrl) {
+      const failure = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () => {
+        const current = readCloudflaredState(pidDir, processControl);
+        if (current.kind === "running") {
+          if (getTunnelUrl(pidDir, dashboardPort)) {
+            return { kind: "ready" as const };
+          }
+          if (!quickTunnelStarted) {
+            return {
+              kind: "reused-no-url" as const,
+              pid: current.pid,
+              detail: summarizeCloudflaredFailureLog(pidDir),
+            };
+          }
+          if (quickTunnelPid !== null && current.pid !== quickTunnelPid) {
+            return {
+              kind: "superseded" as const,
+              pid: current.pid,
+              detail: summarizeCloudflaredFailureLog(pidDir),
+            };
+          }
+          const detail = summarizeCloudflaredFailureLog(pidDir);
+          const stopped = stopService(pidDir, "cloudflared", processControl);
+          return {
+            kind: stopped ? ("timeout-stopped" as const) : ("timeout-unconfirmed" as const),
+            pid: current.pid,
+            detail,
+          };
+        }
+
+        const detail = summarizeCloudflaredFailureLog(pidDir);
+        if (
+          quickTunnelStarted &&
+          quickTunnelPid !== null &&
+          current.kind === "stale-pid-process" &&
+          current.pid === quickTunnelPid
+        ) {
+          removePid(pidDir, "cloudflared");
+          removeCloudflaredDashboardPort(pidDir);
+          return { kind: "exited" as const, pid: quickTunnelPid, detail };
+        }
+        if (current.kind === "unverified-pid-process") {
+          return { kind: "unverified" as const, pid: current.pid, detail };
+        }
+        return { kind: "exited" as const, pid: quickTunnelPid, detail };
+      });
+
+      if (failure.kind === "timeout-unconfirmed") {
+        throw new Error(
+          `Quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s and could not be confirmed stopped; its state was retained${formatDetail(failure.detail)}`,
+        );
+      }
+      if (failure.kind === "timeout-stopped") {
+        throw new Error(
+          `Quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s${formatDetail(failure.detail)}`,
+        );
+      }
+      if (failure.kind === "superseded") {
+        throw new Error(
+          `The new quick cloudflared tunnel was replaced during startup validation (active PID ${String(failure.pid)}); the replacement was left running${formatDetail(failure.detail)}`,
+        );
+      }
+      if (failure.kind === "reused-no-url") {
+        throw new Error(
+          `Existing quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s${formatDetail(failure.detail)}`,
+        );
+      }
+      if (failure.kind === "unverified") {
+        throw new Error(
+          `Quick cloudflared tunnel did not publish a public URL and process identity is unavailable for PID ${String(failure.pid)}; its state was retained${formatDetail(failure.detail)}`,
+        );
+      }
+      if (failure.kind === "exited") {
+        const pidNote = failure.pid !== null ? ` (PID ${String(failure.pid)})` : "";
+        throw new Error(
+          `Quick cloudflared tunnel${pidNote} exited before publishing a public URL${formatDetail(failure.detail)}`,
+        );
+      }
     }
   }
 

@@ -129,6 +129,10 @@ function isCloudflareTransientText(text: string): boolean {
   );
 }
 
+function isCloudflaredRegistrationParseFailure(text: string): boolean {
+  return /failed to parse quick Tunnel ID\b/i.test(text);
+}
+
 function isCloudflareTransientHttpCode(code: string): boolean {
   return ["000", "502", "503", "504"].includes(code);
 }
@@ -167,7 +171,13 @@ function readCloudflaredLog(): string {
 export function classifyCloudflaredLog(
   logRoot = resolveTunnelLifecycleStateDir(),
   sandboxName = SANDBOX_NAME,
-): "nemoclaw_no_spawn" | "nemoclaw_capture_bug" | "nemoclaw_local" | "cloudflare" | "unknown" {
+):
+  | "nemoclaw_no_spawn"
+  | "nemoclaw_capture_bug"
+  | "nemoclaw_local"
+  | "cloudflare"
+  | "cloudflared_registration"
+  | "unknown" {
   const logPath = getCloudflaredLogPath(logRoot, sandboxName);
   if (!logPath) return "nemoclaw_no_spawn";
   const log = fs.readFileSync(logPath, "utf8");
@@ -180,6 +190,7 @@ export function classifyCloudflaredLog(
     return "nemoclaw_local";
   }
   if (isCloudflareTransientText(log)) return "cloudflare";
+  if (isCloudflaredRegistrationParseFailure(log)) return "cloudflared_registration";
   return "unknown";
 }
 
@@ -293,9 +304,15 @@ export async function waitForTunnelLifecycleReady(
   stateRoot = resolveTunnelLifecycleStateDir(),
 ): Promise<{ tunnelUrl: string; pid: number; command: ShellProbeResult }> {
   let pid = Number.NaN;
+  let pidFilePresent = false;
   try {
-    pid = Number(fs.readFileSync(getCloudflaredPidPath(stateRoot), "utf8").trim());
-  } catch {
+    const rawPid = fs.readFileSync(getCloudflaredPidPath(stateRoot), "utf8").trim();
+    pidFilePresent = true;
+    pid = Number(rawPid);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") {
+      pidFilePresent = true;
+    }
     // Retain missing PID evidence through the same failure path as an exited child.
   }
   const validPid = Number.isSafeInteger(pid) && pid > 0;
@@ -376,27 +393,49 @@ export async function waitForTunnelLifecycleReady(
       timeoutMs: COMMAND_TIMEOUT_MS,
     }),
   );
-  if (
-    start.exitCode !== null &&
-    !start.timedOut &&
-    start.signal === null &&
-    validPid &&
+  const startText = resultText(start);
+  const startCompletedNonZero =
+    start.exitCode !== null && start.exitCode !== 0 && !start.timedOut && start.signal === null;
+  const startReportedTunnelLaunch =
+    /cloudflared started \(PID \d+\)|Quick cloudflared tunnel \(PID \d+\)/i.test(startText);
+  const cleanRollbackWithoutPid =
+    startCompletedNonZero && !pidFilePresent && startReportedTunnelLaunch;
+  const cleanLocalFailureState =
+    startCompletedNonZero &&
     !wrongTarget &&
-    processExited &&
     statusStopped &&
-    (classification === "cloudflare" ||
-      (classification === "unknown" &&
-        start.exitCode !== 0 &&
-        isCloudflareTransientText(resultText(start))))
-  ) {
+    ((validPid && processExited) || cleanRollbackWithoutPid);
+  const matchedCloudflareTransient =
+    classification === "cloudflare" ||
+    (classification === "unknown" && isCloudflareTransientText(startText));
+  const matchedRegistrationFailure =
+    classification === "cloudflared_registration" ||
+    (classification === "unknown" && isCloudflaredRegistrationParseFailure(startText));
+
+  if (cleanLocalFailureState && matchedCloudflareTransient) {
     skip(`[Cloudflare fault] Quick-tunnel registration failed during tunnel ${stage}.`);
   }
-
+  let label = "[NemoClaw fault]";
   let reason: string;
-  if (wrongTarget) {
+  if (cleanLocalFailureState && matchedRegistrationFailure) {
+    const detail =
+      startText ||
+      log
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .at(-1) ||
+      "no detail";
+    label = "[Cloudflared registration failure]";
+    reason = `Quick-tunnel registration failed during tunnel ${stage} (exit ${String(start.exitCode)}); upstream response, service, or cloudflared client parsing cause is unconfirmed: ${detail}`;
+  } else if (cleanLocalFailureState && classification === "unknown") {
+    const detail = startText || (status ? resultText(status) : "unavailable");
+    label = "[Unresolved tunnel failure]";
+    reason = `tunnel ${stage} failed with exit ${String(start.exitCode)} and an unclassified cloudflared failure; cause is unresolved: ${detail}`;
+  } else if (wrongTarget) {
     reason = `cloudflared PID ${String(pid)} does not target the registered dashboard port ${LOCAL_DASHBOARD_PORT}`;
   } else if (start.exitCode !== 0) {
-    reason = `tunnel ${stage} failed with exit ${start.exitCode ?? "unknown"}: ${resultText(start)}`;
+    reason = `tunnel ${stage} failed with exit ${start.exitCode ?? "unknown"}: ${startText}`;
   } else if (classification === "nemoclaw_capture_bug" && targetMatches) {
     reason =
       "cloudflared.log has a trycloudflare URL but tunnel status did not confirm its PID and URL";
@@ -405,7 +444,7 @@ export async function waitForTunnelLifecycleReady(
   } else {
     reason = `tunnel ${stage} did not confirm a live process and public URL; exit ${start.exitCode ?? "unknown"}; classification ${classification}; status: ${status ? resultText(status) : "unavailable"}`;
   }
-  throw new Error(`[NemoClaw fault] ${reason}`);
+  throw new Error(`${label} ${reason}`);
 }
 
 export async function runTunnelLifecycleContract({
