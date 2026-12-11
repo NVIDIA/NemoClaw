@@ -90,7 +90,7 @@ function startReadinessExitFixture(recover: boolean) {
     { mode: 0o755 },
   );
   const observation = progressProbe();
-  let cleanup: (() => Promise<unknown>) | undefined;
+  let cleanup: (() => void | Promise<void>) | undefined;
   const pending = startPublicMcpHttpsTunnel({
     cloudflaredBin: executable,
     curlBin: executable,
