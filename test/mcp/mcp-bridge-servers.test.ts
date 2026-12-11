@@ -14,6 +14,7 @@ import { MCP_BRIDGE_ALLOWED_METHODS } from "../../src/lib/actions/sandbox/mcp-br
 import { startTestProgress } from "../e2e/fixtures/progress.ts";
 import {
   buildCloudflaredQuickTunnelArgs,
+  createQuickTunnelDiagnostics,
   FAKE_MCP_STATUS_RESULT_TOKEN,
   HERMES_DEFERRED_TOOL_SEARCH_MISS,
   parseTryCloudflareOrigin,
@@ -147,6 +148,10 @@ describe("authenticated MCP live fixtures", () => {
         "#!/bin/sh",
         '[ -z "${MCP_TUNNEL_MUST_NOT_LEAK:-}" ] || exit 9',
         '[ -z "${OPENSHELL_OIDC_CLIENT_SECRET:-}" ] || exit 10',
+        `if [ ! -f '${directory}/started' ]; then`,
+        `  touch '${directory}/started'`,
+        "  printf '%s' 'failed to parse quick Tunnel ID' >&2; exit 1",
+        "fi",
         "printf '%s\\n' 'https://fixture-cleanup-123.trycloudflare.com' >&2",
         "trap 'exit 0' TERM INT",
         "while :; do sleep 1; done",
@@ -218,6 +223,14 @@ describe("authenticated MCP live fixtures", () => {
       expect(observation.lines).toEqual(
         expect.arrayContaining([
           expect.stringContaining("event: cloudflared quick tunnel attempt 1 started"),
+          expect.stringContaining(
+            "quick tunnel 1 failed: phase=url-discovery, code=1, signal=null",
+          ),
+          expect.stringContaining("quick tunnel 1: registration-id-invalid"),
+          expect.stringContaining(
+            "quick tunnel 1: cloudflared exited before readiness (code=1, signal=null)",
+          ),
+          expect.stringContaining("event: cloudflared quick tunnel attempt 2 started"),
         ]),
       );
       progress.stop();
@@ -307,6 +320,25 @@ describe("authenticated MCP live fixtures", () => {
     }
   });
 
+  it.each([
+    ["failed to request quick Tunnel", "registration-request-failed"],
+    ["failed to read quick-tunnel response", "registration-response-read-failed"],
+    ["failed to unmarshal quick Tunnel", "registration-response-invalid-json"],
+    ["failed to parse quick Tunnel ID", "registration-id-invalid"],
+  ])("classifies split %s without retaining child output (#15276)", (phrase, category) => {
+    const diagnostic = createQuickTunnelDiagnostics();
+    const boundary = Math.floor(phrase.length / 2);
+    diagnostic.inspect(`https://user:password@proxy.invalid/ ${phrase.slice(0, boundary)}`);
+    diagnostic.inspect(`${phrase.slice(boundary)} token=secret-value`);
+    expect(diagnostic.categories()).toEqual([category]);
+    diagnostic.inspect("x".repeat(128 * 1024));
+    diagnostic.inspect(phrase);
+    expect(diagnostic.categories()).toEqual([category]);
+    const unknown = createQuickTunnelDiagnostics();
+    unknown.inspect("invalid UUID length: 0 password=do-not-print");
+    expect(unknown.categories()).toEqual([]);
+  });
+
   it("omits failed cloudflared child output from diagnostics", async () => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-cloudflared-redaction-"));
     const cloudflared = path.join(directory, "cloudflared");
@@ -325,6 +357,14 @@ describe("authenticated MCP live fixtures", () => {
       cloudflared,
       [
         "#!/bin/sh",
+        `count_file='${directory}/count'`,
+        'count=$(cat "$count_file" 2>/dev/null || echo 0)',
+        'count=$((count + 1)); echo "$count" >"$count_file"',
+        'case "$count" in',
+        "1) printf '%s' 'failed to request quick Tunnel' >&2 ;;",
+        "2) printf '%s\\n' 'https://secret-endpoint.trycloudflare.com' 'failed to unmarshal quick Tunnel' >&2 ;;",
+        "3) printf '%s' 'failed to parse quick Tunnel ID' >&2 ;;",
+        "esac",
         `printf '%s' '${boundaryUrl}' >&2`,
         `dd if=/dev/zero bs=${boundaryPaddingBytes} count=1 2>/dev/null | tr '\\000' x >&2`,
         `printf '%s' '${diagnosticSuffix}' >&2`,
@@ -351,6 +391,18 @@ describe("authenticated MCP live fixtures", () => {
       expect(failure).toBeInstanceOf(Error);
       const message = failure instanceof Error ? failure.message : String(failure);
       expect(message).toContain("cloudflared child output omitted from diagnostics");
+      expect(message).toContain(
+        "attempt 1 failed (phase=url-discovery, code=1, signal=null, categories=registration-request-failed)",
+      );
+      expect(message).toContain(
+        "attempt 2 failed (phase=readiness, code=1, signal=null, categories=registration-response-invalid-json)",
+      );
+      expect(message).toContain(
+        "attempt 3 failed (phase=url-discovery, code=1, signal=null, categories=registration-id-invalid)",
+      );
+      expect(message.length).toBeLessThan(2000);
+      expect(fs.readFileSync(path.join(directory, "count"), "utf8").trim()).toBe("3");
+      expect(message).not.toContain("secret-endpoint.trycloudflare.com");
       expect(message).not.toContain("boundary-proxy.example.test:9443");
       expect(message).not.toContain("proxy.example.test:8443");
       expect(message).not.toContain("socks.example.test:1080");
