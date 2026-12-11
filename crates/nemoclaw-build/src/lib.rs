@@ -19,6 +19,7 @@ pub mod release_assessment;
 #[cfg(feature = "sdk")]
 pub mod release_notes;
 pub mod release_pins;
+pub mod release_remediation;
 pub mod scenarios;
 #[cfg(feature = "sdk")]
 pub mod schema;
