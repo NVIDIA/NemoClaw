@@ -395,10 +395,20 @@ impl Engine {
                 .as_deref()
                 .filter(|id| !id.is_empty())
                 .ok_or(ObservationError::Incomplete)?;
+            let data_path =
+                if spec.compute_driver == ComputeDriver::Podman
+                    && container.mounts.iter().flatten().any(|mount| {
+                        mount.destination.as_deref() == Some(volume.mountpoint.as_str())
+                    })
+                {
+                    &volume.mountpoint
+                } else {
+                    GATEWAY_DATA_PATH
+                };
             verify_container(
                 spec,
                 &container,
-                GATEWAY_DATA_PATH,
+                data_path,
                 image_config.env.as_deref(),
                 image_id,
             )?;

@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     Error, ObservationError,
+    config::ComputeDriver,
     docker::{Engine, remote},
 };
 use bollard::{
@@ -64,6 +65,11 @@ impl Engine {
             }
             let volume = volume.ok_or(ObservationError::Incomplete)?;
             verify_volume(spec, &volume, self.info().await?.docker_root_dir.as_deref())?;
+            let data_path = if spec.compute_driver == ComputeDriver::Podman {
+                &volume.mountpoint
+            } else {
+                GATEWAY_DATA_PATH
+            };
             let created = self
                 .api
                 .create_container(
@@ -71,7 +77,7 @@ impl Engine {
                         name: Some(spec.name.clone()),
                         ..Default::default()
                     }),
-                    spec.container(GATEWAY_DATA_PATH)?,
+                    spec.container(data_path)?,
                 )
                 .await
                 .map_err(|error| remote(&error))?;
