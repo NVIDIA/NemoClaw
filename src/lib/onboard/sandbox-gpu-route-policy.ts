@@ -3,11 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 
-import {
-  canFallbackToDockerGpuCompatibility,
-  type DockerGpuRoutePlan,
-  initialDockerGpuRoute,
-} from "./docker-gpu-route";
+import { type DockerGpuRoutePlan, initialDockerGpuRoute } from "./docker-gpu-route";
 import type { InitialSandboxPolicy } from "./initial-policy";
 
 const PROC_PATH = "/proc";
@@ -162,12 +158,7 @@ export function isOpenShellGpuBaselineEnrichment(
   return true;
 }
 
-/**
- * Materialize narrow native and compatibility fallback policies before sandbox-create side
- * effects. `preparePolicy` may create secure temporary files; every successful result carries its
- * cleanup, this function combines both cleanups, and a failed second materialization immediately
- * cleans the first. No provider, registry, gateway, or sandbox mutation occurs here.
- */
+/** Materialize only the native GPU policy before sandbox creation. */
 export function prepareSandboxGpuRoutePolicies(
   basePolicyPath: string,
   activeMessagingChannels: string[],
@@ -175,37 +166,12 @@ export function prepareSandboxGpuRoutePolicies(
   gpuRoutePlan: DockerGpuRoutePlan,
   preparePolicy: PrepareInitialSandboxCreatePolicy,
 ): SandboxGpuRoutePolicies {
-  const initialCompatibility = initialDockerGpuRoute(gpuRoutePlan) === "compatibility";
-  const initialSandboxPolicy = preparePolicy(basePolicyPath, activeMessagingChannels, {
-    ...options,
-    dockerGpuPatch: initialCompatibility,
-  });
-  let compatibilityPolicy: InitialSandboxPolicy | null = null;
-  try {
-    if (canFallbackToDockerGpuCompatibility(gpuRoutePlan)) {
-      compatibilityPolicy = preparePolicy(basePolicyPath, activeMessagingChannels, {
-        ...options,
-        dockerGpuPatch: true,
-      });
-    }
-  } catch (error) {
-    initialSandboxPolicy.cleanup?.();
-    throw error;
-  }
-
-  const cleanupFns = [initialSandboxPolicy.cleanup, compatibilityPolicy?.cleanup].filter(
-    (cleanup): cleanup is () => boolean => Boolean(cleanup),
-  );
+  initialDockerGpuRoute(gpuRoutePlan);
   return {
-    initialSandboxPolicy: {
-      ...initialSandboxPolicy,
-      cleanup:
-        cleanupFns.length > 0
-          ? () => cleanupFns.map((cleanup) => cleanup()).every(Boolean)
-          : undefined,
-    },
-    compatibilityPolicyPath: initialCompatibility
-      ? initialSandboxPolicy.policyPath
-      : (compatibilityPolicy?.policyPath ?? null),
+    initialSandboxPolicy: preparePolicy(basePolicyPath, activeMessagingChannels, {
+      ...options,
+      dockerGpuPatch: false,
+    }),
+    compatibilityPolicyPath: null,
   };
 }

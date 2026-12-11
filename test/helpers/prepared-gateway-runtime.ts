@@ -3,7 +3,36 @@
 
 import assert from "node:assert/strict";
 
+// Historical runtime fixtures must retain their independently trusted operational bytes.
+export function selectHistoricalGatewayDriverDiscovery(source: string): string {
+  const start = source.indexOf("  function resolveOpenShellComputeDriverBinary(");
+  if (start === -1) {
+    assert.ok(
+      !source.includes("resolveOpenShellComputeDriverBinary") &&
+        !source.includes("resolveCurrentOpenShellComputePlan"),
+      "historical source must not contain partial driver discovery",
+    );
+    return source;
+  }
+  const end = source.indexOf("  function getOpenShellDockerSupervisorImage(", start);
+  assert.ok(start !== -1 && end > start, "historical driver discovery boundaries");
+  const withoutResolver = source.slice(0, start) + source.slice(end);
+  const currentImport = `import {
+  isPortableExperimentalProfile,
+  resolveCurrentOpenShellComputePlan,
+} from "./docker-driver-platform";`;
+  assert.ok(withoutResolver.includes(currentImport), "historical driver import boundary");
+  return withoutResolver
+    .replace(
+      currentImport,
+      'import { isPortableExperimentalProfile } from "./docker-driver-platform";',
+    )
+    .replace("  resolveOpenShellComputeDriverBinary(driverName?: string): string | null;\n", "")
+    .replace("    resolveOpenShellComputeDriverBinary,\n", "");
+}
+
 export function selectHistoricalGatewayProcessReader(source: string): string {
+  source = selectHistoricalGatewayDriverDiscovery(source);
   const currentImport = 'import { readGatewayProcEntry } from "./gateway/process-proc-entry";\n';
   const currentReader =
     '  function readProcessExe(pid: number): string | null {\n    return readGatewayProcEntry(pid, "exe");\n  }';

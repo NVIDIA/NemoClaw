@@ -4,7 +4,7 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough, Readable, Writable } from "node:stream";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HERMES_LIFECYCLE_DEFINITION } from "../../domain/lifecycle/hermes-definition";
 import { TempSshConfigCleanupError } from "../../sandbox/temp-ssh-config";
@@ -16,16 +16,24 @@ import {
 } from "./hermes-acp-ssh-cli";
 
 function sshConfig(gatewayName = "nemoclaw"): string {
+  const knownHosts = `/home/acp-test/.config/openshell/known_hosts/${gatewayName}/openshell-alpha.default`;
   return [
     "Host openshell-alpha.default",
     "  User sandbox",
-    "  StrictHostKeyChecking no",
-    "  UserKnownHostsFile /dev/null",
+    "  StrictHostKeyChecking yes",
+    `  UserKnownHostsFile "${knownHosts}"`,
     "  GlobalKnownHostsFile /dev/null",
+    "  HostKeyAlias openshell-alpha.default",
+    "  HostKeyAlgorithms ssh-ed25519",
+    "  VerifyHostKeyDNS no",
+    "  UpdateHostKeys no",
+    "  ControlMaster no",
+    "  ControlPath none",
+    "  ControlPersist no",
     "  LogLevel ERROR",
     "  ServerAliveInterval 15",
     "  ServerAliveCountMax 3",
-    `  ProxyCommand /usr/bin/openshell ssh-proxy --gateway-name ${gatewayName} --name alpha --workspace default`,
+    `  ProxyCommand /usr/bin/openshell ssh-proxy --gateway-name ${gatewayName} --name alpha --workspace default --known-hosts ${knownHosts}`,
     "",
   ].join("\n");
 }
@@ -142,7 +150,7 @@ function harness(
     captureOpenShell,
     createTempConfig,
     createSessionStatusNonce: () => SESSION_STATUS_NONCE,
-    openshellVersion: vi.fn(() => "0.0.116"),
+    openshellVersion: vi.fn(() => "0.1.12"),
     platform: "linux",
     resolveOpenshell: () => "/usr/bin/openshell",
     spawnSsh,
@@ -177,6 +185,11 @@ function streams(input: Readable = Readable.from([])) {
 }
 
 describe("CLI Hermes ACP SSH transport", () => {
+  beforeEach(() => {
+    vi.stubEnv("HOME", "/home/acp-test");
+    vi.stubEnv("XDG_CONFIG_HOME", undefined);
+  });
+
   afterEach(() => {
     vi.unstubAllEnvs();
   });
@@ -258,29 +271,77 @@ describe("CLI Hermes ACP SSH transport", () => {
     expect(options.env).not.toHaveProperty("SSH_AUTH_SOCK");
   });
 
-  it("rejects an untrusted SSH proxy command before writing a configuration or starting SSH (#10947)", async () => {
+  it("accepts the upstream host pin under a quoted XDG configuration path", async () => {
+    vi.stubEnv("XDG_CONFIG_HOME", "/tmp/acp config%/o'brien");
+    const pin = "/tmp/acp config%%/o'brien/openshell/known_hosts/nemoclaw/openshell-alpha.default";
+    const config = sshConfig()
+      .replace(
+        'UserKnownHostsFile "/home/acp-test/.config/openshell/known_hosts/nemoclaw/openshell-alpha.default"',
+        `UserKnownHostsFile "${pin}"`,
+      )
+      .replace(
+        "--known-hosts /home/acp-test/.config/openshell/known_hosts/nemoclaw/openshell-alpha.default",
+        `--known-hosts '/tmp/acp config%%/o'"'"'brien/openshell/known_hosts/nemoclaw/openshell-alpha.default'`,
+      );
     const captureOpenShell = vi.fn((args: string[]) => ({
       status: 0,
-      output: args.includes("ssh-config")
-        ? sshConfig().replace(
-            "/usr/bin/openshell ssh-proxy --gateway-name nemoclaw --name alpha --workspace default",
-            "/bin/sh -c 'touch /tmp/not-allowed'",
-          )
-        : "sandbox ready",
+      output: args.includes("ssh-config") ? config : "sandbox ready",
     }));
-    const fixture = harness([], { captureOpenShell });
-    const io = streams();
+    const session = fakeChild((child) => finishSession(child, 0));
+    const fixture = harness([probeChild(), session], { captureOpenShell });
 
     const result = await fixture.transport.run({
       gatewayName: "nemoclaw",
       sandboxName: "alpha",
-      streams: io.value,
+      streams: streams().value,
     });
 
-    expect(result).toMatchObject({ kind: "failed", error: { kind: "transport" } });
-    expect(fixture.createTempConfig).not.toHaveBeenCalled();
-    expect(fixture.spawnSsh).not.toHaveBeenCalled();
+    expect(result).toEqual({ kind: "completed", exitCode: 0 });
+    expect(fixture.createTempConfig).toHaveBeenCalledWith(config, expect.any(String));
   });
+
+  it.each([
+    ["an untrusted proxy", "/usr/bin/openshell ssh-proxy", "/bin/sh -c 'touch /tmp/not-allowed'"],
+    ["disabled host verification", "StrictHostKeyChecking yes", "StrictHostKeyChecking no"],
+    [
+      "a missing host pin",
+      'UserKnownHostsFile "/home/acp-test/.config/openshell/known_hosts/nemoclaw/openshell-alpha.default"',
+      "UserKnownHostsFile /dev/null",
+    ],
+    [
+      "another sandbox alias",
+      "HostKeyAlias openshell-alpha.default",
+      "HostKeyAlias openshell-other.default",
+    ],
+    ["connection sharing", "ControlMaster no", "ControlMaster auto"],
+    [
+      "another proxy pin",
+      "--known-hosts /home/acp-test/.config/openshell/known_hosts/nemoclaw/openshell-alpha.default",
+      "--known-hosts /tmp/foreign-pin",
+    ],
+  ])(
+    "rejects %s before writing a configuration or starting SSH (#10947)",
+    async (_label, original, replacement) => {
+      const captureOpenShell = vi.fn((args: string[]) => ({
+        status: 0,
+        output: args.includes("ssh-config")
+          ? sshConfig().replace(original, replacement)
+          : "sandbox ready",
+      }));
+      const fixture = harness([], { captureOpenShell });
+      const io = streams();
+
+      const result = await fixture.transport.run({
+        gatewayName: "nemoclaw",
+        sandboxName: "alpha",
+        streams: io.value,
+      });
+
+      expect(result).toMatchObject({ kind: "failed", error: { kind: "transport" } });
+      expect(fixture.createTempConfig).not.toHaveBeenCalled();
+      expect(fixture.spawnSsh).not.toHaveBeenCalled();
+    },
+  );
 
   it("preserves a remote nonzero status while reducing remote diagnostics", async () => {
     const session = fakeChild((child) => {
@@ -597,6 +658,7 @@ describe("CLI Hermes ACP SSH transport", () => {
   it.each([
     ["native Windows", { platform: "win32" as const }],
     ["a different OpenShell version", { openshellVersion: vi.fn(() => "0.0.105") }],
+    ["the frozen headless API version", { openshellVersion: vi.fn(() => "0.1.5") }],
   ])("rejects %s before preparing SSH", async (_label, overrides) => {
     const fixture = harness([], overrides);
     const io = streams();

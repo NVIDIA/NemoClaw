@@ -84,7 +84,7 @@ cp "$FIXTURE_ROOT/\u0024{url##*/}" "$output"
 }
 
 describe("installer release origins", () => {
-  it.each(["0.0.116", "0.1.9", "0.1.10", "0.1.11"])(
+  it.each(["0.0.116", "0.1.9", "0.1.10", "0.1.12"])(
     "checks manifests and formula at the official %s origin",
     (version) => {
       const repository = openShellReleaseOrigins(version).repository;
@@ -101,10 +101,10 @@ describe("installer release origins", () => {
   );
 
   it("uses the trusted parser's emitted origin for every release download", () => {
-    const result = checkOrigins("0.1.11", "reviewed-next/OpenShell");
+    const result = checkOrigins("0.1.12", "reviewed-next/OpenShell");
     expect(result.status, result.stderr + result.stdout).toBe(0);
     expect(result.downloads).toHaveLength(4);
-    const base = "https://github.com/reviewed-next/OpenShell/releases/download/v0.1.11";
+    const base = "https://github.com/reviewed-next/OpenShell/releases/download/v0.1.12";
     expect(result.downloads).toEqual([
       `${base}/openshell-checksums-sha256.txt`,
       `${base}/openshell-gateway-checksums-sha256.txt`,
@@ -119,7 +119,7 @@ describe("installer release origins", () => {
     "ai-openshell/openshell?query",
     "ai-openshell/openshell#fragment",
   ])("rejects malformed parser formula URLs: %s", (repository) => {
-    const result = checkOrigins("0.1.11", repository);
+    const result = checkOrigins("0.1.12", repository);
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("invalid OpenShell formula record");
   });
@@ -128,8 +128,8 @@ describe("installer release origins", () => {
     ["0.1.10", "NVIDIA/OpenShell"],
     ["0.1.9", "ai-openshell/openshell"],
     ["0.1.10", "other/openshell"],
-    ["0.1.11", "NVIDIA/OpenShell"],
-    ["0.1.11", "other/openshell"],
+    ["0.1.12", "NVIDIA/OpenShell"],
+    ["0.1.12", "other/openshell"],
   ])("rejects a formula from the wrong %s origin %s", (version, repository) => {
     const release = structuredClone(readOpenShellTrustRegistry().releases[0]!);
     release.version = version;

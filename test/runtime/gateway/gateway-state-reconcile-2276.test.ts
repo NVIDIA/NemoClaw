@@ -22,7 +22,7 @@ import { testTimeout } from "../../helpers/timeouts";
 
 const TIMEOUT_MS = testTimeout(60_000);
 const SANDBOX_NAME = "my-assistant";
-const OPENSHELL_FIXTURE_VERSION = "0.0.116";
+const OPENSHELL_FIXTURE_VERSION = "0.1.12";
 
 // Output fixtures that mirror real OpenShell CLI output.
 const gatewayListNemoclaw = (gatewayName: string, port: number) =>
@@ -81,7 +81,13 @@ function writeDefaultRegistry(gatewayName: string, gatewayPort: number) {
         [SANDBOX_NAME]: {
           name: SANDBOX_NAME,
           model: "nvidia/nemotron-3-super-120b-a12b",
-          provider: "nvidia-nim",
+          provider: "nvidia-prod",
+          nativeNvidiaProviderAttachment: {
+            schemaVersion: 1,
+            providerName: "nemoclaw-nvidia-prod-v1",
+            profileId: "nemoclaw-nvidia-inference-v1",
+            providerId: "11111111-2222-4333-8444-555555555555",
+          },
           gpuEnabled: false,
           sandboxGpuMode: "0",
           gatewayName,
@@ -101,7 +107,7 @@ function writeDefaultSession(gatewayName: string) {
     JSON.stringify({
       version: 1,
       sandboxName: SANDBOX_NAME,
-      provider: "nvidia-nim",
+      provider: "nvidia-prod",
       metadata: { gatewayName, fromDockerfile: null },
     }),
     { mode: 0o600 },
@@ -181,17 +187,17 @@ if (args[0] === "sandbox" && args[1] === "list") {
 }
 
 if (args[0] === "inference" && args[1] === "get") {
-  process.stdout.write("Gateway inference:\\n  Provider: nvidia-nim\\n  Model: nvidia/nemotron-3-super-120b-a12b\\n");
+  process.stdout.write("Gateway inference:\\n  Provider: nemoclaw-nvidia-prod-v1\\n  Model: nvidia/nemotron-3-super-120b-a12b\\n");
   process.exit(0);
 }
 
 if (args[0] === "provider" && args[1] === "get") {
-  process.stdout.write("Name: nvidia-nim\\nType: nvidia\\nCredential keys: NVIDIA_INFERENCE_API_KEY\\nConfig keys: <none>\\n");
+  process.stdout.write("Name: nemoclaw-nvidia-prod-v1\\nType: nemoclaw-nvidia-inference-v1\\nCredential keys: NVIDIA_INFERENCE_API_KEY\\nConfig keys: <none>\\nId: 11111111-2222-4333-8444-555555555555\\nResource version: 1\\n");
   process.exit(0);
 }
 
 if (args[0] === "provider" && args[1] === "list") {
-  process.stdout.write('[{"name":"nvidia-nim","credential_keys":["NVIDIA_INFERENCE_API_KEY"]}]\\n');
+  process.stdout.write('{"providers":[{"name":"nemoclaw-nvidia-prod-v1","id":"11111111-2222-4333-8444-555555555555","credential_keys":["NVIDIA_INFERENCE_API_KEY"]}],"next_page_token":""}\\n');
   process.exit(0);
 }
 
@@ -204,7 +210,13 @@ if (args.includes("forward") && args.includes("list")) {
 process.exit(0);
 `;
   fs.writeFileSync(openshellPath, stub, { mode: 0o755 });
-  for (const component of ["openshell-gateway", "openshell-sandbox"]) {
+  for (const component of [
+    "openshell-gateway",
+    "openshell-sandbox",
+    "openshell-driver-docker",
+    "openshell-driver-podman",
+    "openshell-driver-vm",
+  ]) {
     fs.writeFileSync(
       path.join(homeLocalBin, component),
       `#!${process.execPath}
@@ -294,7 +306,7 @@ if (a[0] === "inspect") {
   const responses = new Map([
     ["{{.State.Running}}", "true\\n"],
     ["{{json .NetworkSettings.Ports}}", JSON.stringify({[gatewayPort + "/tcp"]:[{HostPort:gatewayPort}]}) + "\\n"],
-    ["{{.Config.Image}}", "nvcr.io/nvidia/openshell/cluster:0.0.116\\n"],
+    ["{{.Config.Image}}", "nvcr.io/nvidia/openshell/cluster:0.1.12\\n"],
   ]);
   if (target !== expectedTarget || !responses.has(format)) process.exit(64);
   process.stdout.write(responses.get(format));

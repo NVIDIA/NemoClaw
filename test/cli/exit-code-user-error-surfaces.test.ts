@@ -248,7 +248,14 @@ describe("onboard dashboard-port exhaustion exits non-zero (#5974)", () => {
     // scans the component set for all required capability markers. Keeping
     // those contracts current prevents this fixture from reaching the network
     // installer before it reaches the dashboard-port check.
-    for (const component of ["openshell", "openshell-gateway", "openshell-sandbox"]) {
+    for (const component of [
+      "openshell",
+      "openshell-gateway",
+      "openshell-sandbox",
+      "openshell-driver-docker",
+      "openshell-driver-podman",
+      "openshell-driver-vm",
+    ]) {
       fs.writeFileSync(
         path.join(binDir, component),
         [
@@ -258,7 +265,7 @@ describe("onboard dashboard-port exhaustion exits non-zero (#5974)", () => {
           'if [ "${1:-}" = gateway ] && [ "${2:-}" = info ]; then printf "No gateway metadata found\\n"; exit 1; fi',
           'if [ "${1:-}" = gateway ] && [ "${2:-}" = list ]; then printf "[]\\n"; exit 0; fi',
           'case "${1:-}" in',
-          '  -V|--version) printf "%s 0.0.116\\n" "${0##*/}"; exit 0;;',
+          '  -V|--version) printf "%s 0.1.12\\n" "${0##*/}"; exit 0;;',
           "esac",
           "exit 1",
         ].join("\n"),
@@ -326,6 +333,8 @@ describe("onboard dashboard-port exhaustion exits non-zero (#5974)", () => {
           NEMOCLAW_TEST_NO_SLEEP: "1",
           NEMOCLAW_STATUS_PROBE_TIMEOUT_MS: "2000",
           NEMOCLAW_ACCEPT_THIRD_PARTY_SOFTWARE: "1",
+          // This fixture tests occupied ports without contacting a public DNS resolver.
+          NEMOCLAW_SKIP_HOST_DNS_PREFLIGHT: "1",
           NEMOCLAW_GATEWAY_PORT: String(gatewayPort),
           NEMOCLAW_OPENSHELL_BIN: path.join(binDir, "openshell"),
           NEMOCLAW_OPENSHELL_CHANNEL: "stable",

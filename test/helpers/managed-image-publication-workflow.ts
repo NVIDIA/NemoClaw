@@ -114,3 +114,31 @@ export function managedPromoter(workflow: Workflow): Job {
     "managed-image workflow is missing its aggregate promoter",
   );
 }
+
+export function managedPrBuilder(workflow: Workflow): Job {
+  return required(
+    workflow.jobs?.["pr-build-and-entrypoint"],
+    "managed-image workflow is missing its all-agent PR build and runtime gate",
+  );
+}
+
+export function managedPrReviewedAudit(workflow: Workflow): Job {
+  return required(
+    workflow.jobs?.["pr-reviewed-npm-audit"],
+    "managed-image workflow is missing its PR npm audit",
+  );
+}
+
+export function managedPrActivation(workflow: Workflow): Job {
+  return required(
+    workflow.jobs?.["pr-managed-activation"],
+    "managed-image workflow is missing its exact all-agent PR activation gate",
+  );
+}
+
+export function managedPrPodmanActivation(workflow: Workflow): Job {
+  return required(
+    workflow.jobs?.["pr-managed-podman-activation"],
+    "managed-image workflow is missing its exact rootless Podman activation gate",
+  );
+}

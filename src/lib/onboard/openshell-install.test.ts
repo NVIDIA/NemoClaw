@@ -20,6 +20,7 @@ function makeDeps(overrides: Partial<OpenShellInstallDeps> = {}) {
     isLinuxDockerDriverGatewayEnabled: () => false,
     resolveOpenShellGatewayBinary: () => "/tmp/openshell-gateway",
     resolveOpenShellSandboxBinary: () => "/tmp/openshell-sandbox",
+    resolveOpenShellComputeDriverBinary: () => "/tmp/openshell-driver-docker",
     isOpenshellInstalled: () => true,
     installOpenshell: vi.fn(() => installResult),
     getInstalledOpenshellVersion: () => "0.0.72",
@@ -49,6 +50,24 @@ function makeDeps(overrides: Partial<OpenShellInstallDeps> = {}) {
 }
 
 describe("ensureOpenshellForOnboard", () => {
+  it("directs a failed install to the current OpenShell release repository", () => {
+    const afterSuccessfulInstall = vi.fn();
+    const deps = makeDeps({
+      isOpenshellInstalled: () => false,
+      installOpenshell: () => ({
+        installed: false,
+        localBin: null,
+        futureShellPathHint: null,
+      }),
+    });
+
+    expect(() => ensureOpenshellForOnboard(deps, { afterSuccessfulInstall })).toThrow("exit 1");
+    expect(deps.error).toHaveBeenCalledWith(
+      "  Install manually: https://github.com/ai-openshell/openshell/releases",
+    );
+    expect(afterSuccessfulInstall).not.toHaveBeenCalled();
+  });
+
   it("binds lazy install dependencies and forwards trusted-owner persistence", () => {
     const installResult: OpenShellInstallResult = {
       installed: true,
@@ -85,6 +104,58 @@ describe("ensureOpenshellForOnboard", () => {
     expect(getInstallDeps).toHaveBeenNthCalledWith(1);
     expect(getInstallDeps).toHaveBeenNthCalledWith(2, exitProcess);
     expect(afterSuccessfulInstall).toHaveBeenCalledWith(persistTrustedGatewayOwner);
+  });
+
+  it.each(["linux", "darwin"] as const)(
+    "reinstalls a partial %s installation before reconciling its gateway owner",
+    (platform) => {
+      const resolveDriver = vi
+        .fn()
+        .mockReturnValueOnce(null)
+        .mockReturnValue("/tmp/openshell-driver-docker");
+      const afterSuccessfulInstall = vi.fn();
+      const deps = makeDeps({
+        platform,
+        getInstalledOpenshellVersion: () => "0.1.12",
+        getBlueprintMinOpenshellVersion: () => "0.1.12",
+        getBlueprintMaxOpenshellVersion: () => "0.1.12",
+        runCaptureOpenshell: () => "openshell 0.1.12",
+        isLinuxDockerDriverGatewayEnabled: () => true,
+        resolveOpenShellComputeDriverBinary: resolveDriver,
+      });
+
+      ensureOpenshellForOnboard(deps, { afterSuccessfulInstall });
+
+      expect(deps.installOpenshell).toHaveBeenCalledOnce();
+      expect(afterSuccessfulInstall).toHaveBeenCalledOnce();
+      expect(resolveDriver).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("stops before gateway-owner reconciliation when reinstall leaves the selected driver missing", () => {
+    const afterSuccessfulInstall = vi.fn();
+    const deps = makeDeps({
+      isLinuxDockerDriverGatewayEnabled: () => true,
+      resolveOpenShellComputeDriverBinary: () => null,
+    });
+
+    expect(() => ensureOpenshellForOnboard(deps, { afterSuccessfulInstall })).toThrow("exit 1");
+    expect(deps.installOpenshell).toHaveBeenCalledOnce();
+    expect(afterSuccessfulInstall).not.toHaveBeenCalled();
+    expect(deps.error).toHaveBeenCalledWith(
+      "  ✗ OpenShell is missing a required gateway, supervisor, or selected compute-driver binary after installation.",
+    );
+  });
+
+  it("reuses a complete selected-driver installation without requiring another driver", () => {
+    const deps = makeDeps({
+      isLinuxDockerDriverGatewayEnabled: () => true,
+      resolveOpenShellComputeDriverBinary: () => "/tmp/openshell-driver-podman",
+    });
+
+    ensureOpenshellForOnboard(deps);
+
+    expect(deps.installOpenshell).not.toHaveBeenCalled();
   });
 
   it("runs trusted post-install reconciliation only after a successful install", () => {
@@ -137,7 +208,7 @@ describe("ensureOpenshellForOnboard", () => {
     );
   });
 
-  it("applies the 0.0.116 floor during final validation when the blueprint omits a minimum", () => {
+  it("applies the 0.1.12 floor during final validation when the blueprint omits a minimum", () => {
     const deps = makeDeps({
       isOpenshellInstalled: () => false,
       getInstalledOpenshellVersion: () => "0.0.81",
@@ -151,22 +222,22 @@ describe("ensureOpenshellForOnboard", () => {
     expect(deps.error).toHaveBeenCalledWith(
       "  \u2717 openshell 0.0.81 is below the minimum required by this NemoClaw release.",
     );
-    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml min_openshell_version: 0.0.116");
+    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml min_openshell_version: 0.1.12");
   });
 
-  it("applies the exact 0.0.116 ceiling when the blueprint omits a maximum", () => {
+  it("applies the exact 0.1.12 ceiling when the blueprint omits a maximum", () => {
     const deps = makeDeps({
-      getInstalledOpenshellVersion: () => "0.0.117",
+      getInstalledOpenshellVersion: () => "0.1.13",
       getBlueprintMinOpenshellVersion: () => null,
       getBlueprintMaxOpenshellVersion: () => null,
-      runCaptureOpenshell: () => "openshell 0.0.117",
+      runCaptureOpenshell: () => "openshell 0.1.13",
     });
 
     expect(() => ensureOpenshellForOnboard(deps)).toThrow("exit 1");
     expect(deps.error).toHaveBeenCalledWith(
-      "  \u2717 openshell 0.0.117 is above the maximum supported by this NemoClaw release.",
+      "  \u2717 openshell 0.1.13 is above the maximum supported by this NemoClaw release.",
     );
-    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml max_openshell_version: 0.0.116");
+    expect(deps.error).toHaveBeenCalledWith("    blueprint.yaml max_openshell_version: 0.1.12");
   });
 
   it("fails closed when the installed version remains unknown after installation", () => {
@@ -181,8 +252,6 @@ describe("ensureOpenshellForOnboard", () => {
     expect(deps.error).toHaveBeenCalledWith(
       "  \u2717 OpenShell version could not be determined after installation.",
     );
-    expect(deps.error).toHaveBeenCalledWith(
-      "    Install exact stable OpenShell 0.0.116 and retry.",
-    );
+    expect(deps.error).toHaveBeenCalledWith("    Install exact stable OpenShell 0.1.12 and retry.");
   });
 });

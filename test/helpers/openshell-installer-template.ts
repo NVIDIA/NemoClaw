@@ -4,8 +4,25 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { v00116Pins, v012Pins } from "./openshell-release-fixtures";
-import { selectHistoricalGatewayProcessReader } from "./prepared-gateway-runtime";
+import { extractInstallerPins } from "../../scripts/checks/extract-installer-pins.mts";
+import { v00116Pins } from "./openshell-release-fixtures";
+import {
+  selectHistoricalGatewayDriverDiscovery,
+  selectHistoricalGatewayProcessReader,
+} from "./prepared-gateway-runtime";
+
+export function npmReplacementFixtureVersion(source: string): string {
+  const versions = new Set(
+    extractInstallerPins(source, {
+      functionName: "openshell_cli_pinned_sha256",
+      sourceLabel: "Brev launchable",
+    }).map((pin) => pin.releaseVersion),
+  );
+  assert.equal(versions.size, 1, "npm replacement fixture must select one OpenShell release");
+  const [version] = versions;
+  assert.ok(version);
+  return version;
+}
 
 /** Stage the verifier and its inert registry for both candidate and separate trusted checkouts. */
 export function copyTrustedInstallerVerifier(repoRoot: string, targetRoot: string): void {
@@ -126,6 +143,168 @@ const MACOS_METHOD_START = `MACOS_INSTALL_METHOD="\${_NEMOCLAW_OPENSHELL_INSTALL
 const MACOS_METHOD_END = "esac\n";
 
 export function installerReleaseTemplate(source: string, version: string): string {
+  if (version === "0.1.12") return source;
+  {
+    const start = source.indexOf("installed_driver_component_path() {");
+    const end = source.indexOf('OPENSHELL_FEATURE_CHECK_ERROR=""', start);
+    assert.ok(start >= 0 && end > start, "historical driver fixture boundaries");
+    source =
+      source.slice(0, start) +
+      'required_driver_bins_present() {\n  local openshell_bin="${1:-$(command -v openshell 2>/dev/null || true)}"\n  local gateway_bin sandbox_bin\n  [ -n "$openshell_bin" ] || return 1\n  gateway_bin="$(installed_component_path "$openshell_bin" openshell-gateway "${NEMOCLAW_OPENSHELL_GATEWAY_BIN:-}")"\n  sandbox_bin="$(selected_sandbox_component_path "$openshell_bin")"\n  case "$OS" in\n    Linux)\n      [ -f "$gateway_bin" ] && [ -x "$gateway_bin" ] \\\n        && [ -f "$sandbox_bin" ] && [ -x "$sandbox_bin" ]\n      ;;\n    Darwin)\n      [ -f "$gateway_bin" ] && [ -x "$gateway_bin" ]\n      ;;\n    *)\n      return 0\n      ;;\n  esac\n}\n\nrequired_driver_bins_installed_in_dir() {\n  local dir="$1"\n  case "$OS" in\n    Linux)\n      [ -x "$dir/openshell-gateway" ] && [ -x "$dir/openshell-sandbox" ]\n      ;;\n    Darwin)\n      [ -x "$dir/openshell-gateway" ]\n      ;;\n    *)\n      return 0\n      ;;\n  esac\n}\n\n' +
+      source.slice(end);
+  }
+  {
+    const start = source.indexOf('case "$OS" in\n  Darwin) DRIVER_TARGET=');
+    const end = source.indexOf('tmpdir="$(mktemp -d)"', start);
+    assert.ok(start >= 0 && end > start, "historical driver fixture boundaries");
+    source = source.slice(0, start) + "" + source.slice(end);
+  }
+  source = source.replace(
+    "    # OpenShell v0.1.12 standalone sandbox binaries.\n    4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f | d258b6f8dda66b40d9a83daeae84c6f86634e61f6d11a45951ffde5ea74d1f86)\n      printf '%s\\n' \"0.1.12\"\n      ;;\n",
+    "",
+  );
+  source = source.replace(
+    '  for driver in docker podman; do\n    install -m 755 "$tmpdir/openshell-driver-$driver" "$dir/openshell-driver-$driver"\n  done\n',
+    "",
+  );
+  source = source.replace(
+    '  for driver in docker podman; do\n    sudo install -m 755 "$tmpdir/openshell-driver-$driver" "$target_dir/openshell-driver-$driver"\n  done\n',
+    "",
+  );
+  source = source.replace(
+    '    openshell-driver-docker-*) expected_member="openshell-driver-docker" ;;\n',
+    "",
+  );
+  source = source.replace(
+    '    openshell-driver-podman-*) expected_member="openshell-driver-podman" ;;\n',
+    "",
+  );
+  source = source.replace(
+    '    openshell-driver-vm-*) expected_member="openshell-driver-vm" ;;\n',
+    "",
+  );
+  source = source.replace(
+    'for asset_name in "${ASSETS[@]}"; do\n  case "$asset_name" in\n    openshell-gateway-*) checksum_file="openshell-gateway-checksums-sha256.txt" ;;\n    openshell-sandbox-*) checksum_file="openshell-sandbox-checksums-sha256.txt" ;;\n    *) checksum_file="openshell-checksums-sha256.txt" ;;\n  esac\n  checksum_line="$(openshell_checksum_line "$tmpdir/$checksum_file" "$asset_name")" \\\n    || fail "OpenShell checksum file $checksum_file does not list $asset_name"',
+    'for i in "${!ASSETS[@]}"; do\n  asset_name="${ASSETS[$i]}"\n  checksum_file="${CHECKSUM_FILES[$i]}"\n  checksum_line="$(openshell_checksum_line "$tmpdir/$checksum_file" "$asset_name")" \\\n    || fail "OpenShell checksum file $checksum_file does not list $asset_name"',
+  );
+  source = source.replace("0.1.9, 0.1.10, and 0.1.12 enforce", "0.1.9, and 0.1.10 enforce");
+  source = source.replace("0.1.10 | 0.1.12)", "0.1.10)");
+  source = source.replace("exact stable OpenShell 0.1.12", "exact stable OpenShell 0.1.10");
+  if (version === "0.1.10") return source;
+  const v0110SandboxBuild = String.raw`    # OpenShell v0.1.10 standalone sandbox binaries.
+    31c58b2d4acadd1fd9b13033522e77b55bd80e00fe51e786579b00d9597a4900 | ccb9ad59659888333bcf9e54aeeaae129ec3d6bacc2850a8036d6ba09e060cdc)
+      printf '%s\n' "0.1.10"
+      ;;
+`;
+  assert.ok(source.includes(v0110SandboxBuild), "OpenShell 0.1.10 sandbox fixture boundary");
+  source = source
+    .replace(v0110SandboxBuild, "")
+    .replaceAll("ai-openshell/openshell", "NVIDIA/OpenShell")
+    .replace(
+      "OpenShell 0.1.2, 0.1.3, 0.1.5, 0.1.7, 0.1.9, and 0.1.10 enforce",
+      "OpenShell 0.1.2, 0.1.3, 0.1.5, 0.1.7, and 0.1.9 enforce",
+    )
+    .replace(
+      "0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9 | 0.1.10)",
+      "0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9)",
+    );
+  if (version === "0.1.9") return source;
+  const v019SandboxBuild = String.raw`    # OpenShell v0.1.9 standalone sandbox binaries.
+    6c3afd40f40922c9c84be19460779c951b61c6c542aaa95e4c2c8a4b0e7f48c4 | \
+      72b5e97099eda1c46f5b0d9a3e2b8d1d922c5a50a7108fb89950bc9d5c3d380f)
+      printf '%s\n' "0.1.9"
+      ;;
+`;
+  assert.ok(source.includes(v019SandboxBuild), "OpenShell 0.1.9 sandbox fixture boundary");
+  source = source
+    .replace(v019SandboxBuild, "")
+    .replace(
+      "OpenShell 0.1.2, 0.1.3, 0.1.5, 0.1.7, and 0.1.9 enforce",
+      "OpenShell 0.1.2, 0.1.3, 0.1.5, and 0.1.7 enforce",
+    )
+    .replace("0.1.2 | 0.1.3 | 0.1.5 | 0.1.7 | 0.1.9)", "0.1.2 | 0.1.3 | 0.1.5 | 0.1.7)");
+  if (version !== "0.1.7") {
+    const v017SandboxBuild = String.raw`    # OpenShell v0.1.7 standalone sandbox binaries.
+    b4ae1d60b238c84e290bcd08a962997e5c36ed04237fa59b09b5799b11363feb | \
+      d13966b032b07d75c917d3fbb7471e608edfdf1f25e9d922e5aa7c779cf6ad21)
+      printf '%s\n' "0.1.7"
+      ;;
+`;
+    assert.ok(source.includes(v017SandboxBuild), "OpenShell 0.1.7 sandbox fixture boundary");
+    source = source
+      .replace(v017SandboxBuild, "")
+      .replace(
+        "OpenShell 0.1.2, 0.1.3, 0.1.5, and 0.1.7 enforce",
+        "OpenShell 0.1.2, 0.1.3, and 0.1.5 enforce",
+      )
+      .replace("0.1.2 | 0.1.3 | 0.1.5 | 0.1.7)", "0.1.2 | 0.1.3 | 0.1.5)");
+  }
+  if (version !== "0.1.5" && version !== "0.1.7") {
+    const v015SandboxBuild = String.raw`    # OpenShell v0.1.5 standalone sandbox binaries.
+    a048b1fd2acd78f44f50a4cf0e02cdefec691656f3941e92c5ec0e09a69990e2 | \
+      65aa2a2afb96e7d1351c1d197ded7a966e20bcad68e18a58a94621a8f23769bc)
+      printf '%s\n' "0.1.5"
+      ;;
+`;
+    assert.ok(source.includes(v015SandboxBuild), "OpenShell 0.1.5 sandbox fixture boundary");
+    source = source
+      .replace(v015SandboxBuild, "")
+      .replace("OpenShell 0.1.2, 0.1.3, and 0.1.5 enforce", "OpenShell 0.1.2 and 0.1.3 enforce")
+      .replace("0.1.2 | 0.1.3 | 0.1.5)", "0.1.2 | 0.1.3)");
+  }
+  // Historical fixtures must retain their reviewed pre-0.1.3 feature gate.
+  if (version !== "0.1.3" && version !== "0.1.5" && version !== "0.1.7") {
+    const v013SandboxBuild = String.raw`    # OpenShell v0.1.3 standalone sandbox binaries.
+    38fe063f19c72680a1bc4b0c343a3ec5b7a5cb087a627faab5b2aefd9d50d094 | \
+      23147b42d31bd0b13e1a9ed7b3834b8e6075836cba0872fffa9e7d481f6dd281)
+      printf '%s\n' "0.1.3"
+      ;;
+`;
+    assert.ok(source.includes(v013SandboxBuild), "OpenShell 0.1.3 sandbox fixture boundary");
+    source = source.replace(v013SandboxBuild, "");
+    source = source.replace(
+      "  # OpenShell 0.1.2 and 0.1.3 enforce MCP policy in their supervisor images.\n" +
+        "  # Require a pinned sandbox digest matching the CLI, not version text alone.\n",
+      "  # OpenShell 0.1.2 enforces MCP policy in its supervisor image. Recognize\n" +
+        "  # only its exact pinned sandbox artifacts here, not version text alone.\n",
+    );
+    const fallbackStart = source.indexOf(
+      "    local sandbox_digest sandbox_version openshell_version\n",
+    );
+    if (fallbackStart !== -1) {
+      const fallbackEnd = source.indexOf("    esac\n", fallbackStart);
+      assert.ok(fallbackEnd > fallbackStart, "OpenShell 0.1.3 sandbox fixture boundary");
+      source =
+        source.slice(0, fallbackStart) +
+        "    local sandbox_digest\n" +
+        '    sandbox_digest="$(file_sha256 "$sandbox_bin")" || return 1\n' +
+        '    if [ "$(pinned_sandbox_build_version "$sandbox_digest")" = "0.1.2" ]; then\n' +
+        "      return 0\n" +
+        "    fi\n" +
+        source.slice(fallbackEnd + "    esac\n".length);
+    }
+  }
+  // Historical trust fixtures must use their own reviewed guard. Keep the
+  // current guard only in the current-release fixture.
+  const guardStart = source.indexOf("# Prove absence through searchable parents;");
+  if (version !== "0.1.3" && version !== "0.1.5" && version !== "0.1.7" && guardStart !== -1) {
+    const guardEnd = source.indexOf(
+      "# invalidState: a consumed OpenShell release asset",
+      guardStart,
+    );
+    assert.ok(guardEnd > guardStart, "OpenShell 0.1.2 retirement guard fixture boundary");
+    source = source.slice(0, guardStart) + source.slice(guardEnd);
+    source = source.replace("verify_legacy_openshell_state\n\n", "");
+    for (const recheck of [
+      "  # Downloads can outlive the initial absence proof. Recheck before changing the tap.\n" +
+        "  verify_legacy_openshell_state\n",
+      "  # Formula inspection can also overlap new sandbox creation.\n" +
+        "  verify_legacy_openshell_state\n",
+    ]) {
+      assert.equal(source.split(recheck).length - 1, 1, "historical Homebrew guard recheck");
+      source = source.replace(recheck, "");
+    }
+  }
   // Historical trust fixtures retain the installer bytes authorized before the
   // direct-install permission fix. The current candidate is checked separately.
   if (source.includes("prepare_openshell_install_directory() {")) {
@@ -251,7 +430,7 @@ fi
       )
       .replace(fallback, "");
   }
-  if (version === "0.0.106" || version === "0.0.116" || version === "0.1.2") return source;
+  if (["0.0.106", "0.0.116", "0.1.2", "0.1.3", "0.1.5", "0.1.7"].includes(version)) return source;
   const start = source.indexOf(MACOS_METHOD_START);
   const end = source.indexOf(MACOS_METHOD_END, start);
   if (start === -1 || end === -1 || source.indexOf(MACOS_METHOD_START, start + 1) !== -1) {
@@ -331,15 +510,20 @@ export function prepareReleaseFixtureRuntime(
   // its operational runtime bytes on the independently trusted historical template.
   // currentProcessReader selects the checkout's thread-group reader for 0.1.2 instead.
   const source = options.currentProcessReader
-    ? checkoutSource.replace(
-        'const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.0.116";',
+    ? selectHistoricalGatewayDriverDiscovery(checkoutSource).replace(
+        /const QUALIFIED_STABLE_OPENSHELL_VERSION = "[0-9.]+";/,
         'const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.1.2";',
       )
-    : selectHistoricalGatewayProcessReader(checkoutSource);
-  const prepared = source.replace(
-    /const OPENSHELL_SUPERVISOR_MANIFEST_DIGESTS: Readonly<Record<string, string>> = \{[\s\S]*?\n\};/,
-    candidatePins.trim(),
-  );
+    : selectHistoricalGatewayProcessReader(checkoutSource).replace(
+        /const QUALIFIED_STABLE_OPENSHELL_VERSION = "[0-9.]+";/,
+        'const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.1.2";',
+      );
+  const prepared = source
+    .replaceAll("quay.io/ai-openshell/supervisor", "ghcr.io/nvidia/openshell/supervisor")
+    .replace(
+      /const OPENSHELL_SUPERVISOR_MANIFEST_DIGESTS: Readonly<Record<string, string>> = \{[\s\S]*?\n\};/,
+      candidatePins.trim(),
+    );
   fs.writeFileSync(path.join(root, runtimePath), prepared);
 }
 
@@ -447,7 +631,7 @@ export type FixtureMode =
   | "trusted-formula-mismatch";
 
 // Historical prospective templates are authorized for 0.0.116 only.
-// Keep their fixtures on that release even when the checkout selects 0.1.2.
+// Keep their fixtures on that release when the checkout selects a newer version.
 export function supervisorV00116Fixtures(selected: {
   blueprint: string;
   brevInstaller: string;
@@ -455,24 +639,37 @@ export function supervisorV00116Fixtures(selected: {
   supervisorRuntime: string;
 }) {
   const pins = v00116Pins("installer");
+  const historicalInstaller = installerReleaseTemplate(selected.installer, "0.0.116").replace(
+    /^    v[0-9.]+:openshell-driver-[^\n]+\)\n      printf [^\n]+\n      ;;\n/gm,
+    "",
+  );
+  const selectedPins = extractInstallerPins(historicalInstaller, {
+    functionName: "openshell_pinned_sha256",
+    sourceLabel: "installer",
+  });
+  const selectedVersion = npmReplacementFixtureVersion(selected.brevInstaller);
   const restorePins = (source: string) =>
-    v012Pins("installer").reduce((result, pin) => {
+    selectedPins.reduce((result, pin) => {
       const original = pins.find((entry) => entry.asset === pin.asset);
       assert.ok(original, "0.0.116 fixture pin must exist");
       return result.replaceAll(pin.sha256, original.sha256);
     }, source);
   return {
     blueprint: selected.blueprint.replaceAll(
-      'openshell_version: "0.1.2"',
+      `openshell_version: "${selectedVersion}"`,
       'openshell_version: "0.0.116"',
     ),
-    brevInstaller: restorePins(selected.brevInstaller).replaceAll("0.1.2", "0.0.116"),
-    installer: restorePins(installerReleaseTemplate(selected.installer, "0.0.116"))
-      .replaceAll('VERSION="0.1.2"', 'VERSION="0.0.116"')
-      .replaceAll("v0.1.2:", "v0.0.116:"),
-    supervisorRuntime: selected.supervisorRuntime.replace(
-      'const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.1.2";',
-      'const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.0.116";',
-    ),
+    brevInstaller: restorePins(selected.brevInstaller)
+      .replaceAll(selectedVersion, "0.0.116")
+      .replaceAll("ai-openshell/openshell", "NVIDIA/OpenShell"),
+    installer: restorePins(historicalInstaller)
+      .replaceAll(`VERSION="${selectedVersion}"`, 'VERSION="0.0.116"')
+      .replaceAll(`v${selectedVersion}:`, "v0.0.116:"),
+    supervisorRuntime: selectHistoricalGatewayDriverDiscovery(selected.supervisorRuntime)
+      .replaceAll("quay.io/ai-openshell/supervisor", "ghcr.io/nvidia/openshell/supervisor")
+      .replace(
+        `const QUALIFIED_STABLE_OPENSHELL_VERSION = "${selectedVersion}";`,
+        'const QUALIFIED_STABLE_OPENSHELL_VERSION = "0.0.116";',
+      ),
   };
 }

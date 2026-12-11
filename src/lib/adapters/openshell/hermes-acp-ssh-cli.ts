@@ -13,7 +13,10 @@ import { accessSync, constants } from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import { HERMES_LIFECYCLE_DEFINITION } from "../../domain/lifecycle/hermes-definition";
+import {
+  HERMES_LIFECYCLE_DEFINITION,
+  HERMES_CLI_OPENSHELL_VERSION,
+} from "../../domain/lifecycle/hermes-definition";
 import { assertNoOpenShellGatewayEndpointOverride } from "../../openshell-gateway-endpoint-guard";
 import {
   createTempSshConfig,
@@ -36,7 +39,7 @@ import {
 } from "./hermes-acp-ssh";
 
 const ACP_SDK_VERSION = "0.9.0";
-const ACP_SETUP_TIMEOUT_MS = 30_000;
+export const ACP_SETUP_TIMEOUT_MS = 30_000;
 const SSH_CONFIG_MAX_BYTES = 1024 * 1024;
 const PROBE_MAX_BYTES = 4 * 1024;
 const SSH_KILL_GRACE_MS = 1_000;
@@ -151,20 +154,36 @@ function validatedSshHost(
   config: string,
   openshellBinary: string,
   request: HermesAcpSshRequest,
+  environment: NodeJS.ProcessEnv,
 ): string | null {
   const host = `openshell-${request.sandboxName}.${OPENSHELL_DEFAULT_WORKSPACE}`;
+  const configHome =
+    environment.XDG_CONFIG_HOME ||
+    (environment.HOME ? path.join(environment.HOME, ".config") : null);
+  if (!configHome || !path.isAbsolute(configHome)) return null;
+  const knownHosts = path
+    .join(configHome, "openshell", "known_hosts", request.gatewayName, host)
+    .replaceAll("%", "%%");
+  if (/["\\\r\n]/u.test(knownHosts) || knownHosts.includes("${")) return null;
   const expected = new Map<string, string>([
     ["host", host],
     ["user", "sandbox"],
-    ["stricthostkeychecking", "no"],
-    ["userknownhostsfile", "/dev/null"],
+    ["stricthostkeychecking", "yes"],
+    ["userknownhostsfile", `"${knownHosts}"`],
     ["globalknownhostsfile", "/dev/null"],
+    ["hostkeyalias", host],
+    ["hostkeyalgorithms", "ssh-ed25519"],
+    ["verifyhostkeydns", "no"],
+    ["updatehostkeys", "no"],
+    ["controlmaster", "no"],
+    ["controlpath", "none"],
+    ["controlpersist", "no"],
     ["loglevel", "ERROR"],
     ["serveraliveinterval", "15"],
     ["serveralivecountmax", "3"],
     [
       "proxycommand",
-      `${shellEscape(openshellBinary)} ssh-proxy --gateway-name ${request.gatewayName} --name ${request.sandboxName} --workspace ${OPENSHELL_DEFAULT_WORKSPACE}`,
+      `${shellEscape(openshellBinary).replaceAll("%", "%%")} ssh-proxy --gateway-name ${request.gatewayName} --name ${request.sandboxName} --workspace ${OPENSHELL_DEFAULT_WORKSPACE} --known-hosts ${shellEscape(knownHosts)}`,
     ],
   ]);
   const seen = new Set<string>();
@@ -608,7 +627,7 @@ function resolveBinaries(
         versionOptions,
         deps.captureOpenShell ?? captureOpenShell,
       );
-  return result === HERMES_LIFECYCLE_DEFINITION.openshellVersion ? { openshell, ssh } : null;
+  return result === HERMES_CLI_OPENSHELL_VERSION ? { openshell, ssh } : null;
 }
 
 /** Create the OpenShell CLI implementation of the Hermes ACP SSH boundary. */
@@ -623,7 +642,7 @@ export function createCliHermesAcpSshTransport(
       if (!binaries) {
         return failure(
           "unavailable",
-          `Hermes ACP requires OpenShell ${HERMES_LIFECYCLE_DEFINITION.openshellVersion} and the system SSH client.`,
+          `Hermes ACP requires OpenShell ${HERMES_CLI_OPENSHELL_VERSION} and the system SSH client.`,
           69,
         );
       }
@@ -652,7 +671,7 @@ export function createCliHermesAcpSshTransport(
           255,
         );
       }
-      const host = validatedSshHost(config, binaries.openshell, request);
+      const host = validatedSshHost(config, binaries.openshell, request, environment);
       if (!host) {
         return failure("transport", "OpenShell returned an invalid SSH target.", 255);
       }

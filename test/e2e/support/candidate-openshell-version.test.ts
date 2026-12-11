@@ -86,7 +86,7 @@ describe("candidate OpenShell selection", () => {
     },
     { scenario: "reviewed 0.1.7", upgradeVersion: "0.1.7", expectedVersion: "0.1.7" },
     { scenario: "reviewed 0.1.10", upgradeVersion: "0.1.10", expectedVersion: "0.1.10" },
-    { scenario: "reviewed 0.1.11", upgradeVersion: "0.1.11", expectedVersion: "0.1.11" },
+    { scenario: "reviewed 0.1.12", upgradeVersion: "0.1.12", expectedVersion: "0.1.12" },
     {
       scenario: "reviewed 0.1.12 without reviews",
       upgradeVersion: "0.1.12",
@@ -346,6 +346,12 @@ describe("reviewed candidate MCP runtime evidence", () => {
         "openshell-credential-generation-window",
         "openshell-credential-generation-window",
       ],
+      ["0.1.12", "mcp-bridge", "mcp-bridge-deepagents"],
+      [
+        "0.1.12",
+        "openshell-credential-generation-window",
+        "openshell-credential-generation-window",
+      ],
     ].flatMap(([version, job, artifact]) => [
       [version, job, artifact, "local"],
       [version, job, artifact, "path"],
@@ -398,6 +404,7 @@ describe("reviewed candidate MCP runtime evidence", () => {
       [binary, job, artifact, "0.1.9", role],
       [binary, job, artifact, "0.1.10", role],
       [binary, job, artifact, "0.1.11", role],
+      [binary, job, artifact, "0.1.12", role],
     ]),
   )(
     "rejects an altered %s binary in %s before writing %s provenance for OpenShell %s (%s)",

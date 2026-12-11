@@ -16,7 +16,6 @@ import {
   writeLiveExcludeApplyingSsh,
   writeNativeFile,
   writeNoHardDereferenceTar,
-  writePortableUidStat,
   writeSnapshotRegistry,
 } from "../support/native-snapshot.ts";
 
@@ -254,7 +253,6 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
         fs.mkdirSync(binDir, { recursive: true });
         writeFakeOpenshell(binDir);
         writeFakeSsh(binDir);
-        writePortableUidStat(binDir);
         writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
         writeNativeFile(sourceRoot, ".openclaw-data/state.txt", "archived-legacy-state");
         writeNativeFile(
@@ -355,7 +353,6 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
       fs.mkdirSync(binDir, { recursive: true });
       writeFakeOpenshell(binDir);
       writeFakeSsh(binDir);
-      writePortableUidStat(binDir);
       writeNativeFile(sourceRoot, hermesPath, "hermes-user-state");
       writeSnapshotRegistry(TMP_HOME, "alpha", "hermes");
 
@@ -439,7 +436,6 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
         fs.mkdirSync(binDir, { recursive: true });
         writeFakeOpenshell(binDir);
         writeFakeSsh(binDir);
-        writePortableUidStat(binDir);
         writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
         writeSnapshotRegistry(TMP_HOME, "alpha");
 
@@ -517,7 +513,6 @@ describe("OpenClaw legacy plugin-runtime-deps backup exclusion (#14833)", () => 
       fs.mkdirSync(binDir, { recursive: true });
       writeFakeOpenshell(binDir);
       writeFakeSsh(binDir);
-      writePortableUidStat(binDir);
       writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
       writeSnapshotRegistry(TMP_HOME, "alpha");
 
@@ -689,7 +684,6 @@ process.exit(result.status ?? 1);
       fs.mkdirSync(binDir, { recursive: true });
       writeFakeOpenshell(binDir);
       writeFakeSsh(binDir);
-      writePortableUidStat(binDir);
       writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
       writeSnapshotRegistry(TMP_HOME, "alpha");
 
@@ -761,7 +755,6 @@ process.exit(result.status ?? 1);
       fs.mkdirSync(binDir, { recursive: true });
       writeFakeOpenshell(binDir);
       writeFakeSsh(binDir);
-      writePortableUidStat(binDir);
       writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
       writeSnapshotRegistry(TMP_HOME, "alpha");
 
@@ -833,7 +826,6 @@ process.exit(result.status ?? 1);
       fs.mkdirSync(binDir, { recursive: true });
       writeFakeOpenshell(binDir);
       writeFakeSsh(binDir);
-      writePortableUidStat(binDir);
       writeNativeFile(sourceRoot, "workspace/user.txt", "archived-user-state");
       writeSnapshotRegistry(TMP_HOME, "alpha");
 
