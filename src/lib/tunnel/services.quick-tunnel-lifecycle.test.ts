@@ -333,20 +333,28 @@ describe("startAll quick-tunnel readiness", () => {
   ])(
     "keeps polling through a transient inspection failure ($phase) and succeeds once URL recovers",
     async ({ failOnInspection }) => {
+      const gateFile = join(tmpDir, `inspection-injected-${String(failOnInspection)}`);
       writeFakeCloudflared([
-        "sleep 2",
+        "i=0",
+        `while [ ! -f "${gateFile}" ] && [ "$i" -lt 100 ]; do sleep 0.05; i=$((i + 1)); done`,
         "echo 'https://recovered-quick.trycloudflare.com'",
         "exec sleep 20",
       ]);
       const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
       let childInspections = 0;
+      let injectedNull = false;
+      const injectNull = (): null => {
+        injectedNull = true;
+        writeFileSync(gateFile, "ok");
+        return null;
+      };
       const { processControl, signals } = liveProcessControl({
         commandLine: (pid) => {
           trackSpawnedPid(pid);
           return pid === process.pid
             ? process.argv.join(" ")
             : (childInspections += 1) === failOnInspection
-              ? null
+              ? injectNull()
               : "/usr/local/bin/cloudflared tunnel --url http://localhost:18790";
         },
       });
@@ -358,9 +366,54 @@ describe("startAll quick-tunnel readiness", () => {
         unmanagedCloudflaredPids: () => [],
       });
 
+      expect(injectedNull).toBe(true);
       expect(signals).toEqual([]);
       const output = logSpy.mock.calls.map((call) => String(call[0])).join("\n");
       expect(output).toContain("Public URL:  https://recovered-quick.trycloudflare.com/");
+    },
+  );
+
+  it(
+    "stops and cleans up a pre-existing managed quick tunnel that has no usable URL within the startup budget",
+    testTimeoutOptions(25_000),
+    async () => {
+      writeFakeCloudflared(["exec sleep 30"]);
+      mkdirSync(pidDir, { recursive: true });
+      const { spawn } = await import("node:child_process");
+      const preexisting = spawn("sleep", ["30"], { detached: true, stdio: "ignore" });
+      preexisting.unref();
+      const preexistingPid = preexisting.pid!;
+      spawnedPids.add(preexistingPid);
+      writeFileSync(join(pidDir, "cloudflared.pid"), String(preexistingPid), { mode: 0o600 });
+      writeFileSync(join(pidDir, "cloudflared.dashboard-port"), "18790", { mode: 0o600 });
+      writeFileSync(
+        join(pidDir, "cloudflared.log"),
+        "2026-12-11T16:07:02Z INF Requesting new quick Tunnel on trycloudflare.com...\n",
+        { mode: 0o600 },
+      );
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      const { processControl, signals } = liveProcessControl();
+
+      await expect(
+        startAll({
+          pidDir,
+          dashboardPort: 18_790,
+          processControl,
+          unmanagedCloudflaredPids: () => [],
+        }),
+      ).rejects.toThrow(
+        new RegExp(
+          `Quick cloudflared tunnel \\(PID ${String(preexistingPid)}\\) did not publish a public URL within 15s:.*Requesting new quick Tunnel on trycloudflare\\.com`,
+        ),
+      );
+
+      expect(signals).toEqual([{ pid: preexistingPid, sig: "SIGTERM" }]);
+      expect(readCloudflaredState(pidDir, processControl).kind).toBe("stopped");
+      expect(existsSync(join(pidDir, "cloudflared.pid"))).toBe(false);
+      expect(existsSync(join(pidDir, "cloudflared.dashboard-port"))).toBe(false);
+      expect(readFileSync(join(pidDir, "cloudflared.log"), "utf-8")).toContain(
+        "Requesting new quick Tunnel on trycloudflare.com",
+      );
     },
   );
 

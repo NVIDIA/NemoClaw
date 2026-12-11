@@ -1682,6 +1682,9 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
             );
           }
         }
+        if (state.kind === "running" && !needsReplacement && runningQuickTunnel && !tunnelToken) {
+          quickTunnelPid = state.pid;
+        }
       }
 
       if (state.kind !== "running" && cloudflaredAvailable) {
@@ -1822,13 +1825,6 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
           if (currentUrl) {
             return { kind: "ready" as const, url: currentUrl };
           }
-          if (!quickTunnelStarted) {
-            return {
-              kind: "reused-no-url" as const,
-              pid: current.pid,
-              detail: summarizeCloudflaredFailureLog(pidDir),
-            };
-          }
           if (quickTunnelPid !== null && current.pid !== quickTunnelPid) {
             return {
               kind: "superseded" as const,
@@ -1847,7 +1843,6 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
 
         const detail = summarizeCloudflaredFailureLog(pidDir);
         if (
-          quickTunnelStarted &&
           quickTunnelPid !== null &&
           current.kind === "stale-pid-process" &&
           current.pid === quickTunnelPid
@@ -1874,11 +1869,7 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
         );
       } else if (failure.kind === "superseded") {
         throw new Error(
-          `The new quick cloudflared tunnel was replaced during startup validation (active PID ${String(failure.pid)}); the replacement was left running${formatDetail(failure.detail)}`,
-        );
-      } else if (failure.kind === "reused-no-url") {
-        throw new Error(
-          `Existing quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s${formatDetail(failure.detail)}`,
+          `The quick cloudflared tunnel was replaced during startup validation (active PID ${String(failure.pid)}); the replacement was left running${formatDetail(failure.detail)}`,
         );
       } else if (failure.kind === "unverified") {
         throw new Error(
