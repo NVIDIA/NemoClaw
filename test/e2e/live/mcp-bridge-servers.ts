@@ -406,6 +406,7 @@ export async function startPublicMcpHttpsTunnel(options: {
       // Progress diagnostics must never change tunnel setup.
     }
     let lastFailure = "cloudflared did not publish a quick-tunnel URL";
+    let lastReadinessFailure: string | undefined;
     let origin: string | null = null;
     const stdoutDiagnostics = createQuickTunnelDiagnostics();
     const stderrDiagnostics = createQuickTunnelDiagnostics();
@@ -539,6 +540,7 @@ export async function startPublicMcpHttpsTunnel(options: {
         } else {
           consecutiveReadyProbes = 0;
           lastFailure = `cloudflared published a quick-tunnel URL but ${probe.diagnostic}`;
+          lastReadinessFailure = lastFailure;
         }
       }
       await delay(500);
@@ -546,18 +548,24 @@ export async function startPublicMcpHttpsTunnel(options: {
 
     const exitCode = child.exitCode;
     const signal = child.signalCode;
-    await close();
     const phase = origin ? "readiness" : "url-discovery";
+    await close();
     const categories = [
       ...new Set([...stdoutDiagnostics.categories(), ...stderrDiagnostics.categories()]),
     ].sort();
-    const diagnostic = `${progressName} failed (phase=${phase}, code=${String(exitCode)}, signal=${String(signal)}, categories=${categories.join(",") || "unclassified"}): ${lastFailure}`;
+    const reasons =
+      lastReadinessFailure && lastReadinessFailure !== lastFailure
+        ? [lastFailure, lastReadinessFailure]
+        : [lastFailure];
+    const diagnostic = `${progressName} failed (phase=${phase}, code=${String(exitCode)}, signal=${String(signal)}, categories=${categories.join(",") || "unclassified"}): ${reasons.join("; ")}`;
     failures.push(diagnostic);
     try {
       options.progress.event(
         `quick tunnel ${attempt} failed: phase=${phase}, code=${String(exitCode)}, signal=${String(signal)}`,
       );
-      options.progress.event(`quick tunnel ${attempt}: ${lastFailure}`);
+      for (const reason of reasons) {
+        options.progress.event(`quick tunnel ${attempt}: ${reason}`);
+      }
       for (const category of categories.length > 0 ? categories : ["unclassified"]) {
         options.progress.event(`quick tunnel ${attempt}: ${category}`);
       }
