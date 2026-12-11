@@ -390,6 +390,10 @@ describe("Vitest opaque-input watch triggers", () => {
       "test/inference/managed/managed-image-publication-workflow.test.ts",
       "test/agents/deepagents/dcode-base-image-workflow.test.ts",
     ]);
+    expect(triggeredBy("scripts/checks/inspect-published-manifest-raw.sh")).toEqual([
+      "test/platform/images/inspect-published-manifest-raw.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
+    ]);
     expect(triggeredBy("scripts/checks/pull-public-exact-digest.sh")).toEqual([
       "test/e2e-runtime/pull-public-exact-digest.test.ts",
       "test/inference/managed/managed-image-publication-workflow.test.ts",

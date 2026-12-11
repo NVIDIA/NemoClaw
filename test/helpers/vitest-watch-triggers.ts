@@ -543,6 +543,13 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     ),
   },
   {
+    pattern: /(?:^|\/)scripts\/checks\/inspect-published-manifest-raw\.sh$/,
+    testsToRun: runTests(
+      "test/platform/images/inspect-published-manifest-raw.test.ts",
+      "test/inference/managed/managed-image-publication-promotion.test.ts",
+    ),
+  },
+  {
     pattern: /(?:^|\/)scripts\/checks\/pull-public-exact-digest\.sh$/,
     testsToRun: runTests(
       "test/e2e-runtime/pull-public-exact-digest.test.ts",

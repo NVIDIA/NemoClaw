@@ -254,4 +254,123 @@ describe("managed-image publication promotion", () => {
     expect(stalePointer.status).not.toBe(0);
     expect(stalePointer.stderr).toContain("cohort pointer is not exact");
   });
+
+  it.each([
+    {
+      label: "staged cohort alias",
+      referencePattern: "openclaw-sandbox:cohort-ghrun-7744-2",
+    },
+    {
+      label: "staged exact cohort digest",
+      referencePattern: "openclaw-sandbox@sha256:",
+    },
+    {
+      label: "final shipped pointer alias",
+      referencePattern: `openclaw-sandbox:${revision}`,
+    },
+  ])(
+    "recovers when post-push readback of the $label transiently returns not found",
+    ({ referencePattern }) => {
+      const workflow = managedPromoter(readWorkflow("managed-images.yaml"));
+      const promotion = required(
+        step(workflow, "Stage validated multi-platform managed image cohort and contracts").run,
+        "managed image promotion script is missing",
+      );
+      const pointer = required(
+        step(workflow, "Promote durable managed image cohort pointers").run,
+        "managed image pointer script is missing",
+      );
+
+      const recovered = runManagedImagePromotion(promotion, "", pointer, {
+        inspectFault: {
+          referencePattern,
+          failures: 2,
+        },
+      });
+
+      expect(recovered.status, recovered.stderr).toBe(0);
+      expect(recovered.stderr).toContain("Post-push manifest readback recovered");
+      expect(
+        recovered.calls.filter(
+          (call) => call.includes(referencePattern) && call.startsWith("buildx imagetools inspect"),
+        ).length,
+      ).toBeGreaterThanOrEqual(3);
+      expect(
+        validateManagedImageCohort(recovered.cohortContract, {
+          revision,
+          runAttempt,
+          runId,
+        }),
+      ).toEqual(expectedReceipt("ghrun-7744-2", runAttempt));
+      const openclawAlias = `ghcr.io/nvidia/nemoclaw/openclaw-sandbox:${revision}`;
+      const openclawCohort = required(
+        (recovered.cohortContract?.agents as Record<string, { digest: string }>).openclaw,
+        "OpenClaw cohort entry is missing",
+      );
+      const aliasBytes = required(
+        recovered.aliasBytes[openclawAlias],
+        "OpenClaw pointer alias is missing",
+      );
+      expect(`sha256:${createHash("sha256").update(aliasBytes).digest("hex")}`).toBe(
+        openclawCohort.digest,
+      );
+    },
+  );
+
+  it("fails immediately without retrying when staged cohort readback hits an authorization error", () => {
+    const workflow = managedPromoter(readWorkflow("managed-images.yaml"));
+    const promotion = required(
+      step(workflow, "Stage validated multi-platform managed image cohort and contracts").run,
+      "managed image promotion script is missing",
+    );
+    const pointer = required(
+      step(workflow, "Promote durable managed image cohort pointers").run,
+      "managed image pointer script is missing",
+    );
+    const cohortAlias = "ghcr.io/nvidia/nemoclaw/openclaw-sandbox:cohort-ghrun-7744-2";
+
+    const denied = runManagedImagePromotion(promotion, "", pointer, {
+      inspectFault: {
+        referencePattern: cohortAlias,
+        failures: 3,
+        stderr: "ERROR: failed to authorize: token request returned 403 Forbidden",
+      },
+    });
+
+    expect(denied.status).toBe(1);
+    expect(denied.stderr).toContain("failed without retry");
+    expect(
+      denied.calls.filter((call) => call === `buildx imagetools inspect ${cohortAlias} --raw`),
+    ).toHaveLength(1);
+    expect(denied.calls.join("\n")).not.toContain(`openclaw-sandbox:${revision}`);
+  });
+
+  it("stops before moving shipped pointers when staged cohort readback stays not found", () => {
+    const workflow = managedPromoter(readWorkflow("managed-images.yaml"));
+    const promotion = required(
+      step(workflow, "Stage validated multi-platform managed image cohort and contracts").run,
+      "managed image promotion script is missing",
+    );
+    const pointer = required(
+      step(workflow, "Promote durable managed image cohort pointers").run,
+      "managed image pointer script is missing",
+    );
+    const cohortAlias = "ghcr.io/nvidia/nemoclaw/openclaw-sandbox:cohort-ghrun-7744-2";
+
+    const exhausted = runManagedImagePromotion(promotion, "", pointer, {
+      inspectFault: {
+        referencePattern: cohortAlias,
+        failures: 8,
+      },
+    });
+
+    expect(exhausted.status).toBe(1);
+    expect(exhausted.stderr).toContain("remained not found");
+    expect(exhausted.stderr).toContain("after 8 attempts");
+    expect(
+      exhausted.calls.filter((call) => call === `buildx imagetools inspect ${cohortAlias} --raw`),
+    ).toHaveLength(8);
+    expect(exhausted.cohortContract).toBeNull();
+    expect(exhausted.calls.join("\n")).not.toContain(`openclaw-sandbox:${revision}`);
+  });
 });

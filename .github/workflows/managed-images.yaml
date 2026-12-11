@@ -3627,7 +3627,7 @@ jobs:
               "${descriptor_args[@]}"
 
             cohort_raw="$RUNNER_TEMP/managed-image-${agent}-cohort.raw"
-            docker buildx imagetools inspect "$cohort_alias" --raw > "$cohort_raw"
+            scripts/checks/inspect-published-manifest-raw.sh "$cohort_alias" "$cohort_raw"
             expected_descriptors="$descriptor_root/expected.json"
             actual_descriptors="$descriptor_root/actual.json"
             jq -S '[
@@ -3682,7 +3682,7 @@ jobs:
             fi
             cohort_reference="${image}@${cohort_digest}"
             exact_raw="$RUNNER_TEMP/managed-image-${agent}-cohort-exact.raw"
-            docker buildx imagetools inspect "$cohort_reference" --raw > "$exact_raw"
+            scripts/checks/inspect-published-manifest-raw.sh "$cohort_reference" "$exact_raw"
             if ! cmp -s "$cohort_raw" "$exact_raw"; then
               echo "ERROR: staged cohort alias bytes do not match their exact digest: $cohort_alias" >&2
               exit 1
@@ -4088,7 +4088,7 @@ jobs:
             fi
 
             exact_raw="$RUNNER_TEMP/managed-image-${agent}-cohort-exact.raw"
-            docker buildx imagetools inspect "$exact_reference" --raw > "$exact_raw"
+            scripts/checks/inspect-published-manifest-raw.sh "$exact_reference" "$exact_raw"
             actual_digest="sha256:$(sha256sum "$exact_raw" | awk '{print $1}')"
             actual_size="$(wc -c < "$exact_raw" | tr -d '[:space:]')"
             if [ "$actual_digest" != "$expected_digest" ] ||
@@ -4116,7 +4116,7 @@ jobs:
 
             for alias in "${consumer_aliases[@]}"; do
               alias_raw="$RUNNER_TEMP/managed-image-${agent}-pointer-${alias##*:}.raw"
-              docker buildx imagetools inspect "$alias" --raw > "$alias_raw"
+              scripts/checks/inspect-published-manifest-raw.sh "$alias" "$alias_raw"
               if ! cmp -s "$exact_raw" "$alias_raw"; then
                 echo "ERROR: ${agent} cohort pointer is not exact: $alias" >&2
                 exit 1
