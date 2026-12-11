@@ -339,11 +339,11 @@ fi
             ),
             // A hosted case, which neither live suite runs.
             (
-                "crates/nemoclaw-e2e/cases/docker-openclaw-nvidia.yaml",
-                include_str!("../../nemoclaw-e2e/cases/docker-openclaw-nvidia.yaml"),
+                "crates/nemoclaw-e2e/cases/docker-openclaw-v0-parity.yaml",
+                include_str!("../../nemoclaw-e2e/cases/docker-openclaw-v0-parity.yaml"),
             ),
             (
-                "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-openclaw-nvidia.tftest.hcl",
+                "crates/nemoclaw-e2e/tests/e2e/hcl/tests/docker-openclaw-v0-parity.tftest.hcl",
                 "\n",
             ),
         ] {
@@ -1324,10 +1324,10 @@ fn live_docker_refuses_a_case_that_runs_elsewhere_before_starting() {
     let fixture = Fixture::new();
     fixture.fake_container_tools();
     fixture.seed_live_inputs();
-    let output = fixture.run(&["live-docker", "--hcl-cases", "docker-openclaw-nvidia"]);
+    let output = fixture.run(&["live-docker", "--hcl-cases", "docker-openclaw-v0-parity"]);
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("docker-openclaw-nvidia"), "{error}");
+    assert!(error.contains("docker-openclaw-v0-parity"), "{error}");
     assert!(fixture.docker_log().is_empty(), "{}", fixture.docker_log());
 }
 

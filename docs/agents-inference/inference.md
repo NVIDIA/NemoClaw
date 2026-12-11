@@ -105,7 +105,7 @@ The following paths have different prerequisites and retention behavior:
 
 | Situation | Configuration and owning guide | Example to adapt |
 |---|---|---|
-| You already operate a compatible endpoint or have a hosted API | External `endpoint`, matching `provider`/`api`, and a credential reference when required | [OpenClaw external endpoint](../../examples/features/inference-tuning.yaml), [Hermes authentication](../../examples/features/hermes-auth.yaml) |
+| You already operate a compatible endpoint or have a hosted API | External `endpoint`, matching `provider`/`api`, and a credential reference when required | [OpenClaw external endpoint](../../examples/agents/openclaw.yaml), [Hermes authentication](../../examples/features/hermes-auth.yaml) |
 | NemoClaw should run Ollama on a declared NVIDIA GPU | Declare a service with `kind: ollama`, hardware requirements, a pinned runtime image, a model name and digest, memory, and serving settings | [Managed Ollama](#running-managed-ollama) |
 | Ollama and its model already run locally and must remain external | Declare a service with `kind: ollamaProxy` to manage an authenticated proxy for one installed model digest | [Proxy configuration](#using-external-ollama-through-a-managed-proxy) |
 | You run a model server in a Kubernetes or OpenShift gateway's cluster | External `endpoint` naming its Service, `http://<service>.<namespace>.svc.cluster.local:<port>/v1`, and an optional credential reference; follow [in-cluster model servers](../build-deploy/kubernetes.md#using-a-model-server-in-the-cluster) | [In-cluster vLLM](../../examples/platforms/kubernetes/vllm/in-cluster-vllm.yaml), [in-cluster Ollama](../../examples/platforms/kubernetes/ollama/in-cluster-ollama.yaml) |
@@ -232,7 +232,7 @@ If the machine running NemoClaw doesn't trust the certificate, onboarding report
 
 Explicit API selection, tuning, and authentication require an agent image built from this revision.
 [Build it](../build-deploy/build.md#building-agent-images) and use its immutable digest in `sandboxes.<name>.image.ref`.
-The [tuning example](../../examples/features/inference-tuning.yaml) and [Hermes authentication example](../../examples/features/hermes-auth.yaml) contain zero-digest placeholders.
+The [tuning example](../../examples/agents/openclaw.yaml) and [Hermes authentication example](../../examples/features/hermes-auth.yaml) contain zero-digest placeholders.
 Replace them before deployment.
 Set their gateway and inference endpoints and model IDs for your services, and assign a fresh deployment UID.
 Changing the model, native settings, or image replaces the agent's sandbox, deleting its files and conversations, as described in [the change path](../build-deploy/usage.md#choosing-the-change-path).
@@ -515,7 +515,7 @@ When retiring the deployment, remove the retained credential volume with [Removi
 ## Tuning OpenClaw's Primary Route
 
 Set the public model output limit with `maxTokens`.
-The [tuning example](../../examples/features/inference-tuning.yaml) uses:
+The [tuning example](../../examples/agents/openclaw.yaml) uses:
 
 ```yaml
 overrides:
