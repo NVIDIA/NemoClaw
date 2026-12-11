@@ -449,7 +449,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         if: ${{ inputs.restore_cli }}

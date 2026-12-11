@@ -89,6 +89,8 @@ function stageSparseCheckout(root: string, sparseCheckout: string): void {
     .split("\n")
     .map((entry) => entry.trim())
     .filter(Boolean)
+    // Git sparse checkout permits paths absent from the selected revision.
+    .filter((entry) => fs.existsSync(path.join(REPO_ROOT, entry)))
     .map((entry) => {
       const destination = path.join(root, entry);
       fs.mkdirSync(path.dirname(destination), { recursive: true });
