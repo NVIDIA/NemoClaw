@@ -249,7 +249,7 @@ describe("reviewed SDK artifact selection", () => {
     ({ status, conclusion, includeOlder, selected, sleeps }) => {
       const candidateSha = "a".repeat(40);
       const baseSha = "b".repeat(40);
-      const bundleName = `candidate-openshell-sdk-123-${candidateSha}-${baseSha}-99`;
+      const bundleName = `candidate-openshell-sdk-123-${candidateSha}-${baseSha}`;
       const artifact = { ...mainSdkArtifact, name: bundleName };
       const run = {
         ...mainSdkRun,
@@ -296,7 +296,7 @@ describe("reviewed SDK artifact selection", () => {
     head: { sha: stackHead, repo: { full_name: "NVIDIA/NemoClaw" } },
     base: { sha: stackBase, ref: "main", repo: { full_name: "NVIDIA/NemoClaw" } },
   };
-  const parentBundle = `candidate-openshell-sdk-321-${stackHead}-${stackBase}-99`;
+  const parentBundle = `candidate-openshell-sdk-321-${stackHead}-${stackBase}`;
   const parentDecision = {
     required: true,
     candidate: true,
@@ -356,7 +356,10 @@ describe("reviewed SDK artifact selection", () => {
   it.each([
     { currentDecision: parentDecision, status: 0, copied: true, verified: true },
     {
-      currentDecision: { ...parentDecision, bundleName: parentBundle.replace(/-99$/u, "-100") },
+      currentDecision: {
+        ...parentDecision,
+        bundleName: parentBundle.replace(stackBase, "d".repeat(40)),
+      },
       status: 1,
       copied: false,
       verified: false,
@@ -383,7 +386,7 @@ describe("reviewed SDK artifact selection", () => {
   );
 
   it("waits for the approved candidate producer to become successful", () => {
-    const bundleName = `candidate-openshell-sdk-123-${candidateSha}-${stackHead}-99`;
+    const bundleName = `candidate-openshell-sdk-123-${candidateSha}-${stackHead}`;
     const successful = {
       ...parentRun,
       head_sha: candidateSha,
@@ -430,7 +433,7 @@ describe("reviewed SDK artifact selection", () => {
   it("rejects a successful candidate producer with invalid provenance before using its archive", () => {
     const candidateSha = "a".repeat(40);
     const baseSha = "b".repeat(40);
-    const bundleName = `candidate-openshell-sdk-123-${candidateSha}-${baseSha}-99`;
+    const bundleName = `candidate-openshell-sdk-123-${candidateSha}-${baseSha}`;
     const { result, githubOutput } = runSdkPackageLocator({
       step: locateSdk,
       inspectorOutput: JSON.stringify({

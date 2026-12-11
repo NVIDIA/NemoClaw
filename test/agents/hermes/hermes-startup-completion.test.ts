@@ -131,6 +131,7 @@ ${command[command.indexOf("-c") + 1]}
         `_HERMES_STARTUP_COMPLETION=${shellQuote(publisher)}`,
         ...[
           "prepare_hermes_nonroot_runtime",
+          "ensure_hermes_cross_uid_state_dir",
           "cleanup_stale_hermes_gateway_runtime",
           "prepare_restricted_log",
           "validate_tmp_permissions",
