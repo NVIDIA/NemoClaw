@@ -491,8 +491,9 @@ async function addPolicyPreset(
 }
 
 function buildHermesReferencePrompt(): string {
-  return `Use your terminal tool to run this public-reference check exactly once:
-${HERMES_REFERENCE_COMMAND}
+  return `Use your terminal tool exactly once. Use the command argument from this JSON object verbatim, decoding JSON escapes and preserving every character, including line breaks and spaces:
+${JSON.stringify({ command: HERMES_REFERENCE_COMMAND })}
+Do not rewrite the command or prepend or append anything to it.
 After the command completes, reply exactly HERMES_REFERENCE_AGENT_OK if that exact token appeared. Do not fetch any other URL.`;
 }
 

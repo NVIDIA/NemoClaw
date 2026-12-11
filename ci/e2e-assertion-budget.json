@@ -27,14 +27,14 @@
       "generatedProbeConditions": 202
     },
     "unique": {
-      "expectCalls": 1699,
-      "matcherAssertions": 1680,
+      "expectCalls": 1700,
+      "matcherAssertions": 1681,
       "nodeAssertions": 131,
       "namedAssertionHelpers": 674,
       "failCalls": 1,
       "throwGuards": 518,
       "objectFieldAssertions": 244,
-      "assertionPoints": 3248,
+      "assertionPoints": 3249,
       "generatedProbeBlocks": 193,
       "generatedProbeConditions": 708
     },
@@ -54,7 +54,7 @@
       "test/e2e/live/channels-add-remove.test.ts": [40,89,40,91,0],
       "test/e2e/live/channels-stop-start.test.ts": [0,0,26,96,9],
       "test/e2e/live/cloud-onboard.test.ts": [22,24,22,24,1],
-      "test/e2e/live/common-egress-agent.test.ts": [28,64,30,72,9],
+      "test/e2e/live/common-egress-agent.test.ts": [28,64,31,73,9],
       "test/e2e/live/concurrent-gateway-ports.test.ts": [29,37,29,37,7],
       "test/e2e/live/cron-preflight-inference-local.test.ts": [3,8,3,8,0],
       "test/e2e/live/dashboard-remote-bind.test.ts": [23,22,23,24,9],

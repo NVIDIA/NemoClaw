@@ -83,6 +83,22 @@ export async function runOpenClawAgentAssertion(
   artifacts: ArtifactSink,
   args: OpenClawAgentAssertionOptions,
 ): Promise<OpenClawAgentAssertionEvidence> {
+  if (args.publicFetchExpectation) {
+    const configured = await sandbox.exec(
+      args.sandboxName,
+      [
+        "openclaw",
+        "config",
+        "set",
+        "tools.web.fetch.userAgent",
+        "NemoClawE2E/1.0 (+https://github.com/NVIDIA/NemoClaw)",
+      ],
+      { env: commandEnv(), persistArtifacts: false, timeoutMs: 30_000 },
+    );
+    expect(configured.exitCode, `OpenClaw public-fetch client setup for ${args.sandboxName}`).toBe(
+      0,
+    );
+  }
   const sshConfig = await sandbox.openshell(["sandbox", "ssh-config", args.sandboxName], {
     artifactName: `ssh-config-${args.label}`,
     env: commandEnv(),

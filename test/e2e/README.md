@@ -1345,8 +1345,10 @@ The negative-path reducer uses no expected fetch URL; its validator checks the u
 Each scenario supplies its validator and diagnostic projector together. Unavailable-search artifacts contain only fixed counts for tool activity, discovery, successful fetches, provider mentions, and completion, plus the same acceptance result. Both rejected completed turns and failed-turn collection use that projector.
 C2 and C3 verify the policies installed by ordinary OpenClaw and Hermes open onboarding.
 C2 requires a native OpenClaw web-fetch result for the fixed public Wikidata reference.
+Before C2 and Personal public-reference turns, the fixture uses OpenClaw's configuration CLI to set an identifying `NemoClawE2E` fetch User-Agent. Wikimedia requires automated clients to identify themselves; the stock browser User-Agent can receive HTTP 429. Setup must succeed before SSH or inference starts. The production configuration, URL, fetch proof, retries, and deadlines are unchanged. The fixture setting remains inside a deliberately retained diagnostic sandbox; ordinary cleanup destroys it.
 C3 verifies the Hermes Nous managed-tool policy presets and the fixed terminal command that fetches that reference.
 The Hermes check requires a successful paired terminal call and result from the current request and session.
+Its prompt supplies the fixed command as JSON and requests verbatim decoding; the proof still rejects any change to the command.
 A fresh per-attempt token prevents prior-session or cached output from supplying that proof.
 Dedicated Hermes E2E targets retain lifecycle and inference coverage.
 The OpenClaw integration proof does not establish Hermes terminal-tool egress.

@@ -79,6 +79,47 @@ function publicFetchSessionJsonLines(options: { isError?: boolean; payload?: obj
 const SECRET_SENTINEL = "nvidia-api-key-must-not-remain";
 
 describe("OpenClaw agent assertion", () => {
+  it.each([1, null])(
+    "refuses public fetch before SSH when client setup exits %s",
+    async (exitCode) => {
+      const sandbox = {
+        exec: vi
+          .fn()
+          .mockResolvedValue({ exitCode, stderr: SECRET_SENTINEL, stdout: SECRET_SENTINEL }),
+        openshell: vi.fn(),
+      };
+      const host = { command: vi.fn() };
+      await expect(
+        runOpenClawAgentAssertion(
+          host as unknown as HostCliClient,
+          sandbox as unknown as SandboxClient,
+          {} as ArtifactSink,
+          {
+            apiKey: SECRET_SENTINEL,
+            expected: "REFERENCE_AGENT_OK",
+            label: "c2",
+            prompt: "fetch",
+            sandboxName: "test-sandbox",
+            publicFetchExpectation: PUBLIC_FETCH_EXPECTATION,
+          },
+        ),
+      ).rejects.toThrow("OpenClaw public-fetch client setup for test-sandbox");
+      expect(sandbox.exec).toHaveBeenCalledWith(
+        "test-sandbox",
+        [
+          "openclaw",
+          "config",
+          "set",
+          "tools.web.fetch.userAgent",
+          "NemoClawE2E/1.0 (+https://github.com/NVIDIA/NemoClaw)",
+        ],
+        expect.objectContaining({ persistArtifacts: false, timeoutMs: 30_000 }),
+      );
+      expect(sandbox.openshell).not.toHaveBeenCalled();
+      expect(host.command).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     { collectToolEvidenceOnFailure: false, expectedReducedArtifacts: [] },
     {
@@ -219,7 +260,7 @@ describe("OpenClaw agent assertion", () => {
         ),
       ).rejects.toThrow("expected REFERENCE_AGENT_OK");
       expect(command).toHaveBeenCalledOnce();
-      expect(exec).toHaveBeenCalledTimes(2);
+      expect(exec).toHaveBeenCalledTimes(3);
       expect(
         JSON.parse(readFileSync(join(fixtureRoot, "actions/c2-attempt-1-reduced.json"), "utf8")),
       ).toMatchObject({
@@ -270,12 +311,15 @@ describe("OpenClaw agent assertion", () => {
         );
       const sandbox = {
         openshell: vi.fn().mockResolvedValue({ ...result, stdout: "Host openshell-test-sandbox" }),
-        exec: vi.fn().mockResolvedValue({
-          ...result,
-          exitCode,
-          stdout:
-            output === "valid" ? "__NEMOCLAW_TOOL_EVIDENCE__=" + JSON.stringify(reduced) : output,
-        }),
+        exec: vi
+          .fn()
+          .mockResolvedValue({
+            ...result,
+            exitCode,
+            stdout:
+              output === "valid" ? "__NEMOCLAW_TOOL_EVIDENCE__=" + JSON.stringify(reduced) : output,
+          })
+          .mockResolvedValueOnce(result),
       } as unknown as SandboxClient;
       const command = vi
         .fn()
