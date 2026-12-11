@@ -41,6 +41,7 @@ const DEFAULT_INITIAL_INTERVAL_MS = 250;
 const DEFAULT_MAX_INTERVAL_MS = 5_000;
 const DEFAULT_BACKOFF_FACTOR = 1.5;
 const MIN_UNCAPPED_SLEEP_MS = 1;
+const TCP_PROBE_TIMEOUT_MS = 2_000;
 
 /**
  * Build a curl-friendly env that injects NO_PROXY for loopback hosts so that
@@ -317,27 +318,37 @@ function isLoopbackHttpUrl(rawUrl: string): boolean {
  */
 export function waitForPort(port: number, timeoutSeconds = 5): boolean {
   const { spawnSync } = require("node:child_process");
+  const deadlineMs =
+    Date.now() + nonNegativeFiniteOr(timeoutSeconds, DEFAULT_TIMEOUT_SECONDS) * 1000;
   return waitUntil(
     () => {
       try {
-        const nc = spawnSync("nc", ["-z", "127.0.0.1", String(port)], { stdio: "ignore" });
+        const ncBudgetMs = deadlineMs - Date.now();
+        if (ncBudgetMs <= 0) return false;
+        const nc = spawnSync("nc", ["-z", "127.0.0.1", String(port)], {
+          stdio: "ignore",
+          timeout: ncBudgetMs,
+        });
         // If nc actually ran, trust its verdict. If nc is missing it returns
         // ENOENT (error set, status null) -- fall back to a Node-based probe
-        // rather than reporting the port unreachable.
+        // rather than reporting the port unreachable. A nc that used the whole
+        // budget is a failed attempt, not a missing binary.
         if (nc.error == null && typeof nc.status === "number") {
           return nc.status === 0;
         }
+        if ((nc.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") return false;
+        const probeBudgetMs = Math.min(TCP_PROBE_TIMEOUT_MS, deadlineMs - Date.now());
+        if (probeBudgetMs <= 0) return false;
         const probe = spawnSync(process.execPath, ["-e", TCP_PROBE_SCRIPT, String(port)], {
           stdio: "ignore",
-          timeout: 2000,
+          timeout: probeBudgetMs,
         });
         return probe.status === 0;
       } catch {
         return false;
       }
     },
-    timeoutSeconds,
-    200,
+    { deadlineMs, initialIntervalMs: 200, maxIntervalMs: 200, backoffFactor: 1 },
   );
 }
 
