@@ -263,9 +263,9 @@ unchanged. The workflow does not configure host storage. Hosts without the
 helper keep the original acquisition path. The cache survives image replacement
 on an intact host, but does not provide cross-host persistence.
 
-RTX Spark is the separate ARM64 Windows/WSL target. Its existing Nemotron
+RTX Spark is the separate ARM64 Windows/WSL target. Its Qwen3.6
 [example](../../examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
-uses the same `super` service and cache protocol. Install the trusted helper
+uses the `qwen` service and keeps the original acquisition path rather than the `super`/Nemotron cache helper. When cache reuse is extended to RTX Spark, install the trusted helper
 inside its owned Linux guest with its Docker daemon. Automated rollout depends
 on authenticated Windows/WSL preparation and an RTX Spark E2E lane, neither of
 which this workflow enables. Track these prerequisites in

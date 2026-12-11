@@ -16,9 +16,10 @@ On Windows without Git symlink support, use the canonical paths linked from the 
 | OpenClaw | [YAML](openclaw-dgx-spark.yaml) | [YAML](openclaw-dgx-station.yaml) | [YAML](openclaw-windows-wsl2-rtx-spark.yaml) |
 | Deep Agents | [YAML](deepagents-dgx-spark.yaml) | [YAML](deepagents-dgx-station.yaml) | [YAML](deepagents-windows-wsl2-rtx-spark.yaml) |
 
-For prerequisites, memory budgets, image preparation, plan/apply, agent requests, retained teardown, and verification evidence, follow the [Nemotron Super deployment profiles](../guides/nemotron-super.md).
+For DGX Spark and DGX Station prerequisites, memory budgets, image preparation, plan/apply, agent requests, retained teardown, and verification evidence, follow the [Nemotron Super deployment profiles](../guides/nemotron-super.md).
+For Windows WSL2 RTX Spark, which selects Qwen3.6 35B-A3B NVFP4, follow the [Windows WSL2 RTX Spark guide](../platforms/docker/vllm/rtx-spark-wsl2/README.md).
 The recorded Spark runs cover Hermes and Deep Agents; they do not establish readiness for the other combinations.
-Check the guide's qualification boundary before selecting an event target.
+Check each guide's qualification boundary before selecting an event target.
 
 ## AMD64 Kubernetes with NVIDIA Cloud Inference
 

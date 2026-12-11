@@ -3,7 +3,7 @@
 # yaml-language-server: $schema=../../../../../schemas/nemoclaw-v1alpha1.schema.json
 # GTC DC planned target, not live-qualified. See README.md.
 # Replace the deployment UID and zero image digests with owned build references.
-# Run the Linux ARM64 bundle in WSL2 on the 128 GB RTX Spark N1X configuration.
+# Run the Linux ARM64 bundle in WSL2 on an ARM64 RTX Spark N1X system.
 apiVersion: nemoclaw.nvidia.com/v1alpha1
 kind: NemoClawConfig
 metadata:
@@ -18,42 +18,40 @@ spec:
         engine: unix:///var/run/docker.sock
         networkCIDR: 172.30.186.0/24
   services:
-    super:
+    qwen:
       kind: vllm
       hardware:
         profile: rtx-spark
       image: nc-prototype-vllm@sha256:0000000000000000000000000000000000000000000000000000000000000000
       authentication: bearer
       model:
-        repository: nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4
-        revision: ff433f5493e25d631c9f12b5d55c674229923d02
+        repository: nvidia/Qwen3.6-35B-A3B-NVFP4
+        revision: 1355db6a052410cfd62085d94b58866fd0f2c3c5
       container:
         ipc: host
         sharedMemoryGiB: 32
       serving:
-        modelName: nemotron-3-super
         toolParser: qwen3_coder
-        reasoningParser: nemotron_v3
-        mambaBackend: flashinfer
+        reasoningParser: qwen3
         enforceEager: true
         port: 19107
-        contextTokens: 65536
+        contextTokens: 32768
         maxSequences: 1
         batchTokens: 1024
         speculativeTokens: 0
-        startupTimeoutSeconds: 3600
+        startupTimeoutSeconds: 1800
       memory:
-        gpuMemoryGiB: 88
+        gpuMemoryGiB: 32
         hostReserveGiB: 28
-        kvCacheGiB: 8
+        kvCacheGiB: 4
         minAvailableGiB: 8
         minFreeGiB: 3
         freeGateGiB: 12
         consecutiveSamples: 5
   inferenceProviders:
-    super:
+    qwen:
       provider: openai
-      serviceRef: super
+      serviceRef: qwen
   sandboxes:
     assistant:
       image:
@@ -69,7 +67,7 @@ spec:
         inference:
           routes:
             - name: primary
-              providerRef: super
+              providerRef: qwen
               overrides:
-                model: nemotron-3-super
+                model: nvidia/Qwen3.6-35B-A3B-NVFP4
                 maxTokens: 8192
