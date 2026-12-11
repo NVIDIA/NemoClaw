@@ -603,6 +603,14 @@ export function reduceOpenClawToolEvidence(
         ["connection", /ECONNREFUSED|ECONNRESET|fetch failed/iu],
         ["blocked", /blocked|forbidden|private IP|SSRF/iu],
         ["truncated", /truncat/iu],
+        ["http-403", /Web fetch failed \(403\):/u],
+        ["http-429", /Web fetch failed \(429\):/u],
+        ["http-5xx", /Web fetch failed \(5[0-9]{2}\):/u],
+        [
+          "resolved-address-blocked",
+          /Blocked: resolves to private\/internal\/special-use IP address/u,
+        ],
+        ["hostname-blocked", /Blocked hostname|Domain policy:/u],
       ] as const) {
         if (pattern.test(diagnosticText)) failureSignals.push(label);
       }
@@ -1202,9 +1210,19 @@ export function projectPersonalPublicFetchToolEvidenceArtifact(
       paired: result.paired === true,
       ...(Array.isArray(result.failureSignals) && result.failureSignals.length
         ? {
-            failureSignals: ["dns", "tls", "timeout", "connection", "blocked", "truncated"].filter(
-              (label) => result.failureSignals!.includes(label),
-            ),
+            failureSignals: [
+              "dns",
+              "tls",
+              "timeout",
+              "connection",
+              "blocked",
+              "truncated",
+              "http-403",
+              "http-429",
+              "http-5xx",
+              "resolved-address-blocked",
+              "hostname-blocked",
+            ].filter((label) => result.failureSignals!.includes(label)),
           }
         : {}),
       errorCategory:

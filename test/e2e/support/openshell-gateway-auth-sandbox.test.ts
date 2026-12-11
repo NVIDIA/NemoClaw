@@ -20,14 +20,7 @@ it("uses the gateway-issued launch token and deletes its exact fixture sandbox",
   try {
     const configPath = path.join(stateDir, "gateway.toml");
     fs.writeFileSync(configPath, 'sandbox_label = "fixture"\n');
-    const bundleDir = path.join(
-      stateDir,
-      "runtime-state",
-      "openshell",
-      "docker-sandbox-tokens",
-      "fixture",
-      id,
-    );
+    const bundleDir = path.join(stateDir, "s", "openshell", "docker-sandbox-tokens", "fixture", id);
     fs.mkdirSync(bundleDir, { recursive: true });
     fs.writeFileSync(
       path.join(bundleDir, "supervisor-auth.json"),
@@ -42,7 +35,7 @@ it("uses the gateway-issued launch token and deletes its exact fixture sandbox",
       token: "fixture-issued-session",
     });
     const invocation = spawn.mock.calls[1]!;
-    expect(invocation[2].env.XDG_STATE_HOME).toBe(path.join(stateDir, "runtime-state"));
+    expect(invocation[2].env.XDG_STATE_HOME).toBe(path.join(stateDir, "s"));
     expect(invocation[1]).toContain("--no-auto-providers");
     cleanup.add.mock.calls[0]![1]();
     expect(spawn.mock.lastCall?.[1]).toEqual(["sandbox", "delete", "auth-contract"]);

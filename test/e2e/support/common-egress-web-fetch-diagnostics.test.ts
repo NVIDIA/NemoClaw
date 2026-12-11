@@ -53,6 +53,34 @@ function publicFetchSessionJsonLines(options: {
 }
 
 describe("public-fetch failure diagnostics", () => {
+  it.each([
+    ["Web fetch failed (403): blocked", ["connection", "blocked", "http-403"]],
+    ["Web fetch failed (429): throttled", ["connection", "http-429"]],
+    ["Web fetch failed (503): unavailable", ["connection", "http-5xx"]],
+    [
+      "Blocked: resolves to private/internal/special-use IP address",
+      ["blocked", "resolved-address-blocked"],
+    ],
+    [
+      "Blocked hostname or private/internal/special-use IP address",
+      ["blocked", "hostname-blocked"],
+    ],
+  ])("distinguishes plain fetch failure %s using fixed labels", (error, expected) => {
+    const messages = publicFetchSessionJsonLines({ payload: {}, isError: true })
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    messages[1].message.content = [{ type: "text", text: `${error}: ${REDUCER_SECRET_SENTINEL}` }];
+    const evidence = reduceOpenClawToolEvidence(
+      messages.map((message) => JSON.stringify(message)).join("\n"),
+      "",
+      PUBLIC_FETCH_EXPECTATION,
+    );
+    const artifact = projectPersonalPublicFetchToolEvidenceArtifact(evidence);
+    expect(artifact.webFetchDiagnostics[0]?.failureSignals).toEqual(expected);
+    expect(artifact.matches).toBe(false);
+    expect(JSON.stringify(artifact)).not.toContain(REDUCER_SECRET_SENTINEL);
+  });
+
   it("reduces plain tool errors to fixed labels without retaining error text", () => {
     const messages = publicFetchSessionJsonLines({ payload: {}, isError: true })
       .split("\n")
