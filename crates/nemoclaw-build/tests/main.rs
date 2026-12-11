@@ -60,6 +60,8 @@ mod release_gate;
 mod release_notes;
 #[path = "release_pins.rs"]
 mod release_pins;
+#[path = "release_prefetch.rs"]
+mod release_prefetch;
 #[cfg(all(unix, feature = "sdk"))]
 #[path = "release_staging.rs"]
 mod release_staging;
