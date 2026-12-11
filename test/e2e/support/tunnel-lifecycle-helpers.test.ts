@@ -200,6 +200,42 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
     expect(deps.skip).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      label: "still running",
+      probe: { exitCode: 0, stdout: "cloudflared tunnel --url http://localhost:18790" },
+    },
+    { label: "probe denied", probe: { exitCode: 1, stderr: "ps permission denied" } },
+  ])("rejects a PID-less rollback when the reported PID is $label", async ({ probe }) => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), rateLimitLog);
+    fs.unlinkSync(getCloudflaredPidPath(stateRoot));
+    const deps = fixture();
+    deps.host.command.mockResolvedValue(shellResult(probe));
+    deps.host.nemoclaw.mockImplementation(async (args: string[]) =>
+      args[1] === "stop" ? shellResult() : shellResult({ stdout: "cloudflared (stopped)" }),
+    );
+    const result = await outcome(
+      waitForTunnelLifecycleReady(
+        deps,
+        shellResult({
+          exitCode: 1,
+          stdout: "[services] cloudflared started (PID 4321)\n",
+          stderr:
+            "Error: Quick cloudflared tunnel (PID 4321) exited before publishing a public URL: failed to unmarshal quick Tunnel: invalid character",
+        }),
+        stage,
+        stateRoot,
+      ),
+    );
+    expect(result.error).toMatchObject({ message: expect.stringContaining("[NemoClaw fault]") });
+    expect(deps.skip).not.toHaveBeenCalled();
+    expect(deps.host.command).toHaveBeenCalledWith(
+      "ps",
+      ["-ww", "-p", "4321", "-o", "args="],
+      expect.any(Object),
+    );
+  });
+
   it.each(["stale-pid", "clean-rollback"] as const)(
     "fails with registration attribution (not NemoClaw fault or skip) for the observed UUID parse error (%s)",
     async (pidState) => {

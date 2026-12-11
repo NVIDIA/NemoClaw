@@ -348,13 +348,27 @@ export async function waitForTunnelLifecycleReady(
     await sleep(1_000);
   }
 
-  const finalCommand = validPid
-    ? await host.command("ps", ["-ww", "-p", String(pid), "-o", "args="], {
-        artifactName: `cloudflared-command-line-after-${stage}-failure`,
-        env: buildAvailabilityProbeEnv(),
-        timeoutMs: COMMAND_TIMEOUT_MS,
-      })
-    : undefined;
+  const startText = resultText(start);
+  const startCompletedNonZero =
+    start.exitCode !== null && start.exitCode !== 0 && !start.timedOut && start.signal === null;
+  const reportedStartPidRaw = startText.match(
+    /(?:cloudflared started|Quick cloudflared tunnel)\s+\(PID\s+(\d+)\)/i,
+  )?.[1];
+  const reportedStartPid = reportedStartPidRaw ? Number(reportedStartPidRaw) : Number.NaN;
+  const validReportedStartPid =
+    startCompletedNonZero &&
+    !pidFilePresent &&
+    Number.isSafeInteger(reportedStartPid) &&
+    reportedStartPid > 0;
+  const probePid = validPid ? pid : validReportedStartPid ? reportedStartPid : Number.NaN;
+  const finalCommand =
+    Number.isSafeInteger(probePid) && probePid > 0
+      ? await host.command("ps", ["-ww", "-p", String(probePid), "-o", "args="], {
+          artifactName: `cloudflared-command-line-after-${stage}-failure`,
+          env: buildAvailabilityProbeEnv(),
+          timeoutMs: COMMAND_TIMEOUT_MS,
+        })
+      : undefined;
   // Capture the current invocation's log before recovery or fixture cleanup can remove evidence.
   const logPath = getCloudflaredLogPath(stateRoot);
   const log = logPath ? fs.readFileSync(logPath, "utf8") : "";
@@ -393,13 +407,7 @@ export async function waitForTunnelLifecycleReady(
       timeoutMs: COMMAND_TIMEOUT_MS,
     }),
   );
-  const startText = resultText(start);
-  const startCompletedNonZero =
-    start.exitCode !== null && start.exitCode !== 0 && !start.timedOut && start.signal === null;
-  const startReportedTunnelLaunch =
-    /cloudflared started \(PID \d+\)|Quick cloudflared tunnel \(PID \d+\)/i.test(startText);
-  const cleanRollbackWithoutPid =
-    startCompletedNonZero && !pidFilePresent && startReportedTunnelLaunch;
+  const cleanRollbackWithoutPid = validReportedStartPid && processExited;
   const cleanLocalFailureState =
     startCompletedNonZero &&
     !wrongTarget &&

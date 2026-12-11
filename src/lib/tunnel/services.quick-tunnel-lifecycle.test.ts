@@ -327,36 +327,42 @@ describe("startAll quick-tunnel readiness", () => {
     },
   );
 
-  it("keeps polling through a transient inspection failure and succeeds once inspection and URL recover", async () => {
-    writeFakeCloudflared([
-      "sleep 2",
-      "echo 'https://recovered-quick.trycloudflare.com'",
-      "exec sleep 20",
-    ]);
-    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
-    let childInspections = 0;
-    const { processControl, signals } = liveProcessControl({
-      commandLine: (pid) => {
-        trackSpawnedPid(pid);
-        return pid === process.pid
-          ? process.argv.join(" ")
-          : (childInspections += 1) === 2
-            ? null
-            : "/usr/local/bin/cloudflared tunnel --url http://localhost:18790";
-      },
-    });
+  it.each([
+    { phase: "initial poll", failOnInspection: 2 },
+    { phase: "polling loop", failOnInspection: 3 },
+  ])(
+    "keeps polling through a transient inspection failure ($phase) and succeeds once URL recovers",
+    async ({ failOnInspection }) => {
+      writeFakeCloudflared([
+        "sleep 2",
+        "echo 'https://recovered-quick.trycloudflare.com'",
+        "exec sleep 20",
+      ]);
+      const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      let childInspections = 0;
+      const { processControl, signals } = liveProcessControl({
+        commandLine: (pid) => {
+          trackSpawnedPid(pid);
+          return pid === process.pid
+            ? process.argv.join(" ")
+            : (childInspections += 1) === failOnInspection
+              ? null
+              : "/usr/local/bin/cloudflared tunnel --url http://localhost:18790";
+        },
+      });
 
-    await startAll({
-      pidDir,
-      dashboardPort: 18_790,
-      processControl,
-      unmanagedCloudflaredPids: () => [],
-    });
+      await startAll({
+        pidDir,
+        dashboardPort: 18_790,
+        processControl,
+        unmanagedCloudflaredPids: () => [],
+      });
 
-    expect(signals).toEqual([]);
-    const output = logSpy.mock.calls.map((call) => String(call[0])).join("\n");
-    expect(output).toContain("Public URL:  https://recovered-quick.trycloudflare.com/");
-  });
+      expect(signals).toEqual([]);
+      const output = logSpy.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(output).toContain("Public URL:  https://recovered-quick.trycloudflare.com/");
+    },
+  );
 
   it(
     "does not signal or unlink when PID identity remains unavailable through the startup budget",
