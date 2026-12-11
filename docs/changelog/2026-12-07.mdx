@@ -3,6 +3,16 @@ SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All 
 SPDX-License-Identifier: Apache-2.0
 */}
 
+## v0.0.148
+
+NemoClaw v0.0.148 fixes managed Hermes Switchyard startup when filesystem controls block protected startup reads.
+
+### Hermes Switchyard Routing
+
+- Hermes permits read-only access to its managed Switchyard configuration directory during startup.
+  Switchyard preflight can read protected routing files without directory listings or write access.
+  Related change: [PR #15107](https://github.com/NVIDIA/NemoClaw/pull/15107).
+
 ## v0.0.147
 
 NemoClaw v0.0.147 fixes Hermes sandbox image builds that could not use the pinned Hermes base image.
