@@ -154,20 +154,36 @@ function validatedSshHost(
   config: string,
   openshellBinary: string,
   request: HermesAcpSshRequest,
+  environment: NodeJS.ProcessEnv,
 ): string | null {
   const host = `openshell-${request.sandboxName}.${OPENSHELL_DEFAULT_WORKSPACE}`;
+  const configHome =
+    environment.XDG_CONFIG_HOME ||
+    (environment.HOME ? path.join(environment.HOME, ".config") : null);
+  if (!configHome || !path.isAbsolute(configHome)) return null;
+  const knownHosts = path
+    .join(configHome, "openshell", "known_hosts", request.gatewayName, host)
+    .replaceAll("%", "%%");
+  if (/["\\\r\n]/u.test(knownHosts) || knownHosts.includes("${")) return null;
   const expected = new Map<string, string>([
     ["host", host],
     ["user", "sandbox"],
-    ["stricthostkeychecking", "no"],
-    ["userknownhostsfile", "/dev/null"],
+    ["stricthostkeychecking", "yes"],
+    ["userknownhostsfile", `"${knownHosts}"`],
     ["globalknownhostsfile", "/dev/null"],
+    ["hostkeyalias", host],
+    ["hostkeyalgorithms", "ssh-ed25519"],
+    ["verifyhostkeydns", "no"],
+    ["updatehostkeys", "no"],
+    ["controlmaster", "no"],
+    ["controlpath", "none"],
+    ["controlpersist", "no"],
     ["loglevel", "ERROR"],
     ["serveraliveinterval", "15"],
     ["serveralivecountmax", "3"],
     [
       "proxycommand",
-      `${shellEscape(openshellBinary)} ssh-proxy --gateway-name ${request.gatewayName} --name ${request.sandboxName} --workspace ${OPENSHELL_DEFAULT_WORKSPACE}`,
+      `${shellEscape(openshellBinary).replaceAll("%", "%%")} ssh-proxy --gateway-name ${request.gatewayName} --name ${request.sandboxName} --workspace ${OPENSHELL_DEFAULT_WORKSPACE} --known-hosts ${shellEscape(knownHosts)}`,
     ],
   ]);
   const seen = new Set<string>();
@@ -655,7 +671,7 @@ export function createCliHermesAcpSshTransport(
           255,
         );
       }
-      const host = validatedSshHost(config, binaries.openshell, request);
+      const host = validatedSshHost(config, binaries.openshell, request, environment);
       if (!host) {
         return failure("transport", "OpenShell returned an invalid SSH target.", 255);
       }

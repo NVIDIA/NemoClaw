@@ -69,6 +69,7 @@ type WebFetchErrorCategory =
   | "unknown";
 
 export interface OpenClawWebFetchResultEvidence {
+  failureSignals?: string[];
   errorCategory?: WebFetchErrorCategory;
   httpStatus?: number;
   toolError?: boolean;
@@ -156,6 +157,7 @@ export interface PersonalPublicFetchToolEvidenceArtifact {
     toolError: boolean;
     paired: boolean;
     errorCategory: WebFetchErrorCategory | null;
+    failureSignals?: string[];
   }[];
 }
 
@@ -575,6 +577,38 @@ export function reduceOpenClawToolEvidence(
         return payload.error.startsWith("Web fetch extraction failed: ") ? "extraction" : "other";
     }
   };
+  const failureSignalsFrom = (
+    message: Record<string, unknown>,
+    payload: Record<string, unknown> | null,
+    status: number | undefined,
+  ): { failureSignals?: string[] } => {
+    // Retain fixed diagnostic labels only; tool error text can contain credentials or URLs.
+    const toolError = message.isError === true || payload?.status === "error";
+    const failureSignals: string[] = [];
+    if (
+      toolError &&
+      errorCategoryFrom(payload, status) === "unknown" &&
+      Array.isArray(message.content)
+    ) {
+      const diagnosticText = message.content
+        .slice(0, 64)
+        .map((input) => asRecord(input))
+        .filter((block) => block?.type === "text" && typeof block.text === "string")
+        .map((block) => (block!.text as string).slice(0, 20_000))
+        .join("\n");
+      for (const [label, pattern] of [
+        ["dns", /ENOTFOUND|EAI_AGAIN|name resolution/iu],
+        ["tls", /certificate|CERT_|TLS|SSL/iu],
+        ["timeout", /ETIMEDOUT|timed? out|timeout/iu],
+        ["connection", /ECONNREFUSED|ECONNRESET|fetch failed/iu],
+        ["blocked", /blocked|forbidden|private IP|SSRF/iu],
+        ["truncated", /truncat/iu],
+      ] as const) {
+        if (pattern.test(diagnosticText)) failureSignals.push(label);
+      }
+    }
+    return failureSignals.length ? { failureSignals } : {};
+  };
   const expectedUrl = normalizedUrl(expectedFetch?.url);
   const expectedContent =
     typeof expectedFetch?.content === "string" &&
@@ -870,6 +904,7 @@ export function reduceOpenClawToolEvidence(
         ? { httpStatus: diagnosticStatus }
         : {}),
       toolError,
+      ...failureSignalsFrom(message, payload, diagnosticStatus),
       ...(toolError ? { errorCategory: errorCategoryFrom(payload, diagnosticStatus) } : {}),
       expectedContentMatches:
         expectedContent !== null && boundedPayloadText.includes(expectedContent),
@@ -1165,6 +1200,13 @@ export function projectPersonalPublicFetchToolEvidenceArtifact(
           : null,
       toolError: result.toolError === true,
       paired: result.paired === true,
+      ...(Array.isArray(result.failureSignals) && result.failureSignals.length
+        ? {
+            failureSignals: ["dns", "tls", "timeout", "connection", "blocked", "truncated"].filter(
+              (label) => result.failureSignals!.includes(label),
+            ),
+          }
+        : {}),
       errorCategory:
         result.toolError !== true
           ? null

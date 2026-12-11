@@ -11,6 +11,11 @@ export interface HermesReferenceProof {
   matchingTerminalCalls: number;
   successfulTerminalResults: number;
   matches: boolean;
+  diagnostics?: {
+    toolCalls: number;
+    terminalCalls: number;
+    terminalCommandArguments: number;
+  };
 }
 
 export const HERMES_REFERENCE_COMMAND = String.raw`set -o pipefail
@@ -77,6 +82,9 @@ export function reduceHermesReferenceProof(
     return proof;
   const turn = messages.slice(userIndexes[0]! + 1);
   if (turn.some((message) => message?.role === "user")) return proof;
+  // Counts distinguish missing tool execution from command drift without retaining session text.
+  const diagnostics = { toolCalls: 0, terminalCalls: 0, terminalCommandArguments: 0 };
+  proof.diagnostics = diagnostics;
   const calls = new Set<string>();
   const allCallIds = new Set<string>();
   let duplicateCall = false;
@@ -90,6 +98,11 @@ export function reduceHermesReferenceProof(
       }
       const fn = record(call?.function);
       const args = jsonRecord(fn?.arguments);
+      diagnostics.toolCalls++;
+      if (fn?.name === "terminal") {
+        diagnostics.terminalCalls++;
+        if (typeof args?.command === "string") diagnostics.terminalCommandArguments++;
+      }
       if (
         fn?.name !== "terminal" ||
         typeof call?.id !== "string" ||

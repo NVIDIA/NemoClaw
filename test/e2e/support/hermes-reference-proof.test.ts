@@ -60,6 +60,7 @@ describe("Hermes reference tool proof", () => {
       matchingTerminalCalls: 1,
       successfulTerminalResults: 1,
       matches: true,
+      diagnostics: { toolCalls: 1, terminalCalls: 1, terminalCommandArguments: 1 },
     });
   });
   it.each([

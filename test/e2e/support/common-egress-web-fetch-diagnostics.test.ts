@@ -53,6 +53,28 @@ function publicFetchSessionJsonLines(options: {
 }
 
 describe("public-fetch failure diagnostics", () => {
+  it("reduces plain tool errors to fixed labels without retaining error text", () => {
+    const messages = publicFetchSessionJsonLines({ payload: {}, isError: true })
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    messages[1].message.content = [
+      { type: "text", text: `fetch failed: certificate ${REDUCER_SECRET_SENTINEL}` },
+    ];
+    const evidence = reduceOpenClawToolEvidence(
+      messages.map((message) => JSON.stringify(message)).join("\n"),
+      "",
+      PUBLIC_FETCH_EXPECTATION,
+    );
+    const artifact = projectPersonalPublicFetchToolEvidenceArtifact(evidence);
+    expect(artifact.webFetchDiagnostics[0]?.failureSignals).toEqual(["tls", "connection"]);
+    expect(artifact.matches).toBe(false);
+    expect(JSON.stringify(artifact)).not.toContain(REDUCER_SECRET_SENTINEL);
+    evidence.webFetchResults[0]!.failureSignals!.push(REDUCER_SECRET_SENTINEL);
+    expect(JSON.stringify(projectPersonalPublicFetchToolEvidenceArtifact(evidence))).not.toContain(
+      REDUCER_SECRET_SENTINEL,
+    );
+  });
+
   it("records HTTP status from tool results without trusting the assistant's explanation", () => {
     const session = publicFetchSessionJsonLines({
       isError: true,

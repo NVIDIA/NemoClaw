@@ -1368,6 +1368,8 @@ HTTP status comes from a numeric tool-result field or the fixed `Web fetch faile
 Failed tool results also retain an allowlisted `errorCategory`: `http`, `invalid-url`, `invalid-max-chars`, `disabled`, `extraction`, `fetch-failed`, `other`, or `unknown`.
 Results without a tool error record `null`; unrecognized or missing categories become `unknown`.
 `fetch-failed` identifies only the generic `fetch failed` message; it does not establish a network cause.
+Unknown tool errors may include fixed `failureSignals`: `dns`, `tls`, `timeout`, `connection`, `blocked`, or `truncated`.
+These labels identify text matches for diagnosis; they do not establish a cause or qualify the fetch.
 These records exclude raw error messages, nested causes, tool parameters, content, URLs, and credentials.
 An agent's final text alone does not establish the HTTP result.
 Missing tool-result evidence remains unavailable; collection does not add retries or change the fetch and reply assertions.

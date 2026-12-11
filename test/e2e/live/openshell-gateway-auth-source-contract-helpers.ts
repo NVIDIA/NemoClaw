@@ -48,7 +48,7 @@ export function createGatewayAuthSandbox(options: {
   const env = {
     PATH: process.env.PATH,
     XDG_CONFIG_HOME: path.join(stateDir, "client-config"),
-    XDG_STATE_HOME: path.join(stateDir, "runtime-state"),
+    XDG_STATE_HOME: path.join(stateDir, "s"),
     XDG_DATA_HOME: path.join(stateDir, "client-data"),
     OPENSHELL_GATEWAY: "auth-contract",
     OPENSHELL_LOCAL_TLS_DIR: path.join(stateDir, "tls"),
@@ -550,7 +550,8 @@ async function runOpenShellGatewayAuthSourceContractScenarioUnchecked(
 
   progress.phase("launch the mTLS and JWT-protected gateway");
   const port = await pickPort();
-  const stateDir = createDockerBindableTempDir("nemoclaw-openshell-auth-contract-");
+  // OpenShell creates its driver socket beneath this state directory; keep it below SUN_LEN.
+  const stateDir = createDockerBindableTempDir("auth-");
   const networkName = `nemoclaw-auth-contract-${process.pid}-${port}`;
   const useHostNetwork = process.platform === "linux";
   cleanup.add("remove OpenShell auth contract temp state", () =>
@@ -582,7 +583,7 @@ async function runOpenShellGatewayAuthSourceContractScenarioUnchecked(
     OPENSHELL_SERVER_PORT: String(port),
     OPENSHELL_SSH_GATEWAY_HOST: "127.0.0.1",
     OPENSHELL_SSH_GATEWAY_PORT: String(port),
-    XDG_STATE_HOME: path.join(stateDir, "runtime-state"),
+    XDG_STATE_HOME: path.join(stateDir, "s"),
   };
   const launch = dependencies.buildDockerDriverGatewayLaunch({
     env: {
@@ -597,6 +598,7 @@ async function runOpenShellGatewayAuthSourceContractScenarioUnchecked(
     requiredGlibcVersions: [],
     stateDir,
   });
+  artifacts.addRedactionValues([String(launch.env.OPENSHELL_GATEWAY_CONFIG || "")]);
 
   await artifacts.writeJson("scenario.json", {
     contracts: [
