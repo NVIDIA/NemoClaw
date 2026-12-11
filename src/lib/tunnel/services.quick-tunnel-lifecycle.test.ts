@@ -518,4 +518,99 @@ describe("startAll quick-tunnel readiness", () => {
     const output = logSpy.mock.calls.map((call) => String(call[0])).join("\n");
     expect(output).toContain("Public URL:  https://healthy-quick.trycloudflare.com/");
   });
+
+  it("does not stop an adopted quick tunnel when a delayed expired caller finds shared readiness under the lock", async () => {
+    writeFakeCloudflared(["exec sleep 30"]);
+    mkdirSync(pidDir, { recursive: true });
+    const sharedPid = process.pid + 60_000;
+    writeFileSync(join(pidDir, "cloudflared.pid"), String(sharedPid), { mode: 0o600 });
+    writeFileSync(join(pidDir, "cloudflared.dashboard-port"), "18790", { mode: 0o600 });
+    writeFileSync(
+      join(pidDir, "cloudflared.log"),
+      "2026-12-11T16:07:02Z INF Requesting new quick Tunnel on trycloudflare.com...\n",
+      { mode: 0o600 },
+    );
+    const pollWaiters: Array<() => void> = [];
+    const waitForPollStart = (): Promise<void> =>
+      new Promise((resolve) => {
+        pollWaiters.push(resolve);
+      });
+    const logSpy = vi.spyOn(console, "log").mockImplementation((message?: unknown) => {
+      String(message).includes("Waiting for tunnel URL") && pollWaiters.shift()?.();
+    });
+    const { processControl, signals } = liveProcessControl(
+      {
+        isAlive: (pid) => pid === sharedPid,
+        commandLine: (pid) => {
+          Date.now() === 1_015_000 && vi.setSystemTime(1_015_100);
+          return pid === sharedPid
+            ? "/usr/local/bin/cloudflared tunnel --url http://localhost:18790"
+            : process.argv.join(" ");
+        },
+      },
+      [sharedPid],
+    );
+
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const pollStartedA = waitForPollStart();
+      const callA = startAll({
+        pidDir,
+        dashboardPort: 18_790,
+        processControl,
+        unmanagedCloudflaredPids: () => [],
+      }).then(
+        () => ({ ok: true as const }),
+        (error: unknown) => ({
+          ok: false as const,
+          message: error instanceof Error ? error.message : String(error),
+        }),
+      );
+      await pollStartedA;
+
+      await vi.advanceTimersByTimeAsync(1_800);
+      const pollStartedB = waitForPollStart();
+      const callB = startAll({
+        pidDir,
+        dashboardPort: 18_790,
+        processControl,
+        unmanagedCloudflaredPids: () => [],
+      });
+      await pollStartedB;
+
+      await vi.advanceTimersByTimeAsync(12_700);
+      writeFileSync(
+        join(pidDir, "cloudflared.log"),
+        "2026-12-11T16:07:16Z INF https://shared-ready.trycloudflare.com\n",
+        { mode: 0o600 },
+      );
+
+      await vi.advanceTimersByTimeAsync(300);
+      await expect(callB).resolves.toBeUndefined();
+
+      // Advance to Caller A's 15s final poll, where commandLine injects the 100ms stall past deadline.
+      await vi.advanceTimersByTimeAsync(200);
+
+      const outcomeA = await callA;
+      expect(outcomeA).toEqual({
+        ok: false,
+        message: expect.stringMatching(
+          new RegExp(
+            `Quick cloudflared tunnel \\(PID ${String(sharedPid)}\\) did not confirm a public URL within 15s; it became ready after the deadline and was left running`,
+          ),
+        ),
+      });
+      expect(signals).toEqual([]);
+      expect(readCloudflaredState(pidDir, processControl)).toEqual({
+        kind: "running",
+        pid: sharedPid,
+      });
+      expect(readFileSync(join(pidDir, "cloudflared.pid"), "utf-8")).toBe(String(sharedPid));
+      expect(readFileSync(join(pidDir, "cloudflared.dashboard-port"), "utf-8")).toBe("18790");
+      const output = logSpy.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(output).toContain("Public URL:  https://shared-ready.trycloudflare.com/");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -1820,10 +1820,12 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
       const failure = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () => {
         const current = readCloudflaredState(pidDir, processControl);
         if (current.kind === "running") {
-          const currentUrl =
-            Date.now() <= startupDeadlineMs ? getTunnelUrl(pidDir, dashboardPort) : "";
-          if (currentUrl) {
-            return { kind: "ready" as const, url: currentUrl };
+          const sharedUrl = getTunnelUrl(pidDir, dashboardPort);
+          if (sharedUrl) {
+            if (Date.now() <= startupDeadlineMs) {
+              return { kind: "ready" as const, url: sharedUrl };
+            }
+            return { kind: "timeout-ready-retained" as const, pid: current.pid };
           }
           if (quickTunnelPid === null || current.pid !== quickTunnelPid) {
             return {
@@ -1866,6 +1868,10 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
 
       if (failure.kind === "ready") {
         validatedQuickTunnelUrl = failure.url;
+      } else if (failure.kind === "timeout-ready-retained") {
+        throw new Error(
+          `Quick cloudflared tunnel (PID ${String(failure.pid)}) did not confirm a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s; it became ready after the deadline and was left running.`,
+        );
       } else if (failure.kind === "timeout-unconfirmed") {
         throw new Error(
           `Quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s and could not be confirmed stopped; its state was retained${formatDetail(failure.detail)}`,
