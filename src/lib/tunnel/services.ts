@@ -1737,38 +1737,39 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
   if (quickTunnelStarted && launchResult.spawnFailed) {
     throw new Error("Quick cloudflared tunnel failed to start.");
   }
-  if (!launchResult.ready && !quickTunnelStarted) return;
+  if (!launchResult.ready && !quickTunnelStarted && quickTunnelPid === null) return;
+
+  const isQuickTunnelStart = !tunnelToken && (quickTunnelStarted || quickTunnelPid !== null);
+  const readReadyUrl = (): string =>
+    isQuickTunnelStart
+      ? (extractTryCloudflareUrl(readCloudflaredLog(pidDir)) ?? "")
+      : getTunnelUrl(pidDir, dashboardPort);
 
   // Wait for cloudflared URL within the existing monotonic startup budget.
-  const startupDeadlineMs = Date.now() + QUICK_TUNNEL_STARTUP_WAIT_SECONDS * 1000;
+  const startupDeadlineMs = performance.now() + QUICK_TUNNEL_STARTUP_WAIT_SECONDS * 1000;
   let validatedQuickTunnelUrl = "";
   const initialPollState = readCloudflaredState(pidDir, processControl);
   if (initialPollState.kind === "running" || initialPollState.kind === "unverified-pid-process") {
     info("Waiting for tunnel URL...");
     while (true) {
-      const pollState = readCloudflaredState(pidDir, processControl);
-      if (pollState.kind === "running") {
-        const discoveredUrl = getTunnelUrl(pidDir, dashboardPort);
-        if (discoveredUrl && Date.now() <= startupDeadlineMs) {
-          if (!tunnelToken) validatedQuickTunnelUrl = discoveredUrl;
+      const observation = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () => {
+        const pollState = readCloudflaredState(pidDir, processControl);
+        const discoveredUrl = pollState.kind === "running" ? readReadyUrl() : "";
+        return { pollState, discoveredUrl };
+      });
+      if (observation.pollState.kind === "running") {
+        if (observation.discoveredUrl && performance.now() <= startupDeadlineMs) {
+          if (isQuickTunnelStart) validatedQuickTunnelUrl = observation.discoveredUrl;
           break;
         }
-      } else if (pollState.kind !== "unverified-pid-process") {
-        // Confirm exit under the lifecycle lock so a concurrent replacement swap
-        // cannot be mistaken for an exited child, and keep polling through
-        // transient inspection failures until the deadline.
-        const settledState = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () =>
-          readCloudflaredState(pidDir, processControl),
-        );
-        if (
-          settledState.kind === "stopped" ||
-          settledState.kind === "stale-pid-file" ||
-          settledState.kind === "stale-pid-process"
-        ) {
-          break;
-        }
+      } else if (
+        observation.pollState.kind === "stopped" ||
+        observation.pollState.kind === "stale-pid-file" ||
+        observation.pollState.kind === "stale-pid-process"
+      ) {
+        break;
       }
-      const remainingMs = startupDeadlineMs - Date.now();
+      const remainingMs = startupDeadlineMs - performance.now();
       if (remainingMs <= 0) {
         break;
       }
@@ -1807,22 +1808,16 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
     }
   }
 
-  if (!tunnelToken && (quickTunnelStarted || quickTunnelPid !== null)) {
+  if (isQuickTunnelStart) {
     const formatDetail = (detail: string): string => (detail ? `: ${detail}` : ".");
-    if (!validatedQuickTunnelUrl && Date.now() <= startupDeadlineMs) {
-      const readyState = readCloudflaredState(pidDir, processControl);
-      if (readyState.kind === "running") {
-        validatedQuickTunnelUrl = getTunnelUrl(pidDir, dashboardPort);
-      }
-    }
 
     if (!validatedQuickTunnelUrl) {
       const failure = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () => {
         const current = readCloudflaredState(pidDir, processControl);
         if (current.kind === "running") {
-          const sharedUrl = getTunnelUrl(pidDir, dashboardPort);
+          const sharedUrl = readReadyUrl();
           if (sharedUrl) {
-            if (Date.now() <= startupDeadlineMs) {
+            if (performance.now() <= startupDeadlineMs) {
               return { kind: "ready" as const, url: sharedUrl };
             }
             return { kind: "timeout-ready-retained" as const, pid: current.pid };

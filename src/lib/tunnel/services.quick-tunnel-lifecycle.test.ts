@@ -70,7 +70,7 @@ describe("startAll quick-tunnel readiness", () => {
         signals.push({ pid, sig });
         signaledPids.add(pid);
         try {
-          process.kill(pid, sig);
+          syntheticPids.includes(pid) || process.kill(pid, sig);
         } catch {
           return "not-running";
         }
@@ -137,12 +137,11 @@ describe("startAll quick-tunnel readiness", () => {
     expect(output).not.toContain("Public URL");
   });
 
-  it("sanitizes, redacts via canonical full redaction, and bounds failure diagnostics from cloudflared.log", async () => {
-    const padding = "x".repeat(400);
+  it("sanitizes and redacts credentials including Cookie headers within the diagnostic window", async () => {
     const esc = String.fromCharCode(0x1b);
     writeFakeCloudflared([
       "echo '2026-12-11T16:07:02Z INF Thank you for trying Cloudflare Tunnel.'",
-      `printf '${esc}[31mERR${esc}[0m failed to register https://user:topsecret@example.com Authorization: Bearer nvapi-secret-token-value password="quoted-secret-value" detail=${padding} Cookie: session=secret-cookie-value\n'`,
+      `printf '${esc}[31mERR${esc}[0m failed https://user:topsecret@example.com Authorization: Bearer nvapi-secret-token-value password="quoted-secret-value" Cookie: session=secret-cookie-value\\n'`,
       "exit 1",
     ]);
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -164,8 +163,29 @@ describe("startAll quick-tunnel readiness", () => {
     expect(message).not.toContain("nvapi-secret-token-value");
     expect(message).not.toContain("quoted-secret-value");
     expect(message).not.toContain("secret-cookie-value");
+    expect(message).toContain("Cookie: <REDACTED>");
     expect(message).not.toContain(esc);
     expect(message).not.toContain("[31m");
+    expect(message.endsWith("...")).toBe(false);
+  });
+
+  it("bounds overly long failure diagnostics from cloudflared.log", async () => {
+    const padding = "x".repeat(400);
+    writeFakeCloudflared([`echo 'ERR failed to register quick tunnel ${padding}'`, "exit 1"]);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { processControl } = liveProcessControl();
+
+    const message = await startAll({
+      pidDir,
+      dashboardPort: 18_790,
+      processControl,
+      unmanagedCloudflaredPids: () => [],
+    }).then(
+      () => "",
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+
+    expect(message).toContain("exited before publishing a public URL");
     expect(message.endsWith("...")).toBe(true);
     expect(message.length).toBeLessThan(400);
   });
@@ -530,19 +550,32 @@ describe("startAll quick-tunnel readiness", () => {
       "2026-12-11T16:07:02Z INF Requesting new quick Tunnel on trycloudflare.com...\n",
       { mode: 0o600 },
     );
-    const pollWaiters: Array<() => void> = [];
-    const waitForPollStart = (): Promise<void> =>
-      new Promise((resolve) => {
-        pollWaiters.push(resolve);
-      });
-    const logSpy = vi.spyOn(console, "log").mockImplementation((message?: unknown) => {
-      String(message).includes("Waiting for tunnel URL") && pollWaiters.shift()?.();
+    const waitForTimers = async (count: number): Promise<void> =>
+      vi.getTimerCount() >= count
+        ? undefined
+        : new Promise<void>((resolve) => setImmediate(resolve)).then(() => waitForTimers(count));
+    const advancePairedPolls = async (remaining: number): Promise<void> =>
+      remaining <= 0
+        ? undefined
+        : vi
+            .advanceTimersByTimeAsync(200)
+            .then(() => waitForTimers(2))
+            .then(() => vi.advanceTimersByTimeAsync(800))
+            .then(() => waitForTimers(2))
+            .then(() => advancePairedPolls(remaining - 1));
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    vi.useFakeTimers({
+      now: 1_000_000,
+      toFake: ["Date", "setTimeout", "clearTimeout"],
     });
+    let stallOffsetMs = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => Date.now() + stallOffsetMs);
     const { processControl, signals } = liveProcessControl(
       {
         isAlive: (pid) => pid === sharedPid,
         commandLine: (pid) => {
-          Date.now() === 1_015_000 && vi.setSystemTime(1_015_100);
+          Date.now() === 1_015_000 && (stallOffsetMs = 100);
           return pid === sharedPid
             ? "/usr/local/bin/cloudflared tunnel --url http://localhost:18790"
             : process.argv.join(" ");
@@ -551,9 +584,7 @@ describe("startAll quick-tunnel readiness", () => {
       [sharedPid],
     );
 
-    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date", "setTimeout", "clearTimeout"] });
     try {
-      const pollStartedA = waitForPollStart();
       const callA = startAll({
         pidDir,
         dashboardPort: 18_790,
@@ -566,19 +597,23 @@ describe("startAll quick-tunnel readiness", () => {
           message: error instanceof Error ? error.message : String(error),
         }),
       );
-      await pollStartedA;
+      await waitForTimers(1);
 
-      await vi.advanceTimersByTimeAsync(1_800);
-      const pollStartedB = waitForPollStart();
+      await vi.advanceTimersByTimeAsync(1_000);
+      await waitForTimers(1);
+      await vi.advanceTimersByTimeAsync(800);
       const callB = startAll({
         pidDir,
         dashboardPort: 18_790,
         processControl,
         unmanagedCloudflaredPids: () => [],
       });
-      await pollStartedB;
+      await waitForTimers(2);
 
-      await vi.advanceTimersByTimeAsync(12_700);
+      await advancePairedPolls(12);
+      await vi.advanceTimersByTimeAsync(200);
+      await waitForTimers(2);
+      await vi.advanceTimersByTimeAsync(500);
       writeFileSync(
         join(pidDir, "cloudflared.log"),
         "2026-12-11T16:07:16Z INF https://shared-ready.trycloudflare.com\n",
