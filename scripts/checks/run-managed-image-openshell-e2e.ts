@@ -147,7 +147,8 @@ export function prepareManagedImageOpenShellState(
   if (!scope)
     return {
       stateDir: fs.mkdtempSync(
-        path.join(process.env.RUNNER_TEMP || os.tmpdir(), "nemoclaw-managed-openshell-"),
+        // OpenShell nests a Unix socket here; the GPU runner temp root leaves little path space.
+        path.join(process.env.RUNNER_TEMP || os.tmpdir(), "nmc-os-"),
       ),
       networkName: `nemoclaw-managed-pr-${process.pid}-${Date.now().toString(36)}`,
     };
