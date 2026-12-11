@@ -55,7 +55,7 @@ To build the images yourself, follow [Building Agent Images](build.md#building-a
 
 With `management: managed`, NemoClaw installs the pinned OpenShell chart in the target's namespace with the bundle's Helm provider, not a Helm CLI, and creates the namespace if it does not exist.
 It names the Helm release, written `<release>` on this page, after the deployment's OpenShell workspace with `-gateway` appended, such as `nc-0123456789abcdef-gateway`.
-NemoClaw and its OpenTofu providers reach the gateway through a port forward that each command opens on a free local port, so the document names no gateway address unless you [publish the gateway](#publishing-the-gateway-outside-the-cluster); to reach it yourself, forward a port as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows.
+NemoClaw and its OpenTofu providers reach the gateway through a port forward that each command opens on a free local port, or through the gateway's Service when they run in the cluster without `kubeconfig`, so the document names no gateway address unless you [publish the gateway](#publishing-the-gateway-outside-the-cluster); to reach it yourself, forward a port as [Reaching the Gateway From the OpenShell CLI](#reaching-the-gateway-from-the-openshell-cli) shows.
 
 To deploy with a managed gateway, follow these sections in order:
 
@@ -87,7 +87,7 @@ NemoClaw reaches the cluster with the kubeconfig file and exact context that the
 NemoClaw never selects a context for you: neither it nor its OpenTofu providers read `KUBECONFIG`, `~/.kube/config`, or their current context.
 If the kubeconfig runs an exec plugin, such as `aws` for EKS, list the variables it needs in the target's `environment`, such as `[AWS_PROFILE, AWS_REGION]`, because OpenTofu and its providers receive only those, the variables that the document's references name, and platform variables such as `PATH` and `HOME`.
 
-The context or service account needs the rules that [Running NemoClaw in a Pod](#running-nemoclaw-in-a-pod) lists, and `create` on namespaces if NemoClaw creates the namespace; a cluster administrator's context has them all.
+The context or service account needs the rules that [Running NemoClaw in a Pod](#running-nemoclaw-in-a-pod) lists, `create` on namespaces if NemoClaw creates the namespace, and for a `kubeconfig` context, `{apiGroups: [""], resources: [pods/portforward], verbs: [get, create]}` in the namespace; a cluster administrator's context has them all.
 Besides the namespace, the gateway adds two cluster-wide objects, the chart's ClusterRole and ClusterRoleBinding, both named `<release>-node-reader-<namespace>`, which destroy removes with the gateway release.
 
 ### Writing the Managed Deployment Document
@@ -148,7 +148,25 @@ To authenticate through the issuer, follow these steps:
      --from-file=ca.crt=/path/to/issuer-ca.pem
    ```
 
-2. Before each plan, apply, or destroy, and whenever the token expires, get an access token for the audience from your identity provider, and put it in the variable that `token.env` names, such as with `export NEMOCLAW_GATEWAY_TOKEN="$(REPLACE_WITH_TOKEN_COMMAND)"`.
+2. Before each plan, apply, or destroy, and whenever the token expires, get an access token for the audience from your identity provider, and put it in the variable that `token.env` names, such as `NEMOCLAW_GATEWAY_TOKEN`, or in a file whose path `NEMOCLAW_GATEWAY_TOKEN_FILE` holds.
+   With OAuth 2.0 client credentials, set `OIDC_TOKEN_ENDPOINT`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `OIDC_AUDIENCE`, and run:
+
+   ```sh
+   NEMOCLAW_GATEWAY_TOKEN="$(
+     printf '%s' "$OIDC_CLIENT_SECRET" |
+       curl --fail-with-body -sS --proto '=https' -X POST "$OIDC_TOKEN_ENDPOINT" \
+         -H 'Content-Type: application/x-www-form-urlencoded' \
+         --data-urlencode 'grant_type=client_credentials' \
+         --data-urlencode "client_id=${OIDC_CLIENT_ID}" \
+         --data-urlencode 'client_secret@-' \
+         --data-urlencode "audience=${OIDC_AUDIENCE}" |
+       jq -er '.access_token'
+   )"
+   export NEMOCLAW_GATEWAY_TOKEN
+   ```
+
+   Replace `audience` with `scope` if your identity provider asks for it.
+   The secret reaches `curl` on stdin, not its command line.
    NemoClaw runs no sign-in flow and stores no token, and a token of only whitespace fails with `the variable token.env names holds no OIDC token`.
    Use a token that stays valid for the whole command, which for a first apply can include Helm's 600-second wait, because NemoClaw reads it once per command and never refreshes it.
 
@@ -235,7 +253,7 @@ Keep the original state directory. Use the next action that matches the preview 
 ### Publishing the Gateway Outside the Cluster
 
 The target's `expose` publishes the gateway at `expose.endpoint`, where other clients, such as the OpenShell CLI with the `oidc` profile, dial it without a port forward.
-NemoClaw's own plan, apply, and destroy still use port forwards, so they still need `pods/portforward` ([current limits](../resources/limits.md#platforms-models-and-placement)).
+With `kubeconfig`, NemoClaw's own plan, apply, and destroy still use port forwards, so they still need `pods/portforward` ([current limits](../resources/limits.md#platforms-models-and-placement)); without `kubeconfig` they dial the gateway's Service.
 On the `kubernetes` target, `expose` takes `endpoint` and `service`, and `service` sets the OpenShell chart's own gateway Service to `NodePort` at the endpoint's port, which passes TLS and client certificates through to the gateway unchanged.
 Plan refuses a `route`, which only the `openshift` target takes, as [Publishing the Gateway Through a Route](openshift.md#publishing-the-gateway-through-a-route) describes.
 A published gateway on a cluster other than kind is untested, and `expose.service` takes no `LoadBalancer` yet ([current limits](../resources/limits.md#platforms-models-and-placement)).
@@ -337,8 +355,6 @@ To run NemoClaw in a pod, follow these steps:
      - {apiGroups: [batch], resources: [jobs], verbs: [get, watch, create, delete]}
      - {apiGroups: [networking.k8s.io], resources: [networkpolicies], verbs: [get, create, delete]}
      - {apiGroups: [rbac.authorization.k8s.io], resources: [roles, rolebindings], verbs: [get, create, delete]}
-     # The OpenTofu providers' port forwards; the WebSocket upgrade also needs create.
-     - {apiGroups: [""], resources: [pods/portforward], verbs: [get, create]}
      # Granted by the chart's Roles.
      - {apiGroups: [""], resources: [pods], verbs: [get, list, watch, create, patch, delete]}
      - {apiGroups: [""], resources: [events], verbs: [get, list, watch]}
@@ -348,7 +364,8 @@ To run NemoClaw in a pod, follow these steps:
    ```
 
 4. Bind the ClusterRole with a ClusterRoleBinding, and the Role with a RoleBinding in the namespace, both to the service account.
-5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and the variables that the document's references name.
+5. Run the pod with that service account, a persistent volume for `--state-dir` that you keep across runs, the NemoClaw bundle, `deployment.yaml`, each metadata bundle, and each credential that the document's references name, in `NAME` or in a mounted file whose path `NAME_FILE` holds ([Credential Resolution](../reference/cli.md#credential-resolution)).
+   Without `kubeconfig`, NemoClaw dials the gateway's Service, `https://<release>.<namespace>.svc:8080`, so the pod needs DNS and egress to that port.
 
 These rules cover plan, a first apply, export, and destroy with `workspace_mode: shared`, which NemoClaw sets, and OpenShell's default supervisor topology, but not what the chart's Roles and PodDisruptionBudget need with `supervisor_topology: gateway`.
 They grant no `patch` or `update` on the chart's StatefulSets, Deployments, Services, or ConfigMaps, so if an apply that upgrades the gateway's release, such as after a `resources` or `spec.gateway.config` change, fails with a permission error, add those verbs to the Role.

@@ -362,6 +362,35 @@ fn write_credential_document(directory: &std::path::Path) -> std::path::PathBuf 
 }
 
 #[test]
+fn non_interactive_credentials_fall_back_to_name_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let document = write_credential_document(directory.path());
+    let state = directory.path().join("state-must-not-exist");
+    let sentinel = "file-credential-value-sentinel";
+    let file = directory.path().join("credential");
+    fs::write(&file, format!("{sentinel}\n")).unwrap();
+    let output = crate::nemoclaw()
+        .args(["apply", "--non-interactive"])
+        .arg(&document)
+        .arg("--bundle")
+        .arg(directory.path().join("missing-bundle"))
+        .arg("--state-dir")
+        .arg(&state)
+        .env_remove("STORY_CREDENTIAL_KEY")
+        .env("STORY_CREDENTIAL_KEY_FILE", &file)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        !error.contains("missing credential environment variables"),
+        "{error}"
+    );
+    assert!(!error.contains(sentinel));
+    assert!(!state.exists());
+}
+
+#[test]
 fn lifecycle_credential_fulfillment_is_transient_redacted_and_precedes_execution() {
     use std::{io::Write, process::Stdio};
 
