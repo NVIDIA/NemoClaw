@@ -4,6 +4,7 @@
 import { existsSync as defaultExistsSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 
 import { dockerSpawnSync } from "./adapters/docker/exec";
 import { isSupportedDockerContextName, isSupportedGatewayDockerHost } from "./domain/docker-host";
@@ -70,7 +71,11 @@ export interface WindowsProcessTcpListenerProbe {
   processName: string;
   port: number;
   timeoutMs: number;
+  nowMs?: () => number;
 }
+
+// Reserve part of the shared listener probe budget so native fallback still runs if PowerShell stalls.
+const WINDOWS_LISTENER_FALLBACK_RESERVE_MS = 1_000;
 
 function isWindowsLoopbackAddress(address: string): boolean {
   return address === "127.0.0.1" || address === "::1";
@@ -120,19 +125,23 @@ function probeWindowsLoopbackListenersWithNetstat(
   runCaptureImpl: WindowsInteropCapture,
   processName: string,
   port: number,
-  timeoutMs: number,
+  remainingTimeoutMs: () => number,
 ): boolean {
   if (/["\r\n\0]/.test(processName)) return false;
+  const tasklistTimeoutMs = remainingTimeoutMs();
+  if (tasklistTimeoutMs <= 0) return false;
   const imageName = processName.toLowerCase().endsWith(".exe") ? processName : `${processName}.exe`;
   const tasklistOutput = runCaptureImpl(
     ["tasklist.exe", "/FI", `IMAGENAME eq ${imageName}`, "/FO", "CSV", "/NH"],
-    { ignoreError: true, timeout: timeoutMs },
+    { ignoreError: true, timeout: tasklistTimeoutMs },
   );
   const processPids = parseWindowsTasklistPids(tasklistOutput, imageName);
   if (processPids.size === 0) return false;
+  const netstatTimeoutMs = remainingTimeoutMs();
+  if (netstatTimeoutMs <= 0) return false;
   const netstatOutput = runCaptureImpl(["netstat.exe", "-ano"], {
     ignoreError: true,
-    timeout: timeoutMs,
+    timeout: netstatTimeoutMs,
   });
   const addresses = parseWindowsNetstatListenerAddresses(netstatOutput, port, processPids);
   return addresses.length > 0 && addresses.every(isWindowsLoopbackAddress);
@@ -144,9 +153,24 @@ export function windowsProcessListensOnlyOnLoopback(
   probe: WindowsProcessTcpListenerProbe,
 ): boolean {
   const processName = probe.processName.trim();
-  if (!processName || !Number.isInteger(probe.port) || probe.port < 1 || probe.port > 65_535) {
+  if (
+    !processName ||
+    !Number.isInteger(probe.port) ||
+    probe.port < 1 ||
+    probe.port > 65_535 ||
+    !Number.isFinite(probe.timeoutMs) ||
+    probe.timeoutMs <= 0
+  ) {
     return false;
   }
+  const nowMs = probe.nowMs ?? (() => performance.now());
+  const deadlineMs = nowMs() + probe.timeoutMs;
+  const remainingTimeoutMs = (): number => Math.floor(deadlineMs - nowMs());
+  const fallbackReserveMs = Math.min(
+    WINDOWS_LISTENER_FALLBACK_RESERVE_MS,
+    Math.floor(probe.timeoutMs / 3),
+  );
+  const primaryTimeoutMs = Math.max(1, Math.floor(probe.timeoutMs - fallbackReserveMs));
   const quotedProcessName = `'${processName.replace(/'/g, "''")}'`;
   const script =
     `$processPids = @(Get-Process ${quotedProcessName} -ErrorAction SilentlyContinue | ` +
@@ -159,7 +183,7 @@ export function windowsProcessListensOnlyOnLoopback(
     ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
     {
       ignoreError: true,
-      timeout: probe.timeoutMs,
+      timeout: primaryTimeoutMs,
     },
   )
     .split(/\r?\n/)
@@ -173,7 +197,7 @@ export function windowsProcessListensOnlyOnLoopback(
     runCaptureImpl,
     processName,
     probe.port,
-    probe.timeoutMs,
+    remainingTimeoutMs,
   );
 }
 
