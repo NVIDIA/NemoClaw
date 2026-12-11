@@ -72,6 +72,72 @@ export interface WindowsProcessTcpListenerProbe {
   timeoutMs: number;
 }
 
+function isWindowsLoopbackAddress(address: string): boolean {
+  return address === "127.0.0.1" || address === "::1";
+}
+
+/** Parse matching PIDs from `tasklist.exe /FO CSV /NH` output. */
+export function parseWindowsTasklistPids(output: string, imageName: string): Set<number> {
+  const expectedImage = imageName.toLowerCase();
+  const pids = new Set<number>();
+  for (const line of output.split(/\r?\n/)) {
+    const match = /^"([^"]+)","(\d+)",/.exec(line.trim());
+    if (!match || match[1].toLowerCase() !== expectedImage) continue;
+    const pid = Number(match[2]);
+    if (Number.isSafeInteger(pid) && pid > 0) pids.add(pid);
+  }
+  return pids;
+}
+
+/** Parse local addresses of listening TCP sockets on `port` owned by `processPids` from `netstat.exe -ano`. */
+export function parseWindowsNetstatListenerAddresses(
+  output: string,
+  port: number,
+  processPids: ReadonlySet<number>,
+): string[] {
+  const expectedPort = String(port);
+  const addresses: string[] = [];
+  for (const line of output.split(/\r?\n/)) {
+    const columns = line.trim().split(/\s+/);
+    if (columns.length !== 5 || columns[0] !== "TCP") continue;
+    // Match foreign 0.0.0.0:0 / [::]:0 instead of English LISTENING so non-English Windows works.
+    if (columns[2] !== "0.0.0.0:0" && columns[2] !== "[::]:0") continue;
+    if (!/^\d+$/.test(columns[4])) continue;
+    const pid = Number(columns[4]);
+    if (!processPids.has(pid)) continue;
+    const colonIndex = columns[1].lastIndexOf(":");
+    if (colonIndex <= 0) continue;
+    if (columns[1].slice(colonIndex + 1) !== expectedPort) continue;
+    const rawAddress = columns[1].slice(0, colonIndex);
+    const address =
+      rawAddress.startsWith("[") && rawAddress.endsWith("]") ? rawAddress.slice(1, -1) : rawAddress;
+    if (address) addresses.push(address);
+  }
+  return addresses;
+}
+
+function probeWindowsLoopbackListenersWithNetstat(
+  runCaptureImpl: WindowsInteropCapture,
+  processName: string,
+  port: number,
+  timeoutMs: number,
+): boolean {
+  if (/["\r\n\0]/.test(processName)) return false;
+  const imageName = processName.toLowerCase().endsWith(".exe") ? processName : `${processName}.exe`;
+  const tasklistOutput = runCaptureImpl(
+    ["tasklist.exe", "/FI", `IMAGENAME eq ${imageName}`, "/FO", "CSV", "/NH"],
+    { ignoreError: true, timeout: timeoutMs },
+  );
+  const processPids = parseWindowsTasklistPids(tasklistOutput, imageName);
+  if (processPids.size === 0) return false;
+  const netstatOutput = runCaptureImpl(["netstat.exe", "-ano"], {
+    ignoreError: true,
+    timeout: timeoutMs,
+  });
+  const addresses = parseWindowsNetstatListenerAddresses(netstatOutput, port, processPids);
+  return addresses.length > 0 && addresses.every(isWindowsLoopbackAddress);
+}
+
 /** Require every matching Windows process listener on a TCP port to use loopback. */
 export function windowsProcessListensOnlyOnLoopback(
   runCaptureImpl: WindowsInteropCapture,
@@ -89,16 +155,25 @@ export function windowsProcessListensOnlyOnLoopback(
     `Get-NetTCPConnection -LocalPort ${probe.port} -State Listen -ErrorAction SilentlyContinue | ` +
     "Where-Object { $processPids -contains $_.OwningProcess } | " +
     "Select-Object -ExpandProperty LocalAddress }";
-  const addresses = runCaptureImpl(["powershell.exe", "-Command", script], {
-    ignoreError: true,
-    timeout: probe.timeoutMs,
-  })
+  const addresses = runCaptureImpl(
+    ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      ignoreError: true,
+      timeout: probe.timeoutMs,
+    },
+  )
     .split(/\r?\n/)
     .map((address) => address.trim())
     .filter(Boolean);
-  return (
-    addresses.length > 0 &&
-    addresses.every((address) => address === "127.0.0.1" || address === "::1")
+  if (addresses.length > 0) {
+    return addresses.every(isWindowsLoopbackAddress);
+  }
+  // Fall back to direct IP Helper tools when WMI/CIM Get-NetTCPConnection returns empty or fails.
+  return probeWindowsLoopbackListenersWithNetstat(
+    runCaptureImpl,
+    processName,
+    probe.port,
+    probe.timeoutMs,
   );
 }
 
