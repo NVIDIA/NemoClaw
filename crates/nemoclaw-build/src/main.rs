@@ -73,7 +73,7 @@ enum Action {
     /// Generate or validate a release source-delivery map and supervisor linker evidence.
     ReleaseSourceMap {
         #[command(subcommand)]
-        action: SourceMapAction,
+        action: nemoclaw_build::source_map::Command,
     },
     /// Print the support section that opens the release notes of TAG, with
     /// repository links at the tag, or check that a release body carries it.
@@ -227,64 +227,6 @@ enum AssessmentFormat {
     Text,
     Json,
     Sarif,
-}
-#[derive(clap::Args)]
-struct SourceMapGenerateArgs {
-    #[arg(long)]
-    inventory: PathBuf,
-    #[arg(long)]
-    sboms: PathBuf,
-    #[arg(long)]
-    sbom_directory: PathBuf,
-    #[arg(long)]
-    version_pins: PathBuf,
-    #[arg(long)]
-    versions: PathBuf,
-    #[arg(long)]
-    references: PathBuf,
-    #[arg(long, default_value = ".")]
-    root: PathBuf,
-    #[arg(long)]
-    supervisor_evidence: Option<PathBuf>,
-    #[arg(long)]
-    previous: Option<PathBuf>,
-    #[arg(long)]
-    tag: String,
-    #[arg(long)]
-    output: Option<PathBuf>,
-    #[arg(long)]
-    summary_output: Option<PathBuf>,
-}
-#[derive(Subcommand)]
-enum SourceMapAction {
-    /// Generate a versioned release source-delivery map from staged release inputs.
-    Generate(Box<SourceMapGenerateArgs>),
-    /// Verify a staged source map against inventory.json and sboms.json.
-    Check {
-        #[arg(long)]
-        source_map: PathBuf,
-        #[arg(long)]
-        inventory: PathBuf,
-        #[arg(long)]
-        sboms: PathBuf,
-        #[arg(long)]
-        require_supervisor_evidence: bool,
-        #[arg(long)]
-        strict: bool,
-    },
-    /// Verify an extracted runtime supervisor executable against its build record and linker map.
-    VerifySupervisor {
-        #[arg(long)]
-        executable: PathBuf,
-        #[arg(long)]
-        evidence: PathBuf,
-        #[arg(long)]
-        lockfile: PathBuf,
-        #[arg(long)]
-        linker_map: PathBuf,
-        #[arg(long)]
-        crate_name: Option<String>,
-    },
 }
 #[derive(Clone, clap::ValueEnum)]
 enum ChangedWorkflow {
@@ -823,64 +765,7 @@ async fn main() -> Result<()> {
         std::process::exit(assessment_cli::exit_code(output.assessment.status));
     }
     if let Action::ReleaseSourceMap { action } = &cli.command {
-        use nemoclaw_build::source_map;
-        match action {
-            SourceMapAction::Generate(args) => {
-                let (json_text, summary_md) = source_map::generate(&source_map::GenerateInputs {
-                    inventory: &args.inventory,
-                    sboms: &args.sboms,
-                    sbom_directory: &args.sbom_directory,
-                    version_pins: &args.version_pins,
-                    versions: &args.versions,
-                    references: &args.references,
-                    root: &args.root,
-                    supervisor_evidence: args.supervisor_evidence.as_deref(),
-                    previous: args.previous.as_deref(),
-                    tag: &args.tag,
-                })?;
-                if let Some(path) = &args.output {
-                    fs::write(path, &json_text)?;
-                } else {
-                    print!("{json_text}");
-                }
-                if let Some(path) = &args.summary_output {
-                    fs::write(path, &summary_md)?;
-                }
-            }
-            SourceMapAction::Check {
-                source_map,
-                inventory,
-                sboms,
-                require_supervisor_evidence,
-                strict,
-            } => {
-                let report = source_map::check(&source_map::CheckInputs {
-                    source_map,
-                    inventory,
-                    sboms,
-                    require_supervisor_evidence: *require_supervisor_evidence,
-                    strict: *strict,
-                })?;
-                println!("{report}");
-            }
-            SourceMapAction::VerifySupervisor {
-                executable,
-                evidence,
-                lockfile,
-                linker_map,
-                crate_name,
-            } => {
-                let report = source_map::verify_supervisor(&source_map::SupervisorInputs {
-                    executable: executable.clone(),
-                    evidence: evidence.clone(),
-                    lockfile: lockfile.clone(),
-                    linker_map: linker_map.clone(),
-                    crate_name: crate_name.clone(),
-                })?;
-                println!("{report}");
-            }
-        }
-        return Ok(());
+        return nemoclaw_build::source_map::run(action).map_err(Into::into);
     }
     #[cfg(feature = "sdk")]
     if let Action::ReleaseNotes { tag, root, check } = &cli.command {
