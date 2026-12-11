@@ -68,12 +68,12 @@ target "agents" {
   tags = ["${IMAGE_PREFIX}:${harness}"]
 }
 
-# The agent images a release stages. claude stays out: its claude-agent-sdk
-# wheels bundle Anthropic's proprietary Claude Code CLI, which NVIDIA has no
-# permission to redistribute (#13524). CI still builds and checks it with the
-# other agents, and users build it locally.
+# The agent images a release stages and publishes publicly. Other harnesses stay
+# in `agents` for CI checks and local builds; `claude` also bundles Anthropic's
+# proprietary Claude Code CLI, which NVIDIA has no permission to redistribute
+# (#13524).
 group "release-agents" {
-  targets = [for harness in keys(HARNESSES) : harness if harness != "claude"]
+  targets = ["deepagents", "hermes", "openclaw"]
 }
 
 target "ollama-proxy" {
@@ -137,8 +137,10 @@ target "nim" {
   tags = ["nc-prototype-nim:rust-v1"]
 }
 
+# The model runtime images a release stages and publishes publicly. `ollama` and
+# `nim` remain individual targets for local builds and GPU E2E cases.
 group "runtimes" {
-  targets = ["vllm", "ollama", "llama-cpp"]
+  targets = ["vllm", "llama-cpp"]
 }
 
 # Checks use disposable build stages and never start deployed resources.

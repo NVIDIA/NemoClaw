@@ -369,6 +369,7 @@ fn documentation_and_runtime_changes_select_only_affected_image_scans() {
         (".github/workflows/rust.yml", false, vec![]),
         ("image/supervisor/Dockerfile", false, vec!["runtimes"]),
         ("image/vllm/Dockerfile", false, vec!["vllm"]),
+        ("image/ollama/Dockerfile", false, vec![]),
         // The fixture proxy links the supervisor crate.
         (
             "crates/nemoclaw-runtime/src/lib.rs",
@@ -394,16 +395,16 @@ fn documentation_and_runtime_changes_select_only_affected_image_scans() {
             fs::remove_file(file).unwrap();
         }
     }
-    for (source, target) in [
-        ("fabric", "release-agents"),
-        ("llama-cpp", "llama-cpp"),
-        ("ollama", "ollama"),
-        ("vllm", "vllm"),
+    for (source, targets) in [
+        ("fabric", vec!["release-agents"]),
+        ("llama-cpp", vec!["llama-cpp"]),
+        ("ollama", vec![]),
+        ("vllm", vec!["vllm"]),
     ] {
         let pins = serde_json::json!({"imageSources": {source: {"revision": "new"}}});
         write(repo.0.path(), "versions.json", &pins.to_string());
         let plan = repo.plan("HEAD", true);
-        assert_eq!(plan["scan_images"], serde_json::json!([target]), "{source}");
+        assert_eq!(plan["scan_images"], serde_json::json!(targets), "{source}");
     }
     write(repo.0.path(), "versions.json", "{");
     assert_eq!(

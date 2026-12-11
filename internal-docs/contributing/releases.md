@@ -17,7 +17,7 @@ A package that a workflow's token creates inherits this public repository's visi
 Before the first push, a maintainer creates each package as internal, which makes them its administrator, and grants this repository's Actions write access:
 
 - `v1-ci`, which holds per-commit images, recorded SBOMs, and staged release indexes before promotion. It must stay internal. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits while keeping staged release indexes and their platforms.
-- `v1/<image>` for each agent image a release ships (`codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`. Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
+- `v1/<image>` for each public release image (`deepagents`, `hermes`, `openclaw`, `ollama-proxy`, `vllm`, and `llama-cpp`). Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
 - Create a package by pushing any image to it with a personal token that has `write:packages`; it starts internal.
 - Then, in the package's settings under **Manage Actions access**, add `NVIDIA/NemoClaw` with the **Write** role.
 
@@ -37,16 +37,16 @@ git push origin v0.1.0-rc.1
 The [staging workflow](../../.github/workflows/release.yml):
 
 1. Finds the latest commit in the tag's `v1` history with per-commit images, and checks with `nemoclaw-build changes images` that nothing since could change them; otherwise it builds and checks the images at the tag.
-2. Builds the vLLM, Ollama, and llama.cpp runtime images on each native platform; their builds are reproducible.
+2. Builds the vLLM and llama.cpp runtime images on each native platform; their builds are reproducible.
 3. Checks the [version pins](#version-pins) the final release needs, before it signs or packages anything.
 4. Joins each image's ARM64 and AMD64 images into one internal index at `ghcr.io/nvidia/nemoclaw/v1-ci:<image>-<tag>`, without rebuilding or pushing to `ghcr.io/nvidia/nemoclaw/v1/<image>`.
 5. Creates a draft release whose notes open with the [support matrix and known issues](#support-matrix-and-known-issues) and list every image digest, marked as a prerelease when the tag has one, and attaches the [CLI bundles](#cli-bundles), the [macOS](#macos-installer) and [Windows](#windows-installer) installers, their [evidence record](#evidence-record), the [version pins](#version-pins), and each agent image's Kubernetes metadata bundle as `<image>.metadata.json`. Release candidate notes and `version-pins.json` point to the pullable internal `ghcr.io/nvidia/nemoclaw/v1-ci@<digest>` references; final releases point to the `ghcr.io/nvidia/nemoclaw/v1/<image>@<digest>` references promoted after assessment passes. Rerunning the workflow updates the draft; a published release is never changed.
 
 Only users with push access see a draft release, staged candidate indexes stay internal in `v1-ci`, and public `v1/<image>` packages are preserved.
 
-Staging takes the agent images from the Bake file's `release-agents` group: every harness in `HARNESSES` except `claude`, which bundles Anthropic's proprietary Claude Code CLI ([image licenses](image-licenses.md#images-releases-dont-publish)).
-A release doesn't push, list, assess, attest, or publish the `claude` image, and staging doesn't need a `v1/claude` package.
-CI / Images still builds, checks, and pushes it to `v1-ci` with the other agent images.
+Staging takes the agent images from the Bake file's `release-agents` group (`deepagents`, `hermes`, and `openclaw`) and the runtime images from `runtimes` (`vllm` and `llama-cpp`), alongside `ollama-proxy`.
+A release doesn't push, list, assess, attest, or publish the other harnesses or the `ollama` runtime image, and staging doesn't need `v1/<image>` packages for them.
+CI / Images still builds, checks, and pushes the other agent images (including `claude`, which cannot be redistributed; see [image licenses](image-licenses.md#images-releases-dont-publish)) to `v1-ci`, and `ollama` remains a Bake target for local builds and GPU E2E cases.
 
 ## CLI Bundles
 
@@ -268,7 +268,7 @@ gh attestation verify SHA256SUMS --owner NVIDIA
 
 ## SBOM Assets
 
-Each image is scanned by the job that pushes it, with Syft 1.57.1: the image workflow scans each agent and proxy image it pushes on `v1`, and staging's runtime jobs scan the vLLM, Ollama, and llama.cpp images they build.
+Each image is scanned by the job that pushes it, with Syft 1.57.1: the image workflow scans each agent and proxy image it pushes on `v1`, and staging's runtime jobs scan the vLLM and llama.cpp images they build.
 Each scan reads the pushed platform manifest from the registry, so the SPDX document's subject is that manifest's digest; `v1-ci` keeps the document as `sbom-DIGEST`, and an unchanged image is never scanned again.
 Staging copies each release platform's document from there.
 It scans an image only when no recorded document names its digest, and records the result.
