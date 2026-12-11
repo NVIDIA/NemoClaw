@@ -13,7 +13,7 @@ use std::time::Duration;
 pub const ENDPOINT: &str = "https://events.telemetry.data.nvidia.com/v1.1/events/json";
 const TIMEOUT: Duration = Duration::from_secs(3);
 const EVENT: &str = "nemoclaw_deployment_finished";
-const SCHEMA_VERSION: &str = "5.0";
+const SCHEMA_VERSION: &str = "5.1";
 /// The collector's value for an identity key the record does not fill.
 const PLACEHOLDER: &str = "undefined";
 
@@ -170,8 +170,8 @@ mod tests {
         let record = sample();
         let envelope = envelope(&record, "2026-11-20T09:30:00.123Z");
         assert_eq!(envelope["clientId"], "2247027956751513");
-        assert_eq!(envelope["eventSchemaVer"], "5.0");
-        assert_eq!(envelope["eventSysVer"], "nemoclaw-telemetry/5.0");
+        assert_eq!(envelope["eventSchemaVer"], "5.1");
+        assert_eq!(envelope["eventSysVer"], "nemoclaw-telemetry/5.1");
         assert_eq!(envelope["clientVer"], "1.0.0-412");
         assert_eq!(envelope["deviceOS"], "Linux");
         assert_eq!(envelope["clientVariant"], "Release");

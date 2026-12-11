@@ -66,6 +66,11 @@ Until [signing](#signing) is configured, the executables are neither signed nor 
 
 Staging takes the bundles only from CI / Bundle's run for the tag's push, whose attempts all report the tag; a manual run at the tag numbers its bundles.
 If that run fails, staging fails before it pushes release images or drafts the release; rerun the failed jobs, then the staging workflow.
+
+When a final tag `vX.Y.Z` is pushed at the same commit as a `vX.Y.Z-rc.N` tag whose `CI / Bundle` push run already passed, the [validation plan](../../.github/workflows/validation-plan.yml) reuses that candidate's live Docker, Kubernetes, and GPU/HCL E2E results and skips repeating them.
+The final tag's run still builds all four final-version bundles and runs unit, contract, integration, and macOS and Windows installer checks, while `Release / Stage` enforces that a release candidate staged matching images before publication.
+If no matching passing release candidate exists at that commit, or if the GitHub API query fails, the final tag falls back to the full validation run.
+
 CI keeps a run's bundles for 7 days; after that, staging names the missing platforms.
 Rerun all of the push run's jobs, which GitHub allows for 30 days, and rerun the staging workflow once it passes:
 
@@ -152,18 +157,8 @@ The only exception is the `RELEASE_UNSIGNED_EXCEPTION` repository variable, set 
 It applies only to the tag it names and needs a reason.
 Under it, staging publishes the unsigned platforms' archives, and the draft's notes name them and give the reason.
 
-### Evidence Record
-
-Staging attaches `release-evidence.json` to every release, for nSpect `NSPECT-SQ44-PJFM`.
-It records:
-
-- `version`, `commit`, and `run`: the tag, its commit, and the staging run's URL.
-- `signing`: whether the release required signing, which of `darwin_arm64` and `windows_amd64` are unsigned, and the exception's reason, if one applied.
-- `archives`: each archive's SHA-256, the programs NVIDIA signed in it with their SHA-256, and the output of the signing job's signature checks.
-- `installers`: each attached installer's platform, file name, and SHA-256, whether it's signed, and the output of its signature checks; empty when the release has no installer.
-- `verification`: the output of `sha256sum --check --strict SHA256SUMS` over the final archives. Before it publishes a final release, the workflow adds the output of `gh attestation verify` for each archive and `SHA256SUMS`.
-
-[`record-cli-signing.sh`](../../.github/scripts/record-cli-signing.sh) applies the signing rule and writes the record.
+[`record-cli-signing.sh`](../../.github/scripts/record-cli-signing.sh) enforces the signing rule, verifies `SHA256SUMS`, and writes the release notes' signing summary.
+Downstream compliance checks (including nSpect) read the signed release artifacts, `SHA256SUMS`, GitHub build provenance attestations, and workflow logs directly; staging does not attach a separate `release-evidence.json` summary file.
 
 ### Program Inventory
 
@@ -185,7 +180,7 @@ On macOS, extracting a browser download quarantines every program, and Gatekeepe
 Signing them needs Product Security's approval, after their upstream provenance is checked and they are scanned.
 On Windows, SmartScreen doesn't check programs that another program starts, so OpenTofu and the Docker provider stay unsigned; whether Smart App Control accepts them still needs a Windows host ([#14639](https://github.com/NVIDIA/NemoClaw/issues/14639)).
 
-[`signing-inventory.sh`](../../.github/scripts/signing-inventory.sh) holds this decision: both signing jobs and the evidence record select programs through it, and it fails on a program it doesn't classify, so a new program needs a decision before it can ship.
+[`signing-inventory.sh`](../../.github/scripts/signing-inventory.sh) holds this decision: the signing jobs select programs through it, and it fails on a program it doesn't classify, so a new program needs a decision before it can ship.
 
 ## Support Matrix and Known Issues
 
@@ -204,6 +199,15 @@ Record a release candidate's results in the file before pushing the final tag, a
 
 Before it publishes a final release, the workflow renders the section again with the trusted controller, from the tag's files, and fails when the draft's notes don't contain it, such as after a hand edit changed it.
 Rerunning the staging workflow restores the notes.
+
+## Documentation Release Notes
+
+A final release also needs its entry in the documentation's [release notes](../../docs/changelog/overview.md): exactly one `## vX.Y.Z` heading across the dated `docs/changelog/YYYY-MM-DD.md` files, as [the documentation build](documentation-build.md#release-notes) describes.
+For a final tag, `nemoclaw-build release-notes` fails without that entry, so the pre-signing check fails before anything is signed, staging fails before it drafts the release, and the [documentation workflow](../../.github/workflows/docs.yml) doesn't publish the tag's guides.
+Release candidates don't need the entry; merge it before the final tag.
+
+Version tags are permanent, so run the [preview](#support-matrix-and-known-issues) from the commit you plan to tag before you push a final tag.
+A final tag pushed without its entry can't be published; release the fix under the next patch version.
 
 ## Version Pins
 

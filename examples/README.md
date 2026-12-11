@@ -7,6 +7,10 @@ Start with [OpenClaw on Docker using NVIDIA hosted inference](platforms/docker/R
 It creates a managed gateway and one agent sandbox without a local model server or GPU.
 You need Docker, a source-built native bundle and agent image, and an NVIDIA API key.
 
+Use the examples in this repository to explore agent configurations, individual deployment features, and platform setups.
+For broader use cases that combine agent configurations with skills, services, and other tools, browse [community recipes](https://github.com/NVIDIA/nemoclaw-community).
+Each community recipe lists its required NemoClaw version, credentials, and setup steps.
+
 ## Choose a Use Case
 
 | Goal | Examples |
@@ -34,6 +38,7 @@ On a Windows checkout without symlink support, open the canonical platform path 
 Run commands from the repository root using tools and images built from this checkout.
 The [build guide](../docs/build-deploy/build.md) lists bundle and image prerequisites.
 Family READMEs identify extra hardware, endpoints, credentials, and setup steps.
+For multiple tenants on a shared Kubernetes gateway, follow the [tenant inventory walkthrough](platforms/kubernetes/multi-tenancy/README.md).
 The [first-deployment tutorial](../docs/get-started/first-deployment.md) is a separate exercise pinned to an older implementation revision; keep its files and tools together.
 
 1. Copy the selected YAML into a private deployment directory.

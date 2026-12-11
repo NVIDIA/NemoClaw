@@ -70,24 +70,9 @@ enum Action {
         #[arg(long)]
         source_revision: String,
     },
-    /// Check public release metadata and immutable monitoring inputs.
-    ReleaseMonitorVerify {
-        #[arg(long)]
-        release_id: u64,
-        /// Local gate.json after verification of the tag workflow attestation.
-        #[arg(long)]
-        receipt: PathBuf,
-        #[arg(long)]
-        tag: String,
-        #[arg(long)]
-        release_metadata: PathBuf,
-        #[arg(long)]
-        inventory: PathBuf,
-        #[arg(long)]
-        sboms: PathBuf,
-    },
     /// Print the support section that opens the release notes of TAG, with
     /// repository links at the tag, or check that a release body carries it.
+    /// Fails for a final tag without its `docs/changelog` entry.
     #[cfg(feature = "sdk")]
     ReleaseNotes {
         #[arg(long)]
@@ -727,33 +712,6 @@ async fn main() -> Result<()> {
         }
         return Ok(());
     }
-    if let Action::ReleaseMonitorVerify {
-        release_id,
-        receipt,
-        tag,
-        release_metadata,
-        inventory,
-        sboms,
-    } = &cli.command
-    {
-        let verification = assessment_cli::monitor_verify(
-            *release_id,
-            tag,
-            release_metadata,
-            receipt,
-            inventory,
-            sboms,
-        );
-        if let Err(error) = &verification {
-            eprintln!("{error}");
-        }
-        let verified = verification.is_ok();
-        println!(
-            "{}",
-            serde_json::json!({"verified":verified,"publication_authorized":false})
-        );
-        std::process::exit(if verified { 0 } else { 3 });
-    }
     if let Action::ReleaseGate(args) = &cli.command {
         let status = assessment_cli::gate(args).unwrap_or_else(|error| {
             eprintln!("{error}");
@@ -774,26 +732,32 @@ async fn main() -> Result<()> {
         std::process::exit(if valid { 0 } else { 3 });
     }
     if let Action::ReleaseAssess { inputs, format } = cli.command {
-        use nemoclaw_build::release_assessment::{self, Assessment};
-        let result = inputs.assess().map(|(_, assessment)| assessment);
-        let assessment = result.unwrap_or_else(Assessment::incomplete);
+        use nemoclaw_build::release_assessment::{self, Assessment, ScanOutput};
+        let include_sarif = matches!(format, AssessmentFormat::Sarif);
+        let output = inputs
+            .assess(include_sarif)
+            .map(|(_, output)| output)
+            .unwrap_or_else(|err| ScanOutput {
+                assessment: Assessment::incomplete(err),
+                sarif_runs: Vec::new(),
+            });
         match format {
             AssessmentFormat::Text => {
-                print!("{}", release_assessment::report::text(&assessment));
+                print!("{}", release_assessment::report::text(&output.assessment));
             }
             AssessmentFormat::Json => {
-                serde_json::to_writer_pretty(std::io::stdout().lock(), &assessment)?;
+                serde_json::to_writer_pretty(std::io::stdout().lock(), &output.assessment)?;
                 println!();
             }
             AssessmentFormat::Sarif => {
                 serde_json::to_writer_pretty(
                     std::io::stdout().lock(),
-                    &release_assessment::sarif::document(&assessment),
+                    &release_assessment::sarif::merge(&output.assessment, &output.sarif_runs, None),
                 )?;
                 println!();
             }
         }
-        std::process::exit(assessment_cli::exit_code(assessment.status));
+        std::process::exit(assessment_cli::exit_code(output.assessment.status));
     }
     #[cfg(feature = "sdk")]
     if let Action::ReleaseNotes { tag, root, check } = &cli.command {
@@ -1137,7 +1101,6 @@ async fn main() -> Result<()> {
         | Action::ReleaseMonitorPlan { .. }
         | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }
-        | Action::ReleaseMonitorVerify { .. }
         | Action::ReleaseAssess { .. }
         | Action::Images { .. }
         | Action::Changes { .. }

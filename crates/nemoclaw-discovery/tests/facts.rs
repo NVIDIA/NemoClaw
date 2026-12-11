@@ -3,12 +3,11 @@
 #![cfg(unix)]
 use crate::transport;
 use nemoclaw_discovery::{
-    Direct, docker_desktop, observe_agent_images, observe_engine, observe_engine_facts,
-    observe_fabric, observe_gateway_prerequisites, observe_hardware,
+    Direct, DiscoveryRequest, ObservationStatus, docker_desktop, observe_agent_images,
+    observe_engine, observe_engine_facts, observe_fabric, observe_gateway_prerequisites,
+    observe_hardware,
 };
-use nemoclaw_sdk::{
-    config::ComputeDriver, discovery::DiscoveryRequest, discovery::ObservationStatus,
-};
+use nemoclaw_openshell::ComputeDriver;
 use serde_json::json;
 
 #[tokio::test]
@@ -187,7 +186,7 @@ async fn transport_failure_is_unknown_and_absent_image_is_unavailable() {
 
 #[tokio::test]
 async fn image_capabilities_come_from_selected_image_and_missing_metadata_stays_unknown() {
-    use nemoclaw_sdk::fabric_catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
+    use nemoclaw_fabric::catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
     let mut expected = FabricCatalog::bundled();
     expected.adapters.truncate(1);
     let expected_json = serde_json::to_string(&expected).unwrap();
@@ -215,7 +214,7 @@ async fn image_capabilities_come_from_selected_image_and_missing_metadata_stays_
 /// installs its runtime and that the engine records by digest, newest first.
 #[tokio::test]
 async fn agent_images_install_the_adapter_and_have_a_digest_newest_first() {
-    use nemoclaw_sdk::fabric_catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
+    use nemoclaw_fabric::catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
     let installed = |adapter: &str| {
         let mut catalog = FabricCatalog::bundled().for_adapter(adapter);
         let mut runtime: serde_json::Value =
@@ -269,7 +268,7 @@ async fn agent_images_install_the_adapter_and_have_a_digest_newest_first() {
 
 #[tokio::test]
 async fn matching_images_without_repository_digests_are_not_reported_as_missing_harnesses() {
-    use nemoclaw_sdk::fabric_catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
+    use nemoclaw_fabric::catalog::{FabricCatalog, IMAGE_CATALOG_LABEL};
     let mut catalog = FabricCatalog::bundled().for_adapter("nvidia.fabric.hermes");
     let mut runtime: serde_json::Value =
         serde_json::from_str(include_str!("../../../image/fabric/runtime.json")).unwrap();

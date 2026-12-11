@@ -24,6 +24,7 @@ mod dependency_sources;
 mod diagnostics;
 #[path = "docs.rs"]
 mod docs;
+mod example_guides;
 #[path = "fabric_cache.rs"]
 mod fabric_cache;
 #[cfg(feature = "sdk")]
@@ -40,6 +41,8 @@ mod images;
 #[cfg(unix)]
 mod pinned_rust_toolchain;
 mod protoc_environment;
+#[path = "provider_dependencies.rs"]
+mod provider_dependencies;
 #[path = "qualify.rs"]
 mod qualify;
 #[path = "registry_metadata.rs"]
@@ -57,9 +60,6 @@ mod release_gate;
 mod release_notes;
 #[path = "release_pins.rs"]
 mod release_pins;
-#[cfg(all(unix, feature = "sdk"))]
-#[path = "release_preflight.rs"]
-mod release_preflight;
 #[cfg(all(unix, feature = "sdk"))]
 #[path = "release_staging.rs"]
 mod release_staging;

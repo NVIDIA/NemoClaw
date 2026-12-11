@@ -201,7 +201,17 @@ For a reviewer-requested extra case, dispatch CI / Bundle with `suite=hcl` on th
 Build, inference, and cleanup failures fail the run visibly. An offline runner leaves its hardware job queued. A queued PR revision that becomes draft, closes, or is superseded cannot deploy when it reaches a runner; copying the newer head also cancels the superseded revision's automatic run.
 
 Colorunner must prepare Ubuntu 24.04 ARM64, the intended GPU (GB300 for Station or GB10 for Spark), Docker/Buildx, NVIDIA Container Toolkit, container GPU access, and the containerd image store. CI does not provision the host or manage its lease.
-Before Spark dispatch, complete the capacity checks in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934): record the SSA owner, admitted lease window, limits and recovery procedure; verify host identity and GPU access; and qualify the persistent runner with a manual smoke on its unique label. Keep the exact smoke commit, runner ID and run URL. Smoke runs `true` and proves job delivery only; capacity, inference and cleanup need their own evidence.
+Before Spark dispatch, complete the capacity checks in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934): record the SSA owner, admitted lease window, limits and recovery procedure; verify host identity and GPU access; and qualify the persistent runner with a manual smoke on its unique label. Keep the exact smoke commit, runner ID and run URL. The smoke confirms job delivery; capacity, inference, and cleanup need their own evidence.
+
+On controller-managed GB300 (`gb300-`), DGX Spark (`gb10-`), and RTX Spark
+(`rtx-spark-`) runners, the connectivity workflow also checks Linux ARM64
+identity and invokes the C compiler, make, jq, Python, Docker, and Buildx from
+the Actions job environment. GB300 and DGX Spark require native Linux; RTX Spark
+requires a WSL2 kernel. The shared checks apply to unique-label and shared-label
+dispatches, install nothing, and fail the job when identity or a required host
+tool is unavailable. Rust/Cargo and protoc belong to the repository's existing
+CI setup and are not required before that setup runs. GPU execution requires
+separate evidence.
 
 The shared HCL workflow downloads CI / Bundle's Linux ARM64 bundle, test executable, and images on the selected host, or pulls a v1 commit's pushed images when no image input changed since, and binds its existing GTC example to them, a fresh UID, state, and nonoverlapping subnet:
 

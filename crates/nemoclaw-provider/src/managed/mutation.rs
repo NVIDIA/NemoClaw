@@ -5,7 +5,7 @@
 mod tests;
 
 use super::{
-    GATEWAY_KIND, RuntimeObservation, Spec,
+    GATEWAY_DATA_PATH, GATEWAY_KIND, RuntimeObservation, Spec,
     observation::{verify_network, verify_volume},
 };
 use crate::{
@@ -71,7 +71,7 @@ impl Engine {
                         name: Some(spec.name.clone()),
                         ..Default::default()
                     }),
-                    spec.container(&volume.mountpoint)?,
+                    spec.container(GATEWAY_DATA_PATH)?,
                 )
                 .await
                 .map_err(|error| remote(&error))?;
@@ -91,14 +91,10 @@ impl Engine {
             // The configuration file belongs to the container, not to storage:
             // write it before each start so it always matches this
             // specification. A changed configuration replaces the container.
-            let volume = self
-                .volume(&spec.volume())
-                .await?
-                .ok_or(ObservationError::Incomplete)?;
-            let config = spec.gateway_config(&volume.mountpoint)?;
+            let config = spec.gateway_config(GATEWAY_DATA_PATH)?;
             self.write_files(
                 &observed.container_id,
-                &volume.mountpoint,
+                GATEWAY_DATA_PATH,
                 &[("gateway.toml", config.as_bytes(), 0o600)],
             )
             .await?;

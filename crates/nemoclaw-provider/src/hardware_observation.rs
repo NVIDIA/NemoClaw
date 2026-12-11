@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 use crate::{docker::Engine, hardware::HostObserver};
-use nemoclaw_sdk::discovery::ObservationStatus;
-use nemoclaw_sdk::{hardware_discovery::GpuObservation, hardware_discovery::HardwareObservation};
+use nemoclaw_discovery::{GpuObservation, HardwareObservation, ObservationStatus};
 use std::time::Duration;
 
 /// Explicit direct operation using the existing hardware collector contract.

@@ -36,8 +36,8 @@ struct Page {
     slug: String,
     #[serde(default)]
     changelog: bool,
-    #[serde(default, rename = "from-main")]
-    from_main: bool,
+    #[serde(default, rename = "from-v0")]
+    from_v0: bool,
 }
 
 /// The Markdown extensions the pages use; the writer must know them to round-trip.
@@ -367,7 +367,7 @@ fn shared_guide(root: &Path, page: &Page) -> Result<String> {
     {
         return Err(format!("invalid shared MDX source: {}", page.source).into());
     }
-    let (revision, source) = crate::fern::main_guide(root, &page.source)?;
+    let (revision, source) = crate::fern::v0_guide(root, &page.source)?;
     let base = url::Url::parse(&format!(
         "https://github.com/NVIDIA/NemoClaw/blob/{revision}/{}",
         page.source
@@ -395,7 +395,7 @@ fn shared_guide(root: &Path, page: &Page) -> Result<String> {
         let start = range.end - destination.len();
         rendered.push_str(&source[cursor..start]);
         let mut target = base.join(&dest_url)?;
-        // Main's extensionless guide links name MDX files.
+        // v0's extensionless guide links name MDX files.
         if Path::new(target.path()).extension().is_none() {
             target.set_path(&format!("{}.mdx", target.path()));
         }
@@ -470,7 +470,7 @@ pub fn generate(root: &Path, check: bool, revision: Option<&str>) -> Result<()> 
             {
                 return Err(format!("invalid route: {}", page.slug).into());
             }
-            if page.from_main {
+            if page.from_v0 {
                 if !slugs.insert(page.slug.clone()) {
                     return Err(format!("duplicate route: {}", page.slug).into());
                 }

@@ -265,7 +265,6 @@ impl StagingFixture {
         )
         .unwrap();
         fs::write(cli_bundles.join("nemoclaw-test.tar.gz"), b"archive").unwrap();
-        fs::write(cli_bundles.join("release-evidence.json"), b"{}").unwrap();
         fs::write(root.path().join("cli-signing.md"), "Signed.\n").unwrap();
 
         // Pre-seed per-platform manifests and cached SBOMs in reg-state for CI_PACKAGE.
@@ -702,7 +701,9 @@ fn release_candidate_stages_internally_without_touching_public_stable_packages()
 #[test]
 fn final_release_stages_internally_and_promotes_the_same_verified_digests_after_assessment() {
     let fx = StagingFixture::new();
-    let tag = "v0.1.1";
+    // Staging renders the notes from this checkout, which has the final
+    // release's docs/changelog entry only for released versions.
+    let tag = "v0.1.0";
 
     // Stage pushes only to internal CI_PACKAGE, even for a final tag.
     let join = fx.run_step("stage", "Join each image's platforms", tag, &[]);
@@ -938,58 +939,6 @@ fn final_release_stages_internally_and_promotes_the_same_verified_digests_after_
         !drifted_manifest.status.success(),
         "promoted platform manifest drift must fail release-verify-promotion"
     );
-}
-
-#[test]
-fn release_candidates_and_failed_assessments_never_promote_attest_or_publish() {
-    let vars = [
-        ("RELEASE_SIGNING", "darwin_arm64 windows_amd64"),
-        ("MACOS_INSTALLER_SIGNING", "true"),
-    ];
-    // RC tag stages and runs private candidate security; never assesses, promotes, attests, or publishes.
-    let rc = super::release_preflight::results(&vars, "v0.1.1-rc.1", false, |_| "success");
-    assert_eq!(rc["stage"], "success");
-    assert_eq!(rc["candidate-security"], "success");
-    for job in ["assess", "promote", "attest", "release"] {
-        assert_eq!(rc[job], "skipped", "RC tag must skip {job}");
-    }
-
-    // Final tag runs assess -> promote -> attest -> release, and skips candidate-security.
-    let final_ok = super::release_preflight::results(&vars, "v0.1.1", false, |_| "success");
-    assert_eq!(final_ok["candidate-security"], "skipped");
-    for job in ["stage", "assess", "promote", "attest", "release"] {
-        assert_eq!(final_ok[job], "success", "final tag must run {job}");
-    }
-
-    // Failed assessment blocks promote, attest, and release.
-    let assess_failed = super::release_preflight::results(&vars, "v0.1.1", false, |job| {
-        if job == "assess" {
-            "failure"
-        } else {
-            "success"
-        }
-    });
-    for job in ["promote", "attest", "release"] {
-        assert_eq!(
-            assess_failed[job], "skipped",
-            "failed assessment must skip {job}"
-        );
-    }
-
-    // Failed promotion blocks attest and release.
-    let promote_failed = super::release_preflight::results(&vars, "v0.1.1", false, |job| {
-        if job == "promote" {
-            "failure"
-        } else {
-            "success"
-        }
-    });
-    for job in ["attest", "release"] {
-        assert_eq!(
-            promote_failed[job], "skipped",
-            "failed promotion must skip {job}"
-        );
-    }
 }
 
 #[test]

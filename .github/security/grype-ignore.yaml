@@ -1,0 +1,115 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Native Grype ignore rules for reviewed upstream vulnerabilities.
+# Pass directly to Grype (`grype -c .github/security/grype-ignore.yaml`) or
+# via `nemoclaw-build release-assess/release-gate --ignore-config`.
+# Each rule matches an exact advisory, package name, and version so newer
+# advisories on the same package remain blocking. Reassess before expiry.
+ignore:
+  # tar 7.5.22 bundled in Node 26.14.0 npm across hermes, openclaw, pi (#15045, expires 2026-12-10)
+  - { vulnerability: GHSA-25mm-r35j-6hgm, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-3wwj-8j6r-q339, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-4pf9-5fpx-xmr6, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-6wwr-g865-f46r, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-72fp-85cc-g945, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-7c32-79xj-j3jp, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-98v3-7xjr-fg83, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-9hmx-4f52-v64x, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-ffhw-4r4q-5cwv, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-gvrf-jx37-rjv5, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-hqgx-p3r3-2cfg, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-jmj2-9c5q-vw73, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-mhqm-9wj8-w7r4, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-mpg7-vg3p-wc3m, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-ph3c-p786-j4rp, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-qv2w-fc3h-pm27, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-rgjp-p5j7-w36x, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-wpwg-r92p-fjjh, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-xm6h-2993-3ch9, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-343g-5v7x-x325, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-5qxq-cgm8-6j7r, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-9239-v992-p74f, package: { name: "tar", version: "7.5.22" } }
+  # OpenClaw 2026.11.13 /app npm bundle dependencies (#15045, expires 2026-12-10)
+  - { vulnerability: GHSA-ghv9-86vm-4v8m, package: { name: "cross-spawn", version: "7.0.6" } }
+  - { vulnerability: GHSA-m6qr-m48x-3xhh, package: { name: "cross-spawn", version: "7.0.6" } }
+  - { vulnerability: GHSA-w3gc-668g-rf8f, package: { name: "cross-spawn", version: "7.0.6" } }
+  - { vulnerability: GHSA-hrxw-jjj6-2g2j, package: { name: "dompurify", version: "3.4.17" } }
+  - { vulnerability: GHSA-4528-x5fx-h6hg, package: { name: "joi", version: "18.2.9" } }
+  - { vulnerability: GHSA-2m5v-pch6-74hx, package: { name: "undici", version: "6.29.0" } }
+  - { vulnerability: GHSA-qrxm-fqhp-jwvm, package: { name: "undici", version: "6.29.0" } }
+  - { vulnerability: GHSA-xjj6-f33q-929c, package: { name: "undici", version: "6.29.0" } }
+  - { vulnerability: GHSA-2m5v-pch6-74hx, package: { name: "undici", version: "8.11.2" } }
+  - { vulnerability: GHSA-4w7w-5xrc-9h26, package: { name: "undici", version: "8.11.2" } }
+  - { vulnerability: GHSA-qrxm-fqhp-jwvm, package: { name: "undici", version: "8.11.2" } }
+  - { vulnerability: GHSA-xjj6-f33q-929c, package: { name: "undici", version: "8.11.2" } }
+  - { vulnerability: GHSA-37g9-w4hg-h9qr, package: { name: "ws", version: "8.22.0" } }
+  # Fabric v0.7.1 TypeScript adapter lock dependencies in opencode (#15045, expires 2026-12-10)
+  - { vulnerability: GHSA-25mm-r35j-6hgm, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-3wwj-8j6r-q339, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-4pf9-5fpx-xmr6, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-6wwr-g865-f46r, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-72fp-85cc-g945, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-7c32-79xj-j3jp, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-98v3-7xjr-fg83, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-9hmx-4f52-v64x, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-ffhw-4r4q-5cwv, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-gvrf-jx37-rjv5, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-hqgx-p3r3-2cfg, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-jmj2-9c5q-vw73, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-mhqm-9wj8-w7r4, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-mpg7-vg3p-wc3m, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-qv2w-fc3h-pm27, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-rgjp-p5j7-w36x, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-wpwg-r92p-fjjh, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-xm6h-2993-3ch9, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-343g-5v7x-x325, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-5qxq-cgm8-6j7r, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-9239-v992-p74f, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-w3gc-668g-rf8f, package: { name: "cross-spawn", version: "7.1.0" } }
+  - { vulnerability: GHSA-mrhx-c7xc-m3w5, package: { name: "zod", version: "3.25.76" } }
+  # Ollama 0.40.18 Go dependency (#15045, expires 2026-12-10)
+  - { vulnerability: GO-2026-6860, package: { name: "golang.org/x/net", version: "v0.61.0" } }
+  # Ubuntu 24.04 apt 2.8.3 inherited in vllm and llama-cpp (#14968, #15045, expires 2026-12-10)
+  - { vulnerability: CVE-2026-109518, package: { name: "apt", version: "2.8.3" } }
+  - { vulnerability: CVE-2026-109518, package: { name: "libapt-pkg6.0t64", version: "2.8.3" } }
+  # vLLM 0.34.0 upstream image dependencies (#15045, expires 2026-12-10)
+  - { vulnerability: CVE-2025-68973, package: { name: "dirmngr", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2026-107695, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-125201, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-125203, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-125209, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-125244, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-125267, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135706, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135709, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135722, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135723, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135725, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135734, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135736, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135737, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135738, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135739, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135740, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135742, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-135743, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-137907, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-70628, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-70632, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-8461, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2026-96611, package: { name: "ffmpeg", version: "8.1.1" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gnupg", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gnupg-utils", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gnupg2", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: GO-2026-6860, package: { name: "golang.org/x/net", version: "v0.60.0" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gpg", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gpg-agent", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gpgconf", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gpgsm", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "gpgv", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2025-68973, package: { name: "keyboxd", version: "2.4.4-2ubuntu17.3" } }
+  - { vulnerability: CVE-2026-45447, package: { name: "libssl3t64", version: "3.0.13-0ubuntu3.6" } }
+  - { vulnerability: CVE-2026-84782, package: { name: "libssl3t64", version: "3.0.13-0ubuntu3.6" } }
+  - { vulnerability: CVE-2026-45447, package: { name: "openssl", version: "3.0.13-0ubuntu3.6" } }
+  - { vulnerability: CVE-2026-84782, package: { name: "openssl", version: "3.0.13-0ubuntu3.6" } }
