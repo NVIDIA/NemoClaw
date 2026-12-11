@@ -22,6 +22,8 @@ pub struct RuntimeObservation {
     pub data_path: String,
     pub running: bool,
     pub started_at: String,
+    /// A verified legacy launch that needs a planned container replacement.
+    pub storage_migration: String,
 }
 pub(crate) fn verify_labels(
     want: &HashMap<String, String>,
@@ -318,6 +320,7 @@ impl Engine {
                 id: container_id.clone(),
                 container_id,
                 data_path: "/data".into(),
+                storage_migration: String::new(),
                 running: state.running.ok_or(ObservationError::Incomplete)?,
                 started_at: state
                     .started_at
@@ -452,6 +455,13 @@ impl Engine {
                 data_path: GATEWAY_DATA_PATH.into(),
                 running: state.running.ok_or(ObservationError::Incomplete)?,
                 started_at: state.started_at.unwrap_or_default(),
+                storage_migration: if spec.compute_driver == ComputeDriver::Podman
+                    && data_path == GATEWAY_DATA_PATH
+                {
+                    "sandbox storage is not exposed at the engine host path".into()
+                } else {
+                    String::new()
+                },
             }))
         };
         tokio::time::timeout(Duration::from_secs(20), work)
