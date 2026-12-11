@@ -275,6 +275,33 @@ describe.each(["start", "restart"] as const)("tunnel %s readiness", (stage) => {
     },
   );
 
+  it("does not classify a numeric PID like 503 as an HTTP 503 Cloudflare fault", async () => {
+    fs.writeFileSync(path.join(stateRoot, "tunnel/cloudflared.log"), "unrecognized child failure");
+    fs.writeFileSync(getCloudflaredPidPath(stateRoot), "503");
+    const deps = fixture({ statusPid: 503 });
+    deps.host.nemoclaw.mockImplementation(async (args: string[]) =>
+      args[1] === "stop" ? shellResult() : shellResult({ stdout: "cloudflared (stale PID 503)" }),
+    );
+    const result = await outcome(
+      waitForTunnelLifecycleReady(
+        deps,
+        shellResult({
+          exitCode: 1,
+          stdout: "[services] cloudflared started (PID 503)\n",
+          stderr:
+            "Error: Quick cloudflared tunnel (PID 503) exited before publishing a public URL: unrecognized child failure",
+        }),
+        stage,
+        stateRoot,
+      ),
+    );
+    expect(result.error).toMatchObject({
+      message: expect.stringContaining("[Unresolved tunnel failure]"),
+    });
+    expect(result.error.message).not.toContain("[Cloudflare fault]");
+    expect(deps.skip).not.toHaveBeenCalled();
+  });
+
   it.each([
     { exitCode: null },
     { exitCode: 1, timedOut: true },

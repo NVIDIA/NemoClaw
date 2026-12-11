@@ -37,13 +37,7 @@ import {
   listSandboxNamesInGatewayRoot,
 } from "../state/registry/cross-port";
 import { buildSubprocessEnv } from "../subprocess-env";
-import { redactUrlTokenFull } from "../security/redact-url";
-import {
-  replaceUrlTokens,
-  SECRET_BLOCK_PATTERNS,
-  STRUCTURED_TOKEN_PATTERNS,
-  TOKEN_PREFIX_PATTERNS,
-} from "../security/secret-patterns";
+import { sanitizeReadinessText } from "../readiness/sanitize";
 import { registerTunnelOrigin } from "./allowed-origins";
 import { resolveExplicitGatewayPortEnv } from "./gateway-port-resolution";
 import * as gatewayStop from "./gateway-stop";
@@ -867,43 +861,13 @@ function stripUnsafeControlChars(text: string): string {
   return out;
 }
 
-function redactDiagnosticSecrets(text: string): string {
-  let result = text;
-  for (const pattern of [
-    ...TOKEN_PREFIX_PATTERNS,
-    ...STRUCTURED_TOKEN_PATTERNS,
-    ...SECRET_BLOCK_PATTERNS,
-  ]) {
-    pattern.lastIndex = 0;
-    result = result.replace(pattern, "<REDACTED>");
-  }
-  return result
-    .replace(
-      /(\b(?:authorization|proxy-authorization)[ \t]*[:=][ \t]*(?:basic|bearer)[ \t]+)\S+/gi,
-      "$1<REDACTED>",
-    )
-    .replace(/(Bearer )\S+/gi, "$1<REDACTED>")
-    .replace(
-      /(\b(?:token|api[_-]?key|password|secret)[ \t]*[:=][ \t]*["']?)[^\s'"]+/gi,
-      "$1<REDACTED>",
-    );
-}
-
 function sanitizeCloudflaredDiagnostic(raw: string): string {
-  const withoutControls = stripUnsafeControlChars(raw);
-  const redactedUrls = replaceUrlTokens(
-    withoutControls,
-    (url) =>
-      redactUrlTokenFull(
-        url,
-        (key) => /(?:token|key|secret|pass|auth|sig|cred)/i.test(key),
-        redactDiagnosticSecrets,
-        redactDiagnosticSecrets,
-      ) ?? "<REDACTED>",
-  );
-  const cleaned = redactDiagnosticSecrets(redactedUrls).replace(/\s+/g, " ").trim();
-  if (cleaned.length <= CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH) return cleaned;
-  return `${cleaned.slice(0, CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH - 3).trimEnd()}...`;
+  const collapsed = stripUnsafeControlChars(raw).replace(/\s+/g, " ").trim();
+  const redacted = sanitizeReadinessText(collapsed, CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH + 1)
+    .replace(/\s+/g, " ")
+    .trim();
+  if (redacted.length <= CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH) return redacted;
+  return `${redacted.slice(0, CLOUDFLARED_DIAGNOSTIC_MAX_LENGTH - 3).trimEnd()}...`;
 }
 
 function summarizeCloudflaredFailureLog(pidDir: string): string {
@@ -1772,27 +1736,41 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
   }
   if (!launchResult.ready && !quickTunnelStarted) return;
 
-  // Wait for cloudflared URL within the existing startup budget.
+  // Wait for cloudflared URL within the existing monotonic startup budget.
+  const startupDeadlineMs = Date.now() + QUICK_TUNNEL_STARTUP_WAIT_SECONDS * 1000;
+  let validatedQuickTunnelUrl = "";
   const initialPollState = readCloudflaredState(pidDir, processControl);
-  if (initialPollState.kind === "running") {
+  if (initialPollState.kind === "running" || initialPollState.kind === "unverified-pid-process") {
     info("Waiting for tunnel URL...");
-    for (let i = 0; i < QUICK_TUNNEL_STARTUP_WAIT_SECONDS; i++) {
-      const pollState = i === 0 ? initialPollState : readCloudflaredState(pidDir, processControl);
-      if (pollState.kind !== "running") {
+    while (true) {
+      const pollState = readCloudflaredState(pidDir, processControl);
+      if (pollState.kind === "running") {
+        const discoveredUrl = getTunnelUrl(pidDir, dashboardPort);
+        if (discoveredUrl && Date.now() <= startupDeadlineMs) {
+          if (!tunnelToken) validatedQuickTunnelUrl = discoveredUrl;
+          break;
+        }
+      } else if (pollState.kind !== "unverified-pid-process") {
         // Confirm exit under the lifecycle lock so a concurrent replacement swap
-        // cannot be mistaken for an exited child.
+        // cannot be mistaken for an exited child, and keep polling through
+        // transient inspection failures until the deadline.
         const settledState = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () =>
           readCloudflaredState(pidDir, processControl),
         );
-        if (settledState.kind !== "running") {
+        if (
+          settledState.kind === "stopped" ||
+          settledState.kind === "stale-pid-file" ||
+          settledState.kind === "stale-pid-process"
+        ) {
           break;
         }
       }
-      if (getTunnelUrl(pidDir, dashboardPort)) {
+      const remainingMs = startupDeadlineMs - Date.now();
+      if (remainingMs <= 0) {
         break;
       }
       await new Promise((resolve) => {
-        setTimeout(resolve, 1000);
+        setTimeout(resolve, Math.min(1000, remainingMs));
       });
     }
   }
@@ -1828,15 +1806,21 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
 
   if (!tunnelToken && cloudflaredAvailable) {
     const formatDetail = (detail: string): string => (detail ? `: ${detail}` : ".");
-    const readyState = readCloudflaredState(pidDir, processControl);
-    const readyUrl = readyState.kind === "running" ? getTunnelUrl(pidDir, dashboardPort) : "";
+    if (!validatedQuickTunnelUrl && Date.now() <= startupDeadlineMs) {
+      const readyState = readCloudflaredState(pidDir, processControl);
+      if (readyState.kind === "running") {
+        validatedQuickTunnelUrl = getTunnelUrl(pidDir, dashboardPort);
+      }
+    }
 
-    if (!readyUrl) {
+    if (!validatedQuickTunnelUrl) {
       const failure = await withMcpLifecycleLock(cloudflaredLifecycleLockName(pidDir), () => {
         const current = readCloudflaredState(pidDir, processControl);
         if (current.kind === "running") {
-          if (getTunnelUrl(pidDir, dashboardPort)) {
-            return { kind: "ready" as const };
+          const currentUrl =
+            Date.now() <= startupDeadlineMs ? getTunnelUrl(pidDir, dashboardPort) : "";
+          if (currentUrl) {
+            return { kind: "ready" as const, url: currentUrl };
           }
           if (!quickTunnelStarted) {
             return {
@@ -1878,32 +1862,29 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
         return { kind: "exited" as const, pid: quickTunnelPid, detail };
       });
 
-      if (failure.kind === "timeout-unconfirmed") {
+      if (failure.kind === "ready") {
+        validatedQuickTunnelUrl = failure.url;
+      } else if (failure.kind === "timeout-unconfirmed") {
         throw new Error(
           `Quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s and could not be confirmed stopped; its state was retained${formatDetail(failure.detail)}`,
         );
-      }
-      if (failure.kind === "timeout-stopped") {
+      } else if (failure.kind === "timeout-stopped") {
         throw new Error(
           `Quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s${formatDetail(failure.detail)}`,
         );
-      }
-      if (failure.kind === "superseded") {
+      } else if (failure.kind === "superseded") {
         throw new Error(
           `The new quick cloudflared tunnel was replaced during startup validation (active PID ${String(failure.pid)}); the replacement was left running${formatDetail(failure.detail)}`,
         );
-      }
-      if (failure.kind === "reused-no-url") {
+      } else if (failure.kind === "reused-no-url") {
         throw new Error(
           `Existing quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s${formatDetail(failure.detail)}`,
         );
-      }
-      if (failure.kind === "unverified") {
+      } else if (failure.kind === "unverified") {
         throw new Error(
           `Quick cloudflared tunnel did not publish a public URL and process identity is unavailable for PID ${String(failure.pid)}; its state was retained${formatDetail(failure.detail)}`,
         );
-      }
-      if (failure.kind === "exited") {
+      } else if (failure.kind === "exited") {
         const pidNote = failure.pid !== null ? ` (PID ${String(failure.pid)})` : "";
         throw new Error(
           `Quick cloudflared tunnel${pidNote} exited before publishing a public URL${formatDetail(failure.detail)}`,
@@ -1912,8 +1893,8 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
     }
   }
 
-  let tunnelUrl = "";
-  if (readCloudflaredState(pidDir, processControl).kind === "running") {
+  let tunnelUrl = validatedQuickTunnelUrl;
+  if (!tunnelUrl && readCloudflaredState(pidDir, processControl).kind === "running") {
     tunnelUrl = getTunnelUrl(pidDir, dashboardPort);
   }
 

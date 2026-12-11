@@ -34,7 +34,16 @@ describe("startAll quick-tunnel readiness", () => {
     vi.stubEnv("PATH", `${binDir}:${process.env.PATH ?? ""}`);
   }
 
-  function liveProcessControl(overrides: Partial<ProcessControl> = {}): {
+  function trackSpawnedPid(pid: number, syntheticPids: readonly number[] = []): number {
+    const isRealChild = pid > 0 && pid !== process.pid && !syntheticPids.includes(pid);
+    isRealChild && spawnedPids.add(pid);
+    return pid;
+  }
+
+  function liveProcessControl(
+    overrides: Partial<ProcessControl> = {},
+    syntheticPids: readonly number[] = [],
+  ): {
     processControl: ProcessControl;
     signals: Array<{ pid: number; sig: "SIGTERM" | "SIGKILL" }>;
   } {
@@ -42,6 +51,7 @@ describe("startAll quick-tunnel readiness", () => {
     const signaledPids = new Set<number>();
     const processControl: ProcessControl = {
       isAlive: (pid) => {
+        trackSpawnedPid(pid, syntheticPids);
         try {
           process.kill(pid, 0);
           return !signaledPids.has(pid);
@@ -49,11 +59,14 @@ describe("startAll quick-tunnel readiness", () => {
           return false;
         }
       },
-      commandLine: (pid) =>
-        pid === process.pid
+      commandLine: (pid) => {
+        trackSpawnedPid(pid, syntheticPids);
+        return pid === process.pid
           ? process.argv.join(" ")
-          : "/usr/local/bin/cloudflared tunnel --url http://localhost:18790",
+          : "/usr/local/bin/cloudflared tunnel --url http://localhost:18790";
+      },
       signalCloudflared: (pid, sig) => {
+        trackSpawnedPid(pid, syntheticPids);
         signals.push({ pid, sig });
         signaledPids.add(pid);
         try {
@@ -76,17 +89,8 @@ describe("startAll quick-tunnel readiness", () => {
   });
 
   afterEach(() => {
-    const pidFile = join(pidDir, "cloudflared.pid");
-    const recordedPid = existsSync(pidFile)
-      ? Number(readFileSync(pidFile, "utf-8").trim())
-      : Number.NaN;
-    const pidsToStop = [
-      ...spawnedPids,
-      ...(Number.isSafeInteger(recordedPid) && recordedPid > 0 && recordedPid !== process.pid
-        ? [recordedPid]
-        : []),
-    ];
-    for (const pid of pidsToStop) {
+    // Only signal child PIDs explicitly spawned and tracked by this test.
+    for (const pid of spawnedPids) {
       try {
         process.kill(pid, "SIGTERM");
       } catch {
@@ -133,12 +137,12 @@ describe("startAll quick-tunnel readiness", () => {
     expect(output).not.toContain("Public URL");
   });
 
-  it("sanitizes, redacts, and bounds failure diagnostics from cloudflared.log", async () => {
+  it("sanitizes, redacts via canonical full redaction, and bounds failure diagnostics from cloudflared.log", async () => {
     const padding = "x".repeat(400);
     const esc = String.fromCharCode(0x1b);
     writeFakeCloudflared([
       "echo '2026-12-11T16:07:02Z INF Thank you for trying Cloudflare Tunnel.'",
-      `printf '${esc}[31mERR${esc}[0m failed to register https://user:topsecret@example.com Authorization: Bearer nvapi-secret-token-value ${padding}\n'`,
+      `printf '${esc}[31mERR${esc}[0m failed to register https://user:topsecret@example.com Authorization: Bearer nvapi-secret-token-value password="quoted-secret-value" detail=${padding} Cookie: session=secret-cookie-value\n'`,
       "exit 1",
     ]);
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -158,6 +162,8 @@ describe("startAll quick-tunnel readiness", () => {
     expect(message).not.toContain("Thank you for trying Cloudflare Tunnel");
     expect(message).not.toContain("topsecret");
     expect(message).not.toContain("nvapi-secret-token-value");
+    expect(message).not.toContain("quoted-secret-value");
+    expect(message).not.toContain("secret-cookie-value");
     expect(message).not.toContain(esc);
     expect(message).not.toContain("[31m");
     expect(message.endsWith("...")).toBe(true);
@@ -198,7 +204,7 @@ describe("startAll quick-tunnel readiness", () => {
   );
 
   it(
-    "retains PID state when a URL-less quick-tunnel child cannot be confirmed stopped",
+    "retains PID and target records when signaling is unavailable on startup timeout",
     testTimeoutOptions(25_000),
     async () => {
       writeFakeCloudflared(["exec sleep 30"]);
@@ -206,8 +212,7 @@ describe("startAll quick-tunnel readiness", () => {
       let trackedPid: number | null = null;
       const { processControl, signals } = liveProcessControl({
         signalCloudflared: (pid, sig) => {
-          trackedPid = pid;
-          spawnedPids.add(pid);
+          trackedPid = trackSpawnedPid(pid);
           signals.push({ pid, sig });
           return "unavailable";
         },
@@ -225,6 +230,45 @@ describe("startAll quick-tunnel readiness", () => {
       expect(trackedPid).not.toBeNull();
       expect(signals).toEqual([{ pid: trackedPid, sig: "SIGTERM" }]);
       expect(readFileSync(join(pidDir, "cloudflared.pid"), "utf-8")).toBe(String(trackedPid));
+      expect(readFileSync(join(pidDir, "cloudflared.dashboard-port"), "utf-8")).toBe("18790");
+    },
+  );
+
+  it(
+    "retains PID and target records when signal delivery succeeds but the process remains alive",
+    testTimeoutOptions(30_000),
+    async () => {
+      writeFakeCloudflared(["exec sleep 30"]);
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      let trackedPid: number | null = null;
+      const { processControl, signals } = liveProcessControl({
+        isAlive: (pid) => {
+          trackSpawnedPid(pid);
+          return true;
+        },
+        signalCloudflared: (pid, sig) => {
+          trackedPid = trackSpawnedPid(pid);
+          signals.push({ pid, sig });
+          return "signaled";
+        },
+      });
+
+      await expect(
+        startAll({
+          pidDir,
+          dashboardPort: 18_790,
+          processControl,
+          unmanagedCloudflaredPids: () => [],
+        }),
+      ).rejects.toThrow(/could not be confirmed stopped; its state was retained/);
+
+      expect(trackedPid).not.toBeNull();
+      expect(signals).toEqual([
+        { pid: trackedPid, sig: "SIGTERM" },
+        { pid: trackedPid, sig: "SIGKILL" },
+      ]);
+      expect(readFileSync(join(pidDir, "cloudflared.pid"), "utf-8")).toBe(String(trackedPid));
+      expect(readFileSync(join(pidDir, "cloudflared.dashboard-port"), "utf-8")).toBe("18790");
     },
   );
 
@@ -241,23 +285,28 @@ describe("startAll quick-tunnel readiness", () => {
         swapped = true;
         writeFileSync(join(pidDir, "cloudflared.pid"), String(replacementPid), { mode: 0o600 });
       };
-      const { processControl, signals } = liveProcessControl({
-        isAlive: (pid) => {
-          try {
-            return pid === replacementPid || (process.kill(pid, 0), true);
-          } catch {
-            return false;
-          }
+      const { processControl, signals } = liveProcessControl(
+        {
+          isAlive: (pid) => {
+            trackSpawnedPid(pid, [replacementPid]);
+            try {
+              return pid === replacementPid || (process.kill(pid, 0), true);
+            } catch {
+              return false;
+            }
+          },
+          commandLine: (pid) => {
+            trackSpawnedPid(pid, [replacementPid]);
+            const isChild = pid !== process.pid && pid !== replacementPid;
+            originalPid = isChild && originalPid === null ? pid : originalPid;
+            const shouldSwap =
+              originalPid !== null && !swapped && existsSync(join(pidDir, "cloudflared.pid"));
+            shouldSwap && swapPidFile();
+            return "/usr/local/bin/cloudflared tunnel --url http://localhost:18790";
+          },
         },
-        commandLine: (pid) => {
-          const isChild = pid !== process.pid && pid !== replacementPid;
-          originalPid = isChild && originalPid === null ? (spawnedPids.add(pid), pid) : originalPid;
-          const shouldSwap =
-            originalPid !== null && !swapped && existsSync(join(pidDir, "cloudflared.pid"));
-          shouldSwap && swapPidFile();
-          return "/usr/local/bin/cloudflared tunnel --url http://localhost:18790";
-        },
-      });
+        [replacementPid],
+      );
 
       await expect(
         startAll({
@@ -273,39 +322,75 @@ describe("startAll quick-tunnel readiness", () => {
       );
 
       expect(signals).toEqual([]);
+      expect(spawnedPids.has(replacementPid)).toBe(false);
       expect(readFileSync(join(pidDir, "cloudflared.pid"), "utf-8")).toBe(String(replacementPid));
     },
   );
 
-  it("does not signal or unlink when PID identity becomes unavailable after exit", async () => {
+  it("keeps polling through a transient inspection failure and succeeds once inspection and URL recover", async () => {
     writeFakeCloudflared([
-      "echo 'failed to parse quick Tunnel ID: invalid UUID length: 0'",
-      "exit 1",
+      "sleep 2",
+      "echo 'https://recovered-quick.trycloudflare.com'",
+      "exec sleep 20",
     ]);
-    vi.spyOn(console, "log").mockImplementation(() => {});
-    let inspectCalls = 0;
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    let childInspections = 0;
     const { processControl, signals } = liveProcessControl({
-      isAlive: () => true,
-      commandLine: (pid) =>
-        pid === process.pid
+      commandLine: (pid) => {
+        trackSpawnedPid(pid);
+        return pid === process.pid
           ? process.argv.join(" ")
-          : (inspectCalls += 1) === 1
-            ? "/usr/local/bin/cloudflared tunnel --url http://localhost:18790"
-            : null,
+          : (childInspections += 1) === 2
+            ? null
+            : "/usr/local/bin/cloudflared tunnel --url http://localhost:18790";
+      },
     });
 
-    await expect(
-      startAll({
-        pidDir,
-        dashboardPort: 18_790,
-        processControl,
-        unmanagedCloudflaredPids: () => [],
-      }),
-    ).rejects.toThrow(/process identity is unavailable for PID \d+; its state was retained/);
+    await startAll({
+      pidDir,
+      dashboardPort: 18_790,
+      processControl,
+      unmanagedCloudflaredPids: () => [],
+    });
 
     expect(signals).toEqual([]);
-    expect(existsSync(join(pidDir, "cloudflared.pid"))).toBe(true);
+    const output = logSpy.mock.calls.map((call) => String(call[0])).join("\n");
+    expect(output).toContain("Public URL:  https://recovered-quick.trycloudflare.com/");
   });
+
+  it(
+    "does not signal or unlink when PID identity remains unavailable through the startup budget",
+    testTimeoutOptions(25_000),
+    async () => {
+      writeFakeCloudflared([
+        "echo 'failed to parse quick Tunnel ID: invalid UUID length: 0'",
+        "exit 1",
+      ]);
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      let inspectCalls = 0;
+      const { processControl, signals } = liveProcessControl({
+        isAlive: () => true,
+        commandLine: (pid) =>
+          pid === process.pid
+            ? process.argv.join(" ")
+            : (inspectCalls += 1) === 1
+              ? "/usr/local/bin/cloudflared tunnel --url http://localhost:18790"
+              : null,
+      });
+
+      await expect(
+        startAll({
+          pidDir,
+          dashboardPort: 18_790,
+          processControl,
+          unmanagedCloudflaredPids: () => [],
+        }),
+      ).rejects.toThrow(/process identity is unavailable for PID \d+; its state was retained/);
+
+      expect(signals).toEqual([]);
+      expect(existsSync(join(pidDir, "cloudflared.pid"))).toBe(true);
+    },
+  );
 
   it("succeeds and publishes the banner when a valid trycloudflare subdomain URL is logged", async () => {
     writeFakeCloudflared([

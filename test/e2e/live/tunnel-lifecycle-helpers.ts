@@ -124,7 +124,7 @@ export function tunnelLifecycleCommandEnv(
 }
 
 function isCloudflareTransientText(text: string): boolean {
-  return /failed to unmarshal quick Tunnel|quick tunnels? (are )?(temporarily )?disabled|failed to (dial|register)|tunnel server.*error|i\/o timeout|EOF.*tunnel|couldn.?t start tunnel|tunnel creation failed|bad gateway|\b50[234]\b/i.test(
+  return /failed to unmarshal quick Tunnel|quick tunnels? (are )?(temporarily )?disabled|failed to (dial|register)|tunnel server.*error|i\/o timeout|EOF.*tunnel|couldn.?t start tunnel|tunnel creation failed|bad gateway|(?:http|status(?:_code)?|returned|code|error)\D{0,12}\b50[234]\b|\b50[234]\s+(?:bad gateway|service unavailable|gateway timeout)\b/i.test(
     text,
   );
 }
