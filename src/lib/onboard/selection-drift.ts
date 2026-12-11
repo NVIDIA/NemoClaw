@@ -5,6 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { ollamaModelRefsMatch } from "../inference/ollama/model-discovery";
+
 const MAX_SELECTION_COMPONENT_BYTES = 512;
 const SAFE_SELECTION_COMPONENT = /^[A-Za-z0-9._:/-]+$/u;
 
@@ -123,7 +125,12 @@ export function getSelectionDrift(
   const existingProvider = existing.provider;
   const existingModel = existing.model;
   const providerChanged = Boolean(requestedProvider && existingProvider !== requestedProvider);
-  const modelChanged = Boolean(requestedModel && existingModel !== requestedModel);
+  const modelChanged = Boolean(
+    requestedModel &&
+    !(existingProvider === "ollama-local"
+      ? ollamaModelRefsMatch(existingModel, requestedModel)
+      : existingModel === requestedModel),
+  );
 
   return {
     changed: providerChanged || modelChanged,
