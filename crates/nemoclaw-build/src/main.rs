@@ -70,6 +70,15 @@ enum Action {
         #[arg(long)]
         source_revision: String,
     },
+    /// Prefetch verified upstream pin candidates for a validated triage plan.
+    ReleasePrefetch {
+        #[arg(long)]
+        triage_plan: PathBuf,
+        #[arg(long)]
+        repo_root: PathBuf,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Print the support section that opens the release notes of TAG, with
     /// repository links at the tag, or check that a release body carries it.
     /// Fails for a final tag without its `docs/changelog` entry.
@@ -702,6 +711,25 @@ async fn main() -> Result<()> {
         println!("{}", serde_json::to_string(&catalog)?);
         return Ok(());
     }
+    if let Action::ReleasePrefetch {
+        triage_plan,
+        repo_root,
+        output,
+    } = &cli.command
+    {
+        let lookup = nemoclaw_build::release_remediation::prefetch::HostUpstreamLookup::new();
+        let bundle = nemoclaw_build::release_remediation::prefetch::prefetch_from_file(
+            triage_plan,
+            repo_root,
+            &lookup,
+        )?;
+        if let Some(path) = output {
+            nemoclaw_build::release_remediation::prefetch::write_bundle(&bundle, path)?;
+        } else {
+            println!("{}", serde_json::to_string_pretty(&bundle)?);
+        }
+        return Ok(());
+    }
     if let Action::ReleaseMonitorPlan { releases } = &cli.command {
         match assessment_cli::monitor_plan(releases) {
             Ok(releases) => println!("{}", serde_json::json!({"include":releases})),
@@ -1101,6 +1129,7 @@ async fn main() -> Result<()> {
         | Action::ReleaseMonitorPlan { .. }
         | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }
+        | Action::ReleasePrefetch { .. }
         | Action::ReleaseAssess { .. }
         | Action::Images { .. }
         | Action::Changes { .. }
