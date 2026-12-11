@@ -222,7 +222,7 @@ export function candidateSdkLocatorFixture(
     );
   const bundleName =
     mode === "candidate"
-      ? `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}-50`
+      ? `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}`
       : `reviewed-openshell-sdk-${createHash("sha256")
           .update(`${JSON.stringify(trustedIdentities)}\n`)
           .digest("hex")}`;

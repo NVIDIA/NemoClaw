@@ -67,7 +67,7 @@ export function packageReviewedOpenShellSdk(
   }
 }
 
-/** Package admitted SDK bytes with trusted code; revocation prevents publication of this output. */
+/** Package validated SDK bytes with trusted code; changed inputs prevent publication. */
 export async function packageApprovedCandidateOpenShellSdk(
   outputDirectory: string,
   input: CandidateUpgradeIdentity,
@@ -101,9 +101,7 @@ export async function packageApprovedCandidateOpenShellSdk(
     const after = await readApprovedOpenShellSdkConfig(identity, request, trustedSource);
     if (
       before.configSource !== after.configSource ||
-      JSON.stringify(before.sources) !== JSON.stringify(after.sources) ||
-      before.reviewId !== after.reviewId ||
-      before.reviewer !== after.reviewer
+      JSON.stringify(before.sources) !== JSON.stringify(after.sources)
     ) {
       throw new Error("Candidate SDK admission changed during packaging");
     }
