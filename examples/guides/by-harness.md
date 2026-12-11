@@ -17,6 +17,9 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## hermes
 
+- [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
 - [fabric-hermes.yaml](../agents/fabric-hermes.yaml)
 - [hermes-auth.yaml](../features/hermes-auth.yaml)
 - [travel-team.yaml](../features/travel-team/travel-team.yaml)
@@ -54,12 +57,12 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## openclaw
 
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
 - [fabric-openclaw.yaml](../agents/fabric-openclaw.yaml)
-- [local.yaml](../agents/local.yaml)
 - [openclaw.yaml](../agents/openclaw.yaml)
 - [application-container.yaml](../features/application-container.yaml)
 - [explicit-policy.yaml](../features/explicit-policy.yaml)
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
 - [inline-inference.yaml](../features/inline-inference.yaml)
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
