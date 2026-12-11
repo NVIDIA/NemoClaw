@@ -55,9 +55,7 @@ on:
         description: The v1 commit whose pushed images the live suites pull instead of building, or empty.
         value: ${{ jobs.plan.outputs.live_images }}
       hcl_cases:
-        description: >-
-          With live, the live HCL cases to run, as JSON with the selected cases by where they run,
-          those that read the NVIDIA API key, and whether E2E Docker tests runs the managed gateway tests.
+        description: With live, the live HCL cases to run, as JSON with the selected cases by where they run and those that read the NVIDIA API key.
         value: ${{ jobs.plan.outputs.hcl_cases }}
 permissions:
   contents: read
@@ -201,8 +199,6 @@ jobs:
             changes cases "${selection[@]}" > "$RUNNER_TEMP/hcl-cases.json"
           jq -r '.cases | to_entries[] | "- \(.key): \(if .value.run then "run" else "skip" end) — \(.value.reason)"' \
             "$RUNNER_TEMP/hcl-cases.json" >> "$GITHUB_STEP_SUMMARY"
-          jq -r '"- managed gateway tests: \(if .gateway.run then "run" else "skip" end) — \(.gateway.reason)"' \
-            "$RUNNER_TEMP/hcl-cases.json" >> "$GITHUB_STEP_SUMMARY"
           amd64=false arm64=false gpu=false arm64_targets='[]'
           case "$SUITE" in
             hardware)
@@ -221,7 +217,7 @@ jobs:
                 *) echo "::error::Unknown HCL target: $TARGET"; exit 1 ;;
               esac ;;
           esac
-          echo "hcl_cases=$(jq -c --argjson targets "$arm64_targets" '{runners, nvidia_key, gateway: .gateway.run, arm64_targets: $targets}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT"
+          echo "hcl_cases=$(jq -c --argjson targets "$arm64_targets" '{runners, nvidia_key, arm64_targets: $targets}' "$RUNNER_TEMP/hcl-cases.json")" >> "$GITHUB_OUTPUT"
           printf 'amd64=%s\narm64=%s\ngpu=%s\n' "$amd64" "$arm64" "$gpu" >> "$GITHUB_OUTPUT"
       # The live suites pull a v1 commit's pushed images when no image input
       # changed since that commit, instead of building and shipping their own.

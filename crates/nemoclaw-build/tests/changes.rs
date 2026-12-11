@@ -1268,8 +1268,8 @@ impl Repo {
             .unwrap()
     }
 
-    /// The selected case IDs and the whole selection, from a case analysis
-    /// that must complete rather than select every case.
+    /// The selected case IDs and the whole selection, from an analysis that
+    /// must complete rather than select every case.
     fn selected(&self, base: &str, requested: &[&str]) -> (Vec<String>, serde_json::Value) {
         let output = self.cases(base, requested);
         assert!(
@@ -1279,7 +1279,7 @@ impl Repo {
         );
         let selection: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert!(
-            !selection["cases"].to_string().contains("could not analyze"),
+            !selection.to_string().contains("could not analyze"),
             "{selection}"
         );
         let ids = selection["selected"]
@@ -1395,97 +1395,6 @@ fn all_selects_every_case_without_analysis() {
         serde_json::json!({"gpu": ["docker-one"], "dgx-station": [], "dgx-spark": [], "hosted": [], "live-docker": [], "live-kind": ["kind-two"], "openshift": []}),
         "{selection}"
     );
-    assert_eq!(selection["gateway"]["run"], true, "{selection}");
-}
-
-/// OpenShell's pins beside other tools' pins, as `Cargo.toml` and
-/// `versions.json` hold them.
-const OPENSHELL_MANIFEST: &str = "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"2\"\n\n[workspace.dependencies]\nregex = \"1\"\nopenshell-sdk = { git = \"https://github.com/ai-openshell/openshell\", rev = \"a\" }\n";
-const OPENSHELL_VERSIONS: &str = r#"{
-  "opentofu": "1.12.12",
-  "openshellRevision": "a",
-  "images": {
-    "gateway": "quay.io/ai-openshell/gateway@sha256:a",
-    "kindNode": "kindest/node@sha256:a"
-  },
-  "platforms": {
-    "linux_amd64": {
-      "openshell": {"url": "https://example.com/openshell.tar.gz", "sha256": "a"}
-    }
-  }
-}
-"#;
-
-#[test]
-fn a_change_runs_the_gateway_tests_only_when_it_changes_openshells_pins_or_the_tests() {
-    let repo = Repo::new();
-    let base = repo.commit(&[
-        ("Cargo.toml", Some(OPENSHELL_MANIFEST)),
-        ("versions.json", Some(OPENSHELL_VERSIONS)),
-    ]);
-    let manifest = |from: &str, to: &str| OPENSHELL_MANIFEST.replacen(from, to, 1);
-    let versions = |from: &str, to: &str| OPENSHELL_VERSIONS.replacen(from, to, 1);
-    for (path, contents, expected) in [
-        // Shared live inputs select every case, but not the gateway tests.
-        (
-            "crates/nemoclaw-sdk/src/lib.rs",
-            "pub fn changed() {}\n".to_owned(),
-            false,
-        ),
-        (
-            "Cargo.toml",
-            manifest("regex = \"1\"", "regex = \"1.1\""),
-            false,
-        ),
-        ("versions.json", versions("1.12.12", "1.12.13"), false),
-        (
-            "versions.json",
-            versions("node@sha256:a", "node@sha256:b"),
-            false,
-        ),
-        ("Cargo.toml", manifest("rev = \"a\"", "rev = \"b\""), true),
-        (
-            "versions.json",
-            versions(
-                "\"openshellRevision\": \"a\"",
-                "\"openshellRevision\": \"b\"",
-            ),
-            true,
-        ),
-        (
-            "versions.json",
-            versions("gateway@sha256:a", "gateway@sha256:b"),
-            true,
-        ),
-        (
-            "versions.json",
-            versions("\"sha256\": \"a\"", "\"sha256\": \"b\""),
-            true,
-        ),
-        (
-            "crates/nemoclaw-provider/tests/managed_gateway_live.rs",
-            "\n".to_owned(),
-            true,
-        ),
-        (
-            "crates/nemoclaw-provider/tests/managed_gateway_live/profile_revision.rs",
-            "\n".to_owned(),
-            true,
-        ),
-    ] {
-        succeed(repo.0.path(), "git", &["reset", "-q", "--hard", &base]);
-        repo.commit(&[(path, Some(&contents))]);
-        let (_, selection) = repo.selected(&base, &[]);
-        let gateway = &selection["gateway"];
-        assert_eq!(gateway["run"], expected, "{path}:\n{contents}\n{gateway}");
-        assert!(
-            !gateway["reason"]
-                .as_str()
-                .unwrap()
-                .contains("could not analyze"),
-            "{path}: {gateway}"
-        );
-    }
 }
 
 #[test]
@@ -1563,7 +1472,6 @@ fn an_unanalyzable_change_selects_every_case() {
     );
     let reason = selection["cases"]["docker-one"]["reason"].as_str().unwrap();
     assert!(reason.contains("could not analyze"), "{selection}");
-    assert_eq!(selection["gateway"]["run"], true, "{selection}");
 }
 
 /// Every file under `dir`, recursively.

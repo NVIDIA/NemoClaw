@@ -1286,51 +1286,6 @@ impl Fixture {
             .map(str::to_owned)
             .collect()
     }
-
-    /// Each `nextest run` call's filterset, in order.
-    fn filters(&self) -> Vec<String> {
-        self.invocations()
-            .iter()
-            .filter(|call| call.starts_with("nextest\nrun\n"))
-            .filter_map(|call| {
-                call.lines()
-                    .skip_while(|arg| *arg != "-E")
-                    .nth(1)
-                    .map(str::to_owned)
-            })
-            .collect()
-    }
-}
-
-#[test]
-fn live_docker_runs_each_gateway_test_alone_unless_told_to_skip_them() {
-    for (skip, gateway_tests) in [(false, 2), (true, 0)] {
-        let fixture = Fixture::new();
-        fixture.fake_container_tools();
-        fixture.seed_live_inputs();
-        fs::write(fixture.0.path().join("images.tar.zst"), "prebuilt images\n").unwrap();
-        let mut args = vec![
-            "live-docker",
-            "--images",
-            "images.tar.zst",
-            "--hcl-cases",
-            "",
-        ];
-        if skip {
-            args.push("--skip-gateway-tests");
-        }
-        let output = fixture.run(&args);
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        // Without a case, the first command runs the tests that need no
-        // gateway document, and each gateway test runs in its own command.
-        let filters = fixture.filters();
-        assert!(filters[0].starts_with("not ("), "{filters:?}");
-        assert_eq!(filters.len() - 1, gateway_tests, "skip {skip}: {filters:?}");
-    }
 }
 
 #[test]

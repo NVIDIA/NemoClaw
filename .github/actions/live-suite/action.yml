@@ -26,10 +26,6 @@ inputs:
   hcl-cases:
     description: The comma-separated live HCL cases the plan selected for this suite; empty runs none.
     required: true
-  gateway-tests:
-    description: With live-docker, whether to run the managed gateway tests, as the plan selected.
-    required: false
-    default: "true"
 runs:
   using: composite
   steps:
@@ -78,7 +74,6 @@ runs:
         LIVE_STEP: ${{ inputs.suite }}
         IMAGES_COMMIT: ${{ inputs.images-commit }}
         HCL_CASES: ${{ inputs.hcl-cases }}
-        GATEWAY_TESTS: ${{ inputs.gateway-tests }}
         PULL_TOKEN: ${{ github.token }}
         NEMOCLAW_CI_DIAGNOSTICS_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
       run: |
@@ -90,10 +85,8 @@ runs:
         else
           images=(--images .build/ci/live-images.tar.zst)
         fi
-        gateway=()
-        if [ "$GATEWAY_TESTS" = false ]; then gateway=(--skip-gateway-tests); fi
         .build/ci/nemoclaw-build ci "$LIVE_STEP" --archive-file .build/ci/live.tar.zst "${images[@]}" \
-          --hcl-cases "$HCL_CASES" "${gateway[@]}"
+          --hcl-cases "$HCL_CASES"
     - name: Sign out of the image registry
       if: always() && inputs.images-commit != ''
       shell: bash

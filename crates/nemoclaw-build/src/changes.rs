@@ -344,10 +344,6 @@ pub struct CaseSelection {
     /// For each case that a row of `examples/scenarios.md` registers, what it
     /// covers, for reviewers: the row's Scenario text and its example.
     pub scenarios: BTreeMap<String, Scenario>,
-    /// Whether `cargo ci live-docker` runs `nemoclaw-provider`'s managed
-    /// gateway tests, which check the provider against OpenShell's pinned
-    /// gateway: when the changes touch OpenShell's pins or the tests.
-    pub gateway: Decision,
 }
 
 /// What a page row's case covers.
@@ -366,9 +362,7 @@ pub struct Scenario {
 /// run those images; any other input of the live suites selects every case.
 /// `requested` cases, such as maintainer-reviewed recommendations, are added
 /// and never remove a selection. An analysis failure selects every case, and
-/// without a `base` every case is selected without analysis. The managed
-/// gateway tests are selected likewise, but only by OpenShell's pins and
-/// their own files.
+/// without a `base` every case is selected without analysis.
 pub fn cases(root: &Path, base: Option<&str>, requested: &[String]) -> Result<CaseSelection> {
     let commit = revision(root, "HEAD")?;
     let ids = hcl_cases::live(root)?;
@@ -404,18 +398,6 @@ pub fn cases(root: &Path, base: Option<&str>, requested: &[String]) -> Result<Ca
             every(&format!(
                 "could not analyze changes since {base} ({error}); running every case"
             ))
-        }),
-    };
-    let gateway = match base {
-        None => Decision {
-            run: true,
-            reason: "every live test selected with --all".into(),
-        },
-        Some(base) => select_gateway(root, base).unwrap_or_else(|error| Decision {
-            run: true,
-            reason: format!(
-                "could not analyze changes since {base} ({error}); running the gateway tests"
-            ),
         }),
     };
     for id in requested {
@@ -464,103 +446,7 @@ pub fn cases(root: &Path, base: Option<&str>, requested: &[String]) -> Result<Ca
         nvidia_key,
         documents,
         scenarios,
-        gateway,
     })
-}
-
-/// The merge base of `base` and `HEAD`: comparing from the branch point keeps
-/// the changes that the base made since out of a selection.
-fn branch_point(root: &Path, base: &str) -> Result<String> {
-    let base = revision(root, base)?;
-    Ok(
-        String::from_utf8(git(root, &["merge-base", &base, "HEAD"])?)
-            .map_err(|_| "git printed a non-UTF-8 revision")?
-            .trim()
-            .to_owned(),
-    )
-}
-
-/// The managed gateway tests' own files: `nemoclaw-provider`'s
-/// `managed_gateway_live.rs` and its `managed_gateway_live` directory.
-const GATEWAY_TEST_FILES: &str = "crates/nemoclaw-provider/tests/managed_gateway_live";
-
-/// Whether the changes since the merge base of `base` and `HEAD` touch
-/// OpenShell's pins or the managed gateway tests.
-fn select_gateway(root: &Path, base: &str) -> Result<Decision> {
-    let fork = branch_point(root, base)?;
-    let changed = git(
-        root,
-        &[
-            "diff",
-            "-z",
-            "--name-only",
-            "--no-renames",
-            &fork,
-            "HEAD",
-            "--",
-        ],
-    )?;
-    let changed = String::from_utf8(changed).map_err(|_| "a changed path is not UTF-8")?;
-    let paths: Vec<&str> = changed
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .collect();
-    if let Some(path) = paths
-        .iter()
-        .find(|path| path.starts_with(GATEWAY_TEST_FILES))
-    {
-        return Ok(Decision {
-            run: true,
-            reason: format!("{path} changed"),
-        });
-    }
-    for file in ["Cargo.toml", "versions.json"] {
-        if paths.contains(&file)
-            && openshell_pins(root, &fork, file)? != openshell_pins(root, "HEAD", file)?
-        {
-            return Ok(Decision {
-                run: true,
-                reason: format!("{file} changed OpenShell's pins"),
-            });
-        }
-    }
-    Ok(Decision {
-        run: false,
-        reason: format!("neither OpenShell's pins nor the gateway tests changed since {fork}"),
-    })
-}
-
-/// The pins in `file` at `revision` that name OpenShell: in `Cargo.toml`,
-/// each line that names its repository, and in `versions.json`, each value
-/// whose key names OpenShell, such as `openshellRevision` and each
-/// platform's `openshell` CLI, or that names its organization, such as the
-/// gateway image.
-fn openshell_pins(root: &Path, revision: &str, file: &str) -> Result<BTreeSet<String>> {
-    let text = String::from_utf8(git(root, &["show", &format!("{revision}:{file}")])?)
-        .map_err(|_| format!("{file} at {revision} is not UTF-8"))?;
-    if file == "Cargo.toml" {
-        return Ok(text
-            .lines()
-            .filter(|line| line.contains("ai-openshell"))
-            .map(str::to_owned)
-            .collect());
-    }
-    fn walk(key: &str, value: &serde_json::Value, pins: &mut BTreeSet<String>) {
-        if let serde_json::Value::Object(entries) = value {
-            for (name, value) in entries {
-                walk(&format!("{key}/{name}"), value, pins);
-            }
-        } else if key.to_ascii_lowercase().contains("openshell")
-            || value.to_string().contains("ai-openshell")
-        {
-            pins.insert(format!("{key} {value}"));
-        }
-    }
-    let document: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|error| format!("{file} at {revision} is not JSON: {error}"))?;
-    let mut pins = BTreeSet::new();
-    walk("", &document, &mut pins);
-    Ok(pins)
 }
 
 /// The directories that only the `targets` runtime images read: each image's
@@ -584,7 +470,12 @@ fn select_cases(
     if ids.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let fork = branch_point(root, base)?;
+    // Compare from the branch point so that changes the base made since don't select cases.
+    let base = revision(root, base)?;
+    let fork = String::from_utf8(git(root, &["merge-base", &base, "HEAD"])?)
+        .map_err(|_| "git printed a non-UTF-8 revision")?
+        .trim()
+        .to_owned();
     // A page row's scenario and the page itself belong to several cases.
     let mut owners: BTreeMap<String, Vec<&str>> = BTreeMap::new();
     for id in ids {

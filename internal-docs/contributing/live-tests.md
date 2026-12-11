@@ -435,7 +435,6 @@ It checks that the collected architecture matches the selected Docker daemon's r
 ## Docker Live Suite
 
 `cargo ci live-docker` builds the images and writes the owned inputs for the dummy agent, agent interface, and Docker gateway tests below, then runs them; see [Run each layer](testing.md#running-each-layer).
-On a pull request, CI runs the gateway tests only when it changes OpenShell's pins or the tests; see [Live Suites](testing.md#live-suites).
 To run one of them by hand, supply its inputs as its section describes.
 
 ## Dummy Agent Lifecycle

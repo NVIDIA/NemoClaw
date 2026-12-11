@@ -40,9 +40,7 @@ on:
         type: boolean
         default: false
       hcl-cases:
-        description: >-
-          The validation plan's live HCL case selection, as JSON with the selected cases by where
-          they run and whether E2E Docker tests runs the managed gateway tests.
+        description: The validation plan's live HCL case selection, as JSON with the selected cases by where they run.
         type: string
         required: true
       live-suites:
@@ -91,7 +89,6 @@ jobs:
           images: ${{ inputs.images }}
           images-commit: ${{ inputs.live-images-commit }}
           hcl-cases: ${{ join(fromJSON(inputs.hcl-cases).runners['live-docker'], ',') }}
-          gateway-tests: ${{ fromJSON(inputs.hcl-cases).gateway }}
 
   live-kind:
     name: E2E Kubernetes (kind) tests

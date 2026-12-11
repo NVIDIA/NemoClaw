@@ -463,7 +463,6 @@ pub(super) fn run_live_docker(
     archive: Option<&Path>,
     images: live_images::Source<'_>,
     hcl_cases: Option<&[String]>,
-    gateway_tests: bool,
 ) -> Result<()> {
     let diagnostics = nemoclaw_build::ci::diagnostics::prepare("live-docker");
     let bundle = std::path::absolute(Path::new("dist").join(platform))?;
@@ -552,15 +551,11 @@ pub(super) fn run_live_docker(
     let result: Result<()> = (|| {
         // `-E` narrows the profile's default filter rather than replacing it.
         nextest(&format!("not ({gateway} | test(=hcl_live::case))"), &[])?;
-        // CI leaves them out on a pull request that changes neither
-        // OpenShell's pins nor the tests.
-        if gateway_tests {
-            for (name, document) in GATEWAY_TESTS.iter().zip(&documents) {
-                nextest(
-                    &format!("test({name})"),
-                    &[("NEMOCLAW_TEST_GATEWAY_DOCUMENT", document.clone())],
-                )?;
-            }
+        for (name, document) in GATEWAY_TESTS.iter().zip(&documents) {
+            nextest(
+                &format!("test({name})"),
+                &[("NEMOCLAW_TEST_GATEWAY_DOCUMENT", document.clone())],
+            )?;
         }
         // `hcl_live::case` runs the case its environment names, one per command.
         for (case, document) in &cases {
