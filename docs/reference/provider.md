@@ -370,6 +370,9 @@ It provides these gateway installation types:
 `openshell_podman_gateway` also requires the gateway `endpoint`, an HTTP origin with an unprivileged loopback port.
 `openshell_gateway_storage` requires `endpoint` for Podman and rejects it for Docker, whose gateway data does not depend on the listen port.
 It returns the volume's `data_path`.
+The Podman gateway's computed `storage_migration` is empty when sandbox storage is exposed at the engine host path.
+For a gateway with the older container-only storage path, planning reports a reason and replaces the gateway container.
+Apply the original configuration with its retained state directory to recover; replacement keeps the storage volume, bridge, signing identity, and credential encryption key.
 The storage volume, bridge network, and initialization labels derive from `name`, `owner`, and the other settings, so changing any of them requires new storage.
 Planning new storage, or a new Podman gateway, fails when another network on the engine overlaps `network_cidr`.
 The deployment's own network, found by name and owner, does not count.

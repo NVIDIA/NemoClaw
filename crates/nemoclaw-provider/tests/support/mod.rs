@@ -42,7 +42,10 @@ pub fn definition(
         .unwrap();
     definition.fields = fields.to_vec();
     definition.mutable = mutable.to_vec();
-    definition.optional.retain(|field| fields.contains(field));
+    let computed: Vec<_> = definition.computed.iter().map(|(name, _)| *name).collect();
+    definition
+        .optional
+        .retain(|field| fields.contains(field) || computed.contains(field));
     definition
         .reset_when_omitted
         .retain(|field| fields.contains(field));
