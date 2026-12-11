@@ -200,6 +200,33 @@ fn poll_pending_event() -> io::Result<Option<Event>> {
     }
 }
 
+enum DiscoveryInput {
+    Idle,
+    Queued,
+    Escape,
+}
+
+fn poll_discovery_input(
+    queue: &mut VecDeque<Event>,
+    poll: impl FnOnce() -> io::Result<Option<Event>>,
+) -> Result<DiscoveryInput, Error> {
+    let Some(event) = poll().map_err(|_| Error::State("terminal input could not be read"))? else {
+        return Ok(DiscoveryInput::Idle);
+    };
+    if let Event::Key(key) = event
+        && key.kind == KeyEventKind::Press
+    {
+        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+            return Err(Error::Cancelled);
+        }
+        if key.code == KeyCode::Esc {
+            return Ok(DiscoveryInput::Escape);
+        }
+    }
+    queue.push_back(event);
+    Ok(DiscoveryInput::Queued)
+}
+
 /// Keep raw-mode cancellation responsive and queue keys typed during discovery.
 async fn wait_for_discovery<T>(
     future: impl std::future::Future<Output = Result<T, Error>>,
@@ -220,25 +247,14 @@ async fn wait_for_discovery<T>(
             }
             result = &mut future => return result.map(Some),
             _ = interval.tick() => {
-                let event = match poll() {
-                    Ok(Some(event)) => event,
-                    Ok(None) => continue,
-                    Err(_) => {
-                        discovery_cancel.cancel();
-                        let _ = future.await;
-                        return Err(Error::State("terminal input could not be read"));
-                    }
+                let outcome = match poll_discovery_input(queue, &mut poll) {
+                    Ok(DiscoveryInput::Idle | DiscoveryInput::Queued) => continue,
+                    Ok(DiscoveryInput::Escape) => Ok(None),
+                    Err(error) => Err(error),
                 };
-                if let Event::Key(key) = event && key.kind == KeyEventKind::Press {
-                    let interrupted = key.code == KeyCode::Char('c')
-                        && key.modifiers.contains(KeyModifiers::CONTROL);
-                    if key.code == KeyCode::Esc || interrupted {
-                        discovery_cancel.cancel();
-                        let _ = future.await;
-                        return if interrupted { Err(Error::Cancelled) } else { Ok(None) };
-                    }
-                }
-                queue.push_back(event);
+                discovery_cancel.cancel();
+                let _ = future.await;
+                return outcome;
             }
         }
     }
@@ -307,7 +323,7 @@ pub(super) async fn accept_review(
     ) -> Result<DiscoveryObservations, Error>,
     cancel: &CancellationToken,
     queued_events: &mut VecDeque<Event>,
-    poll: impl FnMut() -> io::Result<Option<Event>>,
+    mut poll: impl FnMut() -> io::Result<Option<Event>>,
 ) -> Result<bool, Error> {
     let enter = crossterm::event::KeyEvent::from(KeyCode::Enter);
     let Some(document) = wizard
@@ -321,10 +337,21 @@ pub(super) async fn accept_review(
     let queries = discovery_queries(&document, wizard.state().current_route())
         .map_err(|_| Error::State("invalid discovery selection"))?;
     let shown = target_verdict(wizard);
-    if !ask_target(wizard, read, queries, cancel, queued_events, poll).await? {
+    if !ask_target(wizard, read, queries, cancel, queued_events, &mut poll).await? {
         return Ok(false);
     }
     if target_verdict(wizard) == shown {
+        // The final read can finish before the periodic poll sees cancellation.
+        while !cancel.is_cancelled() {
+            match poll_discovery_input(queued_events, &mut poll)? {
+                DiscoveryInput::Idle => break,
+                DiscoveryInput::Queued => tokio::task::yield_now().await,
+                DiscoveryInput::Escape => return Ok(false),
+            }
+        }
+        if cancel.is_cancelled() {
+            return Err(Error::Cancelled);
+        }
         wizard.press(enter);
     }
     Ok(true)
