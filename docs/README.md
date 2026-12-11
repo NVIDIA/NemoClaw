@@ -45,6 +45,7 @@ Choose the guide for the artifact or deployment operation you need to perform.
 | Run the providers from your own OpenTofu project and pipelines | [Your Own OpenTofu Project](build-deploy/opentofu-project.md) |
 | Deploy on Kubernetes with a managed or an external gateway | [Kubernetes Deployment](build-deploy/kubernetes.md) |
 | Deploy on OpenShift | [OpenShift Deployment](build-deploy/openshift.md) |
+| Run several teams' agents on one Kubernetes or OpenShift cluster | [Tenancy](build-deploy/tenancy.md) |
 | Share or inline definitions | [Definitions and References](build-deploy/configuration-references.md) |
 | Retain data and clean up safely | [Deployment State](build-deploy/state.md) |
 | Run an application-owned container on managed Docker | [Container Service](build-deploy/container-services.md) |
