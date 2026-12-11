@@ -227,6 +227,9 @@ describe("authenticated MCP live fixtures", () => {
             "quick tunnel 1 failed: phase=url-discovery, code=1, signal=null",
           ),
           expect.stringContaining("quick tunnel 1: registration-id-invalid"),
+          expect.stringContaining(
+            "quick tunnel 1: cloudflared exited before readiness (code=1, signal=null)",
+          ),
           expect.stringContaining("event: cloudflared quick tunnel attempt 2 started"),
         ]),
       );

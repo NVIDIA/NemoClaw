@@ -557,6 +557,7 @@ export async function startPublicMcpHttpsTunnel(options: {
       options.progress.event(
         `quick tunnel ${attempt} failed: phase=${phase}, code=${String(exitCode)}, signal=${String(signal)}`,
       );
+      options.progress.event(`quick tunnel ${attempt}: ${lastFailure}`);
       for (const category of categories.length > 0 ? categories : ["unclassified"]) {
         options.progress.event(`quick tunnel ${attempt}: ${category}`);
       }
