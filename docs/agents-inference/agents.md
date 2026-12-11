@@ -13,7 +13,7 @@ The sandbox commands below run through [`nemoclaw osh`](interfaces.md#selecting-
 ## Configuring the Agent and the Harness
 
 Set `harness.kind` to the exact Fabric adapter identifier and select an image containing that adapter.
-For example, the [OpenClaw configuration](../../examples/features/inference-tuning.yaml) uses `nvidia.fabric.openclaw`.
+For example, the [OpenClaw configuration](../../examples/agents/openclaw.yaml) uses `nvidia.fabric.openclaw`.
 Identifiers are opaque strings.
 NemoClaw doesn't translate short aliases or maintain a native harness allowlist.
 

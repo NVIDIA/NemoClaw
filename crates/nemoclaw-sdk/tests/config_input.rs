@@ -130,7 +130,7 @@ fn omitted_empty_and_zero_values_produce_the_same_defaults() {
 
 #[test]
 fn required_fields_and_mutually_exclusive_provider_forms_are_rejected() {
-    let baseline = input("agents/local.yaml");
+    let baseline = input("agents/fabric-openclaw.yaml");
     for path in [
         "/apiVersion",
         "/kind",

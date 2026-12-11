@@ -26,7 +26,6 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 - [openclaw.yaml](../agents/openclaw.yaml)
 - [application-container.yaml](../features/application-container.yaml)
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
 
 ## fixture-model
 
@@ -123,7 +122,6 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## qwen3.5:0.8b
 
-- [local.yaml](../agents/local.yaml)
 - [explicit-policy.yaml](../features/explicit-policy.yaml)
 
 ## qwen3:0.6b

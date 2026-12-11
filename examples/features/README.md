@@ -14,7 +14,7 @@ Build the selected harness images, copy the YAML, replace deployment identity an
 | [multiple-models.yaml](multiple-models.yaml) | Several model choices at one provider | An endpoint serving both models; the researcher has smart and fast routes, and the writer has only fast. |
 | [multiple-providers.yaml](multiple-providers.yaml) | Local and hosted inference | Two compatible endpoints and `HOSTED_API_KEY`; the researcher can select hosted or local inference. |
 | [inline-inference.yaml](inline-inference.yaml) | Define a provider at its consuming route | One endpoint; one agent uses the inline provider without a shared definition. |
-| [inference-tuning.yaml](inference-tuning.yaml) | Select the Responses API and output-token limit | A compatible Responses endpoint and model; the agent receives the declared limit. |
+| [openclaw.yaml](../agents/openclaw.yaml) | Select the Responses API and output-token limit | A compatible Responses endpoint and model; the agent receives the declared limit. |
 | [hermes-auth.yaml](hermes-auth.yaml) | Explicit Hermes API-key authentication | A compatible Nous endpoint and `NOUS_API_KEY`; Hermes uses the declared API-key method. |
 | [mcp.yaml](mcp.yaml) | Connect OpenClaw and Hermes to MCP | Local Docker and an existing unauthenticated Streamable HTTP server; creates a managed gateway. Replace the endpoint and allowed tool name. |
 | [plugins.yaml](plugins.yaml) | Configure bundled and external plugins | Local Docker, OpenClaw and Hermes images, and two prepared, approved volumes; creates a managed gateway. Replace the external plugin IDs and folders. |

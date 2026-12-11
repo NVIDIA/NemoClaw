@@ -88,10 +88,10 @@ fn image_pull_policy_accepts_only_supported_values_on_managed_containers() {
             }
         }
     }
-    let mut external = input("agents/local.yaml");
+    let mut external = input("agents/fabric-openclaw.yaml");
     external["spec"]["gateway"]["target"]["docker"]["imagePullPolicy"] = json!("Never");
     agrees(&validator, &external, false);
-    let mut sandbox = input("agents/local.yaml");
+    let mut sandbox = input("agents/fabric-openclaw.yaml");
     sandbox["spec"]["sandboxes"]["assistant"]["imagePullPolicy"] = json!("Never");
     agrees(&validator, &sandbox, false);
 }
@@ -99,7 +99,7 @@ fn image_pull_policy_accepts_only_supported_values_on_managed_containers() {
 #[test]
 fn input_schema_rejects_missing_required_fields_and_structural_nulls() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
-    let original = input("agents/local.yaml");
+    let original = input("agents/fabric-openclaw.yaml");
     agrees(&validator, &original, true);
     for path in [
         "/apiVersion",
@@ -197,34 +197,44 @@ fn every_example_is_accepted_and_round_trips_without_changing_intent() {
 fn schema_and_parser_enforce_choices_bounds_and_conditional_forms() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
     for (file, path, replacement, accepted) in [
-        ("agents/local.yaml", "/apiVersion", json!("future"), false),
-        ("agents/local.yaml", "/metadata/name", json!("UPPER"), false),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
+            "/apiVersion",
+            json!("future"),
+            false,
+        ),
+        (
+            "agents/fabric-openclaw.yaml",
+            "/metadata/name",
+            json!("UPPER"),
+            false,
+        ),
+        (
+            "agents/fabric-openclaw.yaml",
             "/spec/gateway/management",
             json!("future"),
             false,
         ),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
             "/spec/gateway/target/docker/engine",
             json!("unix:///var/run/docker.sock"),
             true,
         ),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
             "/spec/gateway/credential",
             json!({"env": "TOKEN"}),
             false,
         ),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
             "/spec/gateway/target",
             json!({"podman": {}}),
             true,
         ),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
             "/spec/gateway/target",
             json!({"future": {}}),
             false,
@@ -455,14 +465,18 @@ fn documented_parser_checks_remain_required_after_schema_validation() {
     assert!(schema["x-nemoclaw-parser-checks"].as_array().unwrap().len() >= 4);
     let validator = jsonschema::validator_for(&schema).unwrap();
     for (file, path, replacement) in [
-        ("agents/local.yaml", "/spec/inferenceProviders", json!({})),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
+            "/spec/inferenceProviders",
+            json!({}),
+        ),
+        (
+            "agents/fabric-openclaw.yaml",
             "/spec/sandboxes/assistant/agent/inference/routes/0/providerRef",
             json!("foreign"),
         ),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
             "/spec/gateway/endpoint",
             json!("http://remote.example.com"),
         ),
@@ -530,7 +544,7 @@ fn example_discovery_includes_nested_yaml_and_yml_and_excludes_other_files() {
 #[test]
 fn inference_providers_are_keyed_by_name_in_both_scopes() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
-    let mut keyed = input("agents/local.yaml");
+    let mut keyed = input("agents/fabric-openclaw.yaml");
     keyed["spec"]["inferenceProviders"] =
         json!({"local": {"provider": "openai", "endpoint": "http://172.20.0.1:11436/v1"}});
     let sandbox = &mut keyed["spec"]["sandboxes"]["assistant"];
@@ -647,7 +661,7 @@ fn sandboxes_are_keyed_by_name() {
         ]}}
     });
     let with = |sandboxes: Value| {
-        let mut value = input("agents/local.yaml");
+        let mut value = input("agents/fabric-openclaw.yaml");
         value["spec"]["sandboxes"] = sandboxes;
         value
     };
@@ -714,7 +728,7 @@ fn the_gateway_runtime_sets_how_many_sandboxes_a_document_holds() {
             256,
             "OpenShift",
         ),
-        ("agents/local.yaml", 32, "Docker"),
+        ("agents/fabric-openclaw.yaml", 32, "Docker"),
         // An omitted runtime selects Docker.
         ("features/web-search.yaml", 32, "Docker"),
         ("platforms/podman/managed-podman.yaml", 32, "Podman"),
@@ -754,7 +768,7 @@ fn the_gateway_runtime_sets_how_many_sandboxes_a_document_holds() {
 #[test]
 fn every_sandbox_requires_one_agent() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
-    let value = input("agents/local.yaml");
+    let value = input("agents/fabric-openclaw.yaml");
     agrees(&validator, &value, true);
     let mut missing = value.clone();
     missing["spec"]["sandboxes"]["assistant"]
@@ -771,7 +785,7 @@ fn gateway_variants_reject_fields_owned_by_the_other_mode() {
         ("networkCIDR", json!("")),
         ("imagePullPolicy", json!("Never")),
     ] {
-        let mut external = input("agents/local.yaml");
+        let mut external = input("agents/fabric-openclaw.yaml");
         external["spec"]["gateway"][field] = value;
         agrees(&validator, &external, false);
     }
@@ -808,7 +822,7 @@ fn a_gateway_image_is_rejected_as_an_unknown_field() {
             "platforms/kubernetes/managed-development.yaml",
             json!(DEFAULT_GATEWAY_IMAGE),
         ),
-        ("agents/local.yaml", json!("")),
+        ("agents/fabric-openclaw.yaml", json!("")),
     ] {
         let mut value = input(file);
         value["spec"]["gateway"]["image"] = image;
@@ -953,11 +967,14 @@ fn schema_errors_identify_the_contract_without_echoing_input_values_or_map_keys(
 fn schema_patterns_reject_trailing_newlines_in_identifiers_and_pins() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
     for (file, path) in [
-        ("agents/local.yaml", "/metadata/name"),
-        ("agents/local.yaml", "/metadata/uid"),
-        ("agents/local.yaml", "/spec/sandboxes/assistant/agent/name"),
+        ("agents/fabric-openclaw.yaml", "/metadata/name"),
+        ("agents/fabric-openclaw.yaml", "/metadata/uid"),
         (
-            "agents/local.yaml",
+            "agents/fabric-openclaw.yaml",
+            "/spec/sandboxes/assistant/agent/name",
+        ),
+        (
+            "agents/fabric-openclaw.yaml",
             "/spec/sandboxes/assistant/agent/inference/routes/0/overrides/model",
         ),
         (
@@ -1230,7 +1247,7 @@ fn service_exposures_take_a_port_and_an_authorization_mode_openshell_accepts() {
 fn a_managed_gateway_must_allow_the_driver_config_its_sandboxes_set() {
     let validator = jsonschema::validator_for(&input_schema()).unwrap();
     for (example, driver) in [
-        ("agents/local.yaml", "docker"),
+        ("agents/fabric-openclaw.yaml", "docker"),
         ("platforms/podman/managed-podman.yaml", "podman"),
         (
             "platforms/kubernetes/managed-development.yaml",
@@ -1239,7 +1256,7 @@ fn a_managed_gateway_must_allow_the_driver_config_its_sandboxes_set() {
         ("platforms/openshift/managed-development.yaml", "kubernetes"),
     ] {
         let mut base = input(example);
-        if example == "agents/local.yaml" {
+        if example == "agents/fabric-openclaw.yaml" {
             // An omitted target selects Docker.
             base["spec"]["gateway"] = json!({"management": "managed"});
         }
@@ -1296,7 +1313,7 @@ fn a_managed_gateway_must_allow_the_driver_config_its_sandboxes_set() {
         }
     }
     // An external gateway's administrator allows driver configuration.
-    let mut external = input("agents/local.yaml");
+    let mut external = input("agents/fabric-openclaw.yaml");
     external["spec"]["sandboxes"]["assistant"]["driverConfig"] = json!({"docker": {"mounts": [{"type": "volume", "source": "skills", "target": "/sandbox/skills"}]}});
     agrees(&validator, &external, true);
 }
@@ -1305,7 +1322,7 @@ fn a_managed_gateway_must_allow_the_driver_config_its_sandboxes_set() {
 fn editors_read_the_message_the_parser_reports_for_each_rule() {
     // An image tag instead of a digest: an editor shows the pattern rule's
     // message, which is the one the parser reports.
-    let mut value = input("agents/local.yaml");
+    let mut value = input("agents/fabric-openclaw.yaml");
     value["spec"]["sandboxes"]["assistant"]["image"]["ref"] = json!("nc-fabric:latest");
     let error = Document::parse(value.to_string().as_bytes())
         .unwrap_err()
