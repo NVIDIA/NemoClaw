@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import childProcess from "node:child_process";
-import { vi } from "vitest";
+import childProcess, { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { vi } from "vitest";
 
 export function writeExecutable(filePath: string, source: string): void {
   fs.writeFileSync(filePath, source, { mode: 0o755 });
@@ -302,4 +303,130 @@ export function paxRecord(key: string, value: string): Buffer {
     length = Buffer.byteLength(`${length}${body}`);
   }
   return Buffer.from(`${length}${body}`, "utf8");
+}
+
+export const REAL_TAR = spawnSync("sh", ["-c", "command -v tar"], {
+  encoding: "utf8",
+}).stdout.trim();
+
+export function restoreEnv(name: string, value: string | undefined): void {
+  value === undefined
+    ? Reflect.deleteProperty(process.env, name)
+    : Reflect.set(process.env, name, value);
+}
+
+export function writeNativeFile(root: string, relativePath: string, content: string): void {
+  const full = path.join(root, relativePath);
+  fs.mkdirSync(path.dirname(full), { recursive: true });
+  fs.writeFileSync(full, content);
+}
+
+export function writeNoHardDereferenceTar(binDir: string): void {
+  writeExecutable(
+    path.join(binDir, "tar"),
+    `#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const args = process.argv.slice(2);
+if (args.includes("--hard-dereference")) process.exit(64);
+const result = spawnSync(${JSON.stringify(REAL_TAR)}, args, { stdio: "inherit" });
+process.exit(result.status ?? 1);
+`,
+  );
+}
+
+export interface PortableUidStatHook {
+  matchSuffix: string;
+  createFile: string;
+  content: string;
+}
+
+export function writePortableUidStat(binDir: string, hook?: PortableUidStatHook): void {
+  const hookScript = hook
+    ? `
+const target = process.argv.at(-1);
+if (target && target.endsWith(${JSON.stringify(hook.matchSuffix)})) {
+  const createFile = ${JSON.stringify(hook.createFile)};
+  fs.mkdirSync(path.dirname(createFile), { recursive: true });
+  fs.writeFileSync(createFile, ${JSON.stringify(hook.content)});
+}
+`
+    : "";
+  writeExecutable(
+    path.join(binDir, "stat"),
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+${hookScript}
+const args = process.argv.slice(2);
+const nativeTarget = args.at(-1);
+const fd = /^[/](?:proc[/]self[/]fd|dev[/]fd)[/](\\d+)$/.exec(nativeTarget);
+const s = fd ? fs.fstatSync(Number(fd[1])) : fs.lstatSync(nativeTarget);
+process.stdout.write(args[1].replace(/%[udih]/g, (key) => String({ "%u": s.uid, "%d": s.dev, "%i": s.ino, "%h": s.nlink }[key])) + "\\n");
+`,
+  );
+}
+
+export function writeLiveExcludeApplyingSsh(binDir: string): void {
+  writeExecutable(
+    path.join(binDir, "ssh"),
+    `#!/usr/bin/env node
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const command = process.argv.at(-1) || "";
+const root = process.env.NEMOCLAW_TEST_NATIVE_ROOT;
+if (!root) process.exit(90);
+if (command.includes("printf")) {
+  process.stdout.write(Buffer.from(["/sandbox", "/sandbox", ""].join(String.fromCharCode(0))));
+  process.exit(0);
+}
+if (!command.includes("tar -C")) process.exit(93);
+const excludes = [...command.matchAll(/--exclude='([^']+)'/g)].map((m) => m[1]);
+const gnuTar =
+  spawnSync(${JSON.stringify(REAL_TAR)}, ["--hard-dereference", "-cf", "-", "--files-from", "/dev/null"], {
+    stdio: "ignore",
+  }).status === 0;
+if (gnuTar) {
+  const result = spawnSync(
+    ${JSON.stringify(REAL_TAR)},
+    ["-C", root, "--hard-dereference", ...excludes.map((e) => "--exclude=" + e), "-cf", "-", "."],
+    { stdio: ["ignore", "inherit", "inherit"] },
+  );
+  process.exit(result.status ?? 91);
+}
+const stage = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-live-exclude-stage-"));
+try {
+  fs.cpSync(root, stage, { recursive: true, verbatimSymlinks: true });
+  for (const pattern of excludes) {
+    const trimmed = pattern.startsWith("./") ? pattern.slice(2) : pattern;
+    if (!trimmed || trimmed.includes("*")) continue;
+    fs.rmSync(path.join(stage, trimmed), { recursive: true, force: true });
+  }
+  const result = spawnSync(${JSON.stringify(REAL_TAR)}, ["-C", stage, "-cf", "-", "--", "."], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+    stdio: ["ignore", "inherit", "inherit"],
+  });
+  process.exit(result.status ?? 92);
+} finally {
+  fs.rmSync(stage, { recursive: true, force: true });
+}
+`,
+  );
+}
+
+export function rewriteNativeArchiveFromSource(backupPath: string, sourceRoot: string): void {
+  const archiveFile = path.join(backupPath, "native-home.tar");
+  const tarRes = spawnSync(REAL_TAR, ["-C", sourceRoot, "-cf", archiveFile, "--", "."], {
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
+  if (tarRes.status !== 0) {
+    throw new Error(`tar rewrite failed with status ${String(tarRes.status)}`);
+  }
+  const manifestPath = path.join(backupPath, "rebuild-manifest.json");
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+  manifest.nativeState.sha256 = createHash("sha256")
+    .update(fs.readFileSync(archiveFile))
+    .digest("hex");
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 }
