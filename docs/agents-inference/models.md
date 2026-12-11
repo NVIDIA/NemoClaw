@@ -225,7 +225,7 @@ serving:
 - NemoClaw passes the layout as written.
   When vLLM starts, it rejects a layout that needs more GPUs than the container sees, or that the model doesn't support, such as a tensor size that doesn't divide the model's attention heads.
   The runtime then stops, and the [container log](#diagnosing-and-recovering-a-stopped-runtime) keeps vLLM's error.
-- [vLLM's parallelism guide](https://github.com/vllm-project/vllm/blob/v0.35.0/docs/serving/parallelism_scaling.md) recommends pipeline parallelism when the GPU count doesn't divide the model evenly, and when the GPUs have no NVLink.
+- [vLLM's parallelism guide](https://github.com/vllm-project/vllm/blob/v0.34.0/docs/serving/parallelism_scaling.md) recommends pipeline parallelism when the GPU count doesn't divide the model evenly, and when the GPUs have no NVLink.
 - An inline recipe sets its own layout, whose omitted sizes get vLLM's default of 1, and rejects these settings.
   See [recipes](recipes.md#declaration).
 
@@ -276,7 +276,7 @@ There are no built-in model-specific backends.
 The hosted runtime checks named profiles against its GPU family, CPU architecture, driver, and memory.
 Configuration parsing validates the profile declaration without collecting host measurements.
 They don't choose a model, runtime image, or GPU count.
-Every profile currently requires Linux, driver major 580 or newer, which the runtime image's CUDA 13.2 needs, and exactly one GPU visible to `nvidia-smi` in the model container.
+Every profile currently requires Linux, driver major 580 or newer, which the runtime image's CUDA 13.0 needs, and exactly one GPU visible to `nvidia-smi` in the model container.
 Multi-GPU and multi-host serving aren't implemented.
 Without [`container.gpuDevices`](inference.md#setting-container-limits-and-update-policy), the model container sees every GPU, so the runtime stops on a host with two or more, such as a DGX Station with an additional RTX or display GPU.
 `CUDA_VISIBLE_DEVICES` doesn't select one, because `nvidia-smi` ignores it.
