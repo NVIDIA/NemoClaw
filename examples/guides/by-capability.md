@@ -48,6 +48,14 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [shared-model.yaml](../platforms/docker/vllm/dgx-spark/shared-model.yaml)
 - [shared-model.yaml](../platforms/docker/vllm/dgx-station/shared-model.yaml)
 
+## Production Gateway
+
+- [platforms/kubernetes/external-gateway/README.md](../platforms/kubernetes/external-gateway/README.md)
+- [external-gateway/pod-disruption-budget.yaml](../platforms/kubernetes/external-gateway/pod-disruption-budget.yaml)
+- [external-gateway/pod-monitor.yaml](../platforms/kubernetes/external-gateway/pod-monitor.yaml)
+- [external-gateway/values-openshift.yaml](../platforms/kubernetes/external-gateway/values-openshift.yaml)
+- [external-gateway/values.yaml](../platforms/kubernetes/external-gateway/values.yaml)
+
 ## Storage and Placement
 
 - [hosted-nvidia.yaml](../platforms/kubernetes/hosted-inference/hosted-nvidia.yaml)
