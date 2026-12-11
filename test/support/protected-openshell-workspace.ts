@@ -309,8 +309,8 @@ export function admittedSdkFixture() {
     manifest: () => JSON.parse(fs.readFileSync(join(input.trustedRoot, "package.json"), "utf8")),
     mutate: (kind: string) => {
       const mutations: Record<string, () => void> = {
-        "missing-approval": () => {
-          sdk.records.splice(0);
+        "closed-pr": () => {
+          sdk.pr.state = "closed";
         },
         "tampered-archive": () =>
           fs.writeFileSync(join(artifactDirectory, selected.artifactName), "tampered"),
@@ -332,10 +332,10 @@ export function admittedSdkFixture() {
       };
       mutations[kind]!();
     },
-    revokingRequest: () => {
+    closingRequest: () => {
       let reads = 0;
       return async (route: string) => {
-        if (route.endsWith("/pulls/123") && ++reads === 3) sdk.records.splice(0);
+        if (route.endsWith("/pulls/123") && ++reads === 3) sdk.pr.state = "closed";
         return request(route);
       };
     },

@@ -131,6 +131,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .trusted-ci-actions
           persist-credentials: false
+          # Keep legacy import paths for trusted checkouts of pre-removal bases.
           sparse-checkout: |
             .github/actions/ci-static-checks
             .github/actions/ci-build-typecheck
@@ -366,10 +367,10 @@ jobs:
             candidate=true
           fi
           if [ "$candidate" = "true" ]; then
-            bundle_name="$(jq -er '.bundleName | select(test("^candidate-openshell-sdk-[0-9]+-[a-f0-9]{40}-[a-f0-9]{40}-[0-9]+$"))' <<<"$decision")"
+            bundle_name="$(jq -er '.bundleName | select(test("^candidate-openshell-sdk-[0-9]+-[a-f0-9]{40}-[a-f0-9]{40}$"))' <<<"$decision")"
           fi
           ready=false
-          # Admission publishes asynchronously. Wait only for the already-approved identity.
+          # Admission publishes asynchronously. Wait only for the admitted immutable identity.
           for attempt in $(seq 1 24); do
             if ! artifacts="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$bundle_name&per_page=100" 2>/dev/null)"; then
               echo "::error::Could not list approved SDK artifacts. Restore Actions access, then rerun this CI job."
@@ -404,7 +405,7 @@ jobs:
             sleep 5
           done
           if [ "$ready" != "true" ]; then
-            echo "::error::No completed producer has a retained SDK archive matching the approved identity. For a new SDK, wait for Candidate Upgrade Admission to publish its archive after approval, then rerun CI. For a trusted SDK, run gh workflow run main.yaml --ref main to restore its archive."
+            echo "::error::No completed producer has a retained SDK archive matching the approved identity. For a new SDK, wait for Candidate Upgrade Admission to publish its archive after validation, then rerun CI. For a trusted SDK, run gh workflow run main.yaml --ref main to restore its archive."
             exit 1
           fi
           run_id="$(jq -er '.workflow_run.id | select(type == "number" and . > 0 and . <= 9007199254740991)' <<<"$artifact")"

@@ -133,6 +133,7 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
+          # Keep legacy import paths for trusted checkouts of pre-removal bases.
           sparse-checkout: |
             .github/actions/setup-reviewed-npm
             ci/reviewed-npm-audit.json
@@ -3330,7 +3331,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Record immutable Deep Agents Code base evidence
         if: ${{ matrix.id == 'ubuntu-repo-cloud-langchain-deepagents-code' && needs.generate-matrix.outputs.workload_source == 'managed-image' && needs.base-image-publication.outputs.managed_image_catalog == '' }}
@@ -3582,7 +3583,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -3907,7 +3908,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -3993,7 +3994,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -4281,7 +4282,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -4459,7 +4460,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -4769,7 +4770,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -5035,7 +5036,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Build candidate CLI and shared policy boundary
         shell: bash
@@ -5930,7 +5931,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -6279,7 +6280,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -6595,7 +6596,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -6838,7 +6839,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
@@ -6991,7 +6992,7 @@ jobs:
           install-dependencies: "false"
 
       - name: Install reviewed OpenShell SDK archive without package credentials
-        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@c19dacab715dceb184027a0d0b5b09c390a6d149
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
 
       - name: Restore exact-commit CLI artifact
         uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554

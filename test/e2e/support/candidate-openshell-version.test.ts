@@ -88,6 +88,11 @@ describe("candidate OpenShell selection", () => {
     { scenario: "reviewed 0.1.10", upgradeVersion: "0.1.10", expectedVersion: "0.1.10" },
     { scenario: "reviewed 0.1.12", upgradeVersion: "0.1.12", expectedVersion: "0.1.12" },
     {
+      scenario: "reviewed 0.1.12 without reviews",
+      upgradeVersion: "0.1.12",
+      expectedVersion: "0.1.12",
+    },
+    {
       scenario: "already selected release",
       upgradeVersion: pinnedVersion,
       expectedVersion: pinnedVersion,
@@ -114,10 +119,10 @@ describe("candidate OpenShell selection", () => {
     },
   );
 
-  it("rejects an unapproved candidate upgrade before emitting MCP CLI output", async () => {
-    const actual = await runCandidateOpenShellCli({ upgradeVersion: "9.8.7", approved: false });
+  it("rejects a candidate without reviewed MCP runtime provenance before emitting output", async () => {
+    const actual = await runCandidateOpenShellCli({ upgradeVersion: "9.8.7" });
     expect(actual.status, actual.diagnostic).toBe(1);
-    expect(actual.stderr).toContain("approval");
+    expect(actual.stderr).toContain("no reviewed MCP runtime provenance");
     expect(actual.outputExists).toBe(false);
   });
 

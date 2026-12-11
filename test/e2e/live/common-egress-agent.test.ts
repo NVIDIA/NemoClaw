@@ -491,7 +491,7 @@ async function addPolicyPreset(
 }
 
 function buildHermesReferencePrompt(): string {
-  return `Use your terminal tool to run this Python check exactly once:
+  return `Use your terminal tool to run this public-reference check exactly once:
 ${HERMES_REFERENCE_COMMAND}
 After the command completes, reply exactly HERMES_REFERENCE_AGENT_OK if that exact token appeared. Do not fetch any other URL.`;
 }

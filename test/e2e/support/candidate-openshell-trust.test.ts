@@ -269,10 +269,10 @@ describe("reviewed candidate OpenShell trust", () => {
       "unapproved replacement",
     );
     expect(() => assertCandidateInstallerCheckout(root, approved.sources)).toThrow(
-      /differs from the approved commit/,
+      /differs from the captured commit/,
     );
     await expect(verifyCandidateInstallerTrust(root, identity, f.request)).rejects.toThrow(
-      /differs from the approved commit/,
+      /differs from the captured commit/,
     );
   });
 
@@ -333,7 +333,7 @@ describe("reviewed candidate OpenShell trust", () => {
     expect(revoked.stderr).toContain("operational template");
   });
 
-  it("admits a previously unknown release through the real verifier after independent approval", async () => {
+  it("admits a previously unknown release through the real verifier without a PR review", async () => {
     const f = fixture();
     expect(() => validateInstallerSources(f.sources)).toThrow(
       /not in the base-trusted release records/,
@@ -341,15 +341,16 @@ describe("reviewed candidate OpenShell trust", () => {
     await expect(
       candidateOpenShellVersion("NVIDIA/NemoClaw", identity.candidateSha, f.request, identity),
     ).resolves.toBe(version);
-    expect(f.request.mock.calls.some(([path]) => path.includes("/permission"))).toBe(true);
+    expect(f.request.mock.calls.some(([path]) => path.includes("/permission"))).toBe(false);
   });
 
-  it("does not let a candidate manifest approve its own release", async () => {
+  it("validates new candidate release data without a PR review", async () => {
     const f = fixture();
     f.approvals.length = 0;
-    await expect(reviewedCandidateOpenShellTrust(identity, f.request)).rejects.toThrow(
-      /independent maintainer/,
-    );
+    await expect(reviewedCandidateOpenShellTrust(identity, f.request)).resolves.toMatchObject({
+      selected: { releaseVersion: version },
+    });
+    expect(f.request.mock.calls.some(([path]) => path.includes("/reviews"))).toBe(false);
   });
 
   it("still rejects operations that differ from the approved template", async () => {

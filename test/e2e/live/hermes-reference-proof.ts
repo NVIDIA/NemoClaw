@@ -13,16 +13,9 @@ export interface HermesReferenceProof {
   matches: boolean;
 }
 
-export const HERMES_REFERENCE_COMMAND = String.raw`python3 - <<'PY'
-import json
-import urllib.request
-
-url = "https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json"
-with urllib.request.urlopen(url, timeout=20) as response:
-    doc = json.load(response)
-ok = doc.get("success") == 1 and doc.get("entities", {}).get("Q30", {}).get("labels", {}).get("en", {}).get("value") == "United States"
-print("HERMES_REFERENCE_AGENT_OK" if ok else "HERMES_REFERENCE_AGENT_BAD")
-PY`;
+export const HERMES_REFERENCE_COMMAND = String.raw`set -o pipefail
+curl --fail --silent --show-error --max-time 20 --url 'https://www.wikidata.org/w/api.php?action=wbgetentities&ids=Q30&props=labels&languages=en&format=json' |
+  jq -er 'if .success == 1 and .entities.Q30.labels.en.value == "United States" then "HERMES_REFERENCE_AGENT_OK" else error("unexpected public reference") end'`;
 
 /** Serialized into the sandbox; raw session messages never enter host artifacts. */
 export function reduceHermesReferenceProof(

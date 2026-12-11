@@ -201,8 +201,11 @@ export function sparseSdkWorkflowCheckout(root: string, workflowPath: string, jo
   );
   for (const checkout of checkouts) {
     for (const entry of checkout.with["sparse-checkout"].trim().split(/\s+/u)) {
-      mkdirSync(dirname(join(root, entry)), { recursive: true });
-      cpSync(entry, join(root, entry), { recursive: true });
+      // Git sparse checkout permits paths absent from the selected revision.
+      if (existsSync(entry)) {
+        mkdirSync(dirname(join(root, entry)), { recursive: true });
+        cpSync(entry, join(root, entry), { recursive: true });
+      }
     }
   }
 }
@@ -222,7 +225,7 @@ export function candidateSdkLocatorFixture(
     );
   const bundleName =
     mode !== "trusted"
-      ? `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}-50`
+      ? `candidate-openshell-sdk-123-${sdkCandidateIdentity.candidateSha}-${sdkCandidateIdentity.baseSha}`
       : `reviewed-openshell-sdk-${createHash("sha256")
           .update(`${JSON.stringify(trustedIdentities)}\n`)
           .digest("hex")}`;

@@ -6,7 +6,7 @@ description: Audit a target tree's production dependency graphs with the reposit
 
 inputs:
   sdk-admission-token:
-    description: Read-only GitHub token for independent approval of a new candidate SDK identity.
+    description: Read-only GitHub token for validation of a new candidate SDK identity.
     required: false
     default: ""
   sdk-admission-pr-number:

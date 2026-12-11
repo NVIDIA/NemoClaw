@@ -581,57 +581,34 @@ identities for a release already recorded on the base. Later upgrades must
 retain prior records and revocations. Revoked hashes cannot authorize execution,
 even when retained in a historical record.
 
-The PR author may be a GitHub App bot on this repository. This manifest cannot
-approve itself. A different human with current repository `maintain` or `admin`
-permission must submit an **Approve** PR review. That review also authorizes
-candidate testing. No admission comment or copied commit identifiers are required.
-An outstanding maintainer request for changes blocks admission. Dismissed reviews,
-self-approvals, bot reviews, forks, and closed PRs do not authorize it.
+Candidate validation does not require an approving GitHub review or a maintainer
+permission lookup. The PR must be open, originate in this repository, and target
+`main` or `v0`. The trusted reader checks the captured candidate and base commits
+before and after fetching inert source data. Merge inputs must match the captured
+base and candidate parents. Changed PR identity or unavailable API data fails validation.
 
-Approval can cover a later descendant commit when the consumer's selected source
-files and governing verification policy are unchanged. Unrelated tests or documentation
-can change without renewed test authorization. Installer admission also permits an
-unrelated lockfile synchronization. SDK admission includes its manifests, locks, and
-audit identity; changes to those files require another review.
-The verifier compares the reviewed commit with the candidate and checks trusted-base
-policy changes since their historical common ancestor. Policy changes require
-synchronizing the branch and obtaining another review. An incomplete comparison fails
-closed for that review; another independently verified approval can still cover the inputs.
-An incomplete candidate comparison requires a fresh review. An incomplete trusted-policy
-comparison requires synchronizing the branch and then obtaining a new review.
-The comparison includes renamed paths and file-mode changes.
-The trusted reader rechecks PR identity, review state, and reviewer permissions before
-and after fetching source data. GitHub review dismissal remains effective, including
-any dismissal caused by branch protection. Test authorization does not preserve a
-dismissed merge approval or replace evidence for the latest commit.
-
-The trusted installer checker compares local sources with the approved commit.
+The trusted installer checker compares local sources with the captured commit.
 It then verifies upstream checksum and formula records through the existing
-network-backed hash check. The E2E version selector uses the same admission.
-Registry data already covered by trusted history needs no additional approval.
-The trusted checkout's current revocations and template checks still apply to older candidates.
+network-backed hash check. The E2E version selector uses the same validation.
+Registry data already covered by trusted history uses local validation.
+The trusted checkout's revocations and template checks still apply to older candidates.
 Candidates predating the registry can use only base-trusted records. The API reader
 requires a complete directory listing to establish absence; request failures never mean absence.
 Neither reader executes candidate scripts or grants merge permission.
-Missing permission evidence fails closed.
 
-A `v0` PR needing review-based OpenShell trust requires a branch-aware reader in its captured base.
-The controller executes that base's `tools/e2e/candidate-openshell-version.mts`; deploying the controller alone does not update the reader.
-If the captured base predates that reader, synchronize the PR with a `v0` base containing it and obtain a new review.
-Synchronization changes the merge parents, so an earlier approval cannot establish admission for the updated inputs.
-
+The controller executes the captured base's `tools/e2e/candidate-openshell-version.mts`.
+A PR must consume a base containing this reader to use validation without a review.
 After merge, the verifier reads the registry beside its trusted checkout, never
-from the candidate working directory. Normal branch protection and independent
-review govern that transition. An open PR's temporary admission is not merge authority.
+from the candidate working directory. Normal repository review and branch protection
+still govern merging.
+
 `Security / Candidate Upgrade Admission` refreshes the `check-hash` commit status
-on upstream PR changes and review submission, editing, or dismissal.
-Review events run a signal workflow with `permissions: {}` and no checkout. Its completion
-wakes the default-branch controller, which reads current reviews through GitHub's API.
-The signal provides no approval authority or candidate artifacts.
+on upstream PR changes. Its existing review signal can also request reevaluation;
+the controller does not read reviews or use them as testing authorization.
 When `check-hash` is required, both that status and the native hash check must pass.
-Review events refresh the commit status. Candidate SDK packaging runs only when admission
-succeeds and the PR requires a new SDK archive. Rejected admission produces no candidate
-SDK artifact. If the native hash check failed before approval, rerun that job after approval.
+Candidate SDK packaging runs only after validation succeeds and the PR requires a
+new SDK archive. Artifacts bind the PR number and captured candidate/base commits.
+Official archive integrity, lockfile consistency, and trusted audit policy remain required.
 Admission rejects observed multiple open PRs at the same candidate SHA because `check-hash` is commit-wide.
 The controller scans open PRs across source branches before releasing outputs and again before reporting success.
 Malformed or duplicate results and exhausted pagination bounds cannot establish uniqueness.
@@ -677,7 +654,7 @@ The API credential is limited to trusted preparation and removed before npm runs
 If CI starts before the approved artifact exists, wait for the admission workflow's
 SDK job, then rerun CI. Changed or revoked approval cannot reuse the older artifact.
 
-The protected runtime controller uses candidate approval for source projection as described under [Push and Manual PR E2E](#push-and-manual-pr-e2e).
+The protected runtime controller uses candidate validation for source projection as described under [Push and Manual PR E2E](#push-and-manual-pr-e2e).
 Approval does not permit a new SDK dependency graph on protected E2E hosts, qualify Pi, or pass candidate catalogs to an external operator.
 Those boundaries require their own supported implementation and validation.
 Passing the hash check is not full E2E qualification.
@@ -2793,9 +2770,9 @@ It does not run GitHub's synthetic merge commit.
 Before candidate execution, the workflow uploads a `nemoclaw-e2e-dispatch-v2` receipt for the trusted manual run.
 The full-main `Release qualification` aggregate does not use this receipt.
 
-When a manual PR selects a new SDK version, trusted preparation uses its current candidate/base approval.
+When a manual PR selects a new SDK version, trusted preparation validates its captured candidate and base commits.
 The archive producer packages the admitted SDK.
-Compilation and runtime preparation recheck approval, checked-out dependency sources, and archive bytes before installation.
+Compilation and runtime preparation recheck PR identity, checked-out dependency sources, and archive bytes before installation.
 For an admitted manual PR revision, SDK consumer steps pass the job’s read-only `GITHUB_TOKEN`
 to the trusted dependency-install helper. The helper uses it for admission preparation and removes it
 before invoking npm. The SDK import probe also runs without the token.
@@ -2946,12 +2923,10 @@ Leave `targets` empty.
 Keep `include_staging_brev_launchable=false`.
 The candidate must contain `ci/protected-managed-image-multiarch-activation-v1.json` and `ci/protected-managed-image-runtime-activation-v1.json`.
 The GPU job reads OpenShell sources from the candidate commit as data, then validates their pins and operational templates.
-When the candidate needs trust absent from the controller's registry, preparation and both verifications recheck the [candidate approval](#candidate-openshell-release-admission).
-The approval must cover the open PR's admitted inputs and governing policy.
-A later descendant commit remains eligible only when those inputs and policy are unchanged.
-If governing policy changes on the base branch, synchronize the PR and obtain another review.
-The approved registry and installer sources must match the candidate's committed files.
-Candidates covered by the controller's registry need no additional approval.
+When the candidate needs trust absent from the controller's registry, preparation and both verifications repeat [candidate validation](#candidate-openshell-release-admission).
+The registry and installer sources must match the candidate's committed files.
+Candidate and base commits must still match the open upstream PR.
+Candidates covered by the controller's registry use local validation.
 For source projection, the job exposes its GitHub token as `GITHUB_TOKEN` only to preparation and both verification steps, with `contents: read` and `pull-requests: read` permissions.
 The token exists in those step environments and is absent from the live qualification environment.
 It projects only the reviewed installer, supervisor and feature-check modules, plus version literals, into the trusted controller checkout.
@@ -2966,7 +2941,7 @@ Its standard-library descriptor-relative operations open each directory with `O_
 Projection, rollback, receipt publication, and restoration share this boundary; replacements recheck the expected source before publication.
 A rejected race retains the recovery receipt for reconciliation after the directory tree is safe again.
 Restoration validates that receipt, the trusted commit, and every destination before writing originals read from the trusted Git commit.
-It needs neither live admission nor the candidate checkout, so revoked approval cannot block cleanup.
+It needs neither live admission nor the candidate checkout, so unavailable API access cannot block cleanup.
 The receipt cannot supply replacement bytes or authorize candidate execution.
 Restoration rejects changed identities, unsafe files, unrelated edits, and bytes that match neither the recorded projection nor the trusted originals.
 If a restoration write fails, completed trusted writes remain in place and the same receipt permits another restoration attempt.
