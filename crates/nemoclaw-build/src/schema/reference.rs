@@ -17,6 +17,7 @@ pub fn render_reference(schema: &Value) -> Result<String, String> {
         "# YAML Configuration Reference\n\n",
         "<!-- Generated from the SDK schema. Edit Rust field descriptions and constraints, then run cargo run --locked -p nemoclaw-build -- schema. -->\n\n",
         "This reference and the [JSON Schema](../../schemas/nemoclaw-v1alpha1.schema.json) describe authored YAML for this source revision.\n",
+        "The schema accepts apiVersion `nemoclaw.nvidia.com/v1alpha1` and `nemoclaw.nvidia.com/v1alpha2`, which adds `agent.file`; the [last section](#agent-file) describes the file it names.\n",
         "See [schema maintenance](../../internal-docs/contributing/configuration-schema.md) for generation and validation commands.\n\n",
         "Types are grouped by the part of the deployment they configure and listed by name within each group.\n",
         "Paths use `[]` for an array element and `{key}` for a map entry.\n",
@@ -81,6 +82,30 @@ pub fn render_reference(schema: &Value) -> Result<String, String> {
         for (name, definition, paths) in types {
             section(&mut output, name, definition, paths)?;
         }
+    }
+    output.truncate(output.trim_end().len());
+    output.push('\n');
+    Ok(output)
+}
+
+/// The reference section for the `NemoClawAgent` file an agent's
+/// `file` names, from the file's JSON Schema: the document, then
+/// each type it uses by name.
+pub fn render_agent_reference(schema: &Value) -> Result<String, String> {
+    let mut paths = Paths::new();
+    collect_paths(schema, schema, "", &mut paths, &mut BTreeSet::new())?;
+    let mut output = String::from(concat!(
+        "## Agent File\n\n",
+        "A `NemoClawAgent` file holds one agent's instructions, tools, skills, MCP servers, and workflow; the agent's `file` names it.\n",
+        "The [agent file JSON Schema](../../schemas/nemoclaw-agent-v1alpha2.schema.json) describes it, and paths in this section are within the file.\n\n",
+    ));
+    let root = ["document root".to_owned()].into_iter().collect();
+    section(&mut output, "NemoClawAgent", schema, &root)?;
+    for (name, definition) in schema["$defs"].as_object().into_iter().flatten() {
+        let paths = paths
+            .get(name)
+            .ok_or_else(|| format!("unreachable agent file type: {name}"))?;
+        section(&mut output, name, definition, paths)?;
     }
     output.truncate(output.trim_end().len());
     output.push('\n');
@@ -377,6 +402,9 @@ fn guide(name: &str) -> &'static str {
         "Integration" | "WebSearch" | "SearchProvider" | "Agent" | "AgentObservability"
         | "OtlpTracing" | "RelayTracing" | "AllowedTool" | "ToolDisclosure" => {
             "[Agent runtimes](../agents-inference/agents.md)"
+        }
+        "AgentFile" | "NemoClawAgent" | "AgentSections" => {
+            "[Agent files](../agents-inference/agents.md#using-an-agent-file)"
         }
         "ServiceExposure" | "AuthorizationMode" => {
             "[Agent interfaces](../agents-inference/interfaces.md#exposing-a-service-through-the-gateway)"

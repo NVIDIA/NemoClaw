@@ -31,6 +31,8 @@ mod support;
 mod transport;
 mod travel_team;
 
+#[path = "agent_files.rs"]
+mod agent_files;
 #[path = "agent_runtimes.rs"]
 mod agent_runtimes;
 #[path = "agent_tools.rs"]

@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use nemoclaw_e2e::{assert_same_managed_resources, openshell::Fixture};
 use nemoclaw_sdk::{CancellationToken, Deployment, Outcome, config::Document};
-use std::{collections::BTreeMap, fs, path::PathBuf, process::Command};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 /// Export refuses a deployment whose apply is unfinished before it observes
 /// anything, so this checks the saved state without reading the SDK's files.
@@ -767,8 +772,17 @@ impl nemoclaw_sdk::Secrets for FixtureSecrets {
 impl Lifecycle {
     /// Start the fixture gateway and image engine, and create a deployment of `input`.
     pub(crate) async fn start(input: &str) -> Self {
+        Self::start_with(Document::parse(input.as_bytes()).unwrap()).await
+    }
+
+    /// As [`Lifecycle::start`], for `input` read as a file in `directory`, so
+    /// its agents can name agent files there.
+    pub(crate) async fn start_in(input: &str, directory: &Path) -> Self {
+        Self::start_with(Document::parse_in(input.as_bytes(), directory).unwrap()).await
+    }
+
+    async fn start_with(mut document: Document) -> Self {
         let fixture = Fixture::start().await;
-        let mut document = Document::parse(input.as_bytes()).unwrap();
         nemoclaw_e2e::point_gateway_at(&mut document, &fixture.endpoint);
         let image_engine = nemoclaw_e2e::image_runtime::engine(&mut document).await;
         let bundle =
@@ -881,7 +895,8 @@ impl Lifecycle {
             String::from_utf8_lossy(&exported.stderr)
         );
         let exported = Document::parse(exported.stdout.as_slice()).unwrap();
-        assert_eq!(exported, self.document);
+        // Export writes the sections of each agent file inline.
+        assert_eq!(exported, self.document.clone().with_inline_agent_files());
         let reapplied = self
             .deployment
             .apply(&exported, &self.cancel)

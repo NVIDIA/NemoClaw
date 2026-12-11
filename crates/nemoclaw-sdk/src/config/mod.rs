@@ -1,8 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+mod agent_file;
 mod agent_inference;
 pub(crate) mod constraints;
+pub use agent_file::{AGENT_KIND, SECTIONS};
 #[doc(hidden)]
 pub use nemoclaw_openshell::credential_metadata;
 mod engine_endpoint;
@@ -39,6 +41,11 @@ pub use types::*;
 pub use validation::{is_fabric_harness, valid_name, validate_endpoint, validate_endpoint_url};
 
 pub const API_VERSION: &str = "nemoclaw.nvidia.com/v1alpha1";
+/// The API version that adds agent files (`agent.file`).
+/// Every other field is the same as in [`API_VERSION`].
+pub const API_VERSION_V1ALPHA2: &str = "nemoclaw.nvidia.com/v1alpha2";
+/// The API versions this SDK reads.
+pub const API_VERSIONS: [&str; 2] = [API_VERSION, API_VERSION_V1ALPHA2];
 pub const MAX_DOCUMENT_BYTES: u64 = 1 << 20;
 pub use crate::artifact_pins::DEFAULT_GATEWAY_IMAGE;
 
@@ -48,10 +55,13 @@ pub use nemoclaw_runtime::config::{ConfigError, Diagnostic};
 /// Parse a bounded YAML value without claiming it is a complete configuration.
 /// Authoring can inspect sparse input before constructing a [`Document`].
 pub fn parse_yaml_value(input: impl Read) -> Result<serde_json::Value, ConfigError> {
-    read_yaml(input).map(|(_, tree)| tree)
+    read_yaml(input, CONFIGURATION).map(|(_, tree)| tree)
 }
 
-fn read_yaml(input: impl Read) -> Result<(String, serde_json::Value), ConfigError> {
+/// What a deployment document holds, for the message that refuses an empty one.
+const CONFIGURATION: &str = "a NemoClaw configuration";
+
+fn read_yaml(input: impl Read, holding: &str) -> Result<(String, serde_json::Value), ConfigError> {
     let mut bytes = Vec::new();
     input
         .take(MAX_DOCUMENT_BYTES + 1)
@@ -62,7 +72,7 @@ fn read_yaml(input: impl Read) -> Result<(String, serde_json::Value), ConfigErro
     }
     let text =
         String::from_utf8(bytes).map_err(|_| ConfigError::new("configuration must be UTF-8"))?;
-    yaml_source::validate_tags(&text)?;
+    yaml_source::validate_tags(&text, holding)?;
     let mut options = serde_saphyr::Options::default();
     options.with_snippet = false;
     let mut budget = serde_saphyr::Budget::default();
@@ -78,20 +88,55 @@ fn read_yaml(input: impl Read) -> Result<(String, serde_json::Value), ConfigErro
 }
 
 impl Document {
-    /// Read, default, and validate a configuration document.
+    /// Read, default, and validate a configuration document. A document read
+    /// this way, such as from standard input, has no directory to read
+    /// agent files from, so an agent's `file` is refused; use
+    /// [`Document::parse_in`] for a document read from a file.
     ///
     /// # Errors
     /// Returns an error for unreadable, oversized, malformed, or invalid input.
     pub fn parse(input: impl Read) -> Result<Self, ConfigError> {
-        let (text, tree) = read_yaml(input)?;
+        Self::read(input, None)
+    }
+
+    /// As [`Document::parse`], for a document read from a file in
+    /// `directory`: each agent's `file` names a file relative to
+    /// it, whose sections the agent then holds.
+    ///
+    /// # Errors
+    /// Returns an error for unreadable, oversized, malformed, or invalid input,
+    /// including agent files, whose errors name the file.
+    pub fn parse_in(input: impl Read, directory: &std::path::Path) -> Result<Self, ConfigError> {
+        Self::read(input, Some(directory))
+    }
+
+    fn read(input: impl Read, directory: Option<&std::path::Path>) -> Result<Self, ConfigError> {
+        let (text, tree) = read_yaml(input, CONFIGURATION)?;
         schema::validate_input(&tree, Some(&text))?;
         let mut document: Self = serde_json::from_value(tree).map_err(|_| {
             ConfigError::new("configuration contains an unknown field or invalid field type")
         })?;
         document.defaults();
+        let located = |document: &Self, error| document.locate(error, Some(&text));
+        match directory {
+            Some(directory) => document
+                .read_agent_files(directory)
+                .map_err(|error| located(&document, error))?,
+            None => {
+                if let Some(pointer) = document.agent_file_pointer() {
+                    return Err(located(
+                        &document,
+                        ConfigError::at(
+                            pointer,
+                            "agent.file.path is relative to the document's directory, and this document was read without one, as from standard input or onboarding; plan, apply, or compile the document's file",
+                        ),
+                    ));
+                }
+            }
+        }
         document
             .check()
-            .map_err(|error| document.locate(error, Some(&text)))?;
+            .map_err(|error| located(&document, error))?;
         Ok(document)
     }
     /// Serialize a valid configuration to YAML.
@@ -118,13 +163,24 @@ impl Document {
                 inference.routes.sort_by(|a, b| a.name.cmp(&b.name));
             }
         }
-        let json = serde_json::to_string(&canonical)
-            .expect("configuration contains only serializable values")
-            .replace('&', "\\u0026")
-            .replace('<', "\\u003c")
-            .replace('>', "\\u003e")
-            .replace('\u{2028}', "\\u2028")
-            .replace('\u{2029}', "\\u2029");
+        // The sections an agent file holds are intent, as inline ones
+        // are; the file's other bytes, such as comments, are not.
+        let files: std::collections::BTreeMap<_, _> = canonical
+            .resolved_agent_files()
+            .into_iter()
+            .map(|(sandbox, resolved)| (sandbox, resolved.sections))
+            .collect();
+        let json = if files.is_empty() {
+            serde_json::to_string(&canonical)
+        } else {
+            serde_json::to_string(&(&canonical, files))
+        }
+        .expect("configuration contains only serializable values")
+        .replace('&', "\\u0026")
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029");
         hex(&Sha256::digest(json.as_bytes()))
     }
     pub fn workspace(&self) -> String {

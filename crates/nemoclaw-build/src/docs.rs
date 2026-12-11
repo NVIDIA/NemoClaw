@@ -67,9 +67,17 @@ fn check_yaml(source: &Path, text: &str) -> Result<()> {
                 let value: serde_json::Value = serde_saphyr::from_str(&content)
                     .map_err(|error| format!("{location}: invalid YAML example: {error}"))?;
                 if value.get("apiVersion").is_some() && value.get("kind").is_some() {
-                    nemoclaw_sdk::config::Document::parse(content.as_bytes()).map_err(|error| {
-                        format!("{location}: invalid deployment example: {error}")
-                    })?;
+                    // An agent file is checked as one; any other
+                    // document as a deployment.
+                    if value["kind"] == nemoclaw_sdk::config::AGENT_KIND {
+                        nemoclaw_sdk::config::AgentDocument::parse(content.as_bytes()).map_err(
+                            |error| format!("{location}: invalid agent file example: {error}"),
+                        )?;
+                    } else {
+                        nemoclaw_sdk::config::Document::parse(content.as_bytes()).map_err(
+                            |error| format!("{location}: invalid deployment example: {error}"),
+                        )?;
+                    }
                 }
             }
             _ => {}

@@ -12,6 +12,10 @@ pub struct ConfigError {
 /// One configuration error.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Diagnostic {
+    /// The file that holds the error, when it isn't the document itself: an
+    /// agent file, as the document's `agent.file.path` names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// The field or object in the schema's path style, such as
     /// `spec.sandboxes.coding.agent.auth`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,11 +58,14 @@ impl ConfigError {
     }
 
     /// Places each diagnostic that names no place at `pointer`, the value its
-    /// check examined.
+    /// check examined. A diagnostic about another file keeps its own place.
     #[must_use]
     pub fn or_at(mut self, pointer: &str) -> Self {
         for diagnostic in &mut self.diagnostics {
-            if diagnostic.pointer.is_none() && diagnostic.path.is_none() {
+            if diagnostic.pointer.is_none()
+                && diagnostic.path.is_none()
+                && diagnostic.file.is_none()
+            {
                 diagnostic.pointer = Some(pointer.to_owned());
             }
         }
@@ -127,6 +134,9 @@ impl std::error::Error for ConfigError {}
 
 impl fmt::Display for Diagnostic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if let Some(file) = &self.file {
+            write!(formatter, "{file}: ")?;
+        }
         let message = &self.message;
         match (&self.path, self.line.zip(self.column)) {
             (Some(path), Some((line, column))) => {

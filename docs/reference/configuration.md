@@ -6,6 +6,7 @@
 <!-- Generated from the SDK schema. Edit Rust field descriptions and constraints, then run cargo run --locked -p nemoclaw-build -- schema. -->
 
 This reference and the [JSON Schema](../../schemas/nemoclaw-v1alpha1.schema.json) describe authored YAML for this source revision.
+The schema accepts apiVersion `nemoclaw.nvidia.com/v1alpha1` and `nemoclaw.nvidia.com/v1alpha2`, which adds `agent.file`; the [last section](#agent-file) describes the file it names.
 See [schema maintenance](../../internal-docs/contributing/configuration-schema.md) for generation and validation commands.
 
 Types are grouped by the part of the deployment they configure and listed by name within each group.
@@ -31,6 +32,7 @@ Empty or zero selects a default only where stated.
 - The parser resolves providerRef from enclosing inferenceProviders, rejects shadowing, conflicting selected names, more than 32 providers attached to one sandbox (its inference providers, web search, and api integrations, OpenShell's limit per sandbox), incompatible managed-service combinations, and compares route models and authentication with the selected provider. Provider transport and reference consistency are checked after reference resolution for both inline and shared definitions. Unselected definitions create no resources. Snapshot identity must match the service model.
 - The parser checks memory threshold ordering and GPU/KV budget relationships; that a recipe's GPU belongs to a hardware profile's GPU family; recipe path safety, byte-length limits, environment-map conflicts, snapshot file uniqueness, directory conflicts, and total-size overflow.
 - Schema validation does not observe hardware, image labels, model weights, credentials, ownership, connectivity, or inference readiness. Those checks run during the relevant SDK operation.
+- Only a document read from a file can name an agent file. Plan, apply, and compile read each one relative to the document's directory, under the document's YAML restrictions and its own 1 MiB limit, and check it against the agent file schema; errors name the file and line. A pinned digest must match the file's bytes. The intent record keeps the sections each file held, so destroy and export do not read the file, and finishing an interrupted apply refuses a file whose sections changed for a sandbox that apply had not finished creating.
 
 ## Document Structure
 
@@ -48,7 +50,7 @@ Paths:
 
 | Field | Input type | Required | Default | Description and constraints |
 |---|---|---|---|---|
-| `apiVersion` | string | Yes | — | Configuration API version understood by this SDK. Constraints: `"nemoclaw.nvidia.com/v1alpha1"`. |
+| `apiVersion` | string | Yes | — | Configuration API version understood by this SDK. Constraints: `"nemoclaw.nvidia.com/v1alpha1"` or `"nemoclaw.nvidia.com/v1alpha2"`. |
 | `kind` | string | Yes | — | Configuration document kind. Constraints: `"NemoClawConfig"`. |
 | `metadata` | [Metadata](#metadata) | Yes | — | Deployment name and durable ownership identity. |
 | `spec` | [Spec](#spec) | Yes | — | Gateway, inference provider, and sandbox configuration. |
@@ -1419,6 +1421,7 @@ Paths:
 | Field | Input type | Required | Default | Description and constraints |
 |---|---|---|---|---|
 | `auth` | [AgentAuth](#agentauth) | No | — | Require API-key authentication through the selected routed provider. The provider must supply a credential. |
+| `file` | [AgentFile](#agentfile) | No | — | Requires apiVersion nemoclaw.nvidia.com/v1alpha2. A NemoClawAgent file that holds this agent's instructions, tools, skills, mcp, and workflow, which the agent then sets none of inline. Plan, apply, and compile read it, so only a document read from a file can name one. The deployment keeps the agent's name, inference, integrations, and auth and the sandbox's network, so editing the file cannot change what the sandbox reaches or which credentials it receives. Apply replaces the sandbox only when the sections the file holds change; destroy and export do not read it. |
 | `inference` | [Inference](#inference) | No | — | Inline inference configuration. Exactly one of inference or inferenceRef is required. |
 | `inferenceRef` | string | No | — | Name of an enclosing inference configuration. Excludes inline inference. Constraints: pattern `^[a-z][a-z0-9-]{0,39}$`. |
 | `instructions` | object | No | — | Fabric's instructions section, passed to Fabric unchanged: the agent's system prompt and instruction files. Fabric validates it against the selected adapter. |
@@ -1443,6 +1446,21 @@ Paths:
 | Field | Input type | Required | Default | Description and constraints |
 |---|---|---|---|---|
 | `method` | [AuthMethod](#authmethod) | Yes | — | API-key authentication. Interactive login is not supported. |
+
+### AgentFile
+
+The NemoClawAgent file an agent takes its Fabric sections from.
+
+Guide: [Agent files](../agents-inference/agents.md#using-an-agent-file).
+
+Paths:
+
+- `spec.sandboxes.{key}.agent.file`
+
+| Field | Input type | Required | Default | Description and constraints |
+|---|---|---|---|---|
+| `digest` | string | No | — | The file's SHA-256 digest: `sha256:` followed by the 64 lowercase hexadecimal digits that sha256sum prints for it. Plan refuses a file with other bytes, so changing the file needs a deployment edit, as changing an image does. Omission follows the file. Constraints: pattern `^sha256:[0-9a-f]{64}$`. |
+| `path` | string | Yes | — | Path of the file, relative to the deployment document's directory; it can leave that directory through `..` or a symbolic link. An absolute path is refused, so the document and its agent files can move together. Constraints: pattern `^([^/\\A-Za-z]\|[A-Za-z]$\|[A-Za-z][^:])`; minimum characters 1; maximum characters 4096. |
 
 ### ApiAuthStyle
 
@@ -2099,3 +2117,42 @@ Paths:
 | Field | Input type | Required | Default | Description and constraints |
 |---|---|---|---|---|
 | `env` | string | Yes | — | Uppercase name of the caller environment variable that holds the credential. NEMOCLAW_KUBERNETES_STATE and the NEMOCLAW_MANAGED_K8S_, HELM_, KUBE_, and KUBERNETES_SERVICE_ prefixes are reserved for runtime controls. Constraints: pattern `^[A-Z_][A-Z0-9_]{0,127}$`. |
+
+## Agent File
+
+A `NemoClawAgent` file holds one agent's instructions, tools, skills, MCP servers, and workflow; the agent's `file` names it.
+The [agent file JSON Schema](../../schemas/nemoclaw-agent-v1alpha2.schema.json) describes it, and paths in this section are within the file.
+
+### NemoClawAgent
+
+An agent file: the Fabric sections of each agent whose `file` names it. It has no metadata; the deployment names the agent.
+
+Guide: [Agent files](../agents-inference/agents.md#using-an-agent-file).
+
+Paths:
+
+- `document root`
+
+| Field | Input type | Required | Default | Description and constraints |
+|---|---|---|---|---|
+| `apiVersion` | string | Yes | — | Configuration API version of the deployments that name the file. Constraints: `"nemoclaw.nvidia.com/v1alpha2"`. |
+| `kind` | string | Yes | — | Agent file kind. Constraints: `"NemoClawAgent"`. |
+| `spec` | [AgentSections](#agentsections) | Yes | — | The agent's Fabric sections. Any other agent field, such as name, inference, or auth, stays in the deployment. |
+
+### AgentSections
+
+The Fabric sections an agent file holds, which NemoClaw passes to Fabric unchanged.
+
+Guide: [Agent files](../agents-inference/agents.md#using-an-agent-file).
+
+Paths:
+
+- `spec`
+
+| Field | Input type | Required | Default | Description and constraints |
+|---|---|---|---|---|
+| `instructions` | object | No | — | Fabric's instructions section, passed to Fabric unchanged: the agent's system prompt and instruction files. Fabric validates it against the selected adapter. |
+| `mcp` | object | No | — | Fabric's MCP section, passed to Fabric unchanged. NemoClaw grants no network access or credentials for the servers it names. |
+| `skills` | object | No | — | Fabric's skills section, passed to Fabric unchanged, such as directories and duplicates. Paths are absolute sandbox paths, which the image or the deployment's mounts supply. |
+| `tools` | object | No | — | Fabric's tools section, passed to Fabric unchanged, such as enabled, blocked, and definitions. Fabric validates tool identifiers against the selected adapter; this does not change OS-level filesystem permissions. |
+| `workflow` | object | No | — | Fabric's workflow section, passed to Fabric unchanged: the registered workflow target the agent runs. |

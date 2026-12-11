@@ -46,6 +46,44 @@ Fabric validates the configuration through its installed API when the agent is c
 Issue [#14148](https://github.com/NVIDIA/NemoClaw/issues/14148) tracks checking it at plan time.
 Neither check establishes successful model inference.
 
+### Using an Agent File
+
+In a deployment with `apiVersion: nemoclaw.nvidia.com/v1alpha2`, an agent can take its `instructions`, `tools`, `skills`, `mcp`, and `workflow` from an agent file: a `NemoClawAgent` file that `agent.file` names.
+Whoever writes the agent's prompt and tools can then change them without editing the deployment.
+The deployment keeps everything else: the agent's name, inference, integrations, and `auth`, and the sandbox's network policy and grants, so the file can't change what the sandbox reaches or which credentials it receives.
+
+```yaml
+agent:
+  name: researcher
+  inferenceRef: chat
+  file:
+    path: agents/researcher.yaml
+```
+
+```yaml
+# agents/researcher.yaml
+apiVersion: nemoclaw.nvidia.com/v1alpha2
+kind: NemoClawAgent
+spec:
+  instructions:
+    system:
+      mode: replace
+      content: Research each question and cite every source.
+  tools:
+    enabled: [read]
+```
+
+- The path is relative to the deployment document's directory and can leave it through `..` or a symbolic link; an absolute path is refused.
+- An agent that names a file sets none of the five sections inline, and the file holds only them: no `metadata` and no other agent field.
+- Plan, apply, and `nemoclaw compile` read the file, so they refuse a deployment that names one from standard input, and `nemoclaw onboard` doesn't take one. Errors name the file and the line in it.
+- Several agents can name one file.
+- To pin the file, set `digest` to `sha256:` and the hash `sha256sum` prints for it. Plan then refuses any other bytes, so changing the file takes a deployment edit, as changing an image digest does.
+
+Apply replaces the sandbox only when the file's sections change; an edit to comments or formatting replaces nothing.
+The deployment's saved state keeps the sections apply read, so `destroy` and `export` don't read the file, and `export` writes the sections inline.
+If an interrupted apply hadn't finished creating a sandbox, the next apply refuses a file whose sections for that sandbox changed until you restore them.
+The [YAML reference](../reference/configuration.md#agent-file) describes the `NemoClawAgent` file.
+
 ## Choosing Native Access
 
 Select the deployment's [NVIDIA OpenShell gateway and workspace](interfaces.md#selecting-the-gateway-and-workspace) before forwarding ports or running sandbox commands.

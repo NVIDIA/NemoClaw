@@ -271,8 +271,10 @@ pub(crate) fn locate(error: ConfigError, root: &Value, source: Option<&str>) -> 
             (diagnostic.line, diagnostic.column) = (Some(line), Some(column));
         }
     }
+    // The document's own errors come first, then each other file's.
     diagnostics.sort_by_key(|diagnostic| {
         (
+            diagnostic.file.clone(),
             diagnostic.line.is_none(),
             diagnostic.line,
             diagnostic.column,
@@ -593,6 +595,14 @@ fn value(value: &impl Serialize) -> Result<Value, ConfigError> {
 pub(crate) fn validate_input(value: &Value, source: Option<&str>) -> Result<(), ConfigError> {
     check(&INPUT, value, super::input_schema_ref(), source)
         .map_err(|error| locate(error, value, source))
+}
+
+/// An agent file's schema errors, placed in its `source`.
+pub(crate) fn validate_agent_input(value: &Value, source: &str) -> Result<(), ConfigError> {
+    static AGENT: LazyLock<jsonschema::Validator> =
+        LazyLock::new(|| compile(super::agent_schema_ref()));
+    check(&AGENT, value, super::agent_schema_ref(), Some(source))
+        .map_err(|error| locate(error, value, Some(source)))
 }
 
 /// The normalized schema's errors, at JSON pointers in the document.

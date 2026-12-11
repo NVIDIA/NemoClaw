@@ -16,6 +16,8 @@
 
 #[path = "agent_compatibility.rs"]
 mod agent_compatibility;
+#[path = "rust/agent_file.rs"]
+mod agent_file;
 #[cfg(unix)]
 #[path = "rust/container_service.rs"]
 mod container_service;

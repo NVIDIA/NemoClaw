@@ -5,6 +5,9 @@ use nemoclaw_sdk::{CancellationToken, Error, config::Document};
 use std::{fs::File, io::Write, path::Path};
 use tokio::io::{AsyncRead, AsyncReadExt};
 
+/// The document in `file`, or on standard input when `file` is `-`. Only a
+/// document read from a file can name agent files, which are relative
+/// to the file's directory.
 pub(crate) async fn document<R: AsyncRead + Unpin>(
     file: &Path,
     stdin: R,
@@ -16,19 +19,27 @@ pub(crate) async fn document<R: AsyncRead + Unpin>(
             () = cancel.cancelled() => return Err(Error::Cancelled.into()),
             result = tokio::fs::File::open(file) => result?,
         };
-        return read_document(input, cancel).await;
+        let directory = file
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        return read_document(input, Some(directory), cancel).await;
     }
-    read_document(stdin, cancel).await
+    read_document(stdin, None, cancel).await
 }
 
 async fn read_document<R: AsyncRead + Unpin>(
     input: R,
+    directory: Option<&Path>,
     cancel: &CancellationToken,
 ) -> Result<Document, Box<dyn std::error::Error>> {
     let mut bytes = Vec::new();
     let mut input = input.take(nemoclaw_sdk::config::MAX_DOCUMENT_BYTES + 1);
     tokio::select! {biased; ()=cancel.cancelled()=>return Err(Error::Cancelled.into()),result=input.read_to_end(&mut bytes)=>{result?;}}
-    Ok(Document::parse(bytes.as_slice())?)
+    Ok(match directory {
+        Some(directory) => Document::parse_in(bytes.as_slice(), directory)?,
+        None => Document::parse(bytes.as_slice())?,
+    })
 }
 pub(crate) fn write_output(
     path: Option<&Path>,
@@ -98,7 +109,7 @@ mod tests {
         let limit = nemoclaw_sdk::config::MAX_DOCUMENT_BYTES;
         let mut input = Cursor::new(vec![b' '; (limit + 100) as usize]);
         assert!(
-            read_document(&mut input, &CancellationToken::new())
+            read_document(&mut input, None, &CancellationToken::new())
                 .await
                 .is_err()
         );
@@ -107,10 +118,14 @@ mod tests {
 
     #[tokio::test]
     async fn read_errors_and_malformed_yaml_are_reported_without_input_contents() {
-        let error = read_document(&b"apiKey: secret-sentinel"[..], &CancellationToken::new())
-            .await
-            .err()
-            .unwrap();
+        let error = read_document(
+            &b"apiKey: secret-sentinel"[..],
+            None,
+            &CancellationToken::new(),
+        )
+        .await
+        .err()
+        .unwrap();
         assert!(!error.to_string().contains("secret-sentinel"));
         let missing = tempfile::tempdir().unwrap().path().join("missing.yaml");
         let error = document(&missing, YAML, &CancellationToken::new())

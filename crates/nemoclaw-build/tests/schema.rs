@@ -47,6 +47,19 @@ fn schema_generation_is_repeatable_and_check_rejects_missing_or_stale_output() {
     assert_eq!(fs::read_to_string(&reference).unwrap(), "stale reference\n");
     assert!(generate(directory.path(), false).status.success());
     assert_eq!(fs::read_to_string(&reference).unwrap(), markdown);
+    let agent = directory
+        .path()
+        .join("schemas/nemoclaw-agent-v1alpha2.schema.json");
+    let schema: serde_json::Value = serde_json::from_slice(&fs::read(&agent).unwrap()).unwrap();
+    assert_eq!(schema["$id"], "urn:nemoclaw:agent:v1alpha2");
+    fs::write(&agent, b"{}\n").unwrap();
+    let stale = generate(directory.path(), true);
+    assert!(!stale.status.success());
+    assert!(
+        String::from_utf8_lossy(&stale.stderr)
+            .contains("schemas/nemoclaw-agent-v1alpha2.schema.json")
+    );
+    assert!(generate(directory.path(), false).status.success());
     fs::write(&path, b"{}\n").unwrap();
     let stale = generate(directory.path(), true);
     assert!(!stale.status.success());
@@ -101,7 +114,10 @@ fn bundle_rejects_a_builder_compiled_from_different_source_inputs() {
 }
 
 #[test]
-fn bundled_schema_matches_the_compiled_contract_and_is_hashed() {
+fn bundled_schemas_match_the_compiled_contract_and_are_hashed() {
+    use nemoclaw_sdk::config::schema::{
+        AGENT_SCHEMA_PATH, SCHEMA_PATH, agent_schema, input_schema,
+    };
     let directory = tempfile::tempdir().unwrap();
     let mut manifest = nemoclaw_sdk::bundle::Manifest {
         version: "0.1.0".into(),
@@ -109,21 +125,34 @@ fn bundled_schema_matches_the_compiled_contract_and_is_hashed() {
         opentofu: nemoclaw_sdk::compile::OPENTOFU_VERSION.into(),
         files: Default::default(),
     };
-    let name = nemoclaw_sdk::config::schema::SCHEMA_PATH;
-    let path = directory.path().join(name);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(&path, b"stale checked-in schema").unwrap();
+    let schemas = [
+        (
+            SCHEMA_PATH,
+            nemoclaw_build::schema::schema_bytes(),
+            input_schema(),
+        ),
+        (
+            AGENT_SCHEMA_PATH,
+            nemoclaw_build::schema::agent_schema_bytes(),
+            agent_schema(),
+        ),
+    ];
+    for (name, _, _) in &schemas {
+        let path = directory.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"stale checked-in schema").unwrap();
+    }
     nemoclaw_build::schema::add_to_bundle(directory.path(), &mut manifest).unwrap();
-    assert_eq!(
-        fs::read(&path).unwrap(),
-        nemoclaw_build::schema::schema_bytes()
-    );
-    assert_eq!(
-        manifest.files[name],
-        nemoclaw_sdk::bundle::hash_file(&path).unwrap()
-    );
-    let value: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    assert_eq!(value, nemoclaw_sdk::config::schema::input_schema());
+    for (name, bytes, schema) in schemas {
+        let path = directory.path().join(name);
+        assert_eq!(fs::read(&path).unwrap(), bytes, "{name}");
+        assert_eq!(
+            manifest.files[name],
+            nemoclaw_sdk::bundle::hash_file(&path).unwrap()
+        );
+        let value: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(value, schema, "{name}");
+    }
 }
 
 #[test]

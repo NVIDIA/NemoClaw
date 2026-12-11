@@ -3,7 +3,7 @@
 
 # Compatibility Across Releases
 
-NemoClaw Agent Configs is in alpha and uses the `v1alpha1` configuration schema.
+NemoClaw Agent Configs is in alpha and uses the `v1alpha1` and `v1alpha2` configuration schemas; `v1alpha2` adds `agent.file`.
 This page says what a release guarantees across releases, and what it does not.
 
 ## Using One Release Together
@@ -35,7 +35,7 @@ A final release is published only when its `version-pins.json` matches its tag's
 
 ## Configuration
 
-`v1alpha1` can change between releases without migration.
+`v1alpha1` and `v1alpha2` can change between releases without migration.
 Release notes list breaking changes after releases are published ([#12638](https://github.com/NVIDIA/NemoClaw/issues/12638)).
 Within a release, configuration from `export` re-applies to the same deployment.
 

@@ -24,6 +24,11 @@ pub(crate) fn matches(pattern: &'static str, value: &str) -> bool {
 }
 
 pub(crate) const KIND: &str = "NemoClawConfig";
+/// A path that names a file relative to a directory: it starts with neither
+/// a separator nor a Windows drive.
+pub(crate) const RELATIVE_PATH: &str = r"^([^/\\A-Za-z]|[A-Za-z]$|[A-Za-z][^:])";
+/// A file's SHA-256 digest as `sha256:` and the digits `sha256sum` prints.
+pub(crate) const SHA256_DIGEST: &str = r"^sha256:[0-9a-f]{64}$";
 pub(crate) const SLUG: &str = nemoclaw_openshell::NAME_PATTERN;
 /// What [`SLUG`] allows, for a map key that names a definition.
 pub(crate) const SLUG_KEYS_ERROR: &str = "names must start with a lowercase letter and use only lowercase letters, digits, and hyphens, up to 40 characters";

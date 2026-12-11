@@ -8,6 +8,8 @@ pub use nemoclaw_runtime::schema::select_variant;
 pub use nemoclaw_runtime::schema::variant_keys;
 
 pub const SCHEMA_PATH: &str = "schemas/nemoclaw-v1alpha1.schema.json";
+/// The schema of an agent file, a `NemoClawAgent` document.
+pub const AGENT_SCHEMA_PATH: &str = "schemas/nemoclaw-agent-v1alpha2.schema.json";
 
 pub fn input_schema() -> serde_json::Value {
     input_schema_ref().clone()
@@ -46,12 +48,36 @@ fn build_schema(normalized: bool) -> serde_json::Value {
     validation::constrain(&mut schema, normalized);
     editor_messages(&mut schema);
     schema["$id"] = serde_json::json!("urn:nemoclaw:config:v1alpha1");
-    schema["title"] = serde_json::json!("NemoClaw configuration (v1alpha1)");
-    schema["$comment"] = serde_json::json!(
-        "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. SPDX-License-Identifier: Apache-2.0. Generated from the SDK; do not edit."
-    );
+    schema["title"] = serde_json::json!("NemoClaw configuration (v1alpha1 and v1alpha2)");
+    schema["$comment"] = serde_json::json!(NOTICE);
     schema.sort_all_objects();
     schema
+}
+
+const NOTICE: &str = "SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved. SPDX-License-Identifier: Apache-2.0. Generated from the SDK; do not edit.";
+
+/// The schema of an agent file: a `NemoClawAgent` document at the
+/// API version of the deployments that can name one.
+pub fn agent_schema() -> serde_json::Value {
+    agent_schema_ref().clone()
+}
+
+pub(crate) fn agent_schema_ref() -> &'static serde_json::Value {
+    static AGENT: std::sync::LazyLock<serde_json::Value> = std::sync::LazyLock::new(|| {
+        let mut schema = schemars::generate::SchemaSettings::draft2020_12()
+            .into_generator()
+            .into_root_schema_for::<super::AgentDocument>()
+            .to_value();
+        remove_serde_defaults(&mut schema);
+        validation::constrain_agent(&mut schema);
+        editor_messages(&mut schema);
+        schema["$id"] = serde_json::json!("urn:nemoclaw:agent:v1alpha2");
+        schema["title"] = serde_json::json!("NemoClaw agent file (v1alpha2)");
+        schema["$comment"] = serde_json::json!(NOTICE);
+        schema.sort_all_objects();
+        schema
+    });
+    &AGENT
 }
 
 /// YAML Language Server shows `errorMessage` for a wrong type, value, or
@@ -111,6 +137,6 @@ pub use nemoclaw_runtime::schema::integer_range;
 mod runtime;
 pub use runtime::unexplained_rules;
 pub(crate) use runtime::{
-    locate, validate_definition, validate_document, validate_input, validate_property,
-    validate_service, validate_tuning,
+    locate, validate_agent_input, validate_definition, validate_document, validate_input,
+    validate_property, validate_service, validate_tuning,
 };

@@ -213,6 +213,34 @@ fn malformed_yaml_examples_stop_documentation_generation() {
 }
 
 #[test]
+fn agent_file_examples_are_checked_against_their_own_schema() {
+    let root = fixture();
+    let example = |spec: &str| {
+        format!(
+            "# Start\n\n```yaml\napiVersion: nemoclaw.nvidia.com/v1alpha2\nkind: NemoClawAgent\nspec:\n{spec}```\n"
+        )
+    };
+    fs::write(
+        root.path().join("docs/start.md"),
+        example("  tools:\n    enabled: [read]\n"),
+    )
+    .unwrap();
+    assert_success(generate(root.path(), false));
+    fs::write(
+        root.path().join("docs/start.md"),
+        example("  name: researcher\n"),
+    )
+    .unwrap();
+    let result = generate(root.path(), false);
+    assert!(!result.status.success(), "an agent field must fail");
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        stderr.contains("invalid agent file example") && stderr.contains("unknown field"),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn publishes_changelog_entries_with_links_to_guides_and_dated_fern_routes() {
     let root = fixture();
     let dir = root.path().join("docs/changelog");

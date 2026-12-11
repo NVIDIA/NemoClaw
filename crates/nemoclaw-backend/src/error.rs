@@ -18,6 +18,16 @@ pub enum Error {
     StateFromOtherRelease { recorded: u64, supported: u32 },
     #[error("{0}")]
     Conflict(&'static str),
+    /// An unfinished creation whose agent file now holds other
+    /// sections than the file the interrupted apply read.
+    #[error(
+        "unfinished creation of sandbox {sandbox} requires its original agent file: {path} now holds other sections than when apply read it ({digest}); restore the file's sections, or retain them while revising unrelated intent, then apply again; resources retained"
+    )]
+    AgentFileChanged {
+        sandbox: String,
+        path: String,
+        digest: String,
+    },
     #[error(
         "Docker model service '{service}' is preserved by updatePolicy: Preserve; replacing a running or incompletely observed container requires explicit updatePolicy: Recreate, which permits downtime if the replacement cannot start; resources retained"
     )]
