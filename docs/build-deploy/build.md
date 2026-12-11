@@ -328,6 +328,8 @@ Image qualification checks that interpreter against every Python adapter's decla
 [The Bake file](../../docker-bake.hcl) selects the target platform, qualified harnesses, and named stages in the [shared agent Dockerfile](../../image/fabric/Dockerfile).
 Common Fabric wheels and base layers are shared.
 Images other than Hermes export dependencies from Fabric's frozen root lock, selecting the Python adapter's extra when present.
+The Hermes image includes the Telegram, Discord, Slack, and Microsoft Teams client libraries, so its bundled messaging channels do not need lazy dependency installation.
+NemoClaw does not configure or activate those channels; follow the selected Fabric and Hermes contracts.
 Hermes retains a separate native dependency supplement, described in the [source notice](../../image/NOTICE.md).
 The exact Python base-image pins remain image-build inputs.
 The uv tool validates installed adapter `Requires-Python` constraints.
