@@ -1807,7 +1807,7 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
     }
   }
 
-  if (!tunnelToken && cloudflaredAvailable) {
+  if (!tunnelToken && (quickTunnelStarted || quickTunnelPid !== null)) {
     const formatDetail = (detail: string): string => (detail ? `: ${detail}` : ".");
     if (!validatedQuickTunnelUrl && Date.now() <= startupDeadlineMs) {
       const readyState = readCloudflaredState(pidDir, processControl);
@@ -1825,7 +1825,7 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
           if (currentUrl) {
             return { kind: "ready" as const, url: currentUrl };
           }
-          if (quickTunnelPid !== null && current.pid !== quickTunnelPid) {
+          if (quickTunnelPid === null || current.pid !== quickTunnelPid) {
             return {
               kind: "superseded" as const,
               pid: current.pid,
@@ -1833,6 +1833,13 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
             };
           }
           const detail = summarizeCloudflaredFailureLog(pidDir);
+          if (!cloudflaredAvailable) {
+            return {
+              kind: "reused-unavailable" as const,
+              pid: current.pid,
+              detail,
+            };
+          }
           const stopped = stopService(pidDir, "cloudflared", processControl);
           return {
             kind: stopped ? ("timeout-stopped" as const) : ("timeout-unconfirmed" as const),
@@ -1870,6 +1877,10 @@ export async function startAll(opts: ServiceOptions = {}): Promise<void> {
       } else if (failure.kind === "superseded") {
         throw new Error(
           `The quick cloudflared tunnel was replaced during startup validation (active PID ${String(failure.pid)}); the replacement was left running${formatDetail(failure.detail)}`,
+        );
+      } else if (failure.kind === "reused-unavailable") {
+        throw new Error(
+          `Existing quick cloudflared tunnel (PID ${String(failure.pid)}) did not publish a public URL within ${String(QUICK_TUNNEL_STARTUP_WAIT_SECONDS)}s and cloudflared is unavailable to replace it; its state was retained${formatDetail(failure.detail)}`,
         );
       } else if (failure.kind === "unverified") {
         throw new Error(

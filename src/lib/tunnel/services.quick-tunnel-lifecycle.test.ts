@@ -418,6 +418,49 @@ describe("startAll quick-tunnel readiness", () => {
   );
 
   it(
+    "rejects without signaling or removing state for a reused URL-less quick tunnel when cloudflared is unavailable",
+    testTimeoutOptions(25_000),
+    async () => {
+      vi.stubEnv("PATH", "");
+      mkdirSync(pidDir, { recursive: true });
+      const { spawn } = await import("node:child_process");
+      const preexisting = spawn(process.execPath, ["-e", "setInterval(() => {}, 30000)"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      preexisting.unref();
+      const preexistingPid = preexisting.pid!;
+      spawnedPids.add(preexistingPid);
+      writeFileSync(join(pidDir, "cloudflared.pid"), String(preexistingPid), { mode: 0o600 });
+      writeFileSync(join(pidDir, "cloudflared.dashboard-port"), "18790", { mode: 0o600 });
+      writeFileSync(
+        join(pidDir, "cloudflared.log"),
+        "2026-12-11T16:07:02Z INF Requesting new quick Tunnel on trycloudflare.com...\n",
+        { mode: 0o600 },
+      );
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      const { processControl, signals } = liveProcessControl();
+
+      await expect(
+        startAll({
+          pidDir,
+          dashboardPort: 18_790,
+          processControl,
+          unmanagedCloudflaredPids: () => [],
+        }),
+      ).rejects.toThrow(
+        new RegExp(
+          `Existing quick cloudflared tunnel \\(PID ${String(preexistingPid)}\\) did not publish a public URL within 15s and cloudflared is unavailable to replace it; its state was retained`,
+        ),
+      );
+
+      expect(signals).toEqual([]);
+      expect(readFileSync(join(pidDir, "cloudflared.pid"), "utf-8")).toBe(String(preexistingPid));
+      expect(readFileSync(join(pidDir, "cloudflared.dashboard-port"), "utf-8")).toBe("18790");
+    },
+  );
+
+  it(
     "does not signal or unlink when PID identity remains unavailable through the startup budget",
     testTimeoutOptions(25_000),
     async () => {
