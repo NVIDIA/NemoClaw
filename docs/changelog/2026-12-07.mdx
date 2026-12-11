@@ -1,0 +1,17 @@
+{/*
+SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+*/}
+
+## v0.0.147
+
+NemoClaw v0.0.147 fixes Hermes sandbox image builds that could not use the pinned Hermes base image.
+
+### Hermes Sandbox Images
+
+- When NemoClaw builds a Hermes sandbox image from its Dockerfile, it uses the pinned Hermes base image on AMD64 and ARM64.
+  The new pinned base includes OpenSSL `libssl3t64` version `3.5.10-1~deb13u1`, which the security package check requires.
+  In v0.0.146, that check rejected the previous pinned base.
+  Base-image resolution then built or reused a compatible local base image, or stopped when that was not possible.
+  Hermes sandbox images that NemoClaw built with v0.0.146 already include this OpenSSL version, so their sandboxes do not need a rebuild.
+  Related change: [PR #15099](https://github.com/NVIDIA/NemoClaw/pull/15099).

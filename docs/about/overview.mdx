@@ -1,0 +1,139 @@
+---
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+title: "Overview of NVIDIA NemoClaw"
+sidebar-title: "Overview"
+description: "Build specialized agents from NemoClaw v0 blueprints using supported models, open harnesses, and NVIDIA OpenShell."
+description-agent: "Explains how a model, an open harness, and OpenShell work together in a NemoClaw v0 blueprint, and what v0 provides for guided onboarding and agent operations. For component ownership, use the Ecosystem page. For deployment mechanics, use Architecture Overview."
+keywords: ["nemoclaw overview", "openclaw always-on assistants", "hermes agent", "langchain deep agents code", "dcode sandbox", "nvidia openshell", "nvidia nemotron"]
+content:
+  type: "concept"
+skill:
+  priority: 10
+---
+
+NVIDIA NemoClaw provides open blueprints for building specialized AI agents.
+A blueprint combines a model, an open agent harness, and the NVIDIA OpenShell runtime.
+The harness gives the model the instructions, tools, and skills it uses to do the work.
+OpenShell runs the agent in a sandbox and provides controls for file, process, and network access.
+
+<AgentOnly variant="openclaw,hermes">
+
+Use this blueprint as a starting point for an always-on assistant that can research a topic or help with a recurring operational task.
+
+</AgentOnly>
+<AgentOnly variant="deepagents">
+
+Use this blueprint to run a terminal coding agent with the model, tools, and repository access your workflow needs.
+
+</AgentOnly>
+
+In NemoClaw v0, guided onboarding applies a versioned blueprint and configures the harness, model connection, and sandbox for your agent.
+You can connect a supported hosted model such as NVIDIA Nemotron or choose a compatible local inference setup.
+Use the agent-specific CLI to manage the sandbox and operate the agent.
+
+For changes to the deployment workflow in Agent Configs, refer to [Deployment Changes in NemoClaw](../home#deployment-changes-in-nemoclaw).
+
+The primary tested platforms are Linux and DGX Spark.
+NemoClaw also documents platform limitations for macOS, Windows Subsystem for Linux (WSL), DGX Station, and headless Linux servers.
+Refer to [Platform Support](../reference/platform-support) for current agent, platform, provider, integration, and deployment-path status.
+
+## What NemoClaw Provides
+
+NemoClaw groups its supported capabilities around running, connecting, controlling, and operating agents.
+
+| Area | Capability |
+|---|---|
+| Run supported agents | Onboards OpenClaw, Hermes, or LangChain Deep Agents Code into an agent-specific sandbox image and configuration. |
+| Route inference | Connects supported hosted and local inference providers through OpenShell-managed routes. NVIDIA Endpoints, fixed hosted providers, and new hosted compatible selections outside the Personal tier use sandbox-attached providers. Qualified new local selections also use attached providers where the agent supports them. A fresh Personal-tier hosted compatible selection, owned Local NVIDIA NIM, custom endpoints without an attachment, and retained shared selections use `inference.local`. Bedrock uses a host-local adapter for AWS credentials. Hermes local lifecycle and Pi native routing still have qualification limits. Provider credentials remain outside the sandbox. |
+| Control sandbox access | Applies network policy, filesystem policy, process controls, and managed inference through OpenShell. |
+| Operate the lifecycle | Reports host readiness, creates or updates sandboxes, reports status and logs, and rebuilds or recovers sandboxes while preserving the native agent home. |
+| Connect Model Context Protocol (MCP) servers | Manages authenticated HTTPS Streamable HTTP MCP servers for all supported agent runtimes. OpenShell replaces credential placeholders at approved egress boundaries. |
+| Extend agent workflows | Installs agent skills and publishes Markdown documentation that coding agents can use for setup, operation, security review, and troubleshooting. |
+<AgentOnly variant="openclaw,hermes">
+| Connect messaging channels | Configures supported messaging channels during onboarding or through lifecycle commands. Availability and maturity vary by agent and channel. |
+| Configure web search | Configures a supported Brave Search or Tavily Search path and keeps the service credential outside the sandbox. Provider availability varies by agent. |
+</AgentOnly>
+<AgentOnly variant="deepagents">
+| Operate a terminal agent | Runs the managed `dcode` terminal agent interactively or through its headless JSON workflow. |
+| Export traces | Optionally sends bounded Deep Agents Code traces to an operator-managed host collector. The receiver and exported content require the documented trust controls. |
+</AgentOnly>
+
+## Benefits of Using NemoClaw
+
+Autonomous AI agents can make arbitrary network requests, access the host filesystem, and call any inference endpoint.
+Without controls, this creates security, cost, and compliance risks that grow as agents run unattended.
+
+NemoClaw provides these controls and lifecycle tools to reduce those risks.
+
+| Benefit | Description |
+|---|---|
+| Sandboxed execution | Runs each agent in an OpenShell sandbox with documented filesystem, process, and network controls. Enforcement limitations vary by host. |
+| Credential custody | Keeps inference credentials and managed MCP bearer values outside the sandbox through OpenShell. |
+| Operator-controlled egress | Uses YAML network policy and policy presets. OpenShell blocks unapproved destinations and surfaces requests for operator review. |
+| Repeatable lifecycle | Uses versioned, digest-verified blueprints while OpenShell preserves the complete native home and workspace across supported lifecycle operations. |
+| Agent-specific workflows | Provides dedicated CLI aliases, configuration, lifecycle adapters, documentation, and validation for each supported agent runtime. |
+
+<AgentOnly variant="openclaw,hermes">
+
+Host-configured messaging credentials also use OpenShell credential delivery.
+QR-paired sessions such as WhatsApp store mutable session credentials in the sandbox and preserve them according to the agent manifest.
+
+</AgentOnly>
+
+## Use Cases
+
+Use NemoClaw when you need a supported agent runtime with managed inference, network policy, and lifecycle operations.
+
+| Use Case | Description |
+|---|---|
+| Controlled agent evaluation | Test agent behavior with explicit filesystem and network boundaries before you add more access. |
+| Managed tool access | Connect authenticated MCP servers without storing raw service credentials in agent configuration. |
+| Headless server deployment | Run a sandboxed agent on a remote Linux server through SSH. Refer to [Deploy to a Headless Server](../deployment/deploy-to-headless-server). |
+<AgentOnly variant="openclaw,hermes">
+| Always-on messaging agent | Connect a supported messaging channel to an agent with channel-specific credentials, policy, and lifecycle management. |
+</AgentOnly>
+<AgentOnly variant="deepagents">
+| Terminal coding agent | Run `dcode` inside an OpenShell sandbox with OpenShell-managed inference credentials and a managed terminal workflow. |
+</AgentOnly>
+
+## Product Scope
+
+NemoClaw is an early-preview reference stack for a trusted operator on one host.
+It is not a hosted NemoClaw service, a multi-tenant enterprise control plane, or an enterprise identity system.
+Refer to [Enterprise Readiness](../reference/enterprise-readiness) for supported, manual, platform-owned, roadmap-only, and out-of-scope capabilities.
+
+## Next Steps
+
+Use these topics to learn more about NemoClaw and how to install and use it.
+
+- Read [Platform Support](../reference/platform-support) before you repeat an agent, platform, provider, integration, or deployment claim.
+- Read [Architecture Overview](how-it-works) to understand the host CLI, integration layer, blueprint, OpenShell gateway, and sandbox lifecycle.
+- Read [About Managed MCP Servers](../manage-sandboxes/mcp-servers/about-managed-mcp-servers) for the managed MCP security and lifecycle boundary.
+- Read [System Readiness](../reference/system-readiness) to inspect a host before onboarding without changing host state.
+- Read [Use NemoClaw Docs with Your Coding Agents](../resources/agent-skills) to give an AI coding agent the NemoClaw Markdown documentation entry points.
+
+<AgentOnly variant="openclaw">
+
+- Read [Ecosystem](ecosystem) to understand how your agent, OpenShell, and NemoClaw relate in the wider stack, and when to use NemoClaw versus OpenShell.
+- Follow [Quickstart with OpenClaw](../get-started/quickstart) to install NemoClaw and run your first OpenClaw sandbox.
+- Read [Choose Messaging Channels](../manage-sandboxes/messaging-channels/choose-messaging-channels) before you enable a messaging channel.
+- Read [Choose an Inference Provider](../inference/learn-and-choose/choose-inference-provider) to check the inference providers that NemoClaw supports and how inference routing works.
+
+</AgentOnly>
+<AgentOnly variant="hermes">
+
+- Read [Ecosystem](ecosystem) to understand how Hermes, OpenShell, and NemoClaw relate in the wider stack, and when to use NemoClaw versus OpenShell.
+- Follow [Quickstart with Hermes](../get-started/quickstart) to install NemoClaw and run your first Hermes sandbox with `$$nemoclaw`.
+- Read [Choose Messaging Channels](../manage-sandboxes/messaging-channels/choose-messaging-channels) before you enable a messaging channel.
+- Read [Choose an Inference Provider](../inference/learn-and-choose/choose-inference-provider) to check the inference providers that NemoClaw supports and how inference routing works.
+
+</AgentOnly>
+<AgentOnly variant="deepagents">
+
+- Read [Ecosystem](ecosystem) to understand how Deep Agents, OpenShell, and NemoClaw relate in the wider stack, and when to use NemoClaw versus OpenShell.
+- Follow [Quickstart with Deep Agents](../get-started/quickstart) to install NemoClaw and run your first Deep Agents sandbox with `$$nemoclaw`.
+- Read [Understand Deep Agents Trace Export](../monitoring/understand-deepagents-trace-export) before you enable managed trace export.
+- Read [Choose an Inference Provider](../inference/learn-and-choose/choose-inference-provider) to check the inference providers that NemoClaw supports and how inference routing works.
+
+</AgentOnly>
