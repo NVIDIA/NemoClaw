@@ -70,6 +70,33 @@ enum Action {
         #[arg(long)]
         source_revision: String,
     },
+    /// Publish validated v1 image vulnerability remediation PRs and upstream issues (#15270).
+    ReleasePublish {
+        #[arg(long)]
+        triage_plan: PathBuf,
+        #[arg(long)]
+        prefetch_bundle: Option<PathBuf>,
+        #[arg(long, requires = "patch")]
+        verified_fix: Option<PathBuf>,
+        #[arg(long, requires = "verified_fix")]
+        patch: Option<PathBuf>,
+        #[arg(long)]
+        open_work: PathBuf,
+        #[arg(
+            long,
+            default_value = nemoclaw_build::release_remediation::publish::CANONICAL_NEMOCLAW_REPO
+        )]
+        repo: String,
+        #[arg(
+            long,
+            default_value = nemoclaw_build::release_remediation::publish::DEFAULT_FABRIC_REPO
+        )]
+        fabric_repo: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Print the support section that opens the release notes of TAG, with
     /// repository links at the tag, or check that a release body carries it.
     /// Fails for a final tag without its `docs/changelog` entry.
@@ -673,6 +700,45 @@ fn reseal(directory: &Path) -> Result<()> {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Action::ReleasePublish {
+        triage_plan,
+        prefetch_bundle,
+        verified_fix,
+        patch,
+        open_work,
+        repo,
+        fabric_repo,
+        dry_run,
+        output,
+    } = &cli.command
+    {
+        use nemoclaw_build::release_remediation::publish;
+        let inputs = publish::CliInputs {
+            triage_plan: triage_plan.clone(),
+            prefetch_bundle: prefetch_bundle.clone(),
+            verified_fix: verified_fix.clone(),
+            patch: patch.clone(),
+            open_work: open_work.clone(),
+            repo: repo.clone(),
+            fabric_repo: fabric_repo.clone(),
+            dry_run: *dry_run,
+            output: output.clone(),
+        };
+        let fabric_issue_token = std::env::var(publish::FABRIC_ISSUE_TOKEN_ENV).ok();
+        let publisher = publish::GhCliPublisher::new(std::env::current_dir()?);
+        let results = publish::run_cli(&inputs, fabric_issue_token, &publisher)?;
+        let rendered = format!("{}\n", serde_json::to_string_pretty(&results)?);
+        if let Some(path) = output {
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(path, &rendered)?;
+        }
+        print!("{rendered}");
+        return Ok(());
+    }
     if let Action::ReleasePins {
         versions,
         inventory,
@@ -1102,6 +1168,7 @@ async fn main() -> Result<()> {
         | Action::ReleasePins { .. }
         | Action::ReleaseCatalog { .. }
         | Action::ReleaseAssess { .. }
+        | Action::ReleasePublish { .. }
         | Action::Images { .. }
         | Action::Changes { .. }
         | Action::SuiteTiming { .. }

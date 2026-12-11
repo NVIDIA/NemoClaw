@@ -3,3 +3,4 @@
 //! Shared contracts and workflow stages for automated v1 image vulnerability remediation (#15270).
 
 pub mod contract;
+pub mod publish;
