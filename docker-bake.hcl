@@ -137,10 +137,8 @@ target "nim" {
   tags = ["nc-prototype-nim:rust-v1"]
 }
 
-# The model runtime images a release stages and publishes publicly. `ollama` and
-# `nim` remain individual targets for local builds and GPU E2E cases.
 group "runtimes" {
-  targets = ["vllm", "llama-cpp"]
+  targets = ["vllm", "ollama", "llama-cpp"]
 }
 
 # Checks use disposable build stages and never start deployed resources.

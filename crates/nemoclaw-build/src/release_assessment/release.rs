@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Native runtime images included alongside the release agents and proxy.
-pub const RELEASE_RUNTIMES: [&str; 2] = ["vllm", "llama-cpp"];
+pub const RELEASE_RUNTIMES: [&str; 3] = ["vllm", "ollama", "llama-cpp"];
 
 #[derive(Debug, Serialize)]
 pub struct ReleaseEvidence {
@@ -279,18 +279,23 @@ mod tests {
         assert_eq!(cat.agents, ["hermes", "pi"]);
         assert_eq!(
             cat.images,
-            ["hermes", "pi", "ollama-proxy", "vllm", "llama-cpp"]
+            [
+                "hermes",
+                "pi",
+                "ollama-proxy",
+                "vllm",
+                "ollama",
+                "llama-cpp"
+            ]
         );
         assert!(catalog(&bytes, &"c".repeat(40), &source).is_err());
-        for rejected in ["dummy", "ollama"] {
-            let bad = serde_json::to_vec(&json!({
-                "candidate_revision": candidate,
-                "source_revision": source,
-                "agents": [rejected]
-            }))
-            .unwrap();
-            assert!(catalog(&bad, &candidate, &source).is_err(), "{rejected}");
-        }
+        let bad = serde_json::to_vec(&json!({
+            "candidate_revision": candidate,
+            "source_revision": source,
+            "agents": ["dummy"]
+        }))
+        .unwrap();
+        assert!(catalog(&bad, &candidate, &source).is_err());
     }
 
     #[test]
