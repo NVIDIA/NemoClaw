@@ -24,8 +24,8 @@ use std::{
 /// When the format changes, raise the version with the fingerprint, so that a
 /// release refuses state another release wrote instead of misreading it.
 pub(crate) const RECORD_FORMAT: (u32, &str) = (
-    36,
-    "53af0fa79a7e8bc79c20e9470ef92c130cb89cc9a065146a86235a703845418d",
+    37,
+    "7ba15442b8b5c2d270018f4ec261474ceebb9111cf4d151716ded5dce891b6f8",
 );
 pub(crate) const RECORD_VERSION: u32 = RECORD_FORMAT.0;
 
@@ -48,6 +48,10 @@ pub(crate) struct Record {
     /// observed; unset until the engine answers.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub docker_desktop: Option<bool>,
+    /// The OpenTofu project this deployment was handed over to, as an absolute
+    /// path; set before its state moves there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handed_over: Option<PathBuf>,
 }
 fn is_false(value: &bool) -> bool {
     !*value
@@ -267,6 +271,13 @@ impl Record {
     pub fn destroyed(&self) -> bool {
         self.destroyed
     }
+    /// Record that `project` owns the deployment from now on.
+    pub fn hand_over(&mut self, project: &Path) {
+        self.handed_over = Some(project.into());
+    }
+    pub fn handed_over(&self) -> Option<&Path> {
+        self.handed_over.as_deref()
+    }
     fn validate(&self) -> Result<(), Error> {
         if self.version != RECORD_VERSION {
             return Err(Error::StateFromOtherRelease {
@@ -477,7 +488,33 @@ impl Store {
             backed_up: AtomicBool::new(false),
         })
     }
+    /// The saved record, refused once the deployment was handed over to an
+    /// OpenTofu project: from then on, the project owns its resources.
     pub fn load(&self) -> Result<Option<Record>, Error> {
+        let record = self.read()?;
+        if let Some(project) = record.as_ref().and_then(Record::handed_over) {
+            return Err(self.handed_over_to(project)?);
+        }
+        Ok(record)
+    }
+    /// Why this directory refuses operations after its deployment was handed
+    /// over to `project`: the handover is unfinished while the OpenTofu state
+    /// is still here.
+    pub fn handed_over_to(&self, project: &Path) -> Result<Error, Error> {
+        let project = project.to_path_buf();
+        let moved = !self
+            .directory
+            .join("terraform.tfstate")
+            .try_exists()
+            .map_err(|_| Error::State("cannot inspect OpenTofu state"))?;
+        Ok(if moved {
+            Error::HandedOver { project }
+        } else {
+            Error::HandoverUnfinished { project }
+        })
+    }
+    /// The saved record, whether or not the deployment was handed over.
+    pub fn read(&self) -> Result<Option<Record>, Error> {
         let bytes = match fs::read(self.directory.join("intent.json")) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => {

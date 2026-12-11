@@ -15,6 +15,7 @@ mod readme;
 mod render;
 mod template;
 
+pub(crate) use readme::Origin;
 pub use render::Schemas;
 
 use crate::{CancellationToken, Error, bundle::Bundle, config::Document};
@@ -41,6 +42,15 @@ pub enum ProjectError {
     Render(String),
     /// The output directory exists and has files.
     NotEmpty(PathBuf),
+    /// A handover's output directory exists and has files, so the handover
+    /// stopped before it recorded the project.
+    HandoverNotEmpty(PathBuf),
+    /// The project already has an OpenTofu state, `project`, that isn't a
+    /// copy of the deployment's, `state`, so a handover kept both.
+    StateConflict {
+        project: PathBuf,
+        state: PathBuf,
+    },
     Io {
         path: PathBuf,
         error: std::io::Error,
@@ -53,7 +63,7 @@ impl std::fmt::Display for ProjectError {
             Self::Sdk(error) => error.fmt(formatter),
             Self::ManagedCluster => write!(
                 formatter,
-                "a managed Kubernetes or OpenShift gateway's configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies, so nemoclaw compile writes projects only for Docker, Podman, and external gateways; to manage this gateway from your own OpenTofu project, write it against the providers as {} describes",
+                "a managed Kubernetes or OpenShift gateway's configuration depends on the state directory, ownership receipt, and kubeconfig that the CLI supplies, so NemoClaw writes OpenTofu projects only for Docker, Podman, and external gateways; to manage this gateway from your own OpenTofu project, write it against the providers as {} describes",
                 crate::documentation_url("docs/build-deploy/opentofu-project.md")
             ),
             Self::Render(reason) => write!(
@@ -64,6 +74,17 @@ impl std::fmt::Display for ProjectError {
                 formatter,
                 "{} already has files; nemoclaw compile writes a project only into a new or empty directory",
                 path.display()
+            ),
+            Self::HandoverNotEmpty(path) => write!(
+                formatter,
+                "{} already has files, so nothing was handed over and NemoClaw still manages the deployment; hand it over to a new or empty directory",
+                path.display()
+            ),
+            Self::StateConflict { project, state } => write!(
+                formatter,
+                "{} already exists and isn't a copy of the deployment's OpenTofu state, so the handover kept it and {} with its backup; if the project's file is the deployment's state, changed since by OpenTofu, delete the state directory's copy and its backup; otherwise move the project's file away and hand the deployment over again",
+                project.display(),
+                state.display()
             ),
             Self::Io { path, error } => {
                 write!(formatter, "cannot write {}: {error}", path.display())
@@ -232,6 +253,23 @@ pub async fn write(
     output: &Path,
     cancel: &CancellationToken,
 ) -> Result<Project, ProjectError> {
+    writable(document, output)?;
+    let bundle = Bundle::open(bundle_directory)?;
+    let generations = crate::state::Record::new(document.clone())?.generations;
+    write_project(
+        &bundle,
+        document,
+        &generations,
+        Origin::Compiled { source },
+        output,
+        cancel,
+    )
+    .await
+}
+
+/// Refuse a document whose project needs what only the SDK supplies, and an
+/// output directory that already has files.
+pub(crate) fn writable(document: &Document, output: &Path) -> Result<(), ProjectError> {
     check(document)?;
     match fs::read_dir(output) {
         Ok(mut entries) => {
@@ -247,15 +285,26 @@ pub async fn write(
             });
         }
     }
-    let bundle = Bundle::open(bundle_directory)?;
-    let generations = crate::state::Record::new(document.clone())?.generations;
-    let graph = crate::compile::compile(document, &generations, &bundle.manifest.version)?;
-    let retained = retained(document, &generations, &bundle.manifest.version, &graph)?;
-    let schemas = schemas(&bundle, &graph, cancel).await?;
+    Ok(())
+}
+
+/// Compile `document` with `generations` and write its project, with a
+/// README that names its `origin`, into `output`, which `writable` accepted.
+pub(crate) async fn write_project(
+    bundle: &Bundle,
+    document: &Document,
+    generations: &crate::compile::Generations,
+    origin: Origin<'_>,
+    output: &Path,
+    cancel: &CancellationToken,
+) -> Result<Project, ProjectError> {
+    let graph = crate::compile::compile(document, generations, &bundle.manifest.version)?;
+    let retained = retained(document, generations, &bundle.manifest.version, &graph)?;
+    let schemas = schemas(bundle, &graph, cancel).await?;
     let (mut project, lifted, lifted_graph) = rendered(document, &graph, &schemas)?;
-    format(&bundle, &mut project, cancel).await?;
+    format(bundle, &mut project, cancel).await?;
     let about = readme::About {
-        source,
+        origin,
         version: &bundle.manifest.version,
         opentofu: &bundle.manifest.opentofu,
         bundle: &bundle.directory,

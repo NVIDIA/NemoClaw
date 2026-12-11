@@ -9,10 +9,19 @@ use crate::config::Document;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+/// What wrote a project, for its README's first sentence.
+#[derive(Clone, Copy)]
+pub(crate) enum Origin<'a> {
+    /// `nemoclaw compile`, from the document's file as the command named it.
+    Compiled { source: &'a str },
+    /// `nemoclaw handover`, from the deployment in a state directory, whose
+    /// OpenTofu state moved into the project.
+    HandedOver { state: &'a std::path::Path },
+}
+
 /// What the README describes besides the document.
 pub(crate) struct About<'a> {
-    /// The document's file, as the command named it.
-    pub source: &'a str,
+    pub origin: Origin<'a>,
     pub version: &'a str,
     pub opentofu: &'a str,
     pub bundle: &'a std::path::Path,
@@ -53,12 +62,20 @@ pub(crate) fn readme(
     about: &About<'_>,
 ) -> String {
     let mut text = format!("# {}\n\n", document.metadata.name);
+    text.push_str(&match about.origin {
+        Origin::Compiled { source } => format!(
+            "`nemoclaw compile` wrote this OpenTofu project from `{source}` with NemoClaw {}.\n",
+            about.version
+        ),
+        Origin::HandedOver { state } => format!(
+            "`nemoclaw handover` wrote this OpenTofu project from the deployment in `{}` with NemoClaw {}, and moved the deployment's OpenTofu state to `terraform.tfstate`.\n",
+            state.display(),
+            about.version
+        ),
+    });
     text.push_str(&format!(
-        "`nemoclaw compile` wrote this OpenTofu project from `{}` with NemoClaw {}.\n\
-         The project is yours: the NemoClaw CLI never reads, regenerates, or merges it, and later NemoClaw releases don't change it.\n\
+        "The project is yours: the NemoClaw CLI never reads, regenerates, or merges it, and later NemoClaw releases don't change it.\n\
          The [guide]({}) explains what the CLI does that plain OpenTofu doesn't.\n",
-        about.source,
-        about.version,
         crate::documentation_url("docs/build-deploy/opentofu-project.md"),
     ));
 
@@ -238,7 +255,9 @@ mod tests {
             let graph = crate::compile::compile(&document, &generations, "0.1.0").unwrap();
             let kept = super::super::retained(&document, &generations, "0.1.0", &graph).unwrap();
             let about = About {
-                source: "deployment.yaml",
+                origin: Origin::Compiled {
+                    source: "deployment.yaml",
+                },
                 version: "0.1.0",
                 opentofu: "1.0.0",
                 bundle: std::path::Path::new("/bundle"),

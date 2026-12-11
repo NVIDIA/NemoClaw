@@ -5,6 +5,7 @@
 mod tests;
 
 mod export;
+mod handover;
 mod openshell_cli;
 mod opentofu;
 mod plan;

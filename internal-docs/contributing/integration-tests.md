@@ -162,7 +162,7 @@ To run the Rust integration tests:
 ```sh
 cargo build -p nemoclaw-test-fixtures -p nemoclaw-fixture-provider
 NEMOCLAW_TEST_BUNDLE=/absolute/path/to/bundle \
-  cargo test -p nemoclaw-e2e --test integration -- container_service:: deployment:: export_observations:: fabric_deployment:: multi_agent:: --ignored
+  cargo test -p nemoclaw-e2e --test integration -- container_service:: deployment:: export_observations:: fabric_deployment:: handover:: multi_agent:: --ignored
 ```
 
 Append a test name to run one scenario, or `--test-threads=4` to match CI's concurrency.
@@ -174,6 +174,7 @@ The fixtures return protocol responses; they do not establish agent inference, n
 | `discovery` | Discovery reads in the SDK-compiled graph, through the bundle's host and Fabric providers against a fake engine: an image with the sandbox's adapter passes; one without the adapter fails the graph's postcondition; one without runtime metadata fails the plan; and an absent image passes as unavailable, because the plan pulls it before the reads that need its label |
 | `export_observations` | Export through provider refresh without the gateway's readiness checks or runtime probes, and export, preview, and teardown of a credentialed deployment without its secret. The SDK's unit tests own how observations become an exported document, including search scopes and observed drift. |
 | `fabric_deployment` | A runtime declaration missing from saved state, and a rejected first start whose message stays in the deployment's diagnostics, followed by a corrected document that replaces the sandbox |
+| `handover` | A deployment applied through the SDK and handed over: plain OpenTofu in the project plans no change to a managed resource, the old state directory refuses plan and names the project, and the README's teardown deletes the sandbox and workspace; a handover while a creation is pending is refused and writes nothing. This document retains nothing; the README's unit tests own that its teardown keeps what `nemoclaw destroy` keeps |
 | `multi_agent` | Three OpenClaw agents: one agent's rejected start is reported alone and its retry replaces only it, and another owner's label on one sandbox stops every operation before it changes anything |
 | `remote_service` | Services on simulated SSH hosts; see [SSH service fixtures](#ssh-service-fixtures) |
 | `container_service` | On Unix, `kind: container` services behind a managed Docker gateway, with the bundle's Docker provider against a fake engine that keeps what it creates: apply waits for HTTP, runtime-status, and Docker HEALTHCHECK readiness and leaves nothing observing the engine; an unchanged apply changes nothing; unhealthy, unknown, timed-out, and interrupted setups fail with the provider's reason, and a retry creates no second container; a changed application replaces only its container and keeps its volume; apply refuses to remove a service; destroy deletes the application containers and volumes, keeps the gateway's storage and another owner's objects, and the deployment applies again; with the gateway's container stopped, plan, apply, and destroy fail naming it and its `docker start` command, while a transport failure from a gateway whose container runs keeps its error |
