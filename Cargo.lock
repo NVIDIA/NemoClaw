@@ -3041,7 +3041,9 @@ version = "0.1.0"
 dependencies = [
  "bollard",
  "futures-util",
+ "http-body-util",
  "hyper",
+ "hyper-named-pipe",
  "hyper-util",
  "nemoclaw-backend",
  "regex",

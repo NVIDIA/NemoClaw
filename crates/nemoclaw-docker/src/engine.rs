@@ -114,42 +114,41 @@ impl Engine {
     /// Read Podman's native API, which reports what its Docker-compatible API
     /// omits, through the engine's Unix socket or, on Windows, its named pipe.
     pub async fn podman_json(&self, path: &str) -> Result<serde_json::Value, Error> {
-        let builder = reqwest::Client::builder().no_proxy();
-        #[cfg(unix)]
-        let builder = builder.unix_socket(
-            self.endpoint()
-                .strip_prefix("unix://")
-                .ok_or(ObservationError::Incomplete)?,
-        );
         #[cfg(windows)]
-        let builder = builder.windows_named_pipe(format!(
-            r"\\.\pipe\{}",
-            self.endpoint()
-                .strip_prefix("npipe:////./pipe/")
-                .ok_or(ObservationError::Incomplete)?
-        ));
-        let client = builder
-            .timeout(std::time::Duration::from_secs(10))
-            .build()
-            .map_err(|_| ObservationError::Incomplete)?;
-        let mut response = client
-            .get(format!("http://localhost/v4.0.0/libpod/{path}"))
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|_| ObservationError::Incomplete)?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| ObservationError::Incomplete)?
         {
-            if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
-                return Err(ObservationError::Incomplete.into());
-            }
-            bytes.extend_from_slice(&chunk);
+            crate::native_pipe::read(self.endpoint(), path).await
         }
-        serde_json::from_slice(&bytes).map_err(|_| ObservationError::Incomplete.into())
+        #[cfg(unix)]
+        {
+            let builder = reqwest::Client::builder().no_proxy();
+            let builder = builder.unix_socket(
+                self.endpoint()
+                    .strip_prefix("unix://")
+                    .ok_or(ObservationError::Incomplete)?,
+            );
+            let client = builder
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .map_err(|_| ObservationError::Incomplete)?;
+            let mut response = client
+                .get(format!("http://localhost/v4.0.0/libpod/{path}"))
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .map_err(|_| ObservationError::Incomplete)?;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|_| ObservationError::Incomplete)?
+            {
+                if bytes.len() + chunk.len() > 4 * 1024 * 1024 {
+                    return Err(ObservationError::Incomplete.into());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            serde_json::from_slice(&bytes).map_err(|_| ObservationError::Incomplete.into())
+        }
     }
     pub async fn container(&self, name: &str) -> Result<Option<ContainerInspectResponse>, Error> {
         optional(self.api.inspect_container(name, None).await)
