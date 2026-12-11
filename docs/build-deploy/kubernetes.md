@@ -34,6 +34,7 @@ When the gateway authenticates with OIDC, as with the `oidc` profile, the token 
 That role is `openshell-admin` in the `realm_access.roles` claim by default, and the token needs none when the gateway leaves both `admin_role` and `user_role` empty ([OIDC settings](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/authentication.mdx#oidc)).
 NemoClaw reads the gateway's version and drivers and creates and deletes its workspace, which OpenShell allows only to a Platform Admin ([role model](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/workspaces.mdx#understand-the-role-model)), so without the role, plan fails with `observation permission denied`.
 If the gateway sets `scopes_claim`, the token also needs `config:read`, `config:write`, `workspace:read`, `workspace:write`, `sandbox:read`, `sandbox:write`, `provider:read`, and `provider:write`, or `openshell:all`.
+A Platform Admin's token manages every workspace on the gateway, so on a gateway that several tenants share, give it only to the platform's pipeline that runs NemoClaw, never to the tenants, as [Holding the Administrator Token](tenancy.md#holding-the-administrator-token) describes.
 
 ### Preparing Agent Images
 
@@ -351,6 +352,7 @@ To run NemoClaw in a pod, follow these steps:
 
 These rules cover plan, a first apply, export, and destroy with `workspace_mode: shared`, which NemoClaw sets, and OpenShell's default supervisor topology, but not what the chart's Roles and PodDisruptionBudget need with `supervisor_topology: gateway`.
 They grant no `patch` or `update` on the chart's StatefulSets, Deployments, Services, or ConfigMaps, so if an apply that upgrades the gateway's release, such as after a `resources` or `spec.gateway.config` change, fails with a permission error, add those verbs to the Role.
+With `workspace_mode: managed` or `operator`, the chart's ClusterRole has more rules, which the account must also hold, as [Granting RBAC for Each Mode](tenancy.md#granting-rbac-for-each-mode) lists.
 
 ## Deploying With an External Gateway
 
@@ -517,3 +519,4 @@ OpenShell deletes a sandbox whose pod has not started within five minutes, so ad
 
 [Invoke an agent](../agents-inference/interfaces.md#invoking-an-agent) through the OpenShell CLI, which needs the `oidc` profile on a managed gateway.
 To declare a managed gateway in your own OpenTofu project instead, refer to [Managed Kubernetes Gateway](../reference/provider.md#managed-kubernetes-gateway).
+To run several teams' deployments on one cluster, refer to [Planning Tenancy on Kubernetes and OpenShift](tenancy.md).
