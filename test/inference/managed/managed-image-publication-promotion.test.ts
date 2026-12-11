@@ -373,4 +373,36 @@ describe("managed-image publication promotion", () => {
     expect(exhausted.cohortContract).toBeNull();
     expect(exhausted.calls.join("\n")).not.toContain(`openclaw-sandbox:${revision}`);
   });
+
+  it("reserves enough promote job timeout headroom for worst-case release readback backoff", () => {
+    const workflow = managedPromoter(readWorkflow("managed-images.yaml"));
+    const promotion = required(
+      step(workflow, "Stage validated multi-platform managed image cohort and contracts").run,
+      "managed image promotion script is missing",
+    );
+    const pointer = required(
+      step(workflow, "Promote durable managed image cohort pointers").run,
+      "managed image pointer script is missing",
+    );
+    const promoteTimeoutMinutes = required(
+      workflow["timeout-minutes"],
+      "promote job timeout-minutes is missing",
+    );
+
+    const worstCaseRelease = runManagedImagePromotion(promotion, "", pointer, {
+      releaseTag: "v0.1.0",
+      inspectFault: {
+        referencePattern: "ghcr.io/nvidia/nemoclaw/",
+        failures: 7,
+      },
+    });
+
+    expect(worstCaseRelease.status, worstCaseRelease.stderr).toBe(0);
+    // 3 agents x (staged alias + staged exact digest + pre-pointer exact digest + SHA alias + release alias) = 15 readbacks x 120s backoff
+    expect(worstCaseRelease.sleepSeconds).toBe(15 * 120);
+    // Keep at least 15 minutes of headroom beyond worst-case sequential retry backoff for validation, pulls, and uploads.
+    expect(promoteTimeoutMinutes * 60).toBeGreaterThanOrEqual(
+      worstCaseRelease.sleepSeconds + 15 * 60,
+    );
+  });
 });

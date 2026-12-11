@@ -35,6 +35,7 @@ type PromotionResult = {
   calls: string[];
   cohortContract: Record<string, unknown> | null;
   platformContracts: Record<string, Record<string, unknown>>;
+  sleepSeconds: number;
   status: number | null;
   stderr: string;
 };
@@ -397,13 +398,22 @@ elif [ "\${1:-} \${2:-} \${3:-}" = "buildx imagetools inspect" ] &&
       fi
       exit "\${INSPECT_FAULT_EXIT_CODE:-1}"
     fi
+    rm -f "$count_file"
   fi
   cat "$(reference_path "$4")"
 fi
 `,
   );
   fs.chmodSync(path.join(bin, "docker"), 0o755);
-  fs.writeFileSync(path.join(bin, "sleep"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+  const sleepLog = path.join(root, "sleeps");
+  fs.writeFileSync(
+    path.join(bin, "sleep"),
+    `#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$SLEEP_LOG"
+exit 0
+`,
+    { mode: 0o755 },
+  );
   const sourceCandidates = candidates(options.releaseTag);
   const candidateValues = options.mutate ? options.mutate(sourceCandidates) : sourceCandidates;
   fs.writeFileSync(
@@ -440,6 +450,7 @@ fi
         PUBLICATION_COHORT: options.publicationCohort ?? cohort,
         RETAIN_STALE_POINTER_ALIASES: options.retainStalePointerAliases ? "1" : "",
         RUNNER_TEMP: root,
+        SLEEP_LOG: sleepLog,
         STATE_ROOT: root,
       },
     });
@@ -472,6 +483,13 @@ fi
       cohortContract: fs.existsSync(cohortContract)
         ? (JSON.parse(fs.readFileSync(cohortContract, "utf8")) as Record<string, unknown>)
         : null,
+      sleepSeconds: fs.existsSync(sleepLog)
+        ? fs
+            .readFileSync(sleepLog, "utf8")
+            .split(/\r?\n/u)
+            .filter(Boolean)
+            .reduce((sum, value) => sum + Number(value), 0)
+        : 0,
       platformContracts,
       status: result.status,
       stderr: result.stderr,
