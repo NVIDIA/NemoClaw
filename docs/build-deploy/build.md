@@ -17,7 +17,7 @@ Build from source instead in the following situations:
 | You develop, test, or maintain NemoClaw | The bundle and images from your working revision |
 | You need a revision that has no release | The bundle and images from that revision, following that revision's copy of this guide |
 | Your client is a Mac with an Intel processor | The `darwin_amd64` bundle; [release archives](../get-started/install.md#choosing-the-archive) cover the other four platforms only |
-| Your deployment runs the `claude` harness | Its agent image from the release's source revision, because releases do not include it |
+| Your deployment runs a harness other than `deepagents`, `hermes`, or `openclaw` | Its agent image from the release's source revision, because releases publish only those three agent images |
 | You want to compile and inspect the binaries yourself | Any artifact in this guide |
 
 ## Planning the Build
@@ -212,8 +212,9 @@ To build an agent image and select it, perform the following steps:
 1. Choose a harness name from the [harness matrix](../reference/fabric-harnesses.md), such as `openclaw`, `hermes`, `pi`, or `deepagents`, or choose `agents` to build every harness.
 
    Both platforms build every harness in the Bake file's `HARNESSES` map.
-   Releases do not include a `claude` image: it bundles Anthropic's proprietary Claude Code CLI, which NVIDIA cannot redistribute.
-   Build it on your host with `cargo images build --platform linux/arm64 claude`, or `linux/amd64` on an AMD64 host.
+   Releases publish only the `deepagents`, `hermes`, and `openclaw` agent images.
+   Build every other harness on your host.
+   The `claude` image bundles Anthropic's proprietary Claude Code CLI, which NVIDIA cannot redistribute; build it with `cargo images build --platform linux/arm64 claude`, or `linux/amd64` on an AMD64 host.
 
 2. Build the image for the host's platform.
    On a native Linux ARM64 host, for example, build OpenClaw:
