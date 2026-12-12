@@ -16,25 +16,44 @@ autotests = false
 name = "integration"
 path = "tests/main.rs"
 
-[dependencies]
-nemoclaw-sdk = { path = "../nemoclaw-sdk" }
-nemoclaw-openshell = { path = "../nemoclaw-openshell" }
-nemoclaw-docker = { path = "../nemoclaw-docker" }
-nemoclaw-fabric = { path = "../nemoclaw-fabric" }
-bollard.workspace = true
-futures-util.workspace = true
-openshell-sdk.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-tokio = { workspace = true, features = ["process", "io-util"] }
-tonic.workspace = true
+[features]
+default = ["client"]
+# Target reads over container engine APIs, gRPC, and HTTP. Without it, the
+# crate provides only the request and observation types, EngineProbe, and local
+# credential checks, keeping engine and HTTP clients out of the SDK.
+client = [
+    "dep:bollard",
+    "dep:nemoclaw-docker",
+    "dep:reqwest",
+    "dep:rustls",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:tokio",
+    "dep:tokio-util",
+    "dep:url",
+    "nemoclaw-fabric/client",
+]
 
-[target.'cfg(unix)'.dependencies]
-hyper = { version = "1", features = ["client", "http1"] }
-hyper-util = { version = "0.1", features = ["tokio"] }
+[dependencies]
+nemoclaw-backend = { path = "../nemoclaw-backend" }
+nemoclaw-openshell = { path = "../nemoclaw-openshell" }
+nemoclaw-fabric = { path = "../nemoclaw-fabric", default-features = false }
+nemoclaw-docker = { path = "../nemoclaw-docker", optional = true }
+bollard = { workspace = true, optional = true }
+bollard-stubs = "=1.53.1-rc.29.3.1"
+futures-util.workspace = true
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+serde.workspace = true
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+tokio-util = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
 
 [dev-dependencies]
+rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "pem", "ring"] }
+serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["net", "io-util"] }
 

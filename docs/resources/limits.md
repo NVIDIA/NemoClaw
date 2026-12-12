@@ -66,6 +66,7 @@ The following platform, model, and placement limits apply:
 | [OpenShift](../build-deploy/openshift.md) beyond one OpenShift Local 4.22.14 node (`linux/amd64`) run by hand: no automated test deploys to OpenShift, and kind cannot run a managed `openshift` gateway, which needs OpenShift to assign its `fsGroup`. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`6da649a`][v1-6da649a]: code, issue |
 | A managed OpenShift gateway needs the [`openshift` target](../build-deploy/openshift.md#running-under-restricted-v2): the pinned chart does not leave the gateway's UID and `fsGroup`, or a shared supervisor's UID, group, and `fsGroup`, to OpenShift by itself, so NemoClaw sets them to `null` on that target. The gateway has run this way by hand on one OpenShift Local 4.22.14 node (`linux/amd64`), where `restricted-v2` also admitted a shared supervisor's pod; no deployment with a shared supervisor has run on OpenShift. | [#13828](https://github.com/NVIDIA/NemoClaw/issues/13828), [NVIDIA/OpenShell#5483](https://github.com/ai-openshell/openshell/issues/5483) | [`ca452e0`][v1-ca452e0]: code, OpenShell, issue |
 | Publishing a managed OpenShift gateway through a [Route](../build-deploy/openshift.md#publishing-the-gateway-through-a-route) with an identity narrower than OpenShift's `admin` or `edit` role, or from [NemoClaw running in a pod](../build-deploy/kubernetes.md#running-nemoclaw-in-a-pod): the `routes` and `routes/custom-host` rights are not verified on OpenShift, and the in-pod Role lists no `route.openshift.io` rules. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | Not verified: needs a Route apply and destroy from a pod on OpenShift |
+| A Kubernetes or OpenShift gateway whose [workspace mode](../build-deploy/tenancy.md#choosing-a-workspace-mode) is `managed` or `operator`, with the namespaces and RBAC that [Planning Tenancy](../build-deploy/tenancy.md) describes: no automated test deploys one, and none has run on OpenShift. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`1ec4795`][v1-1ec4795]: code, docs, OpenShell |
 | Pulling agent images from [OpenShift's internal registry](../build-deploy/openshift.md#using-the-internal-registry) through the deployment's service accounts, such as with the `system:image-puller` role, instead of a pull Secret that `image_pull_secrets` names. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | Not verified: needs a sandbox pull on OpenShift without a pull Secret |
 | [Mounted volumes](../build-deploy/state.md#keeping-agent-files-on-mounted-volumes) on OpenShift, where the sandbox runs as the first UID of the namespace's range instead of 10001: no test covers them. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | Not verified: needs a `driverConfig` volume mount on OpenShift |
 | Pull Secrets for a managed Kubernetes or OpenShift gateway's own pods: the gateway and its helper pods pull OpenShell's public images without any, which matters only on a cluster that redirects those images to a mirror that requires pull Secrets. Sandbox pods pull with the Secrets that [`image_pull_secrets`](../build-deploy/kubernetes.md#referencing-registry-credentials) names. | No open issue | [`cb8ef25`][v1-cb8ef25]: OpenShell |
@@ -90,11 +91,15 @@ The following inference limits apply:
 |---|---|---|
 | Hermes does not reject a managed Ollama window below its 64,000-token minimum. Refer to [sizing the context for Hermes](../agents-inference/inference.md#sizing-the-context-for-hermes). | [NousResearch/hermes-agent#141641](https://github.com/NousResearch/hermes-agent/issues/141641) | [`cb8ef25`][v1-cb8ef25]: Hermes, issue |
 | Native NVIDIA NIM's full tool inventory, default 8K context, general task reliability, cross-host cache restoration, and other model and profile combinations remain unqualified. Use the [bounded BF16 candidate configuration](../agents-inference/models.md#native-nim-candidate). | [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556), [NVIDIA/NeMo-Fabric#679](https://github.com/NVIDIA/NeMo-Fabric/issues/679) | Refer to the [source-specific qualification record](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) |
-| llama.cpp bearer authentication protects inference. Native model inventory and health remain public. A key does not provide inventory confidentiality. | [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556) | Refer to the [source-specific qualification record](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) |
+| llama.cpp bearer authentication protects inference and model inventory (`/models`, `/v1/models`). Native `/health` and `/v1/health` remain public. | [#14556](https://github.com/NVIDIA/NemoClaw/issues/14556) | Refer to the [source-specific qualification record](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006) |
 | Model Router. | By design: the deprecated `llm-router` was retired ([#14066](https://github.com/NVIDIA/NemoClaw/issues/14066)); configure Switchyard routing through [Hermes Relay](../agents-inference/agents.md#hermes-relay-tracing) | [`5b83ffc`][v1-5b83ffc]: code, docs |
 | A provider that uses Gemini's native API. Onboarding's Google Gemini preset connects through Gemini's OpenAI-compatible endpoint. | No open issue | [`cb8ef25`][v1-cb8ef25]: code |
 | Guides for named hosted providers such as NVIDIA, OpenAI, Anthropic, OpenRouter and Nous. | No open issue | [`cb8ef25`][v1-cb8ef25]: docs |
 | More than 32 providers attached to one sandbox: OpenShell refuses more, and its inference providers, its web search and each `api` integration count one each. | By design: OpenShell's limit per sandbox | [`cb8ef25`][v1-cb8ef25]: code, OpenShell |
+
+Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
+General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
+Refer to the [recorded scope](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006).
 
 ## Agents and Integrations
 
@@ -140,7 +145,7 @@ The following data and cleanup limits apply:
 | Transferring native data between NemoClaw v0 and NemoClaw Agent Configs. | No NemoClaw procedure. The harness owns native data, and the platform owns storage transfer. See [how to evaluate NemoClaw Agent Configs in a separate deployment](../get-started/migration.md). | [`cb8ef25`][v1-cb8ef25]: docs |
 | Keeping a sandbox across a managed Docker gateway that stops without a graceful shutdown, such as after a SIGKILL: after the gateway runs again, the sandbox refuses the supervisor that OpenShell starts for it and goes to `Error` with `StartFailed`, and the next apply replaces it, which deletes its files outside mounted volumes and its conversation history. A graceful restart, such as `docker restart`, keeps the sandbox. | [#13953](https://github.com/NVIDIA/NemoClaw/issues/13953), [NVIDIA/OpenShell#4910](https://github.com/ai-openshell/openshell/issues/4910) | [`291723b`][v1-291723b]: issue, plus a DGX Spark run where 9 of 9 SIGKILLed gateways lost their Hermes sandbox and 12 of 12 graceful restarts kept it |
 | The [manual removal when destroy refuses](../build-deploy/usage.md#recovering-when-destroy-refuses) has not been rehearsed as written. | No open issue | Not verified: needs the procedure run as written |
-| Keeping a sandbox's files and conversations across a change to its policy's filesystem, Landlock, or process settings: OpenShell applies them only when a sandbox starts, so the change replaces the sandbox. Network rules, middleware bindings, and grants change in place. | No open issue: OpenShell's [policy guide](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/policies/manage-policies.mdx#how-changes-take-effect) | [`ca452e0`][v1-ca452e0]: code, OpenShell |
+| Keeping a sandbox's files and conversations across a change to its policy's filesystem, Landlock, or process settings: OpenShell applies them only when a sandbox starts, so the change replaces the sandbox. Network rules, middleware bindings, and grants change in place. | No open issue: OpenShell's [policy guide](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/policies/manage-policies.mdx#how-changes-take-effect) | [`ca452e0`][v1-ca452e0]: code, OpenShell |
 
 ## Security
 
@@ -151,7 +156,7 @@ The following security limits apply:
 | Limit | Issue | Last Verified |
 |---|---|---|
 | Host-specific security qualification. | [#12641](https://github.com/NVIDIA/NemoClaw/issues/12641) | [`cb8ef25`][v1-cb8ef25]: issue |
-| A private CA for sandbox egress on a managed gateway, such as an inference endpoint's CA ([custom CA trust](../agents-inference/inference.md#trusting-a-custom-certificate-authority)): OpenShell trusts the CAs in its gateway's [additional CA bundle](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas). Docker and Podman read the bundle from a file on the gateway, which NemoClaw does not mount, and the chart mounts it only from its `supervisor.network.additionalCaConfigMapName` value, which NemoClaw does not set. Do not set `additional_ca_bundle` in `spec.gateway.config`: the path names no file on the gateway, and OpenShell does not start a gateway whose bundle is missing. | [#14486](https://github.com/NVIDIA/NemoClaw/issues/14486) | [`cb8ef25`][v1-cb8ef25]: code, OpenShell, issue |
+| A private CA for sandbox egress on a managed gateway, such as an inference endpoint's CA ([custom CA trust](../agents-inference/inference.md#trusting-a-custom-certificate-authority)): OpenShell trusts the CAs in its gateway's [additional CA bundle](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas). Docker and Podman read the bundle from a file on the gateway, which NemoClaw does not mount, and the chart mounts it only from its `supervisor.network.additionalCaConfigMapName` value, which NemoClaw does not set. Do not set `additional_ca_bundle` in `spec.gateway.config`: the path names no file on the gateway, and OpenShell does not start a gateway whose bundle is missing. | [#14486](https://github.com/NVIDIA/NemoClaw/issues/14486) | [`cb8ef25`][v1-cb8ef25]: code, OpenShell, issue |
 | A corporate CA for OpenShell's gateway, managed model downloads, and image builds. | [Corporate CA](../security/security.md#trusting-a-corporate-certificate-authority) | [`cb8ef25`][v1-cb8ef25]: docs |
 | [Proxy](../security/sandbox-network.md#using-an-upstream-proxy) credentials for a managed Docker or Podman gateway: OpenShell reads them only from a file on the gateway (`proxy_auth_file`), which NemoClaw does not mount. | No open issue | [`cb8ef25`][v1-cb8ef25]: code, OpenShell |
 | A proxy CA (`proxy_ca_bundle`) for any managed gateway: Docker and Podman read it from a file on the gateway, and the chart mounts it only from its `upstreamProxy.caBundle.configMapName` value, which NemoClaw does not set. | [#14486](https://github.com/NVIDIA/NemoClaw/issues/14486) | [`cb8ef25`][v1-cb8ef25]: code, OpenShell, issue |
@@ -169,23 +174,11 @@ The following SDK and provider limits apply:
 | A hosted Rust API reference | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
 | `tofu import`, adoption, and remote state for CLI and SDK deployments | Not supported, as [compatibility](../reference/compatibility.md) describes | [`cb8ef25`][v1-cb8ef25]: code, docs |
 | [Hand-written HCL](../build-deploy/opentofu-project.md) under Terraform: the examples require the Docker provider at `registry.opentofu.org/kreuzwerker/docker`, and their tests run only under OpenTofu. | [#14725](https://github.com/NVIDIA/NemoClaw/issues/14725) | [`1b5574f`][v1-1b5574f]: code, issue |
-| A guard against lost creation replies in hand-written HCL: only the SDK records the OpenShell and Fabric objects an apply might create. | [#14726](https://github.com/NVIDIA/NemoClaw/issues/14726) | [`1b5574f`][v1-1b5574f]: code, issue |
 | Handing an existing CLI deployment over to hand-written HCL | [#14721](https://github.com/NVIDIA/NemoClaw/issues/14721) | [`1b5574f`][v1-1b5574f]: code, issue |
 
 ## Documentation Site
 
 Select the NemoClaw Agent Configs guide explicitly and match its source revision to the bundle before using hosted instructions.
-The following documentation site limits apply:
-
-| Limit | Issue | Last Verified |
-|---|---|---|
-| Public publication of the combined documentation site, with a check of its legacy routes | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Search and docs MCP scoped to the Agent Configs guides | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-| Packaged installation of the documentation skill for assistant clients | [#12644](https://github.com/NVIDIA/NemoClaw/issues/12644) | [`cb8ef25`][v1-cb8ef25]: issue |
-
-Managed [llama.cpp](../agents-inference/models.md#serving-a-pinned-gguf-with-llamacpp) accepts pinned public GGUF files on one CUDA GPU.
-General tool use, multimodal input, other models and parity with NemoClaw v0 host settings need separate qualification.
-Refer to the [recorded scope](https://github.com/NVIDIA/NemoClaw/issues/14556#issuecomment-7016789006).
 
 [v1-5b83ffc]: https://github.com/NVIDIA/NemoClaw/tree/5b83ffc8e6ae46c4e5eec2466ed847cb223addad
 [v1-cb8ef25]: https://github.com/NVIDIA/NemoClaw/tree/cb8ef25252ffffbca051787adb4711c96ebfcf28
@@ -200,3 +193,4 @@ Refer to the [recorded scope](https://github.com/NVIDIA/NemoClaw/issues/14556#is
 [v1-1636069]: https://github.com/NVIDIA/NemoClaw/tree/1636069b91f402242a35714fde1011042c3f1f70
 [v1-1b5574f]: https://github.com/NVIDIA/NemoClaw/tree/1b5574f18137bb4a94b695dfa86b4be5e1c8d8e6
 [v1-ca452e0]: https://github.com/NVIDIA/NemoClaw/tree/ca452e0ecb79c03914ecb775c4d9437f67db9449
+[v1-1ec4795]: https://github.com/NVIDIA/NemoClaw/tree/1ec4795a2f1b2c2f767489a1ba2a0c1546451af8

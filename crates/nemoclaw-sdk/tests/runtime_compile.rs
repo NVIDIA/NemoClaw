@@ -733,9 +733,10 @@ fn local_gateway_specifications_carry_the_sdk_image_pin() {
             .unwrap()
             .values
     };
+    let name = format!("{}-gateway", document.workspace());
     let mut gateway: nemoclaw_sdk::backend::Row = [
-        ("name", "nc-68d203b0c7e6083f-gateway"),
-        ("owner", "302ff5e1-088d-42ce-959f-4ff4c3570c13"),
+        ("name", name.as_str()),
+        ("owner", document.metadata.uid.as_str()),
         ("generation", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
         ("compute_driver", "docker"),
         ("engine", "unix:///var/run/docker.sock"),
@@ -752,11 +753,20 @@ fn local_gateway_specifications_carry_the_sdk_image_pin() {
     assert_eq!(values(managed::GATEWAY_KIND), &gateway);
     let settings = r#""gateway":{"target":{"docker":{"engine":"unix:///var/run/docker.sock","port":17681,"networkCIDR":"172.30.110.0/24"}}}"#;
     let spec = managed::Spec::from_gateway_row(managed::GATEWAY_KIND, &gateway).unwrap();
+    let spec: Value = serde_json::from_str(&spec.json().unwrap()).unwrap();
+    let target: Value = serde_json::from_str(&format!("{{{settings}}}")).unwrap();
     assert_eq!(
-        spec.json().unwrap(),
-        format!(
-            r#"{{"layout":2,"kind":"managed_gateway","name":"nc-68d203b0c7e6083f-gateway","owner":"302ff5e1-088d-42ce-959f-4ff4c3570c13","generation":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",{settings},"image":"{DEFAULT_GATEWAY_IMAGE}","telemetry":{telemetry}}}"#
-        )
+        spec,
+        json!({
+            "layout": 2,
+            "kind": managed::GATEWAY_KIND,
+            "name": name,
+            "owner": document.metadata.uid,
+            "generation": "b".repeat(32),
+            "gateway": target["gateway"],
+            "image": DEFAULT_GATEWAY_IMAGE,
+            "telemetry": telemetry,
+        })
     );
     // Docker gateway data depends on neither the listen endpoint nor telemetry.
     gateway.remove("endpoint");

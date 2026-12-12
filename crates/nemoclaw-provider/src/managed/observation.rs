@@ -5,7 +5,7 @@ use crate::config::ComputeDriver;
 #[path = "observation_tests.rs"]
 mod tests;
 
-use super::{GATEWAY_KIND, GENERATION_LABEL, OWNER_LABEL, Spec};
+use super::{GATEWAY_DATA_PATH, GATEWAY_KIND, GENERATION_LABEL, OWNER_LABEL, Spec};
 use crate::{Error, ObservationError, docker::Engine};
 use bollard::models::{ContainerInspectResponse, NetworkInspect, Volume};
 use serde_json::{Value, json};
@@ -22,6 +22,8 @@ pub struct RuntimeObservation {
     pub data_path: String,
     pub running: bool,
     pub started_at: String,
+    /// A verified legacy launch that needs a planned container replacement.
+    pub storage_migration: String,
 }
 pub(crate) fn verify_labels(
     want: &HashMap<String, String>,
@@ -242,15 +244,7 @@ pub(crate) fn verify_container(
     }
     let mut expected_env = environment(image_env);
     expected_env.extend(environment(expected.env.as_deref()));
-    let mut actual_env = environment(config.env.as_deref());
-    // A gateway recorded before NemoClaw decided its OpenShell telemetry may
-    // have been created with either setting, or none; replacing it records one.
-    if spec.telemetry.is_none() {
-        for env in [&mut expected_env, &mut actual_env] {
-            env.remove(nemoclaw_sdk::managed::OPENSHELL_TELEMETRY_ENV);
-        }
-    }
-    if actual_env != expected_env {
+    if environment(config.env.as_deref()) != expected_env {
         return Err(Error::Conflict("managed runtime environment drifted"));
     }
     let mounts = container
@@ -326,6 +320,7 @@ impl Engine {
                 id: container_id.clone(),
                 container_id,
                 data_path: "/data".into(),
+                storage_migration: String::new(),
                 running: state.running.ok_or(ObservationError::Incomplete)?,
                 started_at: state
                     .started_at
@@ -403,10 +398,20 @@ impl Engine {
                 .as_deref()
                 .filter(|id| !id.is_empty())
                 .ok_or(ObservationError::Incomplete)?;
+            let data_path =
+                if spec.compute_driver == ComputeDriver::Podman
+                    && container.mounts.iter().flatten().any(|mount| {
+                        mount.destination.as_deref() == Some(volume.mountpoint.as_str())
+                    })
+                {
+                    &volume.mountpoint
+                } else {
+                    GATEWAY_DATA_PATH
+                };
             verify_container(
                 spec,
                 &container,
-                &volume.mountpoint,
+                data_path,
                 image_config.env.as_deref(),
                 image_id,
             )?;
@@ -423,7 +428,7 @@ impl Engine {
             let signing = self
                 .read_file(
                     &container_id,
-                    &format!("{}/tls/jwt/public.pem", volume.mountpoint),
+                    &format!("{GATEWAY_DATA_PATH}/tls/jwt/public.pem"),
                     128 << 10,
                 )
                 .await?
@@ -432,8 +437,7 @@ impl Engine {
                 .read_file(
                     &container_id,
                     &format!(
-                        "{}/state/openshell/gateway/credentials/key-encryption-key.bin",
-                        volume.mountpoint
+                        "{GATEWAY_DATA_PATH}/state/openshell/gateway/credentials/key-encryption-key.bin"
                     ),
                     32,
                 )
@@ -448,9 +452,16 @@ impl Engine {
                 spec: spec.clone(),
                 id: actual,
                 container_id,
-                data_path: volume.mountpoint,
+                data_path: GATEWAY_DATA_PATH.into(),
                 running: state.running.ok_or(ObservationError::Incomplete)?,
                 started_at: state.started_at.unwrap_or_default(),
+                storage_migration: if spec.compute_driver == ComputeDriver::Podman
+                    && data_path == GATEWAY_DATA_PATH
+                {
+                    "sandbox storage is not exposed at the engine host path".into()
+                } else {
+                    String::new()
+                },
             }))
         };
         tokio::time::timeout(Duration::from_secs(20), work)

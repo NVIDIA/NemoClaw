@@ -9,11 +9,13 @@ mod endpoint;
 mod engine;
 #[cfg(all(test, feature = "client"))]
 mod fixture;
+#[cfg(all(windows, feature = "client"))]
+mod native_pipe;
 #[cfg(feature = "client")]
 mod ssh;
 mod storage;
 
-pub use endpoint::{engine_socket, validate_engine_endpoint};
+pub use endpoint::{DEFAULT_ENGINE, engine_socket, validate_engine_endpoint};
 #[cfg(feature = "client")]
 pub use engine::{Direct, Engine, Engines, archive, is_missing, optional, remote};
 #[cfg(feature = "client")]

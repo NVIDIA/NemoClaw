@@ -64,7 +64,7 @@ fn substituted(original: &proto::Sandbox, field: &str) -> proto::Sandbox {
 async fn sandbox_teardown_requires_owned_identity_but_not_its_previous_configuration() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let binding = create_sandbox(&client, "local").await;
+    let binding = create_sandbox(&client, "fabric-openclaw").await;
     let key = key(&binding);
     let original = fixture.state.lock().unwrap().sandboxes[&key].clone();
     for field in ["id", "owner", "generation"] {
@@ -112,7 +112,7 @@ async fn sandbox_teardown_requires_owned_identity_but_not_its_previous_configura
 async fn ready_sandbox_teardown_needs_owned_identity_but_not_active_policy_status() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let binding = create_sandbox(&client, "local").await;
+    let binding = create_sandbox(&client, "fabric-openclaw").await;
     let key = key(&binding);
     let original = fixture.state.lock().unwrap().sandboxes[&key].clone();
     fixture.state.lock().unwrap().fail_read = Some(("policy", tonic::Code::Unavailable));
@@ -160,6 +160,7 @@ async fn gateway_validation_rejections_preserve_details_for_credential_free_muta
         ("CreateSandbox", "sandbox", true),
         ("DeleteProvider", "provider", false),
         ("DeleteProviderProfile", "provider_profile", false),
+        ("DeleteWorkspace", "workspace", false),
     ] {
         let fixture = Fixture::start().await;
         let client = client(&fixture, Arc::new(Keys));
@@ -222,7 +223,7 @@ async fn gateway_validation_rejections_preserve_details_for_credential_free_muta
 #[tokio::test]
 async fn a_service_name_profile_and_a_sandbox_without_grants_pass_endpoint_ambiguity_checks() {
     const HOST: &str = "qwen.models.svc.cluster.local";
-    for name in ["local", "hermes-auth"] {
+    for name in ["fabric-openclaw", "hermes-auth"] {
         let fixture = Fixture::start().await;
         let client = client(&fixture, Arc::new(Keys));
         let mut rows = fixture_rows(name);
@@ -373,6 +374,95 @@ async fn credential_requests_reads_and_exec_keep_backend_rejection_text_private(
     }
 }
 
+/// Every create carries its own request ID. A gateway without the key
+/// material to admit them gets each create again without one.
+#[tokio::test]
+async fn creates_carry_request_ids_unless_the_gateway_cannot_admit_them() {
+    for refused in [false, true] {
+        let fixture = Fixture::start().await;
+        fixture.state.lock().unwrap().refuse_request_ids = refused;
+        let client = client(&fixture, Arc::new(EnvironmentSecrets));
+        create_sandbox(&client, "fabric-openclaw").await;
+        let state = fixture.state.lock().unwrap();
+        let ids = &state.request_ids;
+        let methods: std::collections::BTreeSet<_> = ids.iter().map(|(rpc, _)| *rpc).collect();
+        assert_eq!(
+            methods,
+            [
+                "CreateProvider",
+                "CreateSandbox",
+                "CreateWorkspace",
+                "ImportProviderProfiles"
+            ]
+            .into()
+        );
+        let (with, without): (Vec<_>, Vec<_>) = ids.iter().partition(|(_, id)| !id.is_empty());
+        let distinct: std::collections::BTreeSet<_> = with.iter().map(|(_, id)| id).collect();
+        assert_eq!(distinct.len(), with.len());
+        if refused {
+            // The gateway refuses each sandbox, provider, and profile create's
+            // ID before any work, so that create is sent again without one.
+            // Workspace creates need no key material.
+            assert!(without.iter().all(|(rpc, _)| *rpc != "CreateWorkspace"));
+            let protected = with
+                .iter()
+                .filter(|(rpc, _)| *rpc != "CreateWorkspace")
+                .count();
+            assert_eq!(protected, without.len());
+        } else {
+            assert!(without.is_empty());
+        }
+        assert_eq!(state.sandboxes.len(), 1);
+    }
+}
+
+/// A create whose replies keep getting lost fails without saying that it
+/// created nothing, and applying the same row again binds the object it
+/// created instead of creating another.
+#[tokio::test]
+async fn a_create_the_gateway_never_confirms_is_bound_by_the_next_apply() {
+    let fixture = Fixture::start().await;
+    let connection = nemoclaw_openshell::Connection {
+        endpoint: fixture.endpoint.clone(),
+        credential_env: None,
+        tls: None,
+    };
+    let mut gateway = ConnectedOpenShellGateway::connect(
+        &connection,
+        &EnvironmentSecrets,
+        Arc::new(EnvironmentSecrets),
+        Arc::new(DockerServices),
+    )
+    .unwrap();
+    gateway.retry_window = std::time::Duration::from_secs(1);
+    let client = OpenShell::with_gateway(Arc::new(gateway));
+    let rows = fixture_rows("fabric-openclaw");
+    let (_, workspace) = &rows[0];
+    fixture.state.lock().unwrap().lose_create_replies = true;
+    let unconfirmed = client.ensure("workspace", workspace).await;
+    assert_eq!(
+        unconfirmed.error(),
+        Some(ObservationError::Backend(crate::creation::UNCONFIRMED))
+    );
+    assert!(unconfirmed.state().is_none());
+    let effects = {
+        let mut state = fixture.state.lock().unwrap();
+        state.lose_create_replies = false;
+        assert!(state.replays > 0);
+        assert_eq!(state.workspaces.len(), 1);
+        state.effects
+    };
+    let bound = client.ensure("workspace", workspace).await;
+    assert!(bound.error().is_none(), "{:?}", bound.error());
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(state.effects, effects);
+    let created = state.workspaces.values().next().unwrap();
+    assert_eq!(
+        bound.into_parts().0.unwrap()["id"],
+        created.metadata.as_ref().unwrap().id
+    );
+}
+
 #[tokio::test]
 async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates() {
     let fixture = Fixture::start().await;
@@ -393,13 +483,27 @@ async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates(
             .is_none()
     );
     fixture.state.lock().unwrap().lose_create = true;
+    let effects = fixture.state.lock().unwrap().effects;
+    // The create is sent again with its request ID, and the gateway answers
+    // with the registration the first attempt created.
     let first = client.ensure("provider", registration).await;
-    assert!(first.error().is_some());
+    assert!(first.error().is_none(), "{:?}", first.error());
+    {
+        let state = fixture.state.lock().unwrap();
+        assert_eq!((state.effects, state.replays), (effects + 1, 1));
+        let creates: Vec<_> = state
+            .request_ids
+            .iter()
+            .filter(|(rpc, _)| *rpc == "CreateProvider")
+            .collect();
+        assert!(matches!(creates.as_slice(), [first, again] if first == again));
+    }
     let effects = fixture.state.lock().unwrap().effects;
     let recovered = client.ensure("provider", registration).await;
     assert!(recovered.error().is_none());
     assert_eq!(fixture.state.lock().unwrap().effects, effects);
     let mut provider = recovered.into_parts().0.unwrap();
+    assert_eq!(provider["id"], first.into_parts().0.unwrap()["id"]);
     let id = provider["id"].clone();
     let mut changed_endpoint = provider.clone();
     changed_endpoint.insert("endpoint".into(), "https://changed.example/v1".into());
@@ -463,7 +567,7 @@ async fn owning_api_reconciles_lost_create_reply_and_checks_conditional_updates(
 async fn a_rejected_exposure_keeps_the_endpoints_the_update_would_remove() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let created = create_sandbox(&client, "local").await;
+    let created = create_sandbox(&client, "fabric-openclaw").await;
     let with = |services: &str| {
         let mut row = created.clone();
         row.insert(services::FIELD.into(), services.into());
@@ -502,7 +606,7 @@ async fn a_rejected_exposure_keeps_the_endpoints_the_update_would_remove() {
 async fn an_exited_sandbox_is_observed_with_its_exit() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let sandbox = create_sandbox(&client, "local").await;
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
     let observed = client
         .read("sandbox", &sandbox, false)
         .await
@@ -551,7 +655,7 @@ async fn an_exited_sandbox_is_observed_with_its_exit() {
 async fn sandbox_launch_policy_and_provider_identity_survive_read_failures() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let targets = fixture_rows("local");
+    let targets = fixture_rows("fabric-openclaw");
     let rows = create(&client, &targets).await;
     let effects = fixture.state.lock().unwrap().effects;
     for ((kind, _), row) in targets.iter().zip(&rows) {
@@ -620,7 +724,7 @@ async fn sandbox_launch_policy_and_provider_identity_survive_read_failures() {
 async fn sandbox_exec_uses_the_bound_workspace_and_rejects_substituted_identity() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let binding = create_sandbox(&client, "local").await;
+    let binding = create_sandbox(&client, "fabric-openclaw").await;
     assert_ne!(binding["workspace"], "default");
     let command = vec!["fixture".into()];
     let mut incomplete = binding.clone();
@@ -663,7 +767,7 @@ async fn sandbox_exec_uses_the_bound_workspace_and_rejects_substituted_identity(
 async fn sandbox_exec_deadline_bounds_a_stream_that_never_finishes() {
     let fixture = Fixture::start().await;
     let client = client(&fixture, Arc::new(EnvironmentSecrets));
-    let sandbox = create_sandbox(&client, "local").await;
+    let sandbox = create_sandbox(&client, "fabric-openclaw").await;
     fixture.state.lock().unwrap().exec_stalled = true;
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(3),
@@ -703,7 +807,7 @@ async fn failed_readback_retains_each_created_identity_until_explicit_recovery()
     for failed_kind in ["workspace", "provider_profile", "provider", "sandbox"] {
         let fixture = Fixture::start().await;
         let client = client(&fixture, Arc::new(EnvironmentSecrets));
-        for (kind, row) in fixture_rows("local") {
+        for (kind, row) in fixture_rows("fabric-openclaw") {
             if kind != failed_kind {
                 assert!(client.ensure(kind, &row).await.error().is_none());
                 continue;

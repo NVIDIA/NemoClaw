@@ -21,6 +21,7 @@ resource openshell_api (version 2)
   header_name: string, optional, computed
   id: string, computed
   name: string, required
+  path_template: string, optional, computed
   policy_authority: string, optional, computed
   ref: object({ generation = string, id = string, name = string, owner = string, registration = string, type = string, workspace = string }), computed
   registration: string, computed
@@ -155,6 +156,7 @@ resource openshell_podman_gateway (version 0)
   openshell_telemetry: string, optional, computed
   owner: string, optional, computed
   running: string, computed
+  storage_migration: string, computed
 
 resource openshell_sandbox (version 2)
   cpu: string, optional, computed

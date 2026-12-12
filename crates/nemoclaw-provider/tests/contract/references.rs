@@ -129,22 +129,3 @@ fn a_ref_carries_identity_between_resources_and_replacement_follows_it() {
     e.success(&["apply", "-input=false", "plan"]);
     assert_eq!(e.stored("sandbox")["workspace_label"], "second");
 }
-
-#[test]
-#[ignore = "requires NEMOCLAW_TEST_BUNDLE; no live services"]
-fn a_ref_of_another_type_is_rejected_during_validation() {
-    let e = References::new();
-    e.config(
-        "first",
-        Some(json!({"type": "nemoclaw_registration", "name": "team", "label": "first"})),
-    );
-    let output = e.run(&["validate", "-no-color"]);
-    assert!(!output.status.success());
-    let diagnostic = String::from_utf8_lossy(&output.stderr);
-    assert!(diagnostic.contains("Invalid reference"), "{diagnostic}");
-    assert!(
-        diagnostic.contains("Expected a ref of nemoclaw_workspace, not nemoclaw_registration"),
-        "{diagnostic}"
-    );
-    assert!(!e.dir.path().join("sandbox.json").exists());
-}

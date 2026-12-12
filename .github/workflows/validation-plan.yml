@@ -64,8 +64,10 @@ jobs:
     name: Select checks
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Reads the per-commit image package to find live images to reuse.
+    # Reads the per-commit image package to find live images to reuse, and
+    # Actions runs to reuse a passing release candidate's live E2E results.
     permissions:
+      actions: read
       contents: read
       packages: read
     outputs:
@@ -115,7 +117,6 @@ jobs:
             suite=none
             if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw ]]; then suite=brev; fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == brev ]]; then
-            # GitHub accepts this workflow's dispatches on v1, which isn't the default branch.
             suite=none
             if [[ $GITHUB_REPOSITORY == NVIDIA/NemoClaw && $GITHUB_REF == refs/heads/v1 ]]; then suite=brev; fi
           elif [[ $EVENT == workflow_dispatch && $REQUESTED == hcl ]]; then
@@ -149,6 +150,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BEFORE: ${{ github.event.before }}
           SUITE: ${{ steps.suite.outputs.suite }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Another suite builds Linux bundles and test executables for its live cases only.
           if [ "$SUITE" != ci ]; then
@@ -158,8 +160,46 @@ jobs:
             exit 0
           fi
           if [ "$FULL" = true ]; then
-            for check in bundle lifecycle images live installer; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
-            echo 'All expensive checks selected for this event.' >> "$GITHUB_STEP_SUMMARY"
+            live=true
+            # On a final release tag push (vX.Y.Z, no prerelease suffix), skip
+            # repeating the slow live Docker, Kubernetes, and GPU/HCL E2E suites
+            # when a matching vX.Y.Z-rc.N tag points to the exact same commit and
+            # has a passing CI / Bundle push run. Bundles, unit, contract,
+            # integration, and installer checks still run; any miss or API error
+            # falls back to the full run.
+            if [[ $EVENT == push && $GITHUB_REF =~ ^refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              tag=${BASH_REMATCH[1]}
+              rc_runs=$(gh api --paginate \
+                "repos/$GITHUB_REPOSITORY/actions/workflows/rust.yml/runs?event=push&head_sha=$GITHUB_SHA&status=completed&per_page=100" \
+                --jq '.workflow_runs[] | select(.conclusion == "success") | "\(.head_branch)\t\(.html_url)"' \
+                2>/dev/null) || rc_runs=""
+              while IFS=$'\t' read -r rc_tag rc_url; do
+                [ -n "$rc_tag" ] || continue
+                rc_num=${rc_tag#"$tag"-rc.}
+                [[ $rc_tag == "$tag"-rc.* && $rc_num =~ ^[1-9][0-9]*$ ]] || continue
+                ref_info=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$rc_tag" \
+                  --jq '"\(.object.type)\t\(.object.sha)"' 2>/dev/null) || continue
+                IFS=$'\t' read -r obj_type obj_sha <<< "$ref_info"
+                if [ "$obj_type" = commit ]; then
+                  rc_sha=$obj_sha
+                elif [ "$obj_type" = tag ]; then
+                  rc_sha=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$obj_sha" \
+                    --jq 'select(.object.type == "commit") | .object.sha' 2>/dev/null) || continue
+                else
+                  continue
+                fi
+                if [ "$rc_sha" = "$GITHUB_SHA" ]; then
+                  live=false
+                  echo "Reusing live E2E qualification from passing RC $rc_tag ($rc_url) at $GITHUB_SHA." >> "$GITHUB_STEP_SUMMARY"
+                  break
+                fi
+              done <<< "$rc_runs"
+            fi
+            for check in bundle lifecycle images installer; do echo "$check=true" >> "$GITHUB_OUTPUT"; done
+            echo "live=$live" >> "$GITHUB_OUTPUT"
+            if [ "$live" = true ]; then
+              echo 'All expensive checks selected for this event.' >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           case "$EVENT" in

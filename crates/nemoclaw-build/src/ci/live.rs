@@ -18,26 +18,53 @@ pub fn docker_lines(command: &mut std::process::Command) -> Option<Vec<String>> 
     })
 }
 
-/// Remove one completed test deployment's retained objects without forcing containers.
+/// Remove the test deployment objects that `filter` selects. Only `force`, for
+/// a cancelled deployment, removes a running container; it leaves volumes and
+/// networks until the model cache is released.
 pub fn remove_retained(
     docker: impl Fn() -> std::process::Command,
-    uid: &str,
+    filter: &str,
+    force: bool,
 ) -> Result<(), String> {
-    let filter = format!("label=nemoclaw.nvidia.com/uid={uid}");
     for kind in ["container", "volume", "network"] {
+        if force && kind != "container" {
+            break;
+        }
         let mut list = docker();
         list.args([kind, "ls", "--quiet"]);
         if kind == "container" {
             list.arg("--all");
         }
-        list.args(["--filter", &filter]);
+        list.args(["--filter", filter]);
         let ids = docker_lines(&mut list).ok_or_else(|| format!("cannot list {kind}s"))?;
         for id in ids {
-            let removed = docker()
-                .args([kind, "rm", &id])
+            let mut removed = docker()
+                .args([kind, "rm"])
+                .args(force.then_some("--force"))
+                .arg(&id)
                 .status()
-                .map_err(|error| error.to_string())?;
-            if !removed.success() {
+                .map_err(|error| error.to_string())?
+                .success();
+            // Cancellation can race a removal already accepted by the daemon.
+            // Confirm disappearance before advancing to the remaining owned objects.
+            if !removed && force && kind == "container" {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                loop {
+                    let mut remaining = docker();
+                    remaining.args([kind, "ls", "--quiet", "--all", "--filter", filter]);
+                    let ids = docker_lines(&mut remaining)
+                        .ok_or_else(|| format!("cannot list {kind}s after removal"))?;
+                    if !ids.contains(&id) {
+                        removed = true;
+                        break;
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+            if !removed {
                 return Err(format!("cannot remove {kind} {id}"));
             }
         }

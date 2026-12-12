@@ -36,8 +36,9 @@ pub struct Spec {
     pub process: Option<Process>,
     /// Whether the gateway sends OpenShell telemetry, decided when the
     /// deployment is compiled and recorded with the gateway, so a later run
-    /// with another switch value reproduces it. A gateway recorded before
-    /// NemoClaw set it has none, and its container keeps OpenShell's default.
+    /// with another switch value reproduces it. Absent for storage, managed
+    /// services, and gateways that omit `openshell_telemetry`, whose container
+    /// keeps OpenShell's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<bool>,
 }
@@ -103,6 +104,12 @@ pub struct ImageLaunch {
 pub const RUNTIME_ENTRYPOINT: &str = "/usr/local/bin/nemoclaw-runtime";
 /// Where a runtime keeps its data, such as downloaded models.
 pub const RUNTIME_DATA_PATH: &str = "/data";
+/// Where a managed gateway mounts its persistent data volume inside the container.
+///
+/// Keeping this short prevents OpenShell's launched compute-driver Unix socket
+/// (`$XDG_STATE_HOME/openshell/run/<driver>/.../driver.sock`) from exceeding
+/// `SUN_LEN`, regardless of the engine's host volume mountpoint.
+pub const GATEWAY_DATA_PATH: &str = "/data";
 /// The environment variable that carries a runtime's contract.
 pub const RUNTIME_SPEC_ENV: &str = "NEMOCLAW_RUNTIME_SPEC";
 /// Process limits a runtime needs: unlimited locked memory for GPU transfers,
@@ -224,8 +231,8 @@ pub const CONFIG_ATTRIBUTE: &str = "gateway_config";
 /// register APF with a Docker gateway; absent otherwise.
 pub const APF_ATTRIBUTE: &str = "apf_registration";
 /// Whether the gateway sends OpenShell telemetry, `true` or `false`, as the
-/// deployment decided when it was compiled; absent for a gateway recorded
-/// before NemoClaw set it.
+/// deployment decided when it was compiled; when omitted, the container keeps
+/// OpenShell's default.
 pub const TELEMETRY_ATTRIBUTE: &str = "openshell_telemetry";
 /// Docker gateway data does not depend on the listen port, so its storage
 /// records this port instead of the gateway's.
@@ -700,6 +707,7 @@ impl Spec {
             .unwrap_or(&self.image)
     }
     /// Compile the container launch configuration for the runtime.
+    /// For Podman gateways, `data_path` is the engine's volume mountpoint.
     ///
     /// # Errors
     /// Returns an error for invalid specifications, unsupported runtime layouts,
@@ -710,6 +718,11 @@ impl Spec {
         let mut host = json!({"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"LogConfig":{"Type":"json-file","Config":{"max-size":"32m","max-file":"3"}},"Memory":0,"MemorySwap":0,"ShmSize":0});
         let mut config = json!({"Image":self.image(),"User":"","Labels":self.labels()?});
         if self.kind == GATEWAY_KIND {
+            let gateway_path = if self.compute_driver == ComputeDriver::Podman {
+                GATEWAY_DATA_PATH
+            } else {
+                data_path
+            };
             let port = self
                 .gateway
                 .local()
@@ -720,7 +733,7 @@ impl Spec {
                 self.compute_driver,
                 &self.name,
                 port,
-                data_path,
+                gateway_path,
                 self.telemetry,
             );
             config["Env"] = json!(launch.env);
@@ -751,7 +764,14 @@ impl Spec {
                     self.network():{"IPAMConfig":{"IPv4Address":self.gateway_address()?}}
                 }});
             }
-            host["Mounts"] = json!([{"Type":"volume","Source":self.volume(),"Target":data_path},{"Type":"bind","Source":crate::config::engine_socket(self.gateway.engine()).ok_or(Error::Conflict("managed gateway requires a local engine"))?,"Target":"/var/run/docker.sock"}]);
+            let mut mounts = vec![
+                json!({"Type":"volume","Source":self.volume(),"Target":gateway_path}),
+                json!({"Type":"bind","Source":crate::config::engine_socket(self.gateway.engine()).ok_or(Error::Conflict("managed gateway requires a local engine"))?,"Target":"/var/run/docker.sock"}),
+            ];
+            if data_path != gateway_path {
+                mounts.push(json!({"Type":"volume","Source":self.volume(),"Target":data_path}));
+            }
+            host["Mounts"] = json!(mounts);
         } else {
             let process = self.process.as_ref().ok_or(Error::Conflict(
                 "runtime specification has no managed service process",

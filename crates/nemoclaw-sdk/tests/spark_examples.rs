@@ -25,6 +25,9 @@ fn arm64_hardware_scenarios_compile_their_declared_resources() {
         ("dgx-spark", "local-and-hosted.yaml"),
         ("dgx-station", "vllm.yaml"),
         ("dgx-station", "shared-model.yaml"),
+        ("rtx-spark-wsl2", "hermes-windows-wsl2-rtx-spark.yaml"),
+        ("rtx-spark-wsl2", "openclaw-windows-wsl2-rtx-spark.yaml"),
+        ("rtx-spark-wsl2", "deepagents-windows-wsl2-rtx-spark.yaml"),
     ] {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../examples/platforms/docker/vllm")
@@ -67,17 +70,20 @@ fn arm64_hardware_scenarios_compile_their_declared_resources() {
                     service.authentication.is_some(),
                     "{name}: managed inference requires bearer auth"
                 );
-                let args = service
-                    .arguments("/data/model", 121 * nemoclaw_runtime::hardware::GIB)
-                    .unwrap();
+                let observed_total = if directory == "rtx-spark-wsl2" {
+                    63 * nemoclaw_runtime::hardware::GIB
+                } else {
+                    121 * nemoclaw_runtime::hardware::GIB
+                };
+                let args = service.arguments("/data/model", observed_total).unwrap();
                 assert!(!args.iter().any(|arg| arg == "--trust-remote-code"));
             }
         }
         if directory == "dgx-station" {
-            assert_eq!(doc.spec.services.len(), 1, "station/{name}");
+            assert_eq!(doc.spec.services.len(), 1, "{directory}/{name}");
             let ServiceDefinition::Vllm(service) = doc.spec.services.values().next().unwrap()
             else {
-                panic!("station/{name}: expected vLLM service");
+                panic!("{directory}/{name}: expected vLLM service");
             };
             assert_eq!(
                 service.hardware,
@@ -96,6 +102,32 @@ fn arm64_hardware_scenarios_compile_their_declared_resources() {
                 assert_eq!(doc.spec.sandboxes.len(), 2);
                 assert_eq!(service.serving.max_sequences, 2);
             }
+        }
+        if directory == "rtx-spark-wsl2" {
+            let ServiceDefinition::Vllm(service) = doc.spec.services.values().next().unwrap()
+            else {
+                panic!("{directory}/{name}: expected vLLM service");
+            };
+            assert_eq!(
+                service.hardware,
+                Some(ServiceHardware::Profile {
+                    profile: HardwareProfile::RtxSpark,
+                    architecture: None,
+                    min_gpu_memory_bytes: None,
+                })
+            );
+            let args = service
+                .arguments("/data/model", 63 * nemoclaw_runtime::hardware::GIB)
+                .unwrap();
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--tool-call-parser", "qwen3_coder"])
+            );
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--reasoning-parser", "qwen3"])
+            );
+            assert!(!args.iter().any(|arg| arg == "--mamba-backend"));
         }
     }
 }

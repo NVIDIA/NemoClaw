@@ -45,6 +45,12 @@ NemoClaw's own promises are mapping desired state to resources, deployment state
 | Docker, Podman, and Kubernetes | Container lifecycle, restarts, resource limits, image pulls, and registry authentication |
 | Platform operators | Secret stores, host and cluster recovery, and cluster prerequisites |
 
+Hand-written HCL may run under OpenTofu or Terraform ([#14725](https://github.com/NVIDIA/NemoClaw/issues/14725)).
+NemoClaw ships and drives only the bundled OpenTofu.
+CI also runs the providers' contract tests and the `travel` and `travel-team` integration scenarios under the Terraform version that [compatibility](../../docs/reference/compatibility.md#hand-written-hcl) states, as an advisory check.
+NemoClaw doesn't ship or require Terraform, and leaves a case unsupported, with its limit recorded, instead of working around a difference in Terraform.
+Legal review of Terraform's license for this use: pending.
+
 Before adding behavior, answer these questions in its issue or pull request:
 
 1. Does an upstream component already provide it? Rely on that component, and check only what NemoClaw needs to proceed.
@@ -78,6 +84,9 @@ NemoClaw works around these upstream gaps until the components it pins close the
 
 - Hermes Agent v0.22.7 declares Python project version `0.0.0`, so the agent image stamps `0.22.7` before its editable installation. This changes package identification without changing Hermes's dependency lock or runtime source. Remove the stamp when the pinned Hermes source supplies its release version ([#14967](https://github.com/NVIDIA/NemoClaw/issues/14967)).
 - The Helm provider 3.3.0 returns a failed install's error without the release's state, so OpenTofu binds nothing while Helm keeps the release's record and refuses its name. The SDK installs the gateway release atomically, so Helm removes a release whose install fails or times out. A hard stop during the install can still leave the release; plan, apply, and destroy name a release that the cluster records and the state does not bind, and leave it ([#14155](https://github.com/NVIDIA/NemoClaw/issues/14155); upstream [hashicorp/terraform-provider-helm#1886](https://github.com/hashicorp/terraform-provider-helm/issues/1886), removal tracked in [#14227](https://github.com/NVIDIA/NemoClaw/issues/14227)).
+- OpenClaw 2026.11.13 rejects temporary and state paths beneath a group- or world-writable ancestor without the sticky bit, which blocks startup on Kubernetes when OpenShell's default workspace volume makes `/sandbox` mode `0777`. The agent image sets `TMPDIR=/tmp`, and Kubernetes deployments use explicit PVC subpath mounts for retained state ([#15033](https://github.com/NVIDIA/NemoClaw/pull/15033); tracked in [#15049](https://github.com/NVIDIA/NemoClaw/issues/15049)).
+- Some DGX Spark hosts report a placeholder GPU name (`NVIDIA JMJWOA-Generic-*`) instead of `NVIDIA GB10`. Hardware discovery reads Linux DMI and device-tree firmware identity so a single compute-capability 12.1 GPU on recognized Spark firmware still qualifies for managed inference; remove the fallback once supported drivers and firmware report GB10 directly ([#14948](https://github.com/NVIDIA/NemoClaw/pull/14948); removal tracked in [#15206](https://github.com/NVIDIA/NemoClaw/issues/15206)).
+- OpenShell's proxy compares request hosts against policy rules as unbracketed strings, so `crates/nemoclaw-openshell/src/profile.rs` strips brackets from IPv6 literal hosts when compiling policy rules. Revisit and simplify this normalization once the pinned OpenShell release includes the upstream fix ([#14908](https://github.com/NVIDIA/NemoClaw/pull/14908); upstream [ai-openshell/openshell#6294](https://github.com/ai-openshell/openshell/issues/6294), tracked in [#15208](https://github.com/NVIDIA/NemoClaw/issues/15208)).
 
 ## Ownership and Recovery
 
@@ -87,6 +96,7 @@ NemoClaw works around these upstream gaps until the components it pins close the
 - Let the Docker provider reconcile disposable containers, service networks, and reproducible caches during explicit apply without requiring stable physical IDs.
 - Let OpenTofu reconcile reconstructible OpenShell profiles, registrations, and Fabric configuration through provider lifecycle contracts.
 - Replace a sandbox with its agent, so each sandbox runs one agent runtime; the plan shows the replacement, and durable data belongs on mounted volumes.
+- Manage only the sandboxes the document declares, which may be none: plan, apply, and export leave out sandboxes that applications create through OpenShell's API, and destroy leaves them, stopping where OpenShell refuses to delete a workspace that still holds them.
 - Only confirmed absence may remove a resource from state; authentication, transport, extension, query, and incomplete-observation failures must stop planning and preserve bindings.
 - Retain storage on destroy by default, and persistent data and provider state after readiness failure; recovery need not reuse the same container.
 - Missing or substituted bound credential storage must stop planning before compute changes; keep credentials in separate durable volumes.
@@ -114,7 +124,7 @@ Verify certificate trust in both directions independently of plaintext protocol 
 
 Use behavioral tests for ownership, observation failures, drift, replacement, partial creation, recovery, unchanged apply, export/reapply, and destroy.
 Exercise SDK apply, CLI export, SDK unchanged apply, and CLI destroy against the same state.
-Qualify the provider against pinned OpenTofu and use an explicitly verified bundle for deployment tests.
+Qualify the provider against pinned OpenTofu; Terraform stays advisory until the compatibility page lists a supported version. Use an explicitly verified bundle for deployment tests.
 Keep tests that need live resources opt-in; record a live run's revision, platform, and environment in its CI results or the commit that relies on it.
 Compilation alone does not qualify migration or platforms.
 Tests cover NemoClaw's promises, not whether upstream components enforce their own behavior.

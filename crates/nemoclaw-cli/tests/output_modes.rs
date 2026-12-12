@@ -235,7 +235,7 @@ fn a_configuration_failure_lists_each_error_with_its_place() {
     let config = directory.path().join("input.yaml");
     // API-key auth whose provider has no credential, and a second sandbox
     // whose route names a provider that doesn't exist.
-    let text = include_str!("../../../examples/agents/local.yaml").replace(
+    let text = include_str!("../../../examples/agents/fabric-openclaw.yaml").replace(
         "        name: main\n",
         "        name: main\n        auth:\n          method: api-key\n",
     );
@@ -253,6 +253,21 @@ fn a_configuration_failure_lists_each_error_with_its_place() {
     };
     let ((auth_line, auth_column), (ref_line, ref_column)) =
         (position("method: api-key"), position("locl"));
+    // The SDK owns each message; the CLI adds where the value is.
+    let reported = nemoclaw_sdk::config::Document::parse(text.as_bytes()).unwrap_err();
+    let message = |path: &str| {
+        reported
+            .diagnostics()
+            .iter()
+            .find(|diagnostic| diagnostic.path.as_deref() == Some(path))
+            .unwrap_or_else(|| panic!("no SDK diagnostic at {path}: {reported}"))
+            .message
+            .clone()
+    };
+    let (auth, reference) = (
+        "spec.sandboxes.assistant.agent.auth",
+        "spec.sandboxes.helper.agent.inference.routes[0].providerRef",
+    );
     for operation in ["plan", "apply"] {
         let output = Command::new(env!("CARGO_BIN_EXE_nemoclaw"))
             .args([
@@ -276,16 +291,16 @@ fn a_configuration_failure_lists_each_error_with_its_place() {
             result["error"]["diagnostics"],
             serde_json::json!([
                 {
-                    "path": "spec.sandboxes.assistant.agent.auth",
+                    "path": auth,
                     "line": auth_line,
                     "column": auth_column,
-                    "message": "API-key auth must reference the routed provider with a credential",
+                    "message": message(auth),
                 },
                 {
-                    "path": "spec.sandboxes.helper.agent.inference.routes[0].providerRef",
+                    "path": reference,
                     "line": ref_line,
                     "column": ref_column,
-                    "message": "unknown provider \"locl\"; visible definitions: local",
+                    "message": message(reference),
                 },
             ]),
             "{operation}: {result}"

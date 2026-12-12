@@ -13,7 +13,7 @@ The sandbox commands below run through [`nemoclaw osh`](interfaces.md#selecting-
 ## Configuring the Agent and the Harness
 
 Set `harness.kind` to the exact Fabric adapter identifier and select an image containing that adapter.
-For example, the [OpenClaw configuration](../../examples/features/inference-tuning.yaml) uses `nvidia.fabric.openclaw`.
+For example, the [OpenClaw configuration](../../examples/agents/openclaw.yaml) uses `nvidia.fabric.openclaw`.
 Identifiers are opaque strings.
 NemoClaw doesn't translate short aliases or maintain a native harness allowlist.
 
@@ -259,13 +259,48 @@ OpenShell rejects, during apply, a sandbox whose attached registrations put keys
 Give each integration its own `sandboxEnv`, or list the URLs that share a key in one integration's `endpoints`.
 The key goes in `Authorization` as a bearer token by default.
 Set `authStyle: header` and `headerName` to send the raw value in another header.
+For an API that takes the key in the request path, set `pathTemplate` to an absolute path holding `{credential}` once.
+`authStyle: path` sends the key only in a path that matches the template exactly; `authStyle: pathSubtree` also sends it in paths beneath the template.
+Telegram's Bot API takes its token as `/bot<token>/<method>`, so one placeholder serves every method:
+
+```yaml
+    telegram:
+      kind: api
+      endpoints: [https://api.telegram.org]
+      credential:
+        env: TELEGRAM_BOT_TOKEN
+      sandboxEnv: TELEGRAM_BOT_TOKEN
+      authStyle: pathSubtree
+      pathTemplate: /bot{credential}
+```
+
+A client that reads its token from `TELEGRAM_BOT_TOKEN` builds request paths with the placeholder, and OpenShell replaces the placeholder only in the template's slot at the endpoint's host.
+
+
+When a client also sends the key in WebSocket messages, such as a chat bot that authenticates to its gateway over a WebSocket, list the gateway's `wss://` URL with the API's HTTPS URLs:
+
+```yaml
+    chat:
+      kind: api
+      endpoints:
+        - https://chat.example.com/api
+        - wss://gateway.chat.example.com
+      credential:
+        env: CHAT_BOT_TOKEN
+      sandboxEnv: CHAT_BOT_TOKEN
+```
+
+A `wss://` URL grants WebSocket connections to its host, port, and path subtree, and OpenShell also replaces the placeholder in the client's text messages.
+OpenShell closes such a connection when the client sends a binary message, which it can't inspect for the key.
+A `wss://` URL takes no query, so list the gateway's host and path, not the URL with its connection parameters.
+
 Set the referenced variable on the applying host.
 Exported YAML and OpenTofu state retain only the reference.
 Registering a key doesn't configure the harness to send it.
 The HCL travel team configures Hermes to send the placeholder in its MCP `Authorization` header and gives the credential profile an enforced MCP tool allowlist.
 A smaller Docker deployment verified that the MCP service received the key on both the quote and booking requests.
 See the [HCL travel-team test result](../../examples/features/travel-team/hcl/README.md#booking-authentication).
-The YAML `kind: api` integration creates a full-access REST rule for the endpoint's path subtree.
+The YAML `kind: api` integration creates a full-access REST rule for each HTTPS endpoint's path subtree.
 An additional sandbox MCP allowlist doesn't restrict that rule.
 Use the HCL example when OpenShell must enforce which tools the agent can call on a key-authenticated endpoint.
 

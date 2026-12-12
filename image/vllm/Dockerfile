@@ -30,6 +30,17 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
       Cargo.lock .cargo vendor upstream-notices | gzip -n > /out/uv-cargo-source.tar.gz
 
 FROM vllm/vllm-openai@sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
+        apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 \
+        dbus=1.14.10-4ubuntu4.2 dbus-bin=1.14.10-4ubuntu4.2 dbus-daemon=1.14.10-4ubuntu4.2 \
+        dbus-session-bus-common=1.14.10-4ubuntu4.2 dbus-system-bus-common=1.14.10-4ubuntu4.2 \
+        libdbus-1-3=1.14.10-4ubuntu4.2 \
+        libc-bin=2.39-0ubuntu8.13 libc-dev-bin=2.39-0ubuntu8.13 \
+        libc6=2.39-0ubuntu8.13 libc6-dev=2.39-0ubuntu8.13 \
+        libssl3t64=3.0.13-0ubuntu3.18 openssl=3.0.13-0ubuntu3.18 \
+        gnupg=2.4.4-2ubuntu17.7 \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=uv-source --chmod=u=rwX,go=rX /out/uv-source.tar.gz /out/uv-cargo-source.tar.gz /opt/nemoclaw/source/
 COPY --from=sources --chmod=u=rwX,go=rX /tokenizers-source.tar.gz /opt/nemoclaw/source/tokenizers/
 COPY --from=sources --chmod=u=rwX,go=rX /orjson-source.tar.gz /opt/nemoclaw/source/orjson/

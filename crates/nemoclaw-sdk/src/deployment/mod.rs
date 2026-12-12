@@ -195,16 +195,7 @@ pub struct Deployment {
     /// Asks a managed gateway's Docker engine whether it is Docker Desktop.
     engine_probe: Arc<dyn EngineProbe>,
 }
-/// Facts about a managed gateway's engine that change what a deployment
-/// compiles. The SDK has no engine client; the caller supplies one.
-pub trait EngineProbe: Send + Sync {
-    /// Whether the Docker engine at `engine` is Docker Desktop; `None` when it
-    /// can't be read.
-    fn docker_desktop<'a>(
-        &'a self,
-        engine: &'a str,
-    ) -> futures_util::future::BoxFuture<'a, Option<bool>>;
-}
+pub use nemoclaw_discovery::EngineProbe;
 /// The probe of a caller that supplies none: every engine is unknown.
 struct UnknownEngines;
 impl EngineProbe for UnknownEngines {
@@ -392,7 +383,19 @@ impl Deployment {
         self.initialize(&bundle, &store, &compiled.graph, cancel)
             .await?;
         let bindings = store.bindings(&bundle.tofu(), cancel).await?;
+        if record.succeeded() && bindings.is_empty() {
+            return Err(Error::Conflict(
+                "terraform.tfstate is missing or has no managed resources after a successful apply. Restore the matching state directory before retrying",
+            ));
+        }
         let expected = expected_bindings(&compiled, &bindings)?;
+        verify_succeeded_bindings(
+            &record,
+            &document,
+            &compiled,
+            &bundle.manifest.version,
+            &bindings,
+        )?;
         (self.progress)(Progress::Planning);
         // Apply resolves every credential before it changes anything. Plan
         // resolves those it reads, and defers a missing other one below.
@@ -632,6 +635,67 @@ fn expected_bindings(
     let mut expected = runtime::runtime_bindings(&compiled.runtime, &runtime)?;
     expected.extend(objects);
     Ok(expected)
+}
+
+/// Verify that OpenTofu state still holds every managed resource binding of the
+/// last successful apply (`record.document`) before planning or applying again.
+fn verify_succeeded_bindings(
+    record: &Record,
+    document: &Document,
+    compiled: &compile::Compiled,
+    bundle_version: &str,
+    bindings: &BTreeMap<String, StateBinding>,
+) -> Result<(), Error> {
+    if !record.succeeded() {
+        return Ok(());
+    }
+    let owned;
+    let recorded = if &record.document == document {
+        compiled
+    } else {
+        owned = compile::deployment_graph(&record.document, &record.generations, bundle_version)?;
+        expected_bindings(&owned, bindings)?;
+        &owned
+    };
+    let targets: Vec<&Target> = recorded
+        .objects
+        .iter()
+        .chain(&recorded.runtime)
+        .filter(|target| !target.address.starts_with("data."))
+        .collect();
+    if bindings.len() != targets.len()
+        || targets.iter().any(|target| {
+            !bindings
+                .get(&target.address)
+                .is_some_and(|binding| !binding.id.is_empty())
+        })
+    {
+        return Err(Error::Conflict(
+            "terraform.tfstate does not match the managed resource bindings of the last successful apply. Restore the matching state directory before retrying",
+        ));
+    }
+    for target in targets {
+        let binding = &bindings[&target.address];
+        let openshell_mismatch = !nemoclaw_openshell::type_name(&target.kind).is_empty()
+            && [
+                ("name", &binding.name),
+                ("workspace", &binding.workspace),
+                ("owner", &binding.owner),
+                ("generation", &binding.generation),
+            ]
+            .iter()
+            .any(|(key, found)| target.values.get(*key).is_some_and(|want| want != *found));
+        let agent_mismatch = target.kind == "agent"
+            && [("name", &binding.name), ("workspace", &binding.workspace)]
+                .iter()
+                .any(|(key, found)| target.values.get(*key).is_some_and(|want| want != *found));
+        if openshell_mismatch || agent_mismatch {
+            return Err(Error::Conflict(
+                "terraform.tfstate resource identity disagrees with the last successful apply. Restore the matching state directory before retrying",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn allowed(targets: &[Target]) -> BTreeMap<String, Row> {

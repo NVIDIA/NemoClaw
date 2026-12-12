@@ -21,12 +21,25 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [published-nodeport.yaml](../platforms/kubernetes/published-nodeport.yaml)
 - [published-route.yaml](../platforms/openshift/published-route.yaml)
 
+## Gateway Without Sandboxes
+
+- [gateway-only.yaml](../platforms/docker/gateway-only.yaml)
+
 ## Inference Routing
 
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
+- [openclaw.yaml](../agents/openclaw.yaml)
 - [inline-inference.yaml](../features/inline-inference.yaml)
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
+
+## MCP Servers and Plugins
+
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
+
+## Multi-Tenant Deployments
+
+- [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
 
 ## Policies and Multiple Sandboxes
 

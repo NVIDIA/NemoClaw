@@ -105,7 +105,7 @@ The following paths have different prerequisites and retention behavior:
 
 | Situation | Configuration and owning guide | Example to adapt |
 |---|---|---|
-| You already operate a compatible endpoint or have a hosted API | External `endpoint`, matching `provider`/`api`, and a credential reference when required | [OpenClaw external endpoint](../../examples/features/inference-tuning.yaml), [Hermes authentication](../../examples/features/hermes-auth.yaml) |
+| You already operate a compatible endpoint or have a hosted API | External `endpoint`, matching `provider`/`api`, and a credential reference when required | [OpenClaw external endpoint](../../examples/agents/openclaw.yaml), [Hermes authentication](../../examples/features/hermes-auth.yaml) |
 | NemoClaw should run Ollama on a declared NVIDIA GPU | Declare a service with `kind: ollama`, hardware requirements, a pinned runtime image, a model name and digest, memory, and serving settings | [Managed Ollama](#running-managed-ollama) |
 | Ollama and its model already run locally and must remain external | Declare a service with `kind: ollamaProxy` to manage an authenticated proxy for one installed model digest | [Proxy configuration](#using-external-ollama-through-a-managed-proxy) |
 | You run a model server in a Kubernetes or OpenShift gateway's cluster | External `endpoint` naming its Service, `http://<service>.<namespace>.svc.cluster.local:<port>/v1`, and an optional credential reference; follow [in-cluster model servers](../build-deploy/kubernetes.md#using-a-model-server-in-the-cluster) | [In-cluster vLLM](../../examples/platforms/kubernetes/vllm/in-cluster-vllm.yaml), [in-cluster Ollama](../../examples/platforms/kubernetes/ollama/in-cluster-ollama.yaml) |
@@ -220,8 +220,8 @@ An endpoint whose certificate comes from an internal certificate authority, such
   Add the CA there, or set `SSL_CERT_FILE` to a PEM bundle that includes it in the environment that runs `nemoclaw`.
 - **OpenShell's sandbox supervisor** makes the TLS connection to the endpoint, so the supervisor must trust the CA.
   A CA added to an agent image isn't used.
-  The supervisor trusts its built-in and image CAs, and the CAs in its gateway's [additional CA bundle](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas).
-  On an external gateway, the operator sets the bundle in OpenShell's configuration, or on Kubernetes through the chart's [`supervisor.network.additionalCaConfigMapName`](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/deploy/helm/openshell/README.md#additional-destination-cas).
+  The supervisor trusts its built-in and image CAs, and the CAs in its gateway's [additional CA bundle](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/configuration.mdx#additional-destination-cas).
+  On an external gateway, the operator sets the bundle in OpenShell's configuration, or on Kubernetes through the chart's [`supervisor.network.additionalCaConfigMapName`](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/deploy/helm/openshell/README.md#additional-destination-cas).
   OpenShell reads the bundle only when the gateway starts, so the operator then restarts the gateway and stops and starts every affected sandbox.
   No managed gateway can receive the bundle yet, and NemoClaw pins the supervisor image there.
   See [current limits](../resources/limits.md#security).
@@ -232,7 +232,7 @@ If the machine running NemoClaw doesn't trust the certificate, onboarding report
 
 Explicit API selection, tuning, and authentication require an agent image built from this revision.
 [Build it](../build-deploy/build.md#building-agent-images) and use its immutable digest in `sandboxes.<name>.image.ref`.
-The [tuning example](../../examples/features/inference-tuning.yaml) and [Hermes authentication example](../../examples/features/hermes-auth.yaml) contain zero-digest placeholders.
+The [tuning example](../../examples/agents/openclaw.yaml) and [Hermes authentication example](../../examples/features/hermes-auth.yaml) contain zero-digest placeholders.
 Replace them before deployment.
 Set their gateway and inference endpoints and model IDs for your services, and assign a fresh deployment UID.
 Changing the model, native settings, or image replaces the agent's sandbox, deleting its files and conversations, as described in [the change path](../build-deploy/usage.md#choosing-the-change-path).
@@ -329,7 +329,7 @@ NemoClaw leaves placement across GPUs to Ollama and doesn't set `OLLAMA_SCHED_SP
 The runtime computes one per-GPU reserve, the largest free memory among the container's GPUs minus the GPU budget, and passes it in two settings that `ollama serve --help` documents:
 
 - `OLLAMA_GPU_OVERHEAD`, "Reserve a portion of VRAM per GPU (bytes)".
-  Ollama v0.40.18, the version the runtime image pins, reads it for its logs and its default context size, not to place a GGUF model.
+  Ollama v0.40.21, the version the runtime image pins, reads it for its logs and its default context size, not to place a GGUF model.
 - `LLAMA_ARG_FIT_TARGET`, "Target free VRAM margin per device for llama.cpp fit (MiB)", rounded up to whole MiB.
   llama.cpp leaves this much free on each GPU when it fits the model's layers.
   When the reserve is below llama.cpp's own margin of 1,024 MiB, the runtime leaves the setting unset and llama.cpp's margin applies.
@@ -485,6 +485,7 @@ The service's `upstream.endpoint` identifies the external daemon.
 Its `endpoint` identifies the managed proxy and supplies the native inference URL.
 The route's model must match `upstream.model.name`, including its tag, such as `qwen3:4b`.
 The proxy uses the host network and checks that the daemon has no listener on a non-loopback address.
+The proxy can share the daemon's port only when both endpoints use distinct loopback addresses; otherwise, use a different port. The proxy's loopback check would find its own listener on a non-loopback address.
 Don't declare `endpoint` or `credential` on this provider.
 The referenced service supplies its connection and generated credential.
 The service declaration manages only the proxy.
@@ -514,7 +515,7 @@ When retiring the deployment, remove the retained credential volume with [Removi
 ## Tuning OpenClaw's Primary Route
 
 Set the public model output limit with `maxTokens`.
-The [tuning example](../../examples/features/inference-tuning.yaml) uses:
+The [tuning example](../../examples/agents/openclaw.yaml) uses:
 
 ```yaml
 overrides:
