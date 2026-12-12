@@ -140,7 +140,8 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
 
 /// The range conflict check must agree with the original pairwise predicate.
 /// The generated names are valid and unique, so the only possible error is a
-/// file and directory conflict.
+/// file and directory conflict. A fixed seed and 2,000 manifests keep the
+/// comparison repeatable without external fixtures.
 #[test]
 fn manifest_conflict_scan_agrees_with_the_pairwise_predicate() {
     fn with_names(names: &[String]) -> Manifest {
