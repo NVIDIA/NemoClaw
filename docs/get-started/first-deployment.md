@@ -279,10 +279,10 @@ If you don't have a gateway, [start one with Docker Compose](#starting-a-gateway
 
 ### Starting a Gateway With Docker Compose
 
-Without an existing gateway, you can run one on the Linux host that runs the sandbox with OpenShell's [Docker Compose setup](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/how-it-works/gateways/container-deployment.mdx#docker-compose) at the pinned revision.
+Without an existing gateway, you can run one on the Linux host that runs the sandbox with OpenShell's [Docker Compose setup](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/how-it-works/gateways/container-deployment.mdx#docker-compose) at the pinned revision.
 Don't use that page's Quick Start, which doesn't work with the pinned supervisor image.
 
-1. Use the Compose files from the [pinned revision](https://github.com/ai-openshell/openshell/tree/152c59d3178039e3fbb4a5595f9fff7216a6be92/deploy/docker), not from `main`.
+1. Use the Compose files from the [pinned revision](https://github.com/ai-openshell/openshell/tree/2b9b535669d7348d109ca3193a8114eb30d53435/deploy/docker), not from `main`.
 2. Replace the files' `latest` images with the `gateway`, `supervisor`, and `sandboxRuntime` digests from the release's [`version-pins.json`](../reference/compatibility.md#using-one-release-together).
 3. After `docker compose up -d`, check the gateway with the bundle's OpenShell client.
 
