@@ -707,6 +707,7 @@ impl Spec {
             .unwrap_or(&self.image)
     }
     /// Compile the container launch configuration for the runtime.
+    /// For Podman gateways, `data_path` is the engine's volume mountpoint.
     ///
     /// # Errors
     /// Returns an error for invalid specifications, unsupported runtime layouts,
@@ -717,6 +718,11 @@ impl Spec {
         let mut host = json!({"CapDrop":["ALL"],"SecurityOpt":["no-new-privileges"],"RestartPolicy":{"Name":"no","MaximumRetryCount":0},"LogConfig":{"Type":"json-file","Config":{"max-size":"32m","max-file":"3"}},"Memory":0,"MemorySwap":0,"ShmSize":0});
         let mut config = json!({"Image":self.image(),"User":"","Labels":self.labels()?});
         if self.kind == GATEWAY_KIND {
+            let gateway_path = if self.compute_driver == ComputeDriver::Podman {
+                GATEWAY_DATA_PATH
+            } else {
+                data_path
+            };
             let port = self
                 .gateway
                 .local()
@@ -727,7 +733,7 @@ impl Spec {
                 self.compute_driver,
                 &self.name,
                 port,
-                data_path,
+                gateway_path,
                 self.telemetry,
             );
             config["Env"] = json!(launch.env);
@@ -758,7 +764,14 @@ impl Spec {
                     self.network():{"IPAMConfig":{"IPv4Address":self.gateway_address()?}}
                 }});
             }
-            host["Mounts"] = json!([{"Type":"volume","Source":self.volume(),"Target":data_path},{"Type":"bind","Source":crate::config::engine_socket(self.gateway.engine()).ok_or(Error::Conflict("managed gateway requires a local engine"))?,"Target":"/var/run/docker.sock"}]);
+            let mut mounts = vec![
+                json!({"Type":"volume","Source":self.volume(),"Target":gateway_path}),
+                json!({"Type":"bind","Source":crate::config::engine_socket(self.gateway.engine()).ok_or(Error::Conflict("managed gateway requires a local engine"))?,"Target":"/var/run/docker.sock"}),
+            ];
+            if data_path != gateway_path {
+                mounts.push(json!({"Type":"volume","Source":self.volume(),"Target":data_path}));
+            }
+            host["Mounts"] = json!(mounts);
         } else {
             let process = self.process.as_ref().ok_or(Error::Conflict(
                 "runtime specification has no managed service process",

@@ -17,6 +17,188 @@ struct State {
     /// Archive uploads: the start count at the time, the request path, and the archive.
     writes: Vec<(usize, String, Vec<u8>)>,
 }
+
+async fn podman_gateway_fixture() -> (Fixture, Spec, Arc<Mutex<State>>, String) {
+    let fixtures: Vec<Value> = serde_json::from_str(include_str!("reference.json")).unwrap();
+    let mut spec: Spec = serde_json::from_str(fixtures[0]["spec"].as_str().unwrap()).unwrap();
+    spec.compute_driver = crate::config::ComputeDriver::Podman;
+    let mut local = spec.gateway.local().unwrap().clone();
+    let root = "/home/user/.local/share/containers/storage";
+    let data_path = format!("{root}/volumes/{}/_data", spec.volume());
+    let state = Arc::new(Mutex::new(State::default()));
+    let shared = state.clone();
+    let name = format!("/{}", spec.name);
+    let labels = json!({
+        (crate::managed::OWNER_LABEL): spec.owner,
+        (crate::managed::GENERATION_LABEL): spec.generation,
+    });
+    let volume = json!({
+        "Name": spec.volume(), "Driver": "local", "Scope": "local",
+        "Mountpoint": data_path, "CreatedAt": "2026-12-11T00:00:00Z",
+        "Labels": labels, "Options": {},
+    });
+    let network = json!({
+        "Id": "a".repeat(64), "Name": spec.network(), "Driver": "bridge",
+        "IPAM": {"Driver": "default", "Config": [{
+            "Subnet": spec.network_cidr(), "Gateway": spec.bridge().unwrap(),
+        }]},
+        "Labels": labels,
+    });
+    let fixture = Fixture::engine(move |request| {
+        let mut state = shared.lock().unwrap();
+        let path = request.path.split('?').next().unwrap();
+        if path.ends_with("/archive") {
+            if request.method == "PUT" {
+                return Some((200, Vec::new()));
+            }
+            let bytes = if request.path.contains("public.pem") {
+                b"public".to_vec()
+            } else {
+                vec![7; 32]
+            };
+            let mut archive = tar::Builder::new(Vec::new());
+            let mut header = tar::Header::new_gnu();
+            header.set_size(bytes.len() as u64);
+            header.set_mode(0o600);
+            header.set_cksum();
+            archive.append_data(&mut header, "file", bytes.as_slice()).unwrap();
+            return Some((200, archive.into_inner().unwrap()));
+        }
+        let (status, value) = match (request.method.as_str(), path) {
+            ("GET", "/info") => (200, json!({"ID":"engine", "DockerRootDir":root, "Architecture":"amd64"})),
+            ("GET", path) if path.contains("/libpod/containers/") => (200, json!({"Id":state.container.as_ref().unwrap()["Id"],"EffectiveCaps":[],"BoundingCaps":[]})),
+            ("GET", path) if path.starts_with("/images/") => (200, json!({"Id":"sha256:runtime","Architecture":"amd64","Os":"linux","Config":{"Env":[]}})),
+            ("GET", path) if path.starts_with("/volumes/") => (200, volume.clone()),
+            ("GET", path) if path.starts_with("/networks/") => (200, network.clone()),
+            ("GET", path) if path.starts_with("/containers/") => state.container.clone().map(|c| (200,c)).unwrap_or((404,json!({"message":"missing"}))),
+            ("POST", "/containers/create") => {
+                let container_id = format!("{:064x}", state.creates + 1);
+                let launch: Value = serde_json::from_slice(&request.body).unwrap();
+                let mounts: Vec<Value> = launch["HostConfig"]["Mounts"].as_array().unwrap().iter().map(|m| {
+                    json!({"Type":m["Type"],"Name":if m["Type"]=="volume" {m["Source"].clone()} else {Value::Null},"Source":m["Source"],"Destination":m["Target"],"RW":true})
+                }).collect();
+                state.container = Some(json!({
+                    "Id": container_id, "Name": name, "Image": "sha256:runtime",
+                    "Config": launch, "HostConfig": launch["HostConfig"],
+                    "Mounts": mounts, "State": {"Running": false},
+                }));
+                state.creates += 1;
+                (201,json!({"Id":container_id,"Warnings":[]}))
+            }
+            ("POST", path) if path.ends_with("/start") => {
+                state.container.as_mut().unwrap()["State"]["Running"] = json!(true);
+                state.starts += 1;
+                (204,Value::Null)
+            }
+            ("POST", path) if path.ends_with("/stop") => {
+                state.container.as_mut().unwrap()["State"]["Running"] = json!(false);
+                (204, Value::Null)
+            }
+            ("DELETE", path) if path.starts_with("/containers/") => {
+                state.container = None;
+                state.removes += 1;
+                (204, Value::Null)
+            }
+            _ => panic!("unexpected engine request {} {}", request.method, path),
+        };
+        Some((status,if status==204 {Vec::new()} else {serde_json::to_vec(&value).unwrap()}))
+    }).await;
+    local.engine = fixture.endpoint.clone();
+    spec.gateway.target = crate::config::ManagedTarget::Podman(local);
+    (fixture, spec, state, data_path)
+}
+
+#[tokio::test]
+async fn podman_gateway_exposes_sandbox_files_at_the_volume_host_path() {
+    let (fixture, spec, state, data_path) = podman_gateway_fixture().await;
+    let engine = fixture.engine_for(spec.gateway.engine());
+    let created = engine.ensure_gateway(&spec, "").await.unwrap();
+    assert!(created.running);
+    let reapplied = engine.ensure_gateway(&spec, &created.id).await.unwrap();
+    assert_eq!(created.id, reapplied.id);
+    {
+        let current = state.lock().unwrap();
+        assert_eq!(current.creates, 1);
+        assert_eq!(current.starts, 1);
+        let container = current.container.as_ref().unwrap();
+        assert!(
+            container["Config"]["Env"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(format!("XDG_DATA_HOME={data_path}/data"))),
+            "Podman must find sandbox files on the engine host"
+        );
+    }
+    engine.remove_gateway(&spec, &created.id).await.unwrap();
+    let state = state.lock().unwrap();
+    assert_eq!(state.removes, 1);
+    assert!(state.container.is_none());
+}
+
+#[tokio::test]
+async fn legacy_podman_gateway_plans_replacement_and_reuses_retained_data() {
+    use crate::backend::Backend;
+    use tf_provider::value::Value as Attribute;
+    let (fixture, spec, state, _) = podman_gateway_fixture().await;
+    let engine = fixture.engine_for(spec.gateway.engine());
+    let created = engine.ensure_gateway(&spec, "").await.unwrap();
+    // Reproduce the pre-fix launch, keeping the owned volume, network and keys.
+    {
+        let mut state = state.lock().unwrap();
+        let legacy = serde_json::to_value(spec.container(GATEWAY_DATA_PATH).unwrap()).unwrap();
+        let container = state.container.as_mut().unwrap();
+        container["Config"] = legacy.clone();
+        container["HostConfig"] = legacy["HostConfig"].clone();
+        container["Mounts"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|mount| mount["Type"] != "volume" || mount["Destination"] == GATEWAY_DATA_PATH);
+    }
+    let backend = crate::managed::ManagedBackend::new(engine);
+    let mut prior = spec.gateway_row(GATEWAY_KIND).unwrap();
+    prior.insert("id".into(), created.id.clone());
+    let refreshed = backend
+        .read(GATEWAY_KIND, &prior, false)
+        .await
+        .unwrap()
+        .unwrap();
+    let attributes = |row: &crate::backend::Row| {
+        row.iter()
+            .map(|(key, value)| (key.clone(), Attribute::Value(value.clone())))
+            .collect()
+    };
+    let definition = crate::resource_definition(GATEWAY_KIND).unwrap();
+    let (_, replacements) =
+        nemoclaw_tofu::plan_update(&definition, &attributes(&refreshed), attributes(&refreshed));
+    assert!(
+        !replacements.is_empty(),
+        "retrying an old Podman gateway must replace its unusable sandbox storage layout"
+    );
+    assert_eq!(state.lock().unwrap().removes, 0, "planning must not mutate");
+    backend
+        .remove(GATEWAY_KIND, &refreshed, false)
+        .await
+        .unwrap();
+    let repaired = backend
+        .ensure(GATEWAY_KIND, &spec.gateway_row(GATEWAY_KIND).unwrap())
+        .await
+        .into_parts()
+        .0
+        .unwrap();
+    assert_ne!(
+        repaired["id"], created.id,
+        "replacement must bind the new container"
+    );
+    let (_, replacements) =
+        nemoclaw_tofu::plan_update(&definition, &attributes(&repaired), attributes(&repaired));
+    assert!(
+        replacements.is_empty(),
+        "an unchanged retry must keep the repaired gateway"
+    );
+    let current = state.lock().unwrap();
+    assert_eq!(current.creates, 2);
+    assert_eq!(current.removes, 1);
+}
 /// A gateway's container environment must carry the exact OpenShell telemetry
 /// setting its specification records, or none when the specification omits it.
 #[test]
