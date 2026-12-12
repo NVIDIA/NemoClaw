@@ -219,6 +219,12 @@ repos:
       - id: shellcheck
         priority: 10
 
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff-check
+        priority: 10
+
   - repo: local
     hooks:
       - id: hadolint
