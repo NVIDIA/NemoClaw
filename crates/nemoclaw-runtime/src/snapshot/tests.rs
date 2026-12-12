@@ -19,6 +19,22 @@ fn manifest(data: &[u8]) -> Manifest {
         }],
     }
 }
+
+fn manifest_with_names(names: &[String]) -> Manifest {
+    let model = manifest(b"right");
+    let file = model.files[0].clone();
+    Manifest {
+        files: names
+            .iter()
+            .map(|name| File {
+                name: name.clone(),
+                ..file.clone()
+            })
+            .collect(),
+        ..model
+    }
+}
+
 pub async fn server(
     responses: Vec<String>,
 ) -> (Client, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
@@ -69,25 +85,10 @@ fn manifest_rejects_path_and_reserved_metadata_collisions() {
     assert!(model.validate().is_err());
 }
 
-/// A file whose path names a directory that another listed file occupies is
-/// rejected, in either insertion order. A shared textual prefix that does not
-/// end at a path separator is not a conflict. Multi-byte names and a long path
-/// exercise the byte-order candidate lookup.
 #[test]
 fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
     fn with_names(names: &[&str]) -> Manifest {
-        let model = manifest(b"right");
-        let file = model.files[0].clone();
-        Manifest {
-            files: names
-                .iter()
-                .map(|name| File {
-                    name: (*name).into(),
-                    ..file.clone()
-                })
-                .collect(),
-            ..model
-        }
+        manifest_with_names(&names.iter().map(|name| (*name).into()).collect::<Vec<_>>())
     }
     for names in [
         ["weights", "weights/model.bin"],
@@ -105,8 +106,7 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
             "{names:?}"
         );
     }
-    // The first candidate at or after `a/` is `a/b`; a last-candidate
-    // implementation would pick `a0` and miss the conflict.
+    // `a0` sorts between `a` and `a/b`, so it must not hide the conflict.
     let error = with_names(&["a", "a/b", "a0"]).validate().unwrap_err();
     assert_eq!(error.to_string(), "model file conflicts with a directory");
     for names in [
@@ -115,8 +115,7 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
         ["x/y", "x/yz"],
         ["a-b", "a-bc/d"],
         ["a/b", "a/bc"],
-        // `.` sorts before `/`, so a sort-and-compare check would call these
-        // conflicts; a path prefix must end at a separator.
+        // `a.` is a sibling of `a`, not a child: a conflict needs a `/`.
         ["a", "a./b"],
         ["x", "x./y"],
         ["données.bin", "données"],
@@ -125,8 +124,7 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
             panic!("{names:?} must not conflict: {error}");
         });
     }
-    // A long path exercises the candidate lookup without a per-segment scan:
-    // when a is listed, a/a/.../a starts with `a/`.
+    // A 1,000-segment path conflicts with its first segment.
     let mut deep = String::from("a");
     for _ in 0..1_000 {
         deep.push_str("/a");
@@ -138,52 +136,37 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
         .unwrap_or_else(|error| panic!("a long path alone must not conflict: {error}"));
 }
 
-/// The range conflict check must agree with the original pairwise predicate.
-/// The generated names are valid and unique, so the only possible error is a
-/// file and directory conflict. A fixed seed and 2,000 manifests keep the
-/// comparison repeatable without external fixtures.
 #[test]
-fn manifest_conflict_scan_agrees_with_the_pairwise_predicate() {
-    fn with_names(names: &[String]) -> Manifest {
-        let model = manifest(b"right");
-        let file = model.files[0].clone();
-        Manifest {
-            files: names
-                .iter()
-                .map(|name| File {
-                    name: name.clone(),
-                    ..file.clone()
-                })
-                .collect(),
-            ..model
-        }
-    }
-    let segments = ["a", "b", "ab", "a-b", "x", "données", "模型"];
-    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-    let mut next = || {
-        seed ^= seed << 13;
-        seed ^= seed >> 7;
-        seed ^= seed << 17;
-        seed
-    };
-    for _ in 0..2_000 {
-        let count = 1 + (next() % 7) as usize;
-        let mut names = std::collections::BTreeSet::new();
-        for _ in 0..count {
-            let depth = 1 + (next() % 4) as usize;
-            let mut parts = Vec::with_capacity(depth);
-            for _ in 0..depth {
-                parts.push(segments[(next() as usize) % segments.len()]);
-            }
-            names.insert(parts.join("/"));
-        }
-        let names: Vec<String> = names.into_iter().collect();
+fn manifest_rejects_exactly_the_file_directory_conflicts() {
+    // Valid, unique names can only fail the conflict check, so a rejection
+    // must be exactly a file and directory conflict.
+    let candidates = [
+        "a",
+        "a/b",
+        "a/b/c",
+        "a0",
+        "a.",
+        "ab",
+        "b",
+        "b/c",
+        "données",
+        "données/x",
+        "模型",
+        "模型/文件",
+    ];
+    for mask in 1..1_u32 << candidates.len() {
+        let names: Vec<String> = candidates
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1 << index) != 0)
+            .map(|(_, name)| (*name).into())
+            .collect();
         let conflict = names.iter().any(|name| {
             names
                 .iter()
                 .any(|other| name != other && other.starts_with(&format!("{name}/")))
         });
-        match with_names(&names).validate() {
+        match manifest_with_names(&names).validate() {
             Ok(()) => assert!(!conflict, "accepted a pairwise conflict: {names:?}"),
             Err(error) => {
                 assert!(
