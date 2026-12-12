@@ -458,7 +458,7 @@ describe("Windows Ollama helper", () => {
         expect(spawnProcess).toHaveBeenLastCalledWith(
           "taskkill.exe",
           ["/PID", "4321", "/T", "/F"],
-          { stdio: "ignore" },
+          { cwd: "/", stdio: "ignore" },
         ),
       );
 
@@ -640,6 +640,42 @@ describe("Windows Ollama helper", () => {
       restore();
       logSpy.mockRestore();
     }
+  });
+
+  it("prints the last observed route-protection verdict when readiness times out", () => {
+    const runCapture = vi.fn((command: string | string[]) =>
+      Array.isArray(command) && command.includes(REBINDING_PROBE_HOST_HEADER)
+        ? "403"
+        : isDockerTagsRequest(command)
+          ? JSON.stringify({ models: [] })
+          : "",
+    );
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { windows, restore } = loadWindowsOllamaWithMocks(vi.fn(), runCapture);
+
+    try {
+      expect(
+        windows.awaitWindowsOllamaReady({
+          delay: vi.fn(),
+          prepareDockerEnvironment: () => ({
+            env: {},
+            isolatedCredentialConfig: false,
+            cleanup: () => ({ ok: true }),
+          }),
+        }),
+      ).toBe(false);
+      windows.printWindowsOllamaTimeoutDiagnostics();
+    } finally {
+      restore();
+      logSpy.mockRestore();
+    }
+
+    const diagnostic = errorSpy.mock.calls.map(([message]) => String(message)).join("\n");
+    errorSpy.mockRestore();
+    expect(diagnostic).toContain("loopbackOnly=false");
+    expect(diagnostic).toContain("reachable=true");
+    expect(diagnostic).toContain("hostValidationEnabled=true");
   });
 
   it("falls back from a stale watcher to the verified executable and selects Windows route", () => {
