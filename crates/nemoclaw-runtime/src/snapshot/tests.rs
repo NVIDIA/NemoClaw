@@ -69,6 +69,74 @@ fn manifest_rejects_path_and_reserved_metadata_collisions() {
     assert!(model.validate().is_err());
 }
 
+/// A file whose path names a directory that another listed file occupies is
+/// rejected, in either insertion order. A shared textual prefix that does not
+/// end at a path separator is not a conflict. Multi-byte names and a long path
+/// exercise the byte-order candidate lookup.
+#[test]
+fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
+    fn with_names(names: &[&str]) -> Manifest {
+        let model = manifest(b"right");
+        let file = model.files[0].clone();
+        Manifest {
+            files: names
+                .iter()
+                .map(|name| File {
+                    name: (*name).into(),
+                    ..file.clone()
+                })
+                .collect(),
+            ..model
+        }
+    }
+    for names in [
+        ["weights", "weights/model.bin"],
+        ["weights/model.bin", "weights"],
+        ["a/b", "a/b/c/d"],
+        ["a/b/c/d", "a/b"],
+        ["a.", "a./b"],
+        ["données", "données/model.bin"],
+        ["模型", "模型/文件"],
+    ] {
+        let error = with_names(&names).validate().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "model file conflicts with a directory",
+            "{names:?}"
+        );
+    }
+    // The first candidate at or after `a/` is `a/b`; a last-candidate
+    // implementation would pick `a0` and miss the conflict.
+    let error = with_names(&["a", "a/b", "a0"]).validate().unwrap_err();
+    assert_eq!(error.to_string(), "model file conflicts with a directory");
+    for names in [
+        ["a", "ab/c"],
+        ["ab/c", "a"],
+        ["x/y", "x/yz"],
+        ["a-b", "a-bc/d"],
+        ["a/b", "a/bc"],
+        // `.` sorts before `/`, so a sort-and-compare check would call these
+        // conflicts; a path prefix must end at a separator.
+        ["a", "a./b"],
+        ["x", "x./y"],
+        ["données.bin", "données"],
+    ] {
+        with_names(&names).validate().unwrap_or_else(|error| {
+            panic!("{names:?} must not conflict: {error}");
+        });
+    }
+    // A long path exercises the candidate lookup without a per-segment scan:
+    // when a is listed, a/a/.../a starts with `a/`.
+    let mut deep = String::from("a");
+    for _ in 0..1_000 {
+        deep.push_str("/a");
+    }
+    assert!(with_names(&[deep.as_str(), "a"]).validate().is_err());
+    with_names(&[deep.as_str()])
+        .validate()
+        .unwrap_or_else(|error| panic!("a long path alone must not conflict: {error}"));
+}
+
 #[test]
 fn unfinished_model_files_prevent_successful_observation() {
     let mut model = manifest(b"right");
