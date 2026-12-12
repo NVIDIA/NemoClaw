@@ -18,6 +18,7 @@ filesystem_policy:
     - /usr
     - /lib
     - /opt/hermes
+    - /opt/nemoclaw-agent-browser-runtime # agent-browser CLI behind /usr/local/bin.
     - /opt/nemoclaw-hermes-config
     - /opt/nemo-relay/plugins/switchyard
     - /proc
