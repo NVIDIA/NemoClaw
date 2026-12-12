@@ -101,6 +101,7 @@ Install the standalone archive only when neither client matches the pin.
 Use the standalone archive to preserve existing clients and gateways.
 The [general OpenShell installer](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/about/installation.mdx) also installs and starts a gateway.
 On macOS it can reinstall an existing OpenShell Homebrew formula and restart its gateway service.
+On Linux, to run a gateway for the [external example](first-deployment.md#using-an-existing-gateway-and-inference-endpoint), [start it with Docker Compose](first-deployment.md#starting-a-gateway-with-docker-compose) instead.
 
 </Warning>
 
