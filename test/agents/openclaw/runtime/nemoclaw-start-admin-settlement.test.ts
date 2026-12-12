@@ -41,10 +41,43 @@ def _nemoclaw_test_sleep(seconds): _nemoclaw_test_clock.__setitem__(0, _nemoclaw
     );
 }
 
+async function runSettlementCase(
+  stateDir: string,
+  pairedDevice: Record<string, unknown>,
+  deadlineSecs: string,
+) {
+  const tmpDir = path.dirname(stateDir);
+  const fakeOpenclaw = path.join(tmpDir, "openclaw");
+  const payload = JSON.stringify({ pending: [], paired: [pairedDevice] });
+  fs.writeFileSync(
+    fakeOpenclaw,
+    `#!/usr/bin/env bash
+set -euo pipefail
+if [ "\${1:-}" = "devices" ] && [ "\${2:-}" = "list" ]; then
+  printf '%s\n' ${JSON.stringify(payload)}
+  exit 0
+fi
+echo "unexpected: $*" >&2
+exit 2
+`,
+    { mode: 0o755 },
+  );
+  return runOpenclaw("python3", ["-c", buildAutoPairScript(tmpDir)], {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      OPENCLAW_BIN: fakeOpenclaw,
+      OPENCLAW_STATE_DIR: stateDir,
+      NEMOCLAW_AUTO_PAIR_DEADLINE_SECS: deadlineSecs,
+      NEMOCLAW_AUTO_PAIR_SLOW_INTERVAL_SECS: "0.1",
+    },
+    timeout: 10_000,
+  });
+}
+
 describe("nemoclaw-start persisted admin pairing settlement", () => {
   it("recognizes an exact admin-upgraded canonical CLI without approving it again", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-auto-pair-admin-settled-"));
-    const fakeOpenclaw = path.join(tmpDir, "openclaw");
     const stateDir = path.join(tmpDir, "state");
     const canonicalCli = createCanonicalCliFixture(stateDir);
     canonicalCli.scopes = ["operator.admin", "operator.pairing", "operator.write"];
@@ -55,33 +88,9 @@ describe("nemoclaw-start persisted admin pairing settlement", () => {
       "operator.read",
       "operator.write",
     ];
-    const settled = JSON.stringify({ pending: [], paired: [canonicalCli] });
-    fs.writeFileSync(
-      fakeOpenclaw,
-      `#!/usr/bin/env bash
-set -euo pipefail
-if [ "\${1:-}" = "devices" ] && [ "\${2:-}" = "list" ]; then
-  printf '%s\n' ${JSON.stringify(settled)}
-  exit 0
-fi
-echo "unexpected: $*" >&2
-exit 2
-`,
-      { mode: 0o755 },
-    );
 
     try {
-      const run = await runOpenclaw("python3", ["-c", buildAutoPairScript(tmpDir)], {
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          OPENCLAW_BIN: fakeOpenclaw,
-          OPENCLAW_STATE_DIR: stateDir,
-          NEMOCLAW_AUTO_PAIR_DEADLINE_SECS: "1",
-          NEMOCLAW_AUTO_PAIR_SLOW_INTERVAL_SECS: "0.1",
-        },
-        timeout: 10_000,
-      });
+      const run = await runSettlementCase(stateDir, canonicalCli, "1");
       expect(run.status, run.stderr).toBe(0);
       expect(run.stdout).toContain(
         "[auto-pair] canonical CLI baseline settled; entering slow-mode approvals=0",
@@ -91,4 +100,99 @@ exit 2
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 15_000);
+
+  it.each([
+    ["redacted baseline device without approvedScopes and with list tokens", false],
+    ["redacted admin-upgraded device without approvedScopes and with list tokens", true],
+  ])(
+    "recognizes %s (#14980)",
+    async (_label, adminScopes) => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-auto-pair-redacted-"));
+      const stateDir = path.join(tmpDir, "state");
+      const { approvedScopes: _omitted, tokens, ...rest } = createCanonicalCliFixture(stateDir);
+      const requestScopes = adminScopes
+        ? ["operator.admin", "operator.pairing", "operator.write"]
+        : ["operator.pairing", "operator.write"];
+      const tokenScopes = adminScopes
+        ? ["operator.admin", "operator.pairing", "operator.read", "operator.write"]
+        : tokens.operator.scopes;
+      const redactedCli = {
+        ...rest,
+        scopes: requestScopes,
+        tokens: [
+          {
+            role: "operator",
+            scopes: tokenScopes,
+            createdAtMs: 1_700_000_000_000,
+            rotatedAtMs: 1_700_000_000_000,
+            lastUsedAtMs: 1_700_000_000_000,
+          },
+        ],
+      };
+
+      try {
+        const run = await runSettlementCase(stateDir, redactedCli, "1");
+        expect(run.status, run.stderr).toBe(0);
+        expect(run.stdout).toContain(
+          "[auto-pair] canonical CLI baseline settled; entering slow-mode approvals=0",
+        );
+        expect(run.stdout).not.toContain("approved request=");
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+    15_000,
+  );
+
+  it.each([
+    [
+      "revoked token in redacted token list",
+      (cli: ReturnType<typeof createCanonicalCliFixture>) => {
+        const { approvedScopes: _omitted, tokens, ...rest } = cli;
+        return {
+          ...rest,
+          tokens: [
+            { role: "operator", revokedAtMs: 1_700_000_000_100, scopes: tokens.operator.scopes },
+          ],
+        };
+      },
+    ],
+    [
+      "multiple tokens in redacted token list",
+      (cli: ReturnType<typeof createCanonicalCliFixture>) => {
+        const { approvedScopes: _omitted, tokens, ...rest } = cli;
+        return {
+          ...rest,
+          tokens: [
+            { role: "operator", scopes: tokens.operator.scopes },
+            { role: "operator", scopes: tokens.operator.scopes },
+          ],
+        };
+      },
+    ],
+    [
+      "mismatched approvedScopes when still present",
+      (cli: ReturnType<typeof createCanonicalCliFixture>) => ({
+        ...cli,
+        approvedScopes: ["operator.pairing"],
+        tokens: [{ role: "operator", scopes: cli.tokens.operator.scopes }],
+      }),
+    ],
+  ])(
+    "does not settle redacted record with %s (#14980)",
+    async (_label, buildDevice) => {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-auto-pair-redacted-reject-"));
+      const stateDir = path.join(tmpDir, "state");
+      const device = buildDevice(createCanonicalCliFixture(stateDir));
+
+      try {
+        const run = await runSettlementCase(stateDir, device, "0.5");
+        expect(run.status, run.stderr).toBe(0);
+        expect(run.stdout).not.toContain("canonical CLI baseline settled");
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+      }
+    },
+    15_000,
+  );
 });
