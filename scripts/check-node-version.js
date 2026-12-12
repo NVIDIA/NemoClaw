@@ -48,7 +48,10 @@ const currentMajor = parseInt(currentMatch[1], 10);
 const currentMinor = parseInt(currentMatch[2], 10);
 const currentPatch = parseInt(currentMatch[3], 10);
 
+const prerelease = /^\d+\.\d+\.\d+-/.test(current);
+
 const tooOld =
+  prerelease ||
   currentMajor < minMajor ||
   (currentMajor === minMajor && currentMinor < minMinor) ||
   (currentMajor === minMajor && currentMinor === minMinor && currentPatch < minPatch);
@@ -59,6 +62,10 @@ if (tooOld) {
     `  NemoClaw requires Node ${minMajor}.${minMinor}.${minPatch} or newer. Detected Node ${current}.`,
   );
   console.error("");
+  if (prerelease) {
+    console.error("  Prerelease and nightly builds are not supported. Install a stable release.");
+    console.error("");
+  }
   console.error("  Upgrade Node, then re-run `npm install`. For example, with nvm:");
   console.error(`    nvm install ${minMajor} && nvm use ${minMajor}`);
   console.error("");
