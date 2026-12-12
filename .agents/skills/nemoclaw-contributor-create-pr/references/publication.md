@@ -73,9 +73,12 @@ Apply these steps before every branch publication:
    PR identity and source branch, and require both its `headRefOid` and the remote branch to equal the
    local publication SHA. Classify an unchanged prior branch and PR state separately. Treat every
    other combination, including a missing, closed, replaced, or mismatched PR, as unknown.
-6. Continue only from the expected-commit classification. From unchanged prior state, stop, report
-   the observed branch and PR SHAs, and do not retry the push in this invocation. Stop without
-   retrying from an unknown state.
+6. Continue only from the expected-commit classification. From unchanged prior state, record the
+   observed branch and PR SHAs and diagnose the failure. For a confirmed transient failure, the
+   shared bounded retry policy permits one automatic push retry without renewed approval. Record
+   its intent and repeat every guard above before retrying. Do not retry an access denial, policy
+   rejection, failed validation, active equivalent push, or unknown state. If the retry fails,
+   preserve the observations and investigate or report the blocker.
 7. Read GitHub verification for every published commit. Continue only when every commit is
    `Verified`.
 
@@ -91,22 +94,23 @@ Use a Conventional Commit title: `<type>(<scope>): <description>`. Allowed types
 
 ### Trusted template
 
-Read the diff from the canonical comparison ref:
+Use `nemoclaw_comparison_ref` verified by the [validation procedure](validation.md#branch-state).
+It selects the supplied PR base or the local `v0` default. Read the diff from that canonical comparison ref:
 
 ```bash
-git diff origin/main...HEAD
+git diff "${nemoclaw_comparison_ref}...HEAD"
 ```
 
 Read the pull request template from the canonical comparison ref:
 
 ```bash
-git show origin/main:.github/PULL_REQUEST_TEMPLATE.md
+git show "${nemoclaw_comparison_ref}:.github/PULL_REQUEST_TEMPLATE.md"
 ```
 
 Read the contributor sensitive-path policy from the same canonical comparison ref:
 
 ```bash
-git show origin/main:.agents/skills/nemoclaw-maintainer-day/RISKY-AREAS.md
+git show "${nemoclaw_comparison_ref}:.agents/skills/nemoclaw-maintainer-day/RISKY-AREAS.md"
 ```
 
 Use only the `Contributor PR sensitive paths` patterns from that canonical content to classify the

@@ -22,7 +22,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
   push:
-    branches: [main]
+    branches: [main, v0]
   schedule:
     # Weekly fallback in case upstream changes between PRs
     - cron: "30 9 * * 1"
@@ -66,6 +66,7 @@ jobs:
             '9daa989354dcdf3756165337877bf659d9d27dc6' || github.event.pull_request.base.sha }}
           path: .trusted-installer-hash
           persist-credentials: false
+          # Keep legacy import paths for trusted checkouts of pre-removal bases.
           sparse-checkout: |
             .github/actions/ci-installer-hash-check
             scripts/check-installer-hash.sh
@@ -74,6 +75,7 @@ jobs:
             ci/openshell-upgrade-trust.json
             tools/e2e/candidate-openshell-trust.mts
             tools/e2e/candidate-upgrade-admission.mts
+            tools/e2e/candidate-review-scope.mts
             tools/e2e/base-image-publication.mts
           sparse-checkout-cone-mode: false
 
@@ -84,7 +86,7 @@ jobs:
 
       - name: Install immutable reviewed npm
         if: github.event_name == 'pull_request'
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Install trusted-event reviewed npm
         if: github.event_name != 'pull_request'

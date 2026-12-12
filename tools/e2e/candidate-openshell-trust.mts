@@ -9,7 +9,7 @@ import {
   validateInstallerSources,
 } from "../../scripts/checks/extract-installer-pins.mts";
 import {
-  readApprovedCandidateUpgrade,
+  readCandidateUpgrade,
   readCandidateUpgradeSource,
   type CandidateUpgradeIdentity,
   type UpgradeRequest,
@@ -80,12 +80,12 @@ function candidateRegistrySource(root: string): string | undefined {
   return readInstallerInput(path, "candidate OpenShell registry");
 }
 
-/** Read the approved manifest and its consumers from the same immutable commit, without execution. */
+/** Read the candidate manifest and its consumers from the same immutable commit, without execution. */
 export async function reviewedCandidateOpenShellTrust(
   identity: CandidateUpgradeIdentity,
   request: UpgradeRequest,
 ) {
-  const admission = await readApprovedCandidateUpgrade(
+  const admission = await readCandidateUpgrade(
     identity,
     [...Object.values(CANDIDATE_OPENSHELL_SOURCES), CANDIDATE_OPENSHELL_TRUST_PATH],
     request,
@@ -106,12 +106,10 @@ export async function reviewedCandidateOpenShellTrust(
     sources,
     releases,
     selected,
-    reviewer: admission.reviewer,
-    commentId: admission.commentId,
   };
 }
 
-/** Older candidate data needs no new approval when trusted history already covers it. */
+/** Reuse candidate data when trusted history already covers it. */
 export function registryCoveredByTrusted(
   candidate: OpenShellTrustRegistry,
   trusted: OpenShellTrustRegistry,
@@ -124,7 +122,7 @@ export function registryCoveredByTrusted(
   }
 }
 
-/** Verify base-covered trust without a new approval; new trust must pass live admission. */
+/** Verify base-covered trust locally; new trust must pass live PR identity checks. */
 export async function verifyCandidateInstallerTrust(
   root: string,
   identity: CandidateUpgradeIdentity,
@@ -147,12 +145,12 @@ export async function verifyCandidateInstallerTrust(
   }
   const approved = await reviewedCandidateOpenShellTrust(identity, request);
   if (registrySource !== approved.registrySource)
-    throw new Error("Candidate registry differs from the approved commit");
+    throw new Error("Candidate registry differs from the captured commit");
   assertCandidateInstallerCheckout(root, approved.sources);
   return approved.selected;
 }
 
-/** Refuse a green hash check for bytes other than the independently approved commit. */
+/** Refuse a green hash check for bytes other than the captured candidate commit. */
 export function assertCandidateInstallerCheckout(
   root: string,
   sources: Record<keyof typeof CANDIDATE_OPENSHELL_SOURCES, string>,
@@ -161,13 +159,13 @@ export function assertCandidateInstallerCheckout(
     throw new Error("Candidate verification requires an absolute checkout root");
   for (const [key, path] of Object.entries(CANDIDATE_OPENSHELL_SOURCES)) {
     if (readInstallerInput(join(root, path), path) !== sources[key as keyof typeof sources]) {
-      throw new Error(`Candidate checkout differs from the approved commit: ${path}`);
+      throw new Error(`Candidate checkout differs from the captured commit: ${path}`);
     }
   }
 }
 
 // This command emits inert records only. The shell check still fetches and hashes
-// upstream assets; it never executes the approved candidate installer.
+// upstream assets; it never executes the candidate installer.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.length !== 2 || !process.env.GITHUB_TOKEN)
     throw new Error("Candidate installer verification requires authenticated GitHub access");

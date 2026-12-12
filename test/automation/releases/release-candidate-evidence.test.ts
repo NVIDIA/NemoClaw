@@ -45,6 +45,8 @@ const planReadBlock = bashBlockContaining(evidence, 'PLAN_FIELDS="$EVIDENCE_DIR/
 const releaseEntryBlock = bashBlockUnder(evidence, "## Release Entry and Documentation Coverage");
 const docsPrSelectionBlock = bashBlockContaining(evidence, 'SELECTED_DOCS_PR="$EVIDENCE_DIR');
 const docsPrReadBlock = bashBlockContaining(evidence, 'DOCS_PR_COMMITS="$EVIDENCE_DIR');
+const openDocsPrReadBlock = bashBlockContaining(evidence, 'OPEN_DOCS_PRS="$EVIDENCE_DIR');
+const mergedDocsPrReadBlock = bashBlockContaining(evidence, 'MERGED_DOCS_PRS="$EVIDENCE_DIR');
 const temporaryDirectories: string[] = [];
 
 const shellHelpers = String.raw`
@@ -151,6 +153,7 @@ function docsCandidate(number: number, mergeSha: string): Record<string, unknown
 function runDocsPrSelection(
   selection: ReturnType<typeof selectionFixture>,
   candidates: readonly Record<string, unknown>[],
+  branch = "v0",
 ): ReturnType<typeof spawnSync> {
   const { input, previousTagSha } = selection;
   fs.writeFileSync(
@@ -178,8 +181,7 @@ esac
 `,
     { mode: 0o755 },
   );
-  const commitMessage =
-    "docs: catch up after main\n\nSigned-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>";
+  const commitMessage = `docs: catch up after ${branch}\n\nSigned-off-by: github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>`;
   return spawnSync("bash", ["-c", `${shellHelpers}\n${docsPrSelectionBlock}\n${docsPrReadBlock}`], {
     cwd: input.root,
     encoding: "utf8",
@@ -369,6 +371,20 @@ describe("release candidate evidence commands", () => {
     ).toBe(String(42).padStart(40, "0"));
   });
 
+  it("derives coverage from a managed draft written before the v0 cutover", () => {
+    const selection = selectionFixture();
+    const result = runDocsPrSelection(
+      selection,
+      [docsCandidate(42, selection.ancestorMergeSha)],
+      "main",
+    );
+
+    expect(result.status, String(result.stderr)).toBe(0);
+    expect(
+      fs.readFileSync(path.join(selection.input.evidenceDir, "docs-coverage-sha"), "utf8").trim(),
+    ).toBe(selection.previousTagSha);
+  });
+
   it("records None and skips selected-PR reads when there are no candidates", () => {
     const selection = selectionFixture();
     const result = runDocsPrSelection(selection, []);
@@ -405,5 +421,65 @@ describe("release candidate evidence commands", () => {
     expect(fs.readFileSync(path.join(selection.input.evidenceDir, "gh-calls.txt"), "utf8")).toBe(
       "",
     );
+  });
+
+  it("reads managed documentation PRs into v0 and from before the cutover", () => {
+    const input = fixture({ "docs/changelog/2026-08-17.mdx": "# Releases\n" });
+    const bin = path.join(input.root, "bin");
+    fs.mkdirSync(bin);
+    const callLog = path.join(input.evidenceDir, "gh-calls.txt");
+    fs.writeFileSync(
+      path.join(bin, "gh"),
+      String.raw`#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$GH_CALL_LOG"
+case "$*" in
+  *"--state open --base v0 "*) printf '%s\n' "$GH_OPEN_V0" ;;
+  *"--state merged --base v0 "*) printf '%s\n' "$GH_MERGED_V0" ;;
+  *"--state merged --base main "*) printf '%s\n' "$GH_MERGED_MAIN" ;;
+  *) exit 99 ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const managed = (number: number) => ({
+      ...docsCandidate(number, String(number).padStart(40, "a")),
+      isDraft: true,
+    });
+    const unmanaged = { ...managed(44), headRefName: "feature/docs" };
+
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        `${shellHelpers}\nDOCS_PREFIX='automation/post-merge-docs-'\n${openDocsPrReadBlock}\n${mergedDocsPrReadBlock}`,
+      ],
+      {
+        cwd: input.root,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          EVIDENCE_DIR: input.evidenceDir,
+          GH_CALL_LOG: callLog,
+          GH_MERGED_MAIN: JSON.stringify([managed(41)]),
+          GH_MERGED_V0: JSON.stringify([managed(42), unmanaged]),
+          GH_OPEN_V0: JSON.stringify([managed(43)]),
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+        },
+      },
+    );
+
+    expect(result.status, String(result.stderr)).toBe(0);
+    const open = JSON.parse(
+      fs.readFileSync(path.join(input.evidenceDir, "open-managed-docs-prs.json"), "utf8"),
+    ) as { number: number }[];
+    expect(open.map(({ number }) => number)).toEqual([43]);
+    const merged = fs
+      .readFileSync(path.join(input.evidenceDir, "managed-docs-pr-candidates.jsonl"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => (JSON.parse(line) as { number: number }).number)
+      .sort();
+    expect(merged).toEqual([41, 42]);
   });
 });

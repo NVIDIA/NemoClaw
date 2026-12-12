@@ -10,6 +10,10 @@ import {
   checkpointGatewayAuthority,
   gatewayOwnerFromCheckpoint,
 } from "../../onboard/gateway-authority-checkpoint";
+import {
+  type RetainedRebuildRecovery,
+  retainedRebuildRecoveryRemediation,
+} from "../../domain/maintenance/orphan-detection";
 import { describeGatewayOwnerForError, sameGatewayOwner } from "../../onboard/gateway-ownership";
 import {
   GatewayAuthorityError,
@@ -394,6 +398,49 @@ export function findRebuildRecoveryBackup(
     if (recoveryRecordMatches(record, input, manifest)) return candidate;
   }
   return null;
+}
+
+/**
+ * Classify what an interrupted rebuild of this sandbox kept (#14323):
+ * `resumable` when `rebuild --yes` can recreate it from a journal-bound backup,
+ * `none` when no such recovery exists, and `unverified` when recovery state
+ * exists but cannot be read or validated. Advisory only: rebuild revalidates
+ * the journal, backup, and live state.
+ */
+export function classifyRetainedRebuildRecovery(sandboxName: string): RetainedRebuildRecovery {
+  try {
+    const transaction = onboardSession.loadRebuildSession(sandboxName)?.checkpoint?.sandboxRecreate;
+    const registryEntry = registry.getSandbox(sandboxName);
+    if (transaction?.sandboxName !== sandboxName || !registryEntry) return { kind: "none" };
+    // Use rebuild's own lookup. Backups and this journal are written under the
+    // invoking CLI's state root (NEMOCLAW_GATEWAY_PORT), not the journaled
+    // gateway's port, so a port-specific search would miss them.
+    const identity = { sandboxName, agentName: registryEntry.agent, transactionId: transaction.id };
+    const backup = findRebuildRecoveryBackup(identity);
+    if (!backup) return { kind: "none" };
+    // A replacement that was already accepted leaves only cleanup for rebuild;
+    // it does not recreate the sandbox from this backup.
+    const cleanupOnly =
+      isRebuildRecoveryCleanupOnly({ ...identity, backupManifest: backup }) ||
+      backup.rebuildPolicyHandoff?.retired === true ||
+      backup.rebuildMcpHandoff?.retired === true;
+    return { kind: cleanupOnly ? "none" : "resumable" };
+  } catch (error) {
+    // An unreadable or invalid marker is not proof that nothing was kept.
+    return { kind: "unverified", detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/** Remediation line for a missing sandbox's retained rebuild recovery, if any (#14323). */
+export function retainedRebuildRecoveryGuidance(
+  cliName: string,
+  sandboxName: string,
+): string | null {
+  return retainedRebuildRecoveryRemediation(
+    cliName,
+    sandboxName,
+    classifyRetainedRebuildRecovery(sandboxName),
+  );
 }
 
 /** Retire the bounded recovery record after restore and post-restore succeed. */
@@ -859,7 +906,9 @@ export function openRebuildRecreateJournal(
           `Cannot continue sandbox '${target.sandboxName}' replacement: OpenShell still reports the journaled source after delete.`,
         );
       }
-      advance("deleted");
+      // A replacement whose earlier create failed is already past deletion
+      // (#14323); confirming absence must not move its journal backward.
+      if (!sandboxRecreatePhaseReached(phase, "deleted")) advance("deleted");
     },
     completeAcceptedTarget: () => {
       if (!acceptedTarget) {

@@ -49,9 +49,9 @@ jobs:
       - &dockerhub-auth
         name: Authenticate to Docker Hub
         env:
-          DOCKERHUB_AUTH_REQUIRED: ${{ github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
-          DOCKERHUB_USERNAME: ${{ github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DOCKERHUB_USERNAME || '' }}
-          DOCKERHUB_TOKEN: ${{ github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DOCKERHUB_TOKEN || '' }}
+          DOCKERHUB_AUTH_REQUIRED: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && '1' || '0' }}
+          DOCKERHUB_USERNAME: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DOCKERHUB_USERNAME || '' }}
+          DOCKERHUB_TOKEN: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.DOCKERHUB_TOKEN || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -307,6 +307,14 @@ jobs:
           npx vitest run --project e2e-live \
             test/e2e/live/hermes-root-entrypoint-smoke.test.ts \
             --silent=false --reporter=default
+
+      - name: Verify Hermes managed policy source cleanup
+        timeout-minutes: 2
+        env:
+          NEMOCLAW_HERMES_TEST_IMAGE: nemoclaw-hermes-production
+        run: |
+          npx --no-install vitest run --project package-contract \
+            test/package-contract/onboard/hermes-policy-cleanup.test.ts
 
       - name: Upload Hermes root entrypoint smoke artifacts
         if: always()

@@ -81,6 +81,20 @@ describe("E2E operations workflow", testTimeoutOptions(15_000), () => {
       "live E2E must upload cold-onboard performance evidence",
     );
   });
+  it.each(["live", "hermes-e2e"])(
+    "requires the pinned v1 protoc wherever %s sets up the pinned v1 toolchain (#14580)",
+    (job) => {
+      const workflow = readE2eOperationsWorkflow();
+      const steps = workflow.jobs[job]!.steps!;
+      workflow.jobs[job]!.steps = steps.filter(
+        (step) => step.name !== "Set up the pinned v1 protoc",
+      );
+
+      expect(validateE2eOperationsWorkflow(workflow)).toContain(
+        `${job} must install the pinned v1 protoc after the pinned v1 toolchain`,
+      );
+    },
+  );
   it("requires automatic config export evidence in retained live artifacts (#11485)", () => {
     const workflow = readE2eOperationsWorkflow();
     const upload = workflow.jobs.live.steps!.find((step) => step.name === "Upload E2E artifacts")!;
@@ -529,7 +543,7 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
       "Organization",
       "head",
       0,
-      "nvidia_owned=true\n",
+      "base_ref=main\nnvidia_owned=true\n",
     ],
     ["NVIDIA sibling repository", "NVIDIA/Other", "NVIDIA", "Organization", "head", 1, ""],
     ["external organization", "contributor/NemoClaw", "contributor", "Organization", "head", 1, ""],
@@ -579,7 +593,6 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
           encoding: "utf8",
           env: {
             ...process.env,
-            ALLOW_JETSON_DISPATCH: "false",
             TARGETS: "",
             BASE_SHA: baseSha,
             CHECKOUT_REPOSITORY: revision === "base" ? "NVIDIA/NemoClaw" : sourceRepository,
@@ -712,23 +725,6 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
       0,
       "",
     ],
-    ...([["Jetson", "jetson-nvmap-gpu"]] as const).flatMap(([name, selector]) =>
-      (["job", "target"] as const).map(
-        (channel) =>
-          [
-            `an exact-base ${name} ${channel}`,
-            "NVIDIA/NemoClaw",
-            "b",
-            "b",
-            "c",
-            "refs/heads/main",
-            channel === "job" ? selector : "",
-            channel === "target" ? selector : "",
-            1,
-            "::error::exact-base E2E cannot select dedicated hardware jobs\n",
-          ] as const,
-      ),
-    ),
   ] as const)(
     "handles manual PR authentication for %s",
     (
@@ -762,7 +758,6 @@ const interpolatedNeeds = \${{   toJSON ( needs )   }};
           encoding: "utf8",
           env: {
             ...process.env,
-            ALLOW_JETSON_DISPATCH: "false",
             BASE_SHA: requestedBaseCharacter.repeat(40),
             CHECKOUT_REPOSITORY: requestedRepository,
             CHECKOUT_SHA: requestedHeadCharacter.repeat(40),

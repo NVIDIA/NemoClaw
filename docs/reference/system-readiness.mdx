@@ -220,7 +220,7 @@ The legacy path requires the trusted FastOS marker and NVIDIA display-class PCI 
 `/etc/fastos-release` must be a regular file of 1 through 4,096 bytes that is owned by UID and GID 0, is not a symbolic link, grants no group or world write access, contains no NUL or carriage-return byte, and contains exactly one `NAME="N1x FASTOS"` line.
 NemoClaw parses the marker as inert text and does not pin its `VERSION` value.
 A display-class PCI device must report NVIDIA vendor ID `0x10de`.
-If `/etc/fastos-release` is absent, a display device recognized by the [N1x PCI policy](https://github.com/NVIDIA/NemoClaw/blob/main/bin/lib/n1x-pci-policy.json) can qualify an inferred N1x identity.
+If `/etc/fastos-release` is absent, a display device recognized by the [N1x PCI policy](https://github.com/NVIDIA/NemoClaw/blob/v0/bin/lib/n1x-pci-policy.json) can qualify an inferred N1x identity.
 The policy distinguishes documented variants from QA-observed prototype IDs.
 Existing invalid, linked, or unreadable markers do not enable this inference.
 [QA confirmation](https://github.com/NVIDIA/NemoClaw/issues/12737#issuecomment-6130441611) at commit `caf6f19` reported that Deferred Express was offered and onboarding completed on one Concept ISO 1.0.2 host with prototype PCI device `2e2a`.
@@ -343,14 +343,14 @@ Fresh onboarding and authoritative rebuilds use this order:
 
 1. Resolve and validate gateway authority.
 2. Collect canonical host and gateway facts and reject blocking findings or unknown required capabilities.
-3. On a resumed agent change, retain the old router and durable provider state until the full preflight phase succeeds; only then stop the old router and commit the projected agent state.
+3. On a resumed agent change, retain durable provider state until the full preflight phase succeeds; only then commit the projected agent state. Legacy Model Router sessions are rejected before the transition and retain their cleanup metadata.
 4. Apply only an explicitly permitted host remediation, if required, and replace the earlier observations.
 5. Run a bounded WSL GPU proof when required, then revalidate live host and gateway facts.
 6. Validate the effective GPU configuration before Docker bridge and container DNS probes that can start a short-lived container.
 7. Install or upgrade OpenShell when required. A successful install can change gateway authority only from managed `standalone` to `packaged-service`. NemoClaw records that transition before later effects.
 8. Revalidate gateway authority immediately before gateway selection, recovery, reconciliation, or other lifecycle effects.
 
-The readiness gate runs before model-router cleanup, provider selection, credential registration, policy changes, image builds, or sandbox lifecycle effects.
+The readiness gate runs before provider selection, credential registration, policy changes, image builds, or sandbox lifecycle effects.
 Host and gateway observations have a 30-second reuse window that starts when collection finishes.
 The readiness gate does not reject a collection for the time its own probes take.
 The `gateway.owner` evidence records the gateway collection duration as `collectionMs`.

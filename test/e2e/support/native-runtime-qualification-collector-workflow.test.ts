@@ -67,9 +67,13 @@ function namedStep(name: string): WorkflowStep {
 }
 
 describe("native runtime qualification collector workflow", () => {
+  // source-shape-contract: security -- The collector must restrict evidence acquisition to trusted branches without candidate execution or broader token permissions.
   it("is a dispatch-only trusted-main collector with least-privilege permissions", () => {
-    const parsed = workflow();
-    const job = collectorJob();
+    const parsed = readYaml<CollectorWorkflow>(
+      ".github/workflows/native-runtime-qualification-collector.yaml",
+    );
+    const job = parsed.jobs["collect-protected-evidence"];
+    expect(job).toBeDefined();
 
     expect(Object.keys(parsed.on)).toEqual(["workflow_dispatch"]);
     expect(Object.keys(parsed.on.workflow_dispatch.inputs).sort()).toEqual([
@@ -87,11 +91,11 @@ describe("native runtime qualification collector workflow", () => {
       contents: "read",
       "pull-requests": "read",
     });
-    expect(job.if).toBe(
-      "github.repository == 'NVIDIA/NemoClaw' && github.ref == 'refs/heads/main'",
+    expect(job!.if).toBe(
+      "github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')",
     );
-    expect(job["runs-on"]).toBe("ubuntu-24.04");
-    expect(job["timeout-minutes"]).toBe(10);
+    expect(job!["runs-on"]).toBe("ubuntu-24.04");
+    expect(job!["timeout-minutes"]).toBe(10);
     expect(
       readRepoText(".github/workflows/native-runtime-qualification-collector.yaml"),
     ).not.toMatch(/\$\{\{\s*secrets\./u);
@@ -117,6 +121,13 @@ describe("native runtime qualification collector workflow", () => {
         "ci/reviewed-npm-audit.json",
         "scripts/lib/npm-diagnostics.sh",
         "scripts/lib/reviewed-npm-audit.mts",
+        "scripts/patch-bundled-npm-tar.mts",
+        "scripts/lib/bundled-npm-package.mts",
+        "scripts/lib/patch-npm-archive-ingress.mts",
+        "scripts/lib/managed-archive.mts",
+        "scripts/lib/managed-tar8.mts",
+        "scripts/lib/npm-tar8-migration.mts",
+        "scripts/lib/validate-managed-archive.py",
         ...localImportClosure(COLLECTOR_ENTRYPOINT),
       ].sort(),
     );

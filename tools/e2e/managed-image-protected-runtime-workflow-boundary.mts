@@ -14,14 +14,14 @@ type WorkflowStep = WorkflowRecord & {
 
 const JOB_ID = "managed-image-protected-runtime";
 const SELECTOR =
-  "${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && needs['base-image-publication'].result == 'success' && needs['generate-matrix'].result == 'success' && needs['managed-image-multiarch-startup'].result == 'success' && needs['package-openshell-sdk'].result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'managed-image-protected-runtime') }}";
+  "${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && needs['base-image-publication'].result == 'success' && needs['generate-matrix'].result == 'success' && needs['managed-image-multiarch-startup'].result == 'success' && needs['package-openshell-sdk'].result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'managed-image-protected-runtime') }}";
 const ACTIVATION_PATH = "ci/protected-managed-image-runtime-activation-v1.json";
 const LIVE_TEST_PATH = "test/e2e/live/managed-image-protected-runtime.test.ts";
 const REGISTRY_IMAGE =
   "docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373";
 const REVIEWED_HERMES_PLATFORM_ACTION = "./.github/actions/resolve-reviewed-hermes-platform";
 const GUARDED_NVIDIA_API_KEY =
-  "${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}";
+  "${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.NVIDIA_API_KEY || '' }}";
 
 // Keep lane-specific trust assertions explicit: the multiarch lane executes
 // candidate code directly, while this GPU lane keeps secrets in trusted code
@@ -254,7 +254,7 @@ export function validateManagedImageProtectedRuntimeWorkflow(workflow: WorkflowR
   const prepare = requireStep(errors, workflowSteps, "Prepare E2E workspace");
   if (
     prepare?.uses !==
-    "NVIDIA/NemoClaw/.github/actions/prepare-e2e@e7e587da7c6c2c48aa112533c7eaeb549e40a351"
+    "NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c"
   ) {
     errors.push(`${JOB_ID} must pin the trusted E2E preparation action`);
   }
@@ -285,15 +285,15 @@ export function validateManagedImageProtectedRuntimeWorkflow(workflow: WorkflowR
     jobEnv.GH_TOKEN !== undefined ||
     workflowSteps.some(
       (step) =>
-        ![projection, verifyBeforeUse, verify, restore].includes(step) &&
+        ![projection, verifyBeforeUse, verify].includes(step) &&
         (record(step.env).GITHUB_TOKEN !== undefined || record(step.env).GH_TOKEN !== undefined),
     )
   )
     errors.push(`${JOB_ID} must expose GitHub credentials only to candidate admission operations`);
   if (verifyBeforeUse?.if !== undefined || verify?.if !== undefined)
     errors.push(`${JOB_ID} must not skip OpenShell verification`);
-  if (restore?.if !== "${{ always() && steps.openshell-projection.outcome == 'success' }}") {
-    errors.push(`${JOB_ID} must restore sources after a successful OpenShell projection`);
+  if (restore?.if !== "${{ always() }}") {
+    errors.push(`${JOB_ID} must always reconcile a recorded OpenShell projection`);
   }
   for (const [step, operation, output] of [
     [projection, "prepare", "openshell-projection.json"],
@@ -301,11 +301,25 @@ export function validateManagedImageProtectedRuntimeWorkflow(workflow: WorkflowR
     [verify, "verify", "openshell-projection-verified.json"],
     [restore, "restore", "openshell-projection-restored.json"],
   ] as const) {
-    const expected = `set -euo pipefail\nnode tools/e2e/protected-openshell-workspace.mts ${operation} > "$E2E_ARTIFACT_DIR/${output}"\n`;
+    const expected =
+      operation === "restore"
+        ? [
+            "set -euo pipefail",
+            'receipt="$GITHUB_WORKSPACE/.git/nemoclaw-openshell-projection.json"',
+            'if [[ "${PROJECTION_OUTCOME:-}" == success || -e "$receipt" || -L "$receipt" ]]; then',
+            `  node tools/e2e/protected-openshell-workspace.mts restore > "$E2E_ARTIFACT_DIR/${output}"`,
+            "fi",
+            "",
+          ].join("\n")
+        : `set -euo pipefail\nnode tools/e2e/protected-openshell-workspace.mts ${operation} > "$E2E_ARTIFACT_DIR/${output}"\n`;
+    const expectedEnv =
+      operation === "restore"
+        ? { PROJECTION_OUTCOME: "${{ steps.openshell-projection.outcome }}" }
+        : admissionEnv;
     if (
       step?.run !== expected ||
       step?.shell !== "bash" ||
-      !isDeepStrictEqual(step?.env, admissionEnv) ||
+      !isDeepStrictEqual(step?.env, expectedEnv) ||
       step?.["continue-on-error"] !== undefined
     ) {
       errors.push(`${JOB_ID} must use the reviewed OpenShell ${operation} operation`);

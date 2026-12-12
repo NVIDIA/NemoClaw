@@ -41,8 +41,7 @@ const PLANNER_CLI = path.join(REPO_ROOT, "tools", "e2e", "workflow-plan.mts");
 const PLANNER_CLI_PREFIX = ["--import", "tsx", PLANNER_CLI];
 const PLANNER_COMPILE_CACHE = mkdtempSync(path.join(tmpdir(), "nemoclaw-workflow-plan-cache-"));
 
-// Each case owns its output files; bound child-process overlap on CI and retain
-// the child-process timeout under aggregate runner load.
+// Each case owns its output files; bound CI overlap and retain the child-process timeout.
 vi.setConfig({ maxConcurrency: 4, testTimeout: 35_000 });
 afterAll(() => rmSync(PLANNER_COMPILE_CACHE, { force: true, recursive: true }));
 
@@ -155,7 +154,7 @@ describe("E2E workflow plan", () => {
       "ubuntu-repo-cloud-openclaw",
     ]);
     expect(plan.testMatrix).toEqual([]);
-    expect(catalogueIds).toHaveLength(49);
+    expect(catalogueIds).toHaveLength(48);
     expect(catalogueIds).not.toEqual(
       expect.arrayContaining([
         "bootstrap-install-smoke",
@@ -668,7 +667,7 @@ describe("E2E workflow plan", () => {
     );
 
     expect(plan.catalogueMatrices.standard.map((row) => row.id)).toEqual(["gpu-e2e"]);
-    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard", "jetson-nvmap-gpu"]);
+    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard"]);
   });
 
   it("focuses readiness helper changes on inference routing", () => {
@@ -676,7 +675,7 @@ describe("E2E workflow plan", () => {
     const plan = buildE2eWorkflowPlan({}, { changedFiles: [file] });
     expect(plan.catalogueMatrices.standard.map((row) => row.id)).toEqual(["inference-routing"]);
     expect(plan.matrix).toEqual([]);
-    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard", "jetson-nvmap-gpu"]);
+    expect(selectedWorkflowJobs(plan)).toEqual(["catalogue-standard"]);
   });
 
   it.each<[string, string[]]>([
@@ -770,13 +769,14 @@ describe("E2E workflow plan", () => {
     "src/lib/actions/maintenance.ts",
     "src/lib/actions/sandbox/forward-recovery.ts",
     "src/lib/actions/upgrade-sandboxes.ts",
-  ])("selects both gateway-upgrade fixtures when %s changes", (changedFile) => {
+  ])("selects all reviewed gateway-upgrade fixtures when %s changes", (changedFile) => {
     expect(catalogueTargetsForChangedFiles([changedFile]).map((target) => target.id)).toEqual([
       ...(changedFile === "scripts/install.sh"
         ? ["deferred-onboarding-hermes", "deferred-onboarding-langchain-deepagents-code"]
         : []),
       "openshell-gateway-upgrade-v0-0-89-x86-64",
       "openshell-gateway-upgrade-v0-0-123-x86-64",
+      "openshell-gateway-upgrade-v0-0-141-x86-64",
     ]);
   });
 
@@ -907,8 +907,8 @@ describe("E2E workflow plan", () => {
     "src/lib/onboard/model-router-process.ts",
     "src/lib/onboard/model-router.ts",
     "test/e2e/live/model-router-provider-routed-inference-helpers.ts",
-  ])("selects the Model Router target when %s changes", (changedFile) => {
-    expect(catalogueTargetsForChangedFiles([changedFile]).map((target) => target.id)).toContain(
+  ])("does not select the retired Model Router target when %s changes", (changedFile) => {
+    expect(catalogueTargetsForChangedFiles([changedFile]).map((target) => target.id)).not.toContain(
       "model-router-provider-routed-inference",
     );
   });
@@ -940,10 +940,10 @@ describe("E2E workflow plan", () => {
     expect(plan.catalogueMatrices["nvidia-inference"].map((row) => row.id)).toEqual([canonicalId]);
   });
 
-  it("selects the Jetson test when no other E2E job owns a changed file (#8142)", () => {
+  it("selects no jobs when no E2E job owns a changed file", () => {
     const plan = buildE2eWorkflowPlan({}, { changedFiles: ["docs/index.yml"] });
 
-    expect(selectedWorkflowJobs(plan)).toEqual(["jetson-nvmap-gpu"]);
+    expect(selectedWorkflowJobs(plan)).toEqual([]);
     expect(Object.values(plan.catalogueMatrices).flat()).toEqual([]);
     expect(plan.matrix).toEqual([]);
     expect(plan.testMatrix).toEqual([]);
@@ -958,14 +958,7 @@ describe("E2E workflow plan", () => {
     const plan = buildE2eWorkflowPlan({}, { changedFiles: [changedFile] });
     const fullPlan = buildE2eWorkflowPlan();
 
-    expect(plan).toEqual({
-      ...fullPlan,
-      selectedJobs: [...fullPlan.selectedJobs, "jetson-nvmap-gpu"],
-      runtimeProvidersByJob: {
-        ...fullPlan.runtimeProvidersByJob,
-        "jetson-nvmap-gpu": ["none"],
-      },
-    });
+    expect(plan).toEqual(fullPlan);
   });
 
   it("selects catalogue targets without unrelated jobs when their profile changes", () => {
@@ -977,7 +970,7 @@ describe("E2E workflow plan", () => {
     expect(Object.values(plan.catalogueMatrices).flat()).toHaveLength(
       E2E_TARGET_CATALOGUE.filter((target) => target.profile !== "hosted-inference").length,
     );
-    expect(plan.selectedJobs).toEqual(["jetson-nvmap-gpu"]);
+    expect(plan.selectedJobs).toEqual([]);
     expect(plan.matrix).toEqual([]);
     expect(plan.testMatrix).toEqual([]);
   });
@@ -1131,33 +1124,10 @@ describe("E2E workflow plan", () => {
     expect(plan.testMatrix.map((row) => row.id)).toEqual([testId]);
   });
 
-  it.each(["definitely-unknown-e2e-job", "constructor"])(
+  it.each(["definitely-unknown-e2e-job", "constructor", "model-router-provider-routed-inference"])(
     "rejects unknown job %s without consulting inherited alias properties",
     (job) => {
       expect(() => buildE2eWorkflowPlan({ jobs: job })).toThrow(`Unknown E2E test ID: ${job}`);
-    },
-  );
-
-  it.each(["jobs", "targets"] as const)(
-    "emits an empty shared plan for the Jetson dispatch %s selector (#8142)",
-    (selector) => {
-      expect(buildE2eWorkflowPlan({ [selector]: "jetson-nvmap-gpu" })).toEqual({
-        gatewayRuntimes: ["docker"],
-        matrix: [],
-        testMatrix: [],
-        catalogueMatrices: {
-          standard: [],
-          "nvidia-api": [],
-          "nvidia-inference": [],
-          "hosted-inference": [],
-          "github-read": [],
-        },
-        coverageMatrix: [],
-        selectedJobs: ["jetson-nvmap-gpu"],
-        runtimeProvidersByJob: { "jetson-nvmap-gpu": ["none"] },
-        hermesSelected: false,
-        explicitOnlyJobs: readFreeStandingJobsInventory().explicitOnlyJobs,
-      });
     },
   );
 
@@ -1409,7 +1379,7 @@ describe("E2E workflow plan", () => {
     expect(complete.stdout).toContain(
       "| `channels-add-remove / default-docker` | openclaw | Messaging: adds and removes Telegram configuration | Ubuntu; no inference endpoint | catalogue |  |",
     );
-    expect(complete.stdout).toContain(
+    expect(complete.stdout).not.toContain(
       "| `model-router-provider-routed-inference / default-docker` | openclaw | Inference: Model Router returns a provider-routed response | Ubuntu; NVIDIA API and Model Router | catalogue |  |",
     );
     expect(complete.stdout).toContain(

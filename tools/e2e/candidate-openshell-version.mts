@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { openShellReleaseOrigins } from "../../scripts/checks/openshell-trust-data.mts";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import {
@@ -22,7 +23,7 @@ export async function candidateOpenShellVersion(
   repository: string,
   candidateSha: string,
   request: (path: string) => Promise<unknown>,
-  review?: { prNumber: number; baseSha: string },
+  review?: { prNumber: number; baseSha: string; baseRef?: string },
 ): Promise<string> {
   if (repository !== "NVIDIA/NemoClaw" || !/^[0-9a-f]{40}$/u.test(candidateSha)) {
     throw new Error("OpenShell selection requires an exact NVIDIA/NemoClaw candidate SHA");
@@ -88,14 +89,42 @@ export function reviewedOpenShellMcpRuntime(version: string) {
       gateway = "0b7cb54fd8558bfad4c57f556f7fc1a20ef8cd94ebb11f4f40a9a90b74b4ad17";
       standaloneSandbox = "d13966b032b07d75c917d3fbb7471e608edfdf1f25e9d922e5aa7c779cf6ad21";
       break;
+    case "0.1.9":
+      sourceSha = "ce58cf8e9b953281352d98a637e41616295b1318";
+      supervisorDigest = "f1ec231b5dbe5b6a40c33acb2ac847995aabb959a56134ef6d7d7aa4f43199d3";
+      cli = "2db8e54f63feebe9f994efaf6004bbd45c55bc70ea455eda42fe82a0ea7c7e69";
+      gateway = "865e8c5ae15a599ca001d023efc137527ff8e102b0cccb90a85184a1c6e33978";
+      standaloneSandbox = "6c3afd40f40922c9c84be19460779c951b61c6c542aaa95e4c2c8a4b0e7f48c4";
+      break;
+    case "0.1.12":
+      sourceSha = "2b9b535669d7348d109ca3193a8114eb30d53435";
+      supervisorDigest = "3750e2cb0dfda4b7985cec1e3975520174483b42561517a6971d838c1f47916f";
+      cli = "1aa2587337def92d9616a82ca385432aa477e79e410efca74abbb615686f5d98";
+      gateway = "e561f3a283db7567312581c1daf5a34736b5f6176c1be98b476a001b5a31fae7";
+      standaloneSandbox = "4f32694142b07b8e99fbe7825acb1690da14a1d388d5e945ea89259bfcfff47f";
+      break;
+    case "0.1.11":
+      sourceSha = "2b03ec2d43c574ebe8df85426ddb7ceb98fc50c2";
+      supervisorDigest = "32be028b0d174e7e2144d3c373ff7b377110f2ed6456c51a2fbd0d66f5365820";
+      cli = "0e4921ad8954c39519417547c5d2b47608039e2c803c01ee4d82cec6d4fa131c";
+      gateway = "4323dbb1553b00978b7487c99608b2e75bad0f77262e9236ce0a4d619a1ef76c";
+      standaloneSandbox = "33debccbdeb0a969f6dd8692ab9a43e65b2cc899c05db64d253abd2e0476ddfe";
+      break;
+    case "0.1.10":
+      sourceSha = "152c59d3178039e3fbb4a5595f9fff7216a6be92";
+      supervisorDigest = "3bfb2f5a145a9e93495870682bf5fda242df76e0f3017a9279355e7606fbf3f2";
+      cli = "d5a9917ac5b774f15f98b3a5f5a5ccc5297bbe5a0bcc81dac7e12244c44e6c70";
+      gateway = "ae8aeaf1e498ae605bc81953a941daffe0fd150c6b69ac46df90341c34f7619c";
+      standaloneSandbox = "31c58b2d4acadd1fd9b13033522e77b55bd80e00fe51e786579b00d9597a4900";
+      break;
     default:
       throw new Error("The selected OpenShell release has no reviewed MCP runtime provenance");
   }
   return {
-    supervisorImage: `ghcr.io/nvidia/openshell/supervisor@sha256:${supervisorDigest}`,
+    supervisorImage: `${openShellReleaseOrigins(version).supervisor}@sha256:${supervisorDigest}`,
     provenance: {
       schemaVersion: 1,
-      sourceRepository: "NVIDIA/OpenShell",
+      sourceRepository: openShellReleaseOrigins(version).repository,
       releaseTag: `v${version}`,
       sourceSha,
       artifacts: {
@@ -118,6 +147,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       ? {
           prNumber: Number(process.env.UPGRADE_PR_NUMBER),
           baseSha: process.env.UPGRADE_BASE_SHA ?? "",
+          baseRef: process.env.UPGRADE_BASE_REF,
         }
       : undefined,
   );

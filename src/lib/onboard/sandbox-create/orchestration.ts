@@ -57,11 +57,14 @@ import type {
 import { removeManagedHermesStateVolume } from "../managed-workload/hermes-state-volume";
 import {
   createOnboardRecreateGatewayAuthorityRevalidator,
-  shouldReconcileRestoredOpenClawSelection,
+  shouldReconcileRestoredSelection,
   type OwnedSandboxRecreateRuntime,
 } from "../onboard-recreate-journal";
 import { managedImageRuntimeIdentity } from "../managed-image/agents";
-import type { ProviderManagedStartupTransaction } from "../managed-startup/provider-root-apply";
+import type {
+  completeProviderManagedStartup,
+  ProviderManagedStartupTransaction,
+} from "../managed-startup/provider-root-apply";
 import {
   managedStartupStateRoots,
   MANAGED_HERMES_STATE_ROOT,
@@ -99,6 +102,9 @@ import {
   validateAttachedMessagingProvidersBeforeSandboxCreation,
   verifyNativeLocalAttachmentAfterCreate,
   verifyNativeNvidiaAttachmentAfterCreate,
+  validateAttachedSwitchyardProvidersBeforeSandboxCreation,
+  verifySwitchyardAttachmentAfterCreate,
+  runWithVerifiedSwitchyardAttachments,
 } from "./provider-publication";
 import {
   materializeRebuildPolicyHandoff,
@@ -246,6 +252,68 @@ export function finalizeOrdinaryCreateRequest(input: {
         }
       : {}),
   });
+}
+
+/**
+ * Keep a recreated managed OpenClaw replacement held in backup quiesce until
+ * its authoritative post-create consumer promotes and releases the gate:
+ * - rebuildPolicySourcePath: set only by rebuild-recreate-phase.ts (which
+ *   clears NEMOCLAW_RESTORE_LATEST_BACKUP_ON_RECREATE so restoreBackupPath is
+ *   null inside inner onboard); outer rebuild-pipeline.ts unconditionally runs
+ *   runRebuildRestorePhase and runRebuildPostRestorePhase for OpenClaw even
+ *   when backupManifest is null.
+ * - restoreBackupPath: standalone onboard recreate/restore; finalizeCreatedSandbox
+ *   enters backup quiesce, restores state, and runs post-restore Doctor.
+ */
+export function shouldHoldOpenClawInBackupQuiesceBeforeRelease(input: {
+  readonly agent: string;
+  readonly rebuildPolicySourcePath?: string | null;
+  readonly restoreBackupPath?: string | null;
+}): boolean {
+  return (
+    input.agent === "openclaw" &&
+    (Boolean(input.rebuildPolicySourcePath) || Boolean(input.restoreBackupPath))
+  );
+}
+
+/** Execute the verified managed-startup completion handoff with OpenClaw quiesce wiring. */
+export function completeManagedStartupForVerifiedCreate(
+  input: {
+    readonly runtimeProvider: Parameters<
+      typeof completeProviderManagedStartup
+    >[0]["runtimeProvider"];
+    readonly sandboxName: string;
+    readonly sandboxId: string;
+    readonly bootstrapIdentity: string;
+    readonly request: Parameters<typeof completeProviderManagedStartup>[0]["request"];
+    readonly rebuildPolicySourcePath?: string | null;
+    readonly restoreBackupPath?: string | null;
+    readonly expectedContainerId?: string | null;
+  },
+  callbacks: Parameters<typeof completeProviderManagedStartup>[1],
+  runtime: {
+    readonly completeProviderManagedStartup: typeof completeProviderManagedStartup;
+  } & NonNullable<Parameters<typeof completeProviderManagedStartup>[2]>,
+): ProviderManagedStartupTransaction | null {
+  return runtime.completeProviderManagedStartup(
+    {
+      runtimeProvider: input.runtimeProvider,
+      sandboxName: input.sandboxName,
+      sandboxId: input.sandboxId,
+      bootstrapIdentity: input.bootstrapIdentity,
+      request: input.request,
+      ...(shouldHoldOpenClawInBackupQuiesceBeforeRelease({
+        agent: input.request.agent,
+        rebuildPolicySourcePath: input.rebuildPolicySourcePath,
+        restoreBackupPath: input.restoreBackupPath,
+      })
+        ? { holdOpenClawInBackupQuiesce: true as const }
+        : {}),
+      ...(input.expectedContainerId ? { expectedContainerId: input.expectedContainerId } : {}),
+    },
+    callbacks,
+    runtime,
+  );
 }
 
 export function beginRecreateDeleteAfterPolicyPreflight<T>(input: {
@@ -1468,6 +1536,7 @@ export function createProviderEffectBoundary(input: {
   let verifiedOwnedProfileIds: readonly string[] = [];
   let verifiedHermesToolGatewayProfileId: string | null = null;
   const validate = async () => {
+    await validateAttachedSwitchyardProvidersBeforeSandboxCreation(input.preparationInput, deps);
     await validateAttachedMessagingProvidersBeforeSandboxCreation(input.preparationInput, deps);
     if (!input.deferred && !input.resumingVerifiedCreate) {
       verifiedOwnedProfileIds = await validateAttachedOwnedProfilesBeforeSandboxCreation(
@@ -1513,6 +1582,12 @@ export function createProviderEffectBoundary(input: {
   const attachAndVerifyNativeInferenceProvider = async (
     context: VerifiedSandboxCreateEffectsContext,
   ) => {
+    const switchyard = input.preparationInput.hermesSwitchyard;
+    if (switchyard) {
+      context.revalidateSandboxIdentity("verify Switchyard provider attachments");
+      await verifySwitchyardAttachmentAfterCreate(input.sandboxName, input.preparationInput, deps);
+      return;
+    }
     if (input.expectedNativeLocalProviderAttachment) {
       context.revalidateSandboxIdentity(
         `attaching native local provider for sandbox '${input.sandboxName}'`,
@@ -2009,6 +2084,10 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
       },
     );
     const resolvedCreateIntent = preparedCreateIntent.intent;
+    sandboxReuse.bindHermesSwitchyardCreateEnvironment(
+      resolvedCreateIntent.hermesSwitchyard,
+      process.env,
+    );
     const messagingCapabilities = preparedCreateIntent.messagingCapabilities;
     const manageDashboard = sandboxGpuCreateFlow.shouldManageHermesPortableDashboard(
       dashboardRuntime.shouldManageDashboardForAgent(agent),
@@ -2456,6 +2535,7 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
         env: process.env,
         recreate: isRecreateSandbox(createIntent?.recreate),
         sandboxState: existingSandboxState,
+        reservationSessionId: inferenceRouteReservationAuthority?.sessionId,
       });
       const agentDrift = getSandboxAgentDrift(sandboxName, requestedAgentName);
       let recreateForAgentDrift = agentDrift.changed && isRecreateSandbox(createIntent?.recreate);
@@ -2712,9 +2792,9 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
       // mutating a live sandbox.
       preparedSandboxWorkload = await ensurePreparedSandboxWorkload();
       await hermesApiPortReservationScope.selectAndReserve(hermesApiPortReservationInput);
-      reconcileOpenClawInference = shouldReconcileRestoredOpenClawSelection(
+      reconcileOpenClawInference = shouldReconcileRestoredSelection(
         getRequestedSandboxAgentName(agent),
-        customOpenClawImage,
+        Boolean(fromDockerfile || fromImage),
         isRecreateSandbox(false),
         selectionDrift,
       );
@@ -2746,6 +2826,19 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
         }
         pendingStateRestore = result.backup;
       }
+
+      recreateProtection.preflightDeepAgentsConfigPreservation(
+        pendingStateRestore?.manifest?.backupPath ?? pendingStateRestoreBackupPath,
+        {
+          agentName: getRequestedSandboxAgentName(agent),
+          customImage: Boolean(fromDockerfile || fromImage),
+          freshSelection: createIntent?.recreateTransaction?.freshSelection === true,
+          selectionChanged: reconcileOpenClawInference,
+          recordedSelection:
+            onboardSession.loadSession()?.checkpoint?.sandboxRecreate
+              ?.reconcileOpenClawInference === true,
+        },
+      );
 
       // Parse and freeze the rebuild policy while the source sandbox is still
       // intact. A malformed or raced policy must not fail after deletion.
@@ -3481,31 +3574,39 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
                   let managedStartupTransaction: ProviderManagedStartupTransaction | null;
                   const progress: { phase: "apply" | "commit" | "release" } = { phase: "apply" };
                   try {
-                    managedStartupTransaction =
-                      managedWorkloadOnboard.completeProviderManagedStartup(
-                        {
-                          runtimeProvider: managedStartupRuntimeProvider,
-                          sandboxName,
-                          sandboxId: identity.sandboxId,
-                          bootstrapIdentity: managedBootstrapIdentity,
-                          request: managedStartupRootApplyRequest,
-                          ...(expectedContainerId ? { expectedContainerId } : {}),
-                        },
-                        {
-                          onApplied(transaction) {
-                            managedStartupProtocol = transaction?.protocol ?? "identity-bound";
-                            console.log("  ✓ Applied the managed startup profile");
+                    managedStartupTransaction = await runWithVerifiedSwitchyardAttachments(
+                      sandboxName,
+                      providerPreparationInput,
+                      providerPreparationDeps,
+                      context.revalidateSandboxIdentity,
+                      () =>
+                        completeManagedStartupForVerifiedCreate(
+                          {
+                            runtimeProvider: managedStartupRuntimeProvider,
+                            sandboxName,
+                            sandboxId: identity.sandboxId,
+                            bootstrapIdentity: managedBootstrapIdentity,
+                            request: managedStartupRootApplyRequest,
+                            rebuildPolicySourcePath: createIntent?.rebuildPolicySourcePath,
+                            restoreBackupPath,
+                            expectedContainerId,
                           },
-                          onPhase(phase) {
-                            progress.phase = phase;
-                            if (phase === "commit")
-                              console.log("  Committing managed startup shared state...");
-                            if (phase === "release")
-                              console.log("  ✓ Committed managed startup shared state");
+                          {
+                            onApplied(transaction) {
+                              managedStartupProtocol = transaction?.protocol ?? "identity-bound";
+                              console.log("  ✓ Applied the managed startup profile");
+                            },
+                            onPhase(phase) {
+                              progress.phase = phase;
+                              if (phase === "commit")
+                                console.log("  Committing managed startup shared state...");
+                              if (phase === "release")
+                                console.log("  ✓ Committed managed startup shared state");
+                            },
                           },
-                        },
-                        managedWorkloadOnboard,
-                      );
+                          managedWorkloadOnboard,
+                        ),
+                    );
                   } catch (error) {
                     const prefix = {
                       apply: "Managed startup root apply failed",
@@ -3778,6 +3879,7 @@ export function createSandboxWithBaseImageResolution(runtime: SandboxCreateOrche
       messagingProviderRequests: resolvedCreateIntent.messagingProviderRequests,
       extraProviders: resolvedCreateIntent.extraProviders,
       directCreateProviderNames,
+      hermesSwitchyard: resolvedCreateIntent.hermesSwitchyard,
       gatewayName: GATEWAY_NAME,
       ...directCreateHermesToolGatewayProfile({
         enabled: resolvedCreateIntent.hermesToolGateways.length > 0,

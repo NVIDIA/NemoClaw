@@ -526,11 +526,9 @@ describe("shared E2E workflow boundary", () => {
   });
 
   it.each([
-    ["22.19.0", "jetson-nvmap-gpu", "Set up Node for Jetson controller"],
     ["22.19.0", "generate-matrix", "Set up Node for trusted E2E planning"],
     ["22.19.0", "base-image-publication", "Set up Node for publication verification"],
     ["22.19.0", "hermes-gpu-startup", "Reassert trusted Node runtime"],
-    ["^22.19.0", "jetson-nvmap-gpu", "Set up Node for Jetson controller"],
     ["^22.19.0", "generate-matrix", "Set up Node for trusted E2E planning"],
     ["^22.19.0", "base-image-publication", "Set up Node for publication verification"],
     ["^22.19.0", "hermes-gpu-startup", "Reassert trusted Node runtime"],
@@ -687,6 +685,9 @@ describe("pre-candidate execution environment identity", () => {
   );
   const boundOwners = [
     { owner: owners[0]!, bindingName: "NEMOCLAW_E2E_EXPECTED_SHA" },
+    { owner: owners[0]!, bindingName: "UPGRADE_PR_NUMBER" },
+    { owner: owners[0]!, bindingName: "CANDIDATE_SHA" },
+    { owner: owners[0]!, bindingName: "UPGRADE_BASE_SHA" },
     { owner: owners[2]!, bindingName: "REPOSITORY" },
     { owner: owners[3]!, bindingName: "GITHUB_TOKEN" },
     { owner: owners[4]!, bindingName: "CANDIDATE_SHA" },

@@ -59,7 +59,7 @@ export function assertDownloadedFile(
 
   let stat: fs.Stats;
   try {
-    stat = fs.statSync(hostPath);
+    stat = fs.lstatSync(hostPath);
   } catch {
     throw new Error(
       `${prefix}: openshell reported success (exit 0) but no file was written to '${hostPath}'.`,
@@ -431,16 +431,18 @@ function copyRegularFileToDescriptor(source: string, destinationFd: number): fs.
   }
 }
 
+/**
+ * Publish the file by atomically renaming a private copy in the destination directory.
+ * Give the copy its own name so even a maximum-length destination filename fits.
+ */
 function replaceWithPrivateEntry(
   source: string,
   destination: string,
   parent: DirectoryHandle,
+  fileMode?: number,
 ): void {
   const noFollow = typeof fs.constants.O_NOFOLLOW === "number" ? fs.constants.O_NOFOLLOW : 0;
-  const temporaryPath = path.join(
-    parent.path,
-    `.${path.basename(destination)}.nemoclaw-${process.pid}-${randomUUID()}.tmp`,
-  );
+  const temporaryPath = path.join(parent.path, `.nemoclaw-${process.pid}-${randomUUID()}.tmp`);
   let temporaryFd: number | null = null;
   let temporaryExists = false;
   try {
@@ -458,7 +460,7 @@ function replaceWithPrivateEntry(
     assertDirectoryIdentity(parent, destination);
     assertPrivateEntry(temporaryPath, temporaryStat, destination);
     const copiedStat = copyRegularFileToDescriptor(source, temporaryFd);
-    fs.fchmodSync(temporaryFd, copiedStat.mode & 0o777);
+    fs.fchmodSync(temporaryFd, fileMode ?? copiedStat.mode & 0o777);
     fs.fsyncSync(temporaryFd);
     fs.closeSync(temporaryFd);
     temporaryFd = null;
@@ -482,13 +484,17 @@ function replaceWithPrivateEntry(
   }
 }
 
-function publishEntry(source: string, destination: string): void {
+function publishEntry(source: string, destination: string, fileMode?: number): void {
   const sourceStat = fs.lstatSync(source);
   if (sourceStat.isDirectory()) {
     const destinationDirectory = ensureDirectoryNoFollow(destination, destination);
     try {
       for (const entry of fs.readdirSync(source)) {
-        publishEntry(path.join(source, entry), path.join(destinationDirectory.path, entry));
+        publishEntry(
+          path.join(source, entry),
+          path.join(destinationDirectory.path, entry),
+          fileMode,
+        );
       }
     } finally {
       fs.closeSync(destinationDirectory.fd);
@@ -504,7 +510,12 @@ function publishEntry(source: string, destination: string): void {
 
   const parent = ensureDirectoryNoFollow(path.dirname(destination), destination);
   try {
-    replaceWithPrivateEntry(source, path.join(parent.path, path.basename(destination)), parent);
+    replaceWithPrivateEntry(
+      source,
+      path.join(parent.path, path.basename(destination)),
+      parent,
+      fileMode,
+    );
   } finally {
     fs.closeSync(parent.fd);
   }
@@ -541,6 +552,7 @@ export function publishDownloadArtifact(
   stagedArtifact: string,
   expectedArtifact: string,
   sourceKind: SandboxSourceKind,
+  fileMode?: number,
 ): void {
   const stagedStat = fs.lstatSync(stagedArtifact);
   if (sourceKind === "dir" && !stagedStat.isDirectory()) {
@@ -550,5 +562,5 @@ export function publishDownloadArtifact(
     throw new Error(`Refusing to publish directory staged artifact '${stagedArtifact}' as a file.`);
   }
   assertStagedTreeIsPublishable(stagedArtifact);
-  publishEntry(stagedArtifact, expectedArtifact);
+  publishEntry(stagedArtifact, expectedArtifact, fileMode);
 }

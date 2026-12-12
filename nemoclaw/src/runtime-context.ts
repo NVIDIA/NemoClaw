@@ -124,7 +124,30 @@ interface LocalTargetBudget {
   remaining: number;
 }
 const LOCAL_TARGET_WORK_LIMIT = 128;
+// A prompt up to the length limit is one parse unit per window. A longer prompt
+// is classified in windows, each parsed within the same bounds, so a sentence or
+// line above the window target, or a prompt above the total limit, loses tools.
 const SEARCH_PROMPT_LENGTH_LIMIT = 4096;
+const SEARCH_PROMPT_TOTAL_LIMIT = 16384;
+const SEARCH_PROMPT_WINDOW_TARGET = 1024;
+// Sentence and line ends are already request boundaries. A boundary whose
+// whitespace leads straight to a URL stays inside its window, because the
+// classifier joins a colon, line break and indented URL into one request. A
+// line that ends in a coordinator or comma ("Search and"), or a research verb
+// followed by a coordinated verb on the next line, also stays with its
+// continuation, because the classifier joins coordinated verbs across the break.
+const PROMPT_BOUNDARY = /(?<=[.!?])\s+|\n+/gu;
+const URL_AFTER_WHITESPACE = /\s*https?:\/\//iuy;
+const RESEARCH_VERB =
+  "(?:search|research|investigate|look\\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query|read|summarize)";
+const VERB_CHAIN_TAIL = new RegExp(
+  `\\b${RESEARCH_VERB}(?:\\s+(?:and|or|then)\\s+[a-z]+)*\\s*$`,
+  "iu",
+);
+const COORDINATOR_TAIL = /(?:,|\b(?:and|or|then|but|instead))\s*$/iu;
+const COORDINATED_VERB_AFTER_WHITESPACE = /\s*(?:and|or|then)\s+[a-z]+/iuy;
+// Bounds the text inspected before a boundary, so the check stays linear.
+const VERB_CHAIN_TAIL_SPAN = 256;
 const LOCAL_TARGET_BUDGET_EXHAUSTED = new Error("Local target parsing budget exhausted");
 const TARGET_PREFIX =
   /^(?:(?:for|through|out|which|what|why|how|many|of|all|any|some|each|every|both|the|this|that|these|those|our|my|your|a|an|top|current|latest|recent|last|active|today['’]s|largest|biggest|smallest|oldest|newest|duplicate|empty|hidden|temporary|recently|modified|unused|dead|unreachable|missing|unresolved|undefined|deprecated|broken|failing|failed|existing|TODO|FIXME|HACK|XXX|and|or|\d+)\s+)+/iu;
@@ -142,7 +165,7 @@ function localPath(value: string): boolean {
 }
 // Public code and package hosts are web sources, like a hostname or the web itself.
 const WEB_PLACE =
-  /^(?:the\s+)?(?:web|internet|online|github|gitlab|bitbucket|codeberg|sourceforge|sourcegraph|stack\s*overflow|hugging\s*face|npm(?:js)?|pypi|docker\s*hub)$/iu;
+  /^(?:the\s+)?(?:web|internet|online|google|bing|duckduckgo|brave|tavily|github|gitlab|bitbucket|codeberg|sourceforge|sourcegraph|stack\s*overflow|hugging\s*face|npm(?:js)?|pypi|docker\s*hub)$/iu;
 const PLACE =
   /\b(?:(on|from|at|via|in|inside|within|across|throughout)\s+((?:the\s+)?[\w.:/-]+(?:\s+(?:overflow|face|hub))?)|site:\s*([\w.:/-]+))/giu;
 function webPlace(place: string): boolean {
@@ -494,25 +517,49 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
       );
     const informationRequest =
       action?.index === 0 || /^(?:the\s+)?(?:official|latest|recent|alternative)\b/iu.test(source);
+    const namesHostname = source
+      .split(/\s+/u)
+      .some((token) => HOSTNAME.test(token.replace(/^[`"'(]+|[`"'),.;:!?]+$/gu, "")));
+    const outsideLocalScope =
+      /\boutside\s+(?:the|this|our|my|your)\s+(?:repo(?:sitory)?|workspace|sandbox|codebase|project)\b/iu.test(
+        source,
+      );
+    const lookupRequest =
+      /^(?:search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query|fetch|retrieve|get|provide|show|give|list)\b/iu.test(
+        source,
+      );
     const externalResearch =
+      // Explicit search/research verbs without a local target still require search.
+      // General operational verbs (investigate, find, locate, query, etc.) keep
+      // tools unless the request signals an external host, live data, or published docs.
       (!localWork &&
-        /^(?:(?:do|run|perform|conduct)\s+(?:(?:a|an|some)\s+)?(?:search|research|investigation)|search|research|investigate|look\s+(?:up|for)|find|locate|gather|seek|discover|explore|browse|consult|query)\b/iu.test(
+        /^(?:(?:do|run|perform|conduct)\s+(?:(?:a|an|some)\s+)?(?:search|research)|search|research|look\s+up|browse)\b/iu.test(
+          source,
+        )) ||
+      (!localWork &&
+        informationRequest &&
+        (namesWebPlace(source) || namesHostname || outsideLocalScope)) ||
+      (!localWork &&
+        lookupRequest &&
+        /\b(?:web[_ -]?search|(?:brave|tavily)[_ -]?search|search\s+results?|CVE-\d{4}-\d+|security\s+advisor(?:y|ies))\b/iu.test(
           source,
         )) ||
       // Current-information requests need the same admission decision whether
       // phrased as questions or instructions. Local and supplied sources keep
       // their existing exceptions below.
       (!localWork &&
-        /^(?:what|where|which|who|when|how|provide|show|give|tell|list|report|return|print|output|present|identify|describe|explain|summarize|fetch|retrieve|read|get|need|want)\b/iu.test(
-          source,
-        ) &&
+        informationRequest &&
         /\b(?:current|latest|recent|today(?:['’]s)?|now|live|up[ -]to[ -]date)\b/iu.test(source)) ||
       (!localWork &&
-        informationRequest &&
-        /\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
-        /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
-          source,
-        ));
+        ((informationRequest &&
+          /\b(?:official|latest|recent|alternative)\b/iu.test(source) &&
+          /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|release\s+notes|announcements|news|sources)\b/iu.test(
+            source,
+          )) ||
+          (lookupRequest &&
+            /\b(?:documentation|docs|installation\s+(?:instructions|procedure|guides?)|best\s+practices)\b/iu.test(
+              source,
+            ))));
     const supplied = localSource || suppliedUrl;
     const needsSearch =
       providerRequest ||
@@ -536,19 +583,77 @@ function classifySearchRequests(prompt: string, budget: LocalTargetBudget): Rese
   };
 }
 
+// Split at request boundaries and pack pieces into windows of roughly the target
+// size. Each window is classified with its own work budget, so a long setup
+// prompt keeps its tools while no single parse exceeds the proven bounds.
+function searchPromptWindows(prompt: string): string[] | undefined {
+  // Regex cost grows faster than length, so a long prompt allows only short pieces.
+  const pieceLimit =
+    prompt.length > SEARCH_PROMPT_LENGTH_LIMIT
+      ? SEARCH_PROMPT_WINDOW_TARGET
+      : SEARCH_PROMPT_LENGTH_LIMIT;
+  const windows: string[] = [];
+  let current = "";
+  let start = 0;
+  const flush = (): void => {
+    if (current) windows.push(current);
+    current = "";
+  };
+  // The limit applies to a sentence or line without its boundary separator, and
+  // separately to the separator, so one long whitespace run cannot form a window.
+  const add = (contentEnd: number, end: number): boolean => {
+    const piece = prompt.slice(start, end);
+    const contentLength = contentEnd - start;
+    start = end;
+    if (contentLength > pieceLimit || piece.length - contentLength > pieceLimit) return false;
+    if (current && current.length + piece.length > SEARCH_PROMPT_WINDOW_TARGET) flush();
+    current += piece;
+    return true;
+  };
+  for (const { index, 0: separator } of prompt.matchAll(PROMPT_BOUNDARY)) {
+    const end = index + separator.length;
+    URL_AFTER_WHITESPACE.lastIndex = end;
+    if (URL_AFTER_WHITESPACE.test(prompt)) continue;
+    const tail = prompt.slice(Math.max(start, index - VERB_CHAIN_TAIL_SPAN), index);
+    COORDINATED_VERB_AFTER_WHITESPACE.lastIndex = end;
+    if (
+      COORDINATOR_TAIL.test(tail) ||
+      (VERB_CHAIN_TAIL.test(tail) && COORDINATED_VERB_AFTER_WHITESPACE.test(prompt))
+    ) {
+      continue;
+    }
+    if (!add(index, end)) return undefined;
+  }
+  if (!add(prompt.length, prompt.length)) return undefined;
+  flush();
+  return windows;
+}
+
 export function classifySearchTurn(prompt: unknown): ResearchRequestScope {
   if (typeof prompt !== "string") {
     return { scope: "missing", local: false, urls: [] };
   }
   // Bound input before any regex or normalization; visits alone do not bound backtracking.
-  if (prompt.length > SEARCH_PROMPT_LENGTH_LIMIT) {
+  const windows =
+    prompt.length > SEARCH_PROMPT_TOTAL_LIMIT ? undefined : searchPromptWindows(prompt);
+  if (!windows) {
     return { scope: "external", local: false, urls: [] };
   }
   if (prompt.trim().length === 0) {
     return { scope: "missing", local: false, urls: [] };
   }
   try {
-    return classifySearchRequests(prompt, { remaining: LOCAL_TARGET_WORK_LIMIT });
+    const scopes = windows.map((window) =>
+      classifySearchRequests(window, { remaining: LOCAL_TARGET_WORK_LIMIT }),
+    );
+    if (scopes.some(({ scope }) => scope === "external")) {
+      return { scope: "external", local: false, urls: [] };
+    }
+    return {
+      scope: scopes.some(({ scope }) => scope === "supplied") ? "supplied" : "ordinary",
+      local: scopes.some(({ local }) => local),
+      urls: scopes.flatMap(({ urls }) => urls),
+    };
   } catch (error) {
     // Stop every fallback immediately on exhaustion; retain diagnostics for other failures.
     if (error !== LOCAL_TARGET_BUDGET_EXHAUSTED) throw error;

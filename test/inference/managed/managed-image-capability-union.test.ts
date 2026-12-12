@@ -43,7 +43,7 @@ describe("managed-image capability union", () => {
     expect(collectManagedImageOpenClawPluginInstallSpecs({ OPENCLAW_VERSION: "2026.9.1" })).toEqual(
       [
         "npm:@openclaw/discord@2026.9.1",
-        "npm:@tencent-weixin/openclaw-weixin@2.4.9",
+        "npm:@tencent-weixin/openclaw-weixin@2.4.10",
         "npm:@openclaw/slack@2026.9.1",
         "npm:@openclaw/whatsapp@2026.9.1",
         "npm:@openclaw/msteams@2026.9.1",
@@ -156,7 +156,7 @@ describe("managed-image capability union", () => {
         NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION: "1",
       });
       expect(fs.readFileSync(trace, "utf8").trim()).toBe(
-        "pip install --python /opt/hermes/.venv/bin/python --no-cache -- microsoft-teams-apps==2.0.13.4 google-cloud-pubsub==2.39.0 google-api-python-client==2.194.0 google-auth==2.55.1",
+        "pip install --python /opt/hermes/.venv/bin/python --no-cache --constraint /usr/local/share/nemoclaw/hermes-messaging-constraints.txt -- microsoft-teams-apps==2.0.13.4 google-cloud-pubsub==2.39.0 google-api-python-client==2.194.0 google-auth==2.55.1",
       );
     } finally {
       fs.rmSync(temporaryRoot, { force: true, recursive: true });

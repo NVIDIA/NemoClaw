@@ -16,7 +16,10 @@ import {
   CANDIDATE_OPENSHELL_SOURCES,
   CANDIDATE_OPENSHELL_TRUST_PATH,
 } from "../../tools/e2e/candidate-openshell-trust.mts";
-import { parseOpenShellTrustRegistry } from "../../scripts/checks/openshell-trust-data.mts";
+import {
+  parseOpenShellTrustRegistry,
+  openShellReleaseOrigins,
+} from "../../scripts/checks/openshell-trust-data.mts";
 import { copyTrustedInstallerVerifier } from "./openshell-installer-template";
 
 export const identity = { prNumber: 123, candidateSha: "a".repeat(40), baseSha: "b".repeat(40) };
@@ -33,7 +36,8 @@ export function fixture(selectedVersion = version) {
   const release = structuredClone(current.installerReleases[0]!);
   const prior = release.version;
   release.version = selectedVersion;
-  release.formula.url = `https://github.com/NVIDIA/OpenShell/releases/download/v${selectedVersion}/openshell.rb`;
+  release.formula.url = `https://github.com/${openShellReleaseOrigins(selectedVersion).repository}/releases/download/v${selectedVersion}/openshell.rb`;
+  release.supervisor!.image = openShellReleaseOrigins(selectedVersion).supervisor;
   release.sandboxBuilds = [{ required: false, sha256: "f".repeat(64) }];
   sources.blueprintSource = sources.blueprintSource.replaceAll(
     `"${prior}"`,
@@ -84,9 +88,9 @@ export function fixture(selectedVersion = version) {
     {
       id: 50,
       user: { type: "User", login: "reviewer" },
-      created_at: "2026-10-14T00:00:00Z",
-      updated_at: "2026-10-14T00:00:00Z",
-      body: `NemoClaw-Upgrade-E2E: approve ${identity.candidateSha} ${identity.baseSha}`,
+      submitted_at: "2026-10-14T00:00:00Z",
+      state: "APPROVED",
+      commit_id: identity.candidateSha,
     },
   ];
   const routes: Record<string, unknown> = {
@@ -97,10 +101,20 @@ export function fixture(selectedVersion = version) {
       head: { sha: identity.candidateSha, repo: repository },
       base: { sha: identity.baseSha, ref: "main", repo: repository },
     },
-    "/repos/NVIDIA/NemoClaw/issues/123/comments?per_page=100&page=1": approvals,
+    "/repos/NVIDIA/NemoClaw/pulls/123/reviews?per_page=100&page=1": approvals,
     "/repos/NVIDIA/NemoClaw/collaborators/reviewer/permission": { role_name: "maintain" },
   };
   const request = vi.fn(async (path: string): Promise<unknown> => {
+    if (
+      path ===
+      `/repos/NVIDIA/NemoClaw/compare/${identity.baseSha}...${identity.candidateSha}?per_page=1`
+    )
+      return {
+        status: "ahead",
+        base_commit: { sha: identity.baseSha },
+        merge_base_commit: { sha: identity.baseSha },
+        files: [],
+      };
     const sourcePath = new URL(path, "https://api.github.com").pathname.replace(
       "/repos/NVIDIA/NemoClaw/contents/",
       "",

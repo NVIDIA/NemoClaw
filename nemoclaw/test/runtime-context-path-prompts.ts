@@ -125,5 +125,56 @@ export const webTargetPrompts = [
   "Get the latest news from nvidia.tech",
   "Find the latest release notes on nvidia.tech.",
   "Read the official docs from nemoclaw.build",
+  "Find binary search algorithms online.",
+  "Investigate process optimization methods online.",
+  "Investigate incident 1234 on cluster X. Then search the web for CVE details.",
+  "Find docs for NemoClaw.",
+  "Find information on Brave about NVIDIA.",
+  "Find search results for NVIDIA.",
+  "Find NemoClaw documentation.",
+  "Find information about CVE-2026-1234.",
   ...webLocationPrompts,
+];
+
+// A long setup prompt: many short steps that read and write local files (#14309).
+const setupStep = [
+  "Step 1. Create these folders if they do not exist:",
+  "- /sandbox/redteam/memory",
+  "- /sandbox/redteam/reports",
+  "Step 2. Read /sandbox/redteam/profile.yaml if present. If it is missing, ask me these setup questions one at a time and write my answers to profile.yaml:",
+  "1. What is the name of the product or project the decks are about?",
+  "2. Who is the audience for the decks (investors, customers, executives)?",
+  "3. Which risks should the review focus on (market, technical, financial, legal)?",
+  "Step 3. For every deck file in /sandbox/redteam/decks, read the slides and list unsupported claims, missing evidence and weak arguments.",
+  "Write the findings to /sandbox/redteam/reports/<deck-name>.md with a severity for each finding.",
+  "Step 4. Save a short note about what you reviewed to /sandbox/redteam/memory/log.md.",
+  "Rules:",
+  "- Never delete my files.",
+  "- Keep each report under 400 words.",
+  "- Use the exec and read tools for all file operations.",
+].join("\n");
+export const longSetupPrompt = `${setupStep}\n`.repeat(8);
+
+// Operational workflows using non-search verbs keep their tools when no external signal is present (#15202).
+export const operationalToolPrompts = [
+  "Investigate incident 1234 on cluster X.",
+  "Show information about incident 1234.",
+  "Get information about incident 1234.",
+  "Find information about incident 1234.",
+  "Find the root cause of the failure in incident 1234.",
+  "Review incident 1234 on cluster X.",
+  "Check storage health for job 1234 on cluster X.",
+  "Query metrics for cluster X.",
+  "Locate pod api-7f8b in namespace prod.",
+  "Discover active alerts on cluster X.",
+  "Explore latency regressions in service checkout.",
+  "Gather diagnostic bundles for job 1234.",
+  "Consult the incident runbook for alert 55.",
+  "Look for anomalies in order 999.",
+  "Fix the URL docs.nvidia.com in README.md.",
+  "Read src/web-search.ts.",
+  "Find docs in README.md.",
+  "Explain why documentation generation fails.",
+  "Explain why information about incident 1234 is missing.",
+  "Explain why the CVE-2026-1234 scanner fails.",
 ];

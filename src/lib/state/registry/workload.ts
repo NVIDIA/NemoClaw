@@ -6,9 +6,9 @@ import { createHash } from "node:crypto";
 
 import { MANAGED_IMAGE_REPOSITORIES } from "../../onboard/managed-image/contract";
 import {
-  decodeManagedStartupProfile,
   MANAGED_STARTUP_PROFILE_MAX_BYTES,
   MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES,
+  readStoredWorkloadProfile,
 } from "../../onboard/managed-startup/profile";
 import { parseNativeArtifactWorkloadReceiptV1 } from "../../onboard/workload/native-artifact";
 import type { SandboxWorkloadReceipt } from "./types";
@@ -141,9 +141,9 @@ export function cloneSandboxWorkloadReceipt(
   ) {
     return undefined;
   }
-  let profile: ReturnType<typeof decodeManagedStartupProfile>;
+  let profile: ReturnType<typeof readStoredWorkloadProfile>;
   try {
-    profile = decodeManagedStartupProfile(value.encodedProfile);
+    profile = readStoredWorkloadProfile(value.encodedProfile);
   } catch {
     return undefined;
   }
@@ -155,7 +155,7 @@ export function cloneSandboxWorkloadReceipt(
   if (value.corporateCaB64 !== undefined && corporateCaBytes === null) {
     return undefined;
   }
-  const expectedCorporateCaSha256 = profile.corporateCa.bundleSha256;
+  const expectedCorporateCaSha256 = profile.corporateCaBundleSha256;
   if (
     (expectedCorporateCaSha256 === null) !== (corporateCaBytes === null) ||
     (corporateCaBytes !== null &&
@@ -173,8 +173,11 @@ export function cloneSandboxWorkloadReceipt(
     sourceCohort: value.sourceCohort,
     capabilityContractVersion: value.capabilityContractVersion,
     startupProfileContractVersion: value.startupProfileContractVersion,
-    encodedProfile: value.encodedProfile,
-    startupProfileSha256: value.startupProfileSha256,
+    encodedProfile: profile.encodedProfile,
+    startupProfileSha256:
+      profile.encodedProfile === value.encodedProfile
+        ? value.startupProfileSha256
+        : createHash("sha256").update(profile.encodedProfile, "utf8").digest("hex"),
     credentialProxyReplayRequired: value.credentialProxyReplayRequired,
     ...(value.corporateCaB64 === undefined ? {} : { corporateCaB64: value.corporateCaB64 }),
     shared: true,

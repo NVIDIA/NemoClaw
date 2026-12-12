@@ -6,7 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { FIXED_TAR_VERSION } from "../../../scripts/patch-bundled-npm-tar.mts";
+import {
+  MANAGED_TAR_ARCHIVE_SHA256,
+  MANAGED_TAR_TARBALL,
+} from "../../../scripts/lib/managed-tar8.mts";
 import {
   REVIEWED_NPM_ARCHIVE_SHA256,
   REVIEWED_NPM_TARBALL,
@@ -68,6 +71,7 @@ const dockerfiles = [
 ] as const;
 const patchCommand = "node /scripts/patch-bundled-npm-tar.mts";
 const npmRootArguments = ["--npm-root", "/usr/local/lib/node_modules/npm"] as const;
+const managedTarArguments = [...npmRootArguments, "--managed"] as const;
 const reviewedNpmArchivePath = "/tmp/npm-12.0.2.tgz";
 const reviewedNpmUpgradeArguments = [
   ...npmRootArguments,
@@ -110,6 +114,7 @@ const hermesReviewedNpmUpgradeArguments = [
 const hermesFinalArchivePath = "/scripts/nemoclaw-bundled-npm-tar.tgz";
 const hermesFinalPatchArguments = [
   ...npmRootArguments,
+  "--managed",
   "--archive",
   hermesFinalArchivePath,
 ] as const;
@@ -434,10 +439,11 @@ describe("node-tar image remediation contract", () => {
           : source.indexOf(`COPY --from=${patchPayloadStage} / /`);
       const patchInputStage =
         patchPayloadStage === undefined ? source : namedStage(dockerfile, patchPayloadStage);
-      const flattenedPatchInputStage = patchInputStage
-        .replace(/\\\s*\n/g, " ")
-        .replace(/\s+/g, " ");
-      const reviewedCopy = patchInputStage.indexOf("COPY scripts/lib/reviewed-npm-archive.mts");
+      const reviewedCopy = requireSingleDockerfileCopySource(
+        patchInputStage,
+        "scripts/lib/reviewed-npm-archive.mts",
+        "/scripts/lib/reviewed-npm-archive.mts",
+      ).start;
       const helperCopy = patchInputStage.indexOf("scripts/lib/bundled-npm-package.mts");
       const patchCopy = requireSingleDockerfileCopySource(
         patchInputStage,
@@ -447,14 +453,24 @@ describe("node-tar image remediation contract", () => {
       const patchRuns = requireReviewedDockerfileRunCommands(
         source,
         patchCommand,
-        file === "agents/hermes/Dockerfile" ? hermesFinalPatchArguments : npmRootArguments,
+        file === "agents/hermes/Dockerfile"
+          ? hermesFinalPatchArguments
+          : file.endsWith(".base")
+            ? npmRootArguments
+            : managedTarArguments,
         entry.patchCount,
+      );
+      // Bases first repair bootstrap npm 11, then require tar 8 on the reviewed npm 12 tree.
+      requireSingleReviewedDockerfileRunCommand(
+        patchRuns.at(-1)!.instruction.text,
+        patchCommand,
+        file === "agents/hermes/Dockerfile" ? hermesFinalPatchArguments : managedTarArguments,
       );
       const firstPatchRun = patchRuns[0]!.commandStart;
       const lastPatchRun = patchRuns.at(-1)!.commandStart;
       const patchInputReady = patchPayloadLayer >= 0 ? patchPayloadLayer : patchCopy;
 
-      const archiveCopy = `COPY tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-${FIXED_TAR_VERSION}.tgz ${hermesFinalArchivePath}`;
+      const archiveCopy = `ADD --checksum=sha256:${MANAGED_TAR_ARCHIVE_SHA256} ${MANAGED_TAR_TARBALL} ${hermesFinalArchivePath}`;
       const archiveInputIndex = patchInputStage.indexOf(archiveCopy);
       const archiveReady = patchPayloadLayer >= 0 ? patchPayloadLayer : archiveInputIndex;
       expect({
@@ -467,15 +483,6 @@ describe("node-tar image remediation contract", () => {
       );
 
       expect(reviewedCopy, file).toBeGreaterThanOrEqual(0);
-      expect(
-        flattenedPatchInputStage.includes(
-          "COPY scripts/lib/reviewed-npm-archive.mts scripts/lib/bundled-npm-package.mts",
-        ) ||
-          patchInputStage.includes(
-            "COPY scripts/lib/reviewed-npm-archive.mts /scripts/lib/reviewed-npm-archive.mts",
-          ),
-        file,
-      ).toBe(true);
       expect(helperCopy, file).toBeGreaterThan(reviewedCopy);
       expect(patchCopy, file).toBeGreaterThan(helperCopy);
       expect(firstPatchRun, file).toBeGreaterThan(patchInputReady);
@@ -597,7 +604,7 @@ describe("reviewed npm image remediation contract", () => {
     const tarRun = requireSingleReviewedDockerfileRunCommand(
       npm12.source,
       patchCommand,
-      npmRootArguments,
+      managedTarArguments,
     ).commandStart;
     const braceRun = npm12.source.indexOf("node /scripts/patch-bundled-npm-brace-expansion.mts");
     const ipAddressRun = npm12.source.indexOf("node /scripts/lib/patch-bundled-npm-ip-address.mts");
@@ -625,7 +632,7 @@ describe("reviewed npm image remediation contract", () => {
       `COPY --from=reviewed-npm-archive /npm-${REVIEWED_NPM_VERSION}.tgz ${hermesReviewedNpmArchivePath}`,
     );
     expect(payload).toContain(
-      `COPY tools/mcp-tool-discovery-runtime/npm-cache-seed/tar-${FIXED_TAR_VERSION}.tgz ${hermesFinalArchivePath}`,
+      `ADD --checksum=sha256:${MANAGED_TAR_ARCHIVE_SHA256} ${MANAGED_TAR_TARBALL} ${hermesFinalArchivePath}`,
     );
     expect(payload).not.toContain("/tmp/");
     expect(npmUpgrade.instruction.body).not.toContain("/tmp/");
@@ -667,6 +674,7 @@ describe("reviewed npm image remediation contract", () => {
       "Dockerfile:codex-acp-runtime",
       "Dockerfile:wechat-npm-cache",
       "Dockerfile:openclaw-managed-messaging-npm-cache-1",
+      "Dockerfile:openclaw-migration-runtime",
       "Dockerfile.base:native-security-builder",
       "Dockerfile.base:<final>",
       "agents/hermes/Dockerfile.base:native-security-builder",

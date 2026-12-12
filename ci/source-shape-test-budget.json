@@ -2,6 +2,21 @@
   "maxSourceShapeCases": 0,
   "sourceShapeContractExceptions": [
     {
+      "file": "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
+      "test": "subscribes only to completed platform-evidence runs (#7140)",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/native-runtime-qualification-collector-workflow.test.ts",
+      "test": "is a dispatch-only trusted-main collector with least-privilege permissions",
+      "category": "security"
+    },
+    {
+      "file": "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
+      "test": "compiles the matrix only from authenticated source and repository-owned runner policy",
+      "category": "security"
+    },
+    {
       "file": "test/repository/colossus-connectivity-registration.test.ts",
       "test": "keeps default-branch SSH registration non-executing",
       "category": "security"
@@ -318,7 +333,7 @@
     },
     {
       "file": "test/automation/pull-requests/pr-workflow-contract.test.ts",
-      "test": "verifies changed Hugging Face catalog references without credentials",
+      "test": "routes security guidance and model references through credential-free checks",
       "category": "security"
     },
     {
@@ -510,6 +525,16 @@
       "file": "test/automation/e2e/platform-vitest-main-workflow.test.ts",
       "test": "budgets WSL shard 1 for serial live tests, cleanup and evidence upload",
       "category": "compatibility"
+    },
+    {
+      "file": "test/repository/code-scanning-workflow.test.ts",
+      "test": "preserves complete JavaScript coverage across disjoint query partitions",
+      "category": "security"
+    },
+    {
+      "file": "test/automation/pull-requests/candidate-upgrade-admission-workflow.test.ts",
+      "test": "refreshes admission through the configured %s review handoff after %s",
+      "category": "security"
     }
   ]
 }

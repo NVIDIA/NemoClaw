@@ -146,6 +146,24 @@ sudo systemctl start docker
 
 On macOS with Docker Desktop, open the Docker Desktop application and wait for it to finish starting before retrying.
 
+### Docker Readiness Probe Does Not Respond
+
+If onboarding reports that the selected Docker authority did not answer `docker info` or `docker version` within 15 seconds, NemoClaw cannot determine whether the daemon stopped.
+The diagnostic includes the validated selected Docker endpoint when available.
+Confirm that the selected endpoint responds, then restart its Docker runtime if needed.
+
+```bash
+docker info
+```
+
+Rerun onboarding after the command succeeds.
+If the diagnostic does not name an endpoint, check the active Docker context and daemon before you retry.
+
+```bash
+docker context show
+docker info
+```
+
 ### Docker permission denied on Linux
 
 On Linux, if the Docker daemon is running but you see "permission denied" errors, your user may not be in the `docker` group. The installer can add your user to the group, but Linux does not activate that membership in the current shell automatically. Add your user and activate the group in the current shell:
@@ -899,7 +917,7 @@ The output should include a `web` mapping with `backend: tavily`. If it does not
 
 <AgentOnly variant="openclaw,hermes">
 
-Rerunning onboarding with a different provider recreates the sandbox because the provider configuration and credential attachment are build-time inputs. NemoClaw validates the replacement key before it removes the existing sandbox, then transfers the complete native home/workspace during recreation. Credential-bearing or uninspectable native content stops recreation before replacement instead of being stripped from the transfer. Move credentials to supported OpenShell storage or bindings and retry. If the configuration is correct but the egress probe fails, keep the matching preset applied and inspect the blocked request with `openshell term` before widening any policy rule.
+Rerunning onboarding with a different provider recreates the sandbox because the provider configuration and credential attachment are build-time inputs. NemoClaw validates the replacement key before it removes the existing sandbox, then transfers the native home/workspace during recreation (excluding the replacement-owned and generation-local paths in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots); for Hermes, top-level `.cache` is excluded from the transfer, is not credential-scanned, and is discarded with the old sandbox, so do not store credentials there, while `workspace/.cache` remains transferred and scanned). Credential-bearing or uninspectable transferred content stops recreation before replacement instead of being stripped from the transfer. Move credentials to supported OpenShell storage or bindings and retry. If the configuration is correct but the egress probe fails, keep the matching preset applied and inspect the blocked request with `openshell term` before widening any policy rule.
 
 </AgentOnly>
 
@@ -1160,7 +1178,7 @@ Inspect the process separately with `ps -p <PID> -o user=,args=`. Stop it only w
 
 Rerunning `$$nemoclaw onboard --non-interactive` with a replacement `TELEGRAM_BOT_TOKEN`, `DISCORD_BOT_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, `WECHAT_BOT_TOKEN`, or `MSTEAMS_APP_PASSWORD` previously reported success while the sandbox kept using the old credential.
 When you rerun onboarding, NemoClaw evaluates every active messaging credential binding and compares each supplied credential with its SHA-256 hash in the sandbox registry.
-When you provide a replacement credential, NemoClaw runs the channel's configured checks before it transfers the complete native home/workspace, destroys the sandbox, recreates it, and restores the transfer.
+When you provide a replacement credential, NemoClaw runs the channel's configured checks before it transfers the native home/workspace (excluding the replacement-owned and generation-local paths in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` while keeping `workspace/.cache`), destroys the sandbox, recreates it, and restores the transfer.
 If an available pre-recreation check fails, onboarding stops before the transfer or deletion.
 Discord verifies the replacement token before recreation.
 Rejected, rate-limited, unreachable, or timed-out verification leaves the existing sandbox unchanged.
@@ -1643,7 +1661,14 @@ After a host reboot, the container runtime, OpenShell gateway, and sandbox may n
 
 <Warning title="If the sandbox does not recover">
 
-If the sandbox remains missing after restarting the gateway, its authoritative OpenShell policy and live workspace are unavailable, so `rebuild --yes` cannot recreate it from NemoClaw registry metadata. Run `$$nemoclaw <name> destroy --yes` to remove the stale local entry, then run `$$nemoclaw onboard`. The missing sandbox's state cannot be recovered unless you already have an independently maintained backup; transfer that state explicitly after onboarding. For details, refer to [Transfer State Manually](../manage-sandboxes/state-and-backups/transfer-state-manually).
+If `$$nemoclaw <name> status` reports that an earlier rebuild or upgrade deleted the sandbox and kept its backup, do not destroy it.
+Run `$$nemoclaw <name> rebuild --yes` to recreate the sandbox from that backup.
+For details, refer to [Continue an Interrupted Replacement](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes#continue-an-interrupted-replacement).
+
+If `status` reports that the recovery state could not be verified, do not run `rebuild` or `destroy`.
+Preserve the backup directory and its recovery files, follow the repair steps that `status` prints for the recovery marker, and then run `status` again.
+
+Otherwise, if the sandbox remains missing after restarting the gateway, its authoritative OpenShell policy and live workspace are unavailable, so `rebuild --yes` cannot recreate it from NemoClaw registry metadata. Run `$$nemoclaw <name> destroy --yes` to remove the stale local entry, then run `$$nemoclaw onboard`. The missing sandbox's state cannot be recovered unless you already have an independently maintained backup; transfer that state explicitly after onboarding. For details, refer to [Transfer State Manually](../manage-sandboxes/state-and-backups/transfer-state-manually).
 
 </Warning>
 
@@ -1790,7 +1815,7 @@ To upgrade the sandbox while preserving workspace state, run:
 $$nemoclaw <name> rebuild
 ```
 
-The rebuild command transfers the complete native home and workspace, destroys the old sandbox, recreates it with the current image, and restores that state. Keep an independent host copy if you need an additional safety net.
+The rebuild command transfers the native home and workspace (excluding the replacement-owned and generation-local paths in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` while keeping `workspace/.cache`), destroys the old sandbox, recreates it with the current image, and restores that state. Keep an independent host copy if you need an additional safety net.
 
 ### Sandbox shows as stopped
 
@@ -1842,7 +1867,7 @@ Deep Agents Code does not provide the `recover` command. Use `$$nemoclaw <name> 
 
 ### Sandbox is registered locally but missing from the gateway
 
-After a gateway restart, host reboot, or manual OpenShell cleanup, NemoClaw may still have a local registry entry for a sandbox that the live gateway no longer lists. `$$nemoclaw <name> status` and `$$nemoclaw <name> connect` preserve that local registry entry and print recovery guidance instead of deleting it automatically. First restore the gateway and retry status in case the sandbox returns. If it remains absent, run `$$nemoclaw <name> destroy --yes` to remove the stale entry, then run `$$nemoclaw onboard`. Rebuild cannot recreate the missing sandbox because no authoritative OpenShell policy remains. State is recoverable only from an independent host copy restored after onboarding.
+After a gateway restart, host reboot, or manual OpenShell cleanup, NemoClaw may still have a local registry entry for a sandbox that the live gateway no longer lists. `$$nemoclaw <name> status` and `$$nemoclaw <name> connect` preserve that local registry entry and print recovery guidance instead of deleting it automatically. First restore the gateway and retry status in case the sandbox returns. If status reports that an earlier rebuild or upgrade deleted the sandbox and kept its backup, do not destroy it; run `$$nemoclaw <name> rebuild --yes` to recreate it from that backup. If status reports that the recovery state could not be verified, do not destroy it either; follow the printed marker repair steps, then run status again. Otherwise, if it remains absent, run `$$nemoclaw <name> destroy --yes` to remove the stale entry, then run `$$nemoclaw onboard`. Rebuild cannot recreate that sandbox because no authoritative OpenShell policy remains. State is recoverable only from an independent host copy restored after onboarding.
 
 ### A command reports that the registry file is not valid JSON
 
@@ -1891,13 +1916,15 @@ nemo-deepagents <name> rebuild
 Reconnect and run `dcode status` again to verify the route and provider identity.
 Check model and endpoint values against the saved native config.
 
-Fresh named recreation also restores the saved `config.toml` and can stop if its selection conflicts with the requested provider or model:
+For a managed image, named recreation for a verified provider or model change keeps the replacement's generated `config.toml`.
+The backup retains the previous file for manual recovery of custom settings.
+For unchanged or unverifiable selections, or custom images, recreation restores the saved configuration and can stop if it conflicts with the requested selection:
 
 ```bash
 nemo-deepagents onboard --fresh --name <name> --recreate-sandbox
 ```
 
-To validate a different selection without restoring existing preferences, follow [Validate a Different Deep Agents Selection](../inference/manage-inference/switch-providers#validate-a-different-deep-agents-selection).
+Follow [Recreate a Deep Agents Sandbox](../inference/manage-inference/switch-providers#recreate-a-deep-agents-sandbox) to change the selection.
 
 ### Trusted route-probe helper is missing
 

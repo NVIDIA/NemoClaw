@@ -8,7 +8,21 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { describe, expect, it } from "vitest";
+import { parse as parseToml } from "smol-toml";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  lockedArchives,
+  type LockedArchive,
+} from "../../scripts/checks/materialize-locked-npm-cache-seed.mts";
+import {
+  createHermesSwitchyardRoutingIntent,
+  encodeHermesSwitchyardRoutingIntent,
+  encodeSwitchyardProviderBindings,
+  HERMES_SWITCHYARD_BINDINGS_ENV,
+  HERMES_SWITCHYARD_ROUTING_ENV,
+  serializeHermesSwitchyardRouting,
+} from "../../src/lib/hermes-switchyard-routing";
+import { switchyardBindingFixture } from "../helpers/hermes-switchyard";
 import { expectManagedToolDiscoveryRuntimeImageContract } from "../support/managed-bootstrap-image-contract";
 
 const repoRoot = path.join(import.meta.dirname, "../..");
@@ -18,6 +32,96 @@ const dockerfiles = [
   "agents/hermes/Dockerfile",
   "agents/langchain-deepagents-code/Dockerfile",
 ] as const;
+
+function runSwitchyardBundleInstall(transformDeployment = (deployment: string) => deployment) {
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-switchyard-bundle-"));
+  onTestFinished(() => fs.rmSync(fixture, { recursive: true, force: true }));
+  const routing = createHermesSwitchyardRoutingIntent({
+    efficient: { provider: "nvidia-prod", model: "efficient-model" },
+    capable: { provider: "openai-api", model: "capable-model" },
+  });
+  const bindings = switchyardBindingFixture(routing);
+  const environment = {
+    [HERMES_SWITCHYARD_ROUTING_ENV]: encodeHermesSwitchyardRoutingIntent(routing),
+    [HERMES_SWITCHYARD_BINDINGS_ENV]: encodeSwitchyardProviderBindings(bindings, routing),
+  };
+  const serialized = serializeHermesSwitchyardRouting(routing, bindings);
+  const paths = {
+    relayPluginStateSource: path.join(fixture, "staged-state.json"),
+    relayPluginStateTarget: path.join(fixture, "installed-state.json"),
+    relayPluginsSource: path.join(fixture, "staged-relay.toml"),
+    relayPluginsTarget: path.join(fixture, "installed-relay.toml"),
+    switchyardDeploymentSource: path.join(fixture, "staged-deployment.toml"),
+    switchyardDeploymentTarget: path.join(fixture, "installed-deployment.toml"),
+  };
+  const deployment = transformDeployment(serialized.switchyardDeploymentToml);
+  const artifacts = [
+    [paths.relayPluginStateSource, paths.relayPluginStateTarget, serialized.relayPluginStateJson],
+    [paths.relayPluginsSource, paths.relayPluginsTarget, serialized.relayPluginsToml],
+    [paths.switchyardDeploymentSource, paths.switchyardDeploymentTarget, deployment],
+  ] as const;
+  for (const [source, target, contents] of artifacts) {
+    fs.writeFileSync(source, contents, { mode: 0o600 });
+    fs.writeFileSync(target, "previous configuration", { mode: 0o444 });
+  }
+  // Simulate root ownership only; real file operations stay inside the temporary fixture.
+  // This exercises bundled installation, not privileged image ownership or live inference.
+  const script = `
+    const fs = require("node:fs");
+    for (const name of ["fstatSync", "lstatSync"]) {
+      const original = fs[name];
+      fs[name] = (...args) => new Proxy(original(...args), {
+        get(target, property) {
+          if (property === "uid" || property === "gid") {
+            return typeof target[property] === "bigint" ? 0n : 0;
+          }
+          const value = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }
+    fs.fchownSync = (_descriptor, uid, gid) => {
+      if (uid !== 0 || gid !== 0) throw new Error("unexpected ownership request");
+    };
+    const [bundle, environment, paths] = process.argv.slice(1);
+    try {
+      const runtime = require(bundle);
+      runtime.installHermesSwitchyardRoutingFiles(
+        JSON.parse(environment), JSON.parse(paths), { uid: 0, gid: 0 },
+        (files) => {
+          const targets = JSON.parse(paths);
+          for (const [key, target] of Object.entries({
+            relayPluginsToml: targets.relayPluginsTarget,
+            relayPluginStateJson: targets.relayPluginStateTarget,
+            switchyardDeploymentToml: targets.switchyardDeploymentTarget,
+          })) {
+            fs.unlinkSync(target);
+            fs.writeFileSync(target, files[key], {mode: 0o444});
+          }
+        },
+      );
+      runtime.verifyHermesSwitchyardRoutingFiles(JSON.parse(environment), JSON.parse(paths));
+    } catch (error) {
+      process.stderr.write(error.message + "\\n");
+      process.exitCode = 1;
+    }
+  `;
+  const result = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      script,
+      path.join(
+        repoRoot,
+        "tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-direct-image-runtime.bundle",
+      ),
+      JSON.stringify(environment),
+      JSON.stringify(paths),
+    ],
+    { cwd: fixture, encoding: "utf8", timeout: 10_000 },
+  );
+  return { result, artifacts, paths, deployment, serialized };
+}
 
 function createCacheSeedFixture(): {
   cache: string;
@@ -29,7 +133,7 @@ function createCacheSeedFixture(): {
   const cache = path.join(fixture, "cache");
   const retryHelper = path.join(fixture, "npm-ci-locked.sh");
   const seedDirectory = path.join(fixture, "npm-cache-seed");
-  const seedNames = ["yallist-5.0.0.tgz", "yaml-2.8.3.tgz", "yoctocolors-2.1.2.tgz"];
+  const seedNames = ["json5-2.2.3.tgz", "yaml-2.8.3.tgz", "yoctocolors-2.1.2.tgz"];
   const seed = path.join(seedDirectory, seedNames[0]);
   fs.mkdirSync(seedDirectory);
   fs.copyFileSync(
@@ -55,7 +159,7 @@ function createCacheSeedFixture(): {
       {
         name: "cache-seed-contract",
         private: true,
-        dependencies: { yallist: "5.0.0", yaml: "2.8.3", yoctocolors: "2.1.2" },
+        dependencies: { json5: "2.2.3", yaml: "2.8.3", yoctocolors: "2.1.2" },
       },
       null,
       2,
@@ -71,16 +175,16 @@ function createCacheSeedFixture(): {
           "": {
             name: "cache-seed-contract",
             dependencies: {
-              yallist: "5.0.0",
+              json5: "2.2.3",
               yaml: "2.8.3",
               yoctocolors: "2.1.2",
             },
           },
-          "node_modules/yallist": {
-            version: "5.0.0",
-            resolved: "https://registry.npmjs.org/yallist/-/yallist-5.0.0.tgz",
+          "node_modules/json5": {
+            version: "2.2.3",
+            resolved: "https://registry.npmjs.org/json5/-/json5-2.2.3.tgz",
             integrity:
-              "sha512-YgvUTfwqyc7UXVMrB+SImsVYSmTS8X/tSrtdNZMImM+n7+QTriRXyXim0mBrTXNeqzVF0KWGgHPeiyViFFrNDw==",
+              "sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg==",
           },
           "node_modules/yaml": {
             version: "2.8.3",
@@ -133,7 +237,7 @@ describe("MCP tool discovery image contract", () => {
           "offline cache seed",
         );
         expect(installedYaml.parse("enabled: true")).toEqual({ enabled: true });
-        expect(fs.existsSync(path.join(fixture, "node_modules", "yallist", "dist"))).toBe(true);
+        expect(fs.existsSync(path.join(fixture, "node_modules", "json5", "dist"))).toBe(true);
       } finally {
         fs.rmSync(fixture, { force: true, recursive: true });
       }
@@ -142,7 +246,7 @@ describe("MCP tool discovery image contract", () => {
 
   it.each([
     {
-      archiveCount: 85,
+      archiveCount: 80,
       label: "NemoClaw CLI",
       lockfile: "nemoclaw/package-lock.json",
       seedDirectory: "tools/mcp-tool-discovery-runtime/npm-cache-seed",
@@ -154,14 +258,30 @@ describe("MCP tool discovery image contract", () => {
       .readdirSync(seedDirectory)
       .filter((seedName) => seedName !== "manifest.json")
       .sort();
-    const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, fixture.lockfile), "utf8"));
+    const lockSource = fs.readFileSync(path.join(repoRoot, fixture.lockfile), "utf8");
+    const lock = JSON.parse(lockSource);
 
     expect(manifest).toMatchObject({
       archiveCount: fixture.archiveCount,
       kind: "nemoclaw-locked-npm-cache-seed-v1",
+      lockSha256: crypto.createHash("sha256").update(lockSource).digest("hex"),
       target: { cpu: "x64", libc: "glibc", os: "linux" },
     });
     expect(manifest.archives).toHaveLength(manifest.archiveCount);
+    expect(
+      manifest.archives.map(
+        ({ size: _size, ...archive }: LockedArchive & { size: number }) => archive,
+      ),
+    ).toEqual(
+      lockedArchives(
+        lockSource,
+        manifest.target,
+        fs.readFileSync(
+          path.join(repoRoot, path.dirname(fixture.lockfile), "package.json"),
+          "utf8",
+        ),
+      ),
+    );
     expect(
       seedNames
         .map((seedName) => fs.statSync(path.join(seedDirectory, seedName)).size)
@@ -214,7 +334,7 @@ describe("MCP tool discovery image contract", () => {
   // source-shape-contract: security -- Exact reviewed runtime digests reject substituted executable and license artifacts before managed image construction.
   it.each([
     {
-      expectedHash: "06731230bced718dd7b3fb15b2801f0b679dfbeca69b0e1b41cd72f38b7fae2d",
+      expectedHash: "13ce97c53e9b49d54d1ef61a61a73066d2e98c22ef7a421f40f522fd99c49666",
       relativePath: "managed-startup-direct-image-runtime.bundle",
     },
     {
@@ -259,6 +379,69 @@ describe("MCP tool discovery image contract", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("usage: managed-startup-image-runtime");
   });
+
+  it("installs both bounded Switchyard clients from the shipped startup bundle", () => {
+    const { result, paths, artifacts } = runSwitchyardBundleInstall();
+    expect(result).toMatchObject({ status: 0, stdout: "", stderr: "" });
+    const installed = parseToml(fs.readFileSync(paths.switchyardDeploymentTarget, "utf8"));
+    // Literal policy expectations remain independent of the source serializer used for staging.
+    expect(installed.llm_clients).toEqual({
+      efficient: expect.objectContaining({
+        timeout_ms: 120_000,
+        max_retries: 0,
+        forward_auth: false,
+      }),
+      capable: expect.objectContaining({
+        timeout_ms: 120_000,
+        max_retries: 0,
+        forward_auth: false,
+      }),
+    });
+    expect(installed.routes).toMatchObject({
+      switchyard: { classifier_target: "capable", max_output_tokens: 8192 },
+    });
+    expect(
+      artifacts.map(([source, target]) => ({
+        staged: fs.existsSync(source),
+        contents: fs.readFileSync(target, "utf8"),
+        mode: fs.statSync(target).mode & 0o777,
+      })),
+    ).toEqual(artifacts.map(([, , contents]) => ({ staged: false, contents, mode: 0o444 })));
+  });
+
+  it.each([
+    [
+      "client policy",
+      (value: string) => value.replaceAll(/^timeout_ms = 120000\nmax_retries = 0\n/gm, ""),
+    ],
+    ["judge budget", (value: string) => value.replace(/^max_output_tokens = 8192\n/m, "")],
+  ] as const)(
+    "rejects stale Switchyard %s without changing staged or installed files",
+    (_name, transform) => {
+      const { result, artifacts, deployment, serialized } = runSwitchyardBundleInstall(transform);
+      expect(deployment).not.toBe(serialized.switchyardDeploymentToml);
+      expect(result).toMatchObject({
+        status: 1,
+        stdout: "",
+        stderr: expect.stringContaining("generated Hermes routing artifact is invalid:"),
+      });
+      expect(
+        artifacts.map(([source, target]) => ({
+          staged: fs.readFileSync(source, "utf8"),
+          installed: fs.readFileSync(target, "utf8"),
+          sourceMode: fs.statSync(source).mode & 0o777,
+          targetMode: fs.statSync(target).mode & 0o777,
+        })),
+      ).toEqual(
+        artifacts.map(([, , contents]) => ({
+          staged: contents,
+          installed: "previous configuration",
+          sourceMode: 0o600,
+          targetMode: 0o444,
+        })),
+      );
+    },
+  );
 
   it("executes the reviewed MCP discovery runtime artifact", () => {
     const bundleRoot = path.join(
@@ -445,7 +628,9 @@ describe("MCP tool discovery image contract", () => {
         "COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/mcp-tool-discovery/mcp-tool-discovery.bundle /opt/mcp-tool-discovery-runtime/dist/mcp-tool-discovery.mjs",
       );
       expect(dockerfile).toContain(
-        "COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-direct-image-runtime.bundle /out/managed-startup-image-runtime.cjs",
+        relativePath === "agents/hermes/Dockerfile"
+          ? "COPY agents/hermes/managed-startup-image-runtime.bundle /out/managed-startup-image-runtime.cjs"
+          : "COPY tools/mcp-tool-discovery-runtime/reviewed-runtime-bundle/managed-startup-direct-image-runtime.bundle /out/managed-startup-image-runtime.cjs",
       );
       expect(dockerfile).toContain(
         `COPY --from=mcp-tool-discovery-runtime /opt/mcp-tool-discovery-runtime/dist/ ${runtimeRoot}/`,

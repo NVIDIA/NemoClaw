@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import ts from "typescript";
 
 import {
@@ -19,7 +20,13 @@ import {
   createRequireAllowlistExpansionFailure,
   createRequireBudgetFailure,
   extractCreateRequireAllowlists,
+  mergeBaseAllowlists,
 } from "../../scripts/checks/test-create-require-budget.mts";
+
+vi.mock("node:child_process", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:child_process")>();
+  return { ...original, spawnSync: vi.fn(original.spawnSync) };
+});
 
 const tempDirs = new Set<string>();
 
@@ -29,6 +36,41 @@ afterEach(() => {
 });
 
 describe("CLI createRequire budget", () => {
+  it("reads the v0 merge-base allowlists when no base branch is supplied", () => {
+    vi.stubEnv("GITHUB_BASE_REF", undefined);
+    vi.mocked(spawnSync)
+      .mockReturnValueOnce({
+        pid: 0,
+        output: [],
+        stdout: "base-revision\n",
+        stderr: "",
+        status: 0,
+        signal: null,
+      })
+      .mockReturnValueOnce({
+        pid: 0,
+        output: [],
+        stdout:
+          'export const CLI_CREATE_REQUIRE_FILES = ["src/allowed.test.ts"] as const;\nexport const TEST_SUPPORT_CREATE_REQUIRE_FILES = [] as const;\n',
+        stderr: "",
+        status: 0,
+        signal: null,
+      });
+    expect(mergeBaseAllowlists()).toEqual({ cli: ["src/allowed.test.ts"], testSupport: [] });
+    expect(spawnSync).toHaveBeenNthCalledWith(
+      1,
+      "git",
+      ["merge-base", "HEAD", "origin/v0"],
+      expect.any(Object),
+    );
+    expect(spawnSync).toHaveBeenNthCalledWith(
+      2,
+      "git",
+      ["show", "base-revision:scripts/checks/test-create-require-budget.mts"],
+      expect.any(Object),
+    );
+  });
+
   it("detects direct and namespace-qualified createRequire references (#6245)", () => {
     expect(
       containsCreateRequireIdentifier(

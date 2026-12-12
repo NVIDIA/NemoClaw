@@ -20,7 +20,9 @@ import type { SandboxGpuProofResult } from "../state/registry";
 import { classifySandboxCreateFailure } from "../validation";
 import {
   createSandboxRecoveryContext,
+  formatCreateOutputTail,
   formatRetainedSandboxRecoveryMessage,
+  unconfirmedCreateMessage,
   reportSandboxCreateFailure,
 } from "./created-sandbox-failure";
 import * as dockerGpuLocalInference from "./docker-gpu-local-inference";
@@ -208,8 +210,21 @@ function requireCompatibilityLifecycleCommand(
     timeout: SANDBOX_READY_PROBE_TIMEOUT_MS,
   });
   if (Number(result.status ?? 1) !== 0 || result.error || ("signal" in result && result.signal)) {
+    // Keep native output private while retaining the reason needed to diagnose
+    // a failed cutover. In particular, a timed-out mutation is not a rejection.
+    let outcome = "missing exit status";
+    if (result.error) {
+      outcome =
+        "code" in result.error && result.error.code === "ETIMEDOUT"
+          ? "command timed out"
+          : "process error";
+    } else if ("signal" in result && result.signal) {
+      outcome = "terminated by signal";
+    } else if (Number.isSafeInteger(result.status)) {
+      outcome = `exit status ${result.status}`;
+    }
     throw new Error(
-      `OpenShell could not ${action} sandbox '${sandboxName}' for the exact compatibility cutover.`,
+      `OpenShell could not ${action} sandbox '${sandboxName}' for the exact compatibility cutover (${outcome}).`,
     );
   }
 }
@@ -500,6 +515,7 @@ export function createSandboxGpuCreateAttemptRunner(
     const createAttemptNonce = resolveCreateAttemptNonce(input, deferPostCreateEffects);
     const persistIdentitySettlementRecovery = (
       sandboxIdentityFingerprint: string | null = null,
+      createStatus: number | null = null,
     ): void => {
       if (!createAttemptNonce) {
         throw new Error("Sandbox create-attempt identity was not generated.");
@@ -513,6 +529,7 @@ export function createSandboxGpuCreateAttemptRunner(
         gatewayName: input.gatewayName,
         createAttemptLabel: `${NEMOCLAW_CREATE_ATTEMPT_LABEL}=${createAttemptNonce}`,
         sandboxIdentityFingerprint,
+        ...(createStatus !== null ? { createStatus } : {}),
       });
       let persisted = false;
       let persistenceCause: unknown;
@@ -532,6 +549,12 @@ export function createSandboxGpuCreateAttemptRunner(
         );
         throw new Error(persistenceFailureMessage, { cause: persistenceCause });
       }
+    };
+    const printUnconfirmedCreateOutput = (output: string | null | undefined): void => {
+      const tail = formatCreateOutputTail(output);
+      if (!tail) return;
+      console.error("  Last OpenShell create output:");
+      for (const line of tail.split("\n")) console.error(`    ${line}`);
     };
     const waitForCreatedSandboxPublication = (sandboxId: string): void => {
       try {
@@ -612,13 +635,23 @@ export function createSandboxGpuCreateAttemptRunner(
     };
     let readyCheckCreatedSandboxId: string | null = null;
     let readyCheckCreatedIdentityFailure: unknown = null;
-    const failReadyCheckCreatedIdentity = (diagnostic: string): true => {
+    let abortedCreateStreamForIdentityFailure = false;
+    const failReadyCheckCreatedIdentity = (diagnostic: string): false => {
       readyCheckCreatedIdentityFailure = new CreatedSandboxIdentityError(
         input.sandboxName,
         diagnostic,
       );
-      return true;
+      return false;
     };
+    const unconfirmedCreateFailureStatus = (
+      result: StreamSandboxCreateResult | null,
+    ): number | null =>
+      !abortedCreateStreamForIdentityFailure &&
+      result !== null &&
+      Number.isSafeInteger(result.status) &&
+      result.status !== 0
+        ? result.status
+        : null;
     const settleCreatedIdentity = (): string => {
       if (readyCheckCreatedIdentityFailure !== null) throw readyCheckCreatedIdentityFailure;
       const sandboxId = settleCreatedOpenShellSandboxId({
@@ -648,9 +681,15 @@ export function createSandboxGpuCreateAttemptRunner(
       try {
         sandboxId = settleCreatedIdentity();
       } catch (error) {
-        persistIdentitySettlementRecovery();
+        const createFailureStatus = unconfirmedCreateFailureStatus(createResult);
+        persistIdentitySettlementRecovery(null, createFailureStatus);
+        printUnconfirmedCreateOutput(createResult?.output);
         throw new Error(
-          `Sandbox '${input.sandboxName}' was created, but OpenShell did not return one exact durable sandbox identity before post-create effects${error instanceof CreatedSandboxIdentityError ? ` (${error.diagnostic})` : ""}.`,
+          unconfirmedCreateMessage(
+            input.sandboxName,
+            error instanceof CreatedSandboxIdentityError ? error.diagnostic : null,
+            createFailureStatus,
+          ),
           { cause: error },
         );
       }
@@ -810,7 +849,15 @@ export function createSandboxGpuCreateAttemptRunner(
           env: input.sandboxEnv,
           deferPostCreateEffects: deferRestartSafeCutover || deferPostCreateEffects,
         }),
-        failureCheck: runtimePatch.createFailureMessage,
+        failureCheck: () => {
+          const patchFailure = runtimePatch.createFailureMessage();
+          if (patchFailure) return patchFailure;
+          if (readyCheckCreatedIdentityFailure instanceof CreatedSandboxIdentityError) {
+            abortedCreateStreamForIdentityFailure = true;
+            return `OpenShell did not confirm one exact durable identity for sandbox '${input.sandboxName}' (${readyCheckCreatedIdentityFailure.diagnostic}).`;
+          }
+          return null;
+        },
         traceEvent: addTraceEvent,
         initialPhase:
           compatibility && (input.prebuild.imageRef || state.compatibilityRequest)
@@ -875,7 +922,9 @@ export function createSandboxGpuCreateAttemptRunner(
     if (createResult && !state.firstCreateOutput) state.firstCreateOutput = createResult.output;
     if (!deferPostCreateEffects) await runtimePatch.exitOnPatchError();
     const createSubmissionAmbiguous =
-      createResult !== null && "ambiguous" in createResult && createResult.ambiguous === true;
+      createResult !== null &&
+      (("ambiguous" in createResult && createResult.ambiguous === true) ||
+        readyCheckCreatedIdentityFailure !== null);
     const settledAmbiguousSandboxId = settleAmbiguousCreateResult(
       createResult,
       createSubmissionAmbiguous,
@@ -886,7 +935,7 @@ export function createSandboxGpuCreateAttemptRunner(
       if (failure.kind === "sandbox_create_incomplete") {
         console.warn("");
         console.warn(
-          `  Create stream exited with code ${createResult.status} after sandbox was created.`,
+          `  Create stream exited with code ${createResult.status}; its output reported a created sandbox, which is not yet confirmed.`,
         );
         console.warn("  Checking whether the sandbox reaches Ready state...");
       } else if (
@@ -961,9 +1010,15 @@ export function createSandboxGpuCreateAttemptRunner(
       try {
         sandboxId = settledAmbiguousSandboxId ?? settleCreatedIdentity();
       } catch (error) {
-        persistIdentitySettlementRecovery();
+        const createFailureStatus = unconfirmedCreateFailureStatus(createResult);
+        persistIdentitySettlementRecovery(null, createFailureStatus);
+        printUnconfirmedCreateOutput(createResult?.output);
         throw new Error(
-          `Sandbox '${input.sandboxName}' was created, but OpenShell did not return one exact durable sandbox identity before post-create effects${error instanceof CreatedSandboxIdentityError ? ` (${error.diagnostic})` : ""}.`,
+          unconfirmedCreateMessage(
+            input.sandboxName,
+            error instanceof CreatedSandboxIdentityError ? error.diagnostic : null,
+            createFailureStatus,
+          ),
           { cause: error },
         );
       }
@@ -992,7 +1047,7 @@ export function createSandboxGpuCreateAttemptRunner(
     if (deferRestartSafeCutover && !expectedRecreatedSandboxId) {
       console.error("");
       console.error(
-        `  Sandbox '${input.sandboxName}' reached Ready, but OpenShell did not return one exact durable sandbox ID before runtime recreation.`,
+        `  OpenShell did not return one exact durable sandbox ID for '${input.sandboxName}' before runtime recreation.`,
       );
       printCreateFailureDiagnostics(input.sandboxName, {
         backupPath: input.restoreBackupPath,

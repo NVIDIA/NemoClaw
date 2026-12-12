@@ -5,23 +5,31 @@
 
 ## Branch state
 
-Read the canonical base SHA from GitHub. Fetch the canonical branch into the comparison ref. Confirm that both sources resolve to the same SHA. Then confirm a feature branch, commits to publish, and a clean tree:
+Use trimmed, nonempty `GITHUB_BASE_REF` when supplied; otherwise use `v0`, matching the publication validator's local default.
+For an open PR, confirm that this selection matches its authenticated `base.ref`.
+Read that canonical base SHA from GitHub. Fetch the same branch into its comparison ref and confirm both sources resolve to the same SHA.
+Then confirm a feature branch, commits to publish, and a clean tree:
 
 ```bash
-nemoclaw_trusted_base_sha="$(gh api --method GET repos/NVIDIA/NemoClaw/git/ref/heads/main --jq '.object.sha')"
+nemoclaw_base_branch="$(node -e 'process.stdout.write(process.env.GITHUB_BASE_REF?.trim() || "v0")')"
+nemoclaw_comparison_ref="refs/remotes/origin/${nemoclaw_base_branch}"
+nemoclaw_trusted_base_sha="$(gh api --method GET "repos/NVIDIA/NemoClaw/git/ref/heads/${nemoclaw_base_branch}" --jq '.object.sha')"
 test -n "$nemoclaw_trusted_base_sha"
-git fetch --no-tags https://github.com/NVIDIA/NemoClaw.git +refs/heads/main:refs/remotes/origin/main
-nemoclaw_fetched_base_sha="$(git rev-parse --verify refs/remotes/origin/main)"
+git fetch --no-tags git@github.com:NVIDIA/NemoClaw.git \
+  "+refs/heads/${nemoclaw_base_branch}:${nemoclaw_comparison_ref}"
+nemoclaw_fetched_base_sha="$(git rev-parse --verify "$nemoclaw_comparison_ref")"
 test "$nemoclaw_fetched_base_sha" = "$nemoclaw_trusted_base_sha"
 git branch --show-current
-git log origin/main..HEAD --oneline
+git log "${nemoclaw_comparison_ref}..HEAD" --oneline
 git status --short
 ```
 
-Every command must succeed. The `origin/main` name is a local comparison ref; it does not prove remote identity. Do not replace the canonical API endpoint or fetch URL with a checkout remote. Stop if the sources differ. Do not validate against a stale ref. Do not publish from `main` or with uncommitted changes.
+Every command must succeed. A local comparison ref does not prove remote identity.
+Do not replace the canonical API endpoint or fetch URL with a checkout remote. Stop if the sources differ.
+Do not validate against a stale ref. Do not publish from the target branch or with uncommitted changes.
 
 This fetch refreshes read-only comparison evidence. It does not authorize merging or rebasing
-`main` into the candidate. Follow [Integrate the base branch](../../_shared/pr-follow-up.md#integrate-the-base-branch)
+the selected base into the candidate. Follow [Integrate the base branch](../../_shared/pr-follow-up.md#integrate-the-base-branch)
 before changing candidate history.
 
 ## Validation

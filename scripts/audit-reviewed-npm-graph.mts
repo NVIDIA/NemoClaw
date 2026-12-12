@@ -9,8 +9,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { remediateReviewedOpenClawPluginArchive } from "./lib/openclaw-npm-remediation.mts";
+import { requireRealDirectory, rejectUnsafePackageTree } from "./lib/bundled-npm-package.mts";
 import { remediateOpenClawRuntimeDependencies } from "./lib/remediate-openclaw-runtime-dependencies.mts";
-import { canonicalAuditReceipt, createAuditReceipt } from "./lib/npm-audit-receipt.mts";
+import {
+  canonicalAuditReceipt,
+  createAuditReceipt,
+  isReviewedLockedGraphReplacement,
+} from "./lib/npm-audit-receipt.mts";
 import { resolvePathWithinRoot } from "./lib/repository-input-path.mts";
 import {
   packReviewedNpmArchive,
@@ -35,7 +40,8 @@ type ReviewedPackage = Readonly<{
   packageSpec: string;
   tarballUrl: string;
 }>;
-type LockedGraphIdentity = ReviewedPackage & Readonly<{ lockSha256: string }>;
+type LockedGraphIdentity = ReviewedPackage &
+  Readonly<{ lockSha256: string; exceptionFile?: string }>;
 type SourceRegistryPackage = ReviewedPackage & Readonly<{ artifactName: string }>;
 type PackageWithoutIntegrity = Readonly<{
   label: string;
@@ -56,7 +62,7 @@ type LockedGraph = LockedGraphIdentity &
 type AuditConfig = Readonly<{
   archivePackages: readonly ReviewedPackage[];
   archiveGraphId: string;
-  archiveTarVersion: "7.5.21";
+  archiveTarVersion: "8.1.0";
   artifactDirectory: string;
   exceptionFile: string;
   lockedGraphs: readonly LockedGraph[];
@@ -79,10 +85,8 @@ type ReviewedAuditReport = Readonly<{
 }>;
 
 const TRUSTED_REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const TARGET_REPO_ROOT = fs.realpathSync(
-  path.resolve(process.env.NEMOCLAW_REVIEWED_NPM_AUDIT_TARGET_ROOT ?? TRUSTED_REPO_ROOT),
-);
-const CONFIG_PATH = resolveTrustedAuditConfigPath(TRUSTED_REPO_ROOT);
+let targetRepoRoot: string | undefined;
+let auditStage = "configuration";
 const SEVERITIES: readonly Severity[] = ["info", "low", "moderate", "high", "critical"];
 export const NPM_AUDIT_SIGNATURE_ARGV = [
   "audit",
@@ -130,7 +134,9 @@ function isLockedGraphIdentity(value: unknown): value is LockedGraphIdentity {
     typeof candidate.tarballUrl === "string" &&
     candidate.tarballUrl.length > 0 &&
     typeof candidate.lockSha256 === "string" &&
-    /^[0-9a-f]{64}$/.test(candidate.lockSha256)
+    /^[0-9a-f]{64}$/.test(candidate.lockSha256) &&
+    (candidate.exceptionFile === undefined ||
+      (typeof candidate.exceptionFile === "string" && candidate.exceptionFile.length > 0))
   );
 }
 
@@ -165,7 +171,10 @@ function trustedRepositoryPath(relativePath: string, label: string): string {
 }
 
 function targetRepositoryPath(relativePath: string, label: string): string {
-  return resolvePathWithinRoot(TARGET_REPO_ROOT, relativePath, label);
+  targetRepoRoot ??= fs.realpathSync(
+    path.resolve(process.env.NEMOCLAW_REVIEWED_NPM_AUDIT_TARGET_ROOT ?? TRUSTED_REPO_ROOT),
+  );
+  return resolvePathWithinRoot(targetRepoRoot, relativePath, label);
 }
 
 function graphCacheFile(graphId: string): string | undefined {
@@ -217,7 +226,7 @@ export function parseAuditConfig(contents: string): AuditConfig {
     !SEVERITIES.includes(parsed.severityThreshold) ||
     typeof parsed.archiveGraphId !== "string" ||
     !parsed.archiveGraphId ||
-    parsed.archiveTarVersion !== "7.5.21" ||
+    parsed.archiveTarVersion !== "8.1.0" ||
     typeof parsed.exceptionFile !== "string" ||
     !parsed.exceptionFile ||
     !Array.isArray(parsed.archivePackages) ||
@@ -273,10 +282,7 @@ export function parseAuditConfig(contents: string): AuditConfig {
             graph.signatureAudit !== undefined)) ||
         (graph.replacement !== undefined &&
           (!isLockedGraphIdentity(graph.replacement) ||
-            exactPackageName(graph.replacement.packageSpec) !==
-              exactPackageName(graph.packageSpec) ||
-            graph.replacement.packageSpec === graph.packageSpec ||
-            graph.replacement.lockSha256 === graph.lockSha256)),
+            !isReviewedLockedGraphReplacement(graph, graph.replacement))),
     ) ||
     new Set(parsed.lockedGraphs.map(({ id }) => id)).size !== parsed.lockedGraphs.length
   ) {
@@ -285,13 +291,15 @@ export function parseAuditConfig(contents: string): AuditConfig {
   return { ...parsed, ...reviewedNpmIdentity };
 }
 
-function readConfig(): AuditConfig {
-  return parseAuditConfig(fs.readFileSync(CONFIG_PATH, "utf-8"));
+export function readTrustedAuditConfig(): AuditConfig {
+  return parseAuditConfig(
+    fs.readFileSync(resolveTrustedAuditConfigPath(TRUSTED_REPO_ROOT), "utf-8"),
+  );
 }
 
 export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
-  if (archiveTarVersion !== "7.5.21") {
-    throw new Error("reviewed archive graph tar version must be exactly 7.5.21");
+  if (archiveTarVersion !== "8.1.0") {
+    throw new Error("reviewed archive graph tar version must be exactly 8.1.0");
   }
   return {
     name: "nemoclaw-reviewed-production-graph",
@@ -304,6 +312,7 @@ export function reviewedArchiveGraphManifest(archiveTarVersion: unknown) {
       npm: { ".": "12.2.1", undici: "6.29.1" },
       "proxy-addr": "2.0.8",
       tar: archiveTarVersion,
+      ws: "8.23.0",
       zod: "4.6.6",
       "undici@>=8.0.0 <8.12.3": "8.12.3",
       "undici@>=7.18.0 <7.30.1": "7.30.1",
@@ -335,7 +344,7 @@ export function stageReviewedArchiveForInstall(
 function materializeArchiveGraph(
   packages: readonly ReviewedPackage[],
   tempRoot: string,
-  archiveTarVersion: "7.5.21",
+  archiveTarVersion: "8.1.0",
 ): string {
   const graphDirectory = path.join(tempRoot, "reviewed-archive-graph");
   fs.mkdirSync(graphDirectory);
@@ -463,6 +472,7 @@ function materializeLockedGraph(
   if (graph.installMode === "legacy-peer-deps") installArgs.push("--legacy-peer-deps");
   run("npm", installArgs, destination);
   remediateOpenClawRuntimeDependencies(destination);
+  materializeReviewedAuditTar(destination);
   verifyMaterializedLockedGraph({
     destination,
     expectedLockSha256,
@@ -492,6 +502,82 @@ export function selectReviewedLockedGraphIdentity(
   throw new Error(
     `${graph.label} lock SHA-256 mismatch\nExpected one of: ${reviewedDigests.join(", ")}\nActual:          ${actual}`,
   );
+}
+
+export function reviewedLockedGraphExceptionFile(
+  identity: LockedGraphIdentity,
+  fallback: string,
+): string {
+  return identity.exceptionFile === undefined
+    ? fallback
+    : trustedRepositoryPath(identity.exceptionFile, "reviewed replacement audit exception policy");
+}
+
+/** Model the shipped tar package in a disposable audit graph; never run its npm callers. */
+export function materializeReviewedAuditTar(directory: string): void {
+  const lock = readJsonObject(path.join(directory, "package-lock.json"), "Audit graph lock");
+  const npm = lock.packages?.["node_modules/npm"];
+  const tar = lock.packages?.["node_modules/npm/node_modules/tar"];
+  if (tar?.version !== "8.1.0") return;
+  const integrity =
+    "sha512-0QsCa04wk0hddEWM4hSNMtgewhgvFTW+KzMKJzsSIGO2/snEWyaD9s72p9Is8SXHvbd6sxjInzzT39/yxOWTTw==";
+  const tarballUrl = "https://registry.npmjs.org/tar/-/tar-8.1.0.tgz";
+  if (npm?.version !== "12.2.1" || tar.integrity !== integrity || tar.resolved !== tarballUrl) {
+    throw new Error("Reviewed audit npm-private tar identity has drifted");
+  }
+  const npmRoot = requireRealDirectory(path.join(directory, "node_modules/npm"), "Audit npm root");
+  const npmManifest = readJsonObject(path.join(npmRoot, "package.json"), "Audit npm manifest");
+  if (npmManifest.name !== "npm" || npmManifest.version !== "12.2.1") {
+    throw new Error("Reviewed audit npm package identity has drifted");
+  }
+  const destination = requireRealDirectory(
+    path.join(npmRoot, "node_modules/tar"),
+    "Audit tar root",
+  );
+  const current = readJsonObject(path.join(destination, "package.json"), "Audit tar manifest");
+  if (current.name !== "tar" || !["7.5.22", "8.1.0"].includes(current.version)) {
+    throw new Error("Reviewed audit bundled tar identity has drifted");
+  }
+  rejectUnsafePackageTree(destination, "Audit tar package");
+  if (current.version === "8.1.0") return;
+  const archive = packReviewedNpmArchive({
+    packageSpec: "tar@8.1.0",
+    expectedIntegrity: integrity,
+    tarballUrl,
+    label: "Reviewed audit tar 8.1.0",
+  });
+  try {
+    const replacement = path.join(archive.rootDirectory, "replacement");
+    fs.mkdirSync(replacement, { mode: 0o700 });
+    run(
+      "tar",
+      [
+        "--extract",
+        "--gzip",
+        "--file",
+        archive.archivePath,
+        "--directory",
+        replacement,
+        "--strip-components=1",
+        "--no-same-owner",
+        "--no-same-permissions",
+      ],
+      directory,
+    );
+    rejectUnsafePackageTree(replacement, "Reviewed audit tar replacement");
+    const manifest = readJsonObject(
+      path.join(replacement, "package.json"),
+      "Reviewed audit tar replacement",
+    );
+    if (manifest.name !== "tar" || manifest.version !== "8.1.0") {
+      throw new Error("Reviewed audit replacement must be tar@8.1.0");
+    }
+    // The outer materializer owns and removes this entire private graph on any failure.
+    fs.rmSync(destination, { recursive: true });
+    fs.cpSync(replacement, destination, { recursive: true, errorOnExist: true, force: false });
+  } finally {
+    fs.rmSync(archive.rootDirectory, { recursive: true, force: true });
+  }
 }
 
 export function verifyMaterializedLockedGraph({
@@ -788,7 +874,7 @@ function auditLockedGraph(
   const result = runReviewedNpmAudit({
     cacheFile: graphCacheFile(graph.id),
     directory,
-    exceptionFile,
+    exceptionFile: reviewedLockedGraphExceptionFile(identity, exceptionFile),
     graph: graph.id,
     provenance: lockedGraphAuditProvenance(
       identity,
@@ -990,18 +1076,21 @@ export function assertReviewedAuditReportsPass(
   if (failures.length > 0) throw new Error(`npm audit threshold failed\n${failures.join("\n")}`);
 }
 
-function main(): void {
-  const config = readConfig();
+export function auditReviewedNpmGraphs(config: AuditConfig): void {
+  auditStage = "node-version";
   const expectedNode = `v${config.nodeVersion}`;
   if (process.version !== expectedNode) {
     throw new Error(`npm audit requires Node ${expectedNode}; running ${process.version}`);
   }
+  auditStage = "artifact-path";
   const artifactDirectory = targetRepositoryPath(
     process.env.NEMOCLAW_REVIEWED_NPM_AUDIT_REPORT_DIR ?? config.artifactDirectory,
     "audit artifact directory",
   );
+  auditStage = "exception-registry";
   const exceptionFile = trustedRepositoryPath(config.exceptionFile, "npm audit exception file");
   const exceptionRegistry = readAuditExceptionRegistry(exceptionFile);
+  auditStage = "exception-graphs";
   assertExceptionGraphs(
     exceptionRegistry.policy,
     new Set([
@@ -1010,20 +1099,26 @@ function main(): void {
       ...config.lockedGraphs.map((graph) => graph.id),
     ]),
   );
+  auditStage = "report-directory";
   fs.rmSync(artifactDirectory, { recursive: true, force: true });
   fs.mkdirSync(artifactDirectory, { recursive: true });
+  auditStage = "npm-version";
   const npmVersion = run("npm", ["--version"], TRUSTED_REPO_ROOT).stdout.trim();
   if (npmVersion !== config.npmVersion) {
     throw new Error(`npm audit requires npm ${config.npmVersion}; running npm ${npmVersion}`);
   }
+  auditStage = "temporary-directory";
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-reviewed-npm-audit-"));
   try {
+    auditStage = "source-graph";
     const sourceResult = auditSourceGraph(config, tempRoot, exceptionFile, artifactDirectory);
+    auditStage = "archive-materialization";
     const archiveDirectory = materializeArchiveGraph(
       config.archivePackages,
       tempRoot,
       config.archiveTarVersion,
     );
+    auditStage = "archive-audit";
     const archiveResult = runReviewedNpmAudit({
       cacheFile: graphCacheFile(config.archiveGraphId),
       directory: archiveDirectory,
@@ -1042,6 +1137,7 @@ function main(): void {
       threshold: config.severityThreshold,
       throwOnBlock: false,
     });
+    auditStage = "locked-graphs";
     const lockedAudits = config.lockedGraphs.map((graph, index) =>
       auditLockedGraph(graph, index, config, tempRoot, exceptionFile, artifactDirectory),
     );
@@ -1054,8 +1150,10 @@ function main(): void {
         result: lockedAudits[index]!.result,
       })),
     ];
+    auditStage = "audit-policy";
     assertReviewedAuditReportsPass(reports, config.severityThreshold);
 
+    auditStage = "receipts";
     emitAuditReceipt({
       artifactDirectory,
       graphId: SOURCE_GRAPH.id,
@@ -1100,8 +1198,11 @@ function main(): void {
       });
     });
   } finally {
+    const failedStage = auditStage;
+    auditStage = "cleanup";
     makeTreeOwnerWritable(tempRoot);
     fs.rmSync(tempRoot, { recursive: true, force: true });
+    auditStage = failedStage;
   }
 }
 
@@ -1134,11 +1235,23 @@ function fatalAuditDiagnostic(error: unknown): string {
   return "Reviewed npm audit failed.";
 }
 
+export function reportReviewedAuditFailure(error: unknown, stage = auditStage): never {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  const category =
+    typeof code === "string" &&
+    ["ENOENT", "EACCES", "EPERM", "ENOTDIR", "EEXIST", "EROFS", "ENOSPC"].includes(code)
+      ? code
+      : error instanceof SyntaxError
+        ? "invalid-json"
+        : "rejected";
+  console.error(`${fatalAuditDiagnostic(error)} [stage=${stage}; category=${category}]`);
+  process.exit(1);
+}
+
 if (isMainModule()) {
   try {
-    main();
+    auditReviewedNpmGraphs(readTrustedAuditConfig());
   } catch (error) {
-    console.error(fatalAuditDiagnostic(error));
-    process.exit(1);
+    reportReviewedAuditFailure(error);
   }
 }

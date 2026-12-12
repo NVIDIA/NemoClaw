@@ -65,7 +65,7 @@ The diagram has the following components:
 | Agent interface | Provides the interaction path exposed by the selected agent runtime. |
 | Inference providers | Receive managed inference requests through the OpenShell gateway. |
 | Approved integrations | Receive policy-approved requests to MCP servers, package indexes, and other configured services. |
-| Managed state and artifacts | Preserve non-policy registry records and the complete OpenShell-provided native home/workspace during replacement; OpenShell alone stores sandbox policy and credentials. |
+| Managed state and artifacts | Preserve non-policy registry records and the OpenShell-provided native home/workspace during replacement (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots)); OpenShell alone stores sandbox policy and credentials. |
 
 For repository layout, file paths, and deeper diagrams, refer to [Architecture](../reference/architecture).
 
@@ -81,7 +81,7 @@ Agent-specific integration : Each supported agent runtime receives the configura
 
 Resumable lifecycle : NemoClaw records lifecycle progress and reconciles managed resources after supported interruptions or partial operations.
 
-OpenShell-native state : Routine lifecycle operations keep the native home/workspace in OpenShell storage. Rebuild and recreation transfer that complete tree without a NemoClaw path allowlist; OpenShell-owned credential stores remain outside it.
+OpenShell-native state : Routine lifecycle operations keep the native home/workspace in OpenShell storage. Rebuild and recreation transfer that tree without a NemoClaw path allowlist, excluding only the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including Hermes' top-level `.cache` directory, while `workspace/.cache` remains transferred); OpenShell-owned credential stores remain outside it.
 
 <AgentOnly variant="openclaw,hermes">
 
@@ -203,7 +203,7 @@ NemoClaw operates the sandbox through host-side commands while OpenShell owns it
 | Configure | Inference, policy, managed MCP, and supported agent-runtime integration commands update the applicable managed resources. |
 | Rebuild | Recreates the sandbox from the recorded configuration and restores supported agent state through a recorded transaction. |
 | Recover | Repairs a stopped or degraded agent runtime and its sandbox-scoped forwards when the recorded identities still match. |
-| Rebuild migration | Transfers the complete native home and workspace to a replacement sandbox; OpenShell-owned credential storage remains outside the transfer. |
+| Rebuild migration | Transfers the native home and workspace to a replacement sandbox (excluding the replacement-owned and generation-local paths listed in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots), including Hermes' top-level `.cache` while keeping `workspace/.cache`); OpenShell-owned credential storage remains outside the transfer. |
 | Destroy and uninstall | Removes the selected sandbox or host installation according to the command scope and preservation choices. |
 
 Refer to [Recover and Rebuild Sandboxes](../manage-sandboxes/operate-sandboxes/recover-and-rebuild-sandboxes) and [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) for lifecycle details.
@@ -216,13 +216,12 @@ New hosted compatible selections outside the Personal tier use attached provider
 New Deep Agents Code and Hermes selections also use native providers for Ollama, standalone vLLM, llama.cpp, and qualifying host-local compatible endpoints.
 That Personal path creates no native provider attachment and retains `inference.local`.
 New OpenClaw Ollama, standalone vLLM, and llama.cpp selections also use sandbox-attached native providers.
-Owned Local NVIDIA NIM, compatible endpoints without a native attachment, retained shared local selections, and Model Router retain `inference.local`.
+Owned Local NVIDIA NIM, compatible endpoints without a native attachment, and retained shared local selections retain `inference.local`.
 Hermes live qualification for the new local lifecycle remains pending.
 Legacy Deep Agents Code standalone local sandboxes require backup and fresh recreation before native-provider onboarding; NemoClaw blocks their resume and rebuild. An older OpenClaw Ollama, standalone vLLM, or llama.cpp sandbox without an attachment can retain its supported shared-route model switches, but cannot resume or rebuild. Back it up and re-onboard with `--fresh --name <sandbox-name> --recreate-sandbox`. Owned Local NIM sandboxes retain the shared route and can resume or rebuild without a native attachment.
 Refer to [About Inference Routing](../inference/about-inference-routing) for endpoints and route inspection.
 During onboarding, NemoClaw validates the selected provider and model, configures the applicable OpenShell route or provider attachment, and writes the matching model reference into the managed agent configuration.
 In both paths, provider credentials stay outside the sandbox and OpenShell mediates the requests. Bedrock AWS credentials stay in the host-local adapter.
-When you select the Model Router provider, `inference.local` routes to a host-side router that chooses from a configured model pool available through NVIDIA Endpoints for each request.
 
 <AgentOnly variant="hermes">
   For Hermes, `$$nemoclaw inference set` updates `/sandbox/.hermes/config.yaml` at runtime without

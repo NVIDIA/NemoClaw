@@ -6,6 +6,7 @@
 # Documentation Automation Contracts
 
 This file owns contributor-facing contracts for generated documentation, routes, and publishing.
+[Engineer Documentation for AI Agents](resources/engineer-agentic-documentation.mdx) explains how these contracts fit the documentation system.
 
 ## Updating the Changelog
 
@@ -33,10 +34,10 @@ Follow [documentation validation](CONTRIBUTING.md#validate-the-change) after add
 
 When an independently reviewed cumulative patch changes documentation, the workflow creates or
 refreshes one draft documentation PR for merged changes after the latest release tag. The PR title
-names the next patch tag. Its body names both tags, identifies the reviewed `main` boundary, states
+names the next patch tag. Its body names both tags, identifies the reviewed `v0` boundary, states
 the current branch owner, and links to this procedure.
 
-Later pushes to `main` refresh the same cumulative patch when they change a path outside `docs/**`,
+Later pushes to `v0` refresh the same cumulative patch when they change a path outside `docs/**`,
 `fern/docs.yml`, and `fern/assets/**`.
 Automation refreshes the patch only while it owns the draft PR.
 Documentation-only pushes do not trigger catch-up.
@@ -58,18 +59,18 @@ workflow-owned draft, or mark it ready for review to transfer ownership to maint
 
 ### Resolve a Draft Merge Conflict
 
-Each run merges the open managed draft with the triggering `main` commit before authoring.
+Each run merges the open managed draft with the triggering `v0` commit before authoring.
 When both changed the same lines, the author step fails before it creates a sandbox.
-The error names the draft commit, the `main` commit, and each conflicting file.
+The error names the draft commit, the `v0` commit, and each conflicting file.
 Rerunning without a change hits the same conflict.
 
 1. Reproduce the conflict locally with
-   `git merge-tree --write-tree <main-sha> <draft-sha>`.
+   `git merge-tree --write-tree <v0-sha> <draft-sha>`.
 2. Check the conflicting text against current source and tests, then choose the accurate wording.
 3. Choose one recovery path:
-   - To keep automation ownership, open a PR that updates the conflicting `main` text so it
+   - To keep automation ownership, open a PR that updates the conflicting `v0` text so it
      merges cleanly with the draft. Confirm with `git merge-tree` against the draft head. The next
-     qualifying push to `main` refreshes the draft.
+     qualifying push to `v0` refreshes the draft.
    - To take ownership, mark the draft PR ready for review and resolve the conflict on its branch.
      Later workflow runs leave the PR unchanged.
 
@@ -84,7 +85,7 @@ recovery identity. Recover without deleting the branch:
 
 1. Cancel and wait for other in-progress `Docs / Author Post-Merge Catch-Up` runs. Do not start
    another run during recovery.
-2. Rerun the failed or cancelled workflow for the same triggering `main` commit. The publisher
+2. Rerun the failed or cancelled workflow for the same triggering `v0` commit. The publisher
    validates the deterministic branch, its verified workflow-created commit, and its parent before
    it creates or reconciles the draft PR.
 3. Confirm that exactly one draft PR is attached to the reported branch. Stop if the publisher
@@ -93,8 +94,15 @@ recovery identity. Recover without deleting the branch:
 The [post-merge automation guide](../tools/post-merge-docs/README.md) owns its credential boundary.
 
 At release cutoff, follow the canonical maintainer
-[release-train policy](https://github.com/NVIDIA/NemoClaw/blob/main/.agents/skills/nemoclaw-maintainer-policies/references/release-train.md#release-prep-docs).
+[release-train policy](https://github.com/NVIDIA/NemoClaw/blob/v0/.agents/skills/nemoclaw-maintainer-policies/references/release-train.md#release-prep-docs).
 That policy owns the documentation coverage evidence, maintainer decision, and tag procedure.
+
+## v1 Post-Merge Documentation Catch-Up
+
+`Docs / Author v1 Post-Merge Catch-Up` runs this writer for the `v1` branch from a pinned `v0` commit.
+Its trigger, range, and draft lifecycle are described in v1's
+[documentation build guide](https://github.com/NVIDIA/NemoClaw/blob/v1/internal-docs/contributing/documentation-build.md#post-merge-documentation-catch-up).
+A writer change on `v0` reaches the v1 workflow only after `v1` updates that pin.
 
 ## Local Fern Tooling
 
@@ -114,14 +122,16 @@ changes. The current branch name becomes the preview ID. The default instance is
 GitHub Actions publishes Fern docs from the same source files that `npm run docs` validates locally.
 
 Docs PRs get Fern previews when they change `docs/`, `fern/`, or docs build inputs.
-The preview workflow publishes to the staging Fern instance with a `pr-<number>` preview ID and posts the preview URL on the PR when `FERN_TOKEN` is available.
+The workflow renders the guides from the `v1` branch and validates them together with the PR’s v0 guides. Both products use the PR’s home page and installation prompt. When `FERN_TOKEN` is available, the workflow publishes the combined `pr-<number>` preview and posts links to both homes and the v1 source commit. Each run uses the tip of `v1` at checkout.
 
-After a docs PR merges, pushes to `main` publish the affected docs to the staging Fern instance.
+Pushes to `v0` publish the v0 docs to staging.
 The staging publish job regenerates agent variants, validates Fern docs, publishes staging, and deletes the merged PR preview when it can map the merge commit back to a PR.
 
+The v0 project keeps the `/nemoclaw` mount: its root opens the v1 home, and it redirects existing unversioned and `/latest/` links to `/nemoclaw/v0/`. Its product pages live under `/nemoclaw/v0/`. Selecting **v1** opens the independent v1 project. The v1 branch owns the nested `/nemoclaw/v1/` mount. Each branch publishes only its own content and retains its own release history.
+
 Public docs publish automatically when a `v*.*.*` release tag is pushed.
-The public publish job runs in the `docs-public` environment, verifies that the tag commit is reachable from `origin/main`, regenerates agent variants, validates Fern docs, and publishes to the public Fern instance.
-If the tag does not point to a commit on `main`, the job stops before installing dependencies or running Fern.
+The public publish job runs in the `docs-public` environment, verifies that the tag commit is reachable from `origin/v0`, regenerates agent variants, validates Fern docs, and publishes to the public Fern instance.
+If the tag does not point to a commit on the v0 release branch, the job stops before installing dependencies or running Fern.
 
 ## Starter Prompt Generation
 

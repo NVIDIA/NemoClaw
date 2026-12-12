@@ -23,7 +23,7 @@ runs:
           nemoclaw/package-lock.json
 
     - name: Install reviewed npm
-      uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+      uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
     - name: Identify compiled output
       id: identity
@@ -50,7 +50,7 @@ runs:
       env:
         PACKAGE_MODE: ${{ inputs.package-mode }}
         NODE_AUTH_TOKEN: ${{ github.event_name == 'push' && inputs.package-mode != 'artifact' && github.token || '' }}
-        GITHUB_TOKEN: ${{ github.event_name == 'pull_request' && github.token || '' }}
+        GITHUB_TOKEN: ${{ (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && env.UPGRADE_PR_NUMBER != '' && env.CANDIDATE_SHA != '' && env.UPGRADE_BASE_SHA != '' && env.CANDIDATE_SHA != env.UPGRADE_BASE_SHA)) && github.token || '' }}
       run: bash "$GITHUB_ACTION_PATH/../ci-install-dependencies.sh" full "$PACKAGE_MODE"
 
     - name: Compile CLI and plugin

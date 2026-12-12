@@ -3,21 +3,13 @@
   "version": "0.1.0",
   "description": "Migrate and run OpenClaw inside OpenShell with optional NIM-backed inference",
   "license": "Apache-2.0",
+  "files": [
+    "dist/",
+    "openclaw.plugin.json"
+  ],
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
-  "openclaw": {
-    "extensions": [
-      "./dist/index.js"
-    ],
-    "compat": {
-      "pluginApi": ">=2026.9.2",
-      "minGatewayVersion": "2026.9.2"
-    },
-    "build": {
-      "openclawVersion": "2026.9.2"
-    }
-  },
   "scripts": {
     "build": "npm run clean && tsc",
     "dev": "tsc --watch",
@@ -33,7 +25,7 @@
   "dependencies": {
     "execa": "^9.6.1",
     "json5": "^2.2.3",
-    "tar": "7.5.21",
+    "tar": "8.1.0",
     "yaml": "2.8.3"
   },
   "devDependencies": {
@@ -44,11 +36,22 @@
     "typescript": "6.0.3",
     "vitest": "^4.1.9"
   },
+  "overrides": {
+    "cross-spawn": "7.1.1"
+  },
   "engines": {
     "node": ">=22.19.0"
   },
-  "files": [
-    "dist/",
-    "openclaw.plugin.json"
-  ]
+  "openclaw": {
+    "extensions": [
+      "./dist/index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.9.2",
+      "minGatewayVersion": "2026.9.2"
+    },
+    "build": {
+      "openclawVersion": "2026.10.5"
+    }
+  }
 }

@@ -611,19 +611,20 @@ export function prepareOllamaApiExecution(
       "Windows-host Ollama request blocked because Docker no longer targets the local default context",
     );
   }
-  if (
-    host === OLLAMA_HOST_DOCKER_INTERNAL &&
-    windowsHostOllamaRouteProtectionProbeDepth === 0 &&
-    !probeWindowsHostOllamaRouteProtection(options.runCaptureImpl ?? runCapture, {
+  if (host === OLLAMA_HOST_DOCKER_INTERNAL && windowsHostOllamaRouteProtectionProbeDepth === 0) {
+    const protection = probeWindowsHostOllamaRouteProtection(options.runCaptureImpl ?? runCapture, {
       dockerContextIsDefault: options.dockerContextIsDefault,
       env: sourceEnv,
       prepareDockerEnvironment: options.prepareDockerEnvironment,
-    }).protected
-  ) {
-    _resolvedOllamaHost = null;
-    throw new Error(
-      "Windows-host Ollama request blocked because the protected route no longer validates",
-    );
+    });
+    if (!protection.protected) {
+      _resolvedOllamaHost = null;
+      throw new Error(
+        "Windows-host Ollama request blocked because the protected route no longer validates " +
+          `(loopbackOnly=${protection.loopbackOnly}, reachable=${protection.reachable}, ` +
+          `hostValidationEnabled=${protection.hostValidationEnabled})`,
+      );
+    }
   }
   const prepared = (options.prepareDockerEnvironment ?? prepareIsolatedDockerEnvironment)();
   const executionEnv = dockerBuildSubprocessEnv(sourceEnv);
@@ -648,6 +649,7 @@ export function createOllamaApiCapture(
   runCaptureImpl?: RunCaptureFn,
   host: string = getResolvedOllamaHost(),
   prepareDockerEnvironment: PrepareDockerEnvironmentFn = prepareIsolatedDockerEnvironment,
+  onPrepareError?: (error: unknown) => void,
 ): RunCaptureFn {
   const capture = runCaptureImpl ?? runCapture;
   return (command, options) => {
@@ -659,6 +661,7 @@ export function createOllamaApiCapture(
         runCaptureImpl: capture,
       });
     } catch (error) {
+      onPrepareError?.(error);
       if (options?.ignoreError) return "";
       throw error;
     }
@@ -1486,6 +1489,16 @@ export function probeOllamaAuthProxyHealth(
         `re-run \`nemoclaw <sandbox> connect\` to restart it. (${result.message})`,
     };
   }
+  if (result.httpStatus >= 500) {
+    return {
+      ...base,
+      ok: false,
+      failureLabel: "unhealthy",
+      detail:
+        `Ollama auth proxy is running on ${endpoint}, but its backend returned HTTP ${result.httpStatus}. ` +
+        `Verify host Ollama on localhost:${OLLAMA_PORT} and retry. (${result.message})`,
+    };
+  }
   return {
     ...base,
     ok: false,
@@ -2192,7 +2205,15 @@ export function getOllamaModelOptions(
     sleepSeconds(milliseconds / 1_000),
 ): string[] {
   const host = getResolvedOllamaHost();
-  const capture = createOllamaApiCapture(runCaptureImpl, host);
+  let lastPrepareError: string | null = null;
+  const capture = createOllamaApiCapture(
+    runCaptureImpl,
+    host,
+    prepareIsolatedDockerEnvironment,
+    (error) => {
+      lastPrepareError = error instanceof Error ? error.message : String(error);
+    },
+  );
   const modelDiscoveryRetryDelaysMs = [500, 1_000] as const;
   // Docker Desktop owns Windows-host reachability because host.docker.internal
   // may not resolve from WSL. Keep model discovery on the verified transport.
@@ -2208,6 +2229,7 @@ export function getOllamaModelOptions(
     ]),
   ];
   const readTags = () => {
+    lastPrepareError = null;
     const tagsOutput = capture(tagsCommand, { ignoreError: true });
     return parseOllamaModelInventory(String(tagsOutput || ""));
   };
@@ -2223,8 +2245,9 @@ export function getOllamaModelOptions(
   // returned a malformed inventory. A valid empty inventory may still use the
   // local CLI fallback below.
   if (tagsParsed === null) {
+    const reasonSuffix = lastPrepareError ? ` Reason: ${lastPrepareError}.` : "";
     throw new Error(
-      `Could not read Ollama models from ${host}:${OLLAMA_PORT} after ${modelDiscoveryRetryDelaysMs.length + 1} attempts. ` +
+      `Could not read Ollama models from ${host}:${OLLAMA_PORT} after ${modelDiscoveryRetryDelaysMs.length + 1} attempts.${reasonSuffix} ` +
         `Verify that Ollama is reachable at http://${host}:${OLLAMA_PORT}, then retry onboarding.`,
     );
   }

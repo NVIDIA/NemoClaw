@@ -83,7 +83,16 @@ Review the [Prerequisites](prerequisites) before you begin.
     Onboarding reports whether settlement failed because of an unavailable or incompatible pairing, failed warm-up, missing request, persistent pending request, stopped watcher, policy rejection, approval timeout, or approval failure.
     The failure message omits device identifiers, request identifiers, public keys, tokens, and child command output.
     If this bounded readiness check does not settle, NemoClaw keeps onboarding resumable.
-    Run `nemoclaw onboard --resume` after you correct the reported condition.
+    If the native gateway times out during startup or exits before pairing, read its persistent startup log from the host:
+
+    ```bash
+    nemoclaw my-assistant exec -- tail -n 100 /sandbox/.openclaw/logs/gateway-persistent.log
+    ```
+
+    This command uses the running OpenShell sandbox and does not require a healthy OpenClaw gateway or completed onboarding.
+    Correct the reported startup error, then run `nemoclaw my-assistant gateway restart` from the host.
+    After the restart succeeds, run `nemoclaw onboard --resume`.
+    For other readiness failures, resume onboarding after you correct the reported condition.
 
     ```bash
     nemoclaw my-assistant status
@@ -168,7 +177,7 @@ Use these details when your first-run path needs more control.
   </Accordion>
 
   <Accordion title="Choose inference and integrations">
-    The wizard supports NVIDIA Endpoints, OpenRouter, OpenAI, OpenAI-compatible endpoints, Anthropic, Anthropic-compatible endpoints, Google Gemini, local Ollama, and configured model-router profiles.
+    The wizard supports NVIDIA Endpoints, OpenRouter, OpenAI, OpenAI-compatible endpoints, Anthropic, Anthropic-compatible endpoints, Google Gemini, and local Ollama.
     Export the relevant API key before starting the installer when you do not want the wizard to prompt for it.
     Refer to [Choose an Inference Provider](../inference/learn-and-choose/choose-inference-provider) for provider requirements, model choices, and local-server setup.
 
@@ -303,7 +312,7 @@ Use these details when your first-run path needs more control.
     For pre-fingerprint OpenClaw and Hermes registry entries, confirm that every listed sandbox used a NemoClaw-managed image before recovery onto the current managed image.
     In non-interactive runs, set `NEMOCLAW_CONFIRM_LEGACY_MANAGED_RECREATE` to the JSON array of printed names only after you verify every named sandbox used a managed image.
     Legacy managed-image confirmation never overrides recorded custom-image evidence.
-    A custom OpenClaw sandbox uses the same validated whole-home transfer; OpenClaw's native plugin and package state is restored with every other path under the OpenShell-provided native home.
+    A custom OpenClaw sandbox uses the same validated whole-home transfer; OpenClaw's native plugin and package state is restored with the native home, except for the replacement-owned and generation-local exclusions (including the retired `.openclaw/plugin-runtime-deps` and `.openclaw-data/plugin-runtime-deps` caches; similarly named `workspace/` paths remain archived and credential-scanned) documented in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots).
     If a backup is skipped or fails, or automatic rebuild fails or is blocked, the installer exits nonzero before generic onboarding begins.
 
     The inference prompt presents these choices.
@@ -317,12 +326,10 @@ Use these details when your first-run path needs more control.
       6) Other Anthropic-compatible endpoint
       7) Google Gemini
       8) Local Ollama (localhost:11434)
-      9) Model Router (experimental)
       Choose [1]:
     ```
 
     Local Ollama appears when NemoClaw detects a usable local Ollama path or can offer an install or start action for your platform.
-    A configured blueprint router profile makes the Model Router option appear.
 
     <Tip>
     Export the API key before you launch the installer when you do not want the wizard to ask for it.
@@ -340,7 +347,6 @@ Use these details when your first-run path needs more control.
     | Other Anthropic-compatible endpoint | You have a Claude proxy, Bedrock-compatible gateway, or a self-hosted `/v1/messages` endpoint. | `COMPATIBLE_ANTHROPIC_API_KEY` |
     | Google Gemini | You want Google's OpenAI-compatible Gemini endpoint. | `GEMINI_API_KEY` |
     | Local Ollama | You want a host-local Ollama model. | None |
-    | Model Router | You want NemoClaw to start the host-side model router. | `NVIDIA_INFERENCE_API_KEY` |
 
     The NVIDIA Endpoints model picker includes hosted `nvidia/nemotron-3.5-super-vl-120b-a12b`.
     Selecting it enables text and image input unless you provide an explicit valid override.
@@ -410,7 +416,7 @@ Use these details when your first-run path needs more control.
     When the selector is unset, OpenClaw chooses Brave Search when `BRAVE_API_KEY` is available, then Tavily Search when only `TAVILY_API_KEY` is available.
     Brave Search wins when both keys are available.
     Changing or disabling web search requires re-running onboarding with the new selection and accepting sandbox recreation, or passing `--recreate-sandbox`.
-    NemoClaw transfers the complete native home/workspace before recreation, including unknown files and agent-managed state. If that tree contains credential-bearing or uninspectable content, recreation stops before replacement; move credentials to supported OpenShell storage or bindings, then retry.
+    NemoClaw transfers the native home/workspace before recreation, including unknown files and agent-managed state, apart from the replacement-owned and generation-local exclusions in [Persist Sandbox State](../manage-sandboxes/state-and-backups/create-and-restore-snapshots) (including Hermes' top-level `.cache`, while `workspace/.cache` remains transferred). If that tree contains credential-bearing or uninspectable content, recreation stops before replacement; move credentials to supported OpenShell storage or bindings, then retry.
 
     The onboarding flow also offers Telegram, Discord, Slack, WeChat, WhatsApp, Microsoft Teams, and Google Chat.
     Press a channel number to toggle it, then press Enter to continue.
@@ -467,7 +473,7 @@ Use these details when your first-run path needs more control.
     ──────────────────────────────────────────────────
     ```
 
-    A different provider displays its selected model and label, such as `gpt-5.4 (OpenAI)`, `claude-sonnet-4-6 (Anthropic)`, `gemini-3.6-flash (Google Gemini)`, `llama3.1:8b (Local Ollama)`, `nvidia-routed (Model Router)`, or `<your-model> (Other OpenAI-compatible endpoint)`.
+    A different provider displays its selected model and label, such as `gpt-5.4 (OpenAI)`, `claude-sonnet-4-6 (Anthropic)`, `gemini-3.6-flash (Google Gemini)`, `llama3.1:8b (Local Ollama)`, or `<your-model> (Other OpenAI-compatible endpoint)`.
   </Accordion>
 
   <Accordion title="Dashboard and Terminal Details">

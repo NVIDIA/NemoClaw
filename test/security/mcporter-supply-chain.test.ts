@@ -9,6 +9,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { type DependencyNode, findDependency } from "../fixtures/dependency-graph.ts";
 
+import { requireDockerfileCopySources } from "../helpers/dockerfile-run-commands";
+
 const repoRoot = path.join(import.meta.dirname, "../..");
 const runtimeDirectory = path.join(repoRoot, "agents", "openclaw", "mcporter-runtime");
 const dockerfiles = ["Dockerfile.base", "Dockerfile"].map((name) => ({
@@ -123,6 +125,13 @@ describe("mcporter image supply-chain controls", () => {
         version: expectedHonoVersion,
       }),
     );
+    expect(findDependency(graph, "cross-spawn")).toEqual(
+      expect.objectContaining({
+        overridden: true,
+        resolved: "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.1.tgz",
+        version: "7.1.1",
+      }),
+    );
     expect(findDependency(graph, "fast-uri")).toEqual(
       expect.objectContaining({
         overridden: true,
@@ -190,11 +199,29 @@ describe("mcporter image supply-chain controls", () => {
     expect(unpinned.stdout).not.toContain("gate-passed");
   });
 
-  it.each(dockerfiles)("audits the committed dependency graph in $name", ({ contents }) => {
+  it.each(dockerfiles)("audits the committed dependency graph in $name", ({ name, contents }) => {
     const auditContents = `${contents}\n${mcporterAuditHelper}`;
     const flattenedContents = auditContents.replace(/\\\s*\n/g, " ").replace(/\s+/g, " ");
     expect(contents).toContain(
       "COPY ci/npm-audit-exceptions.json ci/reviewed-npm-audit.json /scripts/",
+    );
+    requireDockerfileCopySources(
+      contents,
+      "scripts/lib/reviewed-npm-archive.mts",
+      "/scripts/lib/reviewed-npm-archive.mts",
+      name === "Dockerfile.base" ? 1 : 2,
+    );
+    requireDockerfileCopySources(
+      contents,
+      "scripts/lib/bundled-npm-package.mts",
+      "/scripts/lib/bundled-npm-package.mts",
+      name === "Dockerfile.base" ? 1 : 2,
+    );
+    requireDockerfileCopySources(
+      contents,
+      "scripts/lib/reviewed-npm-audit.mts",
+      "/scripts/lib/reviewed-npm-audit.mts",
+      name === "Dockerfile.base" ? 1 : 2,
     );
     expect(flattenedContents).toContain(
       "node /scripts/lib/reviewed-npm-audit.mts --directory /usr/local/lib/nemoclaw/mcporter-runtime --exceptions /scripts/npm-audit-exceptions.json --graph mcporter-runtime --threshold high",

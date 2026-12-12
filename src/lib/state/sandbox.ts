@@ -3,7 +3,7 @@
 //
 // Whole native home/workspace handoff for rebuild and recreation.
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
@@ -60,7 +60,8 @@ import {
   npmConfigContainsCredentialDirective,
   sanitizeEnvFileContent,
   stripCredentials,
-  textContainsCredential,
+  credentialFindingRule,
+  type CredentialFindingRule,
   textContainsHighConfidenceCredential,
   valueLooksLikeSecret,
 } from "../security/credential-filter.js";
@@ -77,9 +78,13 @@ import { cloneSandboxWorkloadReceipt } from "./registry/workload.js";
 import * as registry from "./registry.js";
 import { isSshTransportFailure } from "./ssh-transport.js";
 import {
+  DCODE_QUICKJS_DIAGNOSTIC,
+  formatDcodeScanDiagnostic,
   inspectExtractedDcodeSessionsDatabase,
   inspectExtractedOpenClawDatabase,
+  normalizeDcodeSessionDiagnostic,
 } from "./snapshot/sqlite-credential-scan.js";
+import type { NativeScanDiagnostic } from "./snapshot/native-scan-diagnostic.js";
 import { withoutOpenClawSqliteMachineAuthority } from "./snapshot/openclaw-sqlite-sanitizer.js";
 import { nemoclawStateRoot } from "./state-root.js";
 import {
@@ -106,16 +111,26 @@ const NATIVE_STATE_CREDENTIAL_SCAN_MAX_BYTES = 16 * 1024 * 1024;
 // These paths are NemoClaw control-plane state, not native agent state. The
 // target image regenerates config.json and its root-owned blueprint cache. The
 // OpenClaw doctor marker and warm-up sessions are transient lifecycle state.
+// Native doctor/update captures are private rollback snapshots, explicitly
+// excluded by OpenClaw from backups and support exports. They may contain
+// pre-sanitization credentials; preserve the active state through its normal
+// sanitization path instead of exporting these generation-local snapshots.
+// OpenClaw retired plugin-runtime-deps before 2026.5.2 and excludes that
+// obsolete bundled-plugin dependency cache from its own backups.
 // Hermes' PID and lock files identify processes in one sandbox generation;
 // restoring them over the replacement gateway makes a healthy process appear
 // stale to authenticated lifecycle commands. The Deep Agents Code observability
 // marker is rewritten by the replacement entrypoint from NEMOCLAW_OBSERVABILITY
 // before this restore. Keeping the pre-rebuild file undoes
-// `rebuild --observability` and `--no-observability`.
+// `rebuild --observability` and `--no-observability`. Hermes' top-level .cache
+// directory holds disposable tool caches (such as uv downloads created during
+// live lazy-dependency checks) that are replacement-owned.
 const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
   "--exclude='./.nemoclaw/config.json'",
   "--exclude='./.nemoclaw/blueprints'",
   "--exclude='./.openclaw/.nemoclaw-post-upgrade-doctor'",
+  "--exclude='./.openclaw.update-captures'",
+  "--exclude='./.openclaw-data.update-captures'",
   "--exclude='./.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*'",
   "--exclude='./.openclaw/state/openclaw.sqlite'",
   "--exclude='./.openclaw/state/openclaw.sqlite-journal'",
@@ -130,6 +145,33 @@ const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
   "--exclude='./.hermes/runtime/gateway.lock'",
   "--exclude='./.deepagents/.nemoclaw-observability-enabled'",
 ].join(" ");
+const OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES = [
+  "--exclude='./.openclaw/plugin-runtime-deps'",
+  "--exclude='./.openclaw-data/plugin-runtime-deps'",
+].join(" ");
+const HERMES_CACHE_TAR_EXCLUDES = ["--exclude='./.cache'"].join(" ");
+const AGENT_SPECIFIC_CAPTURE_TAR_EXCLUDES: Record<string, string> = {
+  openclaw: OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES,
+  hermes: HERMES_CACHE_TAR_EXCLUDES,
+};
+function nativeStateCaptureTarExcludes(agentName: string): string {
+  const extra = AGENT_SPECIFIC_CAPTURE_TAR_EXCLUDES[agentName];
+  return extra
+    ? `${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} ${extra}`
+    : NATIVE_STATE_CAPTURE_TAR_EXCLUDES;
+}
+const PRUNE_STAGED_CACHE_SHELL_FN = [
+  "prune_staged_cache() {",
+  '  local parent="$1" cache="$1/$2" keep_parent_write="${3:-0}" restored_parent_write=0 status=0',
+  '  [ -d "$parent" ] && [ ! -L "$parent" ] || return 0',
+  '  { [ -e "$cache" ] || [ -L "$cache" ]; } || return 0',
+  '  if [ ! -w "$parent" ]; then chmod -- u+w "$parent" || return 1; restored_parent_write=1; fi',
+  '  if [ -d "$cache" ] && [ ! -L "$cache" ]; then find -P "$cache" -type d -exec chmod -- u+rwx {} \\; || status=1; fi',
+  '  if [ "$status" -eq 0 ]; then rm -rf -- "$cache" || status=1; fi',
+  '  if [ "$restored_parent_write" = 1 ] && [ "$keep_parent_write" != 1 ]; then chmod -- u-w "$parent" || status=1; fi',
+  '  return "$status"',
+  "}",
+].join("\n");
 const OPENCLAW_SQLITE_COPY_SCRIPT = String.raw`
 const fs = require("node:fs");
 const path = require("node:path");
@@ -356,11 +398,14 @@ export interface RecreatedSandboxRestoreOptions extends SnapshotRestoreOptions {
   targetAgentType: string;
   /** Exact OpenShell target frozen by the enclosing rebuild transaction. */
   runtimeSelection?: OpenShellRuntimeSelection;
+  /** Keep the replacement's generated Deep Agents config for a recorded selection change. */
+  keepReplacementDeepAgentsConfig?: true;
 }
 
 interface InternalRestoreOptions {
   targetAgentType: string;
   runtimeSelection?: OpenShellRuntimeSelection;
+  keepReplacementDeepAgentsConfig?: true;
   authority?: SnapshotRestoreAuthority;
   validateBeforeMutation?: () => void | Promise<void>;
 }
@@ -1126,30 +1171,46 @@ function structuredContentIsCredentialFree(entry: string, raw: string): boolean 
   return isDeepStrictEqual(stripNativeStructuredCredentials(value, normalized), value);
 }
 
-function dependencyPackageManifestIsCredentialFree(raw: string): boolean {
+function dependencyPackageManifestDiagnostic(raw: string): NativeScanDiagnostic | null {
   let value: unknown;
   try {
     value = JSON.parse(raw);
   } catch {
-    return false;
+    return { kind: "archive-inspection" };
   }
-  if (!isConfigValue(value)) return false;
-  const inspect = (candidate: unknown, parentField?: string): boolean => {
+  if (!isConfigValue(value)) return { kind: "archive-inspection" };
+  const inspect = (candidate: unknown, parentField?: string): CredentialFindingRule | null => {
     if (typeof candidate === "string") {
-      return (
-        !dependencyStringContainsCredential(candidate) &&
-        (!parentField ||
-          !isDependencyCredentialField(parentField) ||
-          !valueLooksLikeSecret(candidate))
-      );
+      const directRule = dependencyStringCredentialRule(candidate);
+      if (directRule) return directRule;
+      if (
+        parentField &&
+        isDependencyCredentialField(parentField) &&
+        valueLooksLikeSecret(candidate)
+      ) {
+        return (
+          credentialFindingRule(candidate, { opaqueAssignments: false }) ?? "credential-assignment"
+        );
+      }
+      return null;
     }
-    if (Array.isArray(candidate)) return candidate.every((child) => inspect(child));
+    if (Array.isArray(candidate)) {
+      for (const child of candidate) {
+        const rule = inspect(child);
+        if (rule) return rule;
+      }
+      return null;
+    }
     if (candidate && typeof candidate === "object") {
-      return Object.entries(candidate).every(([key, child]) => inspect(child, key));
+      for (const [key, child] of Object.entries(candidate)) {
+        const rule = inspect(child, key);
+        if (rule) return rule;
+      }
     }
-    return true;
+    return null;
   };
-  return inspect(value);
+  const rule = inspect(value);
+  return rule ? { kind: "credential-content", finding: { rule } } : null;
 }
 
 type ExtractedNativeCredentialCandidate =
@@ -1199,33 +1260,68 @@ function isDependencyCredentialField(key: string): boolean {
   return normalized.toLowerCase() === "auth" || isCredentialField(normalized);
 }
 
-function dependencyStringContainsCredential(value: string): boolean {
+function dependencyStringCredentialRule(value: string): CredentialFindingRule | null {
   const candidates = value.match(/https?:\/\/[^\s"'<>]+/gu) ?? [];
   let nonUrlContent = value;
   for (const candidate of candidates) {
     try {
       const url = new URL(candidate);
-      if (
-        url.password ||
-        (url.username && textContainsHighConfidenceCredential(decodeURIComponent(url.username)))
-      )
-        return true;
+      const decodeUrlPart = (part: string): string | null => {
+        try {
+          return decodeURIComponent(part);
+        } catch {
+          return null;
+        }
+      };
+      if (url.password) {
+        // Fall back to the raw password so malformed percent-encoding cannot downgrade a fingerprint.
+        const decodedPassword = decodeUrlPart(url.password) ?? url.password;
+        return textContainsHighConfidenceCredential(decodedPassword)
+          ? "credential-fingerprint"
+          : "credential-assignment";
+      }
+      if (url.username) {
+        const decodedUsername = decodeUrlPart(url.username);
+        if (decodedUsername === null) {
+          // Preserve whole-URL fingerprint scanning when username percent-decoding fails.
+          if (textContainsHighConfidenceCredential(candidate)) {
+            return "credential-fingerprint";
+          }
+        } else if (textContainsHighConfidenceCredential(decodedUsername)) {
+          return "credential-fingerprint";
+        }
+      }
       for (const [key, queryValue] of url.searchParams) {
-        if (queryValue && isDependencyCredentialField(key)) return true;
+        if (queryValue && isDependencyCredentialField(key)) {
+          return textContainsHighConfidenceCredential(queryValue)
+            ? "credential-fingerprint"
+            : "credential-assignment";
+        }
       }
       nonUrlContent = nonUrlContent.replace(candidate, "");
     } catch {
-      // Package managers own malformed dependency URL validation. The bounded
-      // detector below still rejects high-confidence credential material.
+      if (textContainsHighConfidenceCredential(candidate)) return "credential-fingerprint";
+      if (/^[a-z][a-z0-9+.-]*:\/\/[^/\s?#]*:[^@/\s?#]+@/iu.test(candidate)) {
+        return "credential-assignment";
+      }
     }
   }
-  return textContainsHighConfidenceCredential(nonUrlContent);
+  return textContainsHighConfidenceCredential(nonUrlContent) ? "credential-fingerprint" : null;
 }
 
-function dependencyValueContainsCredential(value: unknown, parentField?: string): boolean {
-  if (typeof value === "string") return dependencyStringContainsCredential(value);
-  if (Array.isArray(value)) return value.some((entry) => dependencyValueContainsCredential(entry));
-  if (value === null || typeof value !== "object") return false;
+function dependencyValueCredentialRule(
+  value: unknown,
+  parentField?: string,
+): CredentialFindingRule | null {
+  if (typeof value === "string") return dependencyStringCredentialRule(value);
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      const rule = dependencyValueCredentialRule(entry);
+      if (rule) return rule;
+    }
+    return null;
+  }
+  if (value === null || typeof value !== "object") return null;
 
   const keysAreDependencyNames =
     parentField !== undefined && DEPENDENCY_NAME_MAP_FIELDS.has(parentField);
@@ -1237,45 +1333,57 @@ function dependencyValueContainsCredential(value: unknown, parentField?: string)
       child !== undefined &&
       child !== ""
     ) {
-      return true;
+      return typeof child === "string"
+        ? (credentialFindingRule(child, { opaqueAssignments: false }) ?? "credential-assignment")
+        : "credential-assignment";
     }
-    if (dependencyValueContainsCredential(child, key)) return true;
+    const nested = dependencyValueCredentialRule(child, key);
+    if (nested) return nested;
   }
-  return false;
+  return null;
 }
 
-function yarnV1LockfileContainsCredentialOrIsMalformed(raw: string): boolean {
-  if (raw.includes("\uFFFD") || !/^# yarn lockfile v1\r?$/mu.test(raw)) return true;
+function yarnV1LockfileDiagnostic(raw: string): NativeScanDiagnostic | null {
+  if (raw.includes("\uFFFD") || !/^# yarn lockfile v1\r?$/mu.test(raw)) {
+    return { kind: "archive-inspection" };
+  }
   let selectorSeen = false;
   for (const line of raw.split(/\r?\n/u)) {
     if (!line.trim() || line.startsWith("#")) continue;
     if (!/^\s/u.test(line)) {
-      if (!line.endsWith(":")) return true;
+      if (!line.endsWith(":")) return { kind: "archive-inspection" };
       selectorSeen = true;
       continue;
     }
-    if (!selectorSeen || /\t/u.test(line)) return true;
+    if (!selectorSeen || /\t/u.test(line)) return { kind: "archive-inspection" };
     const property = /^ {2}([A-Za-z_][A-Za-z0-9_-]*)(?::|\s+)(.*)$/u.exec(line);
     if (property) {
-      if (isDependencyCredentialField(property[1]!) && property[2]!.trim()) return true;
+      if (isDependencyCredentialField(property[1]!) && property[2]!.trim()) {
+        const rule =
+          credentialFindingRule(property[2]!, { opaqueAssignments: false }) ??
+          "credential-assignment";
+        return { kind: "credential-content", finding: { rule } };
+      }
       continue;
     }
     if (/^ {4,}(?:"[^"]+"|'[^']+'|\S+)\s+(?:"[^"]*"|'[^']*'|\S+)$/u.test(line)) continue;
-    return true;
+    return { kind: "archive-inspection" };
   }
-  return !selectorSeen;
+  return selectorSeen ? null : { kind: "archive-inspection" };
 }
 
-function dependencyLockfileContainsCredential(name: string, raw: string): boolean {
-  if (dependencyStringContainsCredential(raw)) return true;
+function dependencyLockfileDiagnostic(name: string, raw: string): NativeScanDiagnostic | null {
+  const rawRule = dependencyStringCredentialRule(raw);
+  if (rawRule) return { kind: "credential-content", finding: { rule: rawRule } };
   try {
     const parsed: unknown = name.endsWith(".json") ? JSON.parse(raw) : parseYaml(raw);
-    return dependencyValueContainsCredential(parsed);
+    const rule = dependencyValueCredentialRule(parsed);
+    return rule ? { kind: "credential-content", finding: { rule } } : null;
   } catch {
-    if (name === "yarn.lock") return yarnV1LockfileContainsCredentialOrIsMalformed(raw);
+    if (name === "yarn.lock") return yarnV1LockfileDiagnostic(raw);
     // A recognized lockfile must be structurally inspectable before its opaque
     // contents can cross the host-side persistence boundary.
-    return true;
+    return { kind: "archive-inspection" };
   }
 }
 
@@ -1730,15 +1838,16 @@ function scanNativeTarFilePayload(
   descriptor: number,
   position: number,
   size: number,
-  opaqueAssignments: boolean,
+  credentialOptions: { opaqueAssignments: boolean; sqlBindParameters: boolean },
   npmConfig: boolean,
   providerProfileSchema: boolean,
   openclawConfig: boolean,
   hermesManagedConfig: boolean,
   privateKeyHeader: boolean,
   dependencyBinary: boolean,
+  dcodeSidecar: boolean,
   deadlineMs: number | undefined,
-): boolean | null | "deadline" {
+): CredentialFindingRule | false | null | "deadline" {
   const chunk = Buffer.allocUnsafe(NATIVE_CREDENTIAL_SCAN_CHUNK_BYTES);
   let remaining = size;
   let offset = position;
@@ -1751,8 +1860,18 @@ function scanNativeTarFilePayload(
     if (dependencyBinary && offset === position && chunk.subarray(0, count).includes(0)) {
       return false;
     }
-    const raw = overlap + chunk.subarray(0, count).toString("utf8");
-    if (npmConfig && npmConfigContainsCredentialDirective(raw)) return true;
+    let raw = overlap + chunk.subarray(0, count).toString("utf8");
+    if (dcodeSidecar) raw = normalizeDcodeSessionDiagnostic(raw);
+    // Carry normalized diagnostics so an overlap cannot retain only their token assignment.
+    const nextOverlap = raw.slice(-NATIVE_CREDENTIAL_SCAN_OVERLAP_CHARS);
+    if (dcodeSidecar && remaining > count) {
+      const diagnosticStart = raw.lastIndexOf("\0");
+      if (diagnosticStart >= 0 && DCODE_QUICKJS_DIAGNOSTIC.startsWith(raw.slice(diagnosticStart))) {
+        // The next chunk completes this possible diagnostic. At EOF, scan incomplete bytes normally.
+        raw = raw.slice(0, diagnosticStart);
+      }
+    }
+    if (npmConfig && npmConfigContainsCredentialDirective(raw)) return "credential-assignment";
     // Provider profiles describe whether injected material is secret with a
     // boolean schema field. Mask only that declaration; an opaque string in
     // the same field (or any other credential assignment) still fails closed.
@@ -1770,15 +1889,15 @@ function scanNativeTarFilePayload(
               .replaceAll(HERMES_OPENROUTER_TEMPLATE, "unused")
               .replaceAll(NVIDIA_INFERENCE_PLACEHOLDER, "unused")
           : raw;
-    if (
-      textContainsCredential(credentialScanInput, {
-        opaqueAssignments,
-        privateKeyHeader,
-      })
-    ) {
-      return true;
+    const matchedRule = credentialFindingRule(credentialScanInput, {
+      ...credentialOptions,
+      privateKeyHeader,
+      scannedPrefixLength: overlap.length,
+    });
+    if (matchedRule) {
+      return matchedRule;
     }
-    overlap = raw.slice(-NATIVE_CREDENTIAL_SCAN_OVERLAP_CHARS);
+    overlap = nextOverlap;
     offset += count;
     remaining -= count;
   }
@@ -2174,10 +2293,27 @@ function extractSelectedNativeArchiveMembers(
   return retried;
 }
 
+function formatNativeArchiveRefusal(entry: string, diagnostic: NativeScanDiagnostic): string {
+  const base = `Rebuild was aborted because the native state archive contains credential-bearing or uninspectable content at '${entry}'.`;
+  if (diagnostic.kind === "credential-content") {
+    const rule = diagnostic.finding?.rule ?? "credential-content";
+    if (isNativeDependencyTreeEntry(entry)) {
+      return `${base} (rule: ${rule}) Installed third-party dependency files such as package metadata or documentation can match a token pattern. Confirm no credentials are stored there, record your installed requirements, remove the flagged dependency before retrying backup or rebuild, and reinstall it after backup or rebuild succeeds; otherwise move real credentials to supported OpenShell credential storage and retry.`;
+    }
+    return `${base} (rule: ${rule}) Move credentials to supported OpenShell credential storage and retry.`;
+  }
+  const category =
+    diagnostic.kind === "sqlite-inspection"
+      ? `sqlite-inspection/${diagnostic.reason}`
+      : diagnostic.kind;
+  return `${base} (category: ${category}) Archive or file inspection could not verify that the content is credential-free. Inspect the reported path and retry.`;
+}
+
 function nativeArchiveRawCredentialViolation(
   archivePath: string,
   deadlineMs: number | undefined,
   rawEntries?: string[],
+  reportDiagnostic: (diagnostic: NativeScanDiagnostic) => void = () => {},
 ): NativeArchiveCredentialViolation {
   let descriptor: number | null = null;
   try {
@@ -2213,19 +2349,28 @@ function nativeArchiveRawCredentialViolation(
           descriptor!,
           dataOffset,
           size,
-          dcodeSessionsDatabaseRole === "sidecar" ||
-            shouldScanNativeOpaqueAssignments(entry, fileName, providerProfileSchema),
+          {
+            opaqueAssignments:
+              dcodeSessionsDatabaseRole === "sidecar" ||
+              shouldScanNativeOpaqueAssignments(entry, fileName, providerProfileSchema),
+            sqlBindParameters: dcodeSessionsDatabaseRole === "sidecar",
+          },
           fileName === ".npmrc",
           providerProfileSchema,
           openclawConfig,
           hermesManagedConfig,
           !dependencyTree,
           dependencyTree,
+          dcodeSessionsDatabaseRole === "sidecar",
           deadlineMs,
         );
         if (violation === "deadline") return { entry, deadlineExpired: true };
         if (violation === null) return "native state credential scan";
-        return violation ? entry : null;
+        if (violation) {
+          reportDiagnostic({ kind: "credential-content", finding: { rule: violation } });
+          return entry;
+        }
+        return null;
       },
       deadlineMs,
     );
@@ -2240,9 +2385,15 @@ function nativeArchiveCredentialViolation(
   archivePath: string,
   entries: readonly string[],
   deadlineMs: number | undefined,
+  reportDiagnostic: (diagnostic: NativeScanDiagnostic) => void = () => {},
 ): NativeArchiveCredentialViolation {
   const rawEntries: string[] = [];
-  const rawViolation = nativeArchiveRawCredentialViolation(archivePath, deadlineMs, rawEntries);
+  const rawViolation = nativeArchiveRawCredentialViolation(
+    archivePath,
+    deadlineMs,
+    rawEntries,
+    reportDiagnostic,
+  );
   if (rawViolation) return rawViolation;
   if (rawEntries.length !== entries.length) return "native state credential scan";
   const candidates: Array<{
@@ -2258,8 +2409,7 @@ function nativeArchiveCredentialViolation(
     if (entry.endsWith("/")) continue;
     const fileName = path.posix.basename(entry).toLowerCase();
     const isLockfile = isDependencyLockfile(fileName);
-    const segments = path.posix.normalize(entry.replace(/^\.\//u, "")).split("/");
-    const isDependencyPackage = fileName === "package.json" && segments.includes("node_modules");
+    const isDependencyPackage = fileName === "package.json" && isNativeDependencyTreeEntry(entry);
     const dcodeSessionsDatabaseRole = dcodeSessionsDatabaseEntryRole(entry);
     const isOpenClawDatabase = isOpenClawDatabaseEntry(entry);
     const isSensitive = isSensitiveFile(fileName);
@@ -2299,6 +2449,7 @@ function nativeArchiveCredentialViolation(
     ({ dcodeSessionsDatabaseRole }) => dcodeSessionsDatabaseRole === "sidecar",
   );
   if (!dcodeSessionsDatabase && orphanedDcodeSessionsDatabaseSidecar) {
+    reportDiagnostic({ kind: "sqlite-inspection", reason: "file-access" });
     return orphanedDcodeSessionsDatabaseSidecar.entry;
   }
 
@@ -2325,7 +2476,8 @@ function nativeArchiveCredentialViolation(
           deadlineExpired: true,
         };
       }
-      throw error;
+      reportDiagnostic({ kind: "extraction" });
+      return candidates[0]?.entry ?? "native state credential scan";
     }
     if ((extracted.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
       return {
@@ -2334,6 +2486,7 @@ function nativeArchiveCredentialViolation(
       };
     }
     if (extracted.status !== 0 || extracted.error || extracted.signal) {
+      reportDiagnostic({ kind: "extraction" });
       return candidates[0]?.entry ?? "native state credential scan";
     }
     for (const candidate of candidates) {
@@ -2342,7 +2495,8 @@ function nativeArchiveCredentialViolation(
         const containsCredential = inspectExtractedDcodeSessionsDatabase(
           scanRoot,
           candidate.entry,
-          (reason) => console.error(`DCode session database inspection failed (${reason}).`),
+          (reason) => reportDiagnostic({ kind: "sqlite-inspection", reason }),
+          (finding) => reportDiagnostic({ kind: "credential-content", finding }),
         );
         if (containsCredential !== false) return candidate.entry;
         continue;
@@ -2351,13 +2505,20 @@ function nativeArchiveCredentialViolation(
         const containsCredential = inspectExtractedOpenClawDatabase(
           scanRoot,
           candidate.entry,
-          (reason) => console.error(`OpenClaw database inspection failed (${reason}).`),
+          (reason) => {
+            console.error(`OpenClaw database inspection failed (${reason}).`);
+            reportDiagnostic({ kind: "sqlite-inspection", reason });
+          },
         );
-        if (containsCredential !== false) return candidate.entry;
+        if (containsCredential !== false) {
+          if (containsCredential) reportDiagnostic({ kind: "credential-content" });
+          return candidate.entry;
+        }
         continue;
       }
       const extractedCandidate = readExtractedNativeCredentialCandidate(scanRoot, candidate.entry);
       if (!extractedCandidate) {
+        reportDiagnostic({ kind: "extraction" });
         return candidate.entry;
       }
       if (extractedCandidate.kind === "oversize") {
@@ -2370,15 +2531,27 @@ function nativeArchiveCredentialViolation(
         continue;
       }
       const raw = extractedCandidate.content.toString("utf8");
+      if (candidate.isLockfile) {
+        const diagnostic = dependencyLockfileDiagnostic(candidate.fileName, raw);
+        if (diagnostic) {
+          reportDiagnostic(diagnostic);
+          return candidate.entry;
+        }
+        continue;
+      }
+      if (candidate.isDependencyPackage) {
+        const diagnostic = dependencyPackageManifestDiagnostic(raw);
+        if (diagnostic) {
+          reportDiagnostic(diagnostic);
+          return candidate.entry;
+        }
+        continue;
+      }
       if (
-        (candidate.isLockfile && dependencyLockfileContainsCredential(candidate.fileName, raw)) ||
-        (candidate.isDependencyPackage && !dependencyPackageManifestIsCredentialFree(raw)) ||
-        (!candidate.isLockfile && candidate.isEnv && sanitizeEnvFileContent(raw) !== raw) ||
-        (!candidate.isLockfile &&
-          !candidate.isDependencyPackage &&
-          !candidate.isEnv &&
-          !structuredContentIsCredentialFree(candidate.entry, raw))
+        (candidate.isEnv && sanitizeEnvFileContent(raw) !== raw) ||
+        (!candidate.isEnv && !structuredContentIsCredentialFree(candidate.entry, raw))
       ) {
+        reportDiagnostic({ kind: "credential-content" });
         return candidate.entry;
       }
     }
@@ -2684,6 +2857,7 @@ function capturePreparedNativeState(
   archiveDescriptor: number,
   maxBytes: number,
   timeoutMs: number,
+  agentName: string,
 ): ReturnType<typeof spawnSync> {
   source.assertCurrent();
   const sourceStat = lstatSync(source.directory);
@@ -2727,18 +2901,30 @@ function capturePreparedNativeState(
         [
           "source=$1",
           "sqlite_stage=$2",
+          "exclude_openclaw_plugin_deps=${3:-}",
+          "exclude_hermes_cache=${4:-}",
           "if tar --hard-dereference -cf - --files-from /dev/null >/dev/null 2>&1; then",
-          `  set -- tar -C "$source" --hard-dereference ${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
+          `  set -- tar -C "$source" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
           '  [ ! -f "$sqlite_stage/modern" ] || set -- "$@" -C "$sqlite_stage" modern',
           '  [ ! -f "$sqlite_stage/legacy" ] || set -- "$@" -C "$sqlite_stage" legacy',
           '  "$@"',
           "else",
           '  stage=$(mktemp -d "${TMPDIR:-/tmp}/nemoclaw-stopped-native-capture.XXXXXX")',
-          "  trap 'rm -rf -- \"$stage\"' EXIT HUP INT TERM",
-          '  cp -RpP "$source/." "$stage/"',
+          '  cleanup_stage() { find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"; }',
+          "  trap cleanup_stage EXIT HUP INT TERM",
+          '  cp -RpP "$source/." "$stage/" || { cleanup_stage; exit 1; }',
           '  rm -f -- "$stage/.nemoclaw/config.json"',
           '  rm -rf -- "$stage/.nemoclaw/blueprints"',
           '  rm -f -- "$stage/.openclaw/.nemoclaw-post-upgrade-doctor"',
+          '  rm -rf -- "$stage/.openclaw.update-captures" "$stage/.openclaw-data.update-captures"',
+          PRUNE_STAGED_CACHE_SHELL_FN,
+          '  if [ "$exclude_openclaw_plugin_deps" = 1 ]; then',
+          '    prune_staged_cache "$stage/.openclaw" plugin-runtime-deps || { cleanup_stage; exit 1; }',
+          '    prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps || { cleanup_stage; exit 1; }',
+          "  fi",
+          '  if [ "$exclude_hermes_cache" = 1 ]; then',
+          '    prune_staged_cache "$stage" .cache || { cleanup_stage; exit 1; }',
+          "  fi",
           '  rm -rf -- "$stage"/.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*',
           '  rm -f -- "$stage/.openclaw/state/openclaw.sqlite"*',
           '  rm -f -- "$stage/.openclaw-data/state/openclaw.sqlite"*',
@@ -2749,11 +2935,16 @@ function capturePreparedNativeState(
           '  rm -f -- "$stage/.hermes/runtime/gateway.lock"',
           '  [ -L "$stage/.deepagents" ] || rm -f -- "$stage/.deepagents/.nemoclaw-observability-enabled"',
           '  tar -C "$stage" -cf - -- .',
+          "  tar_status=$?",
+          "  cleanup_stage",
+          '  exit "$tar_status"',
           "fi",
         ].join("\n") + ' | head -c "$NEMOCLAW_NATIVE_CAPTURE_LIMIT_PLUS_ONE"',
         "nemoclaw-stopped-native-capture",
         source.directory,
         sqliteStage,
+        agentName === "openclaw" ? "1" : "0",
+        agentName === "hermes" ? "1" : "0",
       ],
       {
         env: {
@@ -2905,6 +3096,7 @@ function backupNativeSandboxState(
           archiveFd,
           maxBytes,
           captureTimeoutMs,
+          agentName,
         );
       } else {
         if (!temporary) throw new Error("Native state SSH configuration is unavailable");
@@ -2924,7 +3116,9 @@ function backupNativeSandboxState(
           'ancestors=" $self "',
           "cursor=$PPID",
           'while [ "$cursor" -gt 1 ] 2>/dev/null; do ancestors="$ancestors$cursor "; parent=""; { while IFS=":" read -r key value; do if [ "$key" = "PPid" ]; then set -- $value; parent=${1:-}; break; fi; done; } 2>/dev/null < "/proc/$cursor/status" || break; cursor=$parent; [ -n "$cursor" ] || break; done',
-          'collect_candidates() { candidates=""; for proc in /proc/[0-9]*; do pid=${proc##*/}; case "$ancestors" in *" $pid "*) continue ;; esac; owner=""; while IFS=":" read -r key value; do if [ "$key" = "Uid" ]; then set -- $value; owner=${1:-}; break; fi; done 2>/dev/null < "$proc/status" || :; [ "$owner" = "$uid" ] && candidates="$candidates $pid"; done; }',
+          // A foreign or vanished final PID is normal; do not let its failed UID
+          // comparison become the function status under set -e.
+          'collect_candidates() { candidates=""; for proc in /proc/[0-9]*; do pid=${proc##*/}; case "$ancestors" in *" $pid "*) continue ;; esac; owner=""; while IFS=":" read -r key value; do if [ "$key" = "Uid" ]; then set -- $value; owner=${1:-}; break; fi; done 2>/dev/null < "$proc/status" || :; [ "$owner" = "$uid" ] && candidates="$candidates $pid"; done; return 0; }',
           'stopped=""',
           'resume() { [ -z "$stopped" ] || kill -CONT $stopped 2>/dev/null || :; rm -rf -- "$db_stage"; }',
           "trap resume EXIT HUP INT TERM",
@@ -2942,7 +3136,7 @@ function backupNativeSandboxState(
             ' "$root" .openclaw-data/state/openclaw.sqlite "$db_stage/legacy" || exit 22; fi',
           // Expand hard links into independent file content without following
           // symbolic links; GNU tar's --hard-dereference is hard-link-only.
-          `set -- tar -C "$root" --hard-dereference ${NATIVE_STATE_CAPTURE_TAR_EXCLUDES} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
+          `set -- tar -C "$root" --hard-dereference ${nativeStateCaptureTarExcludes(agentName)} '--transform=s|^modern$|./.openclaw/state/openclaw.sqlite|' '--transform=s|^legacy$|./.openclaw-data/state/openclaw.sqlite|' -cf - .`,
           '[ ! -f "$db_stage/modern" ] || set -- "$@" -C "$db_stage" modern',
           '[ ! -f "$db_stage/legacy" ] || set -- "$@" -C "$db_stage" legacy',
           '"$@"',
@@ -3024,7 +3218,9 @@ function backupNativeSandboxState(
     if (rawArchiveViolation && typeof rawArchiveViolation !== "string") {
       rmSync(backupPath, { recursive: true, force: true });
       return nativeStateFailure(
-        `Native archive credential scan exceeded the backup deadline at '${rawArchiveViolation.entry}'`,
+        agentName === "langchain-deepagents-code"
+          ? formatDcodeScanDiagnostic(rawArchiveViolation.entry, { kind: "deadline-expiry" })
+          : `Native archive credential scan exceeded the backup deadline at '${rawArchiveViolation.entry}'`,
       );
     }
     if (rawArchiveViolation === "native state sparse archive entry") {
@@ -3079,26 +3275,38 @@ function backupNativeSandboxState(
       rmSync(backupPath, { recursive: true, force: true });
       return nativeStateFailure(`Native state archive sanitation failed: ${sanitationFailure}`);
     }
+    let scanDiagnostic: NativeScanDiagnostic = { kind: "archive-inspection" };
     const credentialViolation = nativeArchiveCredentialViolation(
       archivePath,
       validation.entries,
       options.deadlineMs,
+      (diagnostic) => {
+        scanDiagnostic = diagnostic;
+      },
     );
     if (credentialViolation) {
       rmSync(backupPath, { recursive: true, force: true });
       if (typeof credentialViolation !== "string") {
         return nativeStateFailure(
-          `Native archive credential scan exceeded the backup deadline at '${credentialViolation.entry}'`,
+          agentName === "langchain-deepagents-code"
+            ? formatDcodeScanDiagnostic(credentialViolation.entry, { kind: "deadline-expiry" })
+            : `Native archive credential scan exceeded the backup deadline at '${credentialViolation.entry}'`,
         );
       }
       return nativeStateFailure(
-        `Rebuild was aborted because the native state archive contains credential-bearing or uninspectable content at '${credentialViolation}'. Move credentials to supported OpenShell credential storage and retry.`,
+        agentName === "langchain-deepagents-code"
+          ? formatDcodeScanDiagnostic(credentialViolation, scanDiagnostic)
+          : formatNativeArchiveRefusal(credentialViolation, scanDiagnostic),
       );
     }
     if (backupDeadlineExpired(options.deadlineMs)) {
+      const deadlineFailure =
+        agentName === "langchain-deepagents-code"
+          ? formatDcodeScanDiagnostic("native state archive", { kind: "deadline-expiry" })
+          : "Native archive validation exceeded the backup deadline";
       if (!options.deferSanitizationDeadlineCleanup) {
         rmSync(backupPath, { recursive: true, force: true });
-        return nativeStateFailure("Native archive validation exceeded the backup deadline");
+        return nativeStateFailure(deadlineFailure);
       }
       const incompleteManifest: RebuildManifest = {
         version: MANIFEST_VERSION,
@@ -3119,7 +3327,7 @@ function backupNativeSandboxState(
       };
       writeManifest(backupPath, incompleteManifest);
       return {
-        ...nativeStateFailure("Native archive validation exceeded the backup deadline"),
+        ...nativeStateFailure(deadlineFailure),
         manifest: incompleteManifest,
       };
     }
@@ -3381,6 +3589,9 @@ export async function restoreRecreatedSandboxState(
   return restoreSandboxStateInternal(sandboxName, backupPath, {
     targetAgentType: options.targetAgentType,
     ...(options.runtimeSelection ? { runtimeSelection: options.runtimeSelection } : {}),
+    ...(options.keepReplacementDeepAgentsConfig
+      ? { keepReplacementDeepAgentsConfig: true as const }
+      : {}),
     ...(options.authority ? { authority: options.authority } : {}),
     ...(options.validateBeforeMutation
       ? { validateBeforeMutation: options.validateBeforeMutation }
@@ -3454,19 +3665,49 @@ async function restoreNativeSandboxState(
 
       const restoreScript = [
         "root=$1",
+        "keep_dcode_config=${2:-}",
+        "preserve_openclaw_plugin_deps=${3:-}",
+        "preserve_hermes_cache=${4:-}",
         '{ [ -d "$root" ] && [ ! -L "$root" ]; } || exit 20',
         'stage="$(mktemp -d "$root/.nemoclaw-native-restore.XXXXXX")"',
-        "trap 'rm -rf -- \"$stage\"' EXIT HUP INT TERM",
+        "trap '" +
+          'find -P "$stage" -type d -exec chmod -- u+rwx {} \\; 2>/dev/null || :; rm -rf -- "$stage"' +
+          "' EXIT HUP INT TERM",
         'tar --no-same-owner -xf - -C "$stage"',
         'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
+        'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
+        'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { { [ -e "$stage/.openclaw" ] && [ ! -d "$stage/.openclaw" ]; } || { [ -e "$stage/.openclaw-data" ] && [ ! -d "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; }; }; then echo "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry" >&2; exit 23; fi',
         // Older archives still carry this launch marker, so drop it before restoring.
         '[ -L "$stage/.deepagents" ] || rm -f -- "$stage/.deepagents/.nemoclaw-observability-enabled"',
         'mkdir -p -- "$stage/.nemoclaw" "$stage/.openclaw/agents/main/sessions" "$stage/.hermes/runtime"',
+        'if [ "$keep_dcode_config" = 1 ]; then',
+        // The archive may contain standalone symlinks. Never remove a file through one.
+        '  if [ -L "$stage/.deepagents" ] || [ -L "$root/.deepagents" ]; then echo "cannot preserve Deep Agents config through a symbolic link" >&2; exit 23; fi',
+        '  mkdir -p -- "$stage/.deepagents"',
+        '  rm -f -- "$stage/.deepagents/config.toml"',
+        "fi",
+        // Older archives created before plugin-runtime-deps was excluded may
+        // still contain retired caches; discard them from staging without
+        // traversing symlinks so replacement copies remain authoritative.
+        PRUNE_STAGED_CACHE_SHELL_FN,
+        'if [ "$preserve_openclaw_plugin_deps" = 1 ]; then',
+        '  keep_openclaw_write=0; [ -d "$root/.openclaw" ] && [ ! -L "$root/.openclaw" ] && keep_openclaw_write=1',
+        '  keep_legacy_write=0; [ -d "$root/.openclaw-data" ] && [ ! -L "$root/.openclaw-data" ] && keep_legacy_write=1',
+        '  prune_staged_cache "$stage/.openclaw" plugin-runtime-deps "$keep_openclaw_write"',
+        '  prune_staged_cache "$stage/.openclaw-data" plugin-runtime-deps "$keep_legacy_write"',
+        '  if [ ! -e "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; then mkdir -p -- "$stage/.openclaw-data"; fi',
+        "fi",
+        'if [ "$preserve_hermes_cache" = 1 ]; then',
+        '  prune_staged_cache "$stage" .cache 1',
+        "fi",
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
         '  case "$1" in',
         "    .nemoclaw/config.json|.nemoclaw/blueprints|.openclaw/.nemoclaw-post-upgrade-doctor|.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*|.hermes/gateway.pid|.hermes/runtime/gateway.pid|.hermes/runtime/gateway.lock|.deepagents/.nemoclaw-observability-enabled) return 0 ;;",
         "  esac",
+        '  [ "$keep_dcode_config" = 1 ] && [ "$1" = .deepagents/config.toml ] && return 0',
+        '  [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ "$1" = .openclaw/plugin-runtime-deps ] || [ "$1" = .openclaw-data/plugin-runtime-deps ]; } && return 0',
+        '  [ "$preserve_hermes_cache" = 1 ] && [ "$1" = .cache ] && return 0',
         "  return 1",
         "}",
         "restore_dir() {",
@@ -3515,7 +3756,14 @@ async function restoreNativeSandboxState(
       // only the control-plane and generation-local paths excluded at capture;
       // replacement-only agent state is removed, while unsafe ownership or
       // writability conflicts fail instead of producing a mixed state tree.
-      const command = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)}`;
+      const keepDcodeConfig =
+        options.keepReplacementDeepAgentsConfig &&
+        options.targetAgentType === "langchain-deepagents-code"
+          ? "1"
+          : "0";
+      const preserveOpenClawPluginDeps = options.targetAgentType === "openclaw" ? "1" : "0";
+      const preserveHermesCache = options.targetAgentType === "hermes" ? "1" : "0";
+      const command = `bash -ceu ${shellQuote(restoreScript)} -- ${shellQuote(rootResult.root)} ${keepDcodeConfig} ${preserveOpenClawPluginDeps} ${preserveHermesCache}`;
       const result = spawnSync("ssh", [...sshArgs(temporary.file, sandboxName), command], {
         ...(selectedEnv ? { env: selectedEnv } : {}),
         stdio: [archiveFd, "pipe", "pipe"],
@@ -3653,6 +3901,7 @@ function readBoundRebuildHandoff(filePath: string): string | null {
 export function writeRebuildPolicyHandoff(
   manifest: RebuildManifest,
   policyDocument: string,
+  options: { retainPreviousFile?: boolean } = {},
 ): RebuildManifest {
   if (!policyDocument.trim()) throw new Error("Cannot persist an empty rebuild policy handoff");
   if (!isOpenShellSandboxPolicyCredentialFree(policyDocument)) {
@@ -3661,18 +3910,19 @@ export function writeRebuildPolicyHandoff(
   const sha256 = createHash("sha256").update(policyDocument).digest("hex");
   const file = `rebuild-policy-handoff.${sha256}.yaml`;
   const filePath = path.join(manifest.backupPath, file);
+  const tempPath = path.join(manifest.backupPath, `.${file}.tmp.${randomUUID()}`);
   let created = false;
   let published = false;
   try {
-    try {
-      writeFileSync(filePath, policyDocument, {
-        encoding: "utf8",
-        mode: 0o600,
-        flag: "wx",
-      });
+    writeFileSync(tempPath, policyDocument, {
+      encoding: "utf8",
+      mode: 0o600,
+      flag: "wx",
+    });
+    if (!existsSync(filePath)) {
+      renameSync(tempPath, filePath);
       created = true;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    } else {
       const existing = readBoundRebuildHandoff(filePath);
       if (existing !== policyDocument) {
         throw new Error("Existing rebuild policy handoff does not match its content identity");
@@ -3686,7 +3936,7 @@ export function writeRebuildPolicyHandoff(
     const previousFile = manifest.rebuildPolicyHandoff?.file;
     Object.assign(manifest, next);
     published = true;
-    if (previousFile && previousFile !== file) {
+    if (previousFile && previousFile !== file && !options.retainPreviousFile) {
       rmSync(path.join(manifest.backupPath, previousFile), { force: true });
     }
     return next;
@@ -3696,6 +3946,12 @@ export function writeRebuildPolicyHandoff(
     // content identity if cleanup of the superseded handoff fails.
     if (created && !published) rmSync(filePath, { force: true });
     throw error;
+  } finally {
+    try {
+      rmSync(tempPath, { force: true });
+    } catch {
+      // A same-directory temporary file is never recovery authority.
+    }
   }
 }
 
@@ -4024,9 +4280,20 @@ export function isManagedImageRecoveryAllowed(
   );
 }
 
+/** Locate a sandbox's backup directory without trusting manifest-recorded paths. */
+export function getSandboxBackupDirectory(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): string {
+  return path.join(nemoclawStateRoot(HOME_DIR, gatewayPort), "rebuild-backups", sandboxName);
+}
+
 /** List complete recovery backups for a sandbox, newest first. */
-export function listBackups(sandboxName: string): SnapshotEntry[] {
-  const dir = path.join(REBUILD_BACKUPS_DIR, sandboxName);
+export function listBackups(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): SnapshotEntry[] {
+  const dir = getSandboxBackupDirectory(sandboxName, gatewayPort);
   if (!existsSync(dir)) return [];
 
   const rawEntries = readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory());
@@ -4051,7 +4318,10 @@ export function listBackups(sandboxName: string): SnapshotEntry[] {
 /**
  * Get the most recent backup for a sandbox, or null.
  */
-export function getLatestBackup(sandboxName: string): SnapshotEntry | null {
-  const backups = listBackups(sandboxName);
+export function getLatestBackup(
+  sandboxName: string,
+  gatewayPort: number = GATEWAY_PORT,
+): SnapshotEntry | null {
+  const backups = listBackups(sandboxName, gatewayPort);
   return backups[0] || null;
 }

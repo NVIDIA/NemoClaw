@@ -57,9 +57,9 @@ describe("candidate SDK artifact provenance", () => {
     );
   });
 
-  it("selects an archive produced after an approval comment on main", () => {
+  it("selects an archive produced after a PR review refresh on main", () => {
     const f = fixture();
-    f.run.event = "issue_comment";
+    f.run.event = "workflow_run";
     f.run.head_branch = "main";
     f.run.head_sha = "d".repeat(40);
     const result = f.execute();
@@ -104,9 +104,9 @@ describe("candidate SDK artifact provenance", () => {
     expect(result.output).not.toContain("artifact_id=");
   });
 
-  it("rejects an archive for a superseded approval", () => {
+  it("rejects an archive for a superseded candidate commit", () => {
     const f = fixture();
-    f.artifact.name = f.artifact.name.replace(/-50$/u, "-49");
+    f.artifact.name = f.artifact.name.replace("a".repeat(40), "e".repeat(40));
     const result = f.execute();
     expect(result.status).not.toBe(0);
     expect(result.output).not.toContain("artifact_id=");

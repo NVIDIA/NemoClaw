@@ -75,7 +75,7 @@ describe("admitted candidate SDK installation", () => {
     expect(f.stage).not.toHaveBeenCalled();
   });
 
-  it("rejects a replacement approval between candidate and merge source reads", async () => {
+  it("accepts changed review records between candidate and merge source reads", async () => {
     const f = mergeFixture();
     const request = afterCandidateSdkRead(f, () => {
       f.records[0]!.id = 51;
@@ -88,8 +88,8 @@ describe("admitted candidate SDK installation", () => {
         f.trustedSource,
         f.stage,
       ),
-    ).rejects.toThrow(/admission changed during merge/);
-    expect(f.stage).not.toHaveBeenCalled();
+    ).resolves.toBeUndefined();
+    expect(f.stage).toHaveBeenCalledOnce();
   });
 
   it.each(["different-sdk", "untrusted-registry", "local-drift"])(
@@ -195,7 +195,7 @@ describe("admitted candidate SDK installation", () => {
     expect(f.stage).not.toHaveBeenCalled();
   });
 
-  it("rejects a revoked approval before staging verified bytes", async () => {
+  it("stages verified bytes without requiring a PR review", async () => {
     const f = fixture();
     const request = afterCandidateSdkRead(f, () => {
       f.records.length = 0;
@@ -208,11 +208,11 @@ describe("admitted candidate SDK installation", () => {
         f.trustedSource,
         f.stage,
       ),
-    ).rejects.toThrow(/independent maintainer/);
-    expect(f.stage).not.toHaveBeenCalled();
+    ).resolves.toBeUndefined();
+    expect(f.stage).toHaveBeenCalledOnce();
   });
 
-  it("rejects a replacement approval before staging verified bytes", async () => {
+  it("ignores changed review records before staging verified bytes", async () => {
     const f = fixture();
     const request = afterCandidateSdkRead(f, () => {
       f.records[0]!.id = 51;
@@ -225,11 +225,11 @@ describe("admitted candidate SDK installation", () => {
         f.trustedSource,
         f.stage,
       ),
-    ).rejects.toThrow(/admission changed/);
-    expect(f.stage).not.toHaveBeenCalled();
+    ).resolves.toBeUndefined();
+    expect(f.stage).toHaveBeenCalledOnce();
   });
 
-  it("rechecks checkout inputs after acquiring the final approval", async () => {
+  it("rechecks checkout inputs after the final source acquisition", async () => {
     const f = fixture();
     const request = afterCandidateSdkRead(f, () => {
       writeFileSync(join(f.preparation.targetRoot, "nemoclaw/package-lock.json"), "{}");

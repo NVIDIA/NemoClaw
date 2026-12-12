@@ -40,6 +40,7 @@ on:
       - "Dockerfile"
       - "agents/**"
       - "ci/npm-audit-exceptions.json"
+      - "ci/npm-audit-exceptions-tar8.json"
       - "ci/pi-agent-qualification-v1-*.json"
       - "ci/reviewed-npm-audit.json"
       - "nemoclaw/**"
@@ -54,16 +55,26 @@ on:
       - "src/lib/extra-agents-validation.ts"
       - "src/lib/core/json-types.ts"
       - "src/lib/core/ports.ts"
+      - "src/lib/hermes-switchyard-routing.ts"
       - "src/lib/messaging/**"
       - "src/lib/onboard/**"
       - "src/lib/security/credential-hash.ts"
       - "src/lib/sandbox-base-image/security-package-specs.ts"
       - "src/lib/state/paths.ts"
       - "src/lib/state/state-root.ts"
+      - "test/helpers/archive-proof-npm.mts"
+      - "test/helpers/backup-archive-fixture.ts"
+      - "test/helpers/managed-*-archive-proof.mts"
+      - "test/helpers/managed-npm-command-proof.mts"
       - "test/helpers/openclaw-real-agent-reload-proof.ts"
+      - "test/helpers/openclaw-real-legacy-migration-proof.ts"
+      - "test/helpers/openclaw-real-worker-directory.ts"
+      - "test/support/openclaw-backup-archive-proof.mts"
       - "test/package-contract/channels/hermes-discord-runtime.test.ts"
+      - "test/package-contract/onboard/hermes-policy-cleanup.test.ts"
       - "test/e2e/fixtures/docker-build-guard.ts"
       - "test/e2e/fixtures/hermes-switchyard-package.ts"
+      - "test/e2e/fixtures/hermes-switchyard-bounds.ts"
       - "test/e2e/fixtures/hermes-crash-capture.ts"
       - "test/e2e/live/hermes-root-entrypoint-smoke.test.ts"
       - "test/e2e/live/mcp-bridge*.ts"
@@ -100,7 +111,16 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+      pull-requests: read
     steps:
+      - name: Checkout trusted npm audit controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .trusted-npm-audit
+          persist-credentials: false
+
       - name: Checkout commit under review
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -109,8 +129,12 @@ jobs:
           persist-credentials: false
 
       - name: Audit exact PR production npm graphs
-        uses: ./candidate/.github/actions/ci-reviewed-npm-audit
+        uses: ./.trusted-npm-audit/.github/actions/ci-reviewed-npm-audit
         with:
+          sdk-admission-token: ${{ github.token }}
+          sdk-admission-pr-number: ${{ github.event.pull_request.number }}
+          sdk-admission-candidate-sha: ${{ github.event.pull_request.head.sha }}
+          sdk-admission-base-sha: ${{ github.event.pull_request.base.sha }}
           target-root: ${{ github.workspace }}/candidate
           report-dir: artifacts/reviewed-npm-audit
           cache-directory: ${{ runner.temp }}/reviewed-npm-audit-cache
@@ -154,7 +178,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Validate staging QA source
         shell: bash
@@ -205,6 +229,19 @@ jobs:
             scripts/lib/bundled-npm-package.mts \
             scripts/lib/patch-bundled-npm-ip-address.mts \
             scripts/lib/patch-bundled-npm-undici.mts \
+            scripts/lib/patch-npm-archive-ingress.mts \
+            scripts/lib/managed-tar8.mts \
+            scripts/lib/npm-tar8-migration.mts \
+            scripts/lib/openclaw-tar8-backup-reader.mts \
+            scripts/lib/openclaw-tar8-bootstrap.mts \
+            scripts/lib/openclaw-tar8-library.mts \
+            scripts/lib/openclaw-tar8-migration.mts \
+            scripts/lib/openclaw-tar8-worker-reader.mts \
+            scripts/lib/managed-archive.mts \
+            scripts/lib/validate-managed-archive.py \
+            scripts/lib/managed-worker-archive.mts \
+            scripts/lib/managed-backup-archive.mts \
+            scripts/lib/patch-openclaw-archive-ingress.mts \
             scripts/lib/reviewed-npm-archive.mts \
             scripts/lib/reviewed-npm-audit.mts \
             scripts/lib/reviewed-npm-identity.mts \
@@ -549,7 +586,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Prepare same-run mcporter audit evidence
         if: matrix.agent == 'openclaw'
@@ -566,23 +603,40 @@ jobs:
           test "$(git -C "$trusted_root" rev-parse --verify HEAD)" = "$REVIEWED_AUDIT_SHA"
           audit_config="$RUNNER_TEMP/pr-mcporter-audit-config.json"
           # PR builds must accept an audited dependency repair before its lock
-          # identity reaches main. Retain all other base-owned policy fields.
+          # identity reaches main. Retain the base-owned primary artifact and audit policy.
           node --input-type=module - \
             "$trusted_root/ci/reviewed-npm-audit.json" \
-            "$GITHUB_WORKSPACE/ci/reviewed-npm-audit.json" "$audit_config" <<'NODE'
+            "$GITHUB_WORKSPACE/ci/reviewed-npm-audit.json" "$audit_config" \
+            "$GITHUB_WORKSPACE/agents/openclaw/mcporter-runtime/package-lock.json" <<'NODE'
+          import { createHash } from "node:crypto";
           import { readFileSync, writeFileSync } from "node:fs";
           import { isDeepStrictEqual } from "node:util";
-          const [trustedPath, candidatePath, outputPath] = process.argv.slice(2);
+          const [trustedPath, candidatePath, outputPath, lockPath] = process.argv.slice(2);
           const trusted = JSON.parse(readFileSync(trustedPath, "utf8"));
           const candidate = JSON.parse(readFileSync(candidatePath, "utf8"));
           const baseGraph = trusted.lockedGraphs.find((graph) => graph.id === "mcporter-runtime");
           const candidateGraph = candidate.lockedGraphs.find((graph) => graph.id === "mcporter-runtime");
+          const primaryPolicy = ({ replacement: _replacement, ...graph }) => graph;
           if (!baseGraph || !candidateGraph || !isDeepStrictEqual(
-            { ...candidateGraph, lockSha256: baseGraph.lockSha256 }, baseGraph,
+            { ...primaryPolicy(candidateGraph), lockSha256: baseGraph.lockSha256 }, primaryPolicy(baseGraph),
           )) {
             throw new Error("Candidate mcporter package identity differs from the trusted base");
           }
-          baseGraph.lockSha256 = candidateGraph.lockSha256;
+          const sourceLockSha256 = createHash("sha256").update(readFileSync(lockPath)).digest("hex");
+          const selected = [candidateGraph, candidateGraph.replacement].find(
+            (identity) => identity?.lockSha256 === sourceLockSha256,
+          );
+          if (!selected) {
+            throw new Error("Source mcporter lock does not match a reviewed candidate identity");
+          }
+          if (["packageSpec", "integrity", "tarballUrl"].some(
+            (field) => selected[field] !== baseGraph[field],
+          )) {
+            throw new Error("Candidate mcporter package identity differs from the trusted base");
+          }
+          baseGraph.lockSha256 = sourceLockSha256;
+          // Keep the temporary receipt policy limited to the audited lock.
+          delete baseGraph.replacement;
           writeFileSync(outputPath, JSON.stringify(trusted), { mode: 0o600 });
           NODE
           node --input-type=module - "$trusted_root" \
@@ -642,6 +696,25 @@ jobs:
         if: matrix.agent == 'langchain-deepagents-code'
         shell: bash
         run: scripts/check-production-build-args.sh -f agents/langchain-deepagents-code/Dockerfile.base
+
+      - name: Prepare OpenClaw image export memory
+        if: matrix.agent == 'openclaw'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Layer export exhausts the hosted runner's 16 GiB RAM and 3 GiB
+          # swap. Keep this additional swap until the disposable runner is
+          # retired; turning it off while Docker retains pages can cause OOM.
+          available_kib="$(df -Pk "$RUNNER_TEMP" | awk 'NR == 2 {print $4}')"
+          if [[ ! "$available_kib" =~ ^[0-9]+$ ]] || [ "$available_kib" -lt 67108864 ]; then
+            echo "ERROR: OpenClaw export needs 32 GiB swap plus 32 GiB free disk." >&2
+            exit 1
+          fi
+          swap_file="$(mktemp "$RUNNER_TEMP/nemoclaw-openclaw-export.XXXXXX")"
+          sudo fallocate -l 32G "$swap_file"
+          sudo chmod 0600 "$swap_file"
+          sudo mkswap "$swap_file"
+          sudo swapon "$swap_file"
 
       - name: Resolve digest-pinned native PR base
         id: base
@@ -802,6 +875,7 @@ jobs:
             echo "ERROR: PR managed image ID did not resolve to itself." >&2
             exit 1
           fi
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$image_id" "$PLATFORM" "$AGENT"
           layer_count="$(
             jq -er '
               if length == 1 and (.[0].RootFS.Layers | type) == "array"
@@ -954,6 +1028,36 @@ jobs:
           fi
           npm run build:policy-boundary
 
+      - name: Verify offline managed npm tar migration
+        if: matrix.agent == 'openclaw'
+        timeout-minutes: 10
+        shell: bash
+        env:
+          NEMOCLAW_OFFLINE_NPM_TEST_IMAGE: ${{ steps.base.outputs.ref }}
+        run: |
+          set -euo pipefail
+          : "${NEMOCLAW_OFFLINE_NPM_TEST_IMAGE:?Missing cached OpenClaw base image}"
+          fixture="$(mktemp -d "$RUNNER_TEMP/managed-npm-offline.XXXXXX")"
+          trap 'rm -rf "$fixture"' EXIT
+          export NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME="$fixture/runtime"
+          export NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE="$fixture/npm-12.2.1.tgz"
+          mkdir "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME"
+          cp agents/openclaw/managed-image-messaging-runtime/package{,-lock}.json \
+            "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME/"
+          # Fixture preparation may download packages; the regression disables Docker networking.
+          unset NODE_AUTH_TOKEN NPM_TOKEN GH_TOKEN GITHUB_TOKEN
+          npm ci --prefix "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME" \
+            --ignore-scripts --omit=dev --legacy-peer-deps --no-audit --no-fund \
+            --userconfig /dev/null --registry https://registry.npmjs.org/
+          node scripts/lib/remediate-openclaw-runtime-dependencies.mts \
+            --prefix "$NEMOCLAW_OFFLINE_NPM_TEST_RUNTIME"
+          curl --fail --silent --show-error --location \
+            https://registry.npmjs.org/npm/-/npm-12.2.1.tgz \
+            --output "$NEMOCLAW_OFFLINE_NPM_TEST_ARCHIVE"
+          # The test authenticates the archive against the lock before extraction.
+          npx --no-install vitest run --project integration \
+            test/agents/openclaw/openclaw-managed-npm-offline-image.test.ts
+
       - name: Build CLI for Hermes runtime contract
         if: matrix.agent == 'hermes'
         run: npm run build:cli
@@ -1013,6 +1117,15 @@ jobs:
         run: |
           npx --no-install vitest run --project e2e-live \
             test/e2e/live/hermes-root-entrypoint-smoke.test.ts
+
+      - name: Verify Hermes managed policy source cleanup
+        if: matrix.agent == 'hermes'
+        timeout-minutes: 2
+        env:
+          NEMOCLAW_HERMES_TEST_IMAGE: ${{ steps.contract.outputs.reference }}
+        run: |
+          npx --no-install vitest run --project package-contract \
+            test/package-contract/onboard/hermes-policy-cleanup.test.ts
 
       - name: Restore core settings and remove private Hermes crash memory
         if: always() && matrix.agent == 'hermes' && matrix.arch == 'amd64'
@@ -1149,6 +1262,8 @@ jobs:
             exit 1
           }
           reference="${IMAGE}@${DIGEST}"
+          archive_image_id="$(docker image inspect --format '{{.Id}}' "$reference")"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$archive_image_id" "$PLATFORM" "$AGENT"
           raw="$RUNNER_TEMP/${AGENT}-published-manifest.raw"
           if [ "$AGENT" = "hermes" ]; then
             published_layer_count="$(docker image inspect --format '{{len .RootFS.Layers}}' "$reference")"
@@ -1254,7 +1369,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Bind E2E correlation identity
         shell: bash
@@ -1386,7 +1501,7 @@ jobs:
           node-version: 24.22.1
 
       - name: Install reviewed npm
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Bind E2E correlation identity
         shell: bash
@@ -1715,7 +1830,7 @@ jobs:
       DOCKERFILE: agents/pi/Dockerfile
       LOCAL_BASE_REFERENCE: nemoclaw-managed-candidate/pi-base:${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
       PLATFORM: ${{ matrix.platform }}
-      PUBLICATION_COHORT: ghrun-${{ github.run_id }}-${{ github.run_attempt }}
+      PUBLICATION_COHORT: ${{ needs.publication-identity.outputs.cohort }}
       REPOSITORY: ghcr.io/nvidia/nemoclaw/pi-sandbox
       # Qualification receipts compare image sources with the PR head, never GitHub's synthetic merge.
       SOURCE_REVISION: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
@@ -1737,7 +1852,7 @@ jobs:
       # published-base contract with the rest of the release cohort.
       - name: Install reviewed npm
         if: github.event_name == 'pull_request'
-        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@98669f24d35f18e49b6b2769cd68709509ea24f2
+        uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
 
       - name: Install trusted-event reviewed npm
         if: github.event_name != 'pull_request'
@@ -1802,7 +1917,7 @@ jobs:
             io.nvidia.nemoclaw.managed-image.platform=${{ matrix.platform }}
             io.nvidia.nemoclaw.managed-image.startup-profile=1
             io.nvidia.nemoclaw.managed-image.capabilities=1
-            io.nvidia.nemoclaw.managed-image.cohort=ghrun-${{ github.run_id }}-${{ github.run_attempt }}
+            io.nvidia.nemoclaw.managed-image.cohort=${{ env.PUBLICATION_COHORT }}
           build-args: |
             BASE_IMAGE=nemoclaw-pi-base
             NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION=1
@@ -1816,6 +1931,8 @@ jobs:
         run: |
           set -euo pipefail
           image_json="$(docker image inspect "$IMAGE_REFERENCE")"
+          archive_image_id="$(jq -er '.[0].Id' <<< "$image_json")"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$archive_image_id" "$PLATFORM" pi
           if ! jq -e \
             --arg platform "$PLATFORM" \
             '
@@ -1871,7 +1988,7 @@ jobs:
             io.nvidia.nemoclaw.managed-image.platform=${{ matrix.platform }}
             io.nvidia.nemoclaw.managed-image.startup-profile=1
             io.nvidia.nemoclaw.managed-image.capabilities=1
-            io.nvidia.nemoclaw.managed-image.cohort=ghrun-${{ github.run_id }}-${{ github.run_attempt }}
+            io.nvidia.nemoclaw.managed-image.cohort=${{ env.PUBLICATION_COHORT }}
           build-args: |
             BASE_IMAGE=nemoclaw-pi-base
             NEMOCLAW_MANAGED_IMAGE_CAPABILITY_UNION=1
@@ -1892,6 +2009,8 @@ jobs:
         run: |
           set -euo pipefail
           image_json="$(docker image inspect "$REFERENCE")"
+          archive_image_id="$(jq -er '.[0].Id' <<< "$image_json")"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$archive_image_id" "$PLATFORM" pi
           if ! jq -e \
             --arg platform "$PLATFORM" \
             '
@@ -2546,6 +2665,7 @@ jobs:
           reference="$REFERENCE"
           anonymous_config="$ANONYMOUS_CONFIG"
           image_id="$IMAGE_ID"
+          node --no-warnings scripts/checks/verify-managed-archive-image.mts "$image_id" "$PLATFORM" "$AGENT"
           image_user="$(docker image inspect --format '{{.Config.User}}' "$reference")"
           if [ "$image_user" != "sandbox" ]; then
             echo "ERROR: managed image OCI user must be sandbox for OpenShell 0.0.116: $image_user" >&2
@@ -2642,15 +2762,15 @@ jobs:
             fs.readFileSync("/sandbox/.openclaw/openclaw.json", "utf8"),
           );
           const packages = {
-            "diagnostics-otel": ["@openclaw/diagnostics-otel", "2026.9.2"],
-            brave: ["@openclaw/brave-plugin", "2026.9.2"],
-            tavily: ["@openclaw/tavily-plugin", "2026.9.2"],
-            discord: ["@openclaw/discord", "2026.9.2"],
-            "openclaw-weixin": ["@tencent-weixin/openclaw-weixin", "2.4.9"],
-            slack: ["@openclaw/slack", "2026.9.2"],
-            whatsapp: ["@openclaw/whatsapp", "2026.9.2"],
-            msteams: ["@openclaw/msteams", "2026.9.2"],
-            googlechat: ["@openclaw/googlechat", "2026.9.2"],
+            "diagnostics-otel": ["@openclaw/diagnostics-otel", "2026.10.5"],
+            brave: ["@openclaw/brave-plugin", "2026.10.5"],
+            tavily: ["@openclaw/tavily-plugin", "2026.10.5"],
+            discord: ["@openclaw/discord", "2026.10.5"],
+            "openclaw-weixin": ["@tencent-weixin/openclaw-weixin", "2.4.10"],
+            slack: ["@openclaw/slack", "2026.10.5"],
+            whatsapp: ["@openclaw/whatsapp", "2026.10.5"],
+            msteams: ["@openclaw/msteams", "2026.10.5"],
+            googlechat: ["@openclaw/googlechat", "2026.10.5"],
           };
           const projectsRoot = "/sandbox/.openclaw/npm/projects";
           const projectRoots = fs
@@ -2782,6 +2902,15 @@ jobs:
           npx --no-install vitest run --project e2e-live \
             test/e2e/live/hermes-root-entrypoint-smoke.test.ts
 
+      - name: Verify Hermes managed policy source cleanup
+        if: matrix.agent == 'hermes'
+        timeout-minutes: 2
+        env:
+          NEMOCLAW_HERMES_TEST_IMAGE: ${{ steps.validate.outputs.local_id }}
+        run: |
+          npx --no-install vitest run --project package-contract \
+            test/package-contract/onboard/hermes-policy-cleanup.test.ts
+
       - name: Upload Hermes package qualification artifacts
         if: always() && matrix.agent == 'hermes'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -2844,8 +2973,8 @@ jobs:
               echo "ERROR: release tag is not a supported version identity: $release_tag" >&2
               exit 1
             fi
-          elif [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "ERROR: managed images may only be published from main or a v* release tag." >&2
+          elif [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/v0" ]; then
+            echo "ERROR: managed images may only be published from main, v0, or a v* release tag." >&2
             exit 1
           fi
 
@@ -2983,7 +3112,7 @@ jobs:
       - publication-identity
       - build-and-validate
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: read
       packages: write
@@ -3026,8 +3155,8 @@ jobs:
               echo "ERROR: release tag is not a supported version identity: $expected_release" >&2
               exit 1
             fi
-          elif [ "$GITHUB_REF" != "refs/heads/main" ]; then
-            echo "ERROR: managed images may only be promoted from main or a v* release tag." >&2
+          elif [ "$GITHUB_REF" != "refs/heads/main" ] && [ "$GITHUB_REF" != "refs/heads/v0" ]; then
+            echo "ERROR: managed images may only be promoted from main, v0, or a v* release tag." >&2
             exit 1
           fi
 
@@ -3498,7 +3627,7 @@ jobs:
               "${descriptor_args[@]}"
 
             cohort_raw="$RUNNER_TEMP/managed-image-${agent}-cohort.raw"
-            docker buildx imagetools inspect "$cohort_alias" --raw > "$cohort_raw"
+            scripts/checks/inspect-published-manifest-raw.sh "$cohort_alias" "$cohort_raw"
             expected_descriptors="$descriptor_root/expected.json"
             actual_descriptors="$descriptor_root/actual.json"
             jq -S '[
@@ -3553,7 +3682,7 @@ jobs:
             fi
             cohort_reference="${image}@${cohort_digest}"
             exact_raw="$RUNNER_TEMP/managed-image-${agent}-cohort-exact.raw"
-            docker buildx imagetools inspect "$cohort_reference" --raw > "$exact_raw"
+            scripts/checks/inspect-published-manifest-raw.sh "$cohort_reference" "$exact_raw"
             if ! cmp -s "$cohort_raw" "$exact_raw"; then
               echo "ERROR: staged cohort alias bytes do not match their exact digest: $cohort_alias" >&2
               exit 1
@@ -3959,7 +4088,7 @@ jobs:
             fi
 
             exact_raw="$RUNNER_TEMP/managed-image-${agent}-cohort-exact.raw"
-            docker buildx imagetools inspect "$exact_reference" --raw > "$exact_raw"
+            scripts/checks/inspect-published-manifest-raw.sh "$exact_reference" "$exact_raw"
             actual_digest="sha256:$(sha256sum "$exact_raw" | awk '{print $1}')"
             actual_size="$(wc -c < "$exact_raw" | tr -d '[:space:]')"
             if [ "$actual_digest" != "$expected_digest" ] ||
@@ -3987,7 +4116,7 @@ jobs:
 
             for alias in "${consumer_aliases[@]}"; do
               alias_raw="$RUNNER_TEMP/managed-image-${agent}-pointer-${alias##*:}.raw"
-              docker buildx imagetools inspect "$alias" --raw > "$alias_raw"
+              scripts/checks/inspect-published-manifest-raw.sh "$alias" "$alias_raw"
               if ! cmp -s "$exact_raw" "$alias_raw"; then
                 echo "ERROR: ${agent} cohort pointer is not exact: $alias" >&2
                 exit 1

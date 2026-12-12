@@ -704,6 +704,40 @@ describe("Windows-host Ollama transport", () => {
     expect(sleeps).toEqual([500, 1_000]);
   });
 
+  it("reads the Windows-host model inventory via netstat fallback when Get-NetTCPConnection returns empty", () => {
+    setResolvedOllamaHost(OLLAMA_HOST_DOCKER_INTERNAL);
+    const interopResponses: Record<string, string> = {
+      "powershell.exe": "",
+      "tasklist.exe": '"ollama.exe","5840","Services","0","36,060 K"\r\n',
+      "netstat.exe":
+        "  TCP    127.0.0.1:11434        0.0.0.0:0              LISTENING       5840\r\n",
+    };
+    const capture = vi.fn((command: readonly string[]) =>
+      command.includes("Host: rebinding.invalid")
+        ? "403"
+        : command.some((argument) => argument.endsWith("/api/tags"))
+          ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+          : (interopResponses[command[0]] ?? ""),
+    );
+
+    expect(getOllamaModelOptions(capture)).toEqual(["qwen3:0.6b"]);
+  });
+
+  it("reports the failing route-protection check when Windows-host model discovery is blocked", () => {
+    setResolvedOllamaHost(OLLAMA_HOST_DOCKER_INTERNAL);
+    const capture = vi.fn((command: readonly string[]) =>
+      command.includes("Host: rebinding.invalid")
+        ? "403"
+        : command.some((argument) => argument.endsWith("/api/tags"))
+          ? JSON.stringify({ models: [{ name: "qwen3:0.6b" }] })
+          : "",
+    );
+
+    expect(() => getOllamaModelOptions(capture, () => {})).toThrow(
+      /Could not read Ollama models from host\.docker\.internal:11434 after 3 attempts\. Reason: Windows-host Ollama request blocked because the protected route no longer validates \(loopbackOnly=false, reachable=true, hostValidationEnabled=true\)\./,
+    );
+  });
+
   it("validates a Windows-host model through Docker Desktop (#10553)", () => {
     setResolvedOllamaHost(OLLAMA_HOST_DOCKER_INTERNAL);
     const capture = respondsOnlyThroughDockerDesktop(

@@ -7,9 +7,12 @@ import { TextDecoder } from "node:util";
 import { isLoopbackDashboardUrl } from "../../dashboard/url.ts";
 import {
   type HermesSwitchyardRoutingIntent,
+  type SwitchyardProviderBindings,
   validateHermesSwitchyardRoutingIntent,
+  validateSwitchyardProviderBindings,
 } from "../../hermes-switchyard-routing.ts";
 import { listMessagingCredentialEnvAssignments } from "../../messaging/channels/metadata.ts";
+import { upgradeLegacyTeamsOpenClawWebhookRender } from "../../messaging/channels/teams/contract.ts";
 import { authorizeMessagingManagedStartupFields } from "../../messaging/managed-startup-placeholders.ts";
 import { isValidDcodeUpstreamProvider } from "./dcode-upstream-provider.ts";
 
@@ -309,6 +312,7 @@ export interface ManagedStartupHermesConfig {
   readonly webSearch: ManagedStartupWebSearch;
   /** Absent only on canonical profiles created before Switchyard integration. */
   readonly switchyardRouting?: HermesSwitchyardRoutingIntent | null;
+  readonly switchyardBindings?: SwitchyardProviderBindings | null;
 }
 
 export interface ManagedStartupDcodeConfig {
@@ -569,6 +573,11 @@ export const MANAGED_STARTUP_PROFILE_AFFORDANCE_INVENTORY = {
       "agentConfig.switchyardRouting",
       "runtime-env",
     ),
+    affordance(
+      "NEMOCLAW_HERMES_SWITCHYARD_BINDINGS_B64",
+      "agentConfig.switchyardBindings",
+      "runtime-env",
+    ),
     affordance("NEMOCLAW_WEB_SEARCH_ENABLED", "agentConfig.webSearch.enabled"),
     affordance("NEMOCLAW_WEB_SEARCH_PROVIDER", "agentConfig.webSearch.provider"),
     affordance("NEMOCLAW_MESSAGING_PLAN_B64", "messaging.plan"),
@@ -818,14 +827,14 @@ export const MANAGED_STARTUP_PROFILE_EXCLUDED_DOCKER_INPUTS = {
   openclaw: [
     { input: "BASE_IMAGE", reason: "release-composition" },
     { input: "OPENCLAW_VERSION", reason: "release-composition" },
-    { input: "OPENCLAW_2026_9_2_INTEGRITY", reason: "integrity-pin" },
-    { input: "OPENCLAW_2026_9_2_TARBALL", reason: "release-composition" },
+    { input: "OPENCLAW_2026_10_5_INTEGRITY", reason: "integrity-pin" },
+    { input: "OPENCLAW_2026_10_5_TARBALL", reason: "release-composition" },
     {
-      input: "OPENCLAW_DIAGNOSTICS_OTEL_2026_9_2_INTEGRITY",
+      input: "OPENCLAW_DIAGNOSTICS_OTEL_2026_10_5_INTEGRITY",
       reason: "integrity-pin",
     },
     {
-      input: "OPENCLAW_BRAVE_PLUGIN_2026_9_2_INTEGRITY",
+      input: "OPENCLAW_BRAVE_PLUGIN_2026_10_5_INTEGRITY",
       reason: "integrity-pin",
     },
     {
@@ -1064,7 +1073,12 @@ const OPENCLAW_CONFIG_KEYS = new Set([
 const LEGACY_OPENCLAW_CONFIG_KEYS = new Set([...OPENCLAW_CONFIG_KEYS, "deviceAuth"]);
 const LEGACY_DEVICE_AUTH_KEYS = new Set(["disabled", "optOutSource"]);
 const LEGACY_DEVICE_AUTH_OPT_OUT_SOURCES = new Set(["operator", "managed-onboard"]);
-const HERMES_CONFIG_KEYS = new Set(["agent", "webSearch", "switchyardRouting"]);
+const HERMES_CONFIG_KEYS = new Set([
+  "agent",
+  "webSearch",
+  "switchyardRouting",
+  "switchyardBindings",
+]);
 const DCODE_CONFIG_KEYS = new Set(["agent", "autoApprovalMode", "observabilityEnabled"]);
 const PI_CONFIG_KEYS = new Set(["agent"]);
 const PI_DASHBOARD_KEYS = new Set(["agent", "mode"]);
@@ -1862,6 +1876,7 @@ function validateExtraAgents(value: unknown): ManagedStartupExtraAgents {
 function validateAgentConfig(
   value: unknown,
   expectedAgent: ManagedStartupAgent,
+  allowStoredLegacyRouting: boolean,
 ): ManagedStartupAgentConfig {
   const config = requireRecord(value, "agentConfig");
   const agent = requireStringEnum<ManagedStartupAgent>(
@@ -1904,10 +1919,22 @@ function validateAgentConfig(
       !hasSwitchyardRouting || config.switchyardRouting === null
         ? null
         : validateHermesSwitchyardRoutingIntent(config.switchyardRouting);
+    const hasBindings = Object.hasOwn(config, "switchyardBindings");
+    const legacyUnboundRouting =
+      allowStoredLegacyRouting && switchyardRouting?.judge.mode === "reuse-capable" && !hasBindings;
+    const switchyardBindings =
+      switchyardRouting && !legacyUnboundRouting
+        ? validateSwitchyardProviderBindings(config.switchyardBindings, switchyardRouting)
+        : null;
+    if (!switchyardRouting && config.switchyardBindings != null)
+      invalid("Switchyard bindings require an explicit routing configuration");
     return {
       agent,
       webSearch: validateWebSearch(config.webSearch, agent),
       ...(hasSwitchyardRouting ? { switchyardRouting } : {}),
+      ...(hasBindings || (switchyardRouting && !legacyUnboundRouting)
+        ? { switchyardBindings }
+        : {}),
     };
   }
 
@@ -2246,6 +2273,13 @@ function validateTuning(value: unknown, agent: ManagedStartupAgent): ManagedStar
  * lists are sorted so all producers fingerprint the same resolved intent.
  */
 export function validateManagedStartupProfile(value: unknown): ManagedStartupProfile {
+  return validateManagedStartupProfileValue(value, false);
+}
+
+function validateManagedStartupProfileValue(
+  value: unknown,
+  allowStoredLegacyRouting: boolean,
+): ManagedStartupProfile {
   assertPayloadStructureAndCredentialShapes(value);
   const ownedValue = cloneJsonValue(value, "profile", {
     nullPrototypeObjects: true,
@@ -2287,7 +2321,7 @@ export function validateManagedStartupProfile(value: unknown): ManagedStartupPro
     invalid("corporateCa.bundleSha256 must be null or a lowercase SHA-256 digest");
   }
 
-  const agentConfig = validateAgentConfig(profile.agentConfig, agent);
+  const agentConfig = validateAgentConfig(profile.agentConfig, agent, allowStoredLegacyRouting);
   const dashboard = validateDashboard(profile.dashboard, agent);
 
   return {
@@ -2371,14 +2405,17 @@ function canonicalizeJson(value: unknown): unknown {
   return result;
 }
 
-/** Canonical JSON used by both the transport and fingerprint. */
-export function serializeManagedStartupProfile(profile: ManagedStartupProfile): string {
-  const validated = validateManagedStartupProfile(profile);
-  const serialized = JSON.stringify(canonicalizeJson(validated));
+function serializeValidatedManagedStartupProfile(profile: ManagedStartupProfile): string {
+  const serialized = JSON.stringify(canonicalizeJson(profile));
   if (Buffer.byteLength(serialized, "utf8") > MANAGED_STARTUP_PROFILE_MAX_BYTES) {
     invalid(`canonical payload exceeds ${String(MANAGED_STARTUP_PROFILE_MAX_BYTES)} bytes`);
   }
   return serialized;
+}
+
+/** Canonical JSON used by both the transport and fingerprint. */
+export function serializeManagedStartupProfile(profile: ManagedStartupProfile): string {
+  return serializeValidatedManagedStartupProfile(validateManagedStartupProfile(profile));
 }
 
 /** Encode canonical JSON as unpadded base64url for transport through argv or an environment variable. */
@@ -2388,6 +2425,13 @@ export function encodeManagedStartupProfile(profile: ManagedStartupProfile): str
 
 /** Decode the current canonical representation or migrate one canonical prior-version profile. */
 export function decodeManagedStartupProfile(encoded: string): ManagedStartupProfile {
+  return decodeManagedStartupProfileValue(encoded, false);
+}
+
+function decodeManagedStartupProfileValue(
+  encoded: string,
+  allowStoredLegacyRouting: boolean,
+): ManagedStartupProfile {
   if (
     typeof encoded !== "string" ||
     encoded.length === 0 ||
@@ -2419,16 +2463,106 @@ export function decodeManagedStartupProfile(encoded: string): ManagedStartupProf
     invalid("payload is not valid JSON");
   }
   const migration = migrateDecodedManagedStartupProfile(parsed);
-  const profile = validateManagedStartupProfile(migration.value);
+  const profile = validateManagedStartupProfileValue(migration.value, allowStoredLegacyRouting);
   const canonicalPayload = migration.migratedLegacyProfile
     ? JSON.stringify(canonicalizeJson(parsed))
-    : serializeManagedStartupProfile(profile);
+    : serializeValidatedManagedStartupProfile(profile);
   if (canonicalPayload !== raw) {
     invalid("payload is not in canonical form");
   }
   return profile;
 }
 
+/** Read historical receipt identity without exposing an unbound profile for execution. */
+export function readStoredManagedStartupProfileMetadata(encoded: string): {
+  readonly agent: ManagedStartupAgent;
+  readonly corporateCaBundleSha256: string | null;
+} {
+  const profile = decodeManagedStartupProfileValue(encoded, true);
+  return {
+    agent: profile.agent,
+    corporateCaBundleSha256: profile.corporateCa.bundleSha256,
+  };
+}
+
+export interface StoredManagedStartupProfile {
+  /** The profile as stored, or its current-form equivalent when the stored form was old. */
+  readonly encodedProfile: string;
+  readonly agent: ManagedStartupAgent;
+  readonly corporateCaBundleSha256: string | null;
+}
+
+function encodeCanonicalProfile(value: unknown): string {
+  return Buffer.from(JSON.stringify(canonicalizeJson(value)), "utf8").toString("base64url");
+}
+
+/**
+ * Convert a canonical stored profile's pre-2026.10.5 Teams render to the
+ * current form, or return null. Kept separate from `decodeManagedStartupProfileValue`
+ * so both compiled managed-startup runtime bundles remain strict and byte-identical.
+ */
+function upgradeStoredTeamsRender(encoded: string): string | null {
+  if (
+    typeof encoded !== "string" ||
+    encoded.length === 0 ||
+    encoded.length > MANAGED_STARTUP_PROFILE_MAX_ENCODED_BYTES
+  ) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (
+    !isPlainObject(parsed) ||
+    !isPlainObject(parsed.messaging) ||
+    !isPlainObject(parsed.messaging.plan) ||
+    !Array.isArray(parsed.messaging.plan.agentRender)
+  ) {
+    return null;
+  }
+  let upgraded = false;
+  const upgradedRender = parsed.messaging.plan.agentRender.map((entry: unknown) => {
+    const converted = upgradeLegacyTeamsOpenClawWebhookRender(entry);
+    if (converted === null) return entry;
+    upgraded = true;
+    return converted;
+  });
+  if (!upgraded) return null;
+  const candidate = {
+    ...parsed,
+    messaging: {
+      ...parsed.messaging,
+      plan: { ...parsed.messaging.plan, agentRender: upgradedRender },
+    },
+  };
+  try {
+    assertPayloadStructureAndCredentialShapes(candidate);
+  } catch {
+    return null;
+  }
+  return encodeCanonicalProfile(parsed) === encoded ? encodeCanonicalProfile(candidate) : null;
+}
+
+/**
+ * Read a stored workload receipt's startup profile, including a Teams profile
+ * recorded before OpenClaw 2026.10.5.
+ */
+export function readStoredWorkloadProfile(encoded: string): StoredManagedStartupProfile {
+  try {
+    return { encodedProfile: encoded, ...readStoredManagedStartupProfileMetadata(encoded) };
+  } catch (error) {
+    const upgraded = upgradeStoredTeamsRender(encoded);
+    if (upgraded === null) throw error;
+    try {
+      return { encodedProfile: upgraded, ...readStoredManagedStartupProfileMetadata(upgraded) };
+    } catch {
+      throw error;
+    }
+  }
+}
 /** SHA-256 over canonical decoded JSON, independent of object key insertion order. */
 export function fingerprintManagedStartupProfile(profile: ManagedStartupProfile): string {
   return createHash("sha256").update(serializeManagedStartupProfile(profile), "utf8").digest("hex");

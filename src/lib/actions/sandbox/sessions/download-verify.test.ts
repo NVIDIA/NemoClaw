@@ -21,7 +21,7 @@ describe("assertDownloadedFile", () => {
   let dir: string;
 
   beforeEach(() => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), "nc-7367-verify-"));
+    dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nc-7367-verify-")));
   });
 
   afterEach(() => {
@@ -38,6 +38,42 @@ describe("assertDownloadedFile", () => {
         requireNonEmpty: true,
       }),
     ).not.toThrow();
+  });
+
+  it("rejects a downloaded link without changing its target", () => {
+    const victim = path.join(dir, "existing");
+    const staged = path.join(dir, "download");
+    fs.writeFileSync(victim, "original", { mode: 0o644 });
+    const victimFd = fs.openSync(victim, "r");
+    try {
+      const original = fs.fstatSync(victimFd);
+      fs.symlinkSync(victim, staged);
+      expect(() =>
+        assertDownloadedFile({ status: 0 }, staged, {
+          remoteLabel: "session",
+          sandboxName: "demo",
+        }),
+      ).toThrow(/not a regular file/);
+      expect(() => publishDownloadArtifact(staged, path.join(dir, "out"), "file", 0o600)).toThrow(
+        /symbolic link/,
+      );
+      expect(fs.readFileSync(victimFd, "utf8")).toBe("original");
+      expect(fs.fstatSync(victimFd).mode & 0o777).toBe(original.mode & 0o777);
+      expect(fs.statSync(victim).ino).toBe(original.ino);
+    } finally {
+      fs.closeSync(victimFd);
+    }
+  });
+
+  it("publishes owner-only sessions without changing the staged file mode", () => {
+    const staged = path.join(dir, "download");
+    const output = path.join(dir, "export");
+    fs.writeFileSync(staged, "session", { mode: 0o644 });
+    const stagedMode = fs.statSync(staged).mode & 0o777;
+    publishDownloadArtifact(staged, output, "file", 0o600);
+    expect(fs.readFileSync(output, "utf8")).toBe("session");
+    expect(fs.statSync(output).mode & 0o777).toBe(0o600);
+    expect(fs.statSync(staged).mode & 0o777).toBe(stagedMode);
   });
 
   it("rejects a non-zero exit status with the exit code in the message", () => {
@@ -204,6 +240,18 @@ describe("publishDownloadArtifact", () => {
 
     expect(fs.readFileSync(path.join(destination, "new.txt"), "utf8")).toBe("new");
     expect(fs.readFileSync(path.join(destination, "existing.txt"), "utf8")).toBe("existing");
+  });
+
+  it("preserves a 240-byte filename when publishing a directory", () => {
+    const staged = path.join(dir, "staged");
+    const destination = path.join(dir, "destination");
+    const filename = "a".repeat(240);
+    fs.mkdirSync(staged);
+    fs.writeFileSync(path.join(staged, filename), "payload");
+
+    publishDownloadArtifact(staged, destination, "dir");
+
+    expect(fs.readFileSync(path.join(destination, filename), "utf8")).toBe("payload");
   });
 
   it("rejects a destination path that traverses a symbolic link", () => {

@@ -79,7 +79,7 @@ function requireGitOutput(result: GitResult, operation: string): string {
 }
 
 function mergeBaseRevision(git: GitRunner, baseBranch: string | undefined): string {
-  const baseRef = baseBranch ? `origin/${baseBranch}` : "origin/main";
+  const baseRef = baseBranch ? `origin/${baseBranch}` : "origin/v0";
   const result = git(["merge-base", "HEAD", baseRef]);
   if (result.error) {
     throw new Error(

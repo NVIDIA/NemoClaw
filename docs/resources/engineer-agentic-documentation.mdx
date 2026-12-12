@@ -45,13 +45,13 @@ NemoClaw keeps documentation current while separating documentation reasoning, p
 
 ### Author and Independently Review the Candidate
 
-On qualifying pushes to `main`, `Docs / Author Post-Merge Catch-Up` examines implementation, tests, and documentation after the latest reachable release tag through the pushed commit.
+On qualifying pushes to `v0`, `Docs / Author Post-Merge Catch-Up` examines implementation, tests, and documentation after the latest reachable release tag through the pushed commit.
 GitHub Actions launches the Pi coding agent in a pinned OpenShell sandbox, validates its bounded documentation patch in `author/repo`, and confirms that validation did not mutate the patch.
 The runner then applies that exact patch to `review/repo`, where a separate Pi agent reviews it in an offline, read-only sandbox without editing tools.
 
 ### Separate Reasoning From Publication
 
-An approval record binds the exact patch hash, repository, reviewed `main` commit, range-start tag, and target release tag.
+An approval record binds the exact patch hash, repository, reviewed `v0` commit, range-start tag, and target release tag.
 A separate publisher revalidates that record and the current GitHub state before creating or refreshing a draft PR.
 The model-assisted author cannot publish, the reviewer is offline and read-only, and the GitHub-authorized publisher cannot invoke the model.
 
@@ -60,8 +60,8 @@ The model-assisted author cannot publish, the reviewer is offline and read-only,
 Automation owns one cumulative documentation draft until a maintainer marks it ready for review.
 The cumulative draft is the durable tracking record for approved agent updates until maintainers take ownership for release review.
 
-Follow [Post-Merge Documentation Catch-Up](https://github.com/NVIDIA/NemoClaw/blob/main/docs/AUTOMATION.md#post-merge-documentation-catch-up) for trigger paths, managed-PR lifecycle, recovery, release cutoff, and the signed proceed decision.
-The [post-merge automation guide](https://github.com/NVIDIA/NemoClaw/blob/main/tools/post-merge-docs/README.md) owns the credential and trust boundary.
+Follow [Post-Merge Documentation Catch-Up](https://github.com/NVIDIA/NemoClaw/blob/v0/docs/AUTOMATION.md#post-merge-documentation-catch-up) for trigger paths, managed-PR lifecycle, recovery, release cutoff, and the signed proceed decision.
+The [post-merge automation guide](https://github.com/NVIDIA/NemoClaw/blob/v0/tools/post-merge-docs/README.md) owns the credential and trust boundary.
 
 ## Use a Layered Architecture
 
@@ -188,7 +188,7 @@ Turn repeatable documentation engineering practices into bounded skills or repos
 
 | Workflow | Trigger | Required inputs | Completion evidence |
 |---|---|---|---|
-| Update docs | Product behavior reaches `main` or docs fall behind code. | Commit range, changed files, product scope, current pages. | Each user-visible change maps to a reviewed patch or a no-impact decision. |
+| Update docs | Product behavior reaches `v0` or docs fall behind code. | Commit range, changed files, product scope, current pages. | Each user-visible change maps to a reviewed patch or a no-impact decision. |
 | Refactor information architecture | A section is oversized, duplicated, or hard to navigate. | Heading inventory, ownership map, inbound routes, supported variants. | One owner per topic, migrated routes, readable pages, and no content loss. |
 | Review docs | A post-merge candidate changes a public procedure or reference. | Product implementation, tests, candidate patch, and style policy. | Independent review approves the candidate. |
 | Prepare a release | A release candidate needs its dated entry. | Release scope, target version, and planned date. | The dated release entry and documentation PR land before the release tag. |
@@ -337,8 +337,8 @@ The route suffix above comes from the variant, section, and page slug hierarchy 
 
 ### Use the Fern Index as the Mapping Layer
 
-The version entry in `fern/docs.yml` points Fern to `docs/index.yml`.
-That index defines the navigation and published route tree for every supported agent variant.
+In `fern/docs.yml`, the `v0` product entry points to `docs/index.yml`, which defines the navigation and published routes for each v0 agent variant.
+The `v1` entry links to the documentation published by the `v1` branch.
 
 The OpenClaw navigation entry for this guide uses the following shape:
 
@@ -403,8 +403,9 @@ Syntax validation alone does not catch behavioral drift.
 | Route graph | Links or redirects that target unpublished pages. | Published-route validation derived from `docs/index.yml`. |
 | Product parity | Reference documentation that disagrees with the product. | CLI command, flag, installer, and environment-variable parity checks. |
 | Pull-request preview | Layout or navigation failures hidden by source checks. | An isolated Fern preview for each docs pull request. |
-| Staging publish | A merge that cannot produce the deployed site. | Validation and publication from `main`. |
-| Public release gate | Public docs from an unapproved or detached revision. | Release-tag publication only when the tagged commit is reachable from `main`. |
+| Staging publish | A merge that cannot produce the deployed site. | Validation and publication from each push to `v0`. |
+| Public release gate | Public docs from an unapproved or detached revision. | The tagged commit must be reachable from `v0`. |
+| Release notes | A release whose notes don't describe it. | The release-tag procedure stops unless the candidate has exactly one dated `## vX.Y.Z` entry. |
 
 Run the narrowest checks on every relevant change and keep broader checks at integration or release boundaries.
 Tests should derive routes and behavior from the same source models used by the product instead of maintaining a second hard-coded catalog.
@@ -438,9 +439,9 @@ NemoClaw generates platform support tables from `ci/platform-matrix.json` and te
 Targeted documentation regression tests preserve credential-rotation commands, authenticated endpoint verification, and variant-specific procedures.
 Pair these assertions with product behavior tests because the presence of a command in a page does not establish that the command succeeds.
 
-NemoClaw performs the judgment-based layer after changes reach `main`.
+NemoClaw performs the judgment-based layer after changes reach `v0`.
 The authoring agent determines documentation impact, and a separate documentation writer reviews the candidate.
-The publisher accepts only a reviewed patch bound to the `main` commit and repository.
+The publisher accepts only a reviewed patch bound to the `v0` commit and repository.
 
 <Note>
 No single automated gate establishes corpus-wide semantic accuracy.
@@ -544,7 +545,7 @@ The current NemoClaw repository provides concrete examples for each layer.
 | Information-architecture workflow | `.agents/skills/nemoclaw-maintainer-refactor-docs/SKILL.md`. |
 | Pull-request assurance | Docs link, product parity, and preview workflows under `.github/workflows/`. |
 | Release history | Dated entries under `docs/changelog/` that land before the release tag. |
-| Release publication | Staging publication from `main` and public publication from release tags. |
+| Release publication | Staging publication from `v0` and public publication from release tags on `v0`. NemoClaw Agent Configs publishes separately from `v1`; see its [Engineering Documentation for AI Agents](https://docs.nvidia.com/nemoclaw/v1/resources/engineer-agentic-documentation). |
 
 Use this map as a reference architecture, not a requirement to adopt the same vendor or repository layout.
 Preserve the contracts when adapting the implementation.

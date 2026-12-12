@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import YAML from "yaml";
 
 import { describe, expect, it, vi } from "vitest";
 import { expectNoSandboxDelete } from "../../../../test/helpers/rebuild-delete-assertions";
@@ -17,8 +19,8 @@ import {
   snapshotBackup,
   pairingSettlement,
 } from "../../../../test/helpers/rebuild-flow-harness";
-import os from "node:os";
 import * as sandboxState from "../../state/sandbox";
+import { loadPresetForAgent, resolveAgentBaselinePolicy } from "../../policy";
 import { textContainsHighConfidenceCredential } from "../../security/credential-filter";
 import { fingerprintSandboxLiveIdentity } from "../../onboard/sandbox-recreate-transaction";
 import {
@@ -124,6 +126,7 @@ describe("rebuildSandbox flow: recovery", () => {
 
   function stoppedRecoveryHarness(
     agentName: "openclaw" | "langchain-deepagents-code" = "openclaw",
+    readiness: "terminal" | "not_ready" = "terminal",
   ) {
     const nativeDirectory = fs.mkdtempSync(
       path.join(os.tmpdir(), "nemoclaw-rebuild-stopped-source-"),
@@ -157,7 +160,13 @@ describe("rebuildSandbox flow: recovery", () => {
           }
         : {}),
       sandboxInventory: {
-        sandboxes: [{ name: "alpha", phase: "Error", readiness: "terminal" }],
+        sandboxes: [
+          {
+            name: "alpha",
+            phase: readiness === "terminal" ? "Error" : "Stopped",
+            readiness,
+          },
+        ],
       },
     });
     const configureSession: typeof configureDcodeSession =
@@ -187,6 +196,47 @@ describe("rebuildSandbox flow: recovery", () => {
       expect(harness.onboardSpy).toHaveBeenCalled();
       expect(openClawLifecycle.beginOpenClawBackupQuiesce).not.toHaveBeenCalled();
       expect(mcpBridgeSource.inspectAgentMcpSources).not.toHaveBeenCalled();
+      expect(captured.dispose).toHaveBeenCalledOnce();
+    } finally {
+      fs.rmSync(captured.cleanupDirectory, { recursive: true, force: true });
+    }
+  });
+
+  it("rebuilds a fresh not-ready source and restores that backup without inspecting or starting it", async () => {
+    const { captured, harness } = stoppedRecoveryHarness("openclaw", "not_ready");
+    try {
+      await expect(
+        harness.rebuildSandbox("alpha", ["--yes"], { throwOnError: true }),
+      ).resolves.toBeUndefined();
+      expect(harness.backupSandboxStateSpy).toHaveBeenCalledOnce();
+      expect(harness.backupSandboxStateSpy).toHaveBeenCalledWith(
+        "alpha",
+        expect.objectContaining({
+          nativeStateSource: {
+            root: "/sandbox",
+            directory: captured.nativeDirectory,
+            assertCurrent: captured.assertCurrent,
+          },
+          validateBeforePublish: expect.any(Function),
+        }),
+      );
+      const { manifest } = harness.backupSandboxStateSpy.mock.results[0]!.value as {
+        manifest: { backupPath: string };
+      };
+      expect(harness.restoreSandboxStateSpy).toHaveBeenCalledOnce();
+      expect(harness.restoreSandboxStateSpy).toHaveBeenCalledWith(
+        "alpha",
+        manifest.backupPath,
+        expect.objectContaining({ targetAgentType: "openclaw" }),
+      );
+      expect(harness.restoreSandboxStateSpy.mock.invocationCallOrder[0]).toBeGreaterThan(
+        harness.backupSandboxStateSpy.mock.invocationCallOrder[0]!,
+      );
+      expect(harness.onboardSpy).toHaveBeenCalled();
+      expect(mcpBridgeSource.inspectAgentMcpSources).not.toHaveBeenCalled();
+      expect(
+        harness.runOpenshellSpy.mock.calls.some(([args]) => (args as string[]).includes("start")),
+      ).toBe(false);
       expect(captured.dispose).toHaveBeenCalledOnce();
     } finally {
       fs.rmSync(captured.cleanupDirectory, { recursive: true, force: true });
@@ -307,6 +357,56 @@ describe("rebuildSandbox flow: recovery", () => {
 
     expect(policies.captureRecordedSandboxBasePolicy).not.toHaveBeenCalled();
     expect(recreatedPolicy).toBe(policy);
+  });
+
+  it("recreates a missing sandbox with a narrowed legacy policy and keeps the original", async () => {
+    const document = YAML.parse(resolveAgentBaselinePolicy("openclaw")!.content);
+    const brew = YAML.parse(loadPresetForAgent("brew", { agent: "openclaw" })!);
+    brew.network_policies.brew.endpoints.find(
+      (endpoint: { host: string }) => endpoint.host === "github.com",
+    )!.tls = "skip";
+    brew.network_policies.brew.endpoints.find(
+      (endpoint: { host: string }) => endpoint.host === "raw.githubusercontent.com",
+    )!.tls = "skip";
+    document.network_policies.brew = brew.network_policies.brew;
+    document.network_policies.npm_yarn = YAML.parse(
+      loadPresetForAgent("npm", { agent: "openclaw" })!,
+    ).network_policies.npm_yarn;
+    document.network_policies["openclaw-pricing"] = YAML.parse(
+      loadPresetForAgent("openclaw-pricing", { agent: "openclaw" })!,
+    ).network_policies["openclaw-pricing"];
+    document.network_policies.custom = {
+      endpoints: [{ host: "example.com", port: 443, tls: "skip" }],
+    };
+    const original = YAML.stringify(document);
+    const recoveryManifest = makePreparedRecoveryPolicy(original);
+    const originalPath = path.join(
+      recoveryManifest.backupPath,
+      recoveryManifest.rebuildPolicyHandoff!.file,
+    );
+    let recreatedPolicy = "";
+    const harness = createRebuildFlowHarness({
+      staleRecovery: true,
+      preDeleteLatestManifest: recoveryManifest,
+      onboard: (_session, options) => {
+        recreatedPolicy = fs.readFileSync(String(options.rebuildPolicySourcePath), "utf8");
+      },
+    });
+
+    await expect(
+      harness.rebuildSandbox("alpha", ["--yes"], {
+        throwOnError: true,
+        recoveryManifest,
+      }),
+    ).resolves.toBeUndefined();
+
+    const replacement = YAML.parse(recreatedPolicy);
+    expect(replacement.network_policies.brew).toBeUndefined();
+    expect(replacement.network_policies.npm_yarn).toBeUndefined();
+    expect(replacement.network_policies["openclaw-pricing"]).toBeUndefined();
+    expect(replacement.network_policies.custom).toEqual(document.network_policies.custom);
+    expect(fs.readFileSync(originalPath, "utf8")).toBe(original);
+    expect(harness.backupSandboxStateSpy).not.toHaveBeenCalled();
   });
 
   it("stops before deletion when the retained pre-upgrade policy changes at the delete edge", async () => {
