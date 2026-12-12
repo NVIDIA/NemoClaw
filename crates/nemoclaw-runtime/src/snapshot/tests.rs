@@ -131,7 +131,8 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
     for _ in 0..1_000 {
         deep.push_str("/a");
     }
-    assert!(with_names(&[deep.as_str(), "a"]).validate().is_err());
+    let error = with_names(&[deep.as_str(), "a"]).validate().unwrap_err();
+    assert_eq!(error.to_string(), "model file conflicts with a directory");
     with_names(&[deep.as_str()])
         .validate()
         .unwrap_or_else(|error| panic!("a long path alone must not conflict: {error}"));
