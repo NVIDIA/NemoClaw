@@ -137,6 +137,67 @@ fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
         .unwrap_or_else(|error| panic!("a long path alone must not conflict: {error}"));
 }
 
+/// The range conflict check must agree with the original pairwise predicate.
+/// The generated names are valid and unique, so the only possible error is a
+/// file and directory conflict.
+#[test]
+fn manifest_conflict_scan_agrees_with_the_pairwise_predicate() {
+    fn with_names(names: &[String]) -> Manifest {
+        let model = manifest(b"right");
+        let file = model.files[0].clone();
+        Manifest {
+            files: names
+                .iter()
+                .map(|name| File {
+                    name: name.clone(),
+                    ..file.clone()
+                })
+                .collect(),
+            ..model
+        }
+    }
+    let segments = ["a", "b", "ab", "a-b", "x", "données", "模型"];
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..2_000 {
+        let count = 1 + (next() % 7) as usize;
+        let mut names = std::collections::BTreeSet::new();
+        for _ in 0..count {
+            let depth = 1 + (next() % 4) as usize;
+            let mut parts = Vec::with_capacity(depth);
+            for _ in 0..depth {
+                parts.push(segments[(next() as usize) % segments.len()]);
+            }
+            names.insert(parts.join("/"));
+        }
+        let names: Vec<String> = names.into_iter().collect();
+        let conflict = names.iter().any(|name| {
+            names
+                .iter()
+                .any(|other| name != other && other.starts_with(&format!("{name}/")))
+        });
+        match with_names(&names).validate() {
+            Ok(()) => assert!(!conflict, "accepted a pairwise conflict: {names:?}"),
+            Err(error) => {
+                assert!(
+                    conflict,
+                    "rejected a pairwise-clean manifest: {names:?}: {error}"
+                );
+                assert_eq!(
+                    error.to_string(),
+                    "model file conflicts with a directory",
+                    "{names:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn unfinished_model_files_prevent_successful_observation() {
     let mut model = manifest(b"right");
