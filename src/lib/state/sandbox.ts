@@ -119,7 +119,10 @@ const NATIVE_STATE_CREDENTIAL_SCAN_MAX_BYTES = 16 * 1024 * 1024;
 // obsolete bundled-plugin dependency cache from its own backups.
 // Hermes' PID and lock files identify processes in one sandbox generation;
 // restoring them over the replacement gateway makes a healthy process appear
-// stale to authenticated lifecycle commands. Hermes' top-level .cache
+// stale to authenticated lifecycle commands. The Deep Agents Code observability
+// marker is rewritten by the replacement entrypoint from NEMOCLAW_OBSERVABILITY
+// before this restore. Keeping the pre-rebuild file undoes
+// `rebuild --observability` and `--no-observability`. Hermes' top-level .cache
 // directory holds disposable tool caches (such as uv downloads created during
 // live lazy-dependency checks) that are replacement-owned.
 const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
@@ -140,6 +143,7 @@ const NATIVE_STATE_CAPTURE_TAR_EXCLUDES = [
   "--exclude='./.hermes/gateway.pid'",
   "--exclude='./.hermes/runtime/gateway.pid'",
   "--exclude='./.hermes/runtime/gateway.lock'",
+  "--exclude='./.deepagents/.nemoclaw-observability-enabled'",
 ].join(" ");
 const OPENCLAW_PLUGIN_RUNTIME_DEPS_TAR_EXCLUDES = [
   "--exclude='./.openclaw/plugin-runtime-deps'",
@@ -2929,6 +2933,7 @@ function capturePreparedNativeState(
           '  rm -f -- "$stage/.hermes/gateway.pid"',
           '  rm -f -- "$stage/.hermes/runtime/gateway.pid"',
           '  rm -f -- "$stage/.hermes/runtime/gateway.lock"',
+          '  [ -L "$stage/.deepagents" ] || rm -f -- "$stage/.deepagents/.nemoclaw-observability-enabled"',
           '  tar -C "$stage" -cf - -- .',
           "  tar_status=$?",
           "  cleanup_stage",
@@ -3672,6 +3677,8 @@ async function restoreNativeSandboxState(
         'if find "$stage" -type f -links +1 -print -quit | grep -q .; then echo "native restore archive contains a hard link" >&2; exit 21; fi',
         'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ -L "$stage/.openclaw" ] || [ -L "$root/.openclaw" ] || [ -L "$stage/.openclaw-data" ] || [ -L "$root/.openclaw-data" ]; }; then echo "cannot preserve OpenClaw plugin-runtime-deps through a symbolic link" >&2; exit 23; fi',
         'if [ "$preserve_openclaw_plugin_deps" = 1 ] && { { [ -e "$stage/.openclaw" ] && [ ! -d "$stage/.openclaw" ]; } || { [ -e "$stage/.openclaw-data" ] && [ ! -d "$stage/.openclaw-data" ] && { [ -e "$root/.openclaw-data/plugin-runtime-deps" ] || [ -L "$root/.openclaw-data/plugin-runtime-deps" ]; }; }; }; then echo "cannot preserve OpenClaw plugin-runtime-deps beneath a non-directory archive entry" >&2; exit 23; fi',
+        // Older archives still carry this launch marker, so drop it before restoring.
+        '[ -L "$stage/.deepagents" ] || rm -f -- "$stage/.deepagents/.nemoclaw-observability-enabled"',
         'mkdir -p -- "$stage/.nemoclaw" "$stage/.openclaw/agents/main/sessions" "$stage/.hermes/runtime"',
         'if [ "$keep_dcode_config" = 1 ]; then',
         // The archive may contain standalone symlinks. Never remove a file through one.
@@ -3696,7 +3703,7 @@ async function restoreNativeSandboxState(
         'uid="$(id -u)"',
         "preserve_replacement_path() {",
         '  case "$1" in',
-        "    .nemoclaw/config.json|.nemoclaw/blueprints|.openclaw/.nemoclaw-post-upgrade-doctor|.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*|.hermes/gateway.pid|.hermes/runtime/gateway.pid|.hermes/runtime/gateway.lock) return 0 ;;",
+        "    .nemoclaw/config.json|.nemoclaw/blueprints|.openclaw/.nemoclaw-post-upgrade-doctor|.openclaw/agents/main/sessions/nemoclaw-onboard-warmup-*|.hermes/gateway.pid|.hermes/runtime/gateway.pid|.hermes/runtime/gateway.lock|.deepagents/.nemoclaw-observability-enabled) return 0 ;;",
         "  esac",
         '  [ "$keep_dcode_config" = 1 ] && [ "$1" = .deepagents/config.toml ] && return 0',
         '  [ "$preserve_openclaw_plugin_deps" = 1 ] && { [ "$1" = .openclaw/plugin-runtime-deps ] || [ "$1" = .openclaw-data/plugin-runtime-deps ]; } && return 0',
