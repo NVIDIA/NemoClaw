@@ -52,3 +52,39 @@ fn managed_podman_selects_one_driver_and_mounts_the_declared_socket() {
     value["spec"]["sandboxes"]["other"] = other;
     assert!(Document::parse(value.to_string().as_bytes()).is_err());
 }
+
+#[test]
+fn managed_podman_keeps_sandbox_files_at_the_engine_path_and_driver_sockets_short() {
+    let mut value: Value =
+        serde_saphyr::from_str(include_str!("../../../examples/agents/fabric.yaml")).unwrap();
+    value["spec"]["gateway"] = json!({"management":"managed","target":{"podman":{
+        "engine":"npipe:////./pipe/podman-machine-default"
+    }}});
+    let doc = Document::parse(value.to_string().as_bytes()).unwrap();
+    let generations: Generations = [("managed_gateway".into(), "a".repeat(32))].into();
+    let targets = runtime_targets(&doc, &generations).unwrap();
+    let target = targets
+        .iter()
+        .find(|t| t.kind == "managed_gateway")
+        .unwrap();
+    let spec = Spec::from_gateway_row(&target.kind, &target.values).unwrap();
+    let host_path = format!(
+        "/home/user/.local/share/containers/storage/volumes/{}/_data",
+        spec.volume()
+    );
+    let launch = spec.container(&host_path).unwrap();
+    let env = launch.env.unwrap();
+    assert!(env.contains(&format!("XDG_DATA_HOME={host_path}/data")));
+    assert!(env.contains(&"XDG_STATE_HOME=/data/state".into()));
+    let mounts = launch.host_config.unwrap().mounts.unwrap();
+    for target in [host_path.as_str(), "/data"] {
+        assert!(
+            mounts.iter().any(|mount| {
+                mount.target.as_deref() == Some(target)
+                    && mount.source.as_deref() == Some(spec.volume().as_str())
+                    && !mount.read_only.unwrap_or(false)
+            }),
+            "gateway data must be accessible at {target}"
+        );
+    }
+}

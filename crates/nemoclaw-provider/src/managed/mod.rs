@@ -45,7 +45,12 @@ pub(crate) fn definitions() -> [crate::Definition; 2] {
             ],
             &["running", "image_pull_policy"],
         )
-        .computed("running", rerun_when_stopped),
+        .computed("running", rerun_when_stopped)
+        // Let OpenTofu record deletion before recreation, retaining storage
+        // and recovery across a lost reply at either commit point.
+        .computed("storage_migration", crate::replace_when_observed)
+        .optional(&["storage_migration"])
+        .replace_on_change(&["storage_migration"]),
         // Docker gateway data does not depend on the listen endpoint.
         definition(
             GATEWAY_STORAGE_KIND,

@@ -1,6 +1,69 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+
+#[tokio::test]
+async fn native_podman_read_rejects_failed_invalid_and_oversized_responses() {
+    for (status, body) in [
+        (403, b"secret-sentinel".to_vec()),
+        (500, b"secret-sentinel".to_vec()),
+        (200, b"{".to_vec()),
+        (200, vec![b' '; 4 * 1024 * 1024 + 1]),
+    ] {
+        let server = crate::fixture::Fixture::engine(move |_| Some((status, body.clone()))).await;
+        let engine = Engine::connect(&server.endpoint).unwrap();
+        let error = engine.podman_json("info").await.unwrap_err();
+        assert!(!error.to_string().contains("secret-sentinel"));
+    }
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn native_podman_read_waits_for_a_busy_named_pipe() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+    let directory = tempfile::tempdir().unwrap();
+    let name = format!(
+        "nemoclaw-busy-{}",
+        directory.path().file_name().unwrap().to_string_lossy()
+    );
+    let pipe = format!(r"\\.\pipe\{name}");
+    let server = ServerOptions::new()
+        .first_pipe_instance(true)
+        .max_instances(1)
+        .create(&pipe)
+        .unwrap();
+    let holder = ClientOptions::new().open(&pipe).unwrap();
+    server.connect().await.unwrap();
+    let engine = Engine::connect(&format!("npipe:////./pipe/{name}")).unwrap();
+    let read = engine.podman_json("info");
+    tokio::pin!(read);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut read)
+            .await
+            .is_err(),
+        "a busy pipe must wait for a connection instead of failing the observation"
+    );
+    drop(holder);
+    server.disconnect().unwrap();
+    let reply = async move {
+        server.connect().await.unwrap();
+        let mut server = server;
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            request.push(server.read_u8().await.unwrap());
+        }
+        assert!(request.starts_with(b"GET /v4.0.0/libpod/info HTTP/1.1\r\n"));
+        server.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{\"ready\":true}").await.unwrap();
+        server.flush().await.unwrap();
+    };
+    let (result, ()) =
+        tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(read, reply) })
+            .await
+            .unwrap();
+    assert_eq!(result.unwrap()["ready"], true);
+}
+
 #[tokio::test]
 async fn docker_transport_distinguishes_confirmed_absence_from_failed_observation() {
     for (status, body, absent) in [

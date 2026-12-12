@@ -22,6 +22,8 @@ pub struct RuntimeObservation {
     pub data_path: String,
     pub running: bool,
     pub started_at: String,
+    /// A verified legacy launch that needs a planned container replacement.
+    pub storage_migration: String,
 }
 pub(crate) fn verify_labels(
     want: &HashMap<String, String>,
@@ -318,6 +320,7 @@ impl Engine {
                 id: container_id.clone(),
                 container_id,
                 data_path: "/data".into(),
+                storage_migration: String::new(),
                 running: state.running.ok_or(ObservationError::Incomplete)?,
                 started_at: state
                     .started_at
@@ -395,10 +398,20 @@ impl Engine {
                 .as_deref()
                 .filter(|id| !id.is_empty())
                 .ok_or(ObservationError::Incomplete)?;
+            let data_path =
+                if spec.compute_driver == ComputeDriver::Podman
+                    && container.mounts.iter().flatten().any(|mount| {
+                        mount.destination.as_deref() == Some(volume.mountpoint.as_str())
+                    })
+                {
+                    &volume.mountpoint
+                } else {
+                    GATEWAY_DATA_PATH
+                };
             verify_container(
                 spec,
                 &container,
-                GATEWAY_DATA_PATH,
+                data_path,
                 image_config.env.as_deref(),
                 image_id,
             )?;
@@ -442,6 +455,13 @@ impl Engine {
                 data_path: GATEWAY_DATA_PATH.into(),
                 running: state.running.ok_or(ObservationError::Incomplete)?,
                 started_at: state.started_at.unwrap_or_default(),
+                storage_migration: if spec.compute_driver == ComputeDriver::Podman
+                    && data_path == GATEWAY_DATA_PATH
+                {
+                    "sandbox storage is not exposed at the engine host path".into()
+                } else {
+                    String::new()
+                },
             }))
         };
         tokio::time::timeout(Duration::from_secs(20), work)
