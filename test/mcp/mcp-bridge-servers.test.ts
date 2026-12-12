@@ -363,7 +363,7 @@ describe("authenticated MCP live fixtures", () => {
         'case "$count" in',
         "1) printf '%s' 'failed to request quick Tunnel' >&2 ;;",
         "2) printf '%s\\n' 'https://secret-endpoint.trycloudflare.com' 'failed to unmarshal quick Tunnel' >&2 ;;",
-        "3) printf '%s' 'failed to parse quick Tunnel ID' >&2 ;;",
+        `3) printf '%s' 'failed to parse quick Tunnel ID' >&2; printf '%s\\n' '{"status":429,"jsonValid":true,"success":false,"idPresent":false,"errorCodes":[10013],"message":"PRIVATE_METADATA_MESSAGE"}' >&3 ;;`,
         "esac",
         `printf '%s' '${boundaryUrl}' >&2`,
         `dd if=/dev/zero bs=${boundaryPaddingBytes} count=1 2>/dev/null | tr '\\000' x >&2`,
@@ -374,6 +374,7 @@ describe("authenticated MCP live fixtures", () => {
       { mode: 0o755 },
     );
 
+    const observation = progressProbe();
     try {
       let failure: unknown;
       try {
@@ -381,7 +382,7 @@ describe("authenticated MCP live fixtures", () => {
           cloudflaredBin: cloudflared,
           cleanup: { add: vi.fn() },
           label: "redaction fixture",
-          progress: progressProbe().progress,
+          progress: observation.progress,
           server: { port: 43123, close: async () => {} },
         });
       } catch (error) {
@@ -414,7 +415,12 @@ describe("authenticated MCP live fixtures", () => {
       expect(message).not.toContain("socks-password");
       expect(message).not.toContain("tunnel-password-value");
       expect(message).not.toContain("tunnel-payload");
+      expect(observation.lines.join("\n")).toContain(
+        "quick tunnel 3: registration HTTP=429, json=true, success=false, id=false, codes=10013",
+      );
+      expect(observation.lines.join("\n")).not.toContain("PRIVATE_METADATA_MESSAGE");
     } finally {
+      observation.progress.stop();
       fs.rmSync(directory, { force: true, recursive: true });
     }
   });
