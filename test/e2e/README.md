@@ -1227,6 +1227,11 @@ This exercises fresh creation with the endpoint already present in OpenClaw's bu
 The mock Anthropic switch variant starts with an authenticated OpenAI-compatible fixture.
 The Anthropic variant starts on a native OpenAI-compatible route, then switches to a native Anthropic endpoint.
 Both Anthropic-variant endpoints use public HTTPS quick tunnels from the verified cloudflared package.
+During the #15276 investigation, the shared fixture temporarily builds the pinned client with registration metadata instrumentation.
+The build verifies the source archive and changed file, and matches the reviewed package's toolchain and request headers.
+Only HTTP status, response flags, and up to eight numeric service codes cross a separate metadata pipe.
+The fixture omits arbitrary child output and keeps the existing three attempts, readiness checks, and deadlines.
+The cleanup registry removes the build after closing its tunnels. Remove this instrumentation after identifying and repairing the setup cause.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.
 The local HTTP hop stays on the runner; host and sandbox probes use the same public endpoint without private-host trust overrides.
 Its mock rejects a missing or incorrect credential, and the existing sandbox request and OpenClaw model run must both succeed.

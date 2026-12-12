@@ -7,6 +7,10 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import os from "node:os";
+import path from "node:path";
+import type { Readable } from "node:stream";
+
+import { createRegistrationDiagnostic } from "../fixtures/cloudflared-registration-diagnostic.ts";
 
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
@@ -16,6 +20,7 @@ import {
   readRequestBody,
 } from "../fixtures/http-protocol.ts";
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
+import { REPO_ROOT } from "../fixtures/paths.ts";
 import type { TestProgress, TestProgressCapability } from "../fixtures/progress.ts";
 
 export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
@@ -78,6 +83,7 @@ export interface StartedPublicMcpTunnel {
 }
 
 type TunnelCleanupRegistry = Pick<CleanupRegistry, "add">;
+const diagnosticBuilds = new WeakMap<TunnelCleanupRegistry, Promise<string>>();
 
 interface McpRequestPayload {
   id?: unknown;
@@ -397,6 +403,58 @@ export async function startPublicMcpHttpsTunnel(options: {
   const readinessStatus = options.readinessStatus ?? 405;
   const args = buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol);
   const failures: string[] = [];
+  let cloudflaredBin = options.cloudflaredBin;
+  // Temporary #15276 instrumentation; remove after repairing the observed cause.
+  if (!cloudflaredBin) {
+    let build = diagnosticBuilds.get(options.cleanup);
+    if (!build) {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-registration-"));
+      options.cleanup.add("remove temporary cloudflared diagnostic build", () => {
+        fs.rmSync(root, { recursive: true, force: true });
+      });
+      const builder = spawnObservedChild(
+        "timeout",
+        [
+          "--kill-after=5s",
+          "180s",
+          "bash",
+          path.join(REPO_ROOT, "test/e2e/fixtures/build-cloudflared-registration-diagnostic.sh"),
+          root,
+        ],
+        {
+          activityLabel: "command: build pinned registration diagnostic",
+          progress: options.progress,
+          spawn: {
+            env: {
+              ...buildPublicTunnelSubprocessEnv(),
+              HOME: root,
+              XDG_CONFIG_HOME: root,
+              GOPATH: path.join(root, "go"),
+              GOCACHE: path.join(root, "go-build"),
+            },
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        },
+      );
+      // Build output can contain proxy details. Never retain it.
+      builder.stdout?.resume();
+      builder.stderr?.resume();
+      build = new Promise<string>((resolve, reject) => {
+        builder.once("error", () =>
+          reject(new Error("registration diagnostic build could not start")),
+        );
+        builder.once("close", (code, signal) => {
+          if (code === 0) resolve(path.join(root, "cloudflared"));
+          else
+            reject(
+              new Error(`registration diagnostic build failed (code=${code}, signal=${signal})`),
+            );
+        });
+      });
+      diagnosticBuilds.set(options.cleanup, build);
+    }
+    cloudflaredBin = await build;
+  }
 
   for (let attempt = 1; attempt <= QUICK_TUNNEL_ATTEMPTS; attempt += 1) {
     const progressName = `cloudflared quick tunnel attempt ${attempt}`;
@@ -425,16 +483,26 @@ export async function startPublicMcpHttpsTunnel(options: {
         carry = candidate.slice(-QUICK_TUNNEL_DISCOVERY_CARRY_LIMIT);
       };
     };
-    const child = spawnObservedChild(options.cloudflaredBin ?? "cloudflared", args, {
+    const child = spawnObservedChild(cloudflaredBin, args, {
       activityLabel: `command: ${progressName}`,
       progress: options.progress,
       spawn: {
         detached: true,
         env: buildPublicTunnelSubprocessEnv(),
-        stdio: ["ignore", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe", "pipe"],
       },
     });
     const exited = waitForExit(child);
+    const registration = createRegistrationDiagnostic((diagnostic) => {
+      try {
+        options.progress.event(`quick tunnel ${attempt}: ${diagnostic}`);
+      } catch {
+        // Metadata must not affect the original pinned client's behavior.
+      }
+    });
+    const metadata = child.stdio[3] as Readable | null;
+    metadata?.setEncoding("utf8");
+    metadata?.on("data", (chunk: string) => registration.inspect(chunk));
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", inspectOutputForOrigin(stdoutDiagnostics));
     child.stderr?.setEncoding("utf8");
