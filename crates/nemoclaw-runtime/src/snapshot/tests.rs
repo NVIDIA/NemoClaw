@@ -19,6 +19,22 @@ fn manifest(data: &[u8]) -> Manifest {
         }],
     }
 }
+
+fn manifest_with_names(names: &[String]) -> Manifest {
+    let model = manifest(b"right");
+    let file = model.files[0].clone();
+    Manifest {
+        files: names
+            .iter()
+            .map(|name| File {
+                name: name.clone(),
+                ..file.clone()
+            })
+            .collect(),
+        ..model
+    }
+}
+
 pub async fn server(
     responses: Vec<String>,
 ) -> (Client, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
@@ -67,6 +83,104 @@ fn manifest_rejects_path_and_reserved_metadata_collisions() {
     let mut model = manifest(b"right");
     model.files.push(model.files[0].clone());
     assert!(model.validate().is_err());
+}
+
+#[test]
+fn manifest_rejects_file_directory_conflicts_on_segment_boundaries() {
+    fn with_names(names: &[&str]) -> Manifest {
+        manifest_with_names(&names.iter().map(|name| (*name).into()).collect::<Vec<_>>())
+    }
+    for names in [
+        ["weights", "weights/model.bin"],
+        ["weights/model.bin", "weights"],
+        ["a/b", "a/b/c/d"],
+        ["a/b/c/d", "a/b"],
+        ["a.", "a./b"],
+        ["données", "données/model.bin"],
+        ["模型", "模型/文件"],
+    ] {
+        let error = with_names(&names).validate().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "model file conflicts with a directory",
+            "{names:?}"
+        );
+    }
+    // `a0` sorts between `a` and `a/b`, so it must not hide the conflict.
+    let error = with_names(&["a", "a/b", "a0"]).validate().unwrap_err();
+    assert_eq!(error.to_string(), "model file conflicts with a directory");
+    for names in [
+        ["a", "ab/c"],
+        ["ab/c", "a"],
+        ["x/y", "x/yz"],
+        ["a-b", "a-bc/d"],
+        ["a/b", "a/bc"],
+        // `a.` is a sibling of `a`, not a child: a conflict needs a `/`.
+        ["a", "a./b"],
+        ["x", "x./y"],
+        ["données.bin", "données"],
+    ] {
+        with_names(&names).validate().unwrap_or_else(|error| {
+            panic!("{names:?} must not conflict: {error}");
+        });
+    }
+    // A 1,000-segment path conflicts with its first segment.
+    let mut deep = String::from("a");
+    for _ in 0..1_000 {
+        deep.push_str("/a");
+    }
+    let error = with_names(&[deep.as_str(), "a"]).validate().unwrap_err();
+    assert_eq!(error.to_string(), "model file conflicts with a directory");
+    with_names(&[deep.as_str()])
+        .validate()
+        .unwrap_or_else(|error| panic!("a long path alone must not conflict: {error}"));
+}
+
+#[test]
+fn manifest_rejects_exactly_the_file_directory_conflicts() {
+    // Valid, unique names can only fail the conflict check, so a rejection
+    // must be exactly a file and directory conflict.
+    let candidates = [
+        "a",
+        "a/b",
+        "a/b/c",
+        "a0",
+        "a.",
+        "ab",
+        "b",
+        "b/c",
+        "données",
+        "données/x",
+        "模型",
+        "模型/文件",
+    ];
+    for mask in 1..1_u32 << candidates.len() {
+        let names: Vec<String> = candidates
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| mask & (1 << index) != 0)
+            .map(|(_, name)| (*name).into())
+            .collect();
+        let conflict = names.iter().any(|name| {
+            names
+                .iter()
+                .any(|other| name != other && other.starts_with(&format!("{name}/")))
+        });
+        match manifest_with_names(&names).validate() {
+            Ok(()) => assert!(!conflict, "accepted a pairwise conflict: {names:?}"),
+            Err(error) => {
+                assert!(
+                    conflict,
+                    "rejected a pairwise-clean manifest: {names:?}: {error}"
+                );
+                assert_eq!(
+                    error.to_string(),
+                    "model file conflicts with a directory",
+                    "{names:?}"
+                );
+            }
+        }
+    }
 }
 
 #[test]
