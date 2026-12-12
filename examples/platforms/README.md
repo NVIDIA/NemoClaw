@@ -16,6 +16,6 @@ Each family documents its required images, credentials, setup, expected results,
 | OpenShift | [Managed or external gateways](openshift/README.md) |
 
 To start with a machine or model, use the [hardware](../guides/by-hardware.md) or [model](../guides/by-model.md) guide.
-The [Nemotron Super guide](../guides/nemotron-super.md) shares preparation and memory requirements across its Spark, Station, and WSL2 variants.
+The [Nemotron Super guide](../guides/nemotron-super.md) shares preparation and memory requirements across its DGX Spark and DGX Station variants; the [Windows WSL2 RTX Spark guide](docker/vllm/rtx-spark-wsl2/README.md) covers the Qwen3.6 RTX Spark variants.
 The [GTC DC index](../gtc-dc/README.md) links to these canonical files through event aliases.
 Hardware variants remain separate because admission checks, memory accounting, and live evidence differ.
