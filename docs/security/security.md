@@ -181,7 +181,7 @@ These rules limit what the configuration and machine fields carry:
 
 - **Model names** are sent as written in the configuration, from each sandbox's default route. A name longer than 64 characters, or one that could hold a path or an address, such as `/home/alice/llama-3-8b` or `10.0.0.5:8000/llama`, is sent as `unknown`.
 - **Harness IDs** are sent as written only when the bundled Fabric catalog lists them. Any other ID is sent as `other`.
-- **Inference endpoints** are matched on the machine against `local`, `build.nvidia.com`, `inference.nvidia.com`, `openai`, and `anthropic`. Only the matched word is sent, or `other`; the URL is never sent.
+- **Inference endpoints** are matched on the machine, and their URLs are never sent. Managed services, loopback and private addresses, and local names are `local`. Vendor endpoints are `build.nvidia.com`, `inference.nvidia.com`, `openai`, `anthropic`, `openrouter`, `gemini`, or `nous`. Any other readable host is `custom-openai` or `custom-anthropic`, according to its API style. An endpoint that the CLI cannot read as a URL with a host is `other`.
 - **Machine details** are read locally, and only a word from a fixed list is sent.
 
 The record never carries deployment, sandbox, service, agent, user, or host names, file paths, URLs, endpoint or IP addresses, image names, credentials, prompts, or error text.

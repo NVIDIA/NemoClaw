@@ -359,6 +359,7 @@ With `workspace_mode: managed` or `operator`, the chart's ClusterRole has more r
 
 With `management: external`, a gateway operator runs OpenShell on the cluster, and NemoClaw connects to its endpoint without cluster access and changes only its own workspace, providers, and sandboxes on the gateway.
 After [Preparing for Either Gateway](#preparing-for-either-gateway), copy [external-gateway.yaml](../../examples/platforms/kubernetes/external-gateway.yaml) to `deployment.yaml` in a new working directory, and give it a new UUID in `metadata.uid`, such as from `uuidgen`, and its own state directory, even when another document uses the same gateway ([Sharing a Gateway Across Deployments](../agents-inference/inference.md#sharing-a-gateway-across-deployments)).
+For one team deployment per workspace on a shared external Kubernetes gateway, follow the [tenant inventory walkthrough](../../examples/platforms/kubernetes/multi-tenancy/README.md).
 Replace its image references as [Preparing Agent Images](#preparing-agent-images) describes, and its inference provider's `endpoint` and the route's `overrides.model` with your model server's, such as [one in the cluster](#using-a-model-server-in-the-cluster).
 
 ### What the Gateway Operator Provides

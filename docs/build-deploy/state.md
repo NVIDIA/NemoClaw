@@ -27,6 +27,7 @@ They are implementation details for identifying retained state, not a manual edi
 
 The [state store](../../crates/nemoclaw-sdk/src/state/mod.rs), [deployment lifecycle](../../crates/nemoclaw-sdk/src/deployment/mod.rs), and [OpenTofu configuration](../../crates/nemoclaw-sdk/src/deployment/opentofu.rs) define these files.
 Keep the whole directory after failure.
+After a successful apply, `plan` and `apply` require `terraform.tfstate` to hold every managed resource binding recorded in `intent.json` with its recorded identity. If it is missing, empty, incomplete, or inconsistent, restore the matching entire state directory before retrying. Do not edit or replace individual state files.
 Deleting state doesn't establish that its runtime resources are absent.
 The local lock doesn't exclude other clients of the same gateway.
 State records carry a format version.
