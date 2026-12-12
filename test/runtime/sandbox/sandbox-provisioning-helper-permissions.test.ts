@@ -63,6 +63,7 @@ describe("sandbox provisioning: copied OpenClaw helper permissions (#2861)", () 
     const toolSearchValidatorPath = path.join(localScripts, "validate-openclaw-tool-search.mts");
     const extraAgentsValidationPath = path.join(localSrc, "lib", "extra-agents-validation.ts");
     const toolDisclosurePath = path.join(localSrc, "lib", "tool-disclosure.ts");
+    const nestedSourcePath = path.join(localSrc, "lib", "core", "endpoint-url-safety.ts");
     const applierPath = path.join(
       localSrc,
       "lib",
@@ -98,6 +99,7 @@ describe("sandbox provisioning: copied OpenClaw helper permissions (#2861)", () 
       toolSearchValidatorPath,
       extraAgentsValidationPath,
       toolDisclosurePath,
+      nestedSourcePath,
       applierPath,
       messagingHookPath,
       pluginFile,
@@ -109,6 +111,7 @@ describe("sandbox provisioning: copied OpenClaw helper permissions (#2861)", () 
       fs.mkdirSync(localLib, { recursive: true });
       fs.mkdirSync(localScripts, { recursive: true });
       fs.mkdirSync(nestedPluginDir, { recursive: true });
+      fs.mkdirSync(path.dirname(nestedSourcePath), { recursive: true });
       fs.mkdirSync(path.dirname(applierPath), { recursive: true });
       fs.mkdirSync(path.dirname(messagingHookPath), { recursive: true });
       files.forEach((file) => {
@@ -150,8 +153,9 @@ describe("sandbox provisioning: copied OpenClaw helper permissions (#2861)", () 
       expect((fs.statSync(path.join(localSrc, "lib")).mode & 0o777).toString(8)).toBe("755");
       expect((fs.statSync(extraAgentsValidationPath).mode & 0o777).toString(8)).toBe("444");
       expect((fs.statSync(toolDisclosurePath).mode & 0o777).toString(8)).toBe("444");
+      expect((fs.statSync(nestedSourcePath).mode & 0o777).toString(8)).toBe("444");
       expect((fs.statSync(applierPath).mode & 0o777).toString(8)).toBe("755");
-      expect((fs.statSync(messagingHookPath).mode & 0o777).toString(8)).toBe("644");
+      expect((fs.statSync(messagingHookPath).mode & 0o777).toString(8)).toBe("444");
       expect(
         (
           fs.statSync(path.join(localLib, "openclaw_device_approval_policy.py")).mode & 0o777
@@ -164,6 +168,42 @@ describe("sandbox provisioning: copied OpenClaw helper permissions (#2861)", () 
       expect((fs.statSync(pluginFile).mode & 0o777).toString(8)).toBe("644");
       expect((fs.statSync(nestedPluginDir).mode & 0o777).toString(8)).toBe("755");
       expect((fs.statSync(nestedPluginFile).mode & 0o777).toString(8)).toBe("644");
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("makes nested generator imports readable before the first non-root config generation", () => {
+    const dockerfile = fs.readFileSync(DOCKERFILE, "utf-8");
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-generator-import-mode-"));
+    const localSrc = path.join(tmp, "src");
+    const localScripts = path.join(tmp, "scripts");
+    const localShare = path.join(tmp, "usr", "local", "share", "nemoclaw");
+    const nestedDir = path.join(localSrc, "lib", "inference", "native-local");
+    const nestedPath = path.join(nestedDir, "agent-config.ts");
+
+    try {
+      fs.mkdirSync(nestedDir, { recursive: true });
+      fs.mkdirSync(localScripts, { recursive: true });
+      fs.mkdirSync(path.join(localShare, "openclaw-plugins"), { recursive: true });
+      const generatorPath = path.join(localScripts, "generate-openclaw-config.mts");
+      const validatorPath = path.join(localScripts, "validate-openclaw-tool-search.mts");
+      fs.writeFileSync(generatorPath, "# fixture\n", { mode: 0o600 });
+      fs.writeFileSync(validatorPath, "# fixture\n", { mode: 0o600 });
+      fs.writeFileSync(nestedPath, "# fixture\n", { mode: 0o600 });
+
+      const command = dockerRunCommandBetween(
+        dockerfile,
+        "# Reuse managed config inputs.",
+        "# Build args for config that varies per deployment.",
+      )
+        .replaceAll("/usr/local/share/nemoclaw", localShare)
+        .replaceAll("/src", localSrc)
+        .replaceAll("/scripts", localScripts);
+      const { result } = runLoggedDockerShell(command, tmp);
+
+      expect(result.status, result.stderr).toBe(0);
+      expect((fs.statSync(nestedPath).mode & 0o777).toString(8)).toBe("444");
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
