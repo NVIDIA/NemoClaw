@@ -1,9 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { expect, it, vi } from "vitest";
 
-import { createRegistrationDiagnostic } from "../fixtures/cloudflared-registration-diagnostic.ts";
+import {
+  createRegistrationDiagnostic,
+  removeRegistrationDiagnosticBuild,
+} from "../fixtures/cloudflared-registration-diagnostic.ts";
 
 const response = {
   status: 429,
@@ -56,3 +63,26 @@ it.each(["x".repeat(2049), "PRIVATE invalid JSON\n"])(
     expect(receive).not.toHaveBeenCalled();
   },
 );
+
+it("removes read-only diagnostic caches without following directory symlinks", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "registration-cleanup-"));
+  const build = path.join(root, "build");
+  const cache = path.join(build, "go/pkg/mod/toolchain");
+  const outside = path.join(root, "outside");
+  fs.mkdirSync(cache, { recursive: true });
+  fs.mkdirSync(outside);
+  fs.writeFileSync(path.join(cache, "go.mod"), "module fixture\n");
+  fs.writeFileSync(path.join(outside, "retained"), "outside build tree");
+  fs.symlinkSync(outside, path.join(build, "outside-link"), "dir");
+  fs.chmodSync(cache, 0o555);
+  fs.chmodSync(outside, 0o555);
+  try {
+    removeRegistrationDiagnosticBuild(build);
+    expect(fs.existsSync(build)).toBe(false);
+    expect(() => removeRegistrationDiagnosticBuild(build)).not.toThrow();
+    expect(fs.readFileSync(path.join(outside, "retained"), "utf8")).toBe("outside build tree");
+    expect(fs.statSync(outside).mode & 0o777).toBe(0o555);
+  } finally {
+    removeRegistrationDiagnosticBuild(root);
+  }
+});

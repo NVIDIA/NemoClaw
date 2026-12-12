@@ -10,7 +10,10 @@ import os from "node:os";
 import path from "node:path";
 import type { Readable } from "node:stream";
 
-import { createRegistrationDiagnostic } from "../fixtures/cloudflared-registration-diagnostic.ts";
+import {
+  createRegistrationDiagnostic,
+  removeRegistrationDiagnosticBuild,
+} from "../fixtures/cloudflared-registration-diagnostic.ts";
 
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
@@ -410,7 +413,7 @@ export async function startPublicMcpHttpsTunnel(options: {
     if (!build) {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-registration-"));
       options.cleanup.add("remove temporary cloudflared diagnostic build", () => {
-        fs.rmSync(root, { recursive: true, force: true });
+        removeRegistrationDiagnosticBuild(root);
       });
       const builder = spawnObservedChild(
         "timeout",

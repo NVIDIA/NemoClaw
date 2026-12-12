@@ -1,6 +1,22 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import fs from "node:fs";
+import path from "node:path";
+
+/** Removes only the owned build tree, including Go's read-only toolchain cache. */
+export function removeRegistrationDiagnosticBuild(root: string): void {
+  if (!fs.existsSync(root)) return;
+  const makeDirectoriesWritable = (directory: string): void => {
+    fs.chmodSync(directory, 0o700);
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isDirectory()) makeDirectoriesWritable(path.join(directory, entry.name));
+    }
+  };
+  makeDirectoriesWritable(root);
+  fs.rmSync(root, { recursive: true, force: true });
+}
+
 /** Reads only the instrumented client's separate metadata descriptor, never stdout/stderr. */
 export function createRegistrationDiagnostic(receive: (diagnostic: string) => void): {
   inspect(chunk: string): void;
