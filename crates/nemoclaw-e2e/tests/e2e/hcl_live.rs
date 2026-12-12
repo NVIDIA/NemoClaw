@@ -6,7 +6,8 @@
 //! run `probe` from this binary once per target through `tests/e2e/hcl/verifier`.
 //! OpenTofu installs providers that a case's own modules use, such as Helm for
 //! a kind case's fixtures, from the bundle. A kind case's `tests/e2e/hcl/kind`
-//! module runs `issuer` once for its existing OIDC issuer, and
+//! module runs `issuer` once for its existing OIDC issuer, and `gateway_ca`
+//! once for the CA of an external gateway it installed, and
 //! `tests/e2e/hcl/admission` runs `admission` to refuse, then allow,
 //! StatefulSets in a kind case's namespace. For `docker-dummy`, `case` also
 //! serves the external middleware and HTTP effect recorder that the case's
@@ -1113,6 +1114,51 @@ fn issuer() {
         .unwrap()
         .write_all(material.token(i64::try_from(now).unwrap()).as_bytes())
         .unwrap();
+}
+
+/// Hand a kind case the CA of the external gateway that its kind module
+/// installed, as an operator hands it to clients: read `ca.crt` from the
+/// Secret that the chart's PKI job wrote, in the kubeconfig's current context,
+/// write it to a private file, and write that file's path to the private
+/// credentials file that the cli and verifier modules export as the case's
+/// `tls.ca` variable.
+#[tokio::test]
+#[ignore = "run by tests/e2e/hcl/kind for a case with an external gateway"]
+async fn gateway_ca() {
+    use k8s_openapi::api::core::v1::Secret;
+    let input = |name: &str| var(format!("NEMOCLAW_HCL_{name}")).unwrap();
+    let kubeconfig = PathBuf::from(input("KUBECONFIG"));
+    let context = kube::config::Kubeconfig::read_from(&kubeconfig)
+        .unwrap()
+        .current_context
+        .expect("the case's kubeconfig selects its cluster");
+    let target = nemoclaw_sdk::kubernetes::ClusterTarget {
+        kubeconfig,
+        context,
+    };
+    let client = nemoclaw_sdk::kubernetes::connect(&target).await.unwrap();
+    let secret = kube::Api::<Secret>::namespaced(client, &input("NAMESPACE"))
+        .get(&input("SECRET"))
+        .await
+        .unwrap();
+    let ca = secret
+        .data
+        .and_then(|mut data| data.remove("ca.crt"))
+        .expect("the chart's PKI job wrote the gateway's CA");
+    let private = |path: &Path, bytes: &[u8]| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut file = fs::OpenOptions::new();
+        file.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut file, 0o600);
+        file.open(path).unwrap().write_all(bytes).unwrap();
+    };
+    let path = PathBuf::from(input("CA"));
+    private(&path, &ca.0);
+    private(
+        Path::new(&input("CREDENTIAL")),
+        path.to_str().unwrap().as_bytes(),
+    );
 }
 
 /// The message of the admission policy that `admission` creates: one word, so

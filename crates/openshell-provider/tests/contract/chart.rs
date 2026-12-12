@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 //! The pinned gateway chart rendered by the bundled Helm provider with the
-//! SDK's values. This file writes each scenario's values to `inputs/`;
-//! `hcl/chart/tests` holds the expectations.
+//! SDK's values, and with the reference external gateway's values. This file
+//! writes each scenario's values to `inputs/`; `hcl/chart/tests` holds the
+//! expectations.
 
 use nemoclaw_sdk::{
     config::ManagedTarget,
@@ -143,6 +144,25 @@ fn render(test: &str) {
         .map(|object| json!({"kind": object["kind"], "name": object["metadata"]["name"]}))
         .collect();
     write("prepared.json", &Value::from(prepared));
+    // The reference external gateway's files, as its README applies them,
+    // rendered without the preflight that needs a cluster.
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/platforms/kubernetes/external-gateway");
+    let copied = inputs.join("external-gateway");
+    fs::create_dir(&copied).unwrap();
+    for entry in fs::read_dir(reference).unwrap() {
+        let path = entry.unwrap().path();
+        if path
+            .extension()
+            .is_some_and(|extension| extension == "yaml")
+        {
+            fs::copy(&path, copied.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    write(
+        "offline.json",
+        &json!({"agentSandbox": {"preflight": {"enabled": false}}}),
+    );
     root.test(test, &[("TF_VAR_chart", gateway::CHART)]);
 }
 
@@ -180,4 +200,10 @@ fn on_openshift_the_chart_leaves_the_gateway_and_supervisor_ids_to_openshift() {
 #[ignore = "requires NEMOCLAW_TEST_BUNDLE; pulls the pinned chart"]
 fn the_gateway_gets_its_volume_class_and_resources_as_written() {
     render("tests/sized.tftest.hcl");
+}
+
+#[test]
+#[ignore = "requires NEMOCLAW_TEST_BUNDLE; pulls the pinned chart"]
+fn the_reference_external_gateway_installs_replicas_behind_its_listener_or_route() {
+    render("tests/external-gateway.tftest.hcl");
 }
