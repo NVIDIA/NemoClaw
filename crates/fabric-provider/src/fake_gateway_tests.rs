@@ -382,7 +382,7 @@ async fn rejected_configuration_stops_startup_without_exec_and_preserves_binding
     use proto::{ConfigurationAdmissionState, SandboxConfigurationAdmission, SandboxPhase};
     let fixture = Fixture::start().await;
     let client = client(&fixture);
-    let binding = create_sandbox(&client, "local").await;
+    let binding = create_sandbox(&client, "fabric-openclaw").await;
     let key = key(&binding);
     let effects = fixture.state.lock().unwrap().effects;
     for (message, expected) in [

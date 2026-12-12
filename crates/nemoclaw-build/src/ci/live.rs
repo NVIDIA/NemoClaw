@@ -38,13 +38,33 @@ pub fn remove_retained(
         list.args(["--filter", filter]);
         let ids = docker_lines(&mut list).ok_or_else(|| format!("cannot list {kind}s"))?;
         for id in ids {
-            let removed = docker()
+            let mut removed = docker()
                 .args([kind, "rm"])
                 .args(force.then_some("--force"))
                 .arg(&id)
                 .status()
-                .map_err(|error| error.to_string())?;
-            if !removed.success() {
+                .map_err(|error| error.to_string())?
+                .success();
+            // Cancellation can race a removal already accepted by the daemon.
+            // Confirm disappearance before advancing to the remaining owned objects.
+            if !removed && force && kind == "container" {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+                loop {
+                    let mut remaining = docker();
+                    remaining.args([kind, "ls", "--quiet", "--all", "--filter", filter]);
+                    let ids = docker_lines(&mut remaining)
+                        .ok_or_else(|| format!("cannot list {kind}s after removal"))?;
+                    if !ids.contains(&id) {
+                        removed = true;
+                        break;
+                    }
+                    if std::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+            }
+            if !removed {
                 return Err(format!("cannot remove {kind} {id}"));
             }
         }

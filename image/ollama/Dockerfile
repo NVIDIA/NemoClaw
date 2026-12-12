@@ -5,8 +5,8 @@
 # the sources context from `cargo images fetch`, as versions.json pins them.
 FROM ollama/ollama@sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade \
-        libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade \
+        libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=supervisor /nemoclaw-runtime /usr/local/bin/nemoclaw-runtime
 COPY --from=supervisor /supervisor-source.tar.gz /rust-COPYRIGHT-library.html /opt/nemoclaw/source/

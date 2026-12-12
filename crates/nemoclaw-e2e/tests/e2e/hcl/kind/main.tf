@@ -194,11 +194,12 @@ locals {
   }
 }
 
-# The three namespaces, the pull Secret, and the issuer's CA, which are ready
-# once created. Removing the release deletes the namespaces without waiting
-# for Kubernetes to finalize them, about 10 s of the case, because nothing
-# after the case needs them gone and the runner deletes the cluster. Its
-# record is in `default`, which outlives the namespaces it deletes.
+# The three namespaces, the pull Secret, the issuer's CA, and the caller-owned
+# PVCs, which are ready once created. Removing the release deletes them
+# without waiting for Kubernetes to finalize the namespaces or clear PVC
+# protection on a redeployed workload, because nothing after the case needs
+# them gone and the runner deletes the cluster. Its record is in `default`,
+# which outlives the namespaces it deletes.
 resource "helm_release" "namespaces" {
   name      = "${local.namespace}-namespaces"
   chart     = "${path.module}/model"
@@ -208,8 +209,8 @@ resource "helm_release" "namespaces" {
   values    = [yamlencode(merge(local.values, { part = "namespaces" }))]
 }
 
-# Storage preparation, the stub model, and the issuer. Wait for the Jobs as
-# well as the workloads before the case's first apply.
+# Storage-preparation Jobs, the stub model, and the issuer. Wait for the Jobs
+# as well as the workloads before the case's first apply.
 resource "helm_release" "model" {
   depends_on    = [helm_release.namespaces]
   name          = "model"

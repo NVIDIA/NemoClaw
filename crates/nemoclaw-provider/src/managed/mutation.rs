@@ -10,6 +10,7 @@ use super::{
 };
 use crate::{
     Error, ObservationError,
+    config::ComputeDriver,
     docker::{Engine, remote},
 };
 use bollard::{
@@ -64,6 +65,11 @@ impl Engine {
             }
             let volume = volume.ok_or(ObservationError::Incomplete)?;
             verify_volume(spec, &volume, self.info().await?.docker_root_dir.as_deref())?;
+            let data_path = if spec.compute_driver == ComputeDriver::Podman {
+                &volume.mountpoint
+            } else {
+                GATEWAY_DATA_PATH
+            };
             let created = self
                 .api
                 .create_container(
@@ -71,7 +77,7 @@ impl Engine {
                         name: Some(spec.name.clone()),
                         ..Default::default()
                     }),
-                    spec.container(GATEWAY_DATA_PATH)?,
+                    spec.container(data_path)?,
                 )
                 .await
                 .map_err(|error| remote(&error))?;
@@ -283,10 +289,19 @@ impl Engine {
                 .await
                 .map_err(|error| remote(&error))?;
         }
-        self.api
+        if let Err(error) = self
+            .api
             .remove_container(&observed.container_id, None)
             .await
-            .map_err(|error| remote(&error))
+        {
+            // A lost delete reply must not leave a binding to a container
+            // the engine already removed. Confirm absence without retrying
+            // the mutation; uncertain observations still retain the binding.
+            if self.observe_gateway_removal(spec, id).await?.is_some() {
+                return Err(remote(&error));
+            }
+        }
+        Ok(())
     }
     pub async fn remove_gateway(&self, spec: &Spec, id: &str) -> Result<(), Error> {
         if spec.kind != GATEWAY_KIND || spec.process.is_some() {

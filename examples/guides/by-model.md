@@ -26,7 +26,6 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 - [openclaw.yaml](../agents/openclaw.yaml)
 - [application-container.yaml](../features/application-container.yaml)
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
 
 ## fixture-model
 
@@ -62,9 +61,6 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [deepagents-dgx-station.yaml](../platforms/docker/vllm/dgx-station/deepagents-dgx-station.yaml)
 - [hermes-dgx-station.yaml](../platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml)
 - [openclaw-dgx-station.yaml](../platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml)
-- [deepagents-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/deepagents-windows-wsl2-rtx-spark.yaml)
-- [hermes-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/hermes-windows-wsl2-rtx-spark.yaml)
-- [openclaw-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
 
 ## nvidia-nemotron-3.5-lightning-30b-a3b-nvfp4
 
@@ -83,9 +79,6 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [deepagents-dgx-station.yaml](../platforms/docker/vllm/dgx-station/deepagents-dgx-station.yaml)
 - [hermes-dgx-station.yaml](../platforms/docker/vllm/dgx-station/hermes-dgx-station.yaml)
 - [openclaw-dgx-station.yaml](../platforms/docker/vllm/dgx-station/openclaw-dgx-station.yaml)
-- [deepagents-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/deepagents-windows-wsl2-rtx-spark.yaml)
-- [hermes-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/hermes-windows-wsl2-rtx-spark.yaml)
-- [openclaw-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
 
 ## nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4
 
@@ -100,6 +93,9 @@ Use the linked configuration's family README and the [shared run procedure](../R
 ## nvidia/Qwen3.6-35B-A3B-NVFP4
 
 - [shared-model.yaml](../platforms/docker/vllm/dgx-spark/shared-model.yaml)
+- [deepagents-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/deepagents-windows-wsl2-rtx-spark.yaml)
+- [hermes-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/hermes-windows-wsl2-rtx-spark.yaml)
+- [openclaw-windows-wsl2-rtx-spark.yaml](../platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
 
 ## nvidia/Qwen3.8-27B-NVFP4
 
@@ -123,7 +119,6 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## qwen3.5:0.8b
 
-- [local.yaml](../agents/local.yaml)
 - [explicit-policy.yaml](../features/explicit-policy.yaml)
 
 ## qwen3:0.6b
