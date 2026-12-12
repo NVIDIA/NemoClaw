@@ -6,10 +6,11 @@
 # provides them: the deployment's namespace, prepared as OpenShift prepares a
 # project with its UID range when the case supplies one, holding the
 # registry pull Secret; a stub model in its own namespace that answers every
-# chat completion with `reply`; and, when the case selects the oidc
-# profile, an existing OIDC issuer in its own namespace and its CA. The test
-# runner removes both releases, and with them these namespaces, after the
-# case.
+# chat completion with `reply`; when the case selects the oidc profile or
+# has an external gateway, an existing OIDC issuer in its own namespace and
+# its CA; and for an external gateway, the gateway itself, which its
+# operator installs from the pinned chart. The test runner removes the
+# releases, and with them these namespaces, after the case.
 
 terraform {
   required_version = "= 1.13.11"
@@ -56,12 +57,20 @@ variable "pull_credentials" {
 
 locals {
   document = yamldecode(file(var.context.config))
-  # The case's kubernetes or openshift target.
+  versions = jsondecode(file(var.context.versions))
+  # A case with an external gateway, which this module installs as its
+  # operator would; NemoClaw installs a managed one itself.
+  external = local.document.spec.gateway.management == "external"
+  # The case's kubernetes or openshift target. An external gateway's names
+  # nothing.
   kubernetes = values(local.document.spec.gateway.target)[0]
   # The stub's namespace, from the endpoint its Service gives the case.
   model = regex("^http://model\\.([a-z0-9-]+)\\.svc", local.document.spec.inferenceProviders.stub.endpoint)[0]
+  # The deployment's namespace: a managed gateway's, or the one an external
+  # gateway and its sandboxes run in, which the stub's namespace names.
+  namespace = local.external ? trimsuffix(local.model, "-model") : local.kubernetes.namespace
   # The development issuer's pinned image serves nginx unprivileged.
-  image = jsondecode(file(var.context.versions)).images.developmentIssuer
+  image = local.versions.images.developmentIssuer
   # One OpenAI chat completion stream of the reply. nginx expands the
   # escaped line breaks in its single-quoted return text.
   chunks = [
@@ -78,15 +87,32 @@ locals {
       choices = [{ index = 0, delta = chunk.delta, finish_reason = chunk.finish }]
     })}\\n\\n"
   ], ["data: [DONE]\\n\\n"]))
-  # The registry that the sandbox images name, and the Secret the case pulls them with.
+  # The registry that the sandbox images name, and the Secret the case pulls
+  # them with, which a managed gateway's settings name.
   registry = split("/", values(local.document.spec.sandboxes)[0].image.ref)[0]
   pull_secret = jsonencode({ auths = { (local.registry) = {
     auth = base64encode("${var.pull_credentials.username}:${var.pull_credentials.password}")
   } } })
+  pull_secret_name = local.external ? "agent-registry" : local.document.spec.gateway.config["openshell.drivers.kubernetes"].image_pull_secrets[0]
   # The existing issuer the gateway trusts, which the SDK's development
   # issuer image stands in for: its service is <name>-oidc in its namespace.
-  oidc   = try(local.document.spec.gateway.config["openshell.gateway.oidc"], null)
+  # A managed gateway's settings name it. An external gateway's operator
+  # configures the issuer in the namespace beside the deployment's, for
+  # tokens with the deployment's UID as their audience and the development
+  # token's roles and scopes.
+  oidc = local.external ? {
+    issuer       = "https://issuer-oidc.${local.namespace}-issuer.svc.cluster.local:8443"
+    audience     = local.document.metadata.uid
+    roles_claim  = "roles"
+    admin_role   = "nemoclaw-development-admin"
+    user_role    = "nemoclaw-development-user"
+    scopes_claim = "scope"
+  } : try(local.document.spec.gateway.config["openshell.gateway.oidc"], null)
   issuer = local.oidc == null ? null : regex("^https://(?P<name>[a-z0-9-]+)-oidc\\.(?P<namespace>[a-z0-9-]+)\\.svc\\.cluster\\.local:8443$", local.oidc.issuer)
+  # The variable that holds the issuer's token, and the ConfigMap in the
+  # deployment's namespace that holds its CA.
+  token     = local.external ? local.document.spec.gateway.credential.env : try(local.kubernetes.authentication.token.env, null)
+  issuer_ca = local.external ? "issuer-oidc-ca" : try(local.kubernetes.authentication.caConfigMap, null)
 }
 
 # OpenTofu cannot sign the token, which must come from the issuer's key, so
@@ -106,7 +132,7 @@ resource "terraform_data" "issuer" {
       NEMOCLAW_HCL_AUDIENCE         = local.oidc.audience
       NEMOCLAW_HCL_KEYS             = "${var.context.work_dir}/issuer"
       NEMOCLAW_HCL_OBJECTS          = "${var.context.work_dir}/${self.id}.issuer.json"
-      NEMOCLAW_HCL_TOKEN            = "${var.context.work_dir}/credentials/${local.kubernetes.authentication.token.env}"
+      NEMOCLAW_HCL_TOKEN            = "${var.context.work_dir}/credentials/${local.token}"
     }
   }
 }
@@ -120,23 +146,25 @@ locals {
       object if object.kind != "NetworkPolicy"
     ]
   ])
-  issuer_ca = local.oidc == null ? null : one([
+  issuer_ca_certificate = local.oidc == null ? null : one([
     for object in local.issuer_objects : object.data["ca.crt"]
     if object.kind == "ConfigMap" && object.metadata.name == "${local.issuer.name}-oidc-ca"
   ])
 }
 
+# A case with an external gateway names no context: its kubeconfig's
+# current one is the cluster's.
 provider "helm" {
   kubernetes = {
     config_path    = var.kubeconfig
-    config_context = local.kubernetes.context
+    config_context = try(local.kubernetes.context, null)
   }
 }
 
 locals {
   # Both releases render the one chart; `part` selects their objects.
   values = {
-    deploymentNamespace = local.kubernetes.namespace
+    deploymentNamespace = local.namespace
     workspace           = "nc-${substr(sha256(local.document.metadata.uid), 0, 16)}"
     # On OpenShift, admission assigns the preparation Job's UID and fsGroup.
     volumeOwner = contains(keys(local.document.spec.gateway.target), "openshift") ? null : tonumber(split("/", coalesce(var.uid_range, "10001/1"))[0])
@@ -154,14 +182,14 @@ locals {
     image    = local.image
     stream   = local.stream
     pullSecret = {
-      name             = local.document.spec.gateway.config["openshell.drivers.kubernetes"].image_pull_secrets[0]
+      name             = local.pull_secret_name
       dockerconfigjson = local.pull_secret
     }
     issuer = local.oidc == null ? null : {
       namespace   = local.issuer.namespace
       objects     = local.issuer_objects
-      caConfigMap = local.kubernetes.authentication.caConfigMap
-      ca          = local.issuer_ca
+      caConfigMap = local.issuer_ca
+      ca          = local.issuer_ca_certificate
     }
   }
 }
@@ -173,7 +201,7 @@ locals {
 # them gone and the runner deletes the cluster. Its record is in `default`,
 # which outlives the namespaces it deletes.
 resource "helm_release" "namespaces" {
-  name      = "${local.kubernetes.namespace}-namespaces"
+  name      = "${local.namespace}-namespaces"
   chart     = "${path.module}/model"
   namespace = "default"
   wait      = false
@@ -192,6 +220,87 @@ resource "helm_release" "model" {
   wait_for_jobs = true
   timeout       = 180
   values        = [yamlencode(merge(local.values, { part = "workloads" }))]
+}
+
+locals {
+  # An external gateway's endpoint: the node's address, and the node port
+  # that the chart's NodePort Service publishes.
+  endpoint = local.external ? regex("^https://(?P<host>[0-9.]+):(?P<port>[0-9]+)$", local.document.spec.gateway.endpoint) : null
+  # Each pinned image as the chart takes it, by digest, as for a managed
+  # gateway, so that the node runs the images it pulled before the case.
+  pinned = {
+    for value, image in {
+      gateway        = "gateway"
+      supervisor     = "supervisor"
+      sandboxRuntime = "sandboxRuntime"
+      sandbox        = "sandboxRuntime"
+      } : value => {
+      registry   = ""
+      repository = split("@", local.versions.images[image])[0]
+      digest     = split("@", local.versions.images[image])[1]
+      pullPolicy = "IfNotPresent"
+    }
+  }
+}
+
+# An external gateway, which its operator installs from the pinned chart in
+# the deployment's namespace after the issuer is ready. The chart's PKI job
+# signs its certificate for the node's address. It authenticates clients by
+# the existing issuer's tokens alone, as behind an ingress that ends TLS, so
+# no client certificate is required. The chart's NodePort Service publishes
+# it, with the plaintext metrics port unpublished, and its sandboxes may
+# mount prepared storage and pull with the operator's Secret.
+resource "helm_release" "gateway" {
+  count         = local.external ? 1 : 0
+  depends_on    = [helm_release.model]
+  name          = "openshell"
+  chart         = local.versions.images.gatewayChart
+  namespace     = local.namespace
+  wait          = true
+  wait_for_jobs = true
+  timeout       = 300
+  values = [yamlencode({
+    global         = { image = { registry = "" } }
+    gateway        = { image = local.pinned.gateway }
+    supervisor     = { image = local.pinned.supervisor }
+    sandboxRuntime = { image = local.pinned.sandboxRuntime }
+    sandbox        = { image = local.pinned.sandbox }
+    server = {
+      telemetryEnabled = false
+      tls              = { enableMtls = false }
+      oidc             = { caConfigMapName = local.issuer_ca }
+    }
+    gatewayConfig = {
+      "openshell.gateway.oidc" = local.oidc
+      "openshell.drivers.kubernetes" = {
+        allow_driver_config = true
+        image_pull_secrets  = [local.pull_secret_name]
+      }
+    }
+    pkiInitJob = { serverIpAddresses = [local.endpoint.host] }
+    service    = { type = "NodePort", nodePort = tonumber(local.endpoint.port) }
+    metrics    = { enabled = false }
+  })]
+}
+
+# The operator hands clients the gateway's CA, which the chart's PKI job put
+# in its client Secret. hcl_live::gateway_ca writes it to a private file, and
+# that file's path to the credentials file that the cli and verifier modules
+# export as the case's tls.ca variable.
+resource "terraform_data" "gateway_ca" {
+  count      = local.external ? 1 : 0
+  depends_on = [helm_release.gateway]
+  provisioner "local-exec" {
+    command = "\"$NEMOCLAW_HCL_PROBE\" hcl_live::gateway_ca --exact --ignored --quiet"
+    environment = {
+      NEMOCLAW_HCL_PROBE      = var.context.probe_executable
+      NEMOCLAW_HCL_KUBECONFIG = var.kubeconfig
+      NEMOCLAW_HCL_NAMESPACE  = local.namespace
+      NEMOCLAW_HCL_SECRET     = "openshell-client-tls"
+      NEMOCLAW_HCL_CA         = "${var.context.work_dir}/gateway/ca.crt"
+      NEMOCLAW_HCL_CREDENTIAL = "${var.context.work_dir}/credentials/${local.document.spec.gateway.tls.ca.env}"
+    }
+  }
 }
 
 output "document" {

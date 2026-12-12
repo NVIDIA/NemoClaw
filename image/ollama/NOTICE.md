@@ -4,6 +4,7 @@
 # Managed Ollama Runtime Sources
 
 This artifact extends the upstream Ollama 0.40.21 image, pinned by the multi-platform manifest digest in its Dockerfile.
+The overlay updates Ubuntu's glibc packages to the security versions pinned in the Dockerfile.
 The overlay retains the unmodified Ollama MIT license at `/opt/nemoclaw/source/ollama-LICENSE`, downloaded with the pinned SHA-256 in `versions.json`.
 It preserves the base image filesystem and does not replace existing upstream notices.
 [Ollama 0.40.21](https://github.com/ollama/ollama/tree/v0.40.21) is distributed under its [MIT license](https://github.com/ollama/ollama/blob/v0.40.21/LICENSE).

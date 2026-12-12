@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # The pinned OpenShell gateway chart rendered by the bundled Helm provider
-# with the values the SDK prepares. Rendering pulls the chart by digest and
-# needs no cluster. The contract runner writes each scenario's values to
-# inputs/ from the SDK; the test files hold the expectations.
+# with the values the SDK prepares, or with the reference external gateway's.
+# Rendering pulls the chart by digest and needs no cluster. The contract
+# runner writes each scenario's values to inputs/; the test files hold the
+# expectations.
 
 terraform {
   required_version = "= 1.13.11"
@@ -27,9 +28,21 @@ variable "values" {
   type        = list(string)
 }
 
+variable "release" {
+  description = "The release name, which names the chart's objects and selects its pods."
+  type        = string
+  default     = "nc-0123456789abcdef-gateway"
+}
+
+variable "namespace" {
+  description = "The release's namespace."
+  type        = string
+  default     = "agents"
+}
+
 locals {
-  release   = "nc-0123456789abcdef-gateway"
-  namespace = "agents"
+  release   = var.release
+  namespace = var.namespace
   documents = [for document in split("\n---", data.helm_template.gateway.manifest) : try(yamldecode(document), null)]
   objects   = [for object in local.documents : object if can(object.kind)]
   # OpenShell's gateway configuration, which the chart renders from values.

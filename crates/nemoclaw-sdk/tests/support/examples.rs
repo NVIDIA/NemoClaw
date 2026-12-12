@@ -11,6 +11,11 @@ pub fn yaml_files(directory: &Path) -> Vec<PathBuf> {
             continue;
         }
         let path = entry.path();
+        // The reference external gateway holds Helm values and Kubernetes manifests,
+        // not NemoClaw documents; the chart contract test renders them.
+        if path.ends_with("platforms/kubernetes/external-gateway") {
+            continue;
+        }
         if entry.file_type().unwrap().is_dir() {
             files.extend(yaml_files(&path));
         } else if path
