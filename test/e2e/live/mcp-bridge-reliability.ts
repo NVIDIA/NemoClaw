@@ -34,6 +34,7 @@ import {
 } from "../fixtures/clients/sandbox.ts";
 import { MCP_BRIDGE_TEST_CREDENTIALS } from "../fixtures/mcp-bridge-credentials.ts";
 import type { ShellProbeResult } from "../fixtures/shell-probe.ts";
+import { captureSandboxFailureDiagnostics } from "../fixtures/sandbox-failure-diagnostics.ts";
 import { runBoundedRetry, type RetryEvidence } from "../../../tools/e2e/retry-evidence.mts";
 import {
   buildHermesMcpChatProbeScript,
@@ -896,5 +897,13 @@ export async function rebuildWithoutMcpHostSecret(
     ],
     timeoutMs: 25 * 60_000,
   });
+  await captureSandboxFailureDiagnostics(host, rebuild, {
+    sandboxName,
+    artifactPrefix: `${artifactPrefix}-rebuild`,
+    redactionValues: MCP_BRIDGE_TEST_REDACTION_VALUES,
+    captureGatewayLog: true,
+    captureOpenClawOwner: artifactPrefix.startsWith("openclaw"),
+    env: buildMcpBridgeExactMainEnv({ envOverlay }),
+  }).catch(() => undefined);
   assertExitZero(rebuild, `${artifactPrefix} rebuild without MCP host secret`);
 }
