@@ -38,9 +38,6 @@ runs:
         BREV_ORG_ID: ${{ inputs.org-id }}
       run: |
         set -euo pipefail
-        if [[ "$FIXTURE_OPERATION" == cleanup && ! -f "$FIXTURE_STATE/ownership.json" ]]; then
-          exit 0
-        fi
         [[ -n "$BREV_API_KEY" && -n "$BREV_ORG_ID" ]]
         auth_home="$(mktemp -d "$RUNNER_TEMP/nc-brev-auth.XXXXXX")"
         trap 'rm -rf "$auth_home"' EXIT
@@ -58,6 +55,3 @@ runs:
         env -u BREV_API_KEY -u BREV_ORG_ID -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
           node "$GITHUB_ACTION_PATH/../../../tools/e2e/brev-public-fixture.mts" \
           "$FIXTURE_OPERATION" "$FIXTURE_NAME" "$FIXTURE_STATE" "$FIXTURE_CAPACITY"
-        if [[ "$FIXTURE_OPERATION" == prepare ]]; then
-          printf 'NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG=%s/config.json\n' "$FIXTURE_STATE" >> "$GITHUB_ENV"
-        fi

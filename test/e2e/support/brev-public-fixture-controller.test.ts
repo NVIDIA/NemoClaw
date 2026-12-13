@@ -27,7 +27,7 @@ function fixture() {
   const clock = path.join(root, "clock.cjs");
   fs.writeFileSync(
     clock,
-    `let elapsed = 0; const now = Date.now; Date.now = () => now() + elapsed; Atomics.wait = (_array, _index, _value, ms) => { elapsed += ms; return 'timed-out'; }; const schedule = setTimeout; global.setTimeout = (callback, ms, ...args) => { elapsed += ms; return schedule(callback, 0, ...args); };`,
+    `let elapsed = 0; let reads = 0; const now = Date.now; Date.now = () => now() + elapsed + (process.env.SHORT_COMMAND_BUDGET && reads++ > 0 ? 359500 : 0); Atomics.wait = (_array, _index, _value, ms) => { elapsed += ms; return 'timed-out'; }; const schedule = setTimeout; global.setTimeout = (callback, ms, ...args) => { elapsed += ms; return schedule(callback, 0, ...args); };`,
   );
   fs.writeFileSync(
     bin,
@@ -46,6 +46,7 @@ if (args[0] === 'ls' && process.env.RATE_LIMIT_READ && (rejections < Number(proc
   process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n');
   process.exit(1);
 }
+if (args[0] === 'ls' && process.env.HANG_READ) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); return; }
 if (args[0] === 'ls') console.log(process.env.MALFORMED_INVENTORY ? 'PRIVATE_RESPONSE_CREDENTIAL' : JSON.stringify({workspaces: rows}));
 else if (args[0] === 'create') {
   const script = fs.readFileSync(args[args.indexOf('--startup-script') + 1].slice(1), 'utf8');
@@ -65,7 +66,8 @@ else if (args[0] === 'delete' && process.env.REJECT_DELETE && !fs.existsSync(${J
   fs.writeFileSync(${JSON.stringify(path.join(root, "delete-rejected"))}, 'rejected');
   process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n'); process.exit(1);
 }
-else if (args[0] === 'delete') fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify(rows.filter(x => x.name !== args[1])));
+else if (args[0] === 'delete' && process.env.REPLACE_ON_DELETE) fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify([{name: rows[0].name, id:'replacement', shell_status:'READY'}]));
+else if (args[0] === 'delete') fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify(rows.filter(x => x.id !== args[1])));
 else process.exit(99);
 `,
     { mode: 0o755 },
@@ -143,7 +145,7 @@ it("allocates distinct owned endpoints and removes only the owned VM and private
   expect(calls.findIndex((args) => args[0] === "ports" && args[1] === "open")).toBeLessThan(
     calls.findIndex((args) => args[0] === "ssh"),
   );
-  expect(calls.filter((args) => args[0] === "delete")).toEqual([["delete", f.name]]);
+  expect(calls.filter((args) => args[0] === "delete")).toEqual([["delete", "ownedvm"]]);
 });
 
 it("refuses a pre-existing VM before requesting creation or deletion", () => {
@@ -154,7 +156,7 @@ it("refuses a pre-existing VM before requesting creation or deletion", () => {
   );
   expect(f.run("prepare").status).not.toBe(0);
   expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
-  expect(f.run("cleanup").status).toBe(0);
+  expect(f.run("cleanup").status).not.toBe(0);
   expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))[0].id).toBe("someone-else");
 });
 
@@ -263,3 +265,55 @@ it.each(["before", "after"])(
     expect(f.run("cleanup").status).toBe(0);
   },
 );
+
+it("fails cleanup when its ownership record disappears", () => {
+  const f = fixture();
+  expect(f.run("prepare").status).toBe(0);
+  fs.unlinkSync(path.join(f.state, "ownership.json"));
+  expect(f.run("cleanup").status).not.toBe(0);
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))[0].id).toBe("ownedvm");
+});
+it("verifies absence without deletion when trusted preparation never requested creation", () => {
+  const f = fixture();
+  fs.mkdirSync(f.state);
+  fs.writeFileSync(
+    path.join(f.state, "ownership.json"),
+    JSON.stringify({ name: f.name, requested: false }),
+  );
+  expect(f.run("cleanup").status).toBe(0);
+  expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8"))).toEqual({
+    name: f.name,
+    requested: false,
+    absent: true,
+  });
+});
+it("prepares a fixture after its trusted intent was recorded", () => {
+  const f = fixture();
+  fs.mkdirSync(f.state);
+  fs.writeFileSync(
+    path.join(f.state, "ownership.json"),
+    JSON.stringify({ name: f.name, requested: false }),
+  );
+  expect(f.run("prepare").status).toBe(0);
+  expect(f.run("cleanup").status).toBe(0);
+});
+it("preserves a replacement that appears between inventory and deletion", () => {
+  const f = fixture();
+  expect(f.run("prepare").status).toBe(0);
+  expect(f.run("cleanup", { REPLACE_ON_DELETE: "1" }).status).not.toBe(0);
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))[0].id).toBe("replacement");
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(calls.filter((args) => args[0] === "delete")).toEqual([["delete", "ownedvm"]]);
+});
+it("kills an inventory child that ignores SIGTERM within the operation budget", () => {
+  const f = fixture();
+  const result = f.run("prepare", { SHORT_COMMAND_BUDGET: "1", HANG_READ: "1" });
+  expect(result.error).toBeUndefined();
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("timeout=true");
+  expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
+});

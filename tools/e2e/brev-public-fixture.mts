@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as watchdog, clearTimeout as clearWatchdog } from "node:timers";
 
 interface Workspace {
   name: string;
@@ -47,19 +48,39 @@ class ControlCommandError extends Error {
     this.exitCode = exitCode;
   }
 }
-function command(bin: string, args: string[], timeout = 60_000, retry = 0): string {
+async function command(bin: string, args: string[], timeout = 60_000, retry = 0): Promise<string> {
   if (Date.now() >= operationDeadline) throw new Error("public fixture operation deadline expired");
   try {
-    return execFileSync(bin, args, {
-      encoding: "utf8",
-      timeout: Math.max(1, Math.min(timeout, operationDeadline - Date.now())),
-      maxBuffer: 1024 * 1024,
-      stdio: ["ignore", "pipe", "pipe"],
+    const budget = Math.max(1, Math.min(timeout, operationDeadline - Date.now()));
+    return await new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        bin,
+        args,
+        {
+          encoding: "utf8",
+          timeout: budget,
+          maxBuffer: 1024 * 1024,
+        },
+        (error, stdout, stderr) => {
+          clearWatchdog(hardKill);
+          if (error) reject(Object.assign(error, { stderr }));
+          else resolve(stdout);
+        },
+      );
+      child.stdin?.end();
+      // execFile sends SIGTERM at the command deadline. Bound an ignored signal.
+      const hardKill = watchdog(() => child.kill("SIGKILL"), budget + 2_000);
     });
   } catch (error) {
     // Brev output can contain authentication and connection details.
-    const failure = error as { status?: number; signal?: string; code?: string; stderr?: string };
-    const timedOut = failure.code === "ETIMEDOUT";
+    const failure = error as {
+      status?: number;
+      signal?: string;
+      code?: string | number;
+      stderr?: string;
+    };
+    const timedOut = failure.signal === "SIGTERM" || failure.signal === "SIGKILL";
+    const exitCode = typeof failure.code === "number" ? failure.code : failure.status;
     const rateLimited =
       failure.stderr?.trim() === "Too many requests. Please wait a few seconds and try again.";
     const readOnly =
@@ -72,14 +93,14 @@ function command(bin: string, args: string[], timeout = 60_000, retry = 0): stri
       return command(bin, args, timeout, retry + 1);
     }
     throw new ControlCommandError(
-      `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(failure.status) ? failure.status : "unknown"}, timeout=${timedOut}, rateLimited=${rateLimited})`,
+      `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(exitCode) ? exitCode : "unknown"}, timeout=${timedOut}, rateLimited=${rateLimited})`,
       rateLimited,
-      failure.status,
+      exitCode,
     );
   }
 }
-function workspace(): Workspace | undefined {
-  const data = readJson<{ workspaces: Workspace[] }>(command(brev, ["ls", "--json"]));
+async function workspace(): Promise<Workspace | undefined> {
+  const data = readJson<{ workspaces: Workspace[] }>(await command(brev, ["ls", "--json"]));
   if (!Array.isArray(data.workspaces)) throw new Error("invalid Brev inventory");
   const matches = data.workspaces.filter((item) => item.name === name);
   if (matches.length > 1) throw new Error("ambiguous public fixture ownership");
@@ -88,15 +109,21 @@ function workspace(): Workspace | undefined {
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 if (operation === "cleanup") {
-  if (!fs.existsSync(ownerFile)) process.exit(0);
+  if (!fs.existsSync(ownerFile)) throw new Error("public fixture ownership record is missing");
   const owner = readJson<Ownership>(fs.readFileSync(ownerFile, "utf8"));
-  if (owner.name !== name || !owner.requested) throw new Error("public fixture is not owned");
+  if (owner.name !== name || typeof owner.requested !== "boolean")
+    throw new Error("public fixture is not owned");
+  if (!owner.requested) {
+    if (await workspace()) throw new Error("unowned public fixture already exists");
+    write(path.join(directory, "cleanup.json"), { name, requested: false, absent: true });
+    process.exit(0);
+  }
   let deleted = false;
   let observed = Boolean(owner.id);
   const deadline = operationDeadline;
   const reconcileAbsenceUntil = owner.id ? 0 : Math.min(deadline, Date.now() + 120_000);
   while (Date.now() < deadline) {
-    const current = workspace();
+    const current = await workspace();
     if (!current && !observed && Date.now() < reconcileAbsenceUntil) {
       await delay(5_000);
       continue;
@@ -117,7 +144,7 @@ if (operation === "cleanup") {
       // One deletion request; reconcile its result even after a transport error.
       deleted = true;
       try {
-        command(brev, ["delete", name]);
+        await command(brev, ["delete", owner.id]);
       } catch (error) {
         // Only an explicit rate rejection permits another delete, after a
         // fresh inventory read verifies this same owned identity. Ambiguous
@@ -138,11 +165,16 @@ if (operation === "cleanup") {
 const count = Number(countText);
 if (!Number.isInteger(count) || count < 1 || count > 3) throw new Error("invalid fixture capacity");
 fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-if (fs.existsSync(ownerFile) || workspace()) throw new Error("public fixture already exists");
+if (fs.existsSync(ownerFile)) {
+  const intent = readJson<Ownership>(fs.readFileSync(ownerFile, "utf8"));
+  if (intent.name !== name || intent.requested !== false || intent.id)
+    throw new Error("public fixture already exists");
+}
+if (await workspace()) throw new Error("public fixture already exists");
 const owner: Ownership = { name, requested: true };
 write(ownerFile, owner);
 const identityFile = path.join(directory, "identity");
-command("ssh-keygen", [
+await command("ssh-keygen", [
   "-q",
   "-t",
   "ed25519",
@@ -158,7 +190,7 @@ if (!/^ssh-ed25519 [A-Za-z0-9+/=]+(?: .*)?$/u.test(publicKey))
   throw new Error("invalid fixture key");
 // Bind the server identity to this trusted create request before any connection.
 const hostIdentity = path.join(directory, "host-identity");
-command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", hostIdentity]);
+await command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", hostIdentity]);
 const hostKey = fs.readFileSync(hostIdentity + ".pub", "utf8").trim();
 const hostPrivateKey = fs.readFileSync(hostIdentity, "utf8");
 const ports = Array.from({ length: count }, (_, index) => 43200 + index);
@@ -219,7 +251,7 @@ const startup =
 const startupFile = path.join(directory, "startup.sh");
 fs.writeFileSync(startupFile, startup, { mode: 0o600 });
 try {
-  command(
+  await command(
     brev,
     [
       "create",
@@ -248,17 +280,17 @@ let endpoints: Array<{ origin: string; port: number }> | undefined;
 let sshEndpoint: RegExpMatchArray | undefined;
 const knownHostsFile = path.join(directory, "known_hosts");
 while (Date.now() < deadline) {
-  const current = workspace();
+  const current = await workspace();
   if (current) {
     owner.id ??= current.id;
     if (owner.id !== current.id) throw new Error("public fixture identity changed");
     write(ownerFile, owner);
     // Port registration needs the owned VM identity, not its SSH listener.
     // Overlap it with boot so cold-start time cannot consume its setup window.
-    endpoints ??= openEndpoints();
+    endpoints ??= await openEndpoints();
     if (!sshEndpoint) {
       const exposed = readJson<Array<{ destination_port: number; endpoint: string }>>(
-        command(brev, ["ports", "ls", name, "--json"]),
+        await command(brev, ["ports", "ls", name, "--json"]),
       );
       const sshPorts = exposed.filter((entry) => entry.destination_port === 22);
       if (sshPorts.length > 1) throw new Error("public fixture SSH endpoint is ambiguous");
@@ -276,7 +308,7 @@ while (Date.now() < deadline) {
       try {
         // The generated host key becomes active only when startup has checked
         // all restrictions and reloaded sshd. ForceCommand must reject `true`.
-        command(
+        await command(
           "ssh",
           [
             "-F",
@@ -315,8 +347,9 @@ while (Date.now() < deadline) {
 }
 if (!ready || !endpoints || !sshEndpoint)
   throw new Error("restricted public fixture host did not become ready");
-function openEndpoints(): Array<{ origin: string; port: number }> {
-  return ports.map((port) => {
+async function openEndpoints(): Promise<Array<{ origin: string; port: number }>> {
+  const result: Array<{ origin: string; port: number }> = [];
+  for (const port of ports) {
     type Mapping = {
       endpoint: string;
       destination_port: number;
@@ -326,7 +359,7 @@ function openEndpoints(): Array<{ origin: string; port: number }> {
     for (let attempt = 0; attempt < 4 && !opened; attempt += 1) {
       try {
         opened = readJson<Mapping>(
-          command(brev, [
+          await command(brev, [
             "ports",
             "open",
             name,
@@ -345,9 +378,9 @@ function openEndpoints(): Array<{ origin: string; port: number }> {
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
         // A CLI rejection can follow an accepted API operation. Reconcile the
         // unique owned port before considering another explicitly rejected write.
-        const matches = readJson<Mapping[]>(command(brev, ["ports", "ls", name, "--json"])).filter(
-          (mapping) => mapping.destination_port === port,
-        );
+        const matches = readJson<Mapping[]>(
+          await command(brev, ["ports", "ls", name, "--json"]),
+        ).filter((mapping) => mapping.destination_port === port);
         if (matches.length > 1) throw new Error("ambiguous managed public endpoint");
         opened = matches[0];
       }
@@ -360,8 +393,9 @@ function openEndpoints(): Array<{ origin: string; port: number }> {
     ) {
       throw new Error("unexpected managed public endpoint");
     }
-    return { origin: opened.endpoint, port };
-  });
+    result.push({ origin: opened.endpoint, port });
+  }
+  return result;
 }
 write(path.join(directory, "config.json"), {
   host: sshEndpoint[1],
