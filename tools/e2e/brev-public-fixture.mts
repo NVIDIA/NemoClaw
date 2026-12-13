@@ -1,0 +1,282 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+interface Workspace {
+  name: string;
+  id: string;
+  shell_status: string;
+}
+interface Ownership {
+  name: string;
+  requested: boolean;
+  id?: string;
+}
+
+const [operation, name, directory, countText] = process.argv.slice(2);
+if (
+  !["prepare", "cleanup"].includes(operation ?? "") ||
+  !/^nc-e2e-public-[a-z0-9-]{1,48}$/u.test(name ?? "") ||
+  !directory ||
+  !path.isAbsolute(directory)
+)
+  throw new Error("invalid public fixture controller arguments");
+const brev = process.env.BREV_BIN ?? "brev";
+const operationDeadline = Date.now() + (operation === "prepare" ? 6 : 3) * 60_000;
+const ownerFile = path.join(directory, "ownership.json");
+const write = (file: string, value: unknown): void => {
+  fs.writeFileSync(file, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+};
+function readJson<T>(source: string): T {
+  try {
+    return JSON.parse(source) as T;
+  } catch {
+    throw new Error("invalid public fixture control response");
+  }
+}
+function command(bin: string, args: string[], timeout = 60_000): string {
+  if (Date.now() >= operationDeadline) throw new Error("public fixture operation deadline expired");
+  try {
+    return execFileSync(bin, args, {
+      encoding: "utf8",
+      timeout: Math.max(1, Math.min(timeout, operationDeadline - Date.now())),
+      maxBuffer: 1024 * 1024,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (error) {
+    // Brev output can contain authentication and connection details.
+    const failure = error as { status?: number; signal?: string; code?: string };
+    const timedOut = failure.code === "ETIMEDOUT";
+    throw new Error(
+      `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(failure.status) ? failure.status : "unknown"}, timeout=${timedOut})`,
+    );
+  }
+}
+function workspace(): Workspace | undefined {
+  const data = readJson<{ workspaces: Workspace[] }>(command(brev, ["ls", "--json"]));
+  if (!Array.isArray(data.workspaces)) throw new Error("invalid Brev inventory");
+  const matches = data.workspaces.filter((item) => item.name === name);
+  if (matches.length > 1) throw new Error("ambiguous public fixture ownership");
+  return matches[0];
+}
+const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+if (operation === "cleanup") {
+  if (!fs.existsSync(ownerFile)) process.exit(0);
+  const owner = readJson<Ownership>(fs.readFileSync(ownerFile, "utf8"));
+  if (owner.name !== name || !owner.requested) throw new Error("public fixture is not owned");
+  let deleted = false;
+  let observed = Boolean(owner.id);
+  const deadline = operationDeadline;
+  const reconcileAbsenceUntil = owner.id ? 0 : Math.min(deadline, Date.now() + 120_000);
+  while (Date.now() < deadline) {
+    const current = workspace();
+    if (!current && !observed && Date.now() < reconcileAbsenceUntil) {
+      await delay(5_000);
+      continue;
+    }
+    if (!current) {
+      write(path.join(directory, "cleanup.json"), { name, id: owner.id, absent: true });
+      fs.rmSync(path.join(directory, "identity"), { force: true });
+      process.exit(0);
+    }
+    observed = true;
+    if (owner.id && owner.id !== current.id) throw new Error("public fixture identity changed");
+    if (!owner.id) {
+      owner.id = current.id;
+      write(ownerFile, owner);
+    }
+    if (!deleted) {
+      // One deletion request; reconcile its result even after a transport error.
+      deleted = true;
+      try {
+        command(brev, ["delete", name]);
+      } catch {
+        /* Reconcile inventory below. */
+      }
+      continue;
+    }
+    await delay(5_000);
+  }
+  write(path.join(directory, "cleanup.json"), { name, id: owner.id, absent: false });
+  throw new Error("owned public fixture remains; cleanup is incomplete");
+}
+
+const count = Number(countText);
+if (!Number.isInteger(count) || count < 1 || count > 3) throw new Error("invalid fixture capacity");
+fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+if (fs.existsSync(ownerFile) || workspace()) throw new Error("public fixture already exists");
+const owner: Ownership = { name, requested: true };
+write(ownerFile, owner);
+const identityFile = path.join(directory, "identity");
+command("ssh-keygen", [
+  "-q",
+  "-t",
+  "ed25519",
+  "-N",
+  "",
+  "-C",
+  "nemoclaw-e2e-public",
+  "-f",
+  identityFile,
+]);
+const publicKey = fs.readFileSync(identityFile + ".pub", "utf8").trim();
+if (!/^ssh-ed25519 [A-Za-z0-9+/=]+(?: .*)?$/u.test(publicKey))
+  throw new Error("invalid fixture key");
+const ports = Array.from({ length: count }, (_, index) => 43200 + index);
+const sshd = [
+  "Match User nclaw-fixture",
+  "  AllowTcpForwarding remote",
+  "  AllowStreamLocalForwarding no",
+  "  PermitTunnel no",
+  "  GatewayPorts clientspecified",
+  `  PermitListen ${ports.map((port) => `0.0.0.0:${port}`).join(" ")}`,
+  "  PermitOpen none",
+  "  PermitTTY no",
+  "  X11Forwarding no",
+  "  AllowAgentForwarding no",
+  "  PasswordAuthentication no",
+  "  KbdInteractiveAuthentication no",
+  "  ForceCommand /bin/false",
+  "Match all",
+  "",
+].join("\n");
+const encode = (value: string): string => Buffer.from(value).toString("base64");
+const restrictionChecks = [
+  "allowtcpforwarding remote",
+  "allowstreamlocalforwarding no",
+  "permittunnel no",
+  "gatewayports clientspecified",
+  `permitlisten ${ports.map((port) => `0.0.0.0:${port}`).join(" ")}`,
+  "permitopen none",
+  "permittty no",
+  "x11forwarding no",
+  "allowagentforwarding no",
+  "passwordauthentication no",
+  "kbdinteractiveauthentication no",
+  "forcecommand /bin/false",
+].map((line) => `printf '%s\\n' "$effective" | grep -Fx -- '${line}' >/dev/null`);
+const startup =
+  [
+    "#!/usr/bin/env bash",
+    "set -euo pipefail",
+    "id nclaw-fixture >/dev/null 2>&1 || sudo useradd --create-home --shell /bin/sh nclaw-fixture",
+    "sudo usermod --password '*' nclaw-fixture",
+    "sudo install -d -m 700 -o nclaw-fixture -g nclaw-fixture /home/nclaw-fixture/.ssh",
+    `printf '%s' '${encode(publicKey + "\n")}' | base64 --decode | sudo tee /home/nclaw-fixture/.ssh/authorized_keys >/dev/null`,
+    "sudo chown nclaw-fixture:nclaw-fixture /home/nclaw-fixture/.ssh/authorized_keys",
+    "sudo chmod 600 /home/nclaw-fixture/.ssh/authorized_keys",
+    `printf '%s' '${encode(sshd)}' | base64 --decode | sudo tee /etc/ssh/sshd_config.d/99-nemoclaw-fixture.conf >/dev/null`,
+    "sudo /usr/sbin/sshd -t",
+    "effective=$(sudo /usr/sbin/sshd -T -C user=nclaw-fixture,host=localhost,addr=127.0.0.1)",
+    ...restrictionChecks,
+    "sudo systemctl reload ssh",
+    "sudo touch /var/lib/nemoclaw-public-fixture-ready",
+  ].join("\n") + "\n";
+const startupFile = path.join(directory, "startup.sh");
+fs.writeFileSync(startupFile, startup, { mode: 0o600 });
+command(
+  brev,
+  [
+    "create",
+    name,
+    "--type",
+    "n2d-standard-4",
+    "--provider",
+    "gcp",
+    "--min-disk",
+    "100",
+    "--jupyter=false",
+    "--detached",
+    "--startup-script",
+    "@" + startupFile,
+  ],
+  120_000,
+);
+const deadline = operationDeadline;
+let ready = false;
+while (Date.now() < deadline) {
+  const current = workspace();
+  if (current) {
+    owner.id ??= current.id;
+    if (owner.id !== current.id) throw new Error("public fixture identity changed");
+    write(ownerFile, owner);
+    if (current.shell_status === "READY") {
+      ready = true;
+      break;
+    }
+  }
+  await delay(5_000);
+}
+if (!ready) throw new Error("public fixture host did not become ready");
+// Copy the host key over Brev's authenticated control connection, not ssh-keyscan.
+const hostKeyScript = path.join(directory, "host-key.sh");
+fs.writeFileSync(
+  hostKeyScript,
+  "#!/bin/sh\nset -eu\ntest -f /var/lib/nemoclaw-public-fixture-ready\ncat /etc/ssh/ssh_host_ed25519_key.pub\n",
+  {
+    mode: 0o600,
+  },
+);
+let hostKey: string | undefined;
+while (Date.now() < deadline && !hostKey) {
+  try {
+    hostKey = command(brev, ["exec", name, "@" + hostKeyScript])
+      .split("\n")
+      .find((line) => /^ssh-ed25519 [A-Za-z0-9+/=]+(?: .*)?$/u.test(line));
+  } catch {
+    // SSH readiness can precede completion of the startup script.
+  }
+  if (!hostKey) await delay(5_000);
+}
+if (!hostKey) throw new Error("public fixture host key is missing");
+const exposed = readJson<
+  Array<{
+    destination_port: number;
+    endpoint: string;
+  }>
+>(command(brev, ["ports", "ls", name, "--json"]));
+const sshPorts = exposed.filter((entry) => entry.destination_port === 22);
+if (sshPorts.length !== 1) throw new Error("public fixture SSH endpoint is ambiguous");
+const match = sshPorts[0].endpoint.match(/^([a-z0-9.-]+\.brev\.nvidia\.com):(\d{1,5})$/u);
+if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535)
+  throw new Error("invalid SSH endpoint");
+const knownHostsFile = path.join(directory, "known_hosts");
+fs.writeFileSync(knownHostsFile, `[${match[1]}]:${match[2]} ${hostKey}\n`, { mode: 0o600 });
+const endpoints = ports.map((port) => {
+  const opened = readJson<{
+    endpoint: string;
+    destination_port: number;
+    allow_public_unauthenticated: boolean;
+  }>(
+    command(brev, [
+      "ports",
+      "open",
+      name,
+      String(port),
+      "--protocol",
+      "http",
+      "--public",
+      "--json",
+    ]),
+  );
+  if (
+    opened.destination_port !== port ||
+    !opened.allow_public_unauthenticated ||
+    opened.endpoint !== `https://${port}-${owner.id}.gobrev.dev`
+  ) {
+    throw new Error("unexpected managed public endpoint");
+  }
+  return { origin: opened.endpoint, port };
+});
+write(path.join(directory, "config.json"), {
+  host: match[1],
+  port: Number(match[2]),
+  identityFile,
+  knownHostsFile,
+  endpoints,
+});
+console.log("Managed public fixtures prepared");

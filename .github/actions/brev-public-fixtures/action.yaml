@@ -1,0 +1,63 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Managed public HTTPS fixtures
+description: Prepare or remove an owned forwarding-only Brev host without exposing its API credentials to tests.
+inputs:
+  operation:
+    required: true
+    description: prepare or cleanup
+  instance-name:
+    required: true
+    description: Immutable run, attempt and scenario workspace name
+  state-directory:
+    required: true
+    description: Private runner directory for ownership and forwarding credentials
+  capacity:
+    default: "1"
+    description: Number of distinct public fixture endpoints, up to three
+  api-key:
+    required: true
+    description: Brev API key for this trusted step only
+  org-id:
+    required: true
+    description: Brev organization ID
+runs:
+  using: composite
+  steps:
+    - name: Reconcile managed public fixtures
+      if: ${{ always() }}
+      shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+      env:
+        BASH_ENV: /dev/null
+        FIXTURE_OPERATION: ${{ inputs.operation }}
+        FIXTURE_NAME: ${{ inputs.instance-name }}
+        FIXTURE_STATE: ${{ inputs.state-directory }}
+        FIXTURE_CAPACITY: ${{ inputs.capacity }}
+        BREV_API_KEY: ${{ inputs.api-key }}
+        BREV_ORG_ID: ${{ inputs.org-id }}
+      run: |
+        set -euo pipefail
+        if [[ "$FIXTURE_OPERATION" == cleanup && ! -f "$FIXTURE_STATE/ownership.json" ]]; then
+          exit 0
+        fi
+        [[ -n "$BREV_API_KEY" && -n "$BREV_ORG_ID" ]]
+        auth_home="$(mktemp -d "$RUNNER_TEMP/nc-brev-auth.XXXXXX")"
+        trap 'rm -rf "$auth_home"' EXIT
+        export HOME="$auth_home"
+        export BREV_BIN="$auth_home/brev"
+        curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 30 \
+          https://github.com/brevdev/brev-cli/releases/download/v0.6.337/brev-cli_0.6.337_linux_amd64.tar.gz \
+          --output "$auth_home/brev.tar.gz"
+        printf '%s  %s\n' 99bf8383618903ab411a91605a43b2e2f5a333781860bd6743ba44bfc4920d4f "$auth_home/brev.tar.gz" | sha256sum --check --status
+        tar -xzf "$auth_home/brev.tar.gz" -C "$auth_home" brev
+        if ! timeout --kill-after=5s 30s "$BREV_BIN" login --api-key "$BREV_API_KEY" --org-id "$BREV_ORG_ID" >"$auth_home/login.log" 2>&1; then
+          echo "Brev authentication failed" >&2
+          exit 1
+        fi
+        env -u BREV_API_KEY -u BREV_ORG_ID -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
+          node "$GITHUB_ACTION_PATH/../../../tools/e2e/brev-public-fixture.mts" \
+          "$FIXTURE_OPERATION" "$FIXTURE_NAME" "$FIXTURE_STATE" "$FIXTURE_CAPACITY"
+        if [[ "$FIXTURE_OPERATION" == prepare ]]; then
+          printf 'NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG=%s/config.json\n' "$FIXTURE_STATE" >> "$GITHUB_ENV"
+        fi

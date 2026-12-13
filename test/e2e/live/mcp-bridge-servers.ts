@@ -7,13 +7,8 @@ import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import os from "node:os";
-import path from "node:path";
-import type { Readable } from "node:stream";
 
-import {
-  createRegistrationDiagnostic,
-  removeRegistrationDiagnosticBuild,
-} from "../fixtures/cloudflared-registration-diagnostic.ts";
+import { prepareBrevPublicTunnel } from "../fixtures/brev-public-tunnel.ts";
 
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
@@ -23,7 +18,6 @@ import {
   readRequestBody,
 } from "../fixtures/http-protocol.ts";
 import { spawnObservedChild } from "../fixtures/observed-child-process.ts";
-import { REPO_ROOT } from "../fixtures/paths.ts";
 import type { TestProgress, TestProgressCapability } from "../fixtures/progress.ts";
 
 export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
@@ -86,7 +80,6 @@ export interface StartedPublicMcpTunnel {
 }
 
 type TunnelCleanupRegistry = Pick<CleanupRegistry, "add">;
-const diagnosticBuilds = new WeakMap<TunnelCleanupRegistry, Promise<string>>();
 
 interface McpRequestPayload {
   id?: unknown;
@@ -385,9 +378,9 @@ export function buildCloudflaredQuickTunnelArgs(
 }
 
 /**
- * Publishes a local HTTP or HTTPS origin behind a real `trycloudflare.com` quick
- * tunnel: a genuinely public, DNS-resolvable, publicly-trusted-certificate
- * endpoint. MCP and inference fixtures share discovery, readiness and cleanup.
+ * Publishes a local HTTP or HTTPS fixture through managed Brev HTTPS when
+ * configured, or a cloudflared quick tunnel for standalone local runs.
+ * MCP and inference fixtures share discovery, readiness and cleanup.
  * Each caller selects the local path and status that establish readiness.
  */
 export async function startPublicMcpHttpsTunnel(options: {
@@ -404,71 +397,30 @@ export async function startPublicMcpHttpsTunnel(options: {
 }): Promise<StartedPublicMcpTunnel> {
   const readinessPath = options.readinessPath ?? "/mcp";
   const readinessStatus = options.readinessStatus ?? 405;
-  const args = buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol);
+  const managed = await prepareBrevPublicTunnel({
+    cleanup: options.cleanup,
+    serverPort: options.server.port,
+    originProtocol: options.originProtocol ?? "https",
+  });
+  const args =
+    managed?.args ?? buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol);
+  const binary = managed ? "ssh" : (options.cloudflaredBin ?? "cloudflared");
+  const clientName = managed ? "SSH forwarding client" : "cloudflared";
+  const tunnelName = managed ? "managed public fixture" : "cloudflared quick tunnel";
   const failures: string[] = [];
-  let cloudflaredBin = options.cloudflaredBin;
-  // Temporary #15276 instrumentation; remove after repairing the observed cause.
-  if (!cloudflaredBin) {
-    let build = diagnosticBuilds.get(options.cleanup);
-    if (!build) {
-      const root = fs.mkdtempSync(path.join(os.tmpdir(), "nemoclaw-registration-"));
-      options.cleanup.add("remove temporary cloudflared diagnostic build", () => {
-        removeRegistrationDiagnosticBuild(root);
-      });
-      const builder = spawnObservedChild(
-        "timeout",
-        [
-          "--kill-after=5s",
-          "180s",
-          "bash",
-          path.join(REPO_ROOT, "test/e2e/fixtures/build-cloudflared-registration-diagnostic.sh"),
-          root,
-        ],
-        {
-          activityLabel: "command: build pinned registration diagnostic",
-          progress: options.progress,
-          spawn: {
-            env: {
-              ...buildPublicTunnelSubprocessEnv(),
-              HOME: root,
-              XDG_CONFIG_HOME: root,
-              GOPATH: path.join(root, "go"),
-              GOCACHE: path.join(root, "go-build"),
-            },
-            stdio: ["ignore", "pipe", "pipe"],
-          },
-        },
-      );
-      // Build output can contain proxy details. Never retain it.
-      builder.stdout?.resume();
-      builder.stderr?.resume();
-      build = new Promise<string>((resolve, reject) => {
-        builder.once("error", () =>
-          reject(new Error("registration diagnostic build could not start")),
-        );
-        builder.once("close", (code, signal) => {
-          if (code === 0) resolve(path.join(root, "cloudflared"));
-          else
-            reject(
-              new Error(`registration diagnostic build failed (code=${code}, signal=${signal})`),
-            );
-        });
-      });
-      diagnosticBuilds.set(options.cleanup, build);
-    }
-    cloudflaredBin = await build;
-  }
 
   for (let attempt = 1; attempt <= QUICK_TUNNEL_ATTEMPTS; attempt += 1) {
-    const progressName = `cloudflared quick tunnel attempt ${attempt}`;
+    const progressName = `${tunnelName} attempt ${attempt}`;
     try {
       options.progress.event(`${progressName} started`);
     } catch {
       // Progress diagnostics must never change tunnel setup.
     }
-    let lastFailure = "cloudflared did not publish a quick-tunnel URL";
+    let lastFailure = managed
+      ? "managed public fixture did not become ready"
+      : "cloudflared did not publish a quick-tunnel URL";
     let lastReadinessFailure: string | undefined;
-    let origin: string | null = null;
+    let origin: string | null = managed?.origin ?? null;
     const stdoutDiagnostics = createQuickTunnelDiagnostics();
     const stderrDiagnostics = createQuickTunnelDiagnostics();
     let consecutiveReadyProbes = 0;
@@ -486,26 +438,16 @@ export async function startPublicMcpHttpsTunnel(options: {
         carry = candidate.slice(-QUICK_TUNNEL_DISCOVERY_CARRY_LIMIT);
       };
     };
-    const child = spawnObservedChild(cloudflaredBin, args, {
+    const child = spawnObservedChild(binary, args, {
       activityLabel: `command: ${progressName}`,
       progress: options.progress,
       spawn: {
         detached: true,
         env: buildPublicTunnelSubprocessEnv(),
-        stdio: ["ignore", "pipe", "pipe", "pipe"],
+        stdio: ["ignore", "pipe", "pipe"],
       },
     });
     const exited = waitForExit(child);
-    const registration = createRegistrationDiagnostic((diagnostic) => {
-      try {
-        options.progress.event(`quick tunnel ${attempt}: ${diagnostic}`);
-      } catch {
-        // Metadata must not affect the original pinned client's behavior.
-      }
-    });
-    const metadata = child.stdio[3] as Readable | null;
-    metadata?.setEncoding("utf8");
-    metadata?.on("data", (chunk: string) => registration.inspect(chunk));
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", inspectOutputForOrigin(stdoutDiagnostics));
     child.stderr?.setEncoding("utf8");
@@ -531,11 +473,11 @@ export async function startPublicMcpHttpsTunnel(options: {
     while (Date.now() < deadline) {
       if (spawnError) {
         const code = (spawnError as NodeJS.ErrnoException).code;
-        lastFailure = `cloudflared spawn failed (${code && ["ENOENT", "EACCES", "ENOEXEC"].includes(code) ? code : "OTHER"})`;
+        lastFailure = `${clientName} spawn failed (${code && ["ENOENT", "EACCES", "ENOEXEC"].includes(code) ? code : "OTHER"})`;
         break;
       }
       if (child.exitCode !== null || child.signalCode !== null) {
-        lastFailure = `cloudflared exited before readiness (code=${String(child.exitCode)}, signal=${String(child.signalCode)})`;
+        lastFailure = `${clientName} exited before readiness (code=${String(child.exitCode)}, signal=${String(child.signalCode)})`;
         break;
       }
       if (origin) {
@@ -602,15 +544,17 @@ export async function startPublicMcpHttpsTunnel(options: {
               url: `${origin}/mcp`,
               close,
             };
-            options.cleanup.add(`stop ${options.label} cloudflared quick tunnel`, tunnel.close);
+            options.cleanup.add(`stop ${options.label} ${tunnelName}`, tunnel.close);
             return tunnel;
           }
           lastFailure =
-            `cloudflared quick tunnel passed ${consecutiveReadyProbes}/` +
+            `${tunnelName} passed ${consecutiveReadyProbes}/` +
             `${QUICK_TUNNEL_CONSECUTIVE_READY_PROBES} consecutive readiness probes`;
         } else {
           consecutiveReadyProbes = 0;
-          lastFailure = `cloudflared published a quick-tunnel URL but ${probe.diagnostic}`;
+          lastFailure = managed
+            ? `managed public fixture ${probe.diagnostic}`
+            : `cloudflared published a quick-tunnel URL but ${probe.diagnostic}`;
           lastReadinessFailure = lastFailure;
         }
       }
@@ -649,7 +593,8 @@ export async function startPublicMcpHttpsTunnel(options: {
     // make diagnostic memory unbounded. The bounded carries above are used
     // only for origin discovery and fixed categories; they are never surfaced.
     if (childOutputSeen) {
-      failures[failures.length - 1] += `\n${OMITTED_CLOUDFLARED_OUTPUT_DIAGNOSTIC}`;
+      failures[failures.length - 1] +=
+        `\n${managed ? "public tunnel child output omitted" : OMITTED_CLOUDFLARED_OUTPUT_DIAGNOSTIC}`;
     }
     if (attempt < QUICK_TUNNEL_ATTEMPTS) await delay(attempt * 1_000);
   }

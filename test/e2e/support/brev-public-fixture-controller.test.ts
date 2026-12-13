@@ -1,0 +1,131 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// SPDX-License-Identifier: Apache-2.0
+
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, expect, it } from "vitest";
+
+import { REPO_ROOT } from "../fixtures/paths.ts";
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+function fixture() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "nc-brev-controller-"));
+  roots.push(root);
+  const bin = path.join(root, "brev");
+  const inventory = path.join(root, "inventory.json");
+  const calls = path.join(root, "calls.jsonl");
+  const state = path.join(root, "state");
+  const name = "nc-e2e-public-controller-test";
+  fs.writeFileSync(inventory, "[]");
+  fs.writeFileSync(
+    bin,
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const rows = JSON.parse(fs.readFileSync(${JSON.stringify(inventory)}, 'utf8'));
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'ls') console.log(process.env.MALFORMED_INVENTORY ? 'PRIVATE_RESPONSE_CREDENTIAL' : JSON.stringify({workspaces: rows}));
+else if (args[0] === 'create') {
+  const script = fs.readFileSync(args[args.indexOf('--startup-script') + 1].slice(1), 'utf8');
+  fs.writeFileSync(${JSON.stringify(path.join(root, "guest-startup"))}, script);
+  fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify([{name: args[1], id: 'ownedvm', shell_status: 'READY'}]));
+  if (process.env.FAIL_AFTER_CREATE) process.exit(1);
+} else if (args[0] === 'exec') console.log('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKey fixture');
+else if (args[0] === 'ports' && args[1] === 'ls') console.log(JSON.stringify([{destination_port:22, endpoint:'global.prd.ga.run.brev.nvidia.com:27081'}]));
+else if (args[0] === 'ports' && args[1] === 'open') console.log(JSON.stringify({destination_port:Number(args[3]), endpoint:'https://' + args[3] + '-ownedvm.gobrev.dev', allow_public_unauthenticated:true}));
+else if (args[0] === 'delete') fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify(rows.filter(x => x.name !== args[1])));
+else process.exit(99);
+`,
+    { mode: 0o755 },
+  );
+  const run = (operation: string, extra: Record<string, string> = {}) =>
+    spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, "tools/e2e/brev-public-fixture.mts"), operation, name, state, "3"],
+      {
+        encoding: "utf8",
+        timeout: 15_000,
+        env: { ...process.env, BREV_BIN: bin, BREV_API_KEY: "HOST_ONLY_API_SECRET", ...extra },
+      },
+    );
+  return { root, inventory, calls, state, name, run };
+}
+
+it("allocates distinct owned endpoints and removes only the owned VM and private key", () => {
+  const f = fixture();
+  expect(f.run("prepare").status).toBe(0);
+  const config = JSON.parse(fs.readFileSync(path.join(f.state, "config.json"), "utf8"));
+  expect(config.endpoints.map((endpoint: { origin: string }) => endpoint.origin)).toEqual([
+    "https://43200-ownedvm.gobrev.dev",
+    "https://43201-ownedvm.gobrev.dev",
+    "https://43202-ownedvm.gobrev.dev",
+  ]);
+  expect(fs.readFileSync(path.join(f.root, "guest-startup"), "utf8")).not.toContain(
+    "HOST_ONLY_API_SECRET",
+  );
+  expect(JSON.stringify(config)).not.toContain("HOST_ONLY_API_SECRET");
+  expect(f.run("cleanup").status).toBe(0);
+  expect(fs.existsSync(config.identityFile)).toBe(false);
+  expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8"))).toEqual({
+    name: f.name,
+    id: "ownedvm",
+    absent: true,
+  });
+  expect(f.run("cleanup").status).toBe(0);
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  expect(calls.filter((args) => args[0] === "create")).toHaveLength(1);
+  expect(calls.filter((args) => args[0] === "delete")).toEqual([["delete", f.name]]);
+});
+
+it("refuses a pre-existing VM before requesting creation or deletion", () => {
+  const f = fixture();
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify([{ name: f.name, id: "someone-else", shell_status: "READY" }]),
+  );
+  expect(f.run("prepare").status).not.toBe(0);
+  expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
+  expect(f.run("cleanup").status).toBe(0);
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))[0].id).toBe("someone-else");
+});
+
+it("refuses cleanup when the named VM identity changes", () => {
+  const f = fixture();
+  expect(f.run("prepare").status).toBe(0);
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify([{ name: f.name, id: "replacement", shell_status: "READY" }]),
+  );
+  expect(f.run("cleanup").status).not.toBe(0);
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))[0].id).toBe("replacement");
+});
+
+it("reconciles an accepted creation after its command reports failure", () => {
+  const f = fixture();
+  expect(f.run("prepare", { FAIL_AFTER_CREATE: "1" }).status).not.toBe(0);
+  expect(f.run("cleanup").status).toBe(0);
+  expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8"))).toEqual({
+    name: f.name,
+    id: "ownedvm",
+    absent: true,
+  });
+});
+
+it("rejects malformed inventory without exposing the response body", () => {
+  const f = fixture();
+  const result = f.run("prepare", { MALFORMED_INVENTORY: "1" });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("invalid public fixture control response");
+  expect(result.stderr + result.stdout).not.toContain("PRIVATE_RESPONSE_CREDENTIAL");
+  expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
+});
