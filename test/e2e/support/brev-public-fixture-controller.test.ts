@@ -89,6 +89,9 @@ it("allocates distinct owned endpoints and removes only the owned VM and private
     .split("\n")
     .map((line) => JSON.parse(line) as string[]);
   expect(calls.filter((args) => args[0] === "create")).toHaveLength(1);
+  expect(calls.findIndex((args) => args[0] === "ports" && args[1] === "open")).toBeLessThan(
+    calls.findIndex((args) => args[0] === "exec"),
+  );
   expect(calls.filter((args) => args[0] === "delete")).toEqual([["delete", f.name]]);
 });
 

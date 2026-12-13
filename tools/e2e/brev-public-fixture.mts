@@ -210,12 +210,16 @@ command(
 );
 const deadline = operationDeadline;
 let ready = false;
+let endpoints: Array<{ origin: string; port: number }> | undefined;
 while (Date.now() < deadline) {
   const current = workspace();
   if (current) {
     owner.id ??= current.id;
     if (owner.id !== current.id) throw new Error("public fixture identity changed");
     write(ownerFile, owner);
+    // Port registration needs the owned VM identity, not its SSH listener.
+    // Overlap it with boot so cold-start time cannot consume its setup window.
+    endpoints ??= openEndpoints();
     if (current.shell_status === "READY") {
       ready = true;
       break;
@@ -223,7 +227,7 @@ while (Date.now() < deadline) {
   }
   await delay(5_000);
 }
-if (!ready) throw new Error("public fixture host did not become ready");
+if (!ready || !endpoints) throw new Error("public fixture host did not become ready");
 // Copy the host key over Brev's authenticated control connection, not ssh-keyscan.
 const hostKeyScript = path.join(directory, "host-key.sh");
 fs.writeFileSync(
@@ -258,32 +262,34 @@ if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535)
   throw new Error("invalid SSH endpoint");
 const knownHostsFile = path.join(directory, "known_hosts");
 fs.writeFileSync(knownHostsFile, `[${match[1]}]:${match[2]} ${hostKey}\n`, { mode: 0o600 });
-const endpoints = ports.map((port) => {
-  const opened = readJson<{
-    endpoint: string;
-    destination_port: number;
-    allow_public_unauthenticated: boolean;
-  }>(
-    command(brev, [
-      "ports",
-      "open",
-      name,
-      String(port),
-      "--protocol",
-      "http",
-      "--public",
-      "--json",
-    ]),
-  );
-  if (
-    opened.destination_port !== port ||
-    !opened.allow_public_unauthenticated ||
-    opened.endpoint !== `https://${port}-${owner.id}.gobrev.dev`
-  ) {
-    throw new Error("unexpected managed public endpoint");
-  }
-  return { origin: opened.endpoint, port };
-});
+function openEndpoints(): Array<{ origin: string; port: number }> {
+  return ports.map((port) => {
+    const opened = readJson<{
+      endpoint: string;
+      destination_port: number;
+      allow_public_unauthenticated: boolean;
+    }>(
+      command(brev, [
+        "ports",
+        "open",
+        name,
+        String(port),
+        "--protocol",
+        "http",
+        "--public",
+        "--json",
+      ]),
+    );
+    if (
+      opened.destination_port !== port ||
+      !opened.allow_public_unauthenticated ||
+      opened.endpoint !== `https://${port}-${owner.id}.gobrev.dev`
+    ) {
+      throw new Error("unexpected managed public endpoint");
+    }
+    return { origin: opened.endpoint, port };
+  });
+}
 write(path.join(directory, "config.json"), {
   host: match[1],
   port: Number(match[2]),
