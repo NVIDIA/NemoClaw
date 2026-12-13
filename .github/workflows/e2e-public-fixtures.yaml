@@ -54,7 +54,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: c110c9d54db959b3202289e3f5f85d10bc9234bb
+          ref: 402e969ad65e76746479a17d676f0f145a7a4693
           persist-credentials: false
           sparse-checkout: |
             .github/actions/brev-public-fixtures

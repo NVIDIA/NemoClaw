@@ -4405,7 +4405,7 @@ jobs:
 
       - name: Unseal only this lane's forwarding identity
         if: ${{ steps.public_fixtures.outcome == 'success' }}
-        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@c110c9d54db959b3202289e3f5f85d10bc9234bb
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@402e969ad65e76746479a17d676f0f145a7a4693
         with:
           key: ${{ runner.environment == 'github-hosted' && secrets[matrix.agent == 'openclaw' && 'PUBLIC_FIXTURE_KEY_MCP_OPENCLAW' || matrix.agent == 'hermes' && 'PUBLIC_FIXTURE_KEY_MCP_HERMES' || 'PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS'] || '' }}
           lane: mcp-${{ matrix.agent }}
@@ -4636,7 +4636,7 @@ jobs:
 
       - name: Unseal only this lane's forwarding identity
         if: ${{ steps.public_fixtures.outcome == 'success' }}
-        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@c110c9d54db959b3202289e3f5f85d10bc9234bb
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@402e969ad65e76746479a17d676f0f145a7a4693
         with:
           key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL || '' }}
           lane: credential
