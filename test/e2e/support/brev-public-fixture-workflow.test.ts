@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { expandPublicFixtureConsumers } from "../../../tools/e2e/public-fixture-consumer-workflow.mts";
+import {
+  expandPublicFixtureConsumers,
+  readPinnedFixtureWorkflow,
+} from "../../../tools/e2e/public-fixture-consumer-workflow.mts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { validateE2eOperationsWorkflow } from "../../../tools/e2e/operations-workflow-boundary.mts";
@@ -998,4 +1001,13 @@ it("rejects a consumer pin whose actual Git content differs from the validated f
   expect(expandPublicFixtureConsumers(changed).errors).toContain(
     "public fixture workflow differs from its immutable pin: e2e-public-fixture-consumer.yaml",
   );
+});
+
+it("rejects a controller pin whose Git content differs from the validated file", () => {
+  expect(() =>
+    readPinnedFixtureWorkflow(
+      "NVIDIA/NemoClaw/.github/workflows/e2e-public-fixtures.yaml@ab97e36c7699e3c0cb7426cbb9451e340cc0ef13",
+      "e2e-public-fixtures.yaml",
+    ),
+  ).toThrow("public fixture workflow differs from its immutable pin: e2e-public-fixtures.yaml");
 });
