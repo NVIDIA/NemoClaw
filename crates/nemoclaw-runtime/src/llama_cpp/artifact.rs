@@ -53,7 +53,13 @@ async fn prepare_from(
             crate::snapshot::record(&directory, &cached)?;
             return Ok(path);
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if crate::snapshot::ModelManifest::read(&directory)?.is_some() {
+                return Err(Error::Conflict(
+                    "cached GGUF is missing; verification record retained for inspection",
+                ));
+            }
+        }
         Err(_) => return Err(Error::State("GGUF cache is unobservable")),
     }
     let work = async {
@@ -178,6 +184,55 @@ mod tests {
             "tampered cache is retained for inspection"
         );
     }
+    #[tokio::test]
+    async fn missing_verified_weights_do_not_trigger_a_fresh_download() {
+        let hits = Arc::new(AtomicUsize::new(0));
+        let count = hits.clone();
+        let server = crate::http_fixture::Fixture::start_tcp(move |_| {
+            count.fetch_add(1, Ordering::SeqCst);
+            Some((200, b"GGUF".to_vec()))
+        })
+        .await;
+        let root = tempfile::tempdir().unwrap();
+        let model = model(b"GGUF");
+        let cancel = CancellationToken::new();
+        let prepare = || prepare_from(root.path(), &model, &server.endpoint, &cancel);
+        let path = prepare().await.unwrap();
+        let marker = path.with_file_name(crate::snapshot::MANIFEST_FILE);
+        let original = std::fs::read(&marker).unwrap();
+        std::fs::remove_file(&path).unwrap();
+
+        let result = prepare().await;
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "only the cold start downloads"
+        );
+        assert!(result.is_err());
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(marker).unwrap(), original);
+    }
+
+    #[tokio::test]
+    async fn retained_weights_without_a_manifest_still_require_the_pinned_checksum() {
+        let root = tempfile::tempdir().unwrap();
+        let model = model(b"GGUF");
+        let directory = root.path().join("gguf").join(model.manifest().key());
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("model.gguf");
+        let marker = directory.join(crate::snapshot::MANIFEST_FILE);
+        let cancel = CancellationToken::new();
+        let prepare = || prepare_from(root.path(), &model, "offline", &cancel);
+
+        std::fs::write(&path, b"oops").unwrap();
+        assert!(prepare().await.is_err());
+        assert!(!marker.exists());
+
+        std::fs::write(&path, b"GGUF").unwrap();
+        assert_eq!(prepare().await.unwrap(), path);
+        assert!(marker.is_file());
+    }
+
     #[tokio::test]
     #[cfg(unix)]
     async fn warm_start_observes_verified_metadata_without_reading_weights() {
