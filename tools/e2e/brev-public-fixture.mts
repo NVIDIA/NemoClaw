@@ -317,23 +317,43 @@ if (!ready || !endpoints || !sshEndpoint)
   throw new Error("restricted public fixture host did not become ready");
 function openEndpoints(): Array<{ origin: string; port: number }> {
   return ports.map((port) => {
-    const opened = readJson<{
+    type Mapping = {
       endpoint: string;
       destination_port: number;
       allow_public_unauthenticated: boolean;
-    }>(
-      command(brev, [
-        "ports",
-        "open",
-        name,
-        String(port),
-        "--protocol",
-        "http",
-        "--public",
-        "--json",
-      ]),
-    );
+    };
+    let opened: Mapping | undefined;
+    for (let attempt = 0; attempt < 4 && !opened; attempt += 1) {
+      try {
+        opened = readJson<Mapping>(
+          command(brev, [
+            "ports",
+            "open",
+            name,
+            String(port),
+            "--protocol",
+            "http",
+            "--public",
+            "--json",
+          ]),
+        );
+      } catch (error) {
+        if (!(error instanceof ControlCommandError) || !error.rateLimited || attempt === 3)
+          throw error;
+        const pause = randomInt(5_000, 10_001) * 2 ** attempt;
+        if (Date.now() + pause >= operationDeadline) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+        // A CLI rejection can follow an accepted API operation. Reconcile the
+        // unique owned port before considering another explicitly rejected write.
+        const matches = readJson<Mapping[]>(command(brev, ["ports", "ls", name, "--json"])).filter(
+          (mapping) => mapping.destination_port === port,
+        );
+        if (matches.length > 1) throw new Error("ambiguous managed public endpoint");
+        opened = matches[0];
+      }
+    }
     if (
+      !opened ||
       opened.destination_port !== port ||
       !opened.allow_public_unauthenticated ||
       opened.endpoint !== `https://${port}-${owner.id}.gobrev.dev`

@@ -36,6 +36,9 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 const rows = JSON.parse(fs.readFileSync(${JSON.stringify(inventory)}, 'utf8'));
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+const portFile = ${JSON.stringify(path.join(root, "ports.json"))};
+const portRejected = ${JSON.stringify(path.join(root, "port-rejected"))};
+const portRows = fs.existsSync(portFile) ? JSON.parse(fs.readFileSync(portFile, 'utf8')) : [];
 const rateFile = ${JSON.stringify(path.join(root, "rate-rejected"))};
 const rejections = fs.existsSync(rateFile) ? Number(fs.readFileSync(rateFile, 'utf8')) : 0;
 if (args[0] === 'ls' && process.env.RATE_LIMIT_READ && (rejections < Number(process.env.RATE_LIMIT_READ) || process.env.RATE_LIMIT_READ === 'always')) {
@@ -50,8 +53,14 @@ else if (args[0] === 'create') {
   fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify([{name: args[1], id: 'ownedvm', shell_status: 'READY'}]));
   if (process.env.FAIL_AFTER_CREATE) process.exit(1);
 } else if (args[0] === 'exec') console.log('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKey fixture');
-else if (args[0] === 'ports' && args[1] === 'ls') console.log(JSON.stringify([{destination_port:22, endpoint:'global.prd.ga.run.brev.nvidia.com:27081'}]));
-else if (args[0] === 'ports' && args[1] === 'open') console.log(JSON.stringify({destination_port:Number(args[3]), endpoint:'https://' + args[3] + '-ownedvm.gobrev.dev', allow_public_unauthenticated:true}));
+else if (args[0] === 'ports' && args[1] === 'ls') console.log(JSON.stringify([{destination_port:22, endpoint:'global.prd.ga.run.brev.nvidia.com:27081'}, ...portRows]));
+else if (args[0] === 'ports' && args[1] === 'open') {
+  const mapping = {destination_port:Number(args[3]), endpoint:'https://' + args[3] + '-ownedvm.gobrev.dev', allow_public_unauthenticated:true};
+  const reject = process.env.RATE_LIMIT_PORT_OPEN && !fs.existsSync(portRejected);
+  if (!reject || process.env.RATE_LIMIT_PORT_OPEN === 'after') fs.writeFileSync(portFile, JSON.stringify([...portRows, mapping]));
+  if (reject) { fs.writeFileSync(portRejected, 'rejected'); process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n'); process.exit(1); }
+  console.log(JSON.stringify(mapping));
+}
 else if (args[0] === 'delete' && process.env.REJECT_DELETE && !fs.existsSync(${JSON.stringify(path.join(root, "delete-rejected"))})) {
   fs.writeFileSync(${JSON.stringify(path.join(root, "delete-rejected"))}, 'rejected');
   process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n'); process.exit(1);
@@ -234,3 +243,23 @@ it("refuses a host that accepts commands instead of enforcing the forwarding-onl
   expect(fs.existsSync(path.join(f.state, "startup.sh"))).toBe(false);
   expect(f.run("cleanup").status).toBe(0);
 });
+
+it.each(["before", "after"])(
+  "reconciles a port rate rejection %s acceptance before repeating a write",
+  (acceptance) => {
+    const f = fixture();
+    expect(f.run("prepare", { RATE_LIMIT_PORT_OPEN: acceptance }).status).toBe(0);
+    const calls = fs
+      .readFileSync(f.calls, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as string[]);
+    const firstPortWrites = calls.filter(
+      (args) => args[0] === "ports" && args[1] === "open" && args[3] === "43200",
+    );
+    expect(firstPortWrites).toHaveLength(acceptance === "after" ? 1 : 2);
+    const start = calls.findIndex((args) => args[0] === "ports" && args[1] === "open");
+    expect(calls[start + 1]).toEqual(["ports", "ls", f.name, "--json"]);
+    expect(f.run("cleanup").status).toBe(0);
+  },
+);
