@@ -4362,7 +4362,7 @@ jobs:
       - name: Prepare managed public HTTPS fixtures
         id: public_fixtures
         if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.runtime_provider == 'docker' }}
-        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@d26fe1fd5fafe989b44b860e93d88bb988339a95
         with:
           operation: prepare
           instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-mcp-${{ matrix.agent }}
@@ -4389,7 +4389,7 @@ jobs:
 
       - name: Remove managed public HTTPS fixtures
         if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
-        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@d26fe1fd5fafe989b44b860e93d88bb988339a95
         with:
           operation: cleanup
           instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-mcp-${{ matrix.agent }}
@@ -4563,7 +4563,7 @@ jobs:
       - name: Prepare managed public HTTPS fixtures
         id: public_fixtures
         if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.runtime_provider == 'docker' }}
-        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@d26fe1fd5fafe989b44b860e93d88bb988339a95
         with:
           operation: prepare
           instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-credential
@@ -4594,7 +4594,7 @@ jobs:
 
       - name: Remove managed public HTTPS fixtures
         if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
-        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@d26fe1fd5fafe989b44b860e93d88bb988339a95
         with:
           operation: cleanup
           instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-credential
