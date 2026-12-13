@@ -128,7 +128,11 @@ function runNodeProbeWithLocalServer(
   return spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 10_000 });
 }
 
-function runPythonProbeWithLocalServer(source: string, status = 200): ReturnType<typeof spawnSync> {
+function runPythonProbeWithLocalServer(
+  source: string,
+  status = 200,
+  requireProbeIdentity = false,
+): ReturnType<typeof spawnSync> {
   const script = [
     "from http.server import BaseHTTPRequestHandler, HTTPServer",
     "import threading",
@@ -136,7 +140,9 @@ function runPythonProbeWithLocalServer(source: string, status = 200): ReturnType
     "    def do_POST(self):",
     "        length = int(self.headers.get('Content-Length', '0'))",
     "        self.rfile.read(length)",
-    `        self.send_response(${String(status)})`,
+    requireProbeIdentity
+      ? "        self.send_response(200 if self.headers.get('User-Agent') == 'NemoClaw-MCP-credential-probe/1.0' else 403)"
+      : `        self.send_response(${String(status)})`,
     "        self.send_header('Content-Type', 'application/json')",
     "        self.end_headers()",
     `        self.wfile.write(${JSON.stringify(SECRET_BODY)}.encode())`,
@@ -186,6 +192,20 @@ describe("MCP adapter HTTP probe client", () => {
       expectProbeStatusWithoutBody(
         runPythonProbeWithLocalServer(
           mcpAdapterHttpProbeSource(spec.adapter, pythonProbeRequest()),
+        ),
+        "200",
+      );
+    },
+  );
+
+  it.skipIf(!PYTHON3_AVAILABLE).each(PYTHON_ADAPTERS)(
+    "identifies the $adapter credential probe to endpoints that reject generic urllib clients",
+    (spec) => {
+      expectProbeStatusWithoutBody(
+        runPythonProbeWithLocalServer(
+          mcpAdapterHttpProbeSource(spec.adapter, pythonProbeRequest()),
+          200,
+          true,
         ),
         "200",
       );
