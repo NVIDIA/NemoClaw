@@ -903,7 +903,10 @@ export async function rebuildWithoutMcpHostSecret(
     redactionValues: MCP_BRIDGE_TEST_REDACTION_VALUES,
     captureGatewayLog: true,
     captureOpenClawOwner: artifactPrefix.startsWith("openclaw"),
-    env: buildMcpBridgeExactMainEnv({ envOverlay }),
+    env: {
+      ...buildMcpBridgeExactMainEnv({ envOverlay }),
+      OPENSHELL_GATEWAY: process.env.OPENSHELL_GATEWAY ?? "nemoclaw",
+    },
   }).catch(() => undefined);
   assertExitZero(rebuild, `${artifactPrefix} rebuild without MCP host secret`);
 }
