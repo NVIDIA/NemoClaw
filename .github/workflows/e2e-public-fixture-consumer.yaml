@@ -417,9 +417,14 @@ jobs:
         run: |
           set -euo pipefail
           required=true
-          if [[ "$MANAGED_FIXTURE" == true && -f test/e2e/fixtures/brev-public-tunnel.ts ]] &&
-             ! rg -q 'resolveVerifiedCloudflared|resolveCloudflaredBinary' test/e2e/live/mcp-bridge.test.ts test/e2e/live/openshell-credential-generation-window.test.ts test/e2e/live/mcp-bridge-servers.ts; then
-            required=false
+          if [[ "$MANAGED_FIXTURE" == true && -f test/e2e/fixtures/brev-public-tunnel.ts ]]; then
+            if grep -Eq 'resolveVerifiedCloudflared|resolveCloudflaredBinary' test/e2e/live/mcp-bridge.test.ts test/e2e/live/openshell-credential-generation-window.test.ts test/e2e/live/mcp-bridge-servers.ts; then
+              required=true
+            else
+              inspection_status="$?"
+              [[ "$inspection_status" -eq 1 ]]
+              required=false
+            fi
           fi
           printf 'required=%s\n' "$required" >> "$GITHUB_OUTPUT"
 
@@ -644,9 +649,14 @@ jobs:
         run: |
           set -euo pipefail
           required=true
-          if [[ "$MANAGED_FIXTURE" == true && -f test/e2e/fixtures/brev-public-tunnel.ts ]] &&
-             ! rg -q 'resolveVerifiedCloudflared|resolveCloudflaredBinary' test/e2e/live/mcp-bridge.test.ts test/e2e/live/openshell-credential-generation-window.test.ts test/e2e/live/mcp-bridge-servers.ts; then
-            required=false
+          if [[ "$MANAGED_FIXTURE" == true && -f test/e2e/fixtures/brev-public-tunnel.ts ]]; then
+            if grep -Eq 'resolveVerifiedCloudflared|resolveCloudflaredBinary' test/e2e/live/mcp-bridge.test.ts test/e2e/live/openshell-credential-generation-window.test.ts test/e2e/live/mcp-bridge-servers.ts; then
+              required=true
+            else
+              inspection_status="$?"
+              [[ "$inspection_status" -eq 1 ]]
+              required=false
+            fi
           fi
           printf 'required=%s\n' "$required" >> "$GITHUB_OUTPUT"
 

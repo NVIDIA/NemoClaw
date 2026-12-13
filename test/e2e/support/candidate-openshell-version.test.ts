@@ -260,6 +260,7 @@ function prepareRuntimeFixture(
   const step = workflow.jobs[job].steps.find(
     (step: { name: string }) => step.name === "Install OpenShell CLI",
   );
+  assert.ok(step, "expanded runtime job must install OpenShell CLI");
   return {
     runtime,
     bin,
