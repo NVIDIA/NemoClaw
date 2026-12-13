@@ -375,7 +375,7 @@ Unset the variable to use the default, or set a valid value, then rerun the orig
 The existing sandbox remains unchanged after this preflight refusal.
 
 Legacy OpenClaw sandboxes configured with `nvidia-prod` and no native NVIDIA provider attachment cannot be rebuilt in place.
-Preflight stops before backup or deletion and directs you to run `$$nemoclaw onboard --name <new-sandbox-name>` with NVIDIA Endpoints, verify inference, and transfer reviewed workspace files using the [manual transfer workflow](../state-and-backups/transfer-state-manually) with the original sandbox name for downloads and the new sandbox name for uploads.
+Preflight stops before backup or deletion and directs you to run `$$nemoclaw onboard --name <new-sandbox-name>` with NVIDIA Endpoints, verify inference by confirming `$$nemoclaw <new-sandbox-name> status` reports the NVIDIA Endpoints route healthy and a short agent prompt returns a reply (refer to [Verify the Sandbox Inference Route](../../inference/validate-inference/verify-inference-route)), and transfer reviewed workspace files using the [manual transfer workflow](../state-and-backups/transfer-state-manually) with the original sandbox name for downloads and the new sandbox name for uploads.
 Keep the original sandbox and any backups until you verify the replacement sandbox.
 
 </AgentOnly>
