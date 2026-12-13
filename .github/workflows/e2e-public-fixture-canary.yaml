@@ -43,7 +43,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.artifact_id }}
           path: ${{ runner.temp }}/nemoclaw-public-fixtures
-      - uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@402e969ad65e76746479a17d676f0f145a7a4693
+      - uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@1e92603a84989548f404be9d03769592e453b1ee
         with:
           key: ${{ secrets.PUBLIC_FIXTURE_SESSION_KEY }}
           lane: mcp-openclaw
