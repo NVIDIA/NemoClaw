@@ -31,6 +31,7 @@ pub use nemoclaw_test_fixtures::{openshell, tofu};
 
 mod chart;
 mod failures;
+mod gateway_recovery;
 mod kubernetes_lifecycle;
 mod sandbox;
 

@@ -267,7 +267,7 @@ mod tests {
                 "an image by tag",
                 edited(
                     "/images/gateway",
-                    json!("quay.io/ai-openshell/gateway:0.1.10"),
+                    json!("quay.io/ai-openshell/gateway:0.1.12"),
                 ),
                 json!([hermes]),
             ),

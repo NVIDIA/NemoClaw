@@ -94,3 +94,44 @@ fn a_cluster_service_endpoint_reads_no_catalog_while_https_and_private_addresses
         );
     }
 }
+
+#[test]
+fn endpoint_request_validation_matches_secret_ref_schema_rules() {
+    use nemoclaw_sdk::{config::SecretRef, inference_discovery::EndpointRequest};
+    let schema = nemoclaw_sdk::config::schema::input_schema_ref();
+    let secret_ref_schema = serde_json::json!({
+        "$schema": schema["$schema"],
+        "$defs": schema["$defs"],
+        "$ref": "#/$defs/SecretRef",
+    });
+    let validator = jsonschema::validator_for(&secret_ref_schema).unwrap();
+    let max_len = "A".repeat(128);
+    let too_long = "A".repeat(129);
+    for candidate in [
+        "API_KEY",
+        "_TOKEN_1",
+        max_len.as_str(),
+        "",
+        "api_key",
+        "not a credential name",
+        too_long.as_str(),
+        "NEMOCLAW_KUBERNETES_STATE",
+        "NEMOCLAW_MANAGED_K8S_TOKEN",
+        "HELM_DRIVER",
+        "KUBE_TOKEN",
+        "KUBERNETES_SERVICE_HOST",
+    ] {
+        let request = EndpointRequest {
+            endpoint: "https://inference.example.com/v1".into(),
+            api: InferenceApi::OpenaiCompletions,
+            credential_env: Some(candidate.into()),
+        };
+        let schema_ok = validator.is_valid(
+            &serde_json::to_value(SecretRef {
+                env: candidate.into(),
+            })
+            .unwrap(),
+        );
+        assert_eq!(request.validate().is_ok(), schema_ok, "{candidate}");
+    }
+}

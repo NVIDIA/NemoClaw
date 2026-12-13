@@ -218,7 +218,9 @@ The runner renders each such document's compiled graph with `nemoclaw_sdk::proje
 `rendered::written_projects_configure_what_their_graphs_configure` checks that each project configures what its graph configures, with the project's variables and locals in the JSON syntax: OpenTofu reads both through a plan whose target names nothing, so it reads no data source and configures no provider, and their configurations must match.
 
 Before compiling a document, the runner points its gateway, any engine it names, and its inference endpoints at the fixtures; a managed Kubernetes gateway keeps its endpoint, because its plan-only scenarios mock Helm and reach no cluster or gateway.
-An external gateway loses its credential and TLS, because the fixture gateway serves plaintext gRPC.
+The fixture gateway also listens with TLS, presenting a certificate for `127.0.0.1` from a CA of its own, and accepts a client certificate from that CA without requiring one, as OpenShell does when it authenticates bearer tokens; both listeners serve the same state.
+An external gateway that names `tls` gets the TLS listener, and the runner gives the variables its `tls` names the paths of that CA, client certificate, and key; one without `tls` relies on a publicly trusted CA, which no fixture can present, so it gets the plaintext listener.
+When the document names a `credential`, the gateway refuses every call whose `authorization` header lacks that credential's fixture value as a bearer token.
 A sandbox described by image metadata runs the fixture image, which the runner's metadata bundle describes.
 The runner supplies a fixture value for each credential a document names and for each `credential_env = "NAME"` line in the test file.
 
@@ -274,9 +276,9 @@ Each scenario runs the real OpenShell, Fabric, and host providers, plus the vLLM
 
 | Scenario | Checks |
 |---|---|
-| `docker-openclaw-nvidia` | The live hosted document: two OpenClaw agents on NVIDIA hosted inference. Covers gateway storage on the fake engine, the mocked gateway container and sandbox image read by ID, and the shared registration with the fixture credential. Also checks each sandbox's binding and policy, and each agent started through `ExecSandbox` with its compiled configuration. |
+| `docker-openclaw-nvidia` | Two OpenClaw agents on NVIDIA hosted inference. Covers gateway storage on the fake engine, the mocked gateway container and sandbox image read by ID, and the shared registration with the fixture credential. Also checks each sandbox's binding and policy, and each agent started through `ExecSandbox` with its compiled configuration. |
 | `podman-openclaw-nvidia` | An OpenClaw agent on NVIDIA hosted inference behind a managed Podman gateway, whose container the test overrides. Covers gateway storage on the fake engine, which reports itself as Podman, the gateway's Podman driver, the sandbox image read by ID, and the agent started in its sandbox with its compiled configuration. |
-| `docker-openclaw-vllm` | The live local document: an unauthenticated vLLM service with an isolated OpenClaw sandbox. There is only a data volume and no credential storage, and readiness reads the status file and no key. The registration has no credential, and the agent has its model and address. |
+| `docker-openclaw-vllm` | An unauthenticated vLLM service with an isolated OpenClaw sandbox. There is only a data volume and no credential storage, and readiness reads the status file and no key. The registration has no credential, and the agent has its model and address. |
 | `docker-openclaw-vllm-bearer` | A vLLM service with bearer authentication. The credential storage is created on the engine and mounted by the container, and readiness reads the status file and the generated key. The registration holds that key under the sandbox's name for it, and the agent gets its model, address, and key name. |
 | `docker-openclaw-ollama` | A managed Ollama service. The container's Docker inputs come from the Ollama runtime launch, the runtime image is found on the engine, and readiness comes from the container's status file. The registration is at the service address without a credential, the sandbox's policy allows that address, and the agent gets its model and address. |
 | `docker-hosted-ollama-two-agents` | An OpenClaw agent on hosted inference and a Hermes agent on Ollama. There are two registrations, and each sandbox is bound to and may reach only its own provider. Each agent starts once in its own sandbox with its own harness and configuration. |
@@ -297,7 +299,7 @@ Each scenario runs the real OpenShell, Fabric, and host providers, plus the vLLM
 In every scenario except the authored examples and the Ollama proxy, whose readiness lists the model, the inference upstream receives no request.
 The scenarios do not invoke agents or perform inference; the live E2E suites do.
 The vLLM and Ollama runtimes are represented by declared containers and files, not run.
-The OpenShift scenario does not exercise gateway TLS or bearer credentials.
+The external scenarios reach the gateway with the TLS and bearer token their documents name, as the [live kind case](live-tests.md#kubernetes-gateway-without-the-helm-cli) `kind-kubernetes-external` does against the pinned chart.
 
 ### Helm Release Recovery
 

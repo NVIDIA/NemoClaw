@@ -38,12 +38,13 @@ nemoclaw-openshell = { path = "../nemoclaw-openshell" }
 nemoclaw-fabric = { path = "../nemoclaw-fabric", default-features = false }
 # Only the endpoint policy and retained identity types, without the engine client.
 nemoclaw-docker = { path = "../nemoclaw-docker", default-features = false }
+# Only the request and observation types and EngineProbe, without the engine or HTTP clients.
+nemoclaw-discovery = { path = "../nemoclaw-discovery", default-features = false }
 nemoclaw-runtime = { path = "../nemoclaw-runtime", default-features = false }
 nemo-fabric-core = { git = "https://github.com/NVIDIA/NeMo-Fabric", rev = "1b200fa125a43168538a234be079c8510d75ccfb" }
 futures-util.workspace = true
 jsonschema.workspace = true
 strsim.workspace = true
-reqwest.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -3,6 +3,10 @@
 # Every bundle and test executable that CI runs builds here, once per run: the
 # plan selects a suite, and the live workflows run from this run's artifacts.
 name: CI / Bundle
+# The Slack scorecard reads the title to route full and opted-in selective runs.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'branch' && format('CI / Bundle ({0}){1}', inputs.suite,
+      inputs.suite != 'ci' && inputs.post_to_slack && ' [Slack preview]' || '') || '' }}
 on:
   # A version tag's run builds bundles that report the tag as their version,
   # which Release / Stage attaches to the tag's release. copy-pr-bot's
@@ -20,6 +24,10 @@ on:
         type: choice
         options: [ci, brev, hcl]
         default: ci
+      post_to_slack:
+        description: Send a Slack preview for a selective Brev or HCL run.
+        type: boolean
+        default: false
       hcl-target:
         description: With hcl, the hardware target; Station and Spark require a prepared Colossus runner.
         type: choice

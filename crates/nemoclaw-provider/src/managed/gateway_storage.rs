@@ -5,7 +5,7 @@
 mod tests;
 
 use super::{
-    GATEWAY_KIND, Spec,
+    GATEWAY_DATA_PATH, GATEWAY_KIND, Spec,
     keys::CREDENTIAL_KEY_PATH,
     observation::{verify_labels, verify_network, verify_volume},
 };
@@ -130,12 +130,8 @@ impl Engine {
                 .map_err(foreign(format!("network {}", spec.network())))?;
         }
         if let Some(helper) = &helper {
-            verify_initializer(
-                spec,
-                helper,
-                volume.as_ref().map(|volume| volume.mountpoint.as_str()),
-            )
-            .map_err(foreign(format!("container {}-initialize", spec.name)))?;
+            verify_initializer(spec, helper, volume.is_some().then_some(GATEWAY_DATA_PATH))
+                .map_err(foreign(format!("container {}-initialize", spec.name)))?;
         }
         let missing = volume.is_none() || network.is_none() || helper.is_none();
         if missing && !id.is_empty() {
@@ -173,10 +169,7 @@ impl Engine {
                 )?;
             }
         }
-        let data_path = &volume
-            .as_ref()
-            .ok_or(ObservationError::Incomplete)?
-            .mountpoint;
+        let data_path = GATEWAY_DATA_PATH;
         let created = helper
             .as_ref()
             .and_then(|helper| helper.state.as_ref())
@@ -236,7 +229,7 @@ impl Engine {
         if !id.is_empty() && id != actual {
             return Err(ObservationError::BindingMismatch.into());
         }
-        Ok(Some((actual, volume.mountpoint)))
+        Ok(Some((actual, GATEWAY_DATA_PATH.into())))
     }
     async fn credential_key(
         &self,

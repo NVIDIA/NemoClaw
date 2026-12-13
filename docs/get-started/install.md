@@ -5,7 +5,7 @@
 
 Install a verified [v0.1.0 release bundle](https://github.com/NVIDIA/NemoClaw/releases/tag/v0.1.0) on the machine that runs the CLI.
 On Windows, the native x64 bundle is separate from the first-reply path: [prepare WSL2](prerequisites.md#preparing-windows-with-wsl2) and install the Linux bundle inside Ubuntu for the tutorial.
-OpenShell 0.1.10 does not provide a native Windows CLI.
+OpenShell 0.1.12 does not provide a native Windows CLI.
 
 <!-- GitHub ignores the Fern tab and anchor components. Each Anchor and linked tab has a matching <a name> beside it for GitHub and the docs link check. Link to tab content as install.md?language=LANGUAGE#anchor: Fern selects the tab from the query, and GitHub needs the file name. -->
 <!-- Keep these anchors for links that predate the tabs. -->
