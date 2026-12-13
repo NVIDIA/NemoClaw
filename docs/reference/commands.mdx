@@ -2274,6 +2274,10 @@ If `openclaw doctor --fix` removes required group access, `doctor` reports a `Co
 Pass `--fix` to restore the permissions selected by the existing guard without rebuilding.
 Restarting the sandbox repairs the same drift when the config tree passes its safety checks.
 
+For a registered OpenClaw sandbox using a managed Muse/vLLM profile (`vllm.dgx-spark-gb10.single.muse-glimmer-30b-nvfp4-w4a4` or `vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4`) with recorded `direct` tool disclosure, `doctor` reports an `Inference` warning labeled `Muse tool disclosure`.
+The warning notes that direct disclosure can leave too little response budget on that 32K profile and suggests running `$$nemoclaw <name> rebuild --tool-disclosure progressive`, which recreates the sandbox.
+`doctor --fix` does not apply that rebuild automatically, and the warning does not make `doctor` exit nonzero.
+
 ```bash
 $$nemoclaw my-assistant doctor [--json | --fix]
 ```

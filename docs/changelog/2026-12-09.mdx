@@ -5,7 +5,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## v0.0.148
 
-NemoClaw v0.0.148 restores registry loading for sandboxes whose Microsoft Teams channel was added before OpenClaw 2026.10.5.
+NemoClaw v0.0.148 improves OpenClaw and Hermes backup and upgrade recovery, fixes WSL configuration export and OpenClaw tool retention, and updates Hermes runtime and Switchyard startup reliability.
 
 ### Onboarding and Recovery
 
@@ -13,3 +13,45 @@ NemoClaw v0.0.148 restores registry loading for sandboxes whose Microsoft Teams 
   A later registry save writes the converted receipt and matching digest to disk; reading the registry does not modify stored receipts on its own.
   Malformed, noncanonical, digest-mismatched, or otherwise unsupported stored profiles remain rejected.
   Related change: [PR #15200](https://github.com/NVIDIA/NemoClaw/pull/15200).
+- Rebuilding or upgrading a legacy OpenClaw sandbox configured with `nvidia-prod` and no native NVIDIA provider attachment now stops before backup or deletion and directs you to onboard a new sandbox and transfer reviewed workspace files manually.
+  Retained-backup recovery refusals explain when Docker runtime-ownership evidence is missing or inconsistent and name the preserved backup directory.
+  Related change: [PR #15182](https://github.com/NVIDIA/NemoClaw/pull/15182).
+- Managed-image OpenClaw upgrades and rebuilds stage the one-shot backup-quiesce marker before releasing the managed startup hold.
+  The replacement container remains healthy through registration until state restoration and post-upgrade Doctor complete.
+  Related change: [PR #15230](https://github.com/NVIDIA/NemoClaw/pull/15230).
+- Onboarding no longer reports `Sandbox reported Ready` or `reached Ready` when `openshell sandbox create` fails or cannot confirm one durable sandbox identity.
+  Unconfirmed-create errors and retained-recovery records include nonzero OpenShell create exit codes.
+  Related change: [PR #15193](https://github.com/NVIDIA/NemoClaw/pull/15193).
+
+### Backup and Restore
+
+- Hermes native-state backups exclude the top-level `/sandbox/.cache` directory, and Hermes restores discard archived top-level `.cache` copies while preserving the replacement sandbox's `.cache` directory.
+  `workspace/.cache` paths remain archived and credential-scanned fail-closed.
+  Related change: [PR #15253](https://github.com/NVIDIA/NemoClaw/pull/15253).
+- OpenClaw native-state backups exclude obsolete `./.openclaw/plugin-runtime-deps` and `./.openclaw-data/plugin-runtime-deps` caches from pre-2026.5.2 sandboxes, and restores discard retired copies from older archives while keeping workspace paths scanned fail-closed.
+  Related change: [PR #15197](https://github.com/NVIDIA/NemoClaw/pull/15197).
+- Native-state backup refusals report the matched credential scan rule or inspection category without exposing matched bytes.
+  When a flagged path is inside a recognized third-party dependency tree (`.hermes/lazy-packages`, `site-packages`, `node_modules`, `.venv`, or `venv`), the error prints remove-and-reinstall guidance while preserving fail-closed scanning.
+  Related change: [PR #15231](https://github.com/NVIDIA/NemoClaw/pull/15231).
+
+### OpenClaw and Hermes Runtime
+
+- When `tools.web.search.enabled` is `false`, OpenClaw operational prompts using non-search verbs retain their tools instead of blocking all tools for the turn.
+  Explicit web-search, external-host, live-information, and published-documentation prompts continue to withhold tools.
+  Related change: [PR #15220](https://github.com/NVIDIA/NemoClaw/pull/15220).
+- OpenClaw sandboxes onboarded on WSL2 export cleanly with `nemoclaw config export` without failing dashboard-bind drift or startup-profile checks.
+  Related change: [PR #15183](https://github.com/NVIDIA/NemoClaw/pull/15183).
+- `nemoclaw <sandbox> doctor` prints a `Muse tool disclosure` warning when a registered OpenClaw sandbox uses a managed Muse/vLLM profile with recorded `direct` tool disclosure and suggests rebuilding with `--tool-disclosure progressive`.
+  `doctor --fix` does not apply that rebuild automatically.
+  Related change: [PR #15138](https://github.com/NVIDIA/NemoClaw/pull/15138).
+- Hermes runtime processes receive a private writable `SQLITE_TMPDIR` at `/sandbox/.hermes/tmp`, and the Hermes base image updates patched Python, npm, and Debian `libc6`/`libc-bin` (`2.41-12+deb13u6`) dependencies while retaining Hermes 0.21.3.
+  Related changes: [PR #15215](https://github.com/NVIDIA/NemoClaw/pull/15215), [PR #15229](https://github.com/NVIDIA/NemoClaw/pull/15229), and [PR #15283](https://github.com/NVIDIA/NemoClaw/pull/15283).
+- Hermes permits read-only startup access to `/opt/nemoclaw-hermes-config` for Switchyard preflight and sets an 8,192-token output limit on generated Switchyard classifier judges.
+  Supervised adaptive qualification remains tracked in [issue #13866](https://github.com/NVIDIA/NemoClaw/issues/13866).
+  Related changes: [PR #15107](https://github.com/NVIDIA/NemoClaw/pull/15107) and [PR #15142](https://github.com/NVIDIA/NemoClaw/pull/15142).
+- Runtime file updates enforce guarded publication, restrict blueprint profiles to supported inference credential variables, and write OpenClaw and Hermes session exports as private regular files.
+  Related change: [PR #15141](https://github.com/NVIDIA/NemoClaw/pull/15141).
+- `nemoclaw tunnel start` now fails with a bounded, sanitized diagnostic when a quick-tunnel `cloudflared` process exits early or does not publish a usable `*.trycloudflare.com` URL within the 15-second startup budget instead of exiting zero without a public URL.
+  Related change: [PR #15287](https://github.com/NVIDIA/NemoClaw/pull/15287).
+- WSL onboarding falls back to `tasklist.exe` and `netstat.exe -ano` to detect loopback-only Windows-host Ollama listeners when PowerShell `Get-NetTCPConnection` fails or returns empty output, launches Windows interop helpers from `/`, and reports the failing route-protection control on readiness timeouts and model-discovery errors.
+  Related change: [PR #15286](https://github.com/NVIDIA/NemoClaw/pull/15286).
