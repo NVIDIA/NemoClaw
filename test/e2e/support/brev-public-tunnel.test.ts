@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { REPO_ROOT } from "../fixtures/paths.ts";
+import { testTimeoutOptions } from "../../helpers/timeouts.ts";
 import fs from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -41,6 +45,31 @@ function configuration() {
   const file = path.join(root, "config.json");
   fs.writeFileSync(file, JSON.stringify(config));
   return { config, file };
+}
+
+async function expectResponsePrefix(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  expected: string,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      (async () => {
+        let received = Buffer.alloc(0);
+        while (received.length < Buffer.byteLength(expected)) {
+          const chunk = await reader.read();
+          expect(chunk.done).toBe(false);
+          received = Buffer.concat([received, chunk.value!]);
+        }
+        expect(received.toString()).toBe(expected);
+      })(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(new Error("relay buffered the response prefix")), 2_000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 describe("managed public fixtures", () => {
@@ -179,7 +208,7 @@ describe("managed public fixtures", () => {
             "StrictHostKeyChecking=yes",
             "IdentitiesOnly=yes",
             "ExitOnForwardFailure=yes",
-            `UserKnownHostsFile=${config.knownHostsFile}`,
+            `UserKnownHostsFile="${config.knownHostsFile}"`,
           ]),
         );
         const forwarding = tunnel?.args[tunnel.args.indexOf("-R") + 1];
@@ -194,21 +223,12 @@ describe("managed public fixtures", () => {
         });
         expect(response.status).toBe(200);
         const reader = response.body!.getReader();
-        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          const first = await Promise.race([
-            reader.read(),
-            new Promise<never>((_resolve, reject) => {
-              timer = setTimeout(() => reject(new Error("relay buffered the first event")), 2_000);
-            }),
-          ]);
-          expect(first.done).toBe(false);
-          expect(Buffer.from(first.value!).toString()).toBe("data: first\n\n");
+          await expectResponsePrefix(reader, "data: first\n\n");
           finish!();
           reader.releaseLock();
           expect(await readStreamText(response.body!)).toBe("data: second\n\n");
         } finally {
-          clearTimeout(timer);
           reader.releaseLock();
         }
         expect(seen).toEqual([
@@ -325,9 +345,7 @@ describe("managed public fixtures", () => {
       const localPort = tunnel!.args[tunnel!.args.indexOf("-R") + 1].split(":").at(-1);
       const response = await fetch(`http://127.0.0.1:${localPort}/mcp`);
       const reader = response.body!.getReader();
-      const first = await reader.read();
-      expect(new TextDecoder().decode(first.value)).toBe("partial response");
-      expect(first.done).toBe(false);
+      await expectResponsePrefix(reader, "partial response");
       interrupt!();
       await expect(reader.read()).rejects.toThrow();
     } finally {
@@ -336,3 +354,124 @@ describe("managed public fixtures", () => {
     }
   });
 });
+
+it.each(["http", "https"] as const)(
+  "keeps a %s origin off the process-wide environment proxy",
+  async (protocol) => {
+    const { file } = configuration();
+    let proxyRequests = 0;
+    const ambient = http.createServer((_request, response) => {
+      proxyRequests += 1;
+      response.writeHead(503).end();
+    });
+    const proxyPort = await listenServer(ambient, 0, "127.0.0.1");
+    const script = `
+import http from 'node:http';
+import https from 'node:https';
+import {prepareBrevPublicTunnel} from './test/e2e/fixtures/brev-public-tunnel.ts';
+import {CleanupRegistry} from './test/e2e/fixtures/cleanup.ts';
+import {listenServer} from './test/e2e/fixtures/http-protocol.ts';
+import {createMcpFixtureTls} from './test/e2e/fixtures/mcp-fixture-tls.ts';
+const tls = createMcpFixtureTls();
+const handler = (request,response) => response.writeHead(request.headers.authorization === 'synthetic-origin' ? 200 : 401).end('origin accepted');
+const protocol = process.env.ORIGIN_PROTOCOL;
+const origin = protocol === 'https' ? https.createServer(tls.tls,handler) : http.createServer(handler);
+const port = await listenServer(origin,0,'127.0.0.1');
+const cleanup = new CleanupRegistry();
+try {
+ const tunnel = await prepareBrevPublicTunnel({cleanup,serverPort:port,originProtocol:protocol,originTls:{ca:tls.tls.cert},configFile:process.env.FIXTURE_CONFIG_FILE});
+ const target = Number(tunnel.args[tunnel.args.indexOf('-R')+1].split(':').at(-1));
+ const agent = new http.Agent();
+ try {
+  await new Promise((resolve,reject) => {
+   const request = http.get({host:'127.0.0.1',port:target,path:'/mcp',headers:{authorization:'synthetic-origin'},agent},response => {
+    let body='';response.on('data',chunk=>body+=chunk);response.on('end',()=>response.statusCode===200 && body==='origin accepted' ? resolve() : reject(new Error('origin forwarding failed')));
+   });request.on('error',reject);
+  });
+ } finally {agent.destroy();}
+ process.stdout.write('origin forwarding passed');
+} finally {
+ const result = await cleanup.runAll();
+ await new Promise(resolve=>origin.close(resolve));tls.close();
+ if(result.failures.length) throw new Error('relay cleanup failed');
+}
+`;
+    try {
+      const result = await promisify(execFile)(
+        process.execPath,
+        ["--input-type=module", "--eval", script],
+        {
+          cwd: REPO_ROOT,
+          timeout: 5_000,
+          env: {
+            ...process.env,
+            NODE_USE_ENV_PROXY: "1",
+            HTTP_PROXY: `http://127.0.0.1:${proxyPort}`,
+            HTTPS_PROXY: `http://127.0.0.1:${proxyPort}`,
+            NO_PROXY: "",
+            http_proxy: "",
+            https_proxy: "",
+            no_proxy: "",
+            FIXTURE_CONFIG_FILE: file,
+            ORIGIN_PROTOCOL: protocol,
+          },
+        },
+      );
+      expect(result.stdout).toBe("origin forwarding passed");
+      expect(proxyRequests).toBe(0);
+    } finally {
+      ambient.closeAllConnections();
+      await new Promise<void>((resolve) => ambient.close(() => resolve()));
+    }
+  },
+);
+
+it(
+  "rejects an SSH child that exits during the final successful readiness probe",
+  testTimeoutOptions(15_000),
+  async () => {
+    const { file } = configuration();
+    const root = path.dirname(file);
+    fs.writeFileSync(
+      path.join(root, "ssh"),
+      `#!/usr/bin/env node
+const fs = require('node:fs');const path = require('node:path');
+fs.writeFileSync(path.join(__dirname,'ssh.pid'), String(process.pid));
+process.on('SIGTERM',()=>process.exit(17));setInterval(()=>{},1000);
+`,
+      { mode: 0o755 },
+    );
+    fs.writeFileSync(
+      path.join(root, "curl"),
+      `#!/usr/bin/env node
+const fs = require('node:fs');const path = require('node:path');
+const file=path.join(__dirname,'probes');const count=fs.existsSync(file)?Number(fs.readFileSync(file))+1:1;fs.writeFileSync(file,String(count));
+(async()=>{if(count%3===0){const pid=Number(fs.readFileSync(path.join(__dirname,'ssh.pid')));process.kill(pid,'SIGTERM');
+for(let i=0;i<100;i++){try{process.kill(pid,0);}catch{break;}await new Promise(resolve=>setTimeout(resolve,10));}}
+process.stdout.write('405');})();
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
+    vi.stubEnv("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG", file);
+    const cleanup = new CleanupRegistry();
+    const progress = startTestProgress("final readiness exit", ["prepare", "release"], {
+      logLine: () => {},
+    });
+    try {
+      await expect(
+        startPublicMcpHttpsTunnel({
+          cleanup,
+          progress,
+          label: "final readiness exit",
+          server: { port: 1234, close: async () => {} },
+          originProtocol: "http",
+        }),
+      ).rejects.toThrow("SSH forwarding client exited before readiness");
+      expect(Number(fs.readFileSync(path.join(root, "probes"), "utf8"))).toBe(9);
+    } finally {
+      expect((await cleanup.runAll()).failures).toEqual([]);
+      progress.stop();
+    }
+  },
+);

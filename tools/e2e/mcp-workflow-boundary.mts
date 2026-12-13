@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
 import {
   validateBrevPublicFixtureJob,
@@ -1153,7 +1154,9 @@ export function validateMcpOpenShellWorkflowBoundary(
 ): string[] {
   const errors: string[] = [];
   const workflowText = fs.readFileSync(workflowPath, "utf8");
-  const workflow = asRecord(YAML.parse(workflowText));
+  const expanded = expandPublicFixtureConsumers(YAML.parse(workflowText));
+  errors.push(...expanded.errors);
+  const workflow = asRecord(expanded.workflow);
   const jobs = asRecord(workflow.jobs);
   const canonicalDockerAuth = namedStep(asRecord(jobs.live), "Authenticate to Docker Hub");
   const inputs = asRecord(asRecord(asRecord(workflow.on).workflow_dispatch).inputs);

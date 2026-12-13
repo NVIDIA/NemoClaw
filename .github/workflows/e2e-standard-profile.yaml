@@ -133,7 +133,7 @@ on:
         required: true
         type: boolean
     secrets:
-      PUBLIC_FIXTURE_KEY_ANTHROPIC:
+      PUBLIC_FIXTURE_SESSION_KEY:
         required: false
       DOCKERHUB_USERNAME:
         required: false
@@ -449,7 +449,7 @@ jobs:
         run: |
           [[ "$RUNNER_ENVIRONMENT" == github-hosted ]] || { echo "Fixture unsealing requires a fresh GitHub-hosted runner" >&2; exit 1; }
           if [[ "$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
-            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from prepare-public-fixtures." >&2
+            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from provision-public-fixtures." >&2
             exit 1
           fi
 
@@ -465,7 +465,7 @@ jobs:
         if: ${{ steps.public_fixtures.outcome == 'success' }}
         uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@402e969ad65e76746479a17d676f0f145a7a4693
         with:
-          key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC || '' }}
+          key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_SESSION_KEY || '' }}
           lane: anthropic
           instance-attempt: ${{ inputs.public_fixture_attempt }}
 

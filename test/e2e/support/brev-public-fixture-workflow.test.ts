@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "../../../tools/e2e/public-fixture-consumer-workflow.mts";
 import { execFileSync, spawnSync } from "node:child_process";
 import { runInNewContext } from "node:vm";
 import { validateE2eOperationsWorkflow } from "../../../tools/e2e/operations-workflow-boundary.mts";
@@ -17,7 +18,7 @@ import { REPO_ROOT } from "../fixtures/paths.ts";
 
 const load = (name: string) =>
   YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github/workflows", name), "utf8"));
-const canonical = load("e2e.yaml");
+const canonical = expandPublicFixtureConsumers(load("e2e.yaml")).workflow;
 const profile = load("e2e-standard-profile.yaml");
 const controller = load("e2e-public-fixtures.yaml");
 const scenarios = [
@@ -466,7 +467,13 @@ it.each([403, 200])(
           },
         },
       );
-      expect(result.status).not.toBe(0);
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(
+        status === 403
+          ? "Cannot verify public fixture capability of comparison source"
+          : "Invalid public fixture capability response",
+      );
       expect(fs.existsSync(output)).toBe(false);
       expect(result.stdout + result.stderr).not.toContain("PRIVATE_CAPABILITY_RESPONSE");
       expect(result.stdout + result.stderr).not.toContain("READ_ONLY_TOKEN");
@@ -597,4 +604,164 @@ timeout() { record_tool timeout; shift 2; "$@"; }
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
+});
+
+it("accepts isolated consumer workflows with only their run-specific fixture key", () => {
+  expect(expandPublicFixtureConsumers(load("e2e.yaml")).errors).toEqual([]);
+});
+it("rejects a reusable ownership key passed to a candidate workflow", () => {
+  const changed = load("e2e.yaml");
+  changed.jobs["mcp-bridge"].secrets.PUBLIC_FIXTURE_SESSION_KEY =
+    "${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}";
+  expect(expandPublicFixtureConsumers(changed).errors).toContain(
+    "mcp-bridge must pass only its selected run-specific fixture key",
+  );
+});
+it("rejects session keys in aggregate dependency context", () => {
+  const changed = load("e2e.yaml");
+  changed.jobs.scorecard.needs = [...changed.jobs.scorecard.needs, "provision-public-fixtures"];
+  expect(expandPublicFixtureConsumers(changed).errors).toContain(
+    "scorecard must not receive public fixture session outputs",
+  );
+});
+it("rejects a status projection that forwards session keys", () => {
+  const changed = load("e2e.yaml");
+  changed.jobs["prepare-public-fixtures"].outputs.session_key =
+    "${{ needs.provision-public-fixtures.outputs.session_credential }}";
+  expect(expandPublicFixtureConsumers(changed).errors).toContain(
+    "fixture result projection must exclude session keys and candidate execution",
+  );
+});
+it("rejects reusable ownership secrets inside a candidate runner", () => {
+  const consumer = load("e2e-public-fixture-consumer.yaml");
+  consumer.jobs.mcp.env.ROOT_KEY = "${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}";
+  expect(expandPublicFixtureConsumers(load("e2e.yaml"), consumer).errors).toContain(
+    "fixture consumers must exclude reusable ownership keys and caller dependency context",
+  );
+});
+it("rejects omitted global provenance in an extracted consumer", () => {
+  const consumer = load("e2e-public-fixture-consumer.yaml");
+  delete consumer.env.NEMOCLAW_E2E_EXPECTED_SHA;
+  expect(expandPublicFixtureConsumers(load("e2e.yaml"), consumer).errors).toContain(
+    "fixture consumer workflow must preserve its reviewed global execution context",
+  );
+});
+
+it.each([
+  ["empty", (file: string) => fs.writeFileSync(file, "")],
+  ["malformed", (file: string) => fs.writeFileSync(file, "{")],
+  ["foreign", (file: string) => fs.writeFileSync(file, '{"name":"foreign","requested":true}')],
+  ["missing", (file: string) => fs.rmSync(file, { force: true })],
+] as const)(
+  "recovers %s per-lane state without suppressing a valid sibling",
+  async (_label, prepareOther) => {
+    const { publicFixtureName } =
+      await import("../../../tools/e2e/brev-public-fixture-ownership.mts");
+    const { randomBytes } = await import("node:crypto");
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-per-lane-recovery-"));
+    const keys = [randomBytes(32).toString("hex"), randomBytes(32).toString("hex")];
+    try {
+      fs.mkdirSync(path.join(directory, "nemoclaw-public-fixtures/mcp-openclaw"), {
+        recursive: true,
+      });
+      fs.mkdirSync(path.join(directory, "nemoclaw-public-fixtures/mcp-hermes"), {
+        recursive: true,
+      });
+      const ownerFile = path.join(
+        directory,
+        "nemoclaw-public-fixtures/mcp-openclaw/ownership.json",
+      );
+      const owner = JSON.stringify({
+        name: publicFixtureName("123", "2", "mcp-openclaw", keys[0]),
+        requested: true,
+        id: "owned-openclaw",
+      });
+      fs.writeFileSync(ownerFile, owner);
+      const otherFile = path.join(directory, "nemoclaw-public-fixtures/mcp-hermes/ownership.json");
+      prepareOther(otherFile);
+      const step = controller.jobs.control.steps.find(
+        (step: { id?: string }) => step.id === "ownership",
+      );
+      const result = spawnSync(
+        "bash",
+        ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run],
+        {
+          cwd: REPO_ROOT,
+          encoding: "utf8",
+          timeout: 5_000,
+          env: {
+            PATH: process.env.PATH,
+            LANES: '["mcp-openclaw","mcp-hermes"]',
+            OPERATION: "cleanup",
+            HAS_STATE: "true",
+            INSTANCE_ATTEMPT: "2",
+            GITHUB_RUN_ID: "123",
+            RUNNER_TEMP: directory,
+            GITHUB_OUTPUT: path.join(directory, "output"),
+            PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: keys[0],
+            PUBLIC_FIXTURE_KEY_MCP_HERMES: keys[1],
+          },
+        },
+      );
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(0);
+      expect(fs.readFileSync(ownerFile, "utf8")).toBe(owner);
+      expect(JSON.parse(fs.readFileSync(otherFile, "utf8"))).toEqual({
+        name: publicFixtureName("123", "2", "mcp-hermes", keys[1]),
+        requested: true,
+      });
+      expect(fs.readFileSync(path.join(directory, "output"), "utf8")).toContain(
+        "mcp_openclaw_name=",
+      );
+      expect(fs.readFileSync(path.join(directory, "output"), "utf8")).toContain("mcp_hermes_name=");
+      expect(result.stdout + result.stderr).not.toContain(keys[0]);
+      expect(result.stdout + result.stderr).not.toContain(keys[1]);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+it("requires cleanup failure propagation after a failed artifact download", () => {
+  const changed = structuredClone(controller);
+  changed.jobs.control.steps.find((step: { id?: string }) => step.id === "restore")[
+    "continue-on-error"
+  ] = false;
+  expect(validateBrevPublicFixtureWorkflow(canonical, changed)).toContain(
+    "fixture cleanup must restore immutable preparation state by its trusted artifact ID",
+  );
+  const receipt = structuredClone(controller);
+  receipt.jobs.control.steps.find(
+    (step: { name?: string }) => step.name === "Verify every selected fixture absence receipt",
+  )["continue-on-error"] = true;
+  expect(validateBrevPublicFixtureWorkflow(canonical, receipt)).toContain(
+    "fixture cleanup must verify every selected ownership and absence receipt",
+  );
+});
+it("accepts a hosted canary that holds no repository fixture secrets", async () => {
+  const { validatePublicFixtureKeyCanary } =
+    await import("../../../tools/e2e/public-fixture-consumer-workflow.mts");
+  const parent = load("public-fixture-key-canary.yaml");
+  const child = load("e2e-public-fixture-canary.yaml");
+  expect(validatePublicFixtureKeyCanary(parent, child)).toEqual([]);
+  parent.jobs.consumer.secrets.PUBLIC_FIXTURE_SESSION_KEY =
+    "${{ needs.prepare.outputs.ownership_key }}";
+  expect(validatePublicFixtureKeyCanary(parent, child)).toContain(
+    "fixture canary must pass only its selected synthetic session key",
+  );
+});
+it("refuses to inspect a contributor host as a GitHub canary", () => {
+  const result = spawnSync(
+    "python3",
+    [path.join(REPO_ROOT, "tools/e2e/public-fixture-key-canary.py")],
+    {
+      encoding: "utf8",
+      timeout: 5_000,
+      env: { PATH: process.env.PATH, GITHUB_ACTIONS: "false", RUNNER_ENVIRONMENT: "local" },
+    },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(
+    "fixture key canary requires its disposable GitHub-hosted Linux runner",
+  );
 });

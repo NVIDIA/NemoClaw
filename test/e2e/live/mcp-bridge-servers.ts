@@ -541,6 +541,19 @@ export async function startPublicMcpHttpsTunnel(options: {
         if (probe.ready) {
           consecutiveReadyProbes += 1;
           if (consecutiveReadyProbes >= QUICK_TUNNEL_CONSECUTIVE_READY_PROBES) {
+            if (spawnError) {
+              const code = (spawnError as NodeJS.ErrnoException).code;
+              lastFailure = `${clientName} spawn failed (${code && ["ENOENT", "EACCES", "ENOEXEC"].includes(code) ? code : "OTHER"})`;
+              break;
+            }
+            if (Date.now() >= deadline) {
+              lastFailure = `${tunnelName} readiness deadline expired`;
+              break;
+            }
+            if (child.exitCode !== null || child.signalCode !== null) {
+              lastFailure = `${clientName} exited before readiness (code=${String(child.exitCode)}, signal=${String(child.signalCode)})`;
+              break;
+            }
             const tunnel = {
               origin,
               url: `${origin}/mcp`,

@@ -130,11 +130,13 @@ async function cleanupOwnedFixture(
   const deadline = operationDeadline;
   const reconcileAbsenceUntil = owner.id ? 0 : Math.min(deadline, Date.now() + 120_000);
   while (Date.now() < deadline) {
+    const readStartedAt = Date.now();
     const current = await workspace(name);
-    if (!current && !observed && Date.now() < reconcileAbsenceUntil) {
+    if (!current && !observed && readStartedAt < reconcileAbsenceUntil) {
       await delay(5_000);
       continue;
     }
+    if (Date.now() >= deadline) break;
     if (!current) {
       write(path.join(directory, "cleanup.json"), { name, id: owner.id, absent: true });
       for (const file of ["identity", "host-identity", "startup.sh"])
@@ -184,10 +186,18 @@ if (operation === "recover") {
   const context = parsePublicFixtureName(name);
   if (!context || publicFixtureName(context.run, context.attempt, context.lane, key) !== name)
     throw new Error("public fixture recovery is not authenticated");
-  let matches: Workspace[] = [];
+  const retained = fs.existsSync(ownerFile)
+    ? readJson<Ownership>(fs.readFileSync(ownerFile, "utf8"))
+    : undefined;
+  if (retained && (retained.name !== name || typeof retained.requested !== "boolean"))
+    throw new Error("public fixture recovery ownership mismatch");
+  fs.rmSync(path.join(directory, "cleanup.json"), { force: true });
   const visibleUntil = Math.min(operationDeadline, Date.now() + 120_000);
-  do {
-    matches = (await inventory()).filter((item) => {
+  const recovered = new Map<string, string>();
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  while (Date.now() < operationDeadline) {
+    const readStartedAt = Date.now();
+    const matches = (await inventory()).filter((item) => {
       const owner = parsePublicFixtureName(item.name);
       return (
         owner &&
@@ -197,24 +207,40 @@ if (operation === "recover") {
         publicFixtureName(owner.run, owner.attempt, owner.lane, key) === item.name
       );
     });
-    if (matches.length || Date.now() >= visibleUntil) break;
+    if (new Set(matches.map((item) => item.name)).size !== matches.length)
+      throw new Error("ambiguous public fixture ownership");
+    if (Date.now() >= operationDeadline) break;
+    if (!matches.length && readStartedAt >= visibleUntil) {
+      const owner = retained ?? { name, requested: true };
+      write(ownerFile, owner);
+      write(path.join(directory, "cleanup.json"), {
+        name,
+        id: owner.id,
+        absent: true,
+        recovered: [...recovered].map(([name, id]) => ({ name, id })),
+      });
+      for (const file of ["identity", "host-identity", "startup.sh"])
+        fs.rmSync(path.join(directory, file), { force: true });
+      process.exit(0);
+    }
+    for (const current of matches) {
+      const expectedId =
+        recovered.get(current.name) ?? (current.name === name ? retained?.id : undefined);
+      if (expectedId && expectedId !== current.id)
+        throw new Error("public fixture identity changed");
+      // Do not repeat an already reconciled deletion if inventory becomes stale.
+      if (recovered.has(current.name)) continue;
+      if (!/^[a-zA-Z0-9_-]+$/u.test(current.id)) throw new Error("invalid public fixture identity");
+      const recoveredDirectory = path.join(directory, current.id);
+      fs.mkdirSync(recoveredDirectory, { recursive: true, mode: 0o700 });
+      const owner = { name: current.name, id: current.id, requested: true };
+      write(path.join(recoveredDirectory, "ownership.json"), owner);
+      await cleanupOwnedFixture(owner, current.name, recoveredDirectory);
+      recovered.set(current.name, current.id);
+    }
     await delay(5_000);
-  } while (Date.now() < operationDeadline);
-  if (Date.now() >= operationDeadline) throw new Error("public fixture recovery deadline expired");
-  const recovered: Array<{ name: string; id: string }> = [];
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  for (const current of matches) {
-    const recoveredDirectory = path.join(directory, current.id);
-    if (!/^[a-zA-Z0-9_-]+$/u.test(current.id)) throw new Error("invalid public fixture identity");
-    fs.mkdirSync(recoveredDirectory, { recursive: true, mode: 0o700 });
-    const owner = { name: current.name, id: current.id, requested: true };
-    write(path.join(recoveredDirectory, "ownership.json"), owner);
-    await cleanupOwnedFixture(owner, current.name, recoveredDirectory);
-    recovered.push({ name: current.name, id: current.id });
   }
-  write(ownerFile, { name, requested: true });
-  write(path.join(directory, "cleanup.json"), { name, absent: true, recovered });
-  process.exit(0);
+  throw new Error("public fixture recovery deadline expired");
 }
 
 const count = Number(countText);
@@ -440,11 +466,6 @@ async function openEndpoints(): Promise<Array<{ origin: string; port: number }>>
         );
       } catch (error) {
         if (!(error instanceof ControlCommandError) || !error.rateLimited) throw error;
-        if (attempt < 3) {
-          const pause = randomInt(5_000, 10_001) * 2 ** attempt;
-          if (Date.now() + pause >= operationDeadline) throw error;
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
-        }
         // A CLI rejection can follow an accepted API operation. Reconcile the
         // unique owned port before considering another explicitly rejected write.
         const matches = readJson<Mapping[]>(
@@ -452,6 +473,11 @@ async function openEndpoints(): Promise<Array<{ origin: string; port: number }>>
         ).filter((mapping) => mapping.destination_port === port);
         if (matches.length > 1) throw new Error("ambiguous managed public endpoint");
         opened = matches[0];
+        if (!opened && attempt < 3) {
+          const pause = randomInt(5_000, 10_001) * 2 ** attempt;
+          if (Date.now() + pause >= operationDeadline) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+        }
       }
     }
     if (

@@ -1,0 +1,729 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: E2E / Run Public Fixture Consumer
+
+on:
+  workflow_call:
+    inputs:
+      base_image_publication_managed_image_catalog:
+        type: string
+        required: true
+      base_image_publication_managed_image_receipt:
+        type: string
+        required: true
+      base_image_publication_managed_image_revision:
+        type: string
+        required: true
+      generate_matrix_cli_artifact_provenance:
+        type: string
+        required: true
+      generate_matrix_e2e_credentials_allowed:
+        type: string
+        required: true
+      generate_matrix_openshell_runtime_provenance:
+        type: string
+        required: true
+      generate_matrix_openshell_supervisor_image:
+        type: string
+        required: true
+      generate_matrix_workload_source:
+        type: string
+        required: true
+      package_openshell_sdk_artifact_name:
+        type: string
+        required: true
+      prepare_public_fixtures_artifact_id:
+        type: string
+        required: true
+      prepare_public_fixtures_instance_attempt:
+        type: string
+        required: true
+      public_fixture_plan_lanes:
+        type: string
+        required: true
+      public_fixture_plan_result:
+        type: string
+        required: true
+      prepare_public_fixtures_result:
+        type: string
+        required: true
+      base_sha:
+        type: string
+        required: true
+      checkout_repository:
+        type: string
+        required: true
+      checkout_sha:
+        type: string
+        required: true
+      correlation_id:
+        type: string
+        required: true
+      gateway_runtime:
+        type: string
+        required: true
+      gateway_runtimes:
+        type: string
+        required: true
+      pr_number:
+        type: string
+        required: true
+      workflow_sha:
+        type: string
+        required: true
+      job_kind:
+        type: string
+        required: true
+      runner:
+        type: string
+        required: true
+      agent:
+        type: string
+        required: true
+      runtime_provider:
+        type: string
+        required: true
+    secrets:
+      PUBLIC_FIXTURE_SESSION_KEY:
+        required: false
+      DOCKERHUB_USERNAME:
+        required: false
+      DOCKERHUB_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+env:
+  UPGRADE_PR_NUMBER: ${{ inputs.pr_number }}
+  CANDIDATE_SHA: ${{ inputs.checkout_sha }}
+  UPGRADE_BASE_SHA: ${{ inputs.base_sha }}
+  NEMOCLAW_E2E_EXPECTED_SHA: ${{ inputs.checkout_sha }}
+  NEMOCLAW_E2E_CORRELATION_ID: ${{ inputs.correlation_id }}
+  NEMOCLAW_E2E_SHARD: default
+  NEMOCLAW_GATEWAY_RUNTIMES: ${{ inputs.gateway_runtimes || inputs.gateway_runtime || 'docker' }}
+
+
+jobs:
+  mcp:
+    if: ${{ inputs.job_kind == 'mcp' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    env:
+      E2E_MANAGED_IMAGE_REVISION: ${{ inputs.base_image_publication_managed_image_revision }}
+      E2E_MANAGED_IMAGE_COHORT_RECEIPT: ${{ inputs.base_image_publication_managed_image_receipt }}
+      E2E_WORKLOAD_SOURCE: ${{ inputs.generate_matrix_workload_source }}
+      NEMOCLAW_E2E_MANAGED_IMAGE_CATALOG_JSON: ${{ inputs.base_image_publication_managed_image_catalog }}
+      E2E_JOB: "1"
+      E2E_GATEWAY_RUNTIMES: docker,podman
+      E2E_TARGET_ID: "mcp-bridge"
+      E2E_OBSERVABLE_OUTCOME: "Stable OpenShell MCP bridge reaches tools and inference"
+      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "Ubuntu managed runtime host; local compatible inference and MCP endpoint"
+      E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts/live/mcp-bridge/${{ inputs.agent }}/${{ inputs.runtime_provider }}
+      NEMOCLAW_CLI_BIN: ${{ github.workspace }}/bin/nemoclaw.js
+      NEMOCLAW_E2E_SHARD: ${{ inputs.agent }}
+      NEMOCLAW_MCP_BRIDGE_AGENT: ${{ inputs.agent }}
+      NEMOCLAW_OPENSHELL_CHANNEL: stable
+      NEMOCLAW_OPENSHELL_EXACT_MAIN_PROOF: ${{ inputs.runtime_provider == 'docker' && '1' || '0' }}
+      NEMOCLAW_RUN_LIVE_E2E: "1"
+      NEMOCLAW_GATEWAY_RUNTIME: ${{ inputs.runtime_provider }}
+      OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ${{ inputs.generate_matrix_openshell_supervisor_image }}
+    steps:
+      - id: trusted_hermes_swap
+        name: Provision trusted Hermes E2E swap
+        if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && inputs.agent == 'hermes' }}
+        shell: /bin/bash --noprofile --norc -e -o pipefail {0}
+        env:
+          BASH_ENV: /dev/null
+          CHECKOUT_SHA: ${{ inputs.checkout_sha }}
+          DISPATCH_SHA: ${{ github.sha }}
+          ENV: /dev/null
+          EVENT_NAME: ${{ github.event_name }}
+          EXPECTED_WORKFLOW_SHA: ${{ inputs.workflow_sha }}
+          LC_ALL: C
+          REF: ${{ github.ref }}
+          REPOSITORY: ${{ github.repository }}
+          RUNNER_ARCH_KIND: ${{ runner.arch }}
+          RUNNER_ENVIRONMENT_KIND: ${{ runner.environment }}
+          RUNNER_OS_KIND: ${{ runner.os }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          readonly swap_dir="/mnt/nemoclaw-hermes-e2e-swap"
+          readonly required_swap_bytes=34359738368
+          readonly swap_file_bytes=34359742464
+          readonly reserve_bytes=17179869184
+          readonly activation_observation_attempts=5
+          readonly activation_observation_delay_seconds=1
+          swap_file=""
+          swap_activation_succeeded=0
+
+          fail() {
+            printf 'Trusted Hermes E2E swap setup failed: %s\n' "$1" >&2
+            exit 1
+          }
+
+          if [[ "${REPOSITORY}" != "NVIDIA/NemoClaw" ]]; then
+            fail "workflow must run from NVIDIA/NemoClaw"
+          fi
+          if [[ "${EVENT_NAME}" != "push" && "${EVENT_NAME}" != "workflow_dispatch" ]]; then
+            fail "workflow event must be push or workflow_dispatch"
+          fi
+          if [[ "${EVENT_NAME}" == "push" && "${REF}" != "refs/heads/main" && "${REF}" != "refs/heads/v0" ]]; then
+            fail "push workflow must run from NVIDIA/NemoClaw main"
+          fi
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && "${REF}" != refs/heads/* ]]; then
+            fail "manual workflow must run from an NVIDIA/NemoClaw branch"
+          fi
+          # PR E2E mode: maintainer-dispatched PR commit.
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && -n "${CHECKOUT_SHA}" ]]; then
+            if [[ ! "${CHECKOUT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+              fail "checkout SHA must be lowercase 40-hex"
+            fi
+            if [[ ! "${EXPECTED_WORKFLOW_SHA}" =~ ^[0-9a-f]{40}$ || "${WORKFLOW_SHA}" != "${EXPECTED_WORKFLOW_SHA}" || "${WORKFLOW_SHA}" != "${DISPATCH_SHA}" ]]; then
+              fail "workflow source must match the trusted dispatch revision"
+            fi
+          else
+            # Direct-main mode: push or manual trigger on main.
+            if [[ -n "${CHECKOUT_SHA}" || -n "${EXPECTED_WORKFLOW_SHA}" ]]; then
+              fail "direct main runs must not request an alternate checkout or workflow revision"
+            fi
+            if [[ ! "${WORKFLOW_SHA}" =~ ^[0-9a-f]{40}$ || "${WORKFLOW_SHA}" != "${DISPATCH_SHA}" ]]; then
+              fail "direct main workflow source must match the run revision"
+            fi
+          fi
+          if [[ "${RUNNER_ENVIRONMENT_KIND}" != "github-hosted" || "${RUNNER_OS_KIND}" != "Linux" || "${RUNNER_ARCH_KIND}" != "X64" ]]; then
+            fail "swap fallback requires an ephemeral GitHub-hosted Linux x64 runner"
+          fi
+          mnt_metadata="$(/usr/bin/stat -c "%F:%u:%g" -- /mnt)"
+          if [[ "${mnt_metadata}" != "directory:0:0" ]]; then
+            fail "/mnt must be a root-owned directory"
+          fi
+
+          read_active_swap_bytes() {
+            /usr/bin/sudo -n /usr/sbin/swapon --show=SIZE --bytes --noheadings |
+              /usr/bin/awk '{ total += $1 } END { printf "%.0f", total }'
+          }
+
+          active_swap_bytes="$(read_active_swap_bytes)"
+          active_swap_bytes="${active_swap_bytes:-0}"
+          if [[ ! "${active_swap_bytes}" =~ ^[0-9]+$ ]]; then
+            fail "unable to determine active swap capacity"
+          fi
+          if (( active_swap_bytes >= required_swap_bytes )); then
+            printf 'Hermes E2E swap is already sufficient: %s bytes active\n' "${active_swap_bytes}"
+            exit 0
+          fi
+
+          available_bytes="$(/usr/bin/df --block-size=1 --output=avail /mnt | /usr/bin/tail -n 1 | /usr/bin/tr -d "[:space:]")"
+          if [[ ! "${available_bytes}" =~ ^[0-9]+$ ]]; then
+            fail "unable to determine available disk capacity under /mnt"
+          fi
+          required_disk_bytes=$((swap_file_bytes + reserve_bytes))
+          if (( available_bytes < required_disk_bytes )); then
+            fail "insufficient disk capacity: ${available_bytes} bytes available, ${required_disk_bytes} required"
+          fi
+
+          if /usr/bin/sudo -n /usr/bin/test -e "${swap_dir}" || /usr/bin/sudo -n /usr/bin/test -L "${swap_dir}"; then
+            fail "refusing unexpected pre-existing swap path"
+          fi
+
+          directory_created=0
+          cleanup_partial_swap() {
+            status="$?"
+            if (( status != 0 && directory_created == 1 )); then
+              if active_swap_names="$(/usr/bin/sudo -n /usr/sbin/swapon --show=NAME --noheadings --raw 2>/dev/null)"; then
+                fixed_swap_active=0
+                while IFS= read -r active_swap_name; do
+                  if [[ -n "${swap_file}" && "${active_swap_name}" == "${swap_file}" ]]; then
+                    fixed_swap_active=1
+                    break
+                  fi
+                done <<< "${active_swap_names}"
+                if (( fixed_swap_active == 1 || swap_activation_succeeded == 1 )); then
+                  if /usr/bin/sudo -n /usr/sbin/swapoff "${swap_file}" 2>/dev/null; then
+                    /usr/bin/sudo -n /usr/bin/rm -f -- "${swap_file}" || true
+                    /usr/bin/sudo -n /usr/bin/rmdir -- "${swap_dir}" || true
+                  else
+                    printf 'Preserving active Hermes E2E swap after setup failure: %s\n' "${swap_file}" >&2
+                  fi
+                else
+                  if [[ -n "${swap_file}" ]]; then
+                    /usr/bin/sudo -n /usr/bin/rm -f -- "${swap_file}" || true
+                  fi
+                  /usr/bin/sudo -n /usr/bin/rmdir -- "${swap_dir}" || true
+                fi
+              else
+                printf 'Preserving Hermes E2E swap because active swap could not be queried: %s\n' "${swap_file}" >&2
+              fi
+            fi
+            trap - EXIT
+            exit "${status}"
+          }
+          trap cleanup_partial_swap EXIT
+
+          /usr/bin/sudo -n /usr/bin/mkdir -m 0700 -- "${swap_dir}"
+          directory_created=1
+          directory_metadata="$(/usr/bin/sudo -n /usr/bin/stat -c "%F:%u:%g:%a" -- "${swap_dir}")"
+          if [[ "${directory_metadata}" != "directory:0:0:700" ]]; then
+            fail "swap directory must be a root-owned mode-0700 directory"
+          fi
+          swap_file="$(/usr/bin/sudo -n /usr/bin/mktemp --tmpdir="${swap_dir}" nemoclaw-hermes.XXXXXXXX.swap)"
+          if ! /usr/bin/sudo -n /usr/bin/test -f "${swap_file}" || /usr/bin/sudo -n /usr/bin/test -L "${swap_file}"; then
+            fail "swap file must be a regular non-symlink"
+          fi
+          file_metadata="$(/usr/bin/sudo -n /usr/bin/stat -c "%u:%g:%a" -- "${swap_file}")"
+          if [[ "${file_metadata}" != "0:0:600" ]]; then
+            fail "swap file must be root-owned mode 0600"
+          fi
+          /usr/bin/sudo -n /usr/bin/fallocate -l "${swap_file_bytes}" "${swap_file}"
+          file_size_bytes="$(/usr/bin/sudo -n /usr/bin/stat -c "%s" -- "${swap_file}")"
+          if [[ ! "${file_size_bytes}" =~ ^[0-9]+$ || "${file_size_bytes}" -ne "${swap_file_bytes}" ]]; then
+            fail "swap file size does not match the fixed backing allocation"
+          fi
+          remaining_bytes="$(/usr/bin/df --block-size=1 --output=avail /mnt | /usr/bin/tail -n 1 | /usr/bin/tr -d "[:space:]")"
+          if [[ ! "${remaining_bytes}" =~ ^[0-9]+$ || "${remaining_bytes}" -lt "${reserve_bytes}" ]]; then
+            fail "swap allocation did not preserve the required disk reserve"
+          fi
+          /usr/bin/sudo -n /usr/sbin/mkswap --quiet "${swap_file}"
+          /usr/bin/sudo -n /usr/sbin/swapon "${swap_file}"
+          swap_activation_succeeded=1
+
+          observe_provisioned_swap() {
+            activation_observation_attempt=1
+            while (( activation_observation_attempt <= activation_observation_attempts )); do
+              provisioned_swap_active=0
+              if active_swap_names="$(/usr/bin/sudo -n /usr/sbin/swapon --show=NAME --noheadings --raw 2>/dev/null)"; then
+                while IFS= read -r active_swap_name; do
+                  if [[ "${active_swap_name}" == "${swap_file}" ]]; then
+                    provisioned_swap_active=1
+                    break
+                  fi
+                done <<< "${active_swap_names}"
+              fi
+              if observed_swap_bytes="$(read_active_swap_bytes 2>/dev/null)"; then
+                observed_swap_bytes="${observed_swap_bytes:-0}"
+                if [[ "${observed_swap_bytes}" =~ ^[0-9]+$ ]] &&
+                  (( provisioned_swap_active == 1 && observed_swap_bytes >= required_swap_bytes )); then
+                  active_swap_bytes="${observed_swap_bytes}"
+                  return 0
+                fi
+              fi
+              if (( activation_observation_attempt < activation_observation_attempts )); then
+                /usr/bin/sleep "${activation_observation_delay_seconds}"
+              fi
+              activation_observation_attempt=$((activation_observation_attempt + 1))
+            done
+            return 1
+          }
+
+          if ! observe_provisioned_swap; then
+            fail "unable to verify the required active swap capacity after bounded observation"
+          fi
+
+          trap - EXIT
+          printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
+          /usr/bin/sudo -n /usr/sbin/swapon --show
+
+      - name: Require managed public fixture preparation for this row
+        if: ${{ inputs.runtime_provider == 'docker' && (inputs.public_fixture_plan_result != 'success' || contains(fromJSON(inputs.public_fixture_plan_lanes || '[]'), format('mcp-{0}', inputs.agent))) }}
+        env:
+          FIXTURE_PREPARED: ${{ inputs.public_fixture_plan_result == 'success' && inputs.prepare_public_fixtures_result == 'success' }}
+          FIXTURE_ARTIFACT_ID: ${{ inputs.prepare_public_fixtures_artifact_id }}
+        run: |
+          [[ "$FIXTURE_PREPARED" == true && -n "$FIXTURE_ARTIFACT_ID" ]] || { echo "Managed fixture preparation failed for this row" >&2; exit 1; }
+
+      - name: Reject stale public fixture preparation on partial reruns
+        if: ${{ inputs.prepare_public_fixtures_artifact_id != '' && inputs.runtime_provider == 'docker' }}
+        env:
+          FIXTURE_ATTEMPT: ${{ inputs.prepare_public_fixtures_instance_attempt }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]] || { echo "Fixture unsealing requires a fresh GitHub-hosted runner" >&2; exit 1; }
+          if [[ "$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from provision-public-fixtures." >&2
+            exit 1
+          fi
+
+      - name: Download managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ inputs.prepare_public_fixtures_artifact_id != '' && inputs.runtime_provider == 'docker' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ inputs.prepare_public_fixtures_artifact_id }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures
+
+      - name: Unseal only this lane's forwarding identity
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@402e969ad65e76746479a17d676f0f145a7a4693
+        with:
+          key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_SESSION_KEY || '' }}
+          lane: mcp-${{ inputs.agent }}
+          instance-attempt: ${{ inputs.prepare_public_fixtures_instance_attempt }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.checkout_repository || github.repository }}
+          ref: ${{ inputs.checkout_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      -
+        name: Authenticate to Docker Hub
+        uses: NVIDIA/NemoClaw/.github/actions/docker-auth-setup@05fa6b810017752ab21148cb7e9d82d12a88c92f
+        with:
+          auth-required: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || inputs.generate_matrix_e2e_credentials_allowed == 'true') && '1' || '0' }}
+          username: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || inputs.generate_matrix_e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
+          token: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || inputs.generate_matrix_e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
+
+
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ inputs.package_openshell_sdk_artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
+        with:
+          build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
+
+      - name: Restore exact-commit CLI artifact
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
+        with:
+          provenance-json: ${{ inputs.generate_matrix_cli_artifact_provenance }}
+
+      - name: Initialize runner comparison telemetry
+        if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.checkout_sha == '' && (inputs.agent == 'hermes' || inputs.agent == 'deepagents') }}
+        continue-on-error: true
+        shell: bash
+        run: npx tsx tools/e2e/runner-comparison.mts initialize
+
+      - name: Prepare native Podman E2E runtime
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
+        with:
+          enabled: ${{ inputs.runtime_provider == 'podman' && 'true' || 'false' }}
+
+      - name: Install and verify cloudflared prerequisite
+        # Update posture: maintainers review upstream cloudflared releases and
+        # update the version and reviewed SHA256 together in both explicit MCP
+        # lanes; mutable package repositories and unreviewed latest releases
+        # are intentionally rejected by the workflow-contract tests.
+        env:
+          CLOUDFLARED_VERSION: "2026.6.1"
+          CLOUDFLARED_DEB_SHA256: "ccd02ec216c62bfa573395d8f72cb2e91e95cbdf8726a8acc06b3e2d9aa31526"
+        run: |
+          set -euo pipefail
+          cloudflared_deb="${RUNNER_TEMP}/cloudflared-${CLOUDFLARED_VERSION}-linux-amd64.deb"
+          curl -fL "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64.deb" -o "${cloudflared_deb}"
+          printf '%s  %s\n' "${CLOUDFLARED_DEB_SHA256}" "${cloudflared_deb}" | sha256sum -c -
+          package="$(dpkg-deb -f "${cloudflared_deb}" Package)"
+          version="$(dpkg-deb -f "${cloudflared_deb}" Version)"
+          architecture="$(dpkg-deb -f "${cloudflared_deb}" Architecture)"
+          if [[ "${package}" != "cloudflared" || "${version}" != "${CLOUDFLARED_VERSION}" || "${architecture}" != "amd64" ]]; then
+            printf 'Unexpected cloudflared package metadata: package=%s version=%s architecture=%s\n' "${package}" "${version}" "${architecture}" >&2
+            exit 1
+          fi
+          sudo dpkg -i "${cloudflared_deb}"
+          cloudflared --version | grep -F "cloudflared version ${CLOUDFLARED_VERSION}"
+
+      - name: Generate MCP test TLS
+        run: bash test/e2e/setup-mcp-test-tls.sh
+
+      - name: Install OpenShell CLI
+        env:
+          NEMOCLAW_OPENSHELL_FORCE_INSTALL: "1"
+          OPENSHELL_RUNTIME_PROVENANCE: ${{ inputs.generate_matrix_openshell_runtime_provenance }}
+        run: |
+          set -euo pipefail
+          bash scripts/install-openshell.sh
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          node --input-type=module - "$(command -v openshell)" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import { dirname, join } from 'node:path';
+          const directory = dirname(process.argv[2]);
+          const expected = JSON.parse(process.env.OPENSHELL_RUNTIME_PROVENANCE);
+          for (const [role, binary] of [
+            ['cli', 'openshell'],
+            ['gateway', 'openshell-gateway'],
+            ['standaloneSandbox', 'openshell-sandbox'],
+          ]) {
+            const bytes = readFileSync(join(directory, binary));
+            const actual = createHash('sha256').update(bytes).digest('hex');
+            if (actual !== expected.artifacts?.[role]?.binarySha256) {
+              throw new Error(`Installed OpenShell ${role} differs from reviewed provenance`);
+            }
+          }
+          NODE
+          if [[ "$NEMOCLAW_MCP_BRIDGE_AGENT" == "deepagents" ]]; then
+            mkdir -p "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents"
+            printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents/openshell-exact-main-provenance.json"
+          fi
+
+      - name: Configure managed public HTTPS fixtures
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        env:
+          FIXTURE_DIRECTORY: ${{ runner.temp }}/nemoclaw-public-fixtures/mcp-${{ inputs.agent }}
+        run: |
+          set -euo pipefail
+          chmod 600 "$FIXTURE_DIRECTORY/identity" "$FIXTURE_DIRECTORY/known_hosts"
+          jq --arg directory "$FIXTURE_DIRECTORY" '.identityFile = ($directory + "/identity") | .knownHostsFile = ($directory + "/known_hosts")' "$FIXTURE_DIRECTORY/config.json" > "$FIXTURE_DIRECTORY/relocated.json"
+          printf 'NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG=%s/relocated.json\n' "$FIXTURE_DIRECTORY" >> "$GITHUB_ENV"
+
+      - name: Run MCP OpenShell provider live test
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          if command -v openshell >/dev/null 2>&1; then
+            OPENSHELL_BIN="$(command -v openshell)"
+          elif [ -x "$HOME/.local/bin/openshell" ]; then
+            OPENSHELL_BIN="$HOME/.local/bin/openshell"
+          else
+            echo "::error::OpenShell CLI not found after install"
+            exit 1
+          fi
+          export OPENSHELL_BIN
+          "$OPENSHELL_BIN" --version
+          npx tsx tools/e2e/live-vitest-invocation.mts run --test-path test/e2e/live/mcp-bridge.test.ts
+
+      - name: Finalize runner comparison telemetry
+        if: ${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.checkout_sha == '' && (inputs.agent == 'hermes' || inputs.agent == 'deepagents') }}
+        continue-on-error: true
+        shell: bash
+        run: npx tsx tools/e2e/runner-comparison.mts finalize
+
+      - id: mcp_artifact_secret_scan
+        name: Scan MCP artifacts for fixture credentials
+        if: always()
+        run: >-
+          npx tsx tools/e2e/assert-mcp-artifact-secrets-absent.mts e2e-artifacts/live/mcp-bridge/${{ inputs.agent }}/${{ inputs.runtime_provider }}
+
+      - name: Upload MCP server artifacts
+        if: ${{ always() && steps.mcp_artifact_secret_scan.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/upload-e2e-artifacts@7768e15eb90d3ee2d33432f481dfe8747e4f6d57
+        with:
+          name: e2e-mcp-bridge-${{ inputs.agent }}-${{ inputs.runtime_provider }}
+          path: e2e-artifacts/live/mcp-bridge/${{ inputs.agent }}/${{ inputs.runtime_provider }}/
+
+      - name: Restore Docker CLI after native Podman E2E
+        if: ${{ always() && inputs.runtime_provider == 'podman' }}
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
+        with:
+          enabled: "true"
+
+      - name: Clean up Docker auth
+        if: always()
+        shell: bash
+        run: bash .github/scripts/docker-auth-cleanup.sh
+
+  credential:
+    if: ${{ inputs.job_kind == 'credential' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 90
+    env:
+      E2E_MANAGED_IMAGE_REVISION: ${{ inputs.base_image_publication_managed_image_revision }}
+      E2E_MANAGED_IMAGE_COHORT_RECEIPT: ${{ inputs.base_image_publication_managed_image_receipt }}
+      E2E_WORKLOAD_SOURCE: ${{ inputs.generate_matrix_workload_source }}
+      NEMOCLAW_E2E_MANAGED_IMAGE_CATALOG_JSON: ${{ inputs.base_image_publication_managed_image_catalog }}
+      E2E_JOB: "1"
+      E2E_GATEWAY_RUNTIMES: docker,podman
+      E2E_TARGET_ID: "openshell-credential-generation-window"
+      E2E_AGENT_RUNTIME: "openclaw"
+      E2E_OBSERVABLE_OUTCOME: "Stable-handle refresh, revocation, detach, re-add, and valid rebuild preserve authorization epochs; expired inference credentials block rebuild before source deletion"
+      E2E_ENVIRONMENT_OR_INFERENCE_ENDPOINT: "Ubuntu managed runtime host; local compatible inference and MCP endpoint"
+      E2E_ARTIFACT_DIR: ${{ github.workspace }}/e2e-artifacts/live/openshell-credential-generation-window/${{ inputs.runtime_provider }}
+      NEMOCLAW_CLI_BIN: ${{ github.workspace }}/bin/nemoclaw.js
+      NEMOCLAW_OPENSHELL_CHANNEL: stable
+      NEMOCLAW_OPENSHELL_EXACT_MAIN_PROOF: "1"
+      NEMOCLAW_RUN_LIVE_E2E: "1"
+      NEMOCLAW_GATEWAY_RUNTIME: ${{ inputs.runtime_provider }}
+      OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ${{ inputs.generate_matrix_openshell_supervisor_image }}
+    steps:
+      - name: Require managed public fixture preparation for this row
+        if: ${{ inputs.runtime_provider == 'docker' && (inputs.public_fixture_plan_result != 'success' || contains(fromJSON(inputs.public_fixture_plan_lanes || '[]'), 'credential')) }}
+        env:
+          FIXTURE_PREPARED: ${{ inputs.public_fixture_plan_result == 'success' && inputs.prepare_public_fixtures_result == 'success' }}
+          FIXTURE_ARTIFACT_ID: ${{ inputs.prepare_public_fixtures_artifact_id }}
+        run: |
+          [[ "$FIXTURE_PREPARED" == true && -n "$FIXTURE_ARTIFACT_ID" ]] || { echo "Managed fixture preparation failed for this row" >&2; exit 1; }
+
+      - name: Reject stale public fixture preparation on partial reruns
+        if: ${{ inputs.prepare_public_fixtures_artifact_id != '' && inputs.runtime_provider == 'docker' }}
+        env:
+          FIXTURE_ATTEMPT: ${{ inputs.prepare_public_fixtures_instance_attempt }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]] || { echo "Fixture unsealing requires a fresh GitHub-hosted runner" >&2; exit 1; }
+          if [[ "$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from provision-public-fixtures." >&2
+            exit 1
+          fi
+
+      - name: Download managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ inputs.prepare_public_fixtures_artifact_id != '' && inputs.runtime_provider == 'docker' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ inputs.prepare_public_fixtures_artifact_id }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures
+
+      - name: Unseal only this lane's forwarding identity
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@402e969ad65e76746479a17d676f0f145a7a4693
+        with:
+          key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_SESSION_KEY || '' }}
+          lane: credential
+          instance-attempt: ${{ inputs.prepare_public_fixtures_instance_attempt }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ inputs.checkout_repository || github.repository }}
+          ref: ${{ inputs.checkout_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      -
+        name: Authenticate to Docker Hub
+        uses: NVIDIA/NemoClaw/.github/actions/docker-auth-setup@05fa6b810017752ab21148cb7e9d82d12a88c92f
+        with:
+          auth-required: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || inputs.generate_matrix_e2e_credentials_allowed == 'true') && '1' || '0' }}
+          username: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || inputs.generate_matrix_e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
+          token: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || inputs.generate_matrix_e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
+
+
+      - name: Download reviewed OpenShell SDK archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: ${{ inputs.package_openshell_sdk_artifact_name }}
+          path: ${{ runner.temp }}/openshell-sdk
+
+      - name: Prepare E2E workspace
+        uses: NVIDIA/NemoClaw/.github/actions/prepare-e2e@d41895b8b38bfc4da6edd0fb8bbb79e4a0f7493c
+        with:
+          build-cli: "false"
+          install-dependencies: "false"
+
+      - name: Install reviewed OpenShell SDK archive without package credentials
+        uses: NVIDIA/NemoClaw/.github/actions/install-reviewed-openshell-sdk@544bd6284a24c63e49ca97bd35f2c967ea6f38a6
+
+      - name: Restore exact-commit CLI artifact
+        uses: NVIDIA/NemoClaw/.github/actions/restore-e2e-cli-artifact@3c6d991640414a2d78f95f629d67194d44829554
+        with:
+          provenance-json: ${{ inputs.generate_matrix_cli_artifact_provenance }}
+
+      - name: Prepare native Podman E2E runtime
+        uses: NVIDIA/NemoClaw/.github/actions/setup-native-podman-e2e@e85857e2a7bfb2af01241ecbce5947ee774c1280
+        with:
+          enabled: ${{ inputs.runtime_provider == 'podman' && 'true' || 'false' }}
+
+      - name: Install and verify cloudflared prerequisite
+        env:
+          CLOUDFLARED_VERSION: "2026.6.1"
+          CLOUDFLARED_DEB_SHA256: "ccd02ec216c62bfa573395d8f72cb2e91e95cbdf8726a8acc06b3e2d9aa31526"
+        run: |
+          set -euo pipefail
+          cloudflared_deb="${RUNNER_TEMP}/cloudflared-${CLOUDFLARED_VERSION}-linux-amd64.deb"
+          curl -fL "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64.deb" -o "${cloudflared_deb}"
+          printf '%s  %s\n' "${CLOUDFLARED_DEB_SHA256}" "${cloudflared_deb}" | sha256sum -c -
+          package="$(dpkg-deb -f "${cloudflared_deb}" Package)"
+          version="$(dpkg-deb -f "${cloudflared_deb}" Version)"
+          architecture="$(dpkg-deb -f "${cloudflared_deb}" Architecture)"
+          if [[ "${package}" != "cloudflared" || "${version}" != "${CLOUDFLARED_VERSION}" || "${architecture}" != "amd64" ]]; then
+            printf 'Unexpected cloudflared package metadata: package=%s version=%s architecture=%s\n' "${package}" "${version}" "${architecture}" >&2
+            exit 1
+          fi
+          sudo dpkg -i "${cloudflared_deb}"
+          cloudflared --version | grep -F "cloudflared version ${CLOUDFLARED_VERSION}"
+
+      - name: Generate MCP test TLS
+        run: bash test/e2e/setup-mcp-test-tls.sh
+
+      - name: Install OpenShell CLI
+        env:
+          NEMOCLAW_OPENSHELL_FORCE_INSTALL: "1"
+          OPENSHELL_RUNTIME_PROVENANCE: ${{ inputs.generate_matrix_openshell_runtime_provenance }}
+        run: |
+          set -euo pipefail
+          bash scripts/install-openshell.sh
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          node --input-type=module - "$(command -v openshell)" <<'NODE'
+          import { createHash } from 'node:crypto';
+          import { readFileSync } from 'node:fs';
+          import { dirname, join } from 'node:path';
+          const directory = dirname(process.argv[2]);
+          const expected = JSON.parse(process.env.OPENSHELL_RUNTIME_PROVENANCE);
+          for (const [role, binary] of [
+            ['cli', 'openshell'],
+            ['gateway', 'openshell-gateway'],
+            ['standaloneSandbox', 'openshell-sandbox'],
+          ]) {
+            const bytes = readFileSync(join(directory, binary));
+            const actual = createHash('sha256').update(bytes).digest('hex');
+            if (actual !== expected.artifacts?.[role]?.binarySha256) {
+              throw new Error(`Installed OpenShell ${role} differs from reviewed provenance`);
+            }
+          }
+          NODE
+          mkdir -p "$E2E_ARTIFACT_DIR/openshell-credential-generation-window"
+          printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/openshell-credential-generation-window/openshell-exact-main-provenance.json"
+
+      - name: Configure managed public HTTPS fixtures
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        env:
+          FIXTURE_DIRECTORY: ${{ runner.temp }}/nemoclaw-public-fixtures/credential
+        run: |
+          set -euo pipefail
+          chmod 600 "$FIXTURE_DIRECTORY/identity" "$FIXTURE_DIRECTORY/known_hosts"
+          jq --arg directory "$FIXTURE_DIRECTORY" '.identityFile = ($directory + "/identity") | .knownHostsFile = ($directory + "/known_hosts")' "$FIXTURE_DIRECTORY/config.json" > "$FIXTURE_DIRECTORY/relocated.json"
+          printf 'NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG=%s/relocated.json\n' "$FIXTURE_DIRECTORY" >> "$GITHUB_ENV"
+
+      - name: Run OpenShell credential generation-window live test
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$HOME/.npm-global/bin:$PATH"
+          if command -v openshell >/dev/null 2>&1; then
+            OPENSHELL_BIN="$(command -v openshell)"
+          elif [ -x "$HOME/.local/bin/openshell" ]; then
+            OPENSHELL_BIN="$HOME/.local/bin/openshell"
+          else
+            echo "::error::OpenShell CLI not found after install"
+            exit 1
+          fi
+          export OPENSHELL_BIN
+          "$OPENSHELL_BIN" --version
+          npx vitest run --project e2e-live \
+            test/e2e/live/openshell-credential-generation-window.test.ts \
+            -t '^openshell-credential-generation-window$' \
+            --no-file-parallelism \
+            --silent=false --reporter=default --reporter=test/e2e/risk-signal-reporter.ts
+
+      - id: credential_window_artifact_secret_scan
+        name: Scan credential-window artifacts for fixture credentials
+        if: always()
+        run: >-
+          npx tsx tools/e2e/assert-mcp-artifact-secrets-absent.mts e2e-artifacts/live/openshell-credential-generation-window/${{ inputs.runtime_provider }}
+
+      - name: Upload credential-window artifacts
+        if: ${{ always() && steps.credential_window_artifact_secret_scan.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/upload-e2e-artifacts@7768e15eb90d3ee2d33432f481dfe8747e4f6d57
+        with:
+          name: e2e-openshell-credential-generation-window-${{ inputs.runtime_provider }}
+          path: e2e-artifacts/live/openshell-credential-generation-window/${{ inputs.runtime_provider }}/
+
+      - name: Restore Docker CLI after native Podman E2E
+        if: ${{ always() && inputs.runtime_provider == 'podman' }}
+        uses: NVIDIA/NemoClaw/.github/actions/restore-native-podman-e2e@9650336899bf836db5844381a97cbc2b0fe4a2b8
+        with:
+          enabled: "true"
+
+      - name: Clean up Docker auth
+        if: always()
+        shell: bash
+        run: bash .github/scripts/docker-auth-cleanup.sh

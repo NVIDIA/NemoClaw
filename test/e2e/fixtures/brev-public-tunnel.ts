@@ -37,7 +37,7 @@ export function parseBrevPublicTunnelConfig(text: string): BrevPublicTunnelConfi
     !/^[a-z0-9.-]+\.brev\.nvidia\.com$/u.test(data.host) ||
     !validPort(data.port) ||
     ![data.identityFile, data.knownHostsFile].every(
-      (value) => typeof value === "string" && path.isAbsolute(value),
+      (value) => typeof value === "string" && path.isAbsolute(value) && !/[\r\n\0]/u.test(value),
     ) ||
     !Array.isArray(data.endpoints) ||
     data.endpoints.length < 1 ||
@@ -101,6 +101,7 @@ export async function prepareBrevPublicTunnel(options: {
   // Brev terminates public TLS. This listener adapts its HTTP hop to the
   // existing loopback fixture, including fixtures with a self-signed certificate.
   const pending = new Set<http.ClientRequest>();
+  const agent = options.originProtocol === "https" ? new https.Agent() : new http.Agent();
   const proxy = http.createServer((request, response) => {
     const transport = options.originProtocol === "https" ? https : http;
     const upstream = transport.request(
@@ -110,6 +111,7 @@ export async function prepareBrevPublicTunnel(options: {
         method: request.method,
         path: request.url,
         headers: request.headers,
+        agent,
         ...(options.originProtocol === "https" ? { servername: "", ...options.originTls } : {}),
       },
       (reply) => {
@@ -132,6 +134,7 @@ export async function prepareBrevPublicTunnel(options: {
   options.cleanup.add("stop managed public fixture HTTP relay", () => {
     closed ??= new Promise<void>((resolve, reject) => {
       for (const upstream of pending) upstream.destroy();
+      agent.destroy();
       proxy.closeAllConnections();
       proxy.close((error) => {
         if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING")
@@ -158,7 +161,7 @@ export async function prepareBrevPublicTunnel(options: {
       "-o",
       "StrictHostKeyChecking=yes",
       "-o",
-      `UserKnownHostsFile=${config.knownHostsFile}`,
+      `UserKnownHostsFile="${config.knownHostsFile.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`,
       "-o",
       "ServerAliveInterval=10",
       "-o",

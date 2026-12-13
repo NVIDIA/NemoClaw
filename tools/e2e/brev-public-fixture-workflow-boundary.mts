@@ -77,9 +77,7 @@ export function validateBrevPublicFixtureJob(
       ? "${{ inputs.public_fixture_attempt }}"
       : "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}";
   const expectedKey =
-    kind === "mcp"
-      ? "${{ runner.environment == 'github-hosted' && secrets[matrix.agent == 'openclaw' && 'PUBLIC_FIXTURE_KEY_MCP_OPENCLAW' || matrix.agent == 'hermes' && 'PUBLIC_FIXTURE_KEY_MCP_HERMES' || 'PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS'] || '' }}"
-      : `\${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_${kind.toUpperCase()} || '' }}`;
+    "${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_SESSION_KEY || '' }}";
   if (
     !/^NVIDIA\/NemoClaw\/\.github\/actions\/unseal-public-fixture@[a-f0-9]{40}$/u.test(
       String(unseal?.uses),
@@ -104,7 +102,7 @@ export function validateBrevPublicFixtureJob(
     record(retryGuard?.env).RUNNER_ENVIRONMENT !== "${{ runner.environment }}" ||
     !String(retryGuard?.run).includes('"$RUNNER_ENVIRONMENT" == github-hosted') ||
     !String(retryGuard?.run).includes('"$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT"') ||
-    !String(retryGuard?.run).includes("Re-run all jobs or rerun from prepare-public-fixtures") ||
+    !String(retryGuard?.run).includes("Re-run all jobs or rerun from provision-public-fixtures") ||
     steps.indexOf(retryGuard!) >= steps.indexOf(restore!)
   )
     errors.push(`${kind} must reject stale preparation before consumer setup`);
@@ -246,11 +244,12 @@ export function validateBrevPublicFixtureWorkflow(
     const inputs = record(reconcile?.with);
     if (
       inputs.operation !==
-        "${{ inputs.operation == 'cleanup' && steps.restore.outcome != 'success' && 'recover' || inputs.operation }}" ||
+        "${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}" ||
       inputs["instance-name"] !==
         `\${{ steps.ownership.outputs.${lane.replaceAll("-", "_")}_name }}` ||
       inputs["recovery-key"] !==
-        `\${{ inputs.operation == 'cleanup' && steps.restore.outcome != 'success' && secrets.PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll("-", "_")} || '' }}` ||
+        `\${{ inputs.operation == 'cleanup' && secrets.PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll("-", "_")} || '' }}` ||
+      reconcile?.["continue-on-error"] ||
       !String(reconcile?.if).includes("steps.ownership.outcome == 'success'")
     )
       errors.push(`${lane} must recover owned VMs when preparation state is unavailable`);
@@ -285,6 +284,7 @@ export function validateBrevPublicFixtureWorkflow(
     errors.push("fixture artifacts must contain sealed identities and consistent attempt metadata");
   if (
     restore?.uses !== download ||
+    restore?.["continue-on-error"] !== true ||
     restore?.if !== "${{ inputs.operation == 'cleanup' && inputs.artifact-id != '' }}" ||
     !isDeepStrictEqual(restore.with, {
       "artifact-ids": "${{ inputs.artifact-id }}",
@@ -302,6 +302,7 @@ export function validateBrevPublicFixtureWorkflow(
   );
   if (
     verify?.if !== "${{ always() && inputs.operation == 'cleanup' }}" ||
+    verify?.["continue-on-error"] ||
     !String(verify.run).includes("receipt.absent !== true") ||
     !String(verify.run).includes("receipt.id !== owner.id")
   )

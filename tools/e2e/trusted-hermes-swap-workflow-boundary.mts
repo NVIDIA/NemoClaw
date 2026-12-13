@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { isDeepStrictEqual } from "node:util";
 import { selectorsForCanonicalE2eId } from "./selector-aliases.mts";
 
@@ -250,8 +251,9 @@ function asSteps(value: unknown): WorkflowStep[] {
 }
 
 export function validateTrustedHermesSwapWorkflow(workflowValue: unknown): string[] {
-  const errors: string[] = [];
-  const jobs = asRecord(asRecord(workflowValue).jobs);
+  const expanded = expandPublicFixtureConsumers(workflowValue);
+  const errors: string[] = [...expanded.errors];
+  const jobs = asRecord(asRecord(expanded.workflow).jobs);
 
   for (const [jobName, jobValue] of Object.entries(jobs)) {
     const job = asRecord(jobValue);

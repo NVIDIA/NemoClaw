@@ -48,6 +48,14 @@ function runTests(...tests: string[]): () => string[] {
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern:
+      /(?:^|\/)(?:\.github\/workflows\/(?:public-fixture-key-canary|e2e-public-fixture-canary)\.yaml|tools\/e2e\/public-fixture-key-canary\.py)$/,
+    testsToRun: runTests(
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+      "test/e2e/support/brev-public-fixture-handoff.test.ts",
+    ),
+  },
+  {
+    pattern:
       /(?:^|\/)(?:\.github\/actions\/(?:brev-public-fixtures|unseal-public-fixture)\/action\.yaml|\.github\/workflows\/e2e-public-fixtures\.yaml|tools\/e2e\/brev-public-fixture(?:-handoff|-ownership)?\.mts)$/,
     testsToRun: runTests(
       "test/e2e/support/brev-public-fixture-controller.test.ts",
@@ -579,7 +587,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/e2e/support/e2e-manifests.test.ts"),
   },
   {
-    pattern: /(?:^|\/)\.github\/workflows\/e2e\.yaml$/,
+    pattern: /(?:^|\/)\.github\/workflows\/e2e(?:-public-fixture-consumer)?\.yaml$/,
     testsToRun: runTests(
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",

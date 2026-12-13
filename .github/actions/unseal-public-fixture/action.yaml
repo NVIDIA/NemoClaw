@@ -6,7 +6,7 @@ description: Restore one lane's forwarding identity before candidate execution.
 inputs:
   key:
     required: true
-    description: Lane-specific 256-bit fixture handoff secret.
+    description: Run-, attempt-, and lane-specific 256-bit session key.
   lane:
     required: true
     description: Selected fixture lane.

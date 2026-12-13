@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -769,7 +770,9 @@ function validateManualPrDispatch(errors: string[], workflow: OperationsWorkflow
 }
 
 export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): string[] {
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
+  const errors: string[] = [...expanded.errors];
   const job = workflow.jobs["base-image-publication"] ?? {};
   const expectedJob = {
     needs: "generate-matrix",
@@ -1867,9 +1870,12 @@ function validatePinnedV1Protoc(errors: string[], workflow: OperationsWorkflow):
 }
 
 export function validateE2eOperationsWorkflow(workflow: OperationsWorkflow): string[] {
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
   const errors = validateStandardProfileWorkflowBoundary(
     workflow as unknown as Record<string, unknown>,
   );
+  errors.push(...expanded.errors);
   errors.push(...validateBaseImagePublicationGate(workflow));
   errors.push(...validateStockOnboardingPublicationBoundary(workflow));
   validateManualPrDispatch(errors, workflow);

@@ -1,0 +1,87 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: CI / Public Fixture Key Handoff
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/public-fixture-key-canary.yaml
+      - .github/workflows/e2e-public-fixture*.yaml
+      - .github/workflows/e2e-standard-profile.yaml
+      - .github/workflows/e2e.yaml
+      - .github/actions/unseal-public-fixture/**
+      - tools/e2e/*public-fixture*
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      artifact_id: ${{ steps.state.outputs.artifact-id }}
+      session_key: ${{ steps.keys.outputs.session_key }}
+      ownership_key: ${{ steps.keys.outputs.ownership_key }}
+      sibling_key: ${{ steps.keys.outputs.sibling_key }}
+      forbidden_digests: ${{ steps.keys.outputs.forbidden_digests }}
+      session_digest: ${{ steps.keys.outputs.session_digest }}
+      instance_attempt: ${{ steps.keys.outputs.instance_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24.22.1"
+      - uses: NVIDIA/NemoClaw/.github/actions/setup-reviewed-npm@eb615c2bfe9c30959cd809702ee383398ce728bd
+      - name: Seal synthetic forwarding identities without repository secrets
+        id: keys
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          import {randomBytes, createHash} from 'node:crypto';
+          import {execFileSync} from 'node:child_process';
+          import {publicFixtureName, publicFixtureSessionKey} from './tools/e2e/brev-public-fixture-ownership.mts';
+          const ownershipKey = randomBytes(32).toString('hex');
+          // Synthetic keys have no provider or SSH privileges. Unused caller
+          // outputs challenge the reusable consumer's context isolation.
+          const sessions = [];
+          for (const lane of ['mcp-openclaw', 'mcp-hermes']) {
+            const directory = `${process.env.RUNNER_TEMP}/fixture-key-canary/${lane}`;
+            fs.mkdirSync(directory, {recursive: true, mode: 0o700});
+            fs.writeFileSync(`${directory}/ownership.json`, JSON.stringify({name: publicFixtureName(process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT, lane, ownershipKey), requested: true, id: 'synthetic-canary'}), {mode: 0o600});
+            fs.writeFileSync(`${directory}/identity`, `CANARY_FORWARDING_IDENTITY_${lane}`, {mode: 0o600});
+            const key = publicFixtureSessionKey(process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT, lane, ownershipKey);
+            sessions.push(key);
+            execFileSync(process.execPath, ['tools/e2e/brev-public-fixture-handoff.mts', 'seal', directory, lane, process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT], {env: {...process.env, FIXTURE_HANDOFF_KEY: key}, stdio: 'inherit'});
+          }
+          const digest = value => createHash('sha256').update(value).digest('hex');
+          const outputs = {ownership_key: ownershipKey, session_key: sessions[0], sibling_key: sessions[1], forbidden_digests: JSON.stringify([digest(ownershipKey), digest(sessions[1])]), session_digest: digest(sessions[0]), instance_attempt: process.env.GITHUB_RUN_ATTEMPT};
+          fs.writeFileSync(`${process.env.RUNNER_TEMP}/fixture-key-canary/challenge.json`, JSON.stringify({forbidden: JSON.parse(outputs.forbidden_digests), selected: outputs.session_digest}), {mode: 0o600});
+          for (const [name, value] of Object.entries(outputs)) fs.appendFileSync(process.env.GITHUB_OUTPUT, `${name}=${value}\n`);
+          NODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        id: state
+        with:
+          name: fixture-key-canary-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fixture-key-canary
+          retention-days: 1
+          if-no-files-found: error
+
+  consumer:
+    needs: prepare
+    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-canary.yaml@08e1bab2fa8b49b4a912aa67725eb06d107faf8c
+    with:
+      artifact_id: ${{ needs.prepare.outputs.artifact_id }}
+      instance_attempt: ${{ needs.prepare.outputs.instance_attempt }}
+      source_sha: ${{ github.event.pull_request.head.sha }}
+      forbidden_digests: ${{ needs.prepare.outputs.forbidden_digests }}
+      session_digest: ${{ needs.prepare.outputs.session_digest }}
+      caller_workflow_sha: ${{ github.workflow_sha }}
+      caller_workflow_ref: ${{ github.workflow_ref }}
+    secrets:
+      PUBLIC_FIXTURE_SESSION_KEY: ${{ needs.prepare.outputs.session_key }}

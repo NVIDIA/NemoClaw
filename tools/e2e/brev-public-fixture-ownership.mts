@@ -5,6 +5,19 @@ import { createHmac } from "node:crypto";
 
 const lanes = ["mcp-openclaw", "mcp-hermes", "mcp-deepagents", "credential", "anthropic"];
 
+/** Give a consumer only its run's wrapping capability, never the ownership key. */
+export function publicFixtureSessionKey(
+  run: string,
+  attempt: string,
+  lane: string,
+  key: string,
+): string {
+  publicFixtureName(run, attempt, lane, key);
+  return createHmac("sha256", Buffer.from(key, "hex"))
+    .update(JSON.stringify(["nemoclaw-public-fixture-handoff-v1", run, attempt, lane]))
+    .digest("hex");
+}
+
 /** Bind recovery names to trusted setup without publishing another credential. */
 export function publicFixtureName(run: string, attempt: string, lane: string, key: string): string {
   if (

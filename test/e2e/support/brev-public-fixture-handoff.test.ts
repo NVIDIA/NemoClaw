@@ -93,7 +93,10 @@ it("rejects tampered ciphertext without creating a private identity", () => {
 it("preserves ownership-only evidence after preparation failed before key generation", () => {
   const f = fixture();
   fs.rmSync(f.identity);
+  const ownerFile = path.join(f.directory, "ownership.json");
+  const ownership = fs.readFileSync(ownerFile, "utf8");
   expect(f.run("seal").status).toBe(0);
+  expect(fs.readFileSync(ownerFile, "utf8")).toBe(ownership);
   expect(fs.existsSync(f.sealed)).toBe(false);
 });
 
@@ -122,3 +125,20 @@ it.each(["\n", "0"])(
     expect(fs.readFileSync(f.identity, "utf8")).toBe(f.plaintext);
   },
 );
+
+it("gives a consumer only its run-, attempt-, and lane-specific wrapping key", async () => {
+  const { publicFixtureSessionKey } =
+    await import("../../../tools/e2e/brev-public-fixture-ownership.mts");
+  const f = fixture();
+  const session = publicFixtureSessionKey("123", "1", "mcp-openclaw", f.key);
+  expect(session).not.toBe(f.key);
+  expect(publicFixtureSessionKey("123", "1", "mcp-openclaw", f.key)).toBe(session);
+  expect(publicFixtureSessionKey("124", "1", "mcp-openclaw", f.key)).not.toBe(session);
+  expect(publicFixtureSessionKey("123", "2", "mcp-openclaw", f.key)).not.toBe(session);
+  expect(publicFixtureSessionKey("123", "1", "mcp-hermes", f.key)).not.toBe(session);
+  expect(f.run("seal", session).status).toBe(0);
+  expect(f.run("unseal", f.key).status).not.toBe(0);
+  expect(fs.existsSync(f.identity)).toBe(false);
+  expect(f.run("unseal", session).status).toBe(0);
+  expect(fs.readFileSync(f.identity, "utf8")).toBe(f.plaintext);
+});

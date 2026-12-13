@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -56,7 +57,7 @@ const PROFILE_JOBS = {
     job: "catalogue-standard",
     matrix: "catalogue_standard_matrix",
     credentialBoundary: "no provider credential",
-    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "PUBLIC_FIXTURE_KEY_ANTHROPIC"],
+    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "PUBLIC_FIXTURE_SESSION_KEY"],
     githubToken: false,
     maxParallel: undefined,
   },
@@ -267,8 +268,8 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
       contract.secrets.some(
         (name) =>
           callerSecrets[name] !==
-          (name === "PUBLIC_FIXTURE_KEY_ANTHROPIC"
-            ? "${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC || '' }}"
+          (name === "PUBLIC_FIXTURE_SESSION_KEY"
+            ? "${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && needs.provision-public-fixtures.outputs.session_anthropic || '' }}"
             : guardedCallerSecret(name, contract.job === "catalogue-hosted-inference")),
       )
     ) {
@@ -371,7 +372,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "NVIDIA_API_KEY",
     "NVIDIA_INFERENCE_API_KEY",
     "HOSTED_INFERENCE_API_KEY",
-    "PUBLIC_FIXTURE_KEY_ANTHROPIC",
+    "PUBLIC_FIXTURE_SESSION_KEY",
   ];
   const declaredSecrets = record(call.secrets);
   if (
@@ -913,7 +914,9 @@ export function validateStandardProfileWorkflowBoundary(
   workflow: WorkflowRecord,
   profilePath = DEFAULT_PROFILE_PATH,
 ): string[] {
-  const errors: string[] = [];
+  const expanded = expandPublicFixtureConsumers(workflow);
+  workflow = expanded.workflow;
+  const errors: string[] = [...expanded.errors];
   validateProfileCallers(errors, workflow);
   validateProfileWorkflow(errors, record(YAML.parse(readFileSync(profilePath, "utf8"))));
   return errors;

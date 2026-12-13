@@ -5,8 +5,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-// A separate repository secret wraps each lane's forwarding key. Only trusted
-// setup receives that secret; candidate execution starts after unsealing ends.
+// A run/attempt/lane-specific key wraps the forwarding identity. The reusable
+// ownership key stays on trusted runners that never execute candidate code.
 const [operation, directory, lane, run, attempt] = process.argv.slice(2);
 if (
   !["seal", "unseal"].includes(operation ?? "") ||

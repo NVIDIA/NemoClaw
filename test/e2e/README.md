@@ -1235,21 +1235,31 @@ Candidate jobs receive the preparation artifact ID; they never execute credentia
 Preparation publishes non-secret ownership metadata and AES-256-GCM-encrypted forwarding keys with one-day retention.
 Configure five distinct 256-bit hexadecimal Actions secrets: `PUBLIC_FIXTURE_KEY_MCP_OPENCLAW`,
 `PUBLIC_FIXTURE_KEY_MCP_HERMES`, `PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS`, `PUBLIC_FIXTURE_KEY_CREDENTIAL`, and `PUBLIC_FIXTURE_KEY_ANTHROPIC`.
-Each secret is available to trusted preparation, recovery cleanup, and its lane's pinned unseal action before candidate checkout.
-The action authenticates the run, attempt, lane, and VM identity before writing a private forwarding key.
-Candidate code receives its own forwarding identity; it receives neither wrapping secrets nor another lane's plaintext key.
-Cleanup downloads that artifact by its preparation output ID, independent of candidate runner files or PATH.
-If preparation state is unavailable, trusted cleanup authenticates run-specific VM names with the lane key and reconciles their IDs.
-Recovery includes earlier attempts of the same run and lane, and preserves other runs, lanes, unsigned names, and future attempts.
+Only trusted preparation and cleanup jobs receive these reusable ownership secrets.
+Preparation derives a separate wrapping key for each run, attempt, and lane.
+Runnerless workflow calls pass only the selected session key to a candidate consumer as a secret.
+The pinned unseal action authenticates run, attempt, lane, and VM identity before writing the private forwarding key.
+Candidate code receives its own forwarding identity and session key, which cannot unwrap another lane or run.
+A separate preparation-status job exposes only artifact ID and attempt to aggregate jobs, which serialize dependency results.
+Cleanup downloads the immutable artifact by ID, independently of candidate runner files or PATH.
+A failed download or incomplete lane record selects authenticated recovery for that lane without blocking its siblings.
+Successful recovery can satisfy cleanup; failed reconciliation or missing absence receipts still fail the job.
+Cleanup reconciles authenticated VM names for every earlier attempt of the same run and lane, including after a successful state restore.
+It retains available VM-ID bindings and preserves other runs, lanes, unsigned names, and future attempts.
+Discovery continues through the existing visibility window, and a final inventory read must confirm absence before the deadline.
 Keep the lane keys unchanged until every owned VM is verified absent.
+The PR key-handoff canary uses synthetic identities and generated test keys, with no repository fixture or Brev secrets.
+It exercises artifact upload/download and the pinned unseal action on disposable GitHub-hosted runners.
+Its consumer scans runner context memory for the selected key and rejects either the synthetic ownership key or sibling key.
+A successful canary establishes that handoff boundary; it does not qualify real public endpoints or product assertions.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
-The relay verifies HTTPS origins against the fixture CA and hostname.
+The relay verifies HTTPS origins against the fixture CA and hostname, and direct origin agents keep loopback traffic off ambient proxies.
 Trusted setup installs a per-VM SSH host key, pins its public key, and erases the local server key before candidate execution.
 Public certificate validation, endpoint boundaries, three attempts, 45-second readiness deadlines, and product assertions remain required.
 Always-run trusted cleanup deletes each verified workspace by ID and uploads `public-fixture-cleanup-<attempt>` absence receipts.
 Relevant E2E and release qualification require successful preparation and cleanup.
 A failed-job cleanup rerun retains the original preparation attempt and artifact ID.
-Consumer-only reruns reject stale preparation before setup. Rerun all jobs, or rerun from `prepare-public-fixtures`, to create fresh relays.
+Consumer-only reruns reject stale preparation before setup. Rerun all jobs, or rerun from `provision-public-fixtures`, to create fresh relays.
 Preparation refuses another attempt while this run still owns a prior attempt's VM. Reconcile that cleanup first.
 A preparation failure, missing absence receipt, or cleanup failure blocks qualification.
 If the runner is lost, rerun the cleanup job with the retained preparation outputs.
