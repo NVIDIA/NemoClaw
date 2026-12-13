@@ -2276,6 +2276,7 @@ Restarting the sandbox repairs the same drift when the config tree passes its sa
 
 For a registered OpenClaw sandbox using a managed Muse/vLLM profile (`vllm.dgx-spark-gb10.single.muse-glimmer-30b-nvfp4-w4a4` or `vllm.linux-amd64-nvidia.single.muse-glimmer-30b-nvfp4-w4a4`) with recorded `direct` tool disclosure, `doctor` reports an `Inference` warning labeled `Muse tool disclosure`.
 The warning notes that direct disclosure can leave too little response budget on that 32K profile and suggests running `$$nemoclaw <name> rebuild --tool-disclosure progressive`, which recreates the sandbox.
+After rebuilding, test a fresh OpenClaw chat and confirm that it generates a reply; clearing the warning alone does not establish a working reply, and the underlying generation failure remains unresolved.
 `doctor --fix` does not apply that rebuild automatically, and the warning does not make `doctor` exit nonzero.
 
 ```bash
