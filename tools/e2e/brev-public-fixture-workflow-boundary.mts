@@ -57,7 +57,7 @@ export function validateBrevPublicFixtureJob(
       : "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}";
   const expectedKey =
     kind === "mcp"
-      ? "${{ runner.environment == 'github-hosted' && (matrix.agent == 'openclaw' && secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW || matrix.agent == 'hermes' && secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES || secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS) || '' }}"
+      ? "${{ runner.environment == 'github-hosted' && secrets[matrix.agent == 'openclaw' && 'PUBLIC_FIXTURE_KEY_MCP_OPENCLAW' || matrix.agent == 'hermes' && 'PUBLIC_FIXTURE_KEY_MCP_HERMES' || 'PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS'] || '' }}"
       : `\${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_${kind.toUpperCase()} || '' }}`;
   if (
     !/^NVIDIA\/NemoClaw\/\.github\/actions\/unseal-public-fixture@[a-f0-9]{40}$/u.test(
