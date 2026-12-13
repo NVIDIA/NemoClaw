@@ -621,7 +621,11 @@ it("requests both authenticated deletions when the first workspace remains", () 
       { name: f.name, id: "current", shell_status: "READY" },
     ]),
   );
-  const result = f.run("recover", { FIXTURE_RECOVERY_KEY: key, STALLED_DELETE_ID: "earlier" });
+  const result = f.run("recover", {
+    FIXTURE_RECOVERY_KEY: key,
+    STALLED_DELETE_ID: "earlier",
+    RECOVERY_DEADLINE_ON_WAIT: "1",
+  });
   expect(result.status).not.toBe(0);
   const calls = fs
     .readFileSync(f.calls, "utf8")

@@ -19,16 +19,16 @@ import time
 
 
 @contextmanager
-def frozen_runners(processes):
+def frozen_runners(processes, resume_after=95):
     """Keep the runner's GC from unmapping a region during its snapshot."""
     descriptors = [os.pidfd_open(int(process.name)) for process in processes]
     # A separate child resumes these same process identities if the probe dies.
     watchdog = subprocess.Popen(
         [sys.executable, "-c",
-         "import signal,sys,time\ntime.sleep(95)\nfor fd in sys.argv[1:]:\n"
+         "import signal,sys,time\ntime.sleep(float(sys.argv[1]))\nfor fd in sys.argv[2:]:\n"
          " try: signal.pidfd_send_signal(int(fd), signal.SIGCONT)\n"
          " except ProcessLookupError: pass\n",
-         *map(str, descriptors)],
+         str(resume_after), *map(str, descriptors)],
         pass_fds=descriptors, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     try:
@@ -125,7 +125,7 @@ def main():
     for attempt in range(2):
         scanner = KeyScanner(forbidden, selected)
         try:
-            with frozen_runners(processes):
+            with frozen_runners(processes, resume_after=max(1, deadline - time.monotonic() + 5)):
                 for process in processes:
                     with (process / "mem").open("rb", buffering=0) as memory:
                         for line in (process / "maps").read_text().splitlines():
@@ -139,6 +139,8 @@ def main():
                                     raise RuntimeError("runner context scan exceeded its verification budget")
                                 memory.seek(address)
                                 length = min(1024 * 1024, end - address)
+                                if scanned + length > 1024 ** 3:
+                                    raise RuntimeError("runner context scan exceeded its verification budget")
                                 try:
                                     block = memory.read(length)
                                 except OSError as error:
@@ -148,9 +150,9 @@ def main():
                                         f"inconclusive runner memory snapshot (regionBytes={end - start}, "
                                         f"offset={address - start}, fileBacked={fields[4] != '0'})"
                                     ) from error
+                                scanned += len(block)
                                 if len(block) != length:
                                     raise IncompleteSnapshot("inconclusive short runner memory snapshot")
-                                scanned += len(block)
                                 scanner.scan(block)
             break
         except IncompleteSnapshot:
@@ -158,6 +160,8 @@ def main():
                 raise
             # Refresh maps and rerun the positive control; retain total budgets.
 
+    if time.monotonic() >= deadline:
+        raise RuntimeError("runner context scan exceeded its verification budget")
     if workers != 1 or not scanner.seen_selected:
         raise RuntimeError("runner context scan missed its selected-key positive control")
     print(json.dumps({"selectedIdentity": True, "siblingIdentity": False, "selectedKeyObserved": True,
