@@ -805,7 +805,7 @@ with tempfile.TemporaryDirectory() as directory:
     task.mkdir(parents=True)
     (task / "status").write_text("State: T (stopped)\\n")
     watchdog = Mock()
-    with patch.object(os, "pidfd_open", return_value=99, create=True), patch.object(os, "close") as close, patch.object(signal, "pidfd_send_signal", create=True) as send, patch("subprocess.Popen", return_value=watchdog):
+    with patch.object(os, "pidfd_open", return_value=99, create=True), patch.object(os, "close") as close, patch.object(signal, "pidfd_send_signal", create=True) as send, patch("subprocess.Popen", return_value=watchdog) as launch:
         try:
             with module["frozen_runners"]([process]):
                 assert send.call_args_list[0].args == (99, signal.SIGSTOP)
@@ -813,6 +813,7 @@ with tempfile.TemporaryDirectory() as directory:
         except RuntimeError as error:
             assert str(error) == "synthetic snapshot failure"
         assert [call.args for call in send.call_args_list] == [(99, signal.SIGSTOP), (99, signal.SIGCONT)]
+        compile(launch.call_args.args[0][2], "<resume-watchdog>", "exec")
         watchdog.terminate.assert_called_once()
         watchdog.wait.assert_called_once_with(timeout=3)
         close.assert_called_once_with(99)

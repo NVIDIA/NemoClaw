@@ -126,6 +126,7 @@ describe("Vitest opaque-input watch triggers", () => {
     expect(triggeredBy(input)).toEqual([
       "test/e2e/support/brev-public-fixture-workflow.test.ts",
       "test/e2e/support/brev-public-fixture-handoff.test.ts",
+      "test/e2e/support/public-fixture-key-canary.test.ts",
     ]);
   });
 
