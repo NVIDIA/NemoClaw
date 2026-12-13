@@ -1226,12 +1226,17 @@ The OpenClaw native NVIDIA switch variant starts with the public NVIDIA endpoint
 This exercises fresh creation with the endpoint already present in OpenClaw's bundled policy (#14013), then checks inference, restart, rebuild, provider switching, and cleanup.
 The mock Anthropic switch variant starts with an authenticated OpenAI-compatible fixture.
 The Anthropic variant starts on a native OpenAI-compatible route, then switches to a native Anthropic endpoint.
-Both Anthropic-variant endpoints use public HTTPS quick tunnels from the verified cloudflared package.
-During the #15276 investigation, the shared fixture temporarily builds the pinned client with registration metadata instrumentation.
-The build verifies the source archive and changed file, and matches the reviewed package's toolchain and request headers.
-Only HTTP status, response flags, and up to eight numeric service codes cross a separate metadata pipe.
-The fixture omits arbitrary child output and keeps the existing three attempts, readiness checks, and deadlines.
-The cleanup registry removes the build after closing its tunnels. Remove this instrumentation after identifying and repairing the setup cause.
+Both Anthropic-variant endpoints require publicly trusted HTTPS.
+Docker MCP and Anthropic-switch CI publish their fixtures through one owned CPU Brev relay per job.
+Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
+The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
+The Brev API key stays in temporary trusted setup/cleanup processes and is removed before test execution.
+The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
+Public certificate validation, endpoint boundaries, three attempts, 45-second readiness deadlines, and product assertions remain required.
+Always-run trusted cleanup deletes the owned VM and retains its absence receipt in `public-fixture-cleanup.json`.
+A missing absence receipt or cleanup failure blocks qualification; reconcile the named VM before another run.
+Standalone runs without managed configuration retain the reviewed cloudflared prerequisite.
+Temporary registration instrumentation from #15276 has been removed after observing HTTP 429 setup rejections.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.
 The local HTTP hop stays on the runner; host and sandbox probes use the same public endpoint without private-host trust overrides.
 Its mock rejects a missing or incorrect credential, and the existing sandbox request and OpenClaw model run must both succeed.

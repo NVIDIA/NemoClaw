@@ -118,6 +118,10 @@ on:
         required: true
         type: boolean
     secrets:
+      BREV_API_KEY:
+        required: false
+      BREV_ORG_ID:
+        required: false
       DOCKERHUB_USERNAME:
         required: false
       DOCKERHUB_TOKEN:
@@ -550,6 +554,18 @@ jobs:
           [[ -d "$runtime_directory" && ! -L "$runtime_directory" ]]
           [[ "$(/usr/bin/stat -c '%u:%a' "$runtime_directory")" == "${uid}:700" ]]
 
+      - name: Prepare managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ inputs.trusted_main && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        with:
+          operation: prepare
+          instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-anthropic
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures
+          capacity: "2"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
       - name: Run catalogue E2E target
         env:
           INSTALL_MODE: ${{ inputs.install_mode }}
@@ -577,6 +593,29 @@ jobs:
             "$OPENSHELL_BIN" --version
           fi
           npx tsx tools/e2e/target-catalogue.mts run "$CATALOGUE_ID" "$TEST_FILE"
+
+      - name: Remove managed public HTTPS fixtures
+        if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        with:
+          operation: cleanup
+          instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-anthropic
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures
+          capacity: "2"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Retain managed public fixture cleanup evidence
+        if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$E2E_ARTIFACT_DIR"
+          if [[ -f "$RUNNER_TEMP/nemoclaw-public-fixtures/ownership.json" ]]; then
+            cp "$RUNNER_TEMP/nemoclaw-public-fixtures/cleanup.json" "$E2E_ARTIFACT_DIR/public-fixture-cleanup.json"
+          else
+            printf '%s\n' '{"requested":false}' > "$E2E_ARTIFACT_DIR/public-fixture-cleanup.json"
+          fi
 
       - name: Finalize runner comparison telemetry
         if: ${{ always() && inputs.runner_comparison && inputs.trusted_main }}

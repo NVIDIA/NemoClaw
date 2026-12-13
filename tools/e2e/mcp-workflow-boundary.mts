@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
+import { validateBrevPublicFixtureJob } from "./brev-public-fixture-workflow-boundary.mts";
 
 import YAML from "yaml";
 import {
@@ -1198,5 +1199,7 @@ export function validateMcpOpenShellWorkflowBoundary(
     }
   }
 
+  errors.push(...validateBrevPublicFixtureJob(jobs["mcp-bridge"], "mcp"));
+  errors.push(...validateBrevPublicFixtureJob(jobs[CREDENTIAL_WINDOW_JOB], "credential"));
   return errors;
 }

@@ -3717,6 +3717,8 @@ jobs:
     secrets:
       DOCKERHUB_USERNAME: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
       DOCKERHUB_TOKEN: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
+      BREV_API_KEY: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && secrets.BREV_API_KEY || '' }}
+      BREV_ORG_ID: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && secrets.BREV_ORG_ID || '' }}
 
   catalogue-nvidia-api:
     name: ${{ matrix.display_name }} (${{ matrix.runtime_provider }})
@@ -4357,6 +4359,18 @@ jobs:
             printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents/openshell-exact-main-provenance.json"
           fi
 
+      - name: Prepare managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.runtime_provider == 'docker' }}
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        with:
+          operation: prepare
+          instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-mcp-${{ matrix.agent }}
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures
+          capacity: "${{ matrix.agent == 'openclaw' && '3' || '1' }}"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
       - name: Run MCP OpenShell provider live test
         run: |
           set -euo pipefail
@@ -4372,6 +4386,29 @@ jobs:
           export OPENSHELL_BIN
           "$OPENSHELL_BIN" --version
           npx tsx tools/e2e/live-vitest-invocation.mts run --test-path test/e2e/live/mcp-bridge.test.ts
+
+      - name: Remove managed public HTTPS fixtures
+        if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        with:
+          operation: cleanup
+          instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-mcp-${{ matrix.agent }}
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures
+          capacity: "${{ matrix.agent == 'openclaw' && '3' || '1' }}"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Retain managed public fixture cleanup evidence
+        if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$E2E_ARTIFACT_DIR"
+          if [[ -f "$RUNNER_TEMP/nemoclaw-public-fixtures/ownership.json" ]]; then
+            cp "$RUNNER_TEMP/nemoclaw-public-fixtures/cleanup.json" "$E2E_ARTIFACT_DIR/public-fixture-cleanup.json"
+          else
+            printf '%s\n' '{"requested":false}' > "$E2E_ARTIFACT_DIR/public-fixture-cleanup.json"
+          fi
 
       - name: Finalize runner comparison telemetry
         if: ${{ always() && github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && inputs.checkout_sha == '' && (matrix.agent == 'hermes' || matrix.agent == 'deepagents') }}
@@ -4523,6 +4560,18 @@ jobs:
           mkdir -p "$E2E_ARTIFACT_DIR/openshell-credential-generation-window"
           printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/openshell-credential-generation-window/openshell-exact-main-provenance.json"
 
+      - name: Prepare managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.runtime_provider == 'docker' }}
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        with:
+          operation: prepare
+          instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-credential
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures
+          capacity: "1"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
       - name: Run OpenShell credential generation-window live test
         run: |
           set -euo pipefail
@@ -4542,6 +4591,29 @@ jobs:
             -t '^openshell-credential-generation-window$' \
             --no-file-parallelism \
             --silent=false --reporter=default --reporter=test/e2e/risk-signal-reporter.ts
+
+      - name: Remove managed public HTTPS fixtures
+        if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@872bbf4aa50480a74e6074ce88116556af316507
+        with:
+          operation: cleanup
+          instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-credential
+          state-directory: ${{ runner.temp }}/nemoclaw-public-fixtures
+          capacity: "1"
+          api-key: ${{ secrets.BREV_API_KEY }}
+          org-id: ${{ secrets.BREV_ORG_ID }}
+
+      - name: Retain managed public fixture cleanup evidence
+        if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$E2E_ARTIFACT_DIR"
+          if [[ -f "$RUNNER_TEMP/nemoclaw-public-fixtures/ownership.json" ]]; then
+            cp "$RUNNER_TEMP/nemoclaw-public-fixtures/cleanup.json" "$E2E_ARTIFACT_DIR/public-fixture-cleanup.json"
+          else
+            printf '%s\n' '{"requested":false}' > "$E2E_ARTIFACT_DIR/public-fixture-cleanup.json"
+          fi
 
       - id: credential_window_artifact_secret_scan
         name: Scan credential-window artifacts for fixture credentials

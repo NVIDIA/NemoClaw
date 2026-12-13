@@ -24,6 +24,7 @@ const E2E_WORKFLOW_CONTRACTS = [
   "test/automation/pull-requests/hosted-runner-recovery-workflow.test.ts",
   "test/e2e/support/inference-switch-workflow-boundary.test.ts",
   "test/e2e/support/managed-image-protected-runtime-workflow.test.ts",
+  "test/e2e/support/brev-public-fixture-workflow.test.ts",
   "test/e2e/support/mcp-workflow-boundary.test.ts",
   "test/e2e/support/mcp-workflow-compatibility.test.ts",
   "test/e2e/support/native-runtime-qualification-producer-workflow.test.ts",
@@ -45,6 +46,14 @@ function runTests(...tests: string[]): () => string[] {
 }
 
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
+  {
+    pattern:
+      /(?:^|\/)(?:\.github\/actions\/brev-public-fixtures\/action\.yaml|tools\/e2e\/brev-public-fixture\.mts)$/,
+    testsToRun: runTests(
+      "test/e2e/support/brev-public-fixture-controller.test.ts",
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
+    ),
+  },
   {
     pattern: /(?:^|\/)scripts\/lib\/install-openclaw-migration-runtimes\.sh$/,
     testsToRun: runTests("test/agents/openclaw/openclaw-lifecycle-policy.test.ts"),
@@ -579,6 +588,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     pattern: /(?:^|\/)\.github\/workflows\/e2e-standard-profile\.yaml$/,
     testsToRun: runTests(
       "test/e2e/support/standard-profile-workflow-boundary.test.ts",
+      "test/e2e/support/brev-public-fixture-workflow.test.ts",
       "test/e2e/support/openshell-sdk-install.test.ts",
     ),
   },

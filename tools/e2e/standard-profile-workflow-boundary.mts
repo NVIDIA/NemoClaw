@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 import YAML from "yaml";
+import { validateBrevPublicFixtureJob } from "./brev-public-fixture-workflow-boundary.mts";
 import { E2E_EXECUTION_PROFILES } from "./target-catalogue.mts";
 import { TRUSTED_HERMES_SWAP_SCRIPT } from "./trusted-hermes-swap-workflow-boundary.mts";
 import {
@@ -34,10 +35,14 @@ const TRUSTED_CALLER_CREDENTIAL_PREDICATE =
   "github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true')";
 const HOSTED_WORKFLOW_SOURCE_GUARD =
   "((github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main') || (github.ref == 'refs/heads/v0' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0')) && ";
+const BREV_CALLER_GUARD =
+  "github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker'";
 const guardedCallerSecret = (name: string, hosted = false): string =>
-  name === "HOSTED_INFERENCE_API_KEY"
-    ? `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`
-    : `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${name} || '' }}`;
+  name.startsWith("BREV_")
+    ? `\${{ ${BREV_CALLER_GUARD} && secrets.${name} || '' }}`
+    : name === "HOSTED_INFERENCE_API_KEY"
+      ? `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`
+      : `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${name} || '' }}`;
 const SKILL_AGENT_UPLOAD_PATH = `${[
   "e2e-artifacts/live/skill-agent/evidence-manifest.json",
   "e2e-artifacts/live/skill-agent/*/artifact-summary.json",
@@ -55,7 +60,7 @@ const PROFILE_JOBS = {
     job: "catalogue-standard",
     matrix: "catalogue_standard_matrix",
     credentialBoundary: "no provider credential",
-    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME"],
+    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "BREV_API_KEY", "BREV_ORG_ID"],
     githubToken: false,
     maxParallel: undefined,
   },
@@ -328,6 +333,8 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     }
   }
   const acceptedSecrets = [
+    "BREV_API_KEY",
+    "BREV_ORG_ID",
     "DOCKERHUB_TOKEN",
     "DOCKERHUB_USERNAME",
     "NVIDIA_API_KEY",
@@ -388,6 +395,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     if (jobEnv[name] !== expected) errors.push(`standard E2E profile must set ${name}`);
   }
 
+  errors.push(...validateBrevPublicFixtureJob(runJob, "anthropic"));
   const workflowSteps = steps(runJob.steps);
   const expectedStepNames = [
     "Validate catalogue execution plan",
@@ -407,7 +415,10 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "Install OpenShell CLI",
     "Install OpenShell CLI without workflow credentials",
     "Prepare GPU launch-readiness runtime directory",
+    "Prepare managed public HTTPS fixtures",
     "Run catalogue E2E target",
+    "Remove managed public HTTPS fixtures",
+    "Retain managed public fixture cleanup evidence",
     "Finalize runner comparison telemetry",
     "Write E2E evidence manifest",
     "Upload skill-agent artifacts",
