@@ -128,7 +128,7 @@ jobs:
             if (process.env.HAS_STATE === 'true') {
               const owner = JSON.parse(fs.readFileSync(`${directory}/ownership.json`, 'utf8'));
               const prefix = `nc-e2e-public-${process.env.GITHUB_RUN_ID}-${process.env.INSTANCE_ATTEMPT}-${lane}`;
-              if (owner.name !== prefix && !new RegExp(`^${prefix}-[a-f0-9]{16}$`, 'u').test(owner.name)) throw new Error('Fixture ownership context mismatch');
+              if (owner.name !== prefix && (typeof owner.name !== 'string' || owner.name.length !== prefix.length + 17 || !owner.name.startsWith(prefix + '-') || !/^[a-f0-9]{16}$/u.test(owner.name.slice(prefix.length + 1)))) throw new Error('Fixture ownership context mismatch');
               name = owner.name;
             } else {
               name = publicFixtureName(process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT, lane, key);
@@ -247,7 +247,7 @@ jobs:
             const owner = JSON.parse(fs.readFileSync(`${directory}/ownership.json`));
             const receipt = JSON.parse(fs.readFileSync(`${directory}/cleanup.json`));
             const prefix = `nc-e2e-public-${process.env.GITHUB_RUN_ID}-${process.env.INSTANCE_ATTEMPT}-${lane}`;
-            if ((owner.name !== prefix && !new RegExp(`^${prefix}-[a-f0-9]{16}$`, 'u').test(owner.name)) || receipt.name !== owner.name || receipt.absent !== true || (owner.id && receipt.id !== owner.id)) throw new Error(`Missing verified absence for ${lane}`);
+            if ((owner.name !== prefix && (typeof owner.name !== 'string' || owner.name.length !== prefix.length + 17 || !owner.name.startsWith(prefix + '-') || !/^[a-f0-9]{16}$/u.test(owner.name.slice(prefix.length + 1)))) || receipt.name !== owner.name || receipt.absent !== true || (owner.id && receipt.id !== owner.id)) throw new Error(`Missing verified absence for ${lane}`);
           }
           NODE
 

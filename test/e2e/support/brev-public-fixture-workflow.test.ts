@@ -332,7 +332,7 @@ it.each(["legacy cloudflared", "await prepareBrevPublicTunnel("])(
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-"));
     try {
       const output = path.join(directory, "output");
-      const setup = `globalThis.fetch = async (url, options) => { if (!url.endsWith('ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') || options.method !== 'GET' || options.headers.Authorization !== 'Bearer READ_ONLY_TOKEN') throw new Error('Invalid capability request'); return new Response(JSON.stringify({type:'file',encoding:'base64',content:Buffer.from(${JSON.stringify(source)}).toString('base64')})); };`;
+      const setup = `globalThis.fetch = async (url, options) => { if (!url.endsWith('ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') || options.method !== 'GET' || options.headers.Authorization !== 'Bearer READ_ONLY_TOKEN') throw new Error('Invalid capability request'); return new Response(JSON.stringify({type:'file',encoding:'base64',content:Buffer.from(process.env.CAPABILITY_SOURCE).toString('base64')})); };`;
       const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
         "import fs from 'node:fs';",
         "import fs from 'node:fs';\n" + setup,
@@ -347,6 +347,7 @@ it.each(["legacy cloudflared", "await prepareBrevPublicTunnel("])(
           STANDARD_MATRIX: "[]",
           SOURCE_REVISION: "a".repeat(40),
           SOURCE_TOKEN: "READ_ONLY_TOKEN",
+          CAPABILITY_SOURCE: source,
           GITHUB_OUTPUT: output,
         },
       });
@@ -436,7 +437,8 @@ it.each([403, 200])(
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-denial-"));
     try {
       const output = path.join(directory, "output");
-      const setup = `globalThis.fetch = async () => new Response(${JSON.stringify(status === 200 ? '{"type":"symlink","encoding":"base64","content":""}' : "PRIVATE_CAPABILITY_RESPONSE")}, {status:${status}});`;
+      const setup =
+        "globalThis.fetch = async () => new Response(process.env.CAPABILITY_BODY, {status:Number(process.env.CAPABILITY_STATUS)});";
       const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
         "import fs from 'node:fs';",
         "import fs from 'node:fs';\n" + setup,
@@ -455,6 +457,11 @@ it.each([403, 200])(
             STANDARD_MATRIX: "[]",
             SOURCE_REVISION: "a".repeat(40),
             SOURCE_TOKEN: "READ_ONLY_TOKEN",
+            CAPABILITY_STATUS: String(status),
+            CAPABILITY_BODY:
+              status === 200
+                ? '{"type":"symlink","encoding":"base64","content":""}'
+                : "PRIVATE_CAPABILITY_RESPONSE",
             GITHUB_OUTPUT: output,
           },
         },

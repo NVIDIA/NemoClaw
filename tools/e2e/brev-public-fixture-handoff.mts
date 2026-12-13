@@ -27,7 +27,13 @@ const identity = path.join(directory, "identity");
 const sealed = path.join(directory, "forwarding-key.sealed.json");
 const owner = JSON.parse(fs.readFileSync(path.join(directory, "ownership.json"), "utf8"));
 const prefix = `nc-e2e-public-${run}-${attempt}-${lane}`;
-if (owner.name !== prefix && !new RegExp(`^${prefix}-[a-f0-9]{16}$`, "u").test(owner.name))
+if (
+  typeof owner.name !== "string" ||
+  (owner.name !== prefix &&
+    (owner.name.length !== prefix.length + 17 ||
+      !owner.name.startsWith(prefix + "-") ||
+      !/^[a-f0-9]{16}$/u.test(owner.name.slice(prefix.length + 1))))
+)
   throw new Error("public fixture handoff ownership mismatch");
 const aad = Buffer.from(JSON.stringify([1, run, attempt, lane, owner.name, owner.id ?? null]));
 
