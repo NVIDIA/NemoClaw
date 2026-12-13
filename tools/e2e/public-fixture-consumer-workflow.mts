@@ -19,6 +19,8 @@ const pinnedSources = new Map<string, string>();
 
 /** Bind contract checks to the immutable workflow GitHub actually executes. */
 export function readPinnedFixtureWorkflow(reference: unknown, filename: string): unknown {
+  if (!["e2e-public-fixtures.yaml", "e2e-public-fixture-consumer.yaml"].includes(filename))
+    throw new Error("invalid public fixture workflow filename");
   const prefix = `NVIDIA/NemoClaw/.github/workflows/${filename}@`;
   if (
     typeof reference !== "string" ||
@@ -39,7 +41,35 @@ export function readPinnedFixtureWorkflow(reference: unknown, filename: string):
         stdio: ["ignore", "pipe", "ignore"],
       });
     } catch {
-      throw new Error(`pinned public fixture workflow is unavailable: ${filename}`);
+      // Squash merges can remove pinned ancestors from a fresh clone's history.
+      // Read only canonical immutable public content, without host credentials.
+      try {
+        pinned = execFileSync(
+          "curl",
+          [
+            "--disable",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--proto",
+            "=https",
+            "--max-time",
+            "15",
+            "--max-filesize",
+            "4194304",
+            `https://raw.githubusercontent.com/NVIDIA/NemoClaw/${reference.slice(prefix.length)}/${relative}`,
+          ],
+          {
+            encoding: "utf8",
+            timeout: 17_000,
+            maxBuffer: 4 * 1024 * 1024,
+            env: { PATH: process.env.PATH },
+            stdio: ["ignore", "pipe", "ignore"],
+          },
+        );
+      } catch {
+        throw new Error(`pinned public fixture workflow is unavailable: ${filename}`);
+      }
     }
     pinnedSources.set(object, pinned);
   }

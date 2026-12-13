@@ -592,6 +592,7 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests(
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
+      "test/e2e/support/public-fixture-consumer-workflow.test.ts",
     ),
   },
   {

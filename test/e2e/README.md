@@ -1259,6 +1259,8 @@ The probe pauses only its disposable runner processes during the snapshot; a sep
 It checks overlapping ASCII and UTF-16 key windows across read boundaries. An incomplete snapshot gets one fresh scan
 within the same time and byte budgets, including a new positive control; unreadable memory remains inconclusive.
 A successful canary establishes that handoff boundary; it does not qualify real public endpoints or product assertions.
+Workflow contract checks compare the validated file with its immutable source. If squash merging removes the pinned commit
+from local Git history, they read the canonical public HTTPS source without credentials. Missing or different content fails validation.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
 The relay verifies HTTPS origins against the fixture CA and hostname, and direct origin agents keep loopback traffic off ambient proxies.
 Trusted setup installs a per-VM SSH host key, pins its public key, and erases the local server key before candidate execution.
