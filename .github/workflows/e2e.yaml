@@ -4085,7 +4085,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixtures.yaml@d662cbea57de9c713433297ae3920dcb7f8d2ff9
+    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixtures.yaml@21e4e812f9d5dc23fa31d0f3af0408f090f4a9f2
     with:
       operation: prepare
       lanes: ${{ needs.public-fixture-plan.outputs.lanes }}
@@ -4128,7 +4128,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixtures.yaml@d662cbea57de9c713433297ae3920dcb7f8d2ff9
+    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixtures.yaml@21e4e812f9d5dc23fa31d0f3af0408f090f4a9f2
     with:
       operation: cleanup
       lanes: ${{ needs.public-fixture-plan.outputs.lanes }}
@@ -4175,7 +4175,7 @@ jobs:
           - agent: deepagents
             agent_runtime: langchain-deepagents-code
             coverage_variant: deepagents
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@d662cbea57de9c713433297ae3920dcb7f8d2ff9
+    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@21e4e812f9d5dc23fa31d0f3af0408f090f4a9f2
     with:
       base_image_publication_managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
       base_image_publication_managed_image_receipt: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
@@ -4230,7 +4230,7 @@ jobs:
       fail-fast: false
       matrix:
         runtime_provider: ${{ fromJSON(needs.generate-matrix.outputs.runtime_providers_by_job)['openshell-credential-generation-window'] }}
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@d662cbea57de9c713433297ae3920dcb7f8d2ff9
+    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@21e4e812f9d5dc23fa31d0f3af0408f090f4a9f2
     with:
       base_image_publication_managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
       base_image_publication_managed_image_receipt: ${{ needs.base-image-publication.outputs.managed_image_receipt }}
