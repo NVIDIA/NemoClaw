@@ -56,7 +56,7 @@ const PROFILE_JOBS = {
     job: "catalogue-standard",
     matrix: "catalogue_standard_matrix",
     credentialBoundary: "no provider credential",
-    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME"],
+    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "PUBLIC_FIXTURE_KEY_ANTHROPIC"],
     githubToken: false,
     maxParallel: undefined,
   },
@@ -219,6 +219,10 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
         contract.job === "catalogue-standard"
           ? "${{ needs.prepare-public-fixtures.outputs.artifact_id }}"
           : undefined,
+      public_fixture_attempt:
+        contract.job === "catalogue-standard"
+          ? "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}"
+          : undefined,
       catalogue_id: "${{ matrix.id }}",
       hosted_inference_model:
         contract.job === "catalogue-hosted-inference" ? "${{ vars[matrix.model_env] }}" : undefined,
@@ -255,7 +259,9 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
       contract.secrets.some(
         (name) =>
           callerSecrets[name] !==
-          guardedCallerSecret(name, contract.job === "catalogue-hosted-inference"),
+          (name === "PUBLIC_FIXTURE_KEY_ANTHROPIC"
+            ? "${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC || '' }}"
+            : guardedCallerSecret(name, contract.job === "catalogue-hosted-inference")),
       )
     ) {
       errors.push(`${contract.job} must receive only its profile secrets`);
@@ -309,6 +315,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
         ...Object.keys(requiredInputs),
         "hosted_inference_model",
         "public_fixture_artifact_id",
+        "public_fixture_attempt",
         "upgrade_pr_number",
         "upgrade_base_sha",
       ]
@@ -330,7 +337,12 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
   ) {
     errors.push("standard E2E profile must accept an optional selected hosted model");
   }
-  for (const name of ["upgrade_pr_number", "upgrade_base_sha", "public_fixture_artifact_id"]) {
+  for (const name of [
+    "upgrade_pr_number",
+    "upgrade_base_sha",
+    "public_fixture_artifact_id",
+    "public_fixture_attempt",
+  ]) {
     if (
       !isDeepStrictEqual(record(inputs[name]), { required: false, type: "string", default: "" })
     ) {
@@ -343,6 +355,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "NVIDIA_API_KEY",
     "NVIDIA_INFERENCE_API_KEY",
     "HOSTED_INFERENCE_API_KEY",
+    "PUBLIC_FIXTURE_KEY_ANTHROPIC",
   ];
   const declaredSecrets = record(call.secrets);
   if (
@@ -404,6 +417,9 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "Validate catalogue execution plan",
     "Provision trusted Hermes E2E swap",
     "Set up the pinned v1 protoc",
+    "Reject stale public fixture preparation on partial reruns",
+    "Download managed public HTTPS fixtures",
+    "Unseal only this lane's forwarding identity",
     undefined,
     "Authenticate to Docker Hub",
     "Install target host dependencies",
@@ -418,7 +434,6 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "Install OpenShell CLI",
     "Install OpenShell CLI without workflow credentials",
     "Prepare GPU launch-readiness runtime directory",
-    "Download managed public HTTPS fixtures",
     "Configure managed public HTTPS fixtures",
     "Run catalogue E2E target",
     "Finalize runner comparison telemetry",
@@ -520,7 +535,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     checkoutWith.ref !== "${{ inputs.candidate_sha }}" ||
     checkoutWith["fetch-depth"] !== 0 ||
     checkoutWith["persist-credentials"] !== false ||
-    workflowSteps.indexOf(checkout ?? {}) !== 3
+    workflowSteps.indexOf(checkout ?? {}) !== 6
   ) {
     errors.push("standard E2E profile must check out checkout_sha without credentials");
   }

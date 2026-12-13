@@ -6,6 +6,10 @@ name: E2E / Run Standard Target
 on:
   workflow_call:
     inputs:
+      public_fixture_attempt:
+        required: false
+        type: string
+        default: ""
       public_fixture_artifact_id:
         required: false
         type: string
@@ -122,6 +126,8 @@ on:
         required: true
         type: boolean
     secrets:
+      PUBLIC_FIXTURE_KEY_ANTHROPIC:
+        required: false
       DOCKERHUB_USERNAME:
         required: false
       DOCKERHUB_TOKEN:
@@ -420,6 +426,34 @@ jobs:
         if: ${{ inputs.catalogue_id == 'security-posture-hermes' }}
         uses: NVIDIA/NemoClaw/.github/actions/setup-v1-protoc@860c09d3c810ef926d49f0dd4e33ad2fab426f62
 
+      - name: Reject stale public fixture preparation on partial reruns
+        if: ${{ inputs.public_fixture_artifact_id != '' && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}
+        env:
+          FIXTURE_ATTEMPT: ${{ inputs.public_fixture_attempt }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]] || { echo "Fixture unsealing requires a fresh GitHub-hosted runner" >&2; exit 1; }
+          if [[ "$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from prepare-public-fixtures." >&2
+            exit 1
+          fi
+
+      - name: Download managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ inputs.public_fixture_artifact_id != '' && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ inputs.public_fixture_artifact_id }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures
+
+      - name: Unseal only this lane's forwarding identity
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@88f3078b853818971746f4d129ab2a2d3b24b200
+        with:
+          key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC || '' }}
+          lane: anthropic
+          instance-attempt: ${{ inputs.public_fixture_attempt }}
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.candidate_repository }}
@@ -553,14 +587,6 @@ jobs:
           runtime_directory="/run/user/$uid"
           [[ -d "$runtime_directory" && ! -L "$runtime_directory" ]]
           [[ "$(/usr/bin/stat -c '%u:%a' "$runtime_directory")" == "${uid}:700" ]]
-
-      - name: Download managed public HTTPS fixtures
-        id: public_fixtures
-        if: ${{ inputs.public_fixture_artifact_id != '' && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          artifact-ids: ${{ inputs.public_fixture_artifact_id }}
-          path: ${{ runner.temp }}/nemoclaw-public-fixtures
 
       - name: Configure managed public HTTPS fixtures
         if: ${{ steps.public_fixtures.outcome == 'success' }}

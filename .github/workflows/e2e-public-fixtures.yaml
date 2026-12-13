@@ -24,6 +24,16 @@ on:
       artifact_id:
         value: ${{ jobs.control.outputs.artifact_id }}
     secrets:
+      PUBLIC_FIXTURE_KEY_MCP_OPENCLAW:
+        required: false
+      PUBLIC_FIXTURE_KEY_MCP_HERMES:
+        required: false
+      PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS:
+        required: false
+      PUBLIC_FIXTURE_KEY_CREDENTIAL:
+        required: false
+      PUBLIC_FIXTURE_KEY_ANTHROPIC:
+        required: false
       BREV_API_KEY:
         required: true
       BREV_ORG_ID:
@@ -39,7 +49,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     outputs:
-      instance_attempt: ${{ github.run_attempt }}
+      instance_attempt: ${{ inputs.instance-attempt || github.run_attempt }}
       artifact_id: ${{ steps.state.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,6 +59,7 @@ jobs:
           sparse-checkout: |
             .github/actions/brev-public-fixtures
             tools/e2e/brev-public-fixture.mts
+            tools/e2e/brev-public-fixture-handoff.mts
           sparse-checkout-cone-mode: false
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -66,6 +77,21 @@ jobs:
           [[ "$OPERATION" == prepare || "$OPERATION" == cleanup ]]
           if [[ "$OPERATION" == cleanup ]]; then [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ && "$INSTANCE_ATTEMPT" =~ ^[1-9][0-9]*$ ]]; fi
           jq -e 'type == "array" and length > 0 and length <= 5 and length == (unique | length) and all(.[]; . == "mcp-openclaw" or . == "mcp-hermes" or . == "mcp-deepagents" or . == "credential" or . == "anthropic")' <<< "$LANES" >/dev/null
+
+      - name: Validate lane-specific handoff secrets
+        if: ${{ inputs.operation == 'prepare' }}
+        env:
+          LANES: ${{ inputs.lanes }}
+          PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
+          PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
+          PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
+          PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
+          PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
+        run: |
+          node --input-type=module <<'NODE'
+          const keys = JSON.parse(process.env.LANES).map(lane => process.env[`PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll('-', '_')}`]);
+          if (keys.some(key => !/^[a-f0-9]{64}$/.test(key ?? '')) || new Set(keys).size !== keys.length) throw new Error('Configure a distinct 256-bit PUBLIC_FIXTURE_KEY secret for every selected lane');
+          NODE
 
       - name: Restore immutable preparation state
         id: restore
@@ -146,6 +172,28 @@ jobs:
           api-key: ${{ secrets.BREV_API_KEY }}
           org-id: ${{ secrets.BREV_ORG_ID }}
 
+      - name: Seal forwarding identities for their individual consumers
+        if: ${{ always() && inputs.operation == 'prepare' }}
+        env:
+          LANES: ${{ inputs.lanes }}
+          INSTANCE_ATTEMPT: ${{ inputs.instance-attempt || github.run_attempt }}
+          PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
+          PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
+          PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
+          PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
+          PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {execFileSync} from 'node:child_process';
+          import fs from 'node:fs';
+          for (const lane of JSON.parse(process.env.LANES)) {
+            const directory = `${process.env.RUNNER_TEMP}/nemoclaw-public-fixtures/${lane}`;
+            if (!fs.existsSync(`${directory}/ownership.json`)) continue;
+            const key = process.env[`PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll('-', '_')}`];
+            execFileSync(process.execPath, ['tools/e2e/brev-public-fixture-handoff.mts', 'seal', directory, lane, process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT], {env: {...process.env, FIXTURE_HANDOFF_KEY: key}, stdio: 'inherit'});
+          }
+          NODE
+
       - name: Preserve immutable preparation state
         id: state
         if: ${{ always() && inputs.operation == 'prepare' }}
@@ -155,7 +203,7 @@ jobs:
           path: |
             ${{ runner.temp }}/nemoclaw-public-fixtures/*/ownership.json
             ${{ runner.temp }}/nemoclaw-public-fixtures/*/config.json
-            ${{ runner.temp }}/nemoclaw-public-fixtures/*/identity
+            ${{ runner.temp }}/nemoclaw-public-fixtures/*/forwarding-key.sealed.json
             ${{ runner.temp }}/nemoclaw-public-fixtures/*/known_hosts
           retention-days: 1
           if-no-files-found: error

@@ -307,10 +307,11 @@ describe("managed public fixtures", () => {
 
   it("closes an interrupted upstream response without an unhandled stream error", async () => {
     const { file } = configuration();
+    let interrupt: (() => void) | undefined;
     const origin = http.createServer((_request, response) => {
       response.writeHead(200);
       response.write("partial response");
-      setImmediate(() => response.destroy());
+      interrupt = () => response.destroy();
     });
     const port = await listenServer(origin, 0, "127.0.0.1");
     const cleanup = new CleanupRegistry();
@@ -322,9 +323,13 @@ describe("managed public fixtures", () => {
         originProtocol: "http",
       });
       const localPort = tunnel!.args[tunnel!.args.indexOf("-R") + 1].split(":").at(-1);
-      await expect(
-        fetch(`http://127.0.0.1:${localPort}/mcp`).then((response) => response.text()),
-      ).rejects.toThrow();
+      const response = await fetch(`http://127.0.0.1:${localPort}/mcp`);
+      const reader = response.body!.getReader();
+      const first = await reader.read();
+      expect(new TextDecoder().decode(first.value)).toBe("partial response");
+      expect(first.done).toBe(false);
+      interrupt!();
+      await expect(reader.read()).rejects.toThrow();
     } finally {
       expect((await cleanup.runAll()).failures).toEqual([]);
       await new Promise<void>((resolve) => origin.close(() => resolve()));

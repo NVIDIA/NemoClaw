@@ -33,6 +33,35 @@ it.each(scenarios)("rejects $kind credentials on the candidate runner", ({ kind,
     `${kind} must not run credentialed Brev control on the candidate runner`,
   );
 });
+it.each(scenarios)("rejects $kind decryption after candidate checkout", ({ kind, job }) => {
+  const changed = structuredClone(job);
+  const index = changed.steps.findIndex(
+    (step: { name?: string }) => step.name === "Unseal only this lane's forwarding identity",
+  );
+  changed.steps.push(changed.steps.splice(index, 1)[0]);
+  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
+    `${kind} must unseal only its own forwarding identity before candidate checkout`,
+  );
+});
+it.each(scenarios)("rejects $kind decryption with another lane's secret", ({ kind, job }) => {
+  const changed = structuredClone(job);
+  changed.steps.find(
+    (step: { name?: string }) => step.name === "Unseal only this lane's forwarding identity",
+  ).with.key = "${{ secrets.PUBLIC_FIXTURE_KEY_WRONG_LANE }}";
+  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
+    `${kind} must unseal only its own forwarding identity before candidate checkout`,
+  );
+});
+it.each(scenarios)("rejects $kind consumer reruns without an attempt guard", ({ kind, job }) => {
+  const changed = structuredClone(job);
+  changed.steps.find(
+    (step: { name?: string }) =>
+      step.name === "Reject stale public fixture preparation on partial reruns",
+  ).run = "true";
+  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
+    `${kind} must reject stale preparation before consumer setup`,
+  );
+});
 it.each(scenarios)(
   "rejects $kind artifact lookup by candidate-controlled name",
   ({ kind, job }) => {
@@ -47,6 +76,21 @@ it.each(scenarios)(
 );
 it("accepts separate trusted preparation and cleanup jobs", () => {
   expect(validateBrevPublicFixtureWorkflow(canonical, controller)).toEqual([]);
+});
+it("rejects plaintext identities in public preparation artifacts", () => {
+  const changed = structuredClone(controller);
+  changed.jobs.control.steps.find((step: { id?: string }) => step.id === "state").with.path +=
+    "\n${{ runner.temp }}/nemoclaw-public-fixtures/*/identity";
+  expect(validateBrevPublicFixtureWorkflow(canonical, changed)).toContain(
+    "fixture artifacts must contain sealed identities and consistent attempt metadata",
+  );
+});
+it("rejects attempt metadata that differs from the prepared fixture name", () => {
+  const changed = structuredClone(controller);
+  changed.jobs.control.outputs.instance_attempt = "${{ github.run_attempt }}";
+  expect(validateBrevPublicFixtureWorkflow(canonical, changed)).toContain(
+    "fixture artifacts must contain sealed identities and consistent attempt metadata",
+  );
 });
 it.each([
   [

@@ -3702,6 +3702,7 @@ jobs:
       managed_image_catalog: ${{ needs.base-image-publication.outputs.managed_image_catalog }}
       workload_source: ${{ needs.generate-matrix.outputs.workload_source }}
       public_fixture_artifact_id: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
+      public_fixture_attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
       credential_boundary: no provider credential
       target_id: ${{ matrix.target_id }}
       catalogue_id: ${{ matrix.id }}
@@ -3723,6 +3724,7 @@ jobs:
       artifact_layout: ${{ matrix.artifact_layout }}
       trusted_main: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0')) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}
     secrets:
+      PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC || '' }}
       DOCKERHUB_USERNAME: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_USERNAME || '' }}
       DOCKERHUB_TOKEN: ${{ github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && secrets.DOCKERHUB_TOKEN || '' }}
 
@@ -4069,6 +4071,11 @@ jobs:
       operation: prepare
       lanes: ${{ needs.public-fixture-plan.outputs.lanes }}
     secrets:
+      PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
+      PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
+      PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
+      PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
+      PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
       BREV_API_KEY: ${{ secrets.BREV_API_KEY }}
       BREV_ORG_ID: ${{ secrets.BREV_ORG_ID }}
 
@@ -4345,6 +4352,34 @@ jobs:
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
 
+      - name: Reject stale public fixture preparation on partial reruns
+        if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
+        env:
+          FIXTURE_ATTEMPT: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]] || { echo "Fixture unsealing requires a fresh GitHub-hosted runner" >&2; exit 1; }
+          if [[ "$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from prepare-public-fixtures." >&2
+            exit 1
+          fi
+
+      - name: Download managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures
+
+      - name: Unseal only this lane's forwarding identity
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@88f3078b853818971746f4d129ab2a2d3b24b200
+        with:
+          key: ${{ runner.environment == 'github-hosted' && (matrix.agent == 'openclaw' && secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW || matrix.agent == 'hermes' && secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES || secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS) || '' }}
+          lane: mcp-${{ matrix.agent }}
+          instance-attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.checkout_repository || github.repository }}
@@ -4441,14 +4476,6 @@ jobs:
             mkdir -p "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents"
             printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/mcp-bridge-deepagents/openshell-exact-main-provenance.json"
           fi
-
-      - name: Download managed public HTTPS fixtures
-        id: public_fixtures
-        if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          artifact-ids: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
-          path: ${{ runner.temp }}/nemoclaw-public-fixtures
 
       - name: Configure managed public HTTPS fixtures
         if: ${{ steps.public_fixtures.outcome == 'success' }}
@@ -4548,6 +4575,34 @@ jobs:
       NEMOCLAW_GATEWAY_RUNTIME: ${{ matrix.runtime_provider }}
       OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ${{ needs.generate-matrix.outputs.openshell_supervisor_image }}
     steps:
+      - name: Reject stale public fixture preparation on partial reruns
+        if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
+        env:
+          FIXTURE_ATTEMPT: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]] || { echo "Fixture unsealing requires a fresh GitHub-hosted runner" >&2; exit 1; }
+          if [[ "$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
+            echo "Managed fixtures were cleaned up. Re-run all jobs or rerun from prepare-public-fixtures." >&2
+            exit 1
+          fi
+
+      - name: Download managed public HTTPS fixtures
+        id: public_fixtures
+        if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          artifact-ids: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
+          path: ${{ runner.temp }}/nemoclaw-public-fixtures
+
+      - name: Unseal only this lane's forwarding identity
+        if: ${{ steps.public_fixtures.outcome == 'success' }}
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@88f3078b853818971746f4d129ab2a2d3b24b200
+        with:
+          key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL || '' }}
+          lane: credential
+          instance-attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ inputs.checkout_repository || github.repository }}
@@ -4632,14 +4687,6 @@ jobs:
           NODE
           mkdir -p "$E2E_ARTIFACT_DIR/openshell-credential-generation-window"
           printf '%s\n' "$OPENSHELL_RUNTIME_PROVENANCE" > "$E2E_ARTIFACT_DIR/openshell-credential-generation-window/openshell-exact-main-provenance.json"
-
-      - name: Download managed public HTTPS fixtures
-        id: public_fixtures
-        if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          artifact-ids: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
-          path: ${{ runner.temp }}/nemoclaw-public-fixtures
 
       - name: Configure managed public HTTPS fixtures
         if: ${{ steps.public_fixtures.outcome == 'success' }}

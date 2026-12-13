@@ -29,6 +29,10 @@ export function validateBrevPublicFixtureJob(
   const errors: string[] = [];
   const restore = steps.find((step) => step.name === "Download managed public HTTPS fixtures");
   const configure = steps.find((step) => step.name === "Configure managed public HTTPS fixtures");
+  const unseal = steps.find((step) => step.name === "Unseal only this lane's forwarding identity");
+  const retryGuard = steps.find(
+    (step) => step.name === "Reject stale public fixture preparation on partial reruns",
+  );
   const expectedId = kind === "anthropic" ? "${{ inputs.public_fixture_artifact_id }}" : artifactId;
   const guard =
     kind === "anthropic"
@@ -44,6 +48,45 @@ export function validateBrevPublicFixtureJob(
     })
   )
     errors.push(`${kind} must restore only the trusted preparation artifact for Docker`);
+  const checkoutIndex = steps.findIndex((step) =>
+    String(step.uses).startsWith("actions/checkout@"),
+  );
+  const expectedAttempt =
+    kind === "anthropic"
+      ? "${{ inputs.public_fixture_attempt }}"
+      : "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}";
+  const expectedKey =
+    kind === "mcp"
+      ? "${{ runner.environment == 'github-hosted' && (matrix.agent == 'openclaw' && secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW || matrix.agent == 'hermes' && secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES || secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS) || '' }}"
+      : `\${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_${kind.toUpperCase()} || '' }}`;
+  if (
+    !/^NVIDIA\/NemoClaw\/\.github\/actions\/unseal-public-fixture@[a-f0-9]{40}$/u.test(
+      String(unseal?.uses),
+    ) ||
+    unseal?.if !== "${{ steps.public_fixtures.outcome == 'success' }}" ||
+    !isDeepStrictEqual(unseal?.with, {
+      key: expectedKey,
+      lane: contract.lane,
+      "instance-attempt": expectedAttempt,
+    }) ||
+    steps.indexOf(unseal!) <= steps.indexOf(restore!) ||
+    steps.indexOf(unseal!) >= checkoutIndex ||
+    steps.some(
+      (step) => step !== unseal && JSON.stringify(step).includes("secrets.PUBLIC_FIXTURE_KEY_"),
+    ) ||
+    JSON.stringify(job.env).includes("PUBLIC_FIXTURE_KEY_")
+  )
+    errors.push(`${kind} must unseal only its own forwarding identity before candidate checkout`);
+  if (
+    retryGuard?.if !== guard ||
+    record(retryGuard?.env).FIXTURE_ATTEMPT !== expectedAttempt ||
+    record(retryGuard?.env).RUNNER_ENVIRONMENT !== "${{ runner.environment }}" ||
+    !String(retryGuard?.run).includes('"$RUNNER_ENVIRONMENT" == github-hosted') ||
+    !String(retryGuard?.run).includes('"$FIXTURE_ATTEMPT" != "$GITHUB_RUN_ATTEMPT"') ||
+    !String(retryGuard?.run).includes("Re-run all jobs or rerun from prepare-public-fixtures") ||
+    steps.indexOf(retryGuard!) >= steps.indexOf(restore!)
+  )
+    errors.push(`${kind} must reject stale preparation before consumer setup`);
   if (
     JSON.stringify(job).includes("secrets.BREV_") ||
     Object.keys(record(job.env)).some((name) => name.startsWith("BREV_")) ||
@@ -107,12 +150,24 @@ export function validateBrevPublicFixtureWorkflow(
       expectedWith["instance-attempt"] =
         "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}";
     }
+    const expectedSecrets: RecordValue = {
+      BREV_API_KEY: "${{ secrets.BREV_API_KEY }}",
+      BREV_ORG_ID: "${{ secrets.BREV_ORG_ID }}",
+    };
+    if (operation === "prepare")
+      for (const lane of [
+        "MCP_OPENCLAW",
+        "MCP_HERMES",
+        "MCP_DEEPAGENTS",
+        "CREDENTIAL",
+        "ANTHROPIC",
+      ]) {
+        expectedSecrets[`PUBLIC_FIXTURE_KEY_${lane}`] =
+          `\${{ secrets.PUBLIC_FIXTURE_KEY_${lane} }}`;
+      }
     if (
       !isDeepStrictEqual(job.with, expectedWith) ||
-      !isDeepStrictEqual(job.secrets, {
-        BREV_API_KEY: "${{ secrets.BREV_API_KEY }}",
-        BREV_ORG_ID: "${{ secrets.BREV_ORG_ID }}",
-      }) ||
+      !isDeepStrictEqual(job.secrets, expectedSecrets) ||
       job["continue-on-error"]
     )
       errors.push(`public fixture ${operation} must preserve trusted inputs and failure status`);
@@ -157,6 +212,9 @@ export function validateBrevPublicFixtureWorkflow(
   const checkout = steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
   const restore = steps.find((step) => step.id === "restore");
   const state = steps.find((step) => step.id === "state");
+  const seal = steps.find(
+    (step) => step.name === "Seal forwarding identities for their individual consumers",
+  );
   if (
     control["runs-on"] !== "ubuntu-latest" ||
     control.env ||
@@ -169,6 +227,18 @@ export function validateBrevPublicFixtureWorkflow(
     errors.push(
       "credentialed fixture control must use a fresh hosted runner and immutable trusted source",
     );
+  if (
+    record(control.outputs).instance_attempt !==
+      "${{ inputs.instance-attempt || github.run_attempt }}" ||
+    seal?.if !== "${{ always() && inputs.operation == 'prepare' }}" ||
+    !String(seal?.run).includes("brev-public-fixture-handoff.mts") ||
+    steps.indexOf(seal!) >= steps.indexOf(state!) ||
+    !String(record(state?.with).path).includes("/*/forwarding-key.sealed.json") ||
+    String(record(state?.with).path)
+      .split("\n")
+      .some((line) => line.trim().endsWith("/*/identity"))
+  )
+    errors.push("fixture artifacts must contain sealed identities and consistent attempt metadata");
   if (
     restore?.uses !== download ||
     !isDeepStrictEqual(restore.with, {

@@ -14,14 +14,13 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
-function fixture() {
+function fixture(name = "nc-e2e-public-controller-test") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "nc-brev-controller-"));
   roots.push(root);
   const bin = path.join(root, "brev");
   const inventory = path.join(root, "inventory.json");
   const calls = path.join(root, "calls.jsonl");
   const state = path.join(root, "state");
-  const name = "nc-e2e-public-controller-test";
   fs.writeFileSync(inventory, "[]");
   // Advance blocking backoffs without sleeping; keep the real operation deadline.
   const clock = path.join(root, "clock.cjs");
@@ -57,9 +56,10 @@ else if (args[0] === 'create') {
 else if (args[0] === 'ports' && args[1] === 'ls') console.log(JSON.stringify([{destination_port:22, endpoint:'global.prd.ga.run.brev.nvidia.com:27081'}, ...portRows]));
 else if (args[0] === 'ports' && args[1] === 'open') {
   const mapping = {destination_port:Number(args[3]), endpoint:'https://' + args[3] + '-ownedvm.gobrev.dev', allow_public_unauthenticated:true};
-  const reject = process.env.RATE_LIMIT_PORT_OPEN && !fs.existsSync(portRejected);
-  if (!reject || process.env.RATE_LIMIT_PORT_OPEN === 'after') fs.writeFileSync(portFile, JSON.stringify([...portRows, mapping]));
-  if (reject) { fs.writeFileSync(portRejected, 'rejected'); process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n'); process.exit(1); }
+  const attempt = fs.existsSync(portRejected) ? Number(fs.readFileSync(portRejected, 'utf8')) + 1 : 1;
+  const reject = process.env.RATE_LIMIT_PORT_OPEN === 'fourth' ? attempt <= 4 : process.env.RATE_LIMIT_PORT_OPEN && !fs.existsSync(portRejected);
+  if (!reject || process.env.RATE_LIMIT_PORT_OPEN === 'after' || (process.env.RATE_LIMIT_PORT_OPEN === 'fourth' && attempt === 4)) fs.writeFileSync(portFile, JSON.stringify([...portRows, mapping]));
+  if (reject) { fs.writeFileSync(portRejected, String(attempt)); process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n'); process.exit(1); }
   console.log(JSON.stringify(mapping));
 }
 else if (args[0] === 'delete' && process.env.REJECT_DELETE && !fs.existsSync(${JSON.stringify(path.join(root, "delete-rejected"))})) {
@@ -261,7 +261,7 @@ it.each(["before", "after"])(
     );
     expect(firstPortWrites).toHaveLength(acceptance === "after" ? 1 : 2);
     const start = calls.findIndex((args) => args[0] === "ports" && args[1] === "open");
-    expect(calls[start + 1]).toEqual(["ports", "ls", f.name, "--json"]);
+    expect(calls[start + 1]).toEqual(["ports", "ls", "ownedvm", "--json"]);
     expect(f.run("cleanup").status).toBe(0);
   },
 );
@@ -316,4 +316,38 @@ it("kills an inventory child that ignores SIGTERM within the operation budget", 
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("timeout=true");
   expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
+});
+
+it("reconciles a port accepted on the final rate-rejected write", () => {
+  const f = fixture();
+  expect(f.run("prepare", { RATE_LIMIT_PORT_OPEN: "fourth" }).status).toBe(0);
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  expect(
+    calls.filter((args) => args[0] === "ports" && args[1] === "open" && args[3] === "43200"),
+  ).toHaveLength(4);
+  expect(calls.filter((args) => args[0] === "ports").every((args) => args[2] === "ownedvm")).toBe(
+    true,
+  );
+});
+it("refuses new preparation while an earlier attempt still owns a VM", () => {
+  const f = fixture("nc-e2e-public-123-2-mcp-openclaw");
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify([
+      { name: "nc-e2e-public-123-1-mcp-hermes", id: "previousvm", shell_status: "READY" },
+    ]),
+  );
+  const result = f.run("prepare");
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("previous public fixture attempt remains");
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  expect(calls.some((args) => args[0] === "create" || args[0] === "delete")).toBe(false);
 });

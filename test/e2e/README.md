@@ -1231,8 +1231,13 @@ Docker MCP and Anthropic-switch CI publish their fixtures through one owned CPU 
 Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
 The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
 Separate fresh GitHub-hosted jobs prepare and remove the relays. Only those jobs receive the Brev API key.
-Candidate jobs receive the preparation artifact ID and forwarding files; they never execute credentialed Brev steps.
-The preparation job uploads immutable ownership and forwarding state with one-day retention.
+Candidate jobs receive the preparation artifact ID; they never execute credentialed Brev steps.
+Preparation publishes non-secret ownership metadata and AES-256-GCM-encrypted forwarding keys with one-day retention.
+Configure five distinct 256-bit hexadecimal Actions secrets: `PUBLIC_FIXTURE_KEY_MCP_OPENCLAW`,
+`PUBLIC_FIXTURE_KEY_MCP_HERMES`, `PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS`, `PUBLIC_FIXTURE_KEY_CREDENTIAL`, and `PUBLIC_FIXTURE_KEY_ANTHROPIC`.
+Each secret is available only to preparation and its lane's pinned unseal action, before candidate checkout.
+The action authenticates the run, attempt, lane, and VM identity before writing a private forwarding key.
+Candidate code receives its own forwarding identity; it receives neither wrapping secrets nor another lane's plaintext key.
 Cleanup downloads that artifact by its preparation output ID, independent of candidate runner files or PATH.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
 The relay verifies HTTPS origins against the fixture CA and hostname.
@@ -1241,6 +1246,8 @@ Public certificate validation, endpoint boundaries, three attempts, 45-second re
 Always-run trusted cleanup deletes each verified workspace by ID and uploads `public-fixture-cleanup-<attempt>` absence receipts.
 Relevant E2E and release qualification require successful preparation and cleanup.
 A failed-job cleanup rerun retains the original preparation attempt and artifact ID.
+Consumer-only reruns reject stale preparation before setup. Rerun all jobs, or rerun from `prepare-public-fixtures`, to create fresh relays.
+Preparation refuses another attempt while this run still owns a prior attempt's VM. Reconcile that cleanup first.
 A missing ownership artifact, absence receipt, or cleanup failure blocks qualification.
 If the runner is lost, rerun the cleanup job with the retained preparation outputs.
 If preparation could not upload its state, reconcile the run-named VMs in Brev before another run.

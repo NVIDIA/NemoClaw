@@ -99,10 +99,13 @@ async function command(bin: string, args: string[], timeout = 60_000, retry = 0)
     );
   }
 }
-async function workspace(): Promise<Workspace | undefined> {
+async function inventory(): Promise<Workspace[]> {
   const data = readJson<{ workspaces: Workspace[] }>(await command(brev, ["ls", "--json"]));
   if (!Array.isArray(data.workspaces)) throw new Error("invalid Brev inventory");
-  const matches = data.workspaces.filter((item) => item.name === name);
+  return data.workspaces;
+}
+async function workspace(): Promise<Workspace | undefined> {
+  const matches = (await inventory()).filter((item) => item.name === name);
   if (matches.length > 1) throw new Error("ambiguous public fixture ownership");
   return matches[0];
 }
@@ -170,7 +173,20 @@ if (fs.existsSync(ownerFile)) {
   if (intent.name !== name || intent.requested !== false || intent.id)
     throw new Error("public fixture already exists");
 }
-if (await workspace()) throw new Error("public fixture already exists");
+const existing = await inventory();
+if (existing.some((item) => item.name === name)) throw new Error("public fixture already exists");
+const runPrefix = name.match(/^(nc-e2e-public-[1-9][0-9]*-)([1-9][0-9]*)-/u);
+if (
+  runPrefix &&
+  existing.some(
+    (item) =>
+      item.name.startsWith(runPrefix[1]) &&
+      !item.name.startsWith(`${runPrefix[1]}${runPrefix[2]}-`),
+  )
+)
+  throw new Error(
+    "a previous public fixture attempt remains; reconcile cleanup before preparing again",
+  );
 const owner: Ownership = { name, requested: true };
 write(ownerFile, owner);
 const identityFile = path.join(directory, "identity");
@@ -290,7 +306,7 @@ while (Date.now() < deadline) {
     endpoints ??= await openEndpoints();
     if (!sshEndpoint) {
       const exposed = readJson<Array<{ destination_port: number; endpoint: string }>>(
-        await command(brev, ["ports", "ls", name, "--json"]),
+        await command(brev, ["ports", "ls", owner.id, "--json"]),
       );
       const sshPorts = exposed.filter((entry) => entry.destination_port === 22);
       if (sshPorts.length > 1) throw new Error("public fixture SSH endpoint is ambiguous");
@@ -362,7 +378,7 @@ async function openEndpoints(): Promise<Array<{ origin: string; port: number }>>
           await command(brev, [
             "ports",
             "open",
-            name,
+            owner.id!,
             String(port),
             "--protocol",
             "http",
@@ -371,15 +387,14 @@ async function openEndpoints(): Promise<Array<{ origin: string; port: number }>>
           ]),
         );
       } catch (error) {
-        if (!(error instanceof ControlCommandError) || !error.rateLimited || attempt === 3)
-          throw error;
+        if (!(error instanceof ControlCommandError) || !error.rateLimited) throw error;
         const pause = randomInt(5_000, 10_001) * 2 ** attempt;
         if (Date.now() + pause >= operationDeadline) throw error;
         Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
         // A CLI rejection can follow an accepted API operation. Reconcile the
         // unique owned port before considering another explicitly rejected write.
         const matches = readJson<Mapping[]>(
-          await command(brev, ["ports", "ls", name, "--json"]),
+          await command(brev, ["ports", "ls", owner.id!, "--json"]),
         ).filter((mapping) => mapping.destination_port === port);
         if (matches.length > 1) throw new Error("ambiguous managed public endpoint");
         opened = matches[0];
