@@ -58,6 +58,10 @@ runs:
           echo "Brev authentication failed" >&2
           exit 1
         fi
+        if ! jq -e --arg expected "$BREV_ORG_ID" '.api_key_org_id == $expected' "$auth_home/.brev/credentials.json" >/dev/null 2>&1; then
+          echo "Brev authenticated organization does not match the requested organization" >&2
+          exit 1
+        fi
         FIXTURE_RECOVERY_KEY="$fixture_recovery_key" env -u BREV_API_KEY -u BREV_ORG_ID -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
           node "$GITHUB_ACTION_PATH/../../../tools/e2e/brev-public-fixture.mts" \
           "$FIXTURE_OPERATION" "$FIXTURE_NAME" "$FIXTURE_STATE" "$FIXTURE_CAPACITY"

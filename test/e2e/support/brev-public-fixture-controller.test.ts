@@ -28,7 +28,24 @@ function fixture(name = "nc-e2e-public-controller-test", stateName = "state") {
   const clock = path.join(root, "clock.cjs");
   fs.writeFileSync(
     clock,
-    `const fs = require("node:fs"); const portMarker = ${JSON.stringify(path.join(root, "port-rejected"))}; let elapsed = 0; let reads = 0; const now = Date.now; Date.now = () => now() + (process.env.FIRST_PORT_BUDGET && fs.existsSync(portMarker) ? 356000 : process.env.FINAL_PORT_BUDGET && fs.existsSync(portMarker) && Number(fs.readFileSync(portMarker)) >= 4 ? 330000 : elapsed) + (process.env.SHORT_COMMAND_BUDGET && reads++ > 0 ? 359500 : 0) + (process.env.REVEAL_AFTER_EMPTY && fs.existsSync(${JSON.stringify(path.join(root, "visibility-reads"))}) ? Number(process.env.ABSENCE_READ_ELAPSED ?? 121000) : 0); Atomics.wait = (_array, _index, _value, ms) => { elapsed += ms; return 'timed-out'; }; const schedule = setTimeout; global.setTimeout = (callback, ms, ...args) => { elapsed += process.env.RECOVERY_DEADLINE_ON_WAIT ? 180000 : ms; return schedule(callback, 0, ...args); };`,
+    `const fs = require("node:fs");
+const path = require("node:path");
+const portMarker = path.join(process.env.NC_CONTROLLER_FIXTURE_ROOT, "port-rejected");
+const visibilityFile = path.join(process.env.NC_CONTROLLER_FIXTURE_ROOT, "visibility-reads");
+let elapsed = 0;
+let reads = 0;
+const now = Date.now;
+Date.now = () => now() +
+  (process.env.FIRST_PORT_BUDGET && fs.existsSync(portMarker) ? 356000 :
+   process.env.FINAL_PORT_BUDGET && fs.existsSync(portMarker) && Number(fs.readFileSync(portMarker)) >= 4 ? 330000 : elapsed) +
+  (process.env.SHORT_COMMAND_BUDGET && reads++ > 0 ? 359500 : 0) +
+  (process.env.REVEAL_AFTER_EMPTY && fs.existsSync(visibilityFile) ? Number(process.env.ABSENCE_READ_ELAPSED ?? 121000) : 0);
+Atomics.wait = (_array, _index, _value, ms) => { elapsed += ms; return 'timed-out'; };
+const schedule = setTimeout;
+global.setTimeout = (callback, ms, ...args) => {
+  elapsed += process.env.RECOVERY_DEADLINE_ON_WAIT ? 180000 : ms;
+  return schedule(callback, 0, ...args);
+};`,
   );
   fs.writeFileSync(
     bin,
@@ -60,8 +77,10 @@ if (args[0] === 'ls') {
     fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify([{name:process.env.REVEAL_NAME,id:'ownedvm',shell_status:'READY'}]));
     console.log(JSON.stringify({workspaces:[]})); return;
   }
+  if (process.env.INVENTORY_GAP_READ === String(visibilityReads)) { console.log(JSON.stringify({workspaces:[]})); return; }
   const visible = rows.filter(item => item.name !== process.env.DELAY_CURRENT_NAME || visibilityReads >= Number(process.env.DELAY_CURRENT_READS));
-  console.log(process.env.MALFORMED_INVENTORY ? 'PRIVATE_RESPONSE_CREDENTIAL' : JSON.stringify({workspaces: visible}));
+    if (process.env.PROVISIONING_PORT_READ && visibilityReads < 3) visible.forEach(item => item.shell_status = 'PROVISIONING');
+  console.log(process.env.MALFORMED_INVENTORY ? 'PRIVATE_RESPONSE_CREDENTIAL' : JSON.stringify({workspaces: process.env.NULL_EMPTY_INVENTORY && visible.length === 0 ? null : visible}));
 }
 else if (args[0] === 'create') {
   const script = fs.readFileSync(args[args.indexOf('--startup-script') + 1].slice(1), 'utf8');
@@ -69,6 +88,7 @@ else if (args[0] === 'create') {
   fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify([{name: args[1], id: 'ownedvm', shell_status: 'READY'}]));
   if (process.env.FAIL_AFTER_CREATE) process.exit(1);
 } else if (args[0] === 'exec') console.log('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKey fixture');
+else if (args[0] === 'ports' && args[1] === 'ls' && process.env.PROVISIONING_PORT_READ && visibilityReads < 3) { process.stderr.write('no Brev-managed network configuration is available'); process.exit(1); }
 else if (args[0] === 'ports' && args[1] === 'ls') console.log(JSON.stringify([{destination_port:22, endpoint:'global.prd.ga.run.brev.nvidia.com:27081'}, ...portRows]));
 else if (args[0] === 'ports' && args[1] === 'open') {
   const mapping = {destination_port:Number(args[3]), endpoint:'https://' + args[3] + '-ownedvm.gobrev.dev', allow_public_unauthenticated:true};
@@ -82,6 +102,7 @@ else if (args[0] === 'delete' && process.env.REJECT_DELETE && !fs.existsSync(${J
   fs.writeFileSync(${JSON.stringify(path.join(root, "delete-rejected"))}, 'rejected');
   process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n'); process.exit(1);
 }
+else if (args[0] === 'delete' && args[1] === process.env.STALLED_DELETE_ID) { process.stderr.write('deletion failed'); process.exit(1); }
 else if (args[0] === 'delete' && process.env.REPLACE_ON_DELETE) fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify([{name: rows[0].name, id:'replacement', shell_status:'READY'}]));
 else if (args[0] === 'delete') fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify(rows.filter(x => x.id !== args[1])));
 else process.exit(99);
@@ -116,6 +137,7 @@ process.exit(process.env.ALLOW_SSH_COMMAND ? 0 : 1);
           ...process.env,
           PATH: `${root}${path.delimiter}${process.env.PATH}`,
           BREV_BIN: bin,
+          NC_CONTROLLER_FIXTURE_ROOT: root,
           BREV_API_KEY: "HOST_ONLY_API_SECRET",
           ...extra,
         },
@@ -425,10 +447,12 @@ it("recovers a lost artifact across attempts without deleting another run or lan
 it("rejects unauthenticated lost-state recovery before reading inventory", () => {
   const key = randomBytes(32).toString("hex");
   const f = fixture(publicFixtureName("123", "1", "credential", key));
-  const result = f.run("recover", { FIXTURE_RECOVERY_KEY: randomBytes(32).toString("hex") });
+  const submittedKey = randomBytes(32).toString("hex");
+  const result = f.run("recover", { FIXTURE_RECOVERY_KEY: submittedKey });
   expect(result.status).not.toBe(0);
   expect(fs.existsSync(f.calls)).toBe(false);
   expect(result.stdout + result.stderr).not.toContain(key);
+  expect(result.stdout + result.stderr).not.toContain(submittedKey);
 });
 it("preserves a replacement encountered during authenticated recovery", () => {
   const key = randomBytes(32).toString("hex");
@@ -571,4 +595,57 @@ it("reconciles an accepted first port write before an unaffordable retry pause",
     calls.filter((args) => args[0] === "ports" && args[1] === "open" && args[3] === "43200"),
   ).toHaveLength(1);
   expect(calls.findIndex((args) => args[0] === "ports" && args[1] === "ls")).toBeGreaterThan(-1);
+});
+
+it("prepares the first workspace and confirms deletion of the last with a null inventory", () => {
+  const f = fixture();
+  expect(f.run("prepare", { NULL_EMPTY_INVENTORY: "1" }).status).toBe(0);
+  expect(f.run("cleanup", { NULL_EMPTY_INVENTORY: "1" }).status).toBe(0);
+  expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8")).absent).toBe(true);
+});
+it("waits for provisioning before reading the SSH network configuration", () => {
+  const f = fixture();
+  expect(f.run("prepare", { PROVISIONING_PORT_READ: "1" }).status).toBe(0);
+  expect(JSON.parse(fs.readFileSync(path.join(f.state, "config.json"), "utf8")).host).toBe(
+    "global.prd.ga.run.brev.nvidia.com",
+  );
+});
+it("requests both authenticated deletions when the first workspace remains", () => {
+  const key = randomBytes(32).toString("hex");
+  const f = fixture(publicFixtureName("123", "2", "mcp-openclaw", key));
+  const previous = publicFixtureName("123", "1", "mcp-openclaw", key);
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify([
+      { name: previous, id: "earlier", shell_status: "READY" },
+      { name: f.name, id: "current", shell_status: "READY" },
+    ]),
+  );
+  const result = f.run("recover", { FIXTURE_RECOVERY_KEY: key, STALLED_DELETE_ID: "earlier" });
+  expect(result.status).not.toBe(0);
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  expect(calls.filter((args) => args[0] === "delete")).toEqual([
+    ["delete", "earlier"],
+    ["delete", "current"],
+  ]);
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))).toEqual([
+    { name: previous, id: "earlier", shell_status: "READY" },
+  ]);
+  expect(fs.existsSync(path.join(f.state, "cleanup.json"))).toBe(false);
+});
+it("requests deletion before accepting a temporary inventory gap during recovery", () => {
+  const key = randomBytes(32).toString("hex");
+  const f = fixture(publicFixtureName("123", "1", "credential", key));
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify([{ name: f.name, id: "ownedvm", shell_status: "READY" }]),
+  );
+  expect(f.run("recover", { FIXTURE_RECOVERY_KEY: key, INVENTORY_GAP_READ: "1" }).status).toBe(0);
+  expect(fs.readFileSync(f.calls, "utf8")).toContain('["delete","ownedvm"]');
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))).toEqual([]);
+  expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8")).absent).toBe(true);
 });

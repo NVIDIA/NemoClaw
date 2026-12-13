@@ -93,7 +93,7 @@ export function validateBrevPublicFixtureJob(
     steps.some(
       (step) => step !== unseal && JSON.stringify(step).includes("secrets.PUBLIC_FIXTURE_KEY_"),
     ) ||
-    JSON.stringify(job.env).includes("PUBLIC_FIXTURE_KEY_")
+    JSON.stringify(record(job.env)).includes("PUBLIC_FIXTURE_KEY_")
   )
     errors.push(`${kind} must unseal only its own forwarding identity before candidate checkout`);
   if (
@@ -250,7 +250,9 @@ export function validateBrevPublicFixtureWorkflow(
       inputs["recovery-key"] !==
         `\${{ inputs.operation == 'cleanup' && secrets.PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll("-", "_")} || '' }}` ||
       reconcile?.["continue-on-error"] ||
-      !String(reconcile?.if).includes("steps.ownership.outcome == 'success'")
+      !String(reconcile?.if).includes(
+        `steps.ownership.outputs.${lane.replaceAll("-", "_")}_resolved == 'true'`,
+      )
     )
       errors.push(`${lane} must recover owned VMs when preparation state is unavailable`);
   }

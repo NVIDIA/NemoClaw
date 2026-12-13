@@ -66,15 +66,17 @@ it.each(["wrong-key", "other-lane", "other-attempt"])(
   (kind) => {
     const f = fixture();
     expect(f.run("seal").status).toBe(0);
+    const selectedKey = kind === "wrong-key" ? randomBytes(32).toString("hex") : f.key;
     const result = f.run(
       "unseal",
-      kind === "wrong-key" ? randomBytes(32).toString("hex") : f.key,
+      selectedKey,
       kind === "other-lane" ? "mcp-hermes" : "mcp-openclaw",
       kind === "other-attempt" ? "2" : "1",
     );
     expect(result.status).not.toBe(0);
     expect(fs.existsSync(f.identity)).toBe(false);
     expect(result.stdout + result.stderr).not.toContain(f.key);
+    expect(result.stdout + result.stderr).not.toContain(selectedKey);
     expect(result.stdout + result.stderr).not.toContain(f.plaintext);
   },
 );

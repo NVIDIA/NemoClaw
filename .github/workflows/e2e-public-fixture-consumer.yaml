@@ -410,7 +410,21 @@ jobs:
         with:
           enabled: ${{ inputs.runtime_provider == 'podman' && 'true' || 'false' }}
 
+      - name: Select cloudflared prerequisite for this revision
+        id: cloudflared_prerequisite
+        env:
+          MANAGED_FIXTURE: ${{ steps.public_fixtures.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          required=true
+          if [[ "$MANAGED_FIXTURE" == true && -f test/e2e/fixtures/brev-public-tunnel.ts ]] &&
+             ! rg -q 'resolveVerifiedCloudflared|resolveCloudflaredBinary' test/e2e/live/mcp-bridge.test.ts test/e2e/live/openshell-credential-generation-window.test.ts test/e2e/live/mcp-bridge-servers.ts; then
+            required=false
+          fi
+          printf 'required=%s\n' "$required" >> "$GITHUB_OUTPUT"
+
       - name: Install and verify cloudflared prerequisite
+        if: ${{ steps.cloudflared_prerequisite.outputs.required == 'true' }}
         # Update posture: maintainers review upstream cloudflared releases and
         # update the version and reviewed SHA256 together in both explicit MCP
         # lanes; mutable package repositories and unreviewed latest releases
@@ -623,7 +637,21 @@ jobs:
         with:
           enabled: ${{ inputs.runtime_provider == 'podman' && 'true' || 'false' }}
 
+      - name: Select cloudflared prerequisite for this revision
+        id: cloudflared_prerequisite
+        env:
+          MANAGED_FIXTURE: ${{ steps.public_fixtures.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          required=true
+          if [[ "$MANAGED_FIXTURE" == true && -f test/e2e/fixtures/brev-public-tunnel.ts ]] &&
+             ! rg -q 'resolveVerifiedCloudflared|resolveCloudflaredBinary' test/e2e/live/mcp-bridge.test.ts test/e2e/live/openshell-credential-generation-window.test.ts test/e2e/live/mcp-bridge-servers.ts; then
+            required=false
+          fi
+          printf 'required=%s\n' "$required" >> "$GITHUB_OUTPUT"
+
       - name: Install and verify cloudflared prerequisite
+        if: ${{ steps.cloudflared_prerequisite.outputs.required == 'true' }}
         env:
           CLOUDFLARED_VERSION: "2026.6.1"
           CLOUDFLARED_DEB_SHA256: "ccd02ec216c62bfa573395d8f72cb2e91e95cbdf8726a8acc06b3e2d9aa31526"

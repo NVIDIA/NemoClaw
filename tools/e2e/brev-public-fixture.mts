@@ -101,7 +101,8 @@ async function command(bin: string, args: string[], timeout = 60_000, retry = 0)
   }
 }
 async function inventory(): Promise<Workspace[]> {
-  const data = readJson<{ workspaces: Workspace[] }>(await command(brev, ["ls", "--json"]));
+  const data = readJson<{ workspaces: Workspace[] | null }>(await command(brev, ["ls", "--json"]));
+  if (data.workspaces === null) return [];
   if (!Array.isArray(data.workspaces)) throw new Error("invalid Brev inventory");
   return data.workspaces;
 }
@@ -193,7 +194,10 @@ if (operation === "recover") {
     throw new Error("public fixture recovery ownership mismatch");
   fs.rmSync(path.join(directory, "cleanup.json"), { force: true });
   const visibleUntil = Math.min(operationDeadline, Date.now() + 120_000);
-  const recovered = new Map<string, string>();
+  const recovered = new Map<
+    string,
+    { id: string; requested: boolean; confirmed: boolean; retryAfter: number }
+  >();
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   while (Date.now() < operationDeadline) {
     const readStartedAt = Date.now();
@@ -210,14 +214,20 @@ if (operation === "recover") {
     if (new Set(matches.map((item) => item.name)).size !== matches.length)
       throw new Error("ambiguous public fixture ownership");
     if (Date.now() >= operationDeadline) break;
-    if (!matches.length && readStartedAt >= visibleUntil) {
+    for (const [selectedName, state] of recovered)
+      state.confirmed = state.requested && !matches.some((item) => item.name === selectedName);
+    if (
+      !matches.length &&
+      readStartedAt >= visibleUntil &&
+      [...recovered.values()].every((state) => state.confirmed)
+    ) {
       const owner = retained ?? { name, requested: true };
       write(ownerFile, owner);
       write(path.join(directory, "cleanup.json"), {
         name,
         id: owner.id,
         absent: true,
-        recovered: [...recovered].map(([name, id]) => ({ name, id })),
+        recovered: [...recovered].map(([name, state]) => ({ name, id: state.id })),
       });
       for (const file of ["identity", "host-identity", "startup.sh"])
         fs.rmSync(path.join(directory, file), { force: true });
@@ -225,18 +235,29 @@ if (operation === "recover") {
     }
     for (const current of matches) {
       const expectedId =
-        recovered.get(current.name) ?? (current.name === name ? retained?.id : undefined);
+        recovered.get(current.name)?.id ?? (current.name === name ? retained?.id : undefined);
       if (expectedId && expectedId !== current.id)
         throw new Error("public fixture identity changed");
-      // Do not repeat an already reconciled deletion if inventory becomes stale.
-      if (recovered.has(current.name)) continue;
       if (!/^[a-zA-Z0-9_-]+$/u.test(current.id)) throw new Error("invalid public fixture identity");
-      const recoveredDirectory = path.join(directory, current.id);
-      fs.mkdirSync(recoveredDirectory, { recursive: true, mode: 0o700 });
-      const owner = { name: current.name, id: current.id, requested: true };
-      write(path.join(recoveredDirectory, "ownership.json"), owner);
-      await cleanupOwnedFixture(owner, current.name, recoveredDirectory);
-      recovered.set(current.name, current.id);
+      const state = recovered.get(current.name) ?? {
+        id: current.id,
+        requested: false,
+        confirmed: false,
+        retryAfter: 0,
+      };
+      recovered.set(current.name, state);
+      if (state.requested || Date.now() < state.retryAfter) continue;
+      // Request every visible owned deletion before polling any disappearance.
+      // An ambiguous response is reconciled without repeating the mutation.
+      state.requested = true;
+      try {
+        await command(brev, ["delete", state.id]);
+      } catch (error) {
+        if (error instanceof ControlCommandError && error.rateLimited) {
+          state.requested = false;
+          state.retryAfter = Date.now() + 15_000;
+        }
+      }
     }
     await delay(5_000);
   }
@@ -382,7 +403,7 @@ while (Date.now() < deadline) {
     // Port registration needs the owned VM identity, not its SSH listener.
     // Overlap it with boot so cold-start time cannot consume its setup window.
     endpoints ??= await openEndpoints();
-    if (!sshEndpoint) {
+    if (!sshEndpoint && current.shell_status === "READY") {
       const exposed = readJson<Array<{ destination_port: number; endpoint: string }>>(
         await command(brev, ["ports", "ls", owner.id, "--json"]),
       );

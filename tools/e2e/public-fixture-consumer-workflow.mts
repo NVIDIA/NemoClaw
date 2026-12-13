@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
@@ -14,6 +15,38 @@ export const PUBLIC_FIXTURE_CONSUMER_PATH = fileURLToPath(
 );
 const consumerReference =
   /^NVIDIA\/NemoClaw\/\.github\/workflows\/e2e-public-fixture-consumer\.yaml@[a-f0-9]{40}$/u;
+const pinnedSources = new Map<string, string>();
+
+/** Bind contract checks to the immutable workflow GitHub actually executes. */
+export function readPinnedFixtureWorkflow(reference: unknown, filename: string): unknown {
+  const prefix = `NVIDIA/NemoClaw/.github/workflows/${filename}@`;
+  if (
+    typeof reference !== "string" ||
+    !reference.startsWith(prefix) ||
+    !/^[a-f0-9]{40}$/u.test(reference.slice(prefix.length))
+  )
+    throw new Error("public fixture workflow reference must be immutable");
+  const relative = `.github/workflows/${filename}`;
+  const object = `${reference.slice(prefix.length)}:${relative}`;
+  const root = fileURLToPath(new URL("../../", import.meta.url));
+  let pinned = pinnedSources.get(object);
+  if (pinned === undefined) {
+    try {
+      pinned = execFileSync("git", ["show", object], {
+        cwd: root,
+        encoding: "utf8",
+        maxBuffer: 4 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+      });
+    } catch {
+      throw new Error(`pinned public fixture workflow is unavailable: ${filename}`);
+    }
+    pinnedSources.set(object, pinned);
+  }
+  if (pinned !== fs.readFileSync(new URL(`../../${relative}`, import.meta.url), "utf8"))
+    throw new Error(`public fixture workflow differs from its immutable pin: ${filename}`);
+  return YAML.parse(pinned);
+}
 const callers = {
   mcp: {
     base_image_publication_managed_image_catalog:
@@ -139,9 +172,23 @@ export function expandPublicFixtureConsumers<T>(
       errors.push(`${name} must use the immutable public fixture consumer workflow`);
       continue;
     }
-    consumer ??= row(
-      consumerValue ?? YAML.parse(fs.readFileSync(PUBLIC_FIXTURE_CONSUMER_PATH, "utf8")),
-    );
+    if (!consumer) {
+      try {
+        consumer = row(
+          consumerValue ??
+            readPinnedFixtureWorkflow(caller.uses, "e2e-public-fixture-consumer.yaml"),
+        );
+      } catch (error) {
+        errors.push((error as Error).message);
+        return { workflow, errors };
+      }
+    } else if (consumerValue === undefined) {
+      try {
+        readPinnedFixtureWorkflow(caller.uses, "e2e-public-fixture-consumer.yaml");
+      } catch (error) {
+        errors.push((error as Error).message);
+      }
+    }
     if (
       !isDeepStrictEqual(project(consumer.env, row(caller.with)), row(workflow).env) ||
       consumer.defaults !== undefined ||
@@ -260,6 +307,8 @@ export function expandPublicFixtureConsumers<T>(
       "${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && needs.provision-public-fixtures.outputs.session_anthropic || '' }}"
     )
       errors.push("standard catalogue must pass only the Anthropic run-specific fixture key");
+    if (!Array.isArray(catalogue.needs) || !catalogue.needs.includes("provision-public-fixtures"))
+      errors.push("standard catalogue must depend on its public fixture session producer");
     catalogue.needs = (Array.isArray(catalogue.needs) ? catalogue.needs : []).filter(
       (item) => item !== "provision-public-fixtures",
     );

@@ -587,7 +587,8 @@ export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
     testsToRun: runTests("test/e2e/support/e2e-manifests.test.ts"),
   },
   {
-    pattern: /(?:^|\/)\.github\/workflows\/e2e(?:-public-fixture-consumer)?\.yaml$/,
+    pattern:
+      /(?:^|\/)(?:\.github\/workflows\/e2e(?:-public-fixture-consumer)?\.yaml|tools\/e2e\/public-fixture-consumer-workflow\.mts)$/,
     testsToRun: runTests(
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",

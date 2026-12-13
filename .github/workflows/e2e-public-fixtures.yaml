@@ -140,7 +140,15 @@ jobs:
             const directory = `${process.env.RUNNER_TEMP}/nemoclaw-public-fixtures/${lane}`;
             fs.mkdirSync(directory, {recursive: true, mode: 0o700});
             const key = process.env[`PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll('-', '_')}`];
-            const name = publicFixtureName(process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT, lane, key);
+            let name;
+            try {
+              name = publicFixtureName(process.env.GITHUB_RUN_ID, process.env.INSTANCE_ATTEMPT, lane, key);
+            } catch {
+              fs.rmSync(`${directory}/cleanup.json`, {force: true});
+              fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lane.replaceAll('-', '_')}_resolved=false\n`);
+              if (process.env.OPERATION !== 'cleanup') throw new Error('Fixture ownership resolution failed');
+              continue;
+            }
             let owner;
             if (process.env.HAS_STATE === 'true') {
               try {
@@ -151,12 +159,12 @@ jobs:
               }
             }
             if (!owner) fs.writeFileSync(`${directory}/ownership.json`, JSON.stringify({name, requested: process.env.OPERATION === 'cleanup'}), {mode: 0o600});
-            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lane.replaceAll('-', '_')}_name=${name}\n`);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, `${lane.replaceAll('-', '_')}_name=${name}\n${lane.replaceAll('-', '_')}_resolved=true\n`);
           }
           NODE
 
       - name: Reconcile mcp-openclaw public fixtures
-        if: ${{ (success() || (always() && inputs.operation == 'cleanup' && steps.ownership.outcome == 'success')) && contains(fromJSON(inputs.lanes), 'mcp-openclaw') }}
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.mcp_openclaw_resolved == 'true' && contains(fromJSON(inputs.lanes), 'mcp-openclaw') }}
         uses: ./.github/actions/brev-public-fixtures
         with:
           operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
@@ -168,7 +176,7 @@ jobs:
           org-id: ${{ secrets.BREV_ORG_ID }}
 
       - name: Reconcile mcp-hermes public fixtures
-        if: ${{ (success() || (always() && inputs.operation == 'cleanup' && steps.ownership.outcome == 'success')) && contains(fromJSON(inputs.lanes), 'mcp-hermes') }}
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.mcp_hermes_resolved == 'true' && contains(fromJSON(inputs.lanes), 'mcp-hermes') }}
         uses: ./.github/actions/brev-public-fixtures
         with:
           operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
@@ -180,7 +188,7 @@ jobs:
           org-id: ${{ secrets.BREV_ORG_ID }}
 
       - name: Reconcile mcp-deepagents public fixtures
-        if: ${{ (success() || (always() && inputs.operation == 'cleanup' && steps.ownership.outcome == 'success')) && contains(fromJSON(inputs.lanes), 'mcp-deepagents') }}
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.mcp_deepagents_resolved == 'true' && contains(fromJSON(inputs.lanes), 'mcp-deepagents') }}
         uses: ./.github/actions/brev-public-fixtures
         with:
           operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
@@ -192,7 +200,7 @@ jobs:
           org-id: ${{ secrets.BREV_ORG_ID }}
 
       - name: Reconcile credential public fixtures
-        if: ${{ (success() || (always() && inputs.operation == 'cleanup' && steps.ownership.outcome == 'success')) && contains(fromJSON(inputs.lanes), 'credential') }}
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.credential_resolved == 'true' && contains(fromJSON(inputs.lanes), 'credential') }}
         uses: ./.github/actions/brev-public-fixtures
         with:
           operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}
@@ -204,7 +212,7 @@ jobs:
           org-id: ${{ secrets.BREV_ORG_ID }}
 
       - name: Reconcile anthropic public fixtures
-        if: ${{ (success() || (always() && inputs.operation == 'cleanup' && steps.ownership.outcome == 'success')) && contains(fromJSON(inputs.lanes), 'anthropic') }}
+        if: ${{ (success() || (always() && inputs.operation == 'cleanup')) && steps.ownership.outputs.anthropic_resolved == 'true' && contains(fromJSON(inputs.lanes), 'anthropic') }}
         uses: ./.github/actions/brev-public-fixtures
         with:
           operation: ${{ inputs.operation == 'cleanup' && 'recover' || inputs.operation }}

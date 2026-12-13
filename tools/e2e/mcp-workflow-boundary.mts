@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { expandPublicFixtureConsumers } from "./public-fixture-consumer-workflow.mts";
+import {
+  expandPublicFixtureConsumers,
+  readPinnedFixtureWorkflow,
+} from "./public-fixture-consumer-workflow.mts";
 import fs from "node:fs";
 import {
   validateBrevPublicFixtureJob,
@@ -1219,11 +1222,18 @@ export function validateMcpOpenShellWorkflowBoundary(
 
   errors.push(...validateBrevPublicFixtureJob(jobs["mcp-bridge"], "mcp"));
   errors.push(...validateBrevPublicFixtureJob(jobs[CREDENTIAL_WINDOW_JOB], "credential"));
-  errors.push(
-    ...validateBrevPublicFixtureWorkflow(
-      workflow,
-      YAML.parse(fs.readFileSync(".github/workflows/e2e-public-fixtures.yaml", "utf8")),
-    ),
-  );
+  try {
+    errors.push(
+      ...validateBrevPublicFixtureWorkflow(
+        workflow,
+        readPinnedFixtureWorkflow(
+          asRecord(jobs["prepare-public-fixtures"]).uses,
+          "e2e-public-fixtures.yaml",
+        ),
+      ),
+    );
+  } catch (error) {
+    errors.push((error as Error).message);
+  }
   return errors;
 }

@@ -5,6 +5,7 @@
 """Check synthetic handoff keys on this canary's disposable GitHub runner."""
 
 from contextlib import contextmanager
+import errno
 import hashlib
 import json
 import os
@@ -54,6 +55,32 @@ def frozen_runners(processes):
             os.close(descriptor)
 
 
+class IncompleteSnapshot(RuntimeError):
+    """The full runner context could not be verified."""
+
+
+class KeyScanner:
+    """Check overlapping ASCII/UTF-16 keys, including across read boundaries."""
+
+    patterns = (re.compile(rb"(?=([a-f0-9]{64}))"), re.compile(rb"(?=((?:[a-f0-9]\x00){64}))"))
+
+    def __init__(self, forbidden, selected):
+        self.forbidden = forbidden
+        self.selected = selected
+        self.seen_selected = False
+        self.tail = b""
+
+    def scan(self, block):
+        for index, pattern in enumerate(self.patterns):
+            for match in pattern.finditer(self.tail + block):
+                value = match.group(1).decode("utf-16-le" if index else "ascii")
+                digest = hashlib.sha256(value.encode()).hexdigest()
+                if digest in self.forbidden:
+                    raise RuntimeError("reusable or sibling synthetic key reached the consumer runner")
+                self.seen_selected |= digest == self.selected
+        self.tail = (self.tail + block)[-256:]
+
+
 def main():
     if (
         os.environ.get("GITHUB_ACTIONS") != "true"
@@ -80,8 +107,6 @@ def main():
     selected = os.environ["CANARY_SESSION_DIGEST"]
     if len(forbidden) != 2 or any(not re.fullmatch(r"[a-f0-9]{64}", x) for x in [*forbidden, selected]):
         raise RuntimeError("invalid synthetic canary challenges")
-    patterns = (re.compile(rb"[a-f0-9]{64}"), re.compile(rb"(?:[a-f0-9]\x00){64}"))
-    seen_selected = False
     processes = []
     for process in Path("/proc").iterdir():
         if not process.name.isdecimal():
@@ -97,39 +122,43 @@ def main():
         raise RuntimeError("runner context scan requires one worker")
     scanned = 0
     deadline = time.monotonic() + 90
-    with frozen_runners(processes):
-        for process in processes:
-            with (process / "mem").open("rb", buffering=0) as memory:
-                for line in (process / "maps").read_text().splitlines():
-                    fields = line.split()
-                    if fields[1] != "rw-p":
-                        continue
-                    start, end = (int(x, 16) for x in fields[0].split("-"))
-                    tail = b""
-                    for address in range(start, end, 1024 * 1024):
-                        if scanned >= 1024 ** 3 or time.monotonic() >= deadline:
-                            raise RuntimeError("runner context scan exceeded its verification budget")
-                        memory.seek(address)
-                        length = min(1024 * 1024, end - address)
-                        try:
-                            block = memory.read(length)
-                        except OSError as error:
-                            raise RuntimeError(
-                                f"runner memory snapshot read failed (regionBytes={end - start}, "
-                                f"offset={address - start}, fileBacked={fields[4] != '0'})"
-                            ) from error
-                        if len(block) != length:
-                            raise RuntimeError("runner context snapshot was incomplete")
-                        scanned += len(block)
-                        for index, pattern in enumerate(patterns):
-                            for match in pattern.finditer(tail + block):
-                                value = match.group().decode("utf-16-le" if index else "ascii")
-                                digest = hashlib.sha256(value.encode()).hexdigest()
-                                if digest in forbidden:
-                                    raise RuntimeError("reusable or sibling synthetic key reached the consumer runner")
-                                seen_selected |= digest == selected
-                        tail = block[-256:]
-    if workers != 1 or not seen_selected:
+    for attempt in range(2):
+        scanner = KeyScanner(forbidden, selected)
+        try:
+            with frozen_runners(processes):
+                for process in processes:
+                    with (process / "mem").open("rb", buffering=0) as memory:
+                        for line in (process / "maps").read_text().splitlines():
+                            fields = line.split()
+                            if fields[1] != "rw-p":
+                                continue
+                            start, end = (int(x, 16) for x in fields[0].split("-"))
+                            scanner.tail = b""
+                            for address in range(start, end, 1024 * 1024):
+                                if scanned >= 1024 ** 3 or time.monotonic() >= deadline:
+                                    raise RuntimeError("runner context scan exceeded its verification budget")
+                                memory.seek(address)
+                                length = min(1024 * 1024, end - address)
+                                try:
+                                    block = memory.read(length)
+                                except OSError as error:
+                                    if error.errno != errno.EIO:
+                                        raise
+                                    raise IncompleteSnapshot(
+                                        f"inconclusive runner memory snapshot (regionBytes={end - start}, "
+                                        f"offset={address - start}, fileBacked={fields[4] != '0'})"
+                                    ) from error
+                                if len(block) != length:
+                                    raise IncompleteSnapshot("inconclusive short runner memory snapshot")
+                                scanned += len(block)
+                                scanner.scan(block)
+            break
+        except IncompleteSnapshot:
+            if attempt or time.monotonic() >= deadline or scanned >= 1024 ** 3:
+                raise
+            # Refresh maps and rerun the positive control; retain total budgets.
+
+    if workers != 1 or not scanner.seen_selected:
         raise RuntimeError("runner context scan missed its selected-key positive control")
     print(json.dumps({"selectedIdentity": True, "siblingIdentity": False, "selectedKeyObserved": True,
                       "forbiddenKeysObserved": False, "workerCount": workers, "scannedBytes": scanned}))

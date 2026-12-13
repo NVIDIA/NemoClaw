@@ -1231,11 +1231,15 @@ Docker MCP and Anthropic-switch CI publish their fixtures through one owned CPU 
 Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
 The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
 Separate fresh GitHub-hosted jobs prepare and remove the relays. Only those jobs receive the Brev API key.
+Setup verifies that the saved API-key organization matches `BREV_ORG_ID` before reading or changing workspaces.
+An empty Brev organization is valid. SSH endpoint discovery waits for the workspace to finish provisioning.
 Candidate jobs receive the preparation artifact ID; they never execute credentialed Brev steps.
 Preparation publishes non-secret ownership metadata and AES-256-GCM-encrypted forwarding keys with one-day retention.
 Configure five distinct 256-bit hexadecimal Actions secrets: `PUBLIC_FIXTURE_KEY_MCP_OPENCLAW`,
 `PUBLIC_FIXTURE_KEY_MCP_HERMES`, `PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS`, `PUBLIC_FIXTURE_KEY_CREDENTIAL`, and `PUBLIC_FIXTURE_KEY_ANTHROPIC`.
 Only trusted preparation and cleanup jobs receive these reusable ownership secrets.
+Cleanup resolves each lane independently, so an unavailable sibling key cannot suppress authenticated recovery.
+Recovery requests deletion of every visible owned VM before polling their absence, and fails if any remain.
 Preparation derives a separate wrapping key for each run, attempt, and lane.
 Runnerless workflow calls pass only the selected session key to a candidate consumer as a secret.
 The pinned unseal action authenticates run, attempt, lane, and VM identity before writing the private forwarding key.
@@ -1252,6 +1256,8 @@ The PR key-handoff canary uses synthetic identities and generated test keys, wit
 It exercises artifact upload/download and the pinned unseal action on disposable GitHub-hosted runners.
 Its consumer scans runner context memory for the selected key and rejects either the synthetic ownership key or sibling key.
 The probe pauses only its disposable runner processes during the snapshot; a separate watchdog resumes them if the probe exits.
+It checks overlapping ASCII and UTF-16 key windows across read boundaries. An incomplete snapshot gets one fresh scan
+within the same time and byte budgets, including a new positive control; unreadable memory remains inconclusive.
 A successful canary establishes that handoff boundary; it does not qualify real public endpoints or product assertions.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
 The relay verifies HTTPS origins against the fixture CA and hostname, and direct origin agents keep loopback traffic off ambient proxies.

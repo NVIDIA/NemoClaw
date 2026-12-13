@@ -534,77 +534,89 @@ it("omits managed fixtures when the comparison helper does not exist", () => {
   }
 });
 
-it("confines the recovery key to the trusted controller process", () => {
-  const action = YAML.parse(
-    fs.readFileSync(
-      path.join(REPO_ROOT, ".github/actions/brev-public-fixtures/action.yaml"),
-      "utf8",
-    ),
-  );
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-action-"));
-  const bin = path.join(directory, "bin");
-  const receipt = path.join(directory, "receipt");
-  fs.mkdirSync(bin);
-  const shim = `#!/bin/bash
+it.each(["SYNTHETIC_ORG", "WRONG_ORG"])(
+  "confines recovery credentials and checks authenticated organization %s",
+  (actualOrg) => {
+    const action = YAML.parse(
+      fs.readFileSync(
+        path.join(REPO_ROOT, ".github/actions/brev-public-fixtures/action.yaml"),
+        "utf8",
+      ),
+    );
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-action-"));
+    const bin = path.join(directory, "bin");
+    const receipt = path.join(directory, "receipt");
+    fs.mkdirSync(bin);
+    const shim = `#!/bin/bash
 set -euo pipefail
 command_name="\${0##*/}"
 if [[ "$command_name" == node ]]; then
   [[ "$FIXTURE_RECOVERY_KEY" == SYNTHETIC_OWNERSHIP_KEY ]]
   [[ -z "\${BREV_API_KEY:-}\${BREV_ORG_ID:-}\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${SSH_AUTH_SOCK:-}" ]]
 else
+  if [[ "$command_name" == brev ]]; then
+    mkdir -p "$HOME/.brev"
+    printf '{"api_key_org_id":"%s"}' "$SYNTHETIC_ACTUAL_ORG" > "$HOME/.brev/credentials.json"
+  fi
   [[ -z "\${FIXTURE_RECOVERY_KEY:-}" ]]
 fi
 printf '%s\\n' "$command_name" >> "$ACTION_RECEIPT"
 `;
-  const shimPath = path.join(directory, "shim");
-  fs.writeFileSync(shimPath, shim, { mode: 0o700 });
-  fs.copyFileSync(shimPath, path.join(bin, "node"));
-  const downloads = `
+    const shimPath = path.join(directory, "shim");
+    fs.writeFileSync(shimPath, shim, { mode: 0o700 });
+    fs.copyFileSync(shimPath, path.join(bin, "node"));
+    const downloads = `
 record_tool() { [[ -z "\${FIXTURE_RECOVERY_KEY:-}" ]]; printf '%s\\n' "$1" >> "$ACTION_RECEIPT"; }
 curl() { record_tool curl; }
 sha256sum() { record_tool sha256sum; }
 tar() { record_tool tar; /bin/cp "$ACTION_SHIM" "$BREV_BIN"; }
 timeout() { record_tool timeout; shift 2; "$@"; }
 `;
-  try {
-    const result = spawnSync(
-      "/bin/bash",
-      ["--noprofile", "--norc", "-c", downloads + action.runs.steps[0].run],
-      {
-        encoding: "utf8",
-        env: {
-          PATH: `${bin}:/usr/bin:/bin`,
-          RUNNER_TEMP: directory,
-          ACTION_SHIM: shimPath,
-          ACTION_RECEIPT: receipt,
-          BREV_API_KEY: "SYNTHETIC_API_KEY",
-          BREV_ORG_ID: "SYNTHETIC_ORG",
-          FIXTURE_RECOVERY_KEY: "SYNTHETIC_OWNERSHIP_KEY",
-          FIXTURE_OPERATION: "recover",
-          FIXTURE_NAME: "synthetic",
-          FIXTURE_STATE: directory,
-          FIXTURE_CAPACITY: "1",
-          GITHUB_ACTION_PATH: directory,
-          GH_TOKEN: "SYNTHETIC_TOKEN",
-          GITHUB_TOKEN: "SYNTHETIC_TOKEN",
-          SSH_AUTH_SOCK: "synthetic",
+    try {
+      const result = spawnSync(
+        "/bin/bash",
+        ["--noprofile", "--norc", "-c", downloads + action.runs.steps[0].run],
+        {
+          encoding: "utf8",
+          env: {
+            PATH: `${bin}:${process.env.PATH}`,
+            RUNNER_TEMP: directory,
+            ACTION_SHIM: shimPath,
+            ACTION_RECEIPT: receipt,
+            BREV_API_KEY: "SYNTHETIC_API_KEY",
+            BREV_ORG_ID: "SYNTHETIC_ORG",
+            SYNTHETIC_ACTUAL_ORG: actualOrg,
+            FIXTURE_RECOVERY_KEY: "SYNTHETIC_OWNERSHIP_KEY",
+            FIXTURE_OPERATION: "recover",
+            FIXTURE_NAME: "synthetic",
+            FIXTURE_STATE: directory,
+            FIXTURE_CAPACITY: "1",
+            GITHUB_ACTION_PATH: directory,
+            GH_TOKEN: "SYNTHETIC_TOKEN",
+            GITHUB_TOKEN: "SYNTHETIC_TOKEN",
+            SSH_AUTH_SOCK: "synthetic",
+          },
         },
-      },
-    );
-    expect(result.status, result.stderr).toBe(0);
-    expect(fs.readFileSync(receipt, "utf8").trim().split("\n")).toEqual([
-      "curl",
-      "sha256sum",
-      "tar",
-      "timeout",
-      "brev",
-      "node",
-    ]);
-    expect(fs.readdirSync(directory).some((name) => name.startsWith("nc-brev-auth."))).toBe(false);
-  } finally {
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-});
+      );
+      expect(result.status, result.stderr).toBe(actualOrg === "SYNTHETIC_ORG" ? 0 : 1);
+      expect(fs.readFileSync(receipt, "utf8").trim().split("\n")).toEqual([
+        "curl",
+        "sha256sum",
+        "tar",
+        "timeout",
+        "brev",
+        ...(actualOrg === "SYNTHETIC_ORG" ? ["node"] : []),
+      ]);
+      expect(result.stdout + result.stderr).not.toContain("SYNTHETIC_API_KEY");
+      expect(result.stdout + result.stderr).not.toContain("SYNTHETIC_OWNERSHIP_KEY");
+      expect(fs.readdirSync(directory).some((name) => name.startsWith("nc-brev-auth."))).toBe(
+        false,
+      );
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 it("accepts isolated consumer workflows with only their run-specific fixture key", () => {
   expect(expandPublicFixtureConsumers(load("e2e.yaml")).errors).toEqual([]);
@@ -710,10 +722,19 @@ it.each([
         name: publicFixtureName("123", "2", "mcp-hermes", keys[1]),
         requested: true,
       });
-      expect(fs.readFileSync(path.join(directory, "output"), "utf8")).toContain(
-        "mcp_openclaw_name=",
+      const outputs = Object.fromEntries(
+        fs
+          .readFileSync(path.join(directory, "output"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => line.split("=")),
       );
-      expect(fs.readFileSync(path.join(directory, "output"), "utf8")).toContain("mcp_hermes_name=");
+      expect(outputs.mcp_openclaw_name).toBe(
+        publicFixtureName("123", "2", "mcp-openclaw", keys[0]),
+      );
+      expect(outputs.mcp_hermes_name).toBe(publicFixtureName("123", "2", "mcp-hermes", keys[1]));
+      expect(outputs.mcp_openclaw_resolved).toBe("true");
+      expect(outputs.mcp_hermes_resolved).toBe("true");
       expect(result.stdout + result.stderr).not.toContain(keys[0]);
       expect(result.stdout + result.stderr).not.toContain(keys[1]);
     } finally {
@@ -798,4 +819,183 @@ with tempfile.TemporaryDirectory() as directory:
   );
   expect(result.error).toBeUndefined();
   expect(result.status, result.stderr).toBe(0);
+});
+
+it("requires the standard catalogue's session producer before dependency projection", () => {
+  const changed = load("e2e.yaml");
+  changed.jobs["catalogue-standard"].needs = changed.jobs["catalogue-standard"].needs.filter(
+    (name: string) => name !== "provision-public-fixtures",
+  );
+  expect(expandPublicFixtureConsumers(changed).errors).toContain(
+    "standard catalogue must depend on its public fixture session producer",
+  );
+});
+it.each(scenarios)(
+  "returns diagnostics for a $kind job without an environment",
+  ({ kind, job }) => {
+    const changed = structuredClone(job);
+    delete changed.env;
+    expect(() => validateBrevPublicFixtureJob(changed, kind)).not.toThrow();
+  },
+);
+
+it("detects overlapping and split forbidden keys in both encodings", () => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-c",
+      `
+import hashlib, runpy
+Scanner = runpy.run_path("tools/e2e/public-fixture-key-canary.py")["KeyScanner"]
+selected, forbidden = "1" * 64, "2" * 64
+digest = lambda key: hashlib.sha256(key.encode()).hexdigest()
+for encoding in ("ascii", "utf-16-le"):
+    safe = Scanner({digest(forbidden)}, digest(selected))
+    safe.scan(("f" + selected).encode(encoding))
+    assert safe.seen_selected
+    for chunks in ([ ("a" + forbidden).encode(encoding) ], [ forbidden[:31].encode(encoding), forbidden[31:].encode(encoding) ]):
+        scanner = Scanner({digest(forbidden)}, digest(selected))
+        scanner.scan(selected.encode(encoding))
+        assert scanner.seen_selected
+        try:
+            for chunk in chunks:
+                scanner.scan(chunk)
+        except RuntimeError as error:
+            assert str(error) == "reusable or sibling synthetic key reached the consumer runner"
+        else:
+            raise AssertionError("forbidden key was missed")
+`,
+    ],
+    { cwd: REPO_ROOT, encoding: "utf8", timeout: 5000, env: { PATH: process.env.PATH } },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+});
+
+it("recovers an authenticated lane when its sibling ownership key is unavailable", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-missing-lane-key-"));
+  const key = "1".repeat(64);
+  try {
+    const output = path.join(directory, "output");
+    const step = controller.jobs.control.steps.find(
+      (step: { id?: string }) => step.id === "ownership",
+    );
+    const result = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run],
+      {
+        cwd: REPO_ROOT,
+        encoding: "utf8",
+        timeout: 5000,
+        env: {
+          PATH: process.env.PATH,
+          LANES: '["mcp-openclaw","mcp-hermes"]',
+          OPERATION: "cleanup",
+          HAS_STATE: "false",
+          INSTANCE_ATTEMPT: "2",
+          GITHUB_RUN_ID: "123",
+          RUNNER_TEMP: directory,
+          GITHUB_OUTPUT: output,
+          PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: key,
+        },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    const outputs = Object.fromEntries(
+      fs
+        .readFileSync(output, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => line.split("=")),
+    );
+    expect(outputs.mcp_openclaw_resolved).toBe("true");
+    expect(outputs.mcp_hermes_resolved).toBe("false");
+    const context = {
+      inputs: { operation: "cleanup", lanes: '["mcp-openclaw","mcp-hermes"]' },
+      steps: { ownership: { outputs } },
+      success: () => true,
+    };
+    const openclaw = controller.jobs.control.steps.find(
+      (step: { name?: string }) => step.name === "Reconcile mcp-openclaw public fixtures",
+    );
+    const hermes = controller.jobs.control.steps.find(
+      (step: { name?: string }) => step.name === "Reconcile mcp-hermes public fixtures",
+    );
+    expect(evaluate(openclaw.if, context)).toBe(true);
+    expect(evaluate(hermes.if, context)).toBe(false);
+    const verify = controller.jobs.control.steps.find(
+      (step: { name?: string }) => step.name === "Verify every selected fixture absence receipt",
+    );
+    const verification = spawnSync("bash", ["-e", "-c", verify.run], {
+      encoding: "utf8",
+      timeout: 5000,
+      env: {
+        PATH: process.env.PATH,
+        LANES: '["mcp-openclaw","mcp-hermes"]',
+        RUNNER_TEMP: directory,
+        GITHUB_RUN_ID: "123",
+        INSTANCE_ATTEMPT: "2",
+      },
+    });
+    expect(verification.status).not.toBe(0);
+    expect(result.stdout + result.stderr).not.toContain(key);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it.each([
+  { managed: "true", helper: true, resolver: false, required: "false" },
+  { managed: "false", helper: true, resolver: false, required: "true" },
+  { managed: "true", helper: false, resolver: false, required: "true" },
+  { managed: "true", helper: true, resolver: true, required: "true" },
+])(
+  "selects cloudflared required=$required for managed=$managed helper=$helper resolver=$resolver",
+  ({ managed, helper, resolver, required }) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-cloudflared-selection-"));
+    try {
+      fs.mkdirSync(path.join(directory, "test/e2e/live"), { recursive: true });
+      fs.mkdirSync(path.join(directory, "test/e2e/fixtures"), { recursive: true });
+      fs.writeFileSync(
+        path.join(directory, "test/e2e/live/mcp-bridge.test.ts"),
+        resolver ? "resolveVerifiedCloudflaredBinary()" : "",
+      );
+      fs.writeFileSync(path.join(directory, "test/e2e/live/mcp-bridge-servers.ts"), "");
+      fs.writeFileSync(
+        path.join(directory, "test/e2e/live/openshell-credential-generation-window.test.ts"),
+        "",
+      );
+      fs.writeFileSync(
+        path.join(directory, "test/e2e/fixtures", helper ? "brev-public-tunnel.ts" : "unused.ts"),
+        "",
+      );
+      const step = load("e2e-public-fixture-consumer.yaml").jobs.mcp.steps.find(
+        (step: { id?: string }) => step.id === "cloudflared_prerequisite",
+      );
+      const output = path.join(directory, "output");
+      const result = spawnSync(
+        "bash",
+        ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run],
+        {
+          cwd: directory,
+          encoding: "utf8",
+          timeout: 5000,
+          env: { PATH: process.env.PATH, MANAGED_FIXTURE: managed, GITHUB_OUTPUT: output },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(fs.readFileSync(output, "utf8")).toBe(`required=${required}\n`);
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it("rejects a consumer pin whose actual Git content differs from the validated file", () => {
+  const changed = load("e2e.yaml");
+  changed.jobs["mcp-bridge"].uses =
+    "NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-consumer.yaml@ab97e36c7699e3c0cb7426cbb9451e340cc0ef13";
+  expect(expandPublicFixtureConsumers(changed).errors).toContain(
+    "public fixture workflow differs from its immutable pin: e2e-public-fixture-consumer.yaml",
+  );
 });

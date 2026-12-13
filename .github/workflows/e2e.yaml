@@ -5592,7 +5592,7 @@ jobs:
           RUNNER_ENVIRONMENT_KIND: ${{ runner.environment }}
           RUNNER_OS_KIND: ${{ runner.os }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
-        run: &trusted-hermes-e2e-swap |
+        run: |
           set -euo pipefail
           readonly swap_dir="/mnt/nemoclaw-hermes-e2e-swap"
           readonly required_swap_bytes=34359738368

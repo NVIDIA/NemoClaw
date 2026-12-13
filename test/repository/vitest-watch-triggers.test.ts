@@ -423,6 +423,10 @@ describe("Vitest opaque-input watch triggers", () => {
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
     ]);
+    expect(triggeredBy("tools/e2e/public-fixture-consumer-workflow.mts")).toEqual([
+      ...E2E_WORKFLOW_CONTRACTS,
+      "test/e2e/support/openshell-sdk-install.test.ts",
+    ]);
     expect(triggeredBy(".github/workflows/e2e-public-fixture-consumer.yaml")).toEqual([
       ...E2E_WORKFLOW_CONTRACTS,
       "test/e2e/support/openshell-sdk-install.test.ts",
