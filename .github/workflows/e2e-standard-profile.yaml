@@ -557,7 +557,7 @@ jobs:
       - name: Prepare managed public HTTPS fixtures
         id: public_fixtures
         if: ${{ inputs.trusted_main && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}
-        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@13a2c99ddc49530962f98f2410bdbad2f2efd177
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@d0be1581a5f758ba64efdd1d41522204f4bc6029
         with:
           operation: prepare
           instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-anthropic
@@ -596,7 +596,7 @@ jobs:
 
       - name: Remove managed public HTTPS fixtures
         if: ${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}
-        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@13a2c99ddc49530962f98f2410bdbad2f2efd177
+        uses: NVIDIA/NemoClaw/.github/actions/brev-public-fixtures@d0be1581a5f758ba64efdd1d41522204f4bc6029
         with:
           operation: cleanup
           instance-name: nc-e2e-public-${{ github.run_id }}-${{ github.run_attempt }}-anthropic
