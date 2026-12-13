@@ -6,7 +6,7 @@ description: Prepare or remove an owned forwarding-only Brev host without exposi
 inputs:
   operation:
     required: true
-    description: prepare or cleanup
+    description: prepare, cleanup, or authenticated recovery
   instance-name:
     required: true
     description: Immutable run, attempt and scenario workspace name
@@ -16,6 +16,9 @@ inputs:
   capacity:
     default: "1"
     description: Number of distinct public fixture endpoints, up to three
+  recovery-key:
+    default: ""
+    description: Lane ownership key for recovery when preparation state is unavailable
   api-key:
     required: true
     description: Brev API key for this trusted step only
@@ -34,11 +37,14 @@ runs:
         FIXTURE_NAME: ${{ inputs.instance-name }}
         FIXTURE_STATE: ${{ inputs.state-directory }}
         FIXTURE_CAPACITY: ${{ inputs.capacity }}
+        FIXTURE_RECOVERY_KEY: ${{ inputs.recovery-key }}
         BREV_API_KEY: ${{ inputs.api-key }}
         BREV_ORG_ID: ${{ inputs.org-id }}
       run: |
         set -euo pipefail
         [[ -n "$BREV_API_KEY" && -n "$BREV_ORG_ID" ]]
+        fixture_recovery_key="$FIXTURE_RECOVERY_KEY"
+        unset FIXTURE_RECOVERY_KEY
         auth_home="$(mktemp -d "$RUNNER_TEMP/nc-brev-auth.XXXXXX")"
         trap 'rm -rf "$auth_home"' EXIT
         export HOME="$auth_home"
@@ -52,6 +58,6 @@ runs:
           echo "Brev authentication failed" >&2
           exit 1
         fi
-        env -u BREV_API_KEY -u BREV_ORG_ID -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
+        FIXTURE_RECOVERY_KEY="$fixture_recovery_key" env -u BREV_API_KEY -u BREV_ORG_ID -u GH_TOKEN -u GITHUB_TOKEN -u SSH_AUTH_SOCK \
           node "$GITHUB_ACTION_PATH/../../../tools/e2e/brev-public-fixture.mts" \
           "$FIXTURE_OPERATION" "$FIXTURE_NAME" "$FIXTURE_STATE" "$FIXTURE_CAPACITY"

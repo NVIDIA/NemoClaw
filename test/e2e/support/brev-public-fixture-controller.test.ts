@@ -3,6 +3,8 @@
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { randomBytes } from "node:crypto";
+import { publicFixtureName } from "../../../tools/e2e/brev-public-fixture-ownership.mts";
 import os from "node:os";
 import path from "node:path";
 
@@ -26,13 +28,14 @@ function fixture(name = "nc-e2e-public-controller-test") {
   const clock = path.join(root, "clock.cjs");
   fs.writeFileSync(
     clock,
-    `let elapsed = 0; let reads = 0; const now = Date.now; Date.now = () => now() + elapsed + (process.env.SHORT_COMMAND_BUDGET && reads++ > 0 ? 359500 : 0); Atomics.wait = (_array, _index, _value, ms) => { elapsed += ms; return 'timed-out'; }; const schedule = setTimeout; global.setTimeout = (callback, ms, ...args) => { elapsed += ms; return schedule(callback, 0, ...args); };`,
+    `const fs = require("node:fs"); const portMarker = ${JSON.stringify(path.join(root, "port-rejected"))}; let elapsed = 0; let reads = 0; const now = Date.now; Date.now = () => now() + (process.env.FINAL_PORT_BUDGET && fs.existsSync(portMarker) && Number(fs.readFileSync(portMarker)) >= 4 ? 330000 : elapsed) + (process.env.SHORT_COMMAND_BUDGET && reads++ > 0 ? 359500 : 0); Atomics.wait = (_array, _index, _value, ms) => { elapsed += ms; return 'timed-out'; }; const schedule = setTimeout; global.setTimeout = (callback, ms, ...args) => { elapsed += process.env.RECOVERY_DEADLINE_ON_WAIT ? 180000 : ms; return schedule(callback, 0, ...args); };`,
   );
   fs.writeFileSync(
     bin,
     `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+if (process.env.FIXTURE_RECOVERY_KEY) { process.stderr.write('OWNERSHIP_KEY_LEAK'); process.exit(98); }
 const rows = JSON.parse(fs.readFileSync(${JSON.stringify(inventory)}, 'utf8'));
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
 const portFile = ${JSON.stringify(path.join(root, "ports.json"))};
@@ -46,6 +49,11 @@ if (args[0] === 'ls' && process.env.RATE_LIMIT_READ && (rejections < Number(proc
   process.exit(1);
 }
 if (args[0] === 'ls' && process.env.HANG_READ) { process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); return; }
+const visibilityFile = ${JSON.stringify(path.join(root, "visibility-reads"))};
+const visibilityReads = fs.existsSync(visibilityFile) ? Number(fs.readFileSync(visibilityFile, 'utf8')) : 0;
+if (args[0] === 'ls' && process.env.DELAY_RECOVERY_VISIBILITY && visibilityReads < Number(process.env.DELAY_RECOVERY_VISIBILITY)) {
+  fs.writeFileSync(visibilityFile, String(visibilityReads + 1)); console.log(JSON.stringify({workspaces:[]})); return;
+}
 if (args[0] === 'ls') console.log(process.env.MALFORMED_INVENTORY ? 'PRIVATE_RESPONSE_CREDENTIAL' : JSON.stringify({workspaces: rows}));
 else if (args[0] === 'create') {
   const script = fs.readFileSync(args[args.indexOf('--startup-script') + 1].slice(1), 'utf8');
@@ -320,7 +328,9 @@ it("kills an inventory child that ignores SIGTERM within the operation budget", 
 
 it("reconciles a port accepted on the final rate-rejected write", () => {
   const f = fixture();
-  expect(f.run("prepare", { RATE_LIMIT_PORT_OPEN: "fourth" }).status).toBe(0);
+  expect(f.run("prepare", { RATE_LIMIT_PORT_OPEN: "fourth", FINAL_PORT_BUDGET: "1" }).status).toBe(
+    0,
+  );
   const calls = fs
     .readFileSync(f.calls, "utf8")
     .trim()
@@ -350,4 +360,94 @@ it("refuses new preparation while an earlier attempt still owns a VM", () => {
     .split("\n")
     .map((line) => JSON.parse(line) as string[]);
   expect(calls.some((args) => args[0] === "create" || args[0] === "delete")).toBe(false);
+});
+
+it("recovers a lost artifact across attempts without deleting another run or lane", () => {
+  const key = randomBytes(32).toString("hex");
+  const oldName = publicFixtureName("123", "1", "mcp-openclaw", key);
+  const f = fixture(publicFixtureName("123", "2", "mcp-openclaw", key));
+  const foreign = [
+    {
+      name: publicFixtureName("456", "1", "mcp-openclaw", key),
+      id: "other-run",
+      shell_status: "READY",
+    },
+    {
+      name: publicFixtureName("123", "1", "mcp-hermes", key),
+      id: "other-lane",
+      shell_status: "READY",
+    },
+    {
+      name: publicFixtureName("123", "3", "mcp-openclaw", key),
+      id: "future-attempt",
+      shell_status: "READY",
+    },
+    {
+      name: publicFixtureName("123", "1", "mcp-openclaw", randomBytes(32).toString("hex")),
+      id: "wrong-tag",
+      shell_status: "READY",
+    },
+    { name: "nc-e2e-public-123-1-mcp-openclaw", id: "unsigned", shell_status: "READY" },
+  ];
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify([{ name: oldName, id: "ownedvm", shell_status: "READY" }, ...foreign]),
+  );
+  expect(
+    f.run("recover", { FIXTURE_RECOVERY_KEY: key, DELAY_RECOVERY_VISIBILITY: "2" }).status,
+  ).toBe(0);
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))).toEqual(foreign);
+  const receipt = JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8"));
+  expect(receipt).toEqual({
+    name: f.name,
+    absent: true,
+    recovered: [{ name: oldName, id: "ownedvm" }],
+  });
+  expect(f.run("recover", { FIXTURE_RECOVERY_KEY: key }).status).toBe(0);
+  expect(
+    fs
+      .readFileSync(f.calls, "utf8")
+      .split("\n")
+      .filter((line) => line.includes('"delete"')),
+  ).toHaveLength(1);
+});
+it("rejects unauthenticated lost-state recovery before reading inventory", () => {
+  const key = randomBytes(32).toString("hex");
+  const f = fixture(publicFixtureName("123", "1", "credential", key));
+  const result = f.run("recover", { FIXTURE_RECOVERY_KEY: randomBytes(32).toString("hex") });
+  expect(result.status).not.toBe(0);
+  expect(fs.existsSync(f.calls)).toBe(false);
+  expect(result.stdout + result.stderr).not.toContain(key);
+});
+it("preserves a replacement encountered during authenticated recovery", () => {
+  const key = randomBytes(32).toString("hex");
+  const f = fixture(publicFixtureName("123", "1", "credential", key));
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify([{ name: f.name, id: "ownedvm", shell_status: "READY" }]),
+  );
+  expect(f.run("recover", { FIXTURE_RECOVERY_KEY: key, REPLACE_ON_DELETE: "1" }).status).not.toBe(
+    0,
+  );
+  expect(JSON.parse(fs.readFileSync(f.inventory, "utf8"))[0].id).toBe("replacement");
+  expect(fs.existsSync(path.join(f.state, "cleanup.json"))).toBe(false);
+});
+it("refuses ambiguous names during authenticated recovery", () => {
+  const key = randomBytes(32).toString("hex");
+  const f = fixture(publicFixtureName("123", "1", "credential", key));
+  fs.writeFileSync(
+    f.inventory,
+    JSON.stringify(["one", "two"].map((id) => ({ name: f.name, id, shell_status: "READY" }))),
+  );
+  expect(f.run("recover", { FIXTURE_RECOVERY_KEY: key }).status).not.toBe(0);
+  expect(fs.readFileSync(f.calls, "utf8")).not.toContain('"delete"');
+});
+
+it("does not report recovery absence after its visibility deadline expires", () => {
+  const key = randomBytes(32).toString("hex");
+  const f = fixture(publicFixtureName("123", "1", "credential", key));
+  expect(
+    f.run("recover", { FIXTURE_RECOVERY_KEY: key, RECOVERY_DEADLINE_ON_WAIT: "1" }).status,
+  ).not.toBe(0);
+  expect(fs.existsSync(path.join(f.state, "cleanup.json"))).toBe(false);
 });

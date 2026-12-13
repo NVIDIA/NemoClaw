@@ -163,6 +163,8 @@ const ISSUE_MUTATION_BEYOND_COMMENT =
   /github\.rest\.issues\.(?:addAssignees|addLabels|create|deleteComment|lock|removeAssignees|removeLabel|setLabels|unlock|update|updateComment)\s*\(/u;
 const GENERIC_GITHUB_WRITE_SURFACE =
   /github\s*(?:(?:\?\.|\.)\s*(?:graphql|request)\b|\[\s*["'](?:graphql|request)["']\s*\])|\b(?:const|let|var)\s+(?:[A-Za-z_$][\w$]*\s*=\s*github\b|\{[^}]*\b(?:graphql|request)\b[^}]*\}\s*=\s*github(?:\.rest)?\b)|\bfetch\b|\bgh\s+api\b/u;
+const PUBLIC_FIXTURE_CAPABILITY_GET =
+  "await fetch(`https://api.github.com/repos/NVIDIA/NemoClaw/contents/test/e2e/live/mcp-bridge-servers.ts?ref=${encodeURIComponent(process.env.SOURCE_REVISION)}`, {\n    method: 'GET',\n    headers: {Authorization: `Bearer ${process.env.SOURCE_TOKEN}`, Accept: 'application/vnd.github+json'},\n    signal: AbortSignal.timeout(30_000),\n  });";
 const GH_API_WRITE_METHOD =
   /\bgh\s+api\b[\s\S]{0,160}?(?:(?:--method|-X)\s+(?:POST|PUT|PATCH|DELETE)\b|graphql\b[\s\S]{0,160}?\bmutation\b)/iu;
 const NATIVE_RUNTIME_QUALIFICATION_READ_JOBS = new Set([
@@ -1456,7 +1458,7 @@ function validateIssueRoutingRetirement(errors: string[], workflow: OperationsWo
     }
 
     // Deny these generic API clients by default. The scorecard's single fixed
-    // Slack webhook call is the only allowlisted use outside report-to-pr;
+    // Slack webhook and fixed read-only calls below are allowlisted outside report-to-pr;
     // validateScorecard binds webhookUrl to a step-scoped Slack secret. This
     // textual scan is defense in depth; token permissions are the hard boundary.
     const sourceWithoutSlackPublisher =
@@ -1476,9 +1478,21 @@ function validateIssueRoutingRetirement(errors: string[], workflow: OperationsWo
     ) {
       errors.push(`${name} must limit GitHub API access to the reviewed read-only contract`);
     }
-    const sourceWithoutReviewedReads = trustedQualificationReadJob
-      ? sourceWithoutSlackPublisher.replace(/\bgh\s+api\b/gu, "validatedGhRead")
+    const plan = job.steps?.find((step) => step.id === "plan");
+    const reviewedFixtureRead =
+      name === "public-fixture-plan" &&
+      isDeepStrictEqual(permissions, { contents: "read" }) &&
+      plan?.env?.SOURCE_REVISION === "${{ inputs.checkout_sha }}" &&
+      plan?.env?.SOURCE_TOKEN === "${{ github.token }}";
+    const sourceWithoutFixtureRead = reviewedFixtureRead
+      ? sourceWithoutSlackPublisher.replace(
+          PUBLIC_FIXTURE_CAPABILITY_GET,
+          "validatedFixtureCapabilityRead()",
+        )
       : sourceWithoutSlackPublisher;
+    const sourceWithoutReviewedReads = trustedQualificationReadJob
+      ? sourceWithoutFixtureRead.replace(/\bgh\s+api\b/gu, "validatedGhRead")
+      : sourceWithoutFixtureRead;
 
     if (
       ISSUE_API_REFERENCE.test(jobSource) ||

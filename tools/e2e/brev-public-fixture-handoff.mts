@@ -26,7 +26,8 @@ delete process.env.FIXTURE_HANDOFF_KEY;
 const identity = path.join(directory, "identity");
 const sealed = path.join(directory, "forwarding-key.sealed.json");
 const owner = JSON.parse(fs.readFileSync(path.join(directory, "ownership.json"), "utf8"));
-if (owner.name !== `nc-e2e-public-${run}-${attempt}-${lane}`)
+const prefix = `nc-e2e-public-${run}-${attempt}-${lane}`;
+if (owner.name !== prefix && !new RegExp(`^${prefix}-[a-f0-9]{16}$`, "u").test(owner.name))
   throw new Error("public fixture handoff ownership mismatch");
 const aad = Buffer.from(JSON.stringify([1, run, attempt, lane, owner.name, owner.id ?? null]));
 

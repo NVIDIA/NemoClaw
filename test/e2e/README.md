@@ -1235,10 +1235,13 @@ Candidate jobs receive the preparation artifact ID; they never execute credentia
 Preparation publishes non-secret ownership metadata and AES-256-GCM-encrypted forwarding keys with one-day retention.
 Configure five distinct 256-bit hexadecimal Actions secrets: `PUBLIC_FIXTURE_KEY_MCP_OPENCLAW`,
 `PUBLIC_FIXTURE_KEY_MCP_HERMES`, `PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS`, `PUBLIC_FIXTURE_KEY_CREDENTIAL`, and `PUBLIC_FIXTURE_KEY_ANTHROPIC`.
-Each secret is available only to preparation and its lane's pinned unseal action, before candidate checkout.
+Each secret is available to trusted preparation, recovery cleanup, and its lane's pinned unseal action before candidate checkout.
 The action authenticates the run, attempt, lane, and VM identity before writing a private forwarding key.
 Candidate code receives its own forwarding identity; it receives neither wrapping secrets nor another lane's plaintext key.
 Cleanup downloads that artifact by its preparation output ID, independent of candidate runner files or PATH.
+If preparation state is unavailable, trusted cleanup authenticates run-specific VM names with the lane key and reconciles their IDs.
+Recovery includes earlier attempts of the same run and lane, and preserves other runs, lanes, unsigned names, and future attempts.
+Keep the lane keys unchanged until every owned VM is verified absent.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
 The relay verifies HTTPS origins against the fixture CA and hostname.
 Trusted setup installs a per-VM SSH host key, pins its public key, and erases the local server key before candidate execution.
@@ -1248,9 +1251,11 @@ Relevant E2E and release qualification require successful preparation and cleanu
 A failed-job cleanup rerun retains the original preparation attempt and artifact ID.
 Consumer-only reruns reject stale preparation before setup. Rerun all jobs, or rerun from `prepare-public-fixtures`, to create fresh relays.
 Preparation refuses another attempt while this run still owns a prior attempt's VM. Reconcile that cleanup first.
-A missing ownership artifact, absence receipt, or cleanup failure blocks qualification.
+A preparation failure, missing absence receipt, or cleanup failure blocks qualification.
 If the runner is lost, rerun the cleanup job with the retained preparation outputs.
-If preparation could not upload its state, reconcile the run-named VMs in Brev before another run.
+If preparation could not upload its state, the cleanup job recovers authenticated run-named VMs without the artifact.
+Unrelated catalogue rows and Podman rows remain runnable when managed preparation fails; affected Docker rows fail before candidate checkout.
+Comparison revisions without the managed tunnel helper retain verified cloudflared and do not provision unused relays.
 Standalone runs without managed configuration retain the reviewed cloudflared prerequisite.
 Temporary registration instrumentation from #15276 has been removed after observing HTTP 429 setup rejections.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.

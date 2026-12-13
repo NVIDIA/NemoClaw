@@ -89,3 +89,16 @@ it("preserves ownership-only evidence after preparation failed before key genera
   expect(f.run("seal").status).toBe(0);
   expect(fs.existsSync(f.sealed)).toBe(false);
 });
+
+it("authenticates the VM ID after the ownership name check", () => {
+  const f = fixture();
+  expect(f.run("seal").status).toBe(0);
+  const file = path.join(f.directory, "ownership.json");
+  const owner = JSON.parse(fs.readFileSync(file, "utf8"));
+  fs.writeFileSync(file, JSON.stringify({ ...owner, id: "substituted-vm" }));
+  const result = f.run("unseal");
+  expect(result.status).not.toBe(0);
+  expect(fs.existsSync(f.identity)).toBe(false);
+  expect(result.stdout + result.stderr).not.toContain(f.key);
+  expect(result.stdout + result.stderr).not.toContain(f.plaintext);
+});

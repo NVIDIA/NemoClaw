@@ -183,7 +183,7 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
     const matrixOutput = `needs.generate-matrix.outputs.${contract.matrix}`;
     if (
       job.if !==
-        `\${{ ${contract.job === "catalogue-standard" ? "!failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && " : ""}${matrixOutput} != '[]' }}` ||
+        `\${{ ${contract.job === "catalogue-standard" ? "always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && " : ""}${matrixOutput} != '[]' }}` ||
       record(record(job.strategy).matrix).include !== `\${{ fromJSON(${matrixOutput}) }}`
     ) {
       errors.push(`${contract.job} must use its generated catalogue matrix`);
@@ -222,6 +222,14 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
       public_fixture_attempt:
         contract.job === "catalogue-standard"
           ? "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}"
+          : undefined,
+      public_fixture_required:
+        contract.job === "catalogue-standard"
+          ? "${{ matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && (needs.public-fixture-plan.result != 'success' || contains(fromJSON(needs.public-fixture-plan.outputs.lanes || '[]'), 'anthropic')) }}"
+          : undefined,
+      public_fixture_ready:
+        contract.job === "catalogue-standard"
+          ? "${{ needs.public-fixture-plan.result == 'success' && needs.prepare-public-fixtures.result == 'success' }}"
           : undefined,
       catalogue_id: "${{ matrix.id }}",
       hosted_inference_model:
@@ -316,6 +324,8 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
         "hosted_inference_model",
         "public_fixture_artifact_id",
         "public_fixture_attempt",
+        "public_fixture_required",
+        "public_fixture_ready",
         "upgrade_pr_number",
         "upgrade_base_sha",
       ]
@@ -336,6 +346,12 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     })
   ) {
     errors.push("standard E2E profile must accept an optional selected hosted model");
+  }
+  for (const name of ["public_fixture_required", "public_fixture_ready"]) {
+    if (!isDeepStrictEqual(record(inputs[name]), { default: false, type: "boolean" }))
+      errors.push(
+        "standard E2E profile must keep managed fixture guards optional for unrelated rows",
+      );
   }
   for (const name of [
     "upgrade_pr_number",
@@ -417,6 +433,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "Validate catalogue execution plan",
     "Provision trusted Hermes E2E swap",
     "Set up the pinned v1 protoc",
+    "Require managed public fixture preparation for this row",
     "Reject stale public fixture preparation on partial reruns",
     "Download managed public HTTPS fixtures",
     "Unseal only this lane's forwarding identity",
@@ -535,7 +552,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     checkoutWith.ref !== "${{ inputs.candidate_sha }}" ||
     checkoutWith["fetch-depth"] !== 0 ||
     checkoutWith["persist-credentials"] !== false ||
-    workflowSteps.indexOf(checkout ?? {}) !== 6
+    workflowSteps.indexOf(checkout ?? {}) !== 7
   ) {
     errors.push("standard E2E profile must check out checkout_sha without credentials");
   }

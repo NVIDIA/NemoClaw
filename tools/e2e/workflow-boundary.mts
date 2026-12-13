@@ -1290,7 +1290,7 @@ function requireNoDispatchInputInterpolation(
 }
 
 function selectedJobsCondition(jobName: string): string {
-  return `\${{ ${["mcp-bridge", "openshell-credential-generation-window"].includes(jobName) ? "!failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && " : ""}contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
+  return `\${{ ${["mcp-bridge", "openshell-credential-generation-window"].includes(jobName) ? "always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && " : ""}contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
 }
 
 function validateFreeStandingJobSelector(

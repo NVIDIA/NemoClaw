@@ -6,6 +6,7 @@ import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { setTimeout as watchdog, clearTimeout as clearWatchdog } from "node:timers";
+import { parsePublicFixtureName, publicFixtureName } from "./brev-public-fixture-ownership.mts";
 
 interface Workspace {
   name: string;
@@ -20,7 +21,7 @@ interface Ownership {
 
 const [operation, name, directory, countText] = process.argv.slice(2);
 if (
-  !["prepare", "cleanup"].includes(operation ?? "") ||
+  !["prepare", "cleanup", "recover"].includes(operation ?? "") ||
   !/^nc-e2e-public-[a-z0-9-]{1,48}$/u.test(name ?? "") ||
   !directory ||
   !path.isAbsolute(directory)
@@ -104,29 +105,32 @@ async function inventory(): Promise<Workspace[]> {
   if (!Array.isArray(data.workspaces)) throw new Error("invalid Brev inventory");
   return data.workspaces;
 }
-async function workspace(): Promise<Workspace | undefined> {
-  const matches = (await inventory()).filter((item) => item.name === name);
+async function workspace(selectedName = name): Promise<Workspace | undefined> {
+  const matches = (await inventory()).filter((item) => item.name === selectedName);
   if (matches.length > 1) throw new Error("ambiguous public fixture ownership");
   return matches[0];
 }
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-if (operation === "cleanup") {
-  if (!fs.existsSync(ownerFile)) throw new Error("public fixture ownership record is missing");
-  const owner = readJson<Ownership>(fs.readFileSync(ownerFile, "utf8"));
+async function cleanupOwnedFixture(
+  owner: Ownership,
+  name: string,
+  directory: string,
+): Promise<void> {
+  const ownerFile = path.join(directory, "ownership.json");
   if (owner.name !== name || typeof owner.requested !== "boolean")
     throw new Error("public fixture is not owned");
   if (!owner.requested) {
-    if (await workspace()) throw new Error("unowned public fixture already exists");
+    if (await workspace(name)) throw new Error("unowned public fixture already exists");
     write(path.join(directory, "cleanup.json"), { name, requested: false, absent: true });
-    process.exit(0);
+    return;
   }
   let deleted = false;
   let observed = Boolean(owner.id);
   const deadline = operationDeadline;
   const reconcileAbsenceUntil = owner.id ? 0 : Math.min(deadline, Date.now() + 120_000);
   while (Date.now() < deadline) {
-    const current = await workspace();
+    const current = await workspace(name);
     if (!current && !observed && Date.now() < reconcileAbsenceUntil) {
       await delay(5_000);
       continue;
@@ -135,7 +139,7 @@ if (operation === "cleanup") {
       write(path.join(directory, "cleanup.json"), { name, id: owner.id, absent: true });
       for (const file of ["identity", "host-identity", "startup.sh"])
         fs.rmSync(path.join(directory, file), { force: true });
-      process.exit(0);
+      return;
     }
     observed = true;
     if (owner.id && owner.id !== current.id) throw new Error("public fixture identity changed");
@@ -163,6 +167,54 @@ if (operation === "cleanup") {
   }
   write(path.join(directory, "cleanup.json"), { name, id: owner.id, absent: false });
   throw new Error("owned public fixture remains; cleanup is incomplete");
+}
+
+if (operation === "cleanup") {
+  if (!fs.existsSync(ownerFile)) throw new Error("public fixture ownership record is missing");
+  await cleanupOwnedFixture(
+    readJson<Ownership>(fs.readFileSync(ownerFile, "utf8")),
+    name,
+    directory,
+  );
+  process.exit(0);
+}
+if (operation === "recover") {
+  const key = process.env.FIXTURE_RECOVERY_KEY ?? "";
+  delete process.env.FIXTURE_RECOVERY_KEY;
+  const context = parsePublicFixtureName(name);
+  if (!context || publicFixtureName(context.run, context.attempt, context.lane, key) !== name)
+    throw new Error("public fixture recovery is not authenticated");
+  let matches: Workspace[] = [];
+  const visibleUntil = Math.min(operationDeadline, Date.now() + 120_000);
+  do {
+    matches = (await inventory()).filter((item) => {
+      const owner = parsePublicFixtureName(item.name);
+      return (
+        owner &&
+        owner.run === context.run &&
+        owner.lane === context.lane &&
+        BigInt(owner.attempt) <= BigInt(context.attempt) &&
+        publicFixtureName(owner.run, owner.attempt, owner.lane, key) === item.name
+      );
+    });
+    if (matches.length || Date.now() >= visibleUntil) break;
+    await delay(5_000);
+  } while (Date.now() < operationDeadline);
+  if (Date.now() >= operationDeadline) throw new Error("public fixture recovery deadline expired");
+  const recovered: Array<{ name: string; id: string }> = [];
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  for (const current of matches) {
+    const recoveredDirectory = path.join(directory, current.id);
+    if (!/^[a-zA-Z0-9_-]+$/u.test(current.id)) throw new Error("invalid public fixture identity");
+    fs.mkdirSync(recoveredDirectory, { recursive: true, mode: 0o700 });
+    const owner = { name: current.name, id: current.id, requested: true };
+    write(path.join(recoveredDirectory, "ownership.json"), owner);
+    await cleanupOwnedFixture(owner, current.name, recoveredDirectory);
+    recovered.push({ name: current.name, id: current.id });
+  }
+  write(ownerFile, { name, requested: true });
+  write(path.join(directory, "cleanup.json"), { name, absent: true, recovered });
+  process.exit(0);
 }
 
 const count = Number(countText);
@@ -388,9 +440,11 @@ async function openEndpoints(): Promise<Array<{ origin: string; port: number }>>
         );
       } catch (error) {
         if (!(error instanceof ControlCommandError) || !error.rateLimited) throw error;
-        const pause = randomInt(5_000, 10_001) * 2 ** attempt;
-        if (Date.now() + pause >= operationDeadline) throw error;
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+        if (attempt < 3) {
+          const pause = randomInt(5_000, 10_001) * 2 ** attempt;
+          if (Date.now() + pause >= operationDeadline) throw error;
+          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+        }
         // A CLI rejection can follow an accepted API operation. Reconcile the
         // unique owned port before considering another explicitly rejected write.
         const matches = readJson<Mapping[]>(

@@ -92,7 +92,7 @@ const CREDENTIAL_WINDOW_FILE = `test/e2e/live/${CREDENTIAL_WINDOW_ID}.test.ts`;
 const CREDENTIAL_WINDOW_ARTIFACT_DIR = `e2e-artifacts/live/openshell-credential-generation-window/${MATRIX_RUNTIME_PROVIDER_EXPRESSION}`;
 const CREDENTIAL_WINDOW_RUN_STEP = "Run OpenShell credential generation-window live test";
 const CREDENTIAL_WINDOW_JOB_CONDITION =
-  "${{ !failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}";
+  "${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}";
 const REVIEWED_SUPERVISOR_IMAGE = "${{ needs.generate-matrix.outputs.openshell_supervisor_image }}";
 const REVIEWED_RUNTIME_PROVENANCE =
   "${{ needs.generate-matrix.outputs.openshell_runtime_provenance }}";
@@ -285,7 +285,7 @@ function validateJobIdentity(
     requireEqual(
       errors,
       job.if,
-      "${{ !failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}",
+      "${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}",
       "mcp-bridge must use the trusted execution plan",
     );
   } else {

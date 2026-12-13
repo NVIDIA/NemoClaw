@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { runInNewContext } from "node:vm";
+import { validateE2eOperationsWorkflow } from "../../../tools/e2e/operations-workflow-boundary.mts";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -235,3 +237,357 @@ it.each([
     }
   },
 );
+
+function evaluate(source: string, context: Record<string, unknown>): unknown {
+  return runInNewContext(
+    source.slice(3, -2).replace(/needs\.([a-zA-Z0-9_-]+)/gu, 'needs["$1"]'),
+    {
+      always: () => true,
+      cancelled: () => false,
+      contains: (items: unknown[], item: unknown) => items.includes(item),
+      fromJSON: JSON.parse,
+      format: (pattern: string, value: string) => pattern.replace("{0}", value),
+      ...context,
+    },
+    { timeout: 1_000 },
+  );
+}
+it.each(
+  (["mcp", "credential", "anthropic"] as const).flatMap((kind) =>
+    ["success", "failure"].flatMap((planResult) =>
+      ["docker", "podman"].map((runtime_provider) => ({ kind, planResult, runtime_provider })),
+    ),
+  ),
+)(
+  "preserves $kind/$runtime_provider coverage after preparation failure ($planResult)",
+  ({ kind, planResult, runtime_provider }) => {
+    const parent =
+      canonical.jobs[
+        kind === "mcp"
+          ? "mcp-bridge"
+          : kind === "credential"
+            ? "openshell-credential-generation-window"
+            : "catalogue-standard"
+      ];
+    const consumer = kind === "anthropic" ? profile.jobs.run : parent;
+    const guard = consumer.steps.find(
+      (step: { name?: string }) =>
+        step.name === "Require managed public fixture preparation for this row",
+    );
+    const needs = {
+      "base-image-publication": { result: "success" },
+      "package-openshell-sdk": { result: "success" },
+      "generate-matrix": {
+        result: "success",
+        outputs: {
+          selected_jobs: '["mcp-bridge","openshell-credential-generation-window"]',
+          catalogue_standard_matrix: '[{"id":"selected"}]',
+        },
+      },
+      "public-fixture-plan": {
+        result: planResult,
+        outputs: { lanes: '["mcp-openclaw","credential","anthropic"]' },
+      },
+      "prepare-public-fixtures": { result: "failure", outputs: { artifact_id: "123" } },
+    };
+    expect(evaluate(parent.if, { needs })).toBe(true);
+    const context = {
+      needs,
+      matrix: {
+        agent: "openclaw",
+        runtime_provider,
+        id: "openclaw-compatible-anthropic-inference-switch",
+      },
+    };
+    const inputs = {
+      public_fixture_required:
+        kind === "anthropic" && evaluate(parent.with.public_fixture_required, context),
+      public_fixture_ready: false,
+    };
+    expect(evaluate(guard.if, { ...context, inputs })).toBe(runtime_provider === "docker");
+    const result = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", guard.run],
+      {
+        encoding: "utf8",
+        timeout: 2_000,
+        env: { PATH: process.env.PATH, FIXTURE_PREPARED: "false", FIXTURE_ARTIFACT_ID: "123" },
+      },
+    );
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("Managed fixture preparation failed for this row");
+  },
+);
+it("leaves unrelated catalogue rows independent of managed fixture failure", () => {
+  expect(
+    evaluate(canonical.jobs["catalogue-standard"].with.public_fixture_required, {
+      needs: { "public-fixture-plan": { result: "failure" } },
+      matrix: { id: "unrelated", runtime_provider: "docker" },
+    }),
+  ).toBe(false);
+});
+it.each(["legacy cloudflared", "await prepareBrevPublicTunnel("])(
+  "selects comparison fixtures from the fetched source capability: %s",
+  (source) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-"));
+    try {
+      const output = path.join(directory, "output");
+      const setup = `globalThis.fetch = async (url, options) => { if (!url.endsWith('ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') || options.method !== 'GET' || options.headers.Authorization !== 'Bearer READ_ONLY_TOKEN') throw new Error('Invalid capability request'); return new Response(JSON.stringify({type:'file',encoding:'base64',content:Buffer.from(${JSON.stringify(source)}).toString('base64')})); };`;
+      const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
+        "import fs from 'node:fs';",
+        "import fs from 'node:fs';\n" + setup,
+      );
+      execFileSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], {
+        timeout: 5_000,
+        env: {
+          PATH: process.env.PATH,
+          ELIGIBLE: "true",
+          SELECTED_JOBS: '["mcp-bridge"]',
+          RUNTIME_PROVIDERS: '{"mcp-bridge":["docker"]}',
+          STANDARD_MATRIX: "[]",
+          SOURCE_REVISION: "a".repeat(40),
+          SOURCE_TOKEN: "READ_ONLY_TOKEN",
+          GITHUB_OUTPUT: output,
+        },
+      });
+      expect(JSON.parse(fs.readFileSync(output, "utf8").trim().slice("lanes=".length))).toEqual(
+        source.startsWith("await") ? ["mcp-openclaw", "mcp-hermes", "mcp-deepagents"] : [],
+      );
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+it("rejects replacing the reviewed capability GET with a write", () => {
+  const changed = structuredClone(canonical);
+  changed.jobs["public-fixture-plan"].steps[0].run = changed.jobs[
+    "public-fixture-plan"
+  ].steps[0].run.replace("method: 'GET'", "method: 'POST'");
+  expect(validateE2eOperationsWorkflow(changed)).toContain(
+    "public-fixture-plan must not use unvalidated generic write surfaces",
+  );
+});
+it.each(scenarios)("rejects $kind removal of the managed-row preparation gate", ({ kind, job }) => {
+  const changed = structuredClone(job);
+  changed.steps = changed.steps.filter(
+    (step: { name?: string }) =>
+      step.name !== "Require managed public fixture preparation for this row",
+  );
+  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
+    `${kind} must fail only its managed row when preparation is unavailable`,
+  );
+});
+it("rejects cleanup that disables authenticated lost-state recovery", () => {
+  const changed = structuredClone(controller);
+  changed.jobs.control.steps.find(
+    (step: { name?: string }) => step.name === "Reconcile credential public fixtures",
+  ).with.operation = "cleanup";
+  expect(validateBrevPublicFixtureWorkflow(canonical, changed)).toContain(
+    "credential must recover owned VMs when preparation state is unavailable",
+  );
+});
+
+it.each(
+  scenarios.flatMap((scenario) => [
+    { ...scenario, ready: "true", artifact: "123", expected: 0 },
+    { ...scenario, ready: "true", artifact: "", expected: 1 },
+    { ...scenario, ready: "false", artifact: "123", expected: 1 },
+  ]),
+)(
+  "requires readiness and an artifact for $kind: $ready/$artifact",
+  ({ job, ready, artifact, expected }) => {
+    const guard = job.steps.find(
+      (step: { name?: string }) =>
+        step.name === "Require managed public fixture preparation for this row",
+    );
+    const result = spawnSync(
+      "bash",
+      ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", guard.run],
+      {
+        encoding: "utf8",
+        timeout: 2_000,
+        env: { PATH: process.env.PATH, FIXTURE_PREPARED: ready, FIXTURE_ARTIFACT_ID: artifact },
+      },
+    );
+    expect(result.status).toBe(expected);
+  },
+);
+it.each(["mcp", "credential"] as const)(
+  "keeps the %s comparison fallback when no managed lanes are selected",
+  (kind) => {
+    const parent =
+      canonical.jobs[kind === "mcp" ? "mcp-bridge" : "openshell-credential-generation-window"];
+    const guard = parent.steps.find(
+      (step: { name?: string }) =>
+        step.name === "Require managed public fixture preparation for this row",
+    );
+    expect(
+      evaluate(guard.if, {
+        matrix: { agent: "openclaw", runtime_provider: "docker" },
+        needs: { "public-fixture-plan": { result: "success", outputs: { lanes: "[]" } } },
+      }),
+    ).toBe(false);
+  },
+);
+
+it.each([403, 200])(
+  "classifies capability read status %s without exposing the response body",
+  (status) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-denial-"));
+    try {
+      const output = path.join(directory, "output");
+      const setup = `globalThis.fetch = async () => new Response(${JSON.stringify(status === 200 ? '{"type":"symlink","encoding":"base64","content":""}' : "PRIVATE_CAPABILITY_RESPONSE")}, {status:${status}});`;
+      const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
+        "import fs from 'node:fs';",
+        "import fs from 'node:fs';\n" + setup,
+      );
+      const result = spawnSync(
+        "bash",
+        ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script],
+        {
+          encoding: "utf8",
+          timeout: 5_000,
+          env: {
+            PATH: process.env.PATH,
+            ELIGIBLE: "true",
+            SELECTED_JOBS: '["mcp-bridge"]',
+            RUNTIME_PROVIDERS: '{"mcp-bridge":["docker"]}',
+            STANDARD_MATRIX: "[]",
+            SOURCE_REVISION: "a".repeat(40),
+            SOURCE_TOKEN: "READ_ONLY_TOKEN",
+            GITHUB_OUTPUT: output,
+          },
+        },
+      );
+      expect(result.status).not.toBe(0);
+      expect(fs.existsSync(output)).toBe(false);
+      expect(result.stdout + result.stderr).not.toContain("PRIVATE_CAPABILITY_RESPONSE");
+      expect(result.stdout + result.stderr).not.toContain("READ_ONLY_TOKEN");
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each(["openclaw", "hermes", "deepagents"])(
+  "gates only the planned Docker MCP %s row",
+  (agent) => {
+    const guard = canonical.jobs["mcp-bridge"].steps.find(
+      (step: { name?: string }) =>
+        step.name === "Require managed public fixture preparation for this row",
+    );
+    const needs = {
+      "public-fixture-plan": {
+        result: "success",
+        outputs: { lanes: JSON.stringify([`mcp-${agent}`]) },
+      },
+    };
+    expect(evaluate(guard.if, { needs, matrix: { agent, runtime_provider: "docker" } })).toBe(true);
+    expect(evaluate(guard.if, { needs, matrix: { agent, runtime_provider: "podman" } })).toBe(
+      false,
+    );
+    needs["public-fixture-plan"].outputs.lanes = "[]";
+    expect(evaluate(guard.if, { needs, matrix: { agent, runtime_provider: "docker" } })).toBe(
+      false,
+    );
+  },
+);
+
+it("omits managed fixtures when the comparison helper does not exist", () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-capability-missing-"));
+  try {
+    const output = path.join(directory, "output");
+    const script = canonical.jobs["public-fixture-plan"].steps[0].run.replace(
+      "import fs from 'node:fs';",
+      "import fs from 'node:fs';\nglobalThis.fetch = async () => new Response(null, {status:404});",
+    );
+    execFileSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], {
+      timeout: 5_000,
+      env: {
+        PATH: process.env.PATH,
+        ELIGIBLE: "true",
+        SELECTED_JOBS: '["mcp-bridge"]',
+        RUNTIME_PROVIDERS: '{"mcp-bridge":["docker"]}',
+        STANDARD_MATRIX: "[]",
+        SOURCE_REVISION: "a".repeat(40),
+        SOURCE_TOKEN: "READ_ONLY_TOKEN",
+        GITHUB_OUTPUT: output,
+      },
+    });
+    expect(fs.readFileSync(output, "utf8").trim()).toBe("lanes=[]");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it("confines the recovery key to the trusted controller process", () => {
+  const action = YAML.parse(
+    fs.readFileSync(
+      path.join(REPO_ROOT, ".github/actions/brev-public-fixtures/action.yaml"),
+      "utf8",
+    ),
+  );
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-action-"));
+  const bin = path.join(directory, "bin");
+  const receipt = path.join(directory, "receipt");
+  fs.mkdirSync(bin);
+  const shim = `#!/bin/bash
+set -euo pipefail
+command_name="\${0##*/}"
+if [[ "$command_name" == node ]]; then
+  [[ "$FIXTURE_RECOVERY_KEY" == SYNTHETIC_OWNERSHIP_KEY ]]
+  [[ -z "\${BREV_API_KEY:-}\${BREV_ORG_ID:-}\${GH_TOKEN:-}\${GITHUB_TOKEN:-}\${SSH_AUTH_SOCK:-}" ]]
+else
+  [[ -z "\${FIXTURE_RECOVERY_KEY:-}" ]]
+fi
+printf '%s\\n' "$command_name" >> "$ACTION_RECEIPT"
+`;
+  const shimPath = path.join(directory, "shim");
+  fs.writeFileSync(shimPath, shim, { mode: 0o700 });
+  fs.copyFileSync(shimPath, path.join(bin, "node"));
+  const downloads = `
+record_tool() { [[ -z "\${FIXTURE_RECOVERY_KEY:-}" ]]; printf '%s\\n' "$1" >> "$ACTION_RECEIPT"; }
+curl() { record_tool curl; }
+sha256sum() { record_tool sha256sum; }
+tar() { record_tool tar; /bin/cp "$ACTION_SHIM" "$BREV_BIN"; }
+timeout() { record_tool timeout; shift 2; "$@"; }
+`;
+  try {
+    const result = spawnSync(
+      "/bin/bash",
+      ["--noprofile", "--norc", "-c", downloads + action.runs.steps[0].run],
+      {
+        encoding: "utf8",
+        env: {
+          PATH: `${bin}:/usr/bin:/bin`,
+          RUNNER_TEMP: directory,
+          ACTION_SHIM: shimPath,
+          ACTION_RECEIPT: receipt,
+          BREV_API_KEY: "SYNTHETIC_API_KEY",
+          BREV_ORG_ID: "SYNTHETIC_ORG",
+          FIXTURE_RECOVERY_KEY: "SYNTHETIC_OWNERSHIP_KEY",
+          FIXTURE_OPERATION: "recover",
+          FIXTURE_NAME: "synthetic",
+          FIXTURE_STATE: directory,
+          FIXTURE_CAPACITY: "1",
+          GITHUB_ACTION_PATH: directory,
+          GH_TOKEN: "SYNTHETIC_TOKEN",
+          GITHUB_TOKEN: "SYNTHETIC_TOKEN",
+          SSH_AUTH_SOCK: "synthetic",
+        },
+      },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    expect(fs.readFileSync(receipt, "utf8").trim().split("\n")).toEqual([
+      "curl",
+      "sha256sum",
+      "tar",
+      "timeout",
+      "brev",
+      "node",
+    ]);
+    expect(fs.readdirSync(directory).some((name) => name.startsWith("nc-brev-auth."))).toBe(false);
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

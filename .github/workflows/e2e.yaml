@@ -3679,7 +3679,7 @@ jobs:
         public-fixture-plan,
         prepare-public-fixtures,
       ]
-    if: ${{ !failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && needs.generate-matrix.outputs.catalogue_standard_matrix != '[]' }}
+    if: ${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && needs.generate-matrix.outputs.catalogue_standard_matrix != '[]' }}
     strategy:
       fail-fast: false
       matrix:
@@ -3703,6 +3703,8 @@ jobs:
       workload_source: ${{ needs.generate-matrix.outputs.workload_source }}
       public_fixture_artifact_id: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
       public_fixture_attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
+      public_fixture_required: ${{ matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker' && (needs.public-fixture-plan.result != 'success' || contains(fromJSON(needs.public-fixture-plan.outputs.lanes || '[]'), 'anthropic')) }}
+      public_fixture_ready: ${{ needs.public-fixture-plan.result == 'success' && needs.prepare-public-fixtures.result == 'success' }}
       credential_boundary: no provider credential
       target_id: ${{ matrix.target_id }}
       catalogue_id: ${{ matrix.id }}
@@ -4043,6 +4045,8 @@ jobs:
           SELECTED_JOBS: ${{ needs.generate-matrix.outputs.selected_jobs }}
           RUNTIME_PROVIDERS: ${{ needs.generate-matrix.outputs.runtime_providers_by_job }}
           STANDARD_MATRIX: ${{ needs.generate-matrix.outputs.catalogue_standard_matrix }}
+          SOURCE_REVISION: ${{ inputs.checkout_sha }}
+          SOURCE_TOKEN: ${{ github.token }}
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
@@ -4055,6 +4059,20 @@ jobs:
             }
             if (selected.includes('openshell-credential-generation-window') && providers['openshell-credential-generation-window']?.includes('docker')) lanes.push('credential');
             if (JSON.parse(process.env.STANDARD_MATRIX).some(row => row.id === 'openclaw-compatible-anthropic-inference-switch' && row.runtime_provider === 'docker')) lanes.push('anthropic');
+          }
+          if (lanes.length && process.env.SOURCE_REVISION) {
+            const response = await fetch(`https://api.github.com/repos/NVIDIA/NemoClaw/contents/test/e2e/live/mcp-bridge-servers.ts?ref=${encodeURIComponent(process.env.SOURCE_REVISION)}`, {
+              method: 'GET',
+              headers: {Authorization: `Bearer ${process.env.SOURCE_TOKEN}`, Accept: 'application/vnd.github+json'},
+              signal: AbortSignal.timeout(30_000),
+            });
+            if (response.status === 404) lanes.length = 0;
+            else {
+              if (!response.ok) throw new Error('Cannot verify public fixture capability of comparison source');
+              const file = await response.json();
+              if (file.type !== 'file' || file.encoding !== 'base64' || typeof file.content !== 'string') throw new Error('Invalid public fixture capability response');
+              if (!Buffer.from(file.content, 'base64').toString('utf8').includes('await prepareBrevPublicTunnel(')) lanes.length = 0;
+            }
           }
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `lanes=${JSON.stringify(lanes)}\n`);
           NODE
@@ -4100,6 +4118,11 @@ jobs:
       artifact-id: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
       instance-attempt: ${{ needs.prepare-public-fixtures.outputs.instance_attempt }}
     secrets:
+      PUBLIC_FIXTURE_KEY_MCP_OPENCLAW: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_OPENCLAW }}
+      PUBLIC_FIXTURE_KEY_MCP_HERMES: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_HERMES }}
+      PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS: ${{ secrets.PUBLIC_FIXTURE_KEY_MCP_DEEPAGENTS }}
+      PUBLIC_FIXTURE_KEY_CREDENTIAL: ${{ secrets.PUBLIC_FIXTURE_KEY_CREDENTIAL }}
+      PUBLIC_FIXTURE_KEY_ANTHROPIC: ${{ secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC }}
       BREV_API_KEY: ${{ secrets.BREV_API_KEY }}
       BREV_ORG_ID: ${{ secrets.BREV_ORG_ID }}
 
@@ -4113,7 +4136,7 @@ jobs:
         public-fixture-plan,
         prepare-public-fixtures,
       ]
-    if: ${{ !failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}
+    if: ${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'mcp-bridge') }}
     runs-on: ${{ fromJSON(needs.generate-matrix.outputs.runner_routing)[format('mcp-bridge-{0}', matrix.agent)] }}
     permissions:
       pull-requests: read
@@ -4352,6 +4375,14 @@ jobs:
           printf 'Hermes E2E swap ready: %s bytes active\n' "${active_swap_bytes}"
           /usr/bin/sudo -n /usr/sbin/swapon --show
 
+      - name: Require managed public fixture preparation for this row
+        if: ${{ matrix.runtime_provider == 'docker' && (needs.public-fixture-plan.result != 'success' || contains(fromJSON(needs.public-fixture-plan.outputs.lanes || '[]'), format('mcp-{0}', matrix.agent))) }}
+        env:
+          FIXTURE_PREPARED: ${{ needs.public-fixture-plan.result == 'success' && needs.prepare-public-fixtures.result == 'success' }}
+          FIXTURE_ARTIFACT_ID: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
+        run: |
+          [[ "$FIXTURE_PREPARED" == true && -n "$FIXTURE_ARTIFACT_ID" ]] || { echo "Managed fixture preparation failed for this row" >&2; exit 1; }
+
       - name: Reject stale public fixture preparation on partial reruns
         if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
         env:
@@ -4543,7 +4574,7 @@ jobs:
         public-fixture-plan,
         prepare-public-fixtures,
       ]
-    if: ${{ !failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}
+    if: ${{ always() && !cancelled() && needs.base-image-publication.result == 'success' && needs.generate-matrix.result == 'success' && needs.package-openshell-sdk.result == 'success' && contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), 'openshell-credential-generation-window') }}
     runs-on: ubuntu-latest
     permissions:
       pull-requests: read
@@ -4575,6 +4606,14 @@ jobs:
       NEMOCLAW_GATEWAY_RUNTIME: ${{ matrix.runtime_provider }}
       OPENSHELL_DOCKER_SUPERVISOR_IMAGE: ${{ needs.generate-matrix.outputs.openshell_supervisor_image }}
     steps:
+      - name: Require managed public fixture preparation for this row
+        if: ${{ matrix.runtime_provider == 'docker' && (needs.public-fixture-plan.result != 'success' || contains(fromJSON(needs.public-fixture-plan.outputs.lanes || '[]'), 'credential')) }}
+        env:
+          FIXTURE_PREPARED: ${{ needs.public-fixture-plan.result == 'success' && needs.prepare-public-fixtures.result == 'success' }}
+          FIXTURE_ARTIFACT_ID: ${{ needs.prepare-public-fixtures.outputs.artifact_id }}
+        run: |
+          [[ "$FIXTURE_PREPARED" == true && -n "$FIXTURE_ARTIFACT_ID" ]] || { echo "Managed fixture preparation failed for this row" >&2; exit 1; }
+
       - name: Reject stale public fixture preparation on partial reruns
         if: ${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}
         env:

@@ -48,6 +48,27 @@ export function validateBrevPublicFixtureJob(
     })
   )
     errors.push(`${kind} must restore only the trusted preparation artifact for Docker`);
+  const preparationGuard = steps.find(
+    (step) => step.name === "Require managed public fixture preparation for this row",
+  );
+  const expectedRequired =
+    kind === "anthropic"
+      ? "${{ inputs.public_fixture_required }}"
+      : `\${{ matrix.runtime_provider == 'docker' && (needs.public-fixture-plan.result != 'success' || contains(fromJSON(needs.public-fixture-plan.outputs.lanes || '[]'), ${kind === "mcp" ? "format('mcp-{0}', matrix.agent)" : "'credential'"})) }}`;
+  const expectedReady =
+    kind === "anthropic"
+      ? "${{ inputs.public_fixture_ready }}"
+      : "${{ needs.public-fixture-plan.result == 'success' && needs.prepare-public-fixtures.result == 'success' }}";
+  if (
+    preparationGuard?.if !== expectedRequired ||
+    record(preparationGuard?.env).FIXTURE_PREPARED !== expectedReady ||
+    record(preparationGuard?.env).FIXTURE_ARTIFACT_ID !== expectedId ||
+    !String(preparationGuard?.run).includes(
+      '"$FIXTURE_PREPARED" == true && -n "$FIXTURE_ARTIFACT_ID"',
+    ) ||
+    steps.indexOf(preparationGuard!) >= steps.indexOf(restore!)
+  )
+    errors.push(`${kind} must fail only its managed row when preparation is unavailable`);
   const checkoutIndex = steps.findIndex((step) =>
     String(step.uses).startsWith("actions/checkout@"),
   );
@@ -154,17 +175,15 @@ export function validateBrevPublicFixtureWorkflow(
       BREV_API_KEY: "${{ secrets.BREV_API_KEY }}",
       BREV_ORG_ID: "${{ secrets.BREV_ORG_ID }}",
     };
-    if (operation === "prepare")
-      for (const lane of [
-        "MCP_OPENCLAW",
-        "MCP_HERMES",
-        "MCP_DEEPAGENTS",
-        "CREDENTIAL",
-        "ANTHROPIC",
-      ]) {
-        expectedSecrets[`PUBLIC_FIXTURE_KEY_${lane}`] =
-          `\${{ secrets.PUBLIC_FIXTURE_KEY_${lane} }}`;
-      }
+    for (const lane of [
+      "MCP_OPENCLAW",
+      "MCP_HERMES",
+      "MCP_DEEPAGENTS",
+      "CREDENTIAL",
+      "ANTHROPIC",
+    ]) {
+      expectedSecrets[`PUBLIC_FIXTURE_KEY_${lane}`] = `\${{ secrets.PUBLIC_FIXTURE_KEY_${lane} }}`;
+    }
     if (
       !isDeepStrictEqual(job.with, expectedWith) ||
       !isDeepStrictEqual(job.secrets, expectedSecrets) ||
@@ -212,6 +231,31 @@ export function validateBrevPublicFixtureWorkflow(
   const checkout = steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
   const restore = steps.find((step) => step.id === "restore");
   const state = steps.find((step) => step.id === "state");
+  const ownership = steps.find((step) => step.id === "ownership");
+  if (
+    !String(ownership?.run).includes("publicFixtureName") ||
+    !String(record(checkout?.with)["sparse-checkout"]).includes(
+      "tools/e2e/brev-public-fixture-ownership.mts",
+    )
+  )
+    errors.push(
+      "fixture recovery must resolve authenticated ownership from immutable trusted code",
+    );
+  for (const lane of ["mcp-openclaw", "mcp-hermes", "mcp-deepagents", "credential", "anthropic"]) {
+    const reconcile = steps.find((step) => step.name === `Reconcile ${lane} public fixtures`);
+    const inputs = record(reconcile?.with);
+    if (
+      inputs.operation !==
+        "${{ inputs.operation == 'cleanup' && steps.restore.outcome != 'success' && 'recover' || inputs.operation }}" ||
+      inputs["instance-name"] !==
+        `\${{ steps.ownership.outputs.${lane.replaceAll("-", "_")}_name }}` ||
+      inputs["recovery-key"] !==
+        `\${{ inputs.operation == 'cleanup' && steps.restore.outcome != 'success' && secrets.PUBLIC_FIXTURE_KEY_${lane.toUpperCase().replaceAll("-", "_")} || '' }}` ||
+      !String(reconcile?.if).includes("steps.ownership.outcome == 'success'")
+    )
+      errors.push(`${lane} must recover owned VMs when preparation state is unavailable`);
+  }
+
   const seal = steps.find(
     (step) => step.name === "Seal forwarding identities for their individual consumers",
   );
@@ -241,6 +285,7 @@ export function validateBrevPublicFixtureWorkflow(
     errors.push("fixture artifacts must contain sealed identities and consistent attempt metadata");
   if (
     restore?.uses !== download ||
+    restore?.if !== "${{ inputs.operation == 'cleanup' && inputs.artifact-id != '' }}" ||
     !isDeepStrictEqual(restore.with, {
       "artifact-ids": "${{ inputs.artifact-id }}",
       path: "${{ runner.temp }}/nemoclaw-public-fixtures",
