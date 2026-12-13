@@ -1232,6 +1232,7 @@ Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding
 The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
 The Brev API key stays in temporary trusted setup/cleanup processes and is removed before test execution.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
+The relay verifies HTTPS origins against the fixture CA and hostname.
 Public certificate validation, endpoint boundaries, three attempts, 45-second readiness deadlines, and product assertions remain required.
 Always-run trusted cleanup deletes the owned VM and retains its absence receipt in `public-fixture-cleanup.json`.
 A missing absence receipt or cleanup failure blocks qualification; reconcile the named VM before another run.

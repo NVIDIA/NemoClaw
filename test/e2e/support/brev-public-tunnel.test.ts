@@ -43,53 +43,58 @@ function configuration() {
 }
 
 describe("managed public fixtures", () => {
-  it("uses managed HTTPS even when the inference caller supplies its verified cloudflared binary", async () => {
-    const { config, file } = configuration();
-    const root = path.dirname(file);
-    fs.writeFileSync(
-      path.join(root, "ssh"),
-      [
-        "#!/bin/sh",
-        '[ -z "${BREV_API_KEY:-}" ] || exit 91',
-        "trap 'exit 0' TERM INT",
-        "while :; do sleep 1; done",
-        "",
-      ].join("\n"),
-      { mode: 0o755 },
-    );
-    fs.writeFileSync(path.join(root, "curl"), "#!/bin/sh\nprintf 405\n", { mode: 0o755 });
-    const unused = path.join(root, "unused-cloudflared");
-    fs.writeFileSync(unused, `#!/bin/sh\ntouch '${root}/cloudflared-was-used'\nexit 1\n`, {
-      mode: 0o755,
-    });
-    vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
-    vi.stubEnv("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG", file);
-    vi.stubEnv("BREV_API_KEY", "HOST_ONLY_API_SECRET");
-    const lines: string[] = [];
-    const progress = startTestProgress("managed fixture", ["prepare", "release"], {
-      logLine: (line) => lines.push(line),
-    });
-    const cleanup = new CleanupRegistry();
-    try {
-      const tunnel = await startPublicMcpHttpsTunnel({
-        cleanup,
-        progress,
-        cloudflaredBin: unused,
-        label: "inference fixture",
-        server: { port: 43123, close: async () => {} },
-        originProtocol: "http",
+  it.each(["http", "https"] as const)(
+    "uses managed HTTPS for a local %s fixture even with an explicit cloudflared binary",
+    async (originProtocol) => {
+      const { config, file } = configuration();
+      const tls = createMcpFixtureTls();
+      const root = path.dirname(file);
+      fs.writeFileSync(
+        path.join(root, "ssh"),
+        [
+          "#!/bin/sh",
+          '[ -z "${BREV_API_KEY:-}" ] || exit 91',
+          "trap 'exit 0' TERM INT",
+          "while :; do sleep 1; done",
+          "",
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(path.join(root, "curl"), "#!/bin/sh\nprintf 405\n", { mode: 0o755 });
+      const unused = path.join(root, "unused-cloudflared");
+      fs.writeFileSync(unused, `#!/bin/sh\ntouch '${root}/cloudflared-was-used'\nexit 1\n`, {
+        mode: 0o755,
       });
-      expect(tunnel.origin).toBe(config.endpoints[0].origin);
-      expect(tunnel.url).toBe(config.endpoints[0].origin + "/mcp");
-      expect(fs.existsSync(path.join(root, "cloudflared-was-used"))).toBe(false);
-      expect(lines.join("\n")).not.toContain("HOST_ONLY_API_SECRET");
-      expect(lines.join("\n")).not.toContain(config.identityFile);
-      expect(lines.join("\n")).not.toContain(config.endpoints[0].origin);
-    } finally {
-      expect((await cleanup.runAll()).failures).toEqual([]);
-      progress.stop();
-    }
-  });
+      vi.stubEnv("PATH", `${root}:${process.env.PATH}`);
+      vi.stubEnv("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG", file);
+      vi.stubEnv("BREV_API_KEY", "HOST_ONLY_API_SECRET");
+      const lines: string[] = [];
+      const progress = startTestProgress("managed fixture", ["prepare", "release"], {
+        logLine: (line) => lines.push(line),
+      });
+      const cleanup = new CleanupRegistry();
+      try {
+        const tunnel = await startPublicMcpHttpsTunnel({
+          cleanup,
+          progress,
+          cloudflaredBin: unused,
+          label: "inference fixture",
+          server: { port: 43123, close: async () => {}, originTls: { ca: tls.tls.cert } },
+          originProtocol,
+        });
+        expect(tunnel.origin).toBe(config.endpoints[0].origin);
+        expect(tunnel.url).toBe(config.endpoints[0].origin + "/mcp");
+        expect(fs.existsSync(path.join(root, "cloudflared-was-used"))).toBe(false);
+        expect(lines.join("\n")).not.toContain("HOST_ONLY_API_SECRET");
+        expect(lines.join("\n")).not.toContain(config.identityFile);
+        expect(lines.join("\n")).not.toContain(config.endpoints[0].origin);
+      } finally {
+        expect((await cleanup.runAll()).failures).toEqual([]);
+        progress.stop();
+        tls.close();
+      }
+    },
+  );
   it.each([
     { host: "-oProxyCommand=arbitrary" },
     { host: "host.brev.nvidia.com.attacker.test" },
@@ -164,6 +169,7 @@ describe("managed public fixtures", () => {
           configFile: file,
           serverPort: port,
           originProtocol,
+          originTls: { ca: tls.tls.cert },
         });
         expect(tunnel?.origin).toBe(config.endpoints[0].origin);
         expect(tunnel?.args).toEqual(
@@ -197,6 +203,7 @@ describe("managed public fixtures", () => {
             configFile: file,
             serverPort: port,
             originProtocol,
+            originTls: { ca: tls.tls.cert },
           }),
         ).rejects.toThrow("endpoints exhausted");
       } finally {
@@ -229,6 +236,51 @@ describe("managed public fixtures", () => {
         originProtocol: "http",
       }),
     ).rejects.toThrow("private regular files");
+  });
+
+  it("refuses an HTTPS origin without its fixture certificate authority", async () => {
+    const { file } = configuration();
+    const cleanup = new CleanupRegistry();
+    await expect(
+      prepareBrevPublicTunnel({
+        cleanup,
+        configFile: file,
+        serverPort: 1234,
+        originProtocol: "https",
+      }),
+    ).rejects.toThrow("trusted origin certificate");
+    expect((await cleanup.runAll()).passed).toEqual([]);
+  });
+
+  it("rejects an HTTPS origin signed by a different fixture authority", async () => {
+    const { file } = configuration();
+    const actual = createMcpFixtureTls();
+    const wrong = createMcpFixtureTls();
+    const received = vi.fn((_request: http.IncomingMessage, response: http.ServerResponse) =>
+      response.end("must not be reached"),
+    );
+    const origin = https.createServer(actual.tls, received);
+    const port = await listenServer(origin, 0, "127.0.0.1");
+    const cleanup = new CleanupRegistry();
+    try {
+      const tunnel = await prepareBrevPublicTunnel({
+        cleanup,
+        configFile: file,
+        serverPort: port,
+        originProtocol: "https",
+        originTls: { ca: wrong.tls.cert },
+      });
+      const localPort = tunnel!.args[tunnel!.args.indexOf("-R") + 1].split(":").at(-1);
+      const response = await fetch(`http://127.0.0.1:${localPort}/mcp`);
+      expect(response.status).toBe(502);
+      await response.text();
+      expect(received).not.toHaveBeenCalled();
+    } finally {
+      expect((await cleanup.runAll()).failures).toEqual([]);
+      await new Promise<void>((resolve) => origin.close(() => resolve()));
+      actual.close();
+      wrong.close();
+    }
   });
 
   it("closes an interrupted upstream response without an unhandled stream error", async () => {

@@ -38,7 +38,14 @@ function readJson<T>(source: string): T {
     throw new Error("invalid public fixture control response");
   }
 }
-function command(bin: string, args: string[], timeout = 60_000, retried = false): string {
+class ControlCommandError extends Error {
+  readonly rateLimited: boolean;
+  constructor(message: string, rateLimited: boolean) {
+    super(message);
+    this.rateLimited = rateLimited;
+  }
+}
+function command(bin: string, args: string[], timeout = 60_000, retry = 0): string {
   if (Date.now() >= operationDeadline) throw new Error("public fixture operation deadline expired");
   try {
     return execFileSync(bin, args, {
@@ -55,15 +62,16 @@ function command(bin: string, args: string[], timeout = 60_000, retried = false)
       failure.stderr?.trim() === "Too many requests. Please wait a few seconds and try again.";
     const readOnly =
       bin === brev && (args[0] === "ls" || (args[0] === "ports" && args[1] === "ls"));
-    const pause = randomInt(5_000, 10_001);
-    if (readOnly && rateLimited && !retried && Date.now() + pause < operationDeadline) {
+    const pause = randomInt(5_000, 10_001) * 2 ** retry;
+    if (readOnly && rateLimited && retry < 3 && Date.now() + pause < operationDeadline) {
       // Retry only this explicit transient read rejection, within the original
       // operation deadline. Never repeat an ambiguous resource mutation.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
-      return command(bin, args, timeout, true);
+      return command(bin, args, timeout, retry + 1);
     }
-    throw new Error(
+    throw new ControlCommandError(
       `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(failure.status) ? failure.status : "unknown"}, timeout=${timedOut}, rateLimited=${rateLimited})`,
+      rateLimited,
     );
   }
 }
@@ -106,8 +114,14 @@ if (operation === "cleanup") {
       deleted = true;
       try {
         command(brev, ["delete", name]);
-      } catch {
-        /* Reconcile inventory below. */
+      } catch (error) {
+        // Only an explicit rate rejection permits another delete, after a
+        // fresh inventory read verifies this same owned identity. Ambiguous
+        // transport failures still get one request and absence reconciliation.
+        if (error instanceof ControlCommandError && error.rateLimited) {
+          deleted = false;
+          await delay(15_000);
+        }
       }
       continue;
     }
@@ -225,7 +239,7 @@ while (Date.now() < deadline) {
       break;
     }
   }
-  await delay(5_000);
+  await delay(randomInt(15_000, 20_001));
 }
 if (!ready || !endpoints) throw new Error("public fixture host did not become ready");
 // Copy the host key over Brev's authenticated control connection, not ssh-keyscan.

@@ -23,6 +23,12 @@ function fixture() {
   const state = path.join(root, "state");
   const name = "nc-e2e-public-controller-test";
   fs.writeFileSync(inventory, "[]");
+  // Advance blocking backoffs without sleeping; keep the real operation deadline.
+  const clock = path.join(root, "clock.cjs");
+  fs.writeFileSync(
+    clock,
+    `let elapsed = 0; const now = Date.now; Date.now = () => now() + elapsed; Atomics.wait = (_array, _index, _value, ms) => { elapsed += ms; return 'timed-out'; }; const schedule = setTimeout; global.setTimeout = (callback, ms, ...args) => { elapsed += ms; return schedule(callback, 0, ...args); };`,
+  );
   fs.writeFileSync(
     bin,
     `#!/usr/bin/env node
@@ -30,8 +36,10 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 const rows = JSON.parse(fs.readFileSync(${JSON.stringify(inventory)}, 'utf8'));
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
-if (args[0] === 'ls' && process.env.RATE_LIMIT_READ && (!fs.existsSync(${JSON.stringify(path.join(root, "rate-rejected"))}) || process.env.RATE_LIMIT_READ === 'always')) {
-  fs.writeFileSync(${JSON.stringify(path.join(root, "rate-rejected"))}, 'rejected');
+const rateFile = ${JSON.stringify(path.join(root, "rate-rejected"))};
+const rejections = fs.existsSync(rateFile) ? Number(fs.readFileSync(rateFile, 'utf8')) : 0;
+if (args[0] === 'ls' && process.env.RATE_LIMIT_READ && (rejections < Number(process.env.RATE_LIMIT_READ) || process.env.RATE_LIMIT_READ === 'always')) {
+  fs.writeFileSync(rateFile, String(rejections + 1));
   process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n');
   process.exit(1);
 }
@@ -44,6 +52,10 @@ else if (args[0] === 'create') {
 } else if (args[0] === 'exec') console.log('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeHostKey fixture');
 else if (args[0] === 'ports' && args[1] === 'ls') console.log(JSON.stringify([{destination_port:22, endpoint:'global.prd.ga.run.brev.nvidia.com:27081'}]));
 else if (args[0] === 'ports' && args[1] === 'open') console.log(JSON.stringify({destination_port:Number(args[3]), endpoint:'https://' + args[3] + '-ownedvm.gobrev.dev', allow_public_unauthenticated:true}));
+else if (args[0] === 'delete' && process.env.REJECT_DELETE && !fs.existsSync(${JSON.stringify(path.join(root, "delete-rejected"))})) {
+  fs.writeFileSync(${JSON.stringify(path.join(root, "delete-rejected"))}, 'rejected');
+  process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n'); process.exit(1);
+}
 else if (args[0] === 'delete') fs.writeFileSync(${JSON.stringify(inventory)}, JSON.stringify(rows.filter(x => x.name !== args[1])));
 else process.exit(99);
 `,
@@ -52,7 +64,15 @@ else process.exit(99);
   const run = (operation: string, extra: Record<string, string> = {}) =>
     spawnSync(
       process.execPath,
-      [path.join(REPO_ROOT, "tools/e2e/brev-public-fixture.mts"), operation, name, state, "3"],
+      [
+        "--require",
+        clock,
+        path.join(REPO_ROOT, "tools/e2e/brev-public-fixture.mts"),
+        operation,
+        name,
+        state,
+        "3",
+      ],
       {
         encoding: "utf8",
         timeout: 15_000,
@@ -138,9 +158,9 @@ it("rejects malformed inventory without exposing the response body", () => {
   expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
 });
 
-it("recovers one explicit rate-limited inventory read without repeating creation", () => {
+it("recovers repeated explicit rate-limited inventory reads without repeating creation", () => {
   const f = fixture();
-  expect(f.run("prepare", { RATE_LIMIT_READ: "once" }).status).toBe(0);
+  expect(f.run("prepare", { RATE_LIMIT_READ: "3" }).status).toBe(0);
   const calls = fs
     .readFileSync(f.calls, "utf8")
     .trim()
@@ -150,7 +170,7 @@ it("recovers one explicit rate-limited inventory read without repeating creation
   expect(f.run("cleanup").status).toBe(0);
 }, 20_000);
 
-it("stops after one retry when inventory reads remain rate-limited", () => {
+it("stops after bounded retries when inventory reads remain rate-limited", () => {
   const f = fixture();
   const result = f.run("prepare", { RATE_LIMIT_READ: "always" });
   expect(result.status).not.toBe(0);
@@ -163,6 +183,23 @@ it("stops after one retry when inventory reads remain rate-limited", () => {
   expect(calls).toEqual([
     ["ls", "--json"],
     ["ls", "--json"],
+    ["ls", "--json"],
+    ["ls", "--json"],
   ]);
   expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
 }, 20_000);
+
+it("reconciles identity before retrying an explicitly rate-rejected deletion", () => {
+  const f = fixture();
+  expect(f.run("prepare").status).toBe(0);
+  expect(f.run("cleanup", { REJECT_DELETE: "1" }).status).toBe(0);
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  const deletions = calls.flatMap((args, index) => (args[0] === "delete" ? [index] : []));
+  expect(deletions).toHaveLength(2);
+  expect(calls.slice(deletions[0] + 1, deletions[1])).toContainEqual(["ls", "--json"]);
+  expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8")).absent).toBe(true);
+});

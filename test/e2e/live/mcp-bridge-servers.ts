@@ -8,7 +8,7 @@ import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 
-import { prepareBrevPublicTunnel } from "../fixtures/brev-public-tunnel.ts";
+import { prepareBrevPublicTunnel, type PublicFixtureTls } from "../fixtures/brev-public-tunnel.ts";
 
 import type { CleanupRegistry } from "../fixtures/cleanup.ts";
 import {
@@ -25,6 +25,7 @@ export const HERMES_DEFERRED_TOOL_SEARCH_MISS =
 
 export interface StartedHttpServer {
   port: number;
+  originTls?: PublicFixtureTls;
   close(): Promise<void>;
 }
 
@@ -401,6 +402,7 @@ export async function startPublicMcpHttpsTunnel(options: {
     cleanup: options.cleanup,
     serverPort: options.server.port,
     originProtocol: options.originProtocol ?? "https",
+    originTls: options.server.originTls,
   });
   const args =
     managed?.args ?? buildCloudflaredQuickTunnelArgs(options.server.port, options.originProtocol);
@@ -1592,6 +1594,14 @@ export async function startFakeMcpHttpsServer(options: {
   return {
     diagnostics: snapshot,
     port,
+    originTls: options.tls
+      ? { ca: options.tls.cert }
+      : process.env.NEMOCLAW_MCP_TLS_CA_CERT
+        ? {
+            ca: fs.readFileSync(process.env.NEMOCLAW_MCP_TLS_CA_CERT),
+            servername: "host.openshell.internal",
+          }
+        : undefined,
     observations,
     requests,
     tlsFailures,

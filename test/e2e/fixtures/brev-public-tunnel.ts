@@ -58,12 +58,17 @@ export function parseBrevPublicTunnelConfig(text: string): BrevPublicTunnelConfi
 }
 
 type TunnelCleanup = Pick<CleanupRegistry, "add">;
+export interface PublicFixtureTls {
+  ca: Buffer;
+  servername?: string;
+}
 const allocations = new WeakMap<TunnelCleanup, { config: string; used: number }>();
 
 export async function prepareBrevPublicTunnel(options: {
   cleanup: TunnelCleanup;
   serverPort: number;
   originProtocol: "http" | "https";
+  originTls?: PublicFixtureTls;
   configFile?: string;
 }): Promise<{ origin: string; args: string[] } | undefined> {
   const configFile = options.configFile ?? process.env.NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG;
@@ -75,6 +80,14 @@ export async function prepareBrevPublicTunnel(options: {
     if (!stat.isFile() || (stat.mode & 0o077) !== 0) {
       throw new Error("managed fixture SSH files must be private regular files");
     }
+  }
+  if (
+    options.originProtocol === "https" &&
+    (!options.originTls ||
+      !Buffer.isBuffer(options.originTls.ca) ||
+      options.originTls.ca.length === 0)
+  ) {
+    throw new Error("managed HTTPS fixture requires its trusted origin certificate");
   }
   const allocation = allocations.get(options.cleanup) ?? { config: serialized, used: 0 };
   if (allocation.config !== serialized) {
@@ -97,7 +110,7 @@ export async function prepareBrevPublicTunnel(options: {
         method: request.method,
         path: request.url,
         headers: request.headers,
-        ...(options.originProtocol === "https" ? { rejectUnauthorized: false } : {}),
+        ...(options.originProtocol === "https" ? options.originTls : {}),
       },
       (reply) => {
         reply.once("error", () => response.destroy());
