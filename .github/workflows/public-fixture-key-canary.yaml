@@ -74,7 +74,7 @@ jobs:
 
   consumer:
     needs: prepare
-    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-canary.yaml@08e1bab2fa8b49b4a912aa67725eb06d107faf8c
+    uses: NVIDIA/NemoClaw/.github/workflows/e2e-public-fixture-canary.yaml@d662cbea57de9c713433297ae3920dcb7f8d2ff9
     with:
       artifact_id: ${{ needs.prepare.outputs.artifact_id }}
       instance_attempt: ${{ needs.prepare.outputs.instance_attempt }}
