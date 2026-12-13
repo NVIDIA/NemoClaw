@@ -230,7 +230,13 @@ const JOB_CONDITIONS = {
 
 const JOB_NEEDS = {
   "hermes-e2e": ["base-image-publication", "generate-matrix", "package-openshell-sdk"],
-  "mcp-bridge": ["base-image-publication", "generate-matrix", "package-openshell-sdk"],
+  "mcp-bridge": [
+    "base-image-publication",
+    "generate-matrix",
+    "package-openshell-sdk",
+    "public-fixture-plan",
+    "prepare-public-fixtures",
+  ],
 } as const;
 
 function asRecord(value: unknown): WorkflowRecord {

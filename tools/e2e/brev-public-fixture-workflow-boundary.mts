@@ -6,91 +6,190 @@ import { isDeepStrictEqual } from "node:util";
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as RecordValue) : {};
-const canonicalGuard =
-  "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.runtime_provider == 'docker' }}";
-const cleanupGuard =
-  "${{ always() && steps.public_fixtures.outcome != '' && steps.public_fixtures.outcome != 'skipped' }}";
+const stepsOf = (job: RecordValue): RecordValue[] =>
+  Array.isArray(job.steps) ? job.steps.map(record) : [];
+const download = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c";
+const artifactId = "${{ needs.prepare-public-fixtures.outputs.artifact_id }}";
+const eligible =
+  "${{ github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/v0' || github.ref == 'refs/heads/main') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') }}";
 const contracts = {
-  mcp: {
-    guard: canonicalGuard,
-    suffix: "mcp-${{ matrix.agent }}",
-    capacity: "${{ matrix.agent == 'openclaw' && '3' || '1' }}",
-    run: "Run MCP OpenShell provider live test",
-  },
-  credential: {
-    guard: canonicalGuard,
-    suffix: "credential",
-    capacity: "1",
-    run: "Run OpenShell credential generation-window live test",
-  },
-  anthropic: {
-    guard:
-      "${{ inputs.trusted_main && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}",
-    suffix: "anthropic",
-    capacity: "2",
-    run: "Run catalogue E2E target",
-  },
+  mcp: { lane: "mcp-${{ matrix.agent }}", run: "Run MCP OpenShell provider live test" },
+  credential: { lane: "credential", run: "Run OpenShell credential generation-window live test" },
+  anthropic: { lane: "anthropic", run: "Run catalogue E2E target" },
 } as const;
 
-/** Validate the credential and resource boundary before accepting fixture workflow wiring. */
+/** Candidate jobs receive immutable forwarding data, without Brev control credentials. */
 export function validateBrevPublicFixtureJob(
   value: unknown,
   kind: keyof typeof contracts,
 ): string[] {
   const job = record(value);
-  const steps = Array.isArray(job.steps) ? job.steps.map(record) : [];
+  const steps = stepsOf(job);
   const contract = contracts[kind];
   const errors: string[] = [];
-  const prepare = steps.find((step) => step.name === "Prepare managed public HTTPS fixtures");
-  const cleanup = steps.find((step) => step.name === "Remove managed public HTTPS fixtures");
-  if (!prepare || !cleanup) return [`${kind} must prepare and remove managed public fixtures`];
-  if (prepare.if !== contract.guard || prepare.id !== "public_fixtures")
-    errors.push(`${kind} must restrict public fixture creation to trusted Docker runs`);
-  if (cleanup.if !== cleanupGuard)
-    errors.push(`${kind} must always reconcile attempted public fixture creation`);
-  const action = String(prepare.uses ?? "");
+  const restore = steps.find((step) => step.name === "Download managed public HTTPS fixtures");
+  const configure = steps.find((step) => step.name === "Configure managed public HTTPS fixtures");
+  const expectedId = kind === "anthropic" ? "${{ inputs.public_fixture_artifact_id }}" : artifactId;
+  const guard =
+    kind === "anthropic"
+      ? "${{ inputs.public_fixture_artifact_id != '' && inputs.catalogue_id == 'openclaw-compatible-anthropic-inference-switch' && inputs.runtime_provider == 'docker' }}"
+      : "${{ needs.prepare-public-fixtures.outputs.artifact_id != '' && matrix.runtime_provider == 'docker' }}";
   if (
-    !/^NVIDIA\/NemoClaw\/\.github\/actions\/brev-public-fixtures@[a-f0-9]{40}$/u.test(action) ||
-    cleanup.uses !== action
+    restore?.uses !== download ||
+    restore?.id !== "public_fixtures" ||
+    restore?.if !== guard ||
+    !isDeepStrictEqual(restore?.with, {
+      "artifact-ids": expectedId,
+      path: "${{ runner.temp }}/nemoclaw-public-fixtures",
+    })
   )
-    errors.push(`${kind} must pin the same trusted public fixture action for setup and cleanup`);
-  for (const [operation, step] of [
+    errors.push(`${kind} must restore only the trusted preparation artifact for Docker`);
+  if (
+    JSON.stringify(job).includes("secrets.BREV_") ||
+    Object.keys(record(job.env)).some((name) => name.startsWith("BREV_")) ||
+    steps.some((step) => String(step.uses).includes("brev-public-fixtures"))
+  )
+    errors.push(`${kind} must not run credentialed Brev control on the candidate runner`);
+  const configureIndex = steps.indexOf(configure!);
+  const runIndex = steps.findIndex((step) => step.name === contract.run);
+  if (
+    configure?.if !== "${{ steps.public_fixtures.outcome == 'success' }}" ||
+    record(configure?.env).FIXTURE_DIRECTORY !==
+      `\${{ runner.temp }}/nemoclaw-public-fixtures/${contract.lane}` ||
+    !String(configure?.run).includes(
+      'chmod 600 "$FIXTURE_DIRECTORY/identity" "$FIXTURE_DIRECTORY/known_hosts"',
+    ) ||
+    !String(configure?.run).includes("NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG=") ||
+    configureIndex <= steps.indexOf(restore!) ||
+    configureIndex >= runIndex
+  )
+    errors.push(`${kind} must relocate private forwarding files before the product test`);
+  return errors;
+}
+
+/** Keep provisioning, immutable ownership, and reconciliation outside candidate execution. */
+export function validateBrevPublicFixtureWorkflow(
+  value: unknown,
+  controllerValue: unknown,
+): string[] {
+  const jobs = record(record(value).jobs);
+  const plan = record(jobs["public-fixture-plan"]);
+  const prepare = record(jobs["prepare-public-fixtures"]);
+  const cleanup = record(jobs["cleanup-public-fixtures"]);
+  const errors: string[] = [];
+  const planStep = stepsOf(plan).find((step) => step.id === "plan");
+  if (
+    plan["runs-on"] !== "ubuntu-latest" ||
+    !isDeepStrictEqual(plan.needs, ["generate-matrix"]) ||
+    record(planStep?.env).ELIGIBLE !== eligible ||
+    stepsOf(plan).some((step) => step.uses)
+  )
+    errors.push(
+      "public fixture selection must run trusted inline code with the main/v0 credential guard",
+    );
+  if (
+    !/^NVIDIA\/NemoClaw\/\.github\/workflows\/e2e-public-fixtures\.yaml@[a-f0-9]{40}$/u.test(
+      String(prepare.uses),
+    ) ||
+    cleanup.uses !== prepare.uses
+  )
+    errors.push("public fixture control must use the same immutable reusable workflow");
+  for (const [operation, job] of [
     ["prepare", prepare],
     ["cleanup", cleanup],
   ] as const) {
-    const expected = {
+    const expectedWith: RecordValue = {
       operation,
-      "instance-name": `nc-e2e-public-\${{ github.run_id }}-\${{ github.run_attempt }}-${contract.suffix}`,
-      "state-directory": "${{ runner.temp }}/nemoclaw-public-fixtures",
-      capacity: contract.capacity,
-      "api-key": "${{ secrets.BREV_API_KEY }}",
-      "org-id": "${{ secrets.BREV_ORG_ID }}",
+      lanes: "${{ needs.public-fixture-plan.outputs.lanes }}",
     };
-    if (!isDeepStrictEqual(step.with, expected) || step["continue-on-error"] === true)
-      errors.push(`${kind} must preserve owned public fixture ${operation} inputs and failures`);
+    if (operation === "cleanup") {
+      expectedWith["artifact-id"] = artifactId;
+      expectedWith["instance-attempt"] =
+        "${{ needs.prepare-public-fixtures.outputs.instance_attempt }}";
+    }
+    if (
+      !isDeepStrictEqual(job.with, expectedWith) ||
+      !isDeepStrictEqual(job.secrets, {
+        BREV_API_KEY: "${{ secrets.BREV_API_KEY }}",
+        BREV_ORG_ID: "${{ secrets.BREV_ORG_ID }}",
+      }) ||
+      job["continue-on-error"]
+    )
+      errors.push(`public fixture ${operation} must preserve trusted inputs and failure status`);
   }
   if (
-    Object.keys(record(job.env)).some((name) => name.startsWith("BREV_")) ||
-    steps.some(
-      (step) =>
-        step !== prepare && step !== cleanup && JSON.stringify(step).includes("secrets.BREV_"),
-    )
+    !isDeepStrictEqual(prepare.needs, [
+      "public-fixture-plan",
+      "base-image-publication",
+      "package-openshell-sdk",
+    ]) ||
+    prepare.if !== "${{ needs.public-fixture-plan.outputs.lanes != '[]' }}" ||
+    !isDeepStrictEqual(cleanup.needs, [
+      "public-fixture-plan",
+      "prepare-public-fixtures",
+      "mcp-bridge",
+      "openshell-credential-generation-window",
+      "catalogue-standard",
+    ]) ||
+    cleanup.if !==
+      "${{ always() && needs.public-fixture-plan.result == 'success' && needs.public-fixture-plan.outputs.lanes != '[]' }}"
   )
-    errors.push(`${kind} must confine Brev credentials to trusted setup and cleanup`);
-  const runIndex = steps.findIndex((step) => step.name === contract.run);
-  const retainIndex = steps.findIndex(
-    (step) => step.name === "Retain managed public fixture cleanup evidence",
-  );
-  const retain = steps[retainIndex];
+    errors.push(
+      "public fixture cleanup must wait for every consumer and reconcile failed preparation",
+    );
+  for (const name of ["relevant-e2e", "release-qualification"]) {
+    const terminal = record(jobs[name]);
+    const gate = stepsOf(terminal).find((step) => String(step.name).startsWith("Require every "));
+    if (
+      !Array.isArray(terminal.needs) ||
+      !["public-fixture-plan", "prepare-public-fixtures", "cleanup-public-fixtures"].every((name) =>
+        (terminal.needs as unknown[]).includes(name),
+      ) ||
+      record(gate?.env).NEEDS_JSON !== "${{ toJSON(needs) }}" ||
+      !String(gate?.run).includes("tools/e2e/release-qualification.mts")
+    )
+      errors.push(`${name} must require successful preparation and verified fixture cleanup`);
+  }
+
+  const controller = record(controllerValue);
+  const control = record(record(controller.jobs).control);
+  const steps = stepsOf(control);
+  const checkout = steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
+  const restore = steps.find((step) => step.id === "restore");
+  const state = steps.find((step) => step.id === "state");
   if (
-    steps.indexOf(prepare) >= runIndex ||
-    steps.indexOf(cleanup) <= runIndex ||
-    retainIndex !== steps.indexOf(cleanup) + 1 ||
-    retain?.if !== cleanupGuard ||
-    !String(retain?.run).includes(
-      'cp "$RUNNER_TEMP/nemoclaw-public-fixtures/cleanup.json" "$E2E_ARTIFACT_DIR/public-fixture-cleanup.json"',
-    )
+    control["runs-on"] !== "ubuntu-latest" ||
+    control.env ||
+    control.services ||
+    control.container ||
+    !/^[a-f0-9]{40}$/u.test(String(record(checkout?.with).ref)) ||
+    record(checkout?.with)["persist-credentials"] !== false ||
+    steps.some((step) => String(step.run ?? "").includes("npm "))
   )
-    errors.push(`${kind} must retain cleanup evidence after the product test and owned VM removal`);
+    errors.push(
+      "credentialed fixture control must use a fresh hosted runner and immutable trusted source",
+    );
+  if (
+    restore?.uses !== download ||
+    !isDeepStrictEqual(restore.with, {
+      "artifact-ids": "${{ inputs.artifact-id }}",
+      path: "${{ runner.temp }}/nemoclaw-public-fixtures",
+    }) ||
+    state?.if !== "${{ always() && inputs.operation == 'prepare' }}" ||
+    record(state?.with).overwrite ||
+    record(state?.with)["if-no-files-found"] !== "error"
+  )
+    errors.push(
+      "fixture cleanup must restore immutable preparation state by its trusted artifact ID",
+    );
+  const verify = steps.find(
+    (step) => step.name === "Verify every selected fixture absence receipt",
+  );
+  if (
+    verify?.if !== "${{ always() && inputs.operation == 'cleanup' }}" ||
+    !String(verify.run).includes("receipt.absent !== true") ||
+    !String(verify.run).includes("receipt.id !== owner.id")
+  )
+    errors.push("fixture cleanup must verify every selected ownership and absence receipt");
   return errors;
 }

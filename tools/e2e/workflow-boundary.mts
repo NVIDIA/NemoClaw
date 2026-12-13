@@ -1290,7 +1290,7 @@ function requireNoDispatchInputInterpolation(
 }
 
 function selectedJobsCondition(jobName: string): string {
-  return `\${{ contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
+  return `\${{ ${["mcp-bridge", "openshell-credential-generation-window"].includes(jobName) ? "!failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && " : ""}contains(fromJSON(needs.generate-matrix.outputs.selected_jobs), '${jobName}') }}`;
 }
 
 function validateFreeStandingJobSelector(
@@ -1304,8 +1304,14 @@ function validateFreeStandingJobSelector(
   const expectedNeeds =
     jobName === "external-gateway-health"
       ? ["generate-matrix", "package-openshell-sdk"]
-      : jobName === "mcp-bridge"
-        ? ["base-image-publication", "generate-matrix", "package-openshell-sdk"]
+      : jobName === "mcp-bridge" || jobName === "openshell-credential-generation-window"
+        ? [
+            "base-image-publication",
+            "generate-matrix",
+            "package-openshell-sdk",
+            "public-fixture-plan",
+            "prepare-public-fixtures",
+          ]
         : jobName === "mcp-bridge-dev"
           ? [
               "base-image-publication",

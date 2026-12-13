@@ -6,6 +6,7 @@ import http from "node:http";
 import https from "node:https";
 import os from "node:os";
 import path from "node:path";
+import { text as readStreamText } from "node:stream/consumers";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -140,6 +141,7 @@ describe("managed public fixtures", () => {
       const { config, file } = configuration();
       const tls = createMcpFixtureTls();
       const seen: unknown[] = [];
+      let finish: (() => void) | undefined;
       const handle = (request: http.IncomingMessage, response: http.ServerResponse) => {
         let body = "";
         request.on("data", (chunk) => {
@@ -154,7 +156,7 @@ describe("managed public fixtures", () => {
           });
           response.writeHead(200, { "content-type": "text/event-stream" });
           response.write("data: first\n\n");
-          setImmediate(() => response.end("data: second\n\n"));
+          finish = () => response.end("data: second\n\n");
         });
       };
       const origin =
@@ -184,11 +186,31 @@ describe("managed public fixtures", () => {
         const localPort = forwarding?.split(":").at(-1);
         const response = await fetch(`http://127.0.0.1:${localPort}/mcp?session=one`, {
           method: "POST",
-          headers: { authorization: "Bearer synthetic-fixture-secret" },
+          headers: {
+            authorization: "Bearer synthetic-fixture-secret",
+            host: "43200-owned.gobrev.dev",
+          },
           body: "rpc-body",
         });
         expect(response.status).toBe(200);
-        expect(await response.text()).toBe("data: first\n\ndata: second\n\n");
+        const reader = response.body!.getReader();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const first = await Promise.race([
+            reader.read(),
+            new Promise<never>((_resolve, reject) => {
+              timer = setTimeout(() => reject(new Error("relay buffered the first event")), 2_000);
+            }),
+          ]);
+          expect(first.done).toBe(false);
+          expect(Buffer.from(first.value!).toString()).toBe("data: first\n\n");
+          finish!();
+          reader.releaseLock();
+          expect(await readStreamText(response.body!)).toBe("data: second\n\n");
+        } finally {
+          clearTimeout(timer);
+          reader.releaseLock();
+        }
         expect(seen).toEqual([
           {
             method: "POST",

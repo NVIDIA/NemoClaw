@@ -1590,18 +1590,19 @@ export async function startFakeMcpHttpsServer(options: {
     ]);
     tlsFailures.push(code && knownCodes.has(code) ? code : "OTHER");
   });
+  const originTls = options.tls
+    ? { ca: options.tls.cert }
+    : process.env.NEMOCLAW_MCP_TLS_CA_CERT
+      ? {
+          ca: fs.readFileSync(process.env.NEMOCLAW_MCP_TLS_CA_CERT),
+          servername: "host.openshell.internal",
+        }
+      : undefined;
   const port = await listenOnRandomPort(server);
   return {
     diagnostics: snapshot,
     port,
-    originTls: options.tls
-      ? { ca: options.tls.cert }
-      : process.env.NEMOCLAW_MCP_TLS_CA_CERT
-        ? {
-            ca: fs.readFileSync(process.env.NEMOCLAW_MCP_TLS_CA_CERT),
-            servername: "host.openshell.internal",
-          }
-        : undefined,
+    originTls,
     observations,
     requests,
     tlsFailures,

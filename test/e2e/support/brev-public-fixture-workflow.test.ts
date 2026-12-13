@@ -1,84 +1,193 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import YAML from "yaml";
-import { validateBrevPublicFixtureJob } from "../../../tools/e2e/brev-public-fixture-workflow-boundary.mts";
-import { validateStandardProfileWorkflowBoundary } from "../../../tools/e2e/standard-profile-workflow-boundary.mts";
+import {
+  validateBrevPublicFixtureJob,
+  validateBrevPublicFixtureWorkflow,
+} from "../../../tools/e2e/brev-public-fixture-workflow-boundary.mts";
 import { REPO_ROOT } from "../fixtures/paths.ts";
 
-const canonical = YAML.parse(
-  fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/e2e.yaml"), "utf8"),
-);
-const profile = YAML.parse(
-  fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/e2e-standard-profile.yaml"), "utf8"),
-);
+const load = (name: string) =>
+  YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github/workflows", name), "utf8"));
+const canonical = load("e2e.yaml");
+const profile = load("e2e-standard-profile.yaml");
+const controller = load("e2e-public-fixtures.yaml");
 const scenarios = [
   { kind: "mcp" as const, job: canonical.jobs["mcp-bridge"] },
   { kind: "credential" as const, job: canonical.jobs["openshell-credential-generation-window"] },
   { kind: "anthropic" as const, job: profile.jobs.run },
 ];
-
-it.each(scenarios)(
-  "accepts the shipped $kind resource and credential boundary",
-  ({ kind, job }) => {
-    expect(validateBrevPublicFixtureJob(job, kind)).toEqual([]);
-  },
-);
-it.each(scenarios)("rejects $kind setup that admits untrusted runs", ({ kind, job }) => {
-  const changed = structuredClone(job);
-  changed.steps.find((step: { id?: string }) => step.id === "public_fixtures").if =
-    "${{ always() }}";
-  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
-    `${kind} must restrict public fixture creation to trusted Docker runs`,
-  );
+it.each(scenarios)("accepts forwarding-only $kind candidate execution", ({ kind, job }) => {
+  expect(validateBrevPublicFixtureJob(job, kind)).toEqual([]);
 });
-it.each(scenarios)("rejects $kind cleanup that can skip a failed setup", ({ kind, job }) => {
-  const changed = structuredClone(job);
-  changed.steps.find(
-    (step: { name?: string }) => step.name === "Remove managed public HTTPS fixtures",
-  ).if = "${{ success() }}";
-  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
-    `${kind} must always reconcile attempted public fixture creation`,
-  );
-});
-it.each(scenarios)("rejects $kind setup that loads mutable candidate code", ({ kind, job }) => {
-  const changed = structuredClone(job);
-  changed.steps.find((step: { id?: string }) => step.id === "public_fixtures").uses =
-    "./.github/actions/brev-public-fixtures";
-  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
-    `${kind} must pin the same trusted public fixture action for setup and cleanup`,
-  );
-});
-it.each(scenarios)("rejects $kind setup with altered VM ownership", ({ kind, job }) => {
-  const changed = structuredClone(job);
-  changed.steps.find((step: { id?: string }) => step.id === "public_fixtures").with[
-    "instance-name"
-  ] = "someone-else";
-  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
-    `${kind} must preserve owned public fixture prepare inputs and failures`,
-  );
-});
-it.each(scenarios)("rejects $kind API credentials in candidate environment", ({ kind, job }) => {
+it.each(scenarios)("rejects $kind credentials on the candidate runner", ({ kind, job }) => {
   const changed = structuredClone(job);
   changed.env.BREV_API_KEY = "${{ secrets.BREV_API_KEY }}";
   expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
-    `${kind} must confine Brev credentials to trusted setup and cleanup`,
+    `${kind} must not run credentialed Brev control on the candidate runner`,
   );
 });
-it.each(scenarios)("rejects $kind cleanup that discards its absence receipt", ({ kind, job }) => {
-  const changed = structuredClone(job);
-  changed.steps.find(
-    (step: { name?: string }) => step.name === "Retain managed public fixture cleanup evidence",
-  ).run = "true";
-  expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
-    `${kind} must retain cleanup evidence after the product test and owned VM removal`,
-  );
+it.each(scenarios)(
+  "rejects $kind artifact lookup by candidate-controlled name",
+  ({ kind, job }) => {
+    const changed = structuredClone(job);
+    changed.steps.find((step: { id?: string }) => step.id === "public_fixtures").with = {
+      name: "candidate-state",
+    };
+    expect(validateBrevPublicFixtureJob(changed, kind)).toContain(
+      `${kind} must restore only the trusted preparation artifact for Docker`,
+    );
+  },
+);
+it("accepts separate trusted preparation and cleanup jobs", () => {
+  expect(validateBrevPublicFixtureWorkflow(canonical, controller)).toEqual([]);
 });
-it.each(["BREV_API_KEY", "BREV_ORG_ID"])("rejects an unguarded catalogue %s", (name) => {
+it.each([
+  [
+    "untrusted eligibility",
+    (workflow: typeof canonical) => {
+      workflow.jobs["public-fixture-plan"].steps[0].env.ELIGIBLE = "true";
+    },
+  ],
+  [
+    "skippable cleanup",
+    (workflow: typeof canonical) => {
+      workflow.jobs["cleanup-public-fixtures"].if = "${{ success() }}";
+    },
+  ],
+  [
+    "mutable controller",
+    (workflow: typeof canonical) => {
+      workflow.jobs["prepare-public-fixtures"].uses =
+        "./.github/workflows/e2e-public-fixtures.yaml";
+    },
+  ],
+  [
+    "missing cleanup dependency",
+    (workflow: typeof canonical) => {
+      workflow.jobs["cleanup-public-fixtures"].needs.pop();
+    },
+  ],
+  [
+    "missing qualification gate",
+    (workflow: typeof canonical) => {
+      delete workflow.jobs["relevant-e2e"].steps.find(
+        (step: { name?: string }) => step.name === "Require every selected E2E result",
+      ).env.NEEDS_JSON;
+    },
+  ],
+] as const)("rejects %s", (_name, change) => {
   const changed = structuredClone(canonical);
-  changed.jobs["catalogue-standard"].secrets[name] = "${{ secrets." + name + " }}";
-  expect(validateStandardProfileWorkflowBoundary(changed)).not.toEqual([]);
+  change(changed);
+  expect(validateBrevPublicFixtureWorkflow(changed, controller)).not.toEqual([]);
 });
+it.each([
+  [
+    "reused runner",
+    (workflow: typeof controller) => {
+      workflow.jobs.control["runs-on"] = "self-hosted";
+    },
+  ],
+  [
+    "candidate checkout",
+    (workflow: typeof controller) => {
+      workflow.jobs.control.steps[0].with.ref = "${{ inputs.checkout_sha }}";
+    },
+  ],
+  [
+    "mutable preparation state",
+    (workflow: typeof controller) => {
+      workflow.jobs.control.steps.find(
+        (step: { id?: string }) => step.id === "state",
+      ).with.overwrite = true;
+    },
+  ],
+  [
+    "missing absence verification",
+    (workflow: typeof controller) => {
+      workflow.jobs.control.steps.find(
+        (step: { name?: string }) => step.name === "Verify every selected fixture absence receipt",
+      ).run = "true";
+    },
+  ],
+] as const)("rejects %s in credentialed control", (_name, change) => {
+  const changed = structuredClone(controller);
+  change(changed);
+  expect(validateBrevPublicFixtureWorkflow(canonical, changed)).not.toEqual([]);
+});
+
+it.each([
+  {
+    eligible: true,
+    jobs: ["mcp-bridge"],
+    providers: { "mcp-bridge": ["docker"] },
+    catalogue: [],
+    expected: ["mcp-openclaw", "mcp-hermes", "mcp-deepagents"],
+  },
+  {
+    eligible: true,
+    jobs: ["openshell-credential-generation-window"],
+    providers: { "openshell-credential-generation-window": ["docker", "podman"] },
+    catalogue: [],
+    expected: ["credential"],
+  },
+  {
+    eligible: true,
+    jobs: [],
+    providers: {},
+    catalogue: [
+      { id: "openclaw-compatible-anthropic-inference-switch", runtime_provider: "docker" },
+    ],
+    expected: ["anthropic"],
+  },
+  {
+    eligible: false,
+    jobs: ["mcp-bridge"],
+    providers: { "mcp-bridge": ["docker"] },
+    catalogue: [
+      { id: "openclaw-compatible-anthropic-inference-switch", runtime_provider: "docker" },
+    ],
+    expected: [],
+  },
+  {
+    eligible: true,
+    jobs: ["mcp-bridge"],
+    providers: { "mcp-bridge": ["podman"] },
+    catalogue: [
+      { id: "openclaw-compatible-anthropic-inference-switch", runtime_provider: "podman" },
+    ],
+    expected: [],
+  },
+])(
+  "selects only authorized Docker fixtures: $expected",
+  ({ eligible, jobs, providers, catalogue, expected }) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-fixture-plan-"));
+    try {
+      const output = path.join(directory, "output");
+      const script = canonical.jobs["public-fixture-plan"].steps[0].run;
+      execFileSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script], {
+        env: {
+          PATH: process.env.PATH,
+          ELIGIBLE: String(eligible),
+          SELECTED_JOBS: JSON.stringify(jobs),
+          RUNTIME_PROVIDERS: JSON.stringify(providers),
+          STANDARD_MATRIX: JSON.stringify(catalogue),
+          GITHUB_OUTPUT: output,
+        },
+        timeout: 5_000,
+        killSignal: "SIGKILL",
+      });
+      expect(JSON.parse(fs.readFileSync(output, "utf8").trim().slice("lanes=".length))).toEqual(
+        expected,
+      );
+    } finally {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);

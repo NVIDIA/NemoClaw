@@ -1061,6 +1061,9 @@ export function validateBaseImagePublicationGate(workflow: OperationsWorkflow): 
         "base-image-publication",
         "generate-matrix",
         "package-openshell-sdk",
+        ...(jobName === "catalogue-standard"
+          ? ["public-fixture-plan", "prepare-public-fixtures"]
+          : []),
       ])
     ) {
       errors.push(`${jobName} must wait for matrix generation and base-image publication`);

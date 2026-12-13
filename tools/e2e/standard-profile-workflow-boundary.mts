@@ -35,14 +35,10 @@ const TRUSTED_CALLER_CREDENTIAL_PREDICATE =
   "github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true')";
 const HOSTED_WORKFLOW_SOURCE_GUARD =
   "((github.ref == 'refs/heads/main' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/main') || (github.ref == 'refs/heads/v0' && github.workflow_ref == 'NVIDIA/NemoClaw/.github/workflows/e2e.yaml@refs/heads/v0')) && ";
-const BREV_CALLER_GUARD =
-  "github.repository == 'NVIDIA/NemoClaw' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0') && (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'openclaw-compatible-anthropic-inference-switch' && matrix.runtime_provider == 'docker'";
 const guardedCallerSecret = (name: string, hosted = false): string =>
-  name.startsWith("BREV_")
-    ? `\${{ ${BREV_CALLER_GUARD} && secrets.${name} || '' }}`
-    : name === "HOSTED_INFERENCE_API_KEY"
-      ? `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`
-      : `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${name} || '' }}`;
+  name === "HOSTED_INFERENCE_API_KEY"
+    ? `\${{ ${HOSTED_WORKFLOW_SOURCE_GUARD}github.repository == 'NVIDIA/NemoClaw' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v0'))) && (inputs.checkout_sha == '' || needs.generate-matrix.outputs.e2e_credentials_allowed == 'true') && matrix.id == 'hosted-inference-openrouter' && secrets.OPENROUTER_API_KEY || '' }}`
+    : `\${{ ${hosted ? HOSTED_WORKFLOW_SOURCE_GUARD : ""}${TRUSTED_CALLER_CREDENTIAL_PREDICATE} && secrets.${name} || '' }}`;
 const SKILL_AGENT_UPLOAD_PATH = `${[
   "e2e-artifacts/live/skill-agent/evidence-manifest.json",
   "e2e-artifacts/live/skill-agent/*/artifact-summary.json",
@@ -60,7 +56,7 @@ const PROFILE_JOBS = {
     job: "catalogue-standard",
     matrix: "catalogue_standard_matrix",
     credentialBoundary: "no provider credential",
-    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "BREV_API_KEY", "BREV_ORG_ID"],
+    secrets: ["DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME"],
     githubToken: false,
     maxParallel: undefined,
   },
@@ -171,6 +167,9 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
         "base-image-publication",
         "generate-matrix",
         "package-openshell-sdk",
+        ...(contract.job === "catalogue-standard"
+          ? ["public-fixture-plan", "prepare-public-fixtures"]
+          : []),
       ]) ||
       job.uses !== PROFILE_WORKFLOW
     ) {
@@ -183,7 +182,8 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
     }
     const matrixOutput = `needs.generate-matrix.outputs.${contract.matrix}`;
     if (
-      job.if !== `\${{ ${matrixOutput} != '[]' }}` ||
+      job.if !==
+        `\${{ ${contract.job === "catalogue-standard" ? "!failure() && !cancelled() && (needs.prepare-public-fixtures.result == 'success' || needs.prepare-public-fixtures.result == 'skipped') && " : ""}${matrixOutput} != '[]' }}` ||
       record(record(job.strategy).matrix).include !== `\${{ fromJSON(${matrixOutput}) }}`
     ) {
       errors.push(`${contract.job} must use its generated catalogue matrix`);
@@ -215,6 +215,10 @@ function validateProfileCallers(errors: string[], workflow: WorkflowRecord): voi
       managed_image_receipt: "${{ needs.base-image-publication.outputs.managed_image_receipt }}",
       workload_source: "${{ needs.generate-matrix.outputs.workload_source }}",
       credential_boundary: contract.credentialBoundary,
+      public_fixture_artifact_id:
+        contract.job === "catalogue-standard"
+          ? "${{ needs.prepare-public-fixtures.outputs.artifact_id }}"
+          : undefined,
       catalogue_id: "${{ matrix.id }}",
       hosted_inference_model:
         contract.job === "catalogue-hosted-inference" ? "${{ vars[matrix.model_env] }}" : undefined,
@@ -304,6 +308,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
       [
         ...Object.keys(requiredInputs),
         "hosted_inference_model",
+        "public_fixture_artifact_id",
         "upgrade_pr_number",
         "upgrade_base_sha",
       ]
@@ -325,7 +330,7 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
   ) {
     errors.push("standard E2E profile must accept an optional selected hosted model");
   }
-  for (const name of ["upgrade_pr_number", "upgrade_base_sha"]) {
+  for (const name of ["upgrade_pr_number", "upgrade_base_sha", "public_fixture_artifact_id"]) {
     if (
       !isDeepStrictEqual(record(inputs[name]), { required: false, type: "string", default: "" })
     ) {
@@ -333,8 +338,6 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     }
   }
   const acceptedSecrets = [
-    "BREV_API_KEY",
-    "BREV_ORG_ID",
     "DOCKERHUB_TOKEN",
     "DOCKERHUB_USERNAME",
     "NVIDIA_API_KEY",
@@ -415,10 +418,9 @@ function validateProfileWorkflow(errors: string[], profile: WorkflowRecord): voi
     "Install OpenShell CLI",
     "Install OpenShell CLI without workflow credentials",
     "Prepare GPU launch-readiness runtime directory",
-    "Prepare managed public HTTPS fixtures",
+    "Download managed public HTTPS fixtures",
+    "Configure managed public HTTPS fixtures",
     "Run catalogue E2E target",
-    "Remove managed public HTTPS fixtures",
-    "Retain managed public fixture cleanup evidence",
     "Finalize runner comparison telemetry",
     "Write E2E evidence manifest",
     "Upload skill-agent artifacts",

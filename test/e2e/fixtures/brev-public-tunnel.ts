@@ -110,7 +110,7 @@ export async function prepareBrevPublicTunnel(options: {
         method: request.method,
         path: request.url,
         headers: request.headers,
-        ...(options.originProtocol === "https" ? options.originTls : {}),
+        ...(options.originProtocol === "https" ? { servername: "", ...options.originTls } : {}),
       },
       (reply) => {
         reply.once("error", () => response.destroy());

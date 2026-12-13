@@ -464,6 +464,26 @@ describe("authenticated MCP live fixtures", () => {
     }
   });
 
+  it("rejects a missing environment CA before binding the HTTPS listener", async () => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), "nc-mcp-missing-ca-"));
+    const certificate = path.join(directory, "server.crt");
+    const key = path.join(directory, "server.key");
+    fs.writeFileSync(certificate, fixtureTls.cert);
+    fs.writeFileSync(key, fixtureTls.key);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_CERT", certificate);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_KEY", key);
+    vi.stubEnv("NEMOCLAW_MCP_TLS_CA_CERT", path.join(directory, "missing-ca"));
+    const listen = vi.spyOn(https.Server.prototype, "listen");
+    try {
+      await expect(startFakeMcpHttpsServer({ secret: "fixture-secret" })).rejects.toThrow();
+      expect(listen).not.toHaveBeenCalled();
+    } finally {
+      listen.mockRestore();
+      vi.unstubAllEnvs();
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("implements authenticated Streamable HTTP and legacy SSE", async () => {
     const secret = "fixture-secret";
     const challenge = "fixture-challenge";

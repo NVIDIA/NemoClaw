@@ -48,7 +48,7 @@ function runTests(...tests: string[]): () => string[] {
 export const vitestWatchTriggerPatterns: VitestWatchTriggerPattern[] = [
   {
     pattern:
-      /(?:^|\/)(?:\.github\/actions\/brev-public-fixtures\/action\.yaml|tools\/e2e\/brev-public-fixture\.mts)$/,
+      /(?:^|\/)(?:\.github\/actions\/brev-public-fixtures\/action\.yaml|\.github\/workflows\/e2e-public-fixtures\.yaml|tools\/e2e\/brev-public-fixture\.mts)$/,
     testsToRun: runTests(
       "test/e2e/support/brev-public-fixture-controller.test.ts",
       "test/e2e/support/brev-public-fixture-workflow.test.ts",

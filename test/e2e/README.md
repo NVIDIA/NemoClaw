@@ -1230,13 +1230,20 @@ Both Anthropic-variant endpoints require publicly trusted HTTPS.
 Docker MCP and Anthropic-switch CI publish their fixtures through one owned CPU Brev relay per job.
 Trusted workflow setup creates distinct managed HTTPS endpoints and a forwarding-only SSH user.
 The tests receive a private forwarding key and pinned host key through `NEMOCLAW_E2E_PUBLIC_TUNNEL_CONFIG`.
-The Brev API key stays in temporary trusted setup/cleanup processes and is removed before test execution.
+Separate fresh GitHub-hosted jobs prepare and remove the relays. Only those jobs receive the Brev API key.
+Candidate jobs receive the preparation artifact ID and forwarding files; they never execute credentialed Brev steps.
+The preparation job uploads immutable ownership and forwarding state with one-day retention.
+Cleanup downloads that artifact by its preparation output ID, independent of candidate runner files or PATH.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
 The relay verifies HTTPS origins against the fixture CA and hostname.
 Trusted setup installs a per-VM SSH host key, pins its public key, and erases the local server key before candidate execution.
 Public certificate validation, endpoint boundaries, three attempts, 45-second readiness deadlines, and product assertions remain required.
-Always-run trusted cleanup deletes the owned VM and retains its absence receipt in `public-fixture-cleanup.json`.
-A missing absence receipt or cleanup failure blocks qualification; reconcile the named VM before another run.
+Always-run trusted cleanup deletes each verified workspace by ID and uploads `public-fixture-cleanup-<attempt>` absence receipts.
+Relevant E2E and release qualification require successful preparation and cleanup.
+A failed-job cleanup rerun retains the original preparation attempt and artifact ID.
+A missing ownership artifact, absence receipt, or cleanup failure blocks qualification.
+If the runner is lost, rerun the cleanup job with the retained preparation outputs.
+If preparation could not upload its state, reconcile the run-named VMs in Brev before another run.
 Standalone runs without managed configuration retain the reviewed cloudflared prerequisite.
 Temporary registration instrumentation from #15276 has been removed after observing HTTP 429 setup rejections.
 Rootless Pasta copies the runner's primary IP into its namespace, so that IP cannot identify the host fixture there.
