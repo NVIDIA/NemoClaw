@@ -463,7 +463,7 @@ jobs:
 
       - name: Unseal only this lane's forwarding identity
         if: ${{ steps.public_fixtures.outcome == 'success' }}
-        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@17a2940912f093954b881495afdb83b747954457
+        uses: NVIDIA/NemoClaw/.github/actions/unseal-public-fixture@c110c9d54db959b3202289e3f5f85d10bc9234bb
         with:
           key: ${{ runner.environment == 'github-hosted' && secrets.PUBLIC_FIXTURE_KEY_ANTHROPIC || '' }}
           lane: anthropic
