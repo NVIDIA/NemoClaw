@@ -9,10 +9,11 @@ it.each([
   "interior-guard",
   "forbidden-after-guard",
   "unknown-eio",
+  "ordinary-swapped-eio",
   "unavailable-pagemap",
   "short-pagemap",
   "backed-guard",
-  "swapped-guard",
+  "swap-encoded-guard",
   "missing-positive-control",
   "separated-fragments",
   "guard-time-budget",
@@ -44,8 +45,9 @@ with tempfile.TemporaryDirectory() as directory:
     (worker / "maps").write_text(f"0000-{pages * page:x} rw-p 0 00:00 0\n")
     flags = [1 << 58 if index * page in guards else 0 for index in range(pages)]
     if scenario == "unknown-eio": flags = [0] * pages
+    if scenario == "ordinary-swapped-eio": flags = [1 << 62] * pages
     if scenario == "backed-guard": flags[0] |= 1 << 63
-    if scenario == "swapped-guard": flags[0] |= 1 << 62
+    if scenario == "swap-encoded-guard": flags[0] |= 1 << 62
     (worker / "pagemap").write_bytes(b"".join(struct.pack("=Q", flag) for flag in flags))
     if scenario == "short-pagemap": (worker / "pagemap").write_bytes(b"short")
     if scenario == "unavailable-pagemap": (worker / "pagemap").unlink()
@@ -83,7 +85,7 @@ with tempfile.TemporaryDirectory() as directory:
     with patch.dict(os.environ,env,clear=True), patch.object(Path,"open",open_file), patch("time.monotonic",side_effect=now), redirect_stdout(output):
         try: module["main"]()
         except RuntimeError as failure: error = str(failure)
-    if scenario in {"leading-guard", "interior-guard", "separated-fragments"}:
+    if scenario in {"leading-guard", "interior-guard", "separated-fragments", "swap-encoded-guard"}:
         assert error is None, error
         result = json.loads(output.getvalue())
         assert result["selectedKeyObserved"] and not result["forbiddenKeysObserved"]
@@ -91,9 +93,9 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(opens) == 1
     else:
         assert not output.getvalue() and error
-        expected = {"forbidden-after-guard":"reusable or sibling", "missing-positive-control":"positive control", "guard-time-budget":"budget"}.get(scenario,"kernel guard-page" if scenario != "unknown-eio" else "inconclusive")
+        expected = {"forbidden-after-guard":"reusable or sibling", "missing-positive-control":"positive control", "guard-time-budget":"budget"}.get(scenario,"kernel guard-page" if scenario not in {"unknown-eio", "ordinary-swapped-eio"} else "inconclusive")
         assert expected in error, error
-        if scenario in {"unknown-eio", "unavailable-pagemap", "short-pagemap", "backed-guard", "swapped-guard"}: assert len(opens) == 2
+        if scenario in {"unknown-eio", "unavailable-pagemap", "short-pagemap", "backed-guard", "ordinary-swapped-eio"}: assert len(opens) == 2
     assert selected not in output.getvalue() and forbidden not in output.getvalue()
 `,
       scenario,

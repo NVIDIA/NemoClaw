@@ -1259,7 +1259,8 @@ The probe pauses only its disposable runner processes during the snapshot; a sep
 It checks overlapping ASCII and UTF-16 key windows across read boundaries. An incomplete snapshot gets one fresh scan
 within the same time and byte budgets, including a new positive control; unreadable memory remains inconclusive.
 Linux guard pages can retain writable mapping permissions while holding no data. The probe excludes a page only when
-the kernel's pagemap guard bit proves it has neither resident nor swapped backing. Other unreadable pages still fail verification.
+the kernel's pagemap guard bit identifies a nonresident guard marker. Linux also sets the swap bit for this marker;
+ordinary swapped pages lack the guard bit and remain subject to verification. Other unreadable pages still fail verification.
 A successful canary establishes that handoff boundary; it does not qualify real public endpoints or product assertions.
 Workflow contract checks compare the validated file with its immutable source. If squash merging removes the pinned commit
 from local Git history, they read the canonical public HTTPS source without credentials. Missing or different content fails validation.

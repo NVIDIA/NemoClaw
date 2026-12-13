@@ -77,7 +77,9 @@ def kernel_guard_page(process, address):
         raise IncompleteSnapshot("kernel guard-page status is incomplete")
     flags = int.from_bytes(entry, sys.byteorder)
     guarded = bool(flags & (1 << 58))
-    if guarded and flags & ((1 << 63) | (1 << 62)):
+    # Linux encodes guard markers as swap PTEs, setting both bits 58 and 62.
+    # Bit 58 distinguishes the marker from actual swapped data.
+    if guarded and flags & (1 << 63):
         raise IncompleteSnapshot("kernel guard-page status conflicts with backed memory")
     return guarded
 
