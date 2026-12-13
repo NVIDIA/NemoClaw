@@ -419,7 +419,7 @@ while (Date.now() < deadline) {
             "-o",
             "ConnectTimeout=5",
             "-o",
-            `UserKnownHostsFile=${knownHostsFile}`,
+            `UserKnownHostsFile="${knownHostsFile.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`,
             "-i",
             identityFile,
             "-p",

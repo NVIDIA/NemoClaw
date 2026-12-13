@@ -16,13 +16,13 @@ const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
-function fixture(name = "nc-e2e-public-controller-test") {
+function fixture(name = "nc-e2e-public-controller-test", stateName = "state") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "nc-brev-controller-"));
   roots.push(root);
   const bin = path.join(root, "brev");
   const inventory = path.join(root, "inventory.json");
   const calls = path.join(root, "calls.jsonl");
-  const state = path.join(root, "state");
+  const state = path.join(root, stateName);
   fs.writeFileSync(inventory, "[]");
   // Advance blocking backoffs without sleeping; keep the real operation deadline.
   const clock = path.join(root, "clock.cjs");
@@ -125,7 +125,7 @@ process.exit(process.env.ALLOW_SSH_COMMAND ? 0 : 1);
 }
 
 it("allocates distinct owned endpoints and removes only the owned VM and private key", () => {
-  const f = fixture();
+  const f = fixture(undefined, "fixture state");
   expect(f.run("prepare").status).toBe(0);
   const config = JSON.parse(fs.readFileSync(path.join(f.state, "config.json"), "utf8"));
   expect(config.endpoints.map((endpoint: { origin: string }) => endpoint.origin)).toEqual([
@@ -158,6 +158,9 @@ it("allocates distinct owned endpoints and removes only the owned VM and private
     .split("\n")
     .map((line) => JSON.parse(line) as string[]);
   expect(calls.filter((args) => args[0] === "create")).toHaveLength(1);
+  expect(calls.find((args) => args[0] === "ssh")).toContain(
+    `UserKnownHostsFile="${f.state}/known_hosts"`,
+  );
   expect(calls.findIndex((args) => args[0] === "ports" && args[1] === "open")).toBeLessThan(
     calls.findIndex((args) => args[0] === "ssh"),
   );
