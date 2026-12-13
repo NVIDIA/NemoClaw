@@ -61,6 +61,15 @@ else process.exit(99);
 `,
     { mode: 0o755 },
   );
+  fs.writeFileSync(
+    path.join(root, "ssh"),
+    `#!/usr/bin/env node
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(['ssh', ...process.argv.slice(2)]) + '\\n');
+process.exit(process.env.ALLOW_SSH_COMMAND ? 0 : 1);
+`,
+    { mode: 0o755 },
+  );
   const run = (operation: string, extra: Record<string, string> = {}) =>
     spawnSync(
       process.execPath,
@@ -76,7 +85,13 @@ else process.exit(99);
       {
         encoding: "utf8",
         timeout: 15_000,
-        env: { ...process.env, BREV_BIN: bin, BREV_API_KEY: "HOST_ONLY_API_SECRET", ...extra },
+        env: {
+          ...process.env,
+          PATH: `${root}${path.delimiter}${process.env.PATH}`,
+          BREV_BIN: bin,
+          BREV_API_KEY: "HOST_ONLY_API_SECRET",
+          ...extra,
+        },
       },
     );
   return { root, inventory, calls, state, name, run };
@@ -95,6 +110,13 @@ it("allocates distinct owned endpoints and removes only the owned VM and private
     "HOST_ONLY_API_SECRET",
   );
   expect(JSON.stringify(config)).not.toContain("HOST_ONLY_API_SECRET");
+  expect(fs.existsSync(path.join(f.state, "host-identity"))).toBe(false);
+  expect(fs.existsSync(path.join(f.state, "startup.sh"))).toBe(false);
+  const hostPublicKey = fs.readFileSync(path.join(f.state, "host-identity.pub"), "utf8").trim();
+  expect(fs.readFileSync(config.knownHostsFile, "utf8")).toContain(hostPublicKey);
+  expect(fs.readFileSync(path.join(f.root, "guest-startup"), "utf8")).toContain(
+    Buffer.from(hostPublicKey + "\n").toString("base64"),
+  );
   expect(f.run("cleanup").status).toBe(0);
   expect(fs.existsSync(config.identityFile)).toBe(false);
   expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8"))).toEqual({
@@ -110,7 +132,7 @@ it("allocates distinct owned endpoints and removes only the owned VM and private
     .map((line) => JSON.parse(line) as string[]);
   expect(calls.filter((args) => args[0] === "create")).toHaveLength(1);
   expect(calls.findIndex((args) => args[0] === "ports" && args[1] === "open")).toBeLessThan(
-    calls.findIndex((args) => args[0] === "exec"),
+    calls.findIndex((args) => args[0] === "ssh"),
   );
   expect(calls.filter((args) => args[0] === "delete")).toEqual([["delete", f.name]]);
 });
@@ -202,4 +224,13 @@ it("reconciles identity before retrying an explicitly rate-rejected deletion", (
   expect(deletions).toHaveLength(2);
   expect(calls.slice(deletions[0] + 1, deletions[1])).toContainEqual(["ls", "--json"]);
   expect(JSON.parse(fs.readFileSync(path.join(f.state, "cleanup.json"), "utf8")).absent).toBe(true);
+});
+
+it("refuses a host that accepts commands instead of enforcing the forwarding-only user", () => {
+  const f = fixture();
+  expect(f.run("prepare", { ALLOW_SSH_COMMAND: "1" }).status).not.toBe(0);
+  expect(fs.existsSync(path.join(f.state, "config.json"))).toBe(false);
+  expect(fs.existsSync(path.join(f.state, "host-identity"))).toBe(false);
+  expect(fs.existsSync(path.join(f.state, "startup.sh"))).toBe(false);
+  expect(f.run("cleanup").status).toBe(0);
 });

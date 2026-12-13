@@ -40,9 +40,11 @@ function readJson<T>(source: string): T {
 }
 class ControlCommandError extends Error {
   readonly rateLimited: boolean;
-  constructor(message: string, rateLimited: boolean) {
+  readonly exitCode: number | undefined;
+  constructor(message: string, rateLimited: boolean, exitCode?: number) {
     super(message);
     this.rateLimited = rateLimited;
+    this.exitCode = exitCode;
   }
 }
 function command(bin: string, args: string[], timeout = 60_000, retry = 0): string {
@@ -72,6 +74,7 @@ function command(bin: string, args: string[], timeout = 60_000, retry = 0): stri
     throw new ControlCommandError(
       `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(failure.status) ? failure.status : "unknown"}, timeout=${timedOut}, rateLimited=${rateLimited})`,
       rateLimited,
+      failure.status,
     );
   }
 }
@@ -100,7 +103,8 @@ if (operation === "cleanup") {
     }
     if (!current) {
       write(path.join(directory, "cleanup.json"), { name, id: owner.id, absent: true });
-      fs.rmSync(path.join(directory, "identity"), { force: true });
+      for (const file of ["identity", "host-identity", "startup.sh"])
+        fs.rmSync(path.join(directory, file), { force: true });
       process.exit(0);
     }
     observed = true;
@@ -152,6 +156,11 @@ command("ssh-keygen", [
 const publicKey = fs.readFileSync(identityFile + ".pub", "utf8").trim();
 if (!/^ssh-ed25519 [A-Za-z0-9+/=]+(?: .*)?$/u.test(publicKey))
   throw new Error("invalid fixture key");
+// Bind the server identity to this trusted create request before any connection.
+const hostIdentity = path.join(directory, "host-identity");
+command("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", hostIdentity]);
+const hostKey = fs.readFileSync(hostIdentity + ".pub", "utf8").trim();
+const hostPrivateKey = fs.readFileSync(hostIdentity, "utf8");
 const ports = Array.from({ length: count }, (_, index) => 43200 + index);
 const sshd = [
   "Match User nclaw-fixture",
@@ -196,6 +205,11 @@ const startup =
     "sudo chown nclaw-fixture:nclaw-fixture /home/nclaw-fixture/.ssh/authorized_keys",
     "sudo chmod 600 /home/nclaw-fixture/.ssh/authorized_keys",
     `printf '%s' '${encode(sshd)}' | base64 --decode | sudo tee /etc/ssh/sshd_config.d/99-nemoclaw-fixture.conf >/dev/null`,
+    `printf '%s' '${encode(hostPrivateKey)}' | base64 --decode | sudo tee /etc/ssh/ssh_host_ed25519_key >/dev/null`,
+    `printf '%s' '${encode(hostKey + "\n")}' | base64 --decode | sudo tee /etc/ssh/ssh_host_ed25519_key.pub >/dev/null`,
+    "sudo chown root:root /etc/ssh/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key.pub",
+    "sudo chmod 600 /etc/ssh/ssh_host_ed25519_key",
+    "sudo chmod 644 /etc/ssh/ssh_host_ed25519_key.pub",
     "sudo /usr/sbin/sshd -t",
     "effective=$(sudo /usr/sbin/sshd -T -C user=nclaw-fixture,host=localhost,addr=127.0.0.1)",
     ...restrictionChecks,
@@ -204,27 +218,35 @@ const startup =
   ].join("\n") + "\n";
 const startupFile = path.join(directory, "startup.sh");
 fs.writeFileSync(startupFile, startup, { mode: 0o600 });
-command(
-  brev,
-  [
-    "create",
-    name,
-    "--type",
-    "n2d-standard-4",
-    "--provider",
-    "gcp",
-    "--min-disk",
-    "100",
-    "--jupyter=false",
-    "--detached",
-    "--startup-script",
-    "@" + startupFile,
-  ],
-  120_000,
-);
+try {
+  command(
+    brev,
+    [
+      "create",
+      name,
+      "--type",
+      "n2d-standard-4",
+      "--provider",
+      "gcp",
+      "--min-disk",
+      "100",
+      "--jupyter=false",
+      "--detached",
+      "--startup-script",
+      "@" + startupFile,
+    ],
+    120_000,
+  );
+} finally {
+  // Candidate tests need only the forwarding key and pinned public host key.
+  fs.rmSync(hostIdentity, { force: true });
+  fs.rmSync(startupFile, { force: true });
+}
 const deadline = operationDeadline;
 let ready = false;
 let endpoints: Array<{ origin: string; port: number }> | undefined;
+let sshEndpoint: RegExpMatchArray | undefined;
+const knownHostsFile = path.join(directory, "known_hosts");
 while (Date.now() < deadline) {
   const current = workspace();
   if (current) {
@@ -234,48 +256,65 @@ while (Date.now() < deadline) {
     // Port registration needs the owned VM identity, not its SSH listener.
     // Overlap it with boot so cold-start time cannot consume its setup window.
     endpoints ??= openEndpoints();
-    if (current.shell_status === "READY") {
-      ready = true;
-      break;
+    if (!sshEndpoint) {
+      const exposed = readJson<Array<{ destination_port: number; endpoint: string }>>(
+        command(brev, ["ports", "ls", name, "--json"]),
+      );
+      const sshPorts = exposed.filter((entry) => entry.destination_port === 22);
+      if (sshPorts.length > 1) throw new Error("public fixture SSH endpoint is ambiguous");
+      if (sshPorts.length === 1) {
+        const parsed = sshPorts[0].endpoint.match(/^([a-z0-9.-]+\.brev\.nvidia\.com):(\d{1,5})$/u);
+        if (!parsed || Number(parsed[2]) < 1 || Number(parsed[2]) > 65535)
+          throw new Error("invalid SSH endpoint");
+        sshEndpoint = parsed;
+        fs.writeFileSync(knownHostsFile, `[${parsed[1]}]:${parsed[2]} ${hostKey}\n`, {
+          mode: 0o600,
+        });
+      }
+    }
+    if (current.shell_status === "READY" && sshEndpoint) {
+      try {
+        // The generated host key becomes active only when startup has checked
+        // all restrictions and reloaded sshd. ForceCommand must reject `true`.
+        command(
+          "ssh",
+          [
+            "-F",
+            "/dev/null",
+            "-T",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            "IdentityAgent=none",
+            "-o",
+            "StrictHostKeyChecking=yes",
+            "-o",
+            "ConnectTimeout=5",
+            "-o",
+            `UserKnownHostsFile=${knownHostsFile}`,
+            "-i",
+            identityFile,
+            "-p",
+            sshEndpoint[2],
+            `nclaw-fixture@${sshEndpoint[1]}`,
+            "true",
+          ],
+          10_000,
+        );
+      } catch (error) {
+        if (error instanceof ControlCommandError && error.exitCode === 1) {
+          ready = true;
+          break;
+        }
+      }
     }
   }
   await delay(randomInt(15_000, 20_001));
 }
-if (!ready || !endpoints) throw new Error("public fixture host did not become ready");
-// Copy the host key over Brev's authenticated control connection, not ssh-keyscan.
-const hostKeyScript = path.join(directory, "host-key.sh");
-fs.writeFileSync(
-  hostKeyScript,
-  "#!/bin/sh\nset -eu\ntest -f /var/lib/nemoclaw-public-fixture-ready\ncat /etc/ssh/ssh_host_ed25519_key.pub\n",
-  {
-    mode: 0o600,
-  },
-);
-let hostKey: string | undefined;
-while (Date.now() < deadline && !hostKey) {
-  try {
-    hostKey = command(brev, ["exec", name, "@" + hostKeyScript])
-      .split("\n")
-      .find((line) => /^ssh-ed25519 [A-Za-z0-9+/=]+(?: .*)?$/u.test(line));
-  } catch {
-    // SSH readiness can precede completion of the startup script.
-  }
-  if (!hostKey) await delay(5_000);
-}
-if (!hostKey) throw new Error("public fixture host key is missing");
-const exposed = readJson<
-  Array<{
-    destination_port: number;
-    endpoint: string;
-  }>
->(command(brev, ["ports", "ls", name, "--json"]));
-const sshPorts = exposed.filter((entry) => entry.destination_port === 22);
-if (sshPorts.length !== 1) throw new Error("public fixture SSH endpoint is ambiguous");
-const match = sshPorts[0].endpoint.match(/^([a-z0-9.-]+\.brev\.nvidia\.com):(\d{1,5})$/u);
-if (!match || Number(match[2]) < 1 || Number(match[2]) > 65535)
-  throw new Error("invalid SSH endpoint");
-const knownHostsFile = path.join(directory, "known_hosts");
-fs.writeFileSync(knownHostsFile, `[${match[1]}]:${match[2]} ${hostKey}\n`, { mode: 0o600 });
+if (!ready || !endpoints || !sshEndpoint)
+  throw new Error("restricted public fixture host did not become ready");
 function openEndpoints(): Array<{ origin: string; port: number }> {
   return ports.map((port) => {
     const opened = readJson<{
@@ -305,8 +344,8 @@ function openEndpoints(): Array<{ origin: string; port: number }> {
   });
 }
 write(path.join(directory, "config.json"), {
-  host: match[1],
-  port: Number(match[2]),
+  host: sshEndpoint[1],
+  port: Number(sshEndpoint[2]),
   identityFile,
   knownHostsFile,
   endpoints,
