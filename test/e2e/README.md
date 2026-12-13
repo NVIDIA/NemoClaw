@@ -1251,6 +1251,7 @@ Keep the lane keys unchanged until every owned VM is verified absent.
 The PR key-handoff canary uses synthetic identities and generated test keys, with no repository fixture or Brev secrets.
 It exercises artifact upload/download and the pinned unseal action on disposable GitHub-hosted runners.
 Its consumer scans runner context memory for the selected key and rejects either the synthetic ownership key or sibling key.
+The probe pauses only its disposable runner processes during the snapshot; a separate watchdog resumes them if the probe exits.
 A successful canary establishes that handoff boundary; it does not qualify real public endpoints or product assertions.
 The relay cannot execute commands or open outbound SSH channels; it can listen only on its allocated fixture ports.
 The relay verifies HTTPS origins against the fixture CA and hostname, and direct origin agents keep loopback traffic off ambient proxies.

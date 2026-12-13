@@ -4,13 +4,54 @@
 
 """Check synthetic handoff keys on this canary's disposable GitHub runner."""
 
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import signal
+import subprocess
 import stat
+import sys
 import time
+
+
+@contextmanager
+def frozen_runners(processes):
+    """Keep the runner's GC from unmapping a region during its snapshot."""
+    descriptors = [os.pidfd_open(int(process.name)) for process in processes]
+    # A separate child resumes these same process identities if the probe dies.
+    watchdog = subprocess.Popen(
+        [sys.executable, "-c",
+         "import signal,sys,time\ntime.sleep(95)\nfor fd in sys.argv[1:]:\n"
+         " try: signal.pidfd_send_signal(int(fd), signal.SIGCONT)\n"
+         " except ProcessLookupError: pass\n",
+         *map(str, descriptors)],
+        pass_fds=descriptors, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        for descriptor in descriptors:
+            signal.pidfd_send_signal(descriptor, signal.SIGSTOP)
+        deadline = time.monotonic() + 2
+        while not all(
+            task.joinpath("status").read_text().split("State:", 1)[1].lstrip().startswith("T")
+            for process in processes for task in process.joinpath("task").iterdir()
+        ):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("runner threads did not stop for the context snapshot")
+            time.sleep(0.01)
+        yield
+    finally:
+        for descriptor in descriptors:
+            try:
+                signal.pidfd_send_signal(descriptor, signal.SIGCONT)
+            except ProcessLookupError:
+                pass
+        watchdog.terminate()
+        watchdog.wait(timeout=3)
+        for descriptor in descriptors:
+            os.close(descriptor)
 
 
 def main():
@@ -41,9 +82,7 @@ def main():
         raise RuntimeError("invalid synthetic canary challenges")
     patterns = (re.compile(rb"[a-f0-9]{64}"), re.compile(rb"(?:[a-f0-9]\x00){64}"))
     seen_selected = False
-    workers = 0
-    scanned = 0
-    deadline = time.monotonic() + 90
+    processes = []
     for process in Path("/proc").iterdir():
         if not process.name.isdecimal():
             continue
@@ -51,33 +90,45 @@ def main():
             command = (process / "comm").read_text().strip()
         except (FileNotFoundError, ProcessLookupError):
             continue
-        if command not in {"Runner.Worker", "Runner.Listener"}:
-            continue
-        workers += command == "Runner.Worker"
-        with (process / "mem").open("rb", buffering=0) as memory:
-            for line in (process / "maps").read_text().splitlines():
-                fields = line.split()
-                if fields[1] != "rw-p":
-                    continue
-                start, end = (int(x, 16) for x in fields[0].split("-"))
-                tail = b""
-                for address in range(start, end, 1024 * 1024):
-                    if scanned >= 1024 ** 3 or time.monotonic() >= deadline:
-                        raise RuntimeError("runner context scan exceeded its verification budget")
-                    memory.seek(address)
-                    length = min(1024 * 1024, end - address)
-                    block = memory.read(length)
-                    if len(block) != length:
-                        raise RuntimeError("runner context snapshot was incomplete")
-                    scanned += len(block)
-                    for index, pattern in enumerate(patterns):
-                        for match in pattern.finditer(tail + block):
-                            value = match.group().decode("utf-16-le" if index else "ascii")
-                            digest = hashlib.sha256(value.encode()).hexdigest()
-                            if digest in forbidden:
-                                raise RuntimeError("reusable or sibling synthetic key reached the consumer runner")
-                            seen_selected |= digest == selected
-                    tail = block[-256:]
+        if command in {"Runner.Worker", "Runner.Listener"}:
+            processes.append(process)
+    workers = sum(process.joinpath("comm").read_text().strip() == "Runner.Worker" for process in processes)
+    if workers != 1:
+        raise RuntimeError("runner context scan requires one worker")
+    scanned = 0
+    deadline = time.monotonic() + 90
+    with frozen_runners(processes):
+        for process in processes:
+            with (process / "mem").open("rb", buffering=0) as memory:
+                for line in (process / "maps").read_text().splitlines():
+                    fields = line.split()
+                    if fields[1] != "rw-p":
+                        continue
+                    start, end = (int(x, 16) for x in fields[0].split("-"))
+                    tail = b""
+                    for address in range(start, end, 1024 * 1024):
+                        if scanned >= 1024 ** 3 or time.monotonic() >= deadline:
+                            raise RuntimeError("runner context scan exceeded its verification budget")
+                        memory.seek(address)
+                        length = min(1024 * 1024, end - address)
+                        try:
+                            block = memory.read(length)
+                        except OSError as error:
+                            raise RuntimeError(
+                                f"runner memory snapshot read failed (regionBytes={end - start}, "
+                                f"offset={address - start}, fileBacked={fields[4] != '0'})"
+                            ) from error
+                        if len(block) != length:
+                            raise RuntimeError("runner context snapshot was incomplete")
+                        scanned += len(block)
+                        for index, pattern in enumerate(patterns):
+                            for match in pattern.finditer(tail + block):
+                                value = match.group().decode("utf-16-le" if index else "ascii")
+                                digest = hashlib.sha256(value.encode()).hexdigest()
+                                if digest in forbidden:
+                                    raise RuntimeError("reusable or sibling synthetic key reached the consumer runner")
+                                seen_selected |= digest == selected
+                        tail = block[-256:]
     if workers != 1 or not seen_selected:
         raise RuntimeError("runner context scan missed its selected-key positive control")
     print(json.dumps({"selectedIdentity": True, "siblingIdentity": False, "selectedKeyObserved": True,

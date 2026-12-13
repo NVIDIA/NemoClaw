@@ -765,3 +765,37 @@ it("refuses to inspect a contributor host as a GitHub canary", () => {
     "fixture key canary requires its disposable GitHub-hosted Linux runner",
   );
 });
+
+it("resumes the canary runner after its context snapshot fails", () => {
+  const result = spawnSync(
+    "python3",
+    [
+      "-c",
+      `
+import os, pathlib, runpy, signal, tempfile
+from unittest.mock import patch, Mock
+module = runpy.run_path("tools/e2e/public-fixture-key-canary.py")
+with tempfile.TemporaryDirectory() as directory:
+    process = pathlib.Path(directory) / "123"
+    task = process / "task" / "123"
+    task.mkdir(parents=True)
+    (task / "status").write_text("State: T (stopped)\\n")
+    watchdog = Mock()
+    with patch.object(os, "pidfd_open", return_value=99, create=True), patch.object(os, "close") as close, patch.object(signal, "pidfd_send_signal", create=True) as send, patch("subprocess.Popen", return_value=watchdog):
+        try:
+            with module["frozen_runners"]([process]):
+                assert send.call_args_list[0].args == (99, signal.SIGSTOP)
+                raise RuntimeError("synthetic snapshot failure")
+        except RuntimeError as error:
+            assert str(error) == "synthetic snapshot failure"
+        assert [call.args for call in send.call_args_list] == [(99, signal.SIGSTOP), (99, signal.SIGCONT)]
+        watchdog.terminate.assert_called_once()
+        watchdog.wait.assert_called_once_with(timeout=3)
+        close.assert_called_once_with(99)
+`,
+    ],
+    { cwd: REPO_ROOT, encoding: "utf8", timeout: 5000, env: { PATH: process.env.PATH } },
+  );
+  expect(result.error).toBeUndefined();
+  expect(result.status, result.stderr).toBe(0);
+});
