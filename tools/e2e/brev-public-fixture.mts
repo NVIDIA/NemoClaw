@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { execFileSync } from "node:child_process";
+import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -37,7 +38,7 @@ function readJson<T>(source: string): T {
     throw new Error("invalid public fixture control response");
   }
 }
-function command(bin: string, args: string[], timeout = 60_000): string {
+function command(bin: string, args: string[], timeout = 60_000, retried = false): string {
   if (Date.now() >= operationDeadline) throw new Error("public fixture operation deadline expired");
   try {
     return execFileSync(bin, args, {
@@ -48,10 +49,21 @@ function command(bin: string, args: string[], timeout = 60_000): string {
     });
   } catch (error) {
     // Brev output can contain authentication and connection details.
-    const failure = error as { status?: number; signal?: string; code?: string };
+    const failure = error as { status?: number; signal?: string; code?: string; stderr?: string };
     const timedOut = failure.code === "ETIMEDOUT";
+    const rateLimited =
+      failure.stderr?.trim() === "Too many requests. Please wait a few seconds and try again.";
+    const readOnly =
+      bin === brev && (args[0] === "ls" || (args[0] === "ports" && args[1] === "ls"));
+    const pause = randomInt(5_000, 10_001);
+    if (readOnly && rateLimited && !retried && Date.now() + pause < operationDeadline) {
+      // Retry only this explicit transient read rejection, within the original
+      // operation deadline. Never repeat an ambiguous resource mutation.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, pause);
+      return command(bin, args, timeout, true);
+    }
     throw new Error(
-      `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(failure.status) ? failure.status : "unknown"}, timeout=${timedOut})`,
+      `public fixture ${bin === brev ? `Brev ${args[0]}` : "host"} command failed (exit=${Number.isInteger(failure.status) ? failure.status : "unknown"}, timeout=${timedOut}, rateLimited=${rateLimited})`,
     );
   }
 }

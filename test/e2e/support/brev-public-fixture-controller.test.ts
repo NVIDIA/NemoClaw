@@ -30,6 +30,11 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 const rows = JSON.parse(fs.readFileSync(${JSON.stringify(inventory)}, 'utf8'));
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'ls' && process.env.RATE_LIMIT_READ && (!fs.existsSync(${JSON.stringify(path.join(root, "rate-rejected"))}) || process.env.RATE_LIMIT_READ === 'always')) {
+  fs.writeFileSync(${JSON.stringify(path.join(root, "rate-rejected"))}, 'rejected');
+  process.stderr.write('Too many requests. Please wait a few seconds and try again.\\n');
+  process.exit(1);
+}
 if (args[0] === 'ls') console.log(process.env.MALFORMED_INVENTORY ? 'PRIVATE_RESPONSE_CREDENTIAL' : JSON.stringify({workspaces: rows}));
 else if (args[0] === 'create') {
   const script = fs.readFileSync(args[args.indexOf('--startup-script') + 1].slice(1), 'utf8');
@@ -129,3 +134,32 @@ it("rejects malformed inventory without exposing the response body", () => {
   expect(result.stderr + result.stdout).not.toContain("PRIVATE_RESPONSE_CREDENTIAL");
   expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
 });
+
+it("recovers one explicit rate-limited inventory read without repeating creation", () => {
+  const f = fixture();
+  expect(f.run("prepare", { RATE_LIMIT_READ: "once" }).status).toBe(0);
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  expect(calls.filter((args) => args[0] === "create")).toHaveLength(1);
+  expect(f.run("cleanup").status).toBe(0);
+}, 20_000);
+
+it("stops after one retry when inventory reads remain rate-limited", () => {
+  const f = fixture();
+  const result = f.run("prepare", { RATE_LIMIT_READ: "always" });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("rateLimited=true");
+  const calls = fs
+    .readFileSync(f.calls, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  expect(calls).toEqual([
+    ["ls", "--json"],
+    ["ls", "--json"],
+  ]);
+  expect(fs.existsSync(path.join(f.state, "ownership.json"))).toBe(false);
+}, 20_000);
