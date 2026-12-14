@@ -73,7 +73,7 @@
             }
           ]
         },
-        "sandbox_env": "BRAVE_API_KEY",
+        "sandbox_env": "BRAVE_SEARCH_API_KEY",
         "workspace": "${openshell_workspace.deployment.ref}"
       }
     },
