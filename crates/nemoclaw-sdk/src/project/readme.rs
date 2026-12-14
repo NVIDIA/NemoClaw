@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 /// What wrote a project, for its README's first sentence.
 #[derive(Clone, Copy)]
 pub(crate) enum Origin<'a> {
-    /// `nemoclaw compile`, from the document's file as the command named it.
+    /// `nemoclaw export FILE --format hcl`, from the document's file as the
+    /// command named it.
     Compiled { source: &'a str },
     /// `nemoclaw export --format hcl`, from the deployment in a state
     /// directory, whose OpenTofu state was copied into the project.
@@ -64,7 +65,7 @@ pub(crate) fn readme(
     let mut text = format!("# {}\n\n", document.metadata.name);
     text.push_str(&match about.origin {
         Origin::Compiled { source } => format!(
-            "`nemoclaw compile` wrote this OpenTofu project from `{source}` with NemoClaw {}.\n",
+            "`nemoclaw export --format hcl` wrote this OpenTofu project from `{source}` with NemoClaw {}.\n",
             about.version
         ),
         Origin::HandedOver { state } => format!(

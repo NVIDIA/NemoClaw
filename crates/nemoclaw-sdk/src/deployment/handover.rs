@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Handing a deployment over to an OpenTofu project in HCL, once. The project
-//! is the one `nemoclaw compile` writes, with the deployment's ownership
+//! is the one an HCL export of a file writes, with the deployment's ownership
 //! generations, so the resource addresses and identities it declares are the
 //! ones the OpenTofu state binds. The state is copied into the project, and
 //! recording the project in the intent record is the commit point: from then
@@ -302,7 +302,7 @@ mod tests {
                 && message.contains("new or empty directory"),
             "{message:?}"
         );
-        assert!(!message.contains("nemoclaw compile"), "{message:?}");
+        assert!(!message.contains("nemoclaw export"), "{message:?}");
         assert_eq!(fs::read(state.path().join("intent.json")).unwrap(), intent);
         assert_eq!(
             fs::read_to_string(state.path().join("terraform.tfstate")).unwrap(),

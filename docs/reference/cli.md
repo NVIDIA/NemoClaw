@@ -21,7 +21,7 @@ Each command takes the following input and has the following result:
 | `nemoclaw plan --destroy` | Retained state, without YAML | Text preview of workload deletion and retention. |
 | `nemoclaw apply FILE` | YAML path or `-` for stdin | Text result. Computes a checked plan and applies it. |
 | `nemoclaw export` | Retained state, without YAML | Observed YAML after configuration and ownership checks. |
-| `nemoclaw compile FILE --output DIR` | YAML path or `-` for stdin | A new OpenTofu project in HCL, written once to `DIR`, which must be new or empty. Reads no state and no target. |
+| `nemoclaw export FILE --format hcl --output DIR` | YAML path or `-` for stdin | A new OpenTofu project in HCL, written once to `DIR`, which must be new or empty. Reads no state and no target. |
 | `nemoclaw export --format hcl --output DIR` | Retained state, without YAML | The deployment's OpenTofu project in HCL, written once to `DIR`, which must be new or empty, with a copy of the deployment's OpenTofu state. Every command then refuses the state directory. |
 | `nemoclaw destroy` | Retained state, without YAML | Text result. Removes owned workloads under the retention rules. |
 | `nemoclaw openshell [--] ARGS` (alias `osh`) | Retained state and any referenced TLS files | Runs the bundle's pinned OpenShell CLI against the saved gateway and workspace. Supports gateways with no authentication, mTLS, or OIDC. |
@@ -107,7 +107,7 @@ The [onboarding guide](../get-started/onboard.md) describes how to run it, what 
 
 ### Writing a Configuration Out as HCL
 
-`nemoclaw compile FILE --output DIR` writes the configuration out once as an OpenTofu project that your team owns.
+`nemoclaw export FILE --format hcl --output DIR` writes the configuration out once as an OpenTofu project that your team owns.
 The project is the graph that `apply` would compile, with new ownership generations, rendered in HCL with the providers' schemas and formatted by `tofu fmt`:
 
 | File | Holds |
@@ -128,24 +128,24 @@ It refuses a managed Kubernetes or OpenShift gateway, whose configuration depend
 For a managed Docker gateway on Docker Desktop, add `--docker-desktop`:
 
 ```sh
-nemoclaw compile deployment.yaml --output deployment-tofu --docker-desktop
+nemoclaw export deployment.yaml --format hcl --output deployment-tofu --docker-desktop
 ```
 
 This publishes managed model services without an explicit placement on `127.0.0.1` and gives sandboxes the endpoint `http://host.openshell.internal:PORT/v1`.
 Without the flag, those services publish on their Docker network's bridge address, which Docker Desktop cannot bind on the host.
 The flag requires a managed Docker gateway and leaves explicit service placements unchanged.
-Compilation does not query the engine; select the option for the engine where the project will run, including when compiling on another host.
+Writing the project does not query the engine; select the option for the engine where the project will run, including when writing it on another host.
 Loopback service ports must be free across deployments on that engine.
 
 ### Handing a Deployment Over to HCL
 
 `nemoclaw export --format hcl --output DIR` hands an existing deployment over, once, to an OpenTofu project that your team owns.
 Unlike the YAML export, it ends NemoClaw's management of the deployment.
-It writes the project as `compile` does, from the deployment's saved configuration and ownership generations, and copies the deployment's OpenTofu state to `DIR/terraform.tfstate` under the same resource addresses, so OpenTofu manages the running resources instead of creating new ones.
+It writes the project as `export FILE --format hcl` does, from the deployment's saved configuration and ownership generations, and copies the deployment's OpenTofu state to `DIR/terraform.tfstate` under the same resource addresses, so OpenTofu manages the running resources instead of creating new ones.
 `DIR` must be new or empty.
 
 The command refuses, without writing a project or copying the state, while an apply or a destroy is unfinished, after a destroy, or when the OpenTofu state doesn't hold the resource bindings that the saved configuration declares.
-It refuses the gateways that `compile` refuses.
+It refuses the gateways that `export FILE --format hcl` refuses.
 
 The handover records the project in the state directory once the project's files and the copy of the state are written.
 If it stops before then, NemoClaw still manages the deployment; `DIR` can hold some of the files, so hand the deployment over again to a new or empty directory.

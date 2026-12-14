@@ -66,7 +66,7 @@ impl std::fmt::Display for ProjectError {
             ),
             Self::NotEmpty(path) => write!(
                 formatter,
-                "{} already has files; nemoclaw compile writes a project only into a new or empty directory",
+                "{} already has files; nemoclaw export writes an OpenTofu project only into a new or empty directory",
                 path.display()
             ),
             Self::HandoverNotEmpty(path) => write!(
