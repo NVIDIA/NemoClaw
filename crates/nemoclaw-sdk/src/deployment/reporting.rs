@@ -237,7 +237,12 @@ impl DiscoveryReport {
                     return None;
                 }
                 Some(if self.absent_image(Some(name)) {
-                    format!("Selected image is not on the selected engine, so its Fabric capabilities are unverified. Apply pulls it before creating anything else; to build one, see {}", crate::documentation_url("docs/build-deploy/build.md#building-agent-images"))
+                    let build = crate::documentation_url("docs/build-deploy/build.md#building-agent-images");
+                    if self.placeholder_image(name) {
+                        format!("Selected image is the all-zero placeholder digest from the starter file, so apply cannot pull it. Replace it with the digest of an agent image you built; see {build}")
+                    } else {
+                        format!("Selected image is not on the selected engine, so its Fabric capabilities are unverified. Apply pulls it before creating anything else; to build one, see {build}")
+                    }
                 } else {
                     unverified_message(name)
                 })
@@ -254,6 +259,16 @@ impl DiscoveryReport {
                     ReportedObservation::Discovery(DiscoveryObservation::Fabric(value))
                         if value.status == Unavailable
                 )
+            })
+    }
+    /// Whether the read `name` targets an image whose digest is all zeros.
+    fn placeholder_image(&self, name: &str) -> bool {
+        self.targets
+            .get(name)
+            .and_then(|target| target.image.as_deref())
+            .and_then(|image| image.rsplit_once("@sha256:"))
+            .is_some_and(|(_, digest)| {
+                digest.len() == 64 && digest.bytes().all(|byte| byte == b'0')
             })
     }
     pub(super) fn gateway_target(&mut self, document: &Document) {

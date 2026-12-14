@@ -1021,6 +1021,33 @@ pub(super) mod discovery_tests {
         assert!(released.contains("Apply pulls it"), "{released}");
     }
 
+    #[test]
+    fn the_starter_files_placeholder_digest_is_named_not_offered_for_a_pull() {
+        let absent = FabricObservation {
+            status: ObservationStatus::Unavailable,
+            ..FabricObservation::unknown("")
+        };
+        let message = |digest: String| {
+            let plan: Plan = serde_json::from_value(json!({
+                "planned_values": {"outputs": {"discovery": {"value": {
+                    "engine": encoded(available_engine()),
+                    "sandbox_assistant": encoded(&absent)
+                }}}, "root_module": {"resources": [{
+                    "mode": "data",
+                    "address": "data.fabric_harnesses.sandbox_assistant",
+                    "values": {"image": format!("nc-fabric@sha256:{digest}")}
+                }]}}
+            }))
+            .unwrap();
+            deferred(&plan).remove(0)
+        };
+        let placeholder = message("0".repeat(64));
+        assert!(placeholder.contains("placeholder digest"), "{placeholder}");
+        assert!(!placeholder.contains("Apply pulls"), "{placeholder}");
+        let release = message("a".repeat(64));
+        assert!(release.contains("Apply pulls"), "{release}");
+    }
+
     /// OpenTofu omits an output that is partly unknown, and keeps the reads
     /// it made while planning in prior_state rather than planned_values.
     #[test]
