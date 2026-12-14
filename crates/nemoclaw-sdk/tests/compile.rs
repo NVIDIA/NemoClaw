@@ -656,7 +656,8 @@ fn sandboxes_pass_driver_configuration_through() {
         .into();
     let docker = serde_json::json!({"docker": {"mounts": [
         {"type": "volume", "source": "caller-workspace", "target": "/sandbox/workspace", "read_only": false},
-        {"type": "volume", "source": "caller-artifacts", "target": "/sandbox/artifacts", "read_only": false}
+        {"type": "volume", "source": "caller-artifacts", "target": "/sandbox/artifacts", "read_only": false},
+        {"type": "volume", "source": "caller-skill", "target": "/sandbox/skill", "read_only": true}
     ]}});
     // A writable claim mounted on a subfolder, the Kubernetes driver's shape
     // for skills that outlive the sandbox.

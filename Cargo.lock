@@ -2992,6 +2992,7 @@ dependencies = [
  "crossterm_winapi",
  "getrandom 0.4.4",
  "jsonschema 0.61.2",
+ "nemoclaw-authoring",
  "nemoclaw-discovery",
  "nemoclaw-onboarding",
  "nemoclaw-runtime",
@@ -3040,7 +3041,9 @@ version = "0.1.0"
 dependencies = [
  "bollard",
  "futures-util",
+ "http-body-util",
  "hyper",
+ "hyper-named-pipe",
  "hyper-util",
  "nemoclaw-backend",
  "regex",

@@ -668,11 +668,23 @@ case " $* " in *" --force "*) force=1 ;; *) force= ;; esac
 case "$1 $2" in
 "container ls" | "volume ls" | "network ls")
     grep -qx "$1" unlistable && exit 1
+    if [ -s pending-removal ]; then
+        [ -f lose-observation ] && exit 1
+        pending=$(cat pending-removal)
+        awk -v pending="$pending" '$2 != pending' resources > remaining
+        mv remaining resources
+        : > pending-removal
+    fi
     awk -v kind="$1" -v label="${last#label=}" -v all="$all" \
         '$1 == kind && $3 == label && (all || kind != "container" || $4 == "running") { print $2 }' \
         resources ;;
 "container rm" | "volume rm" | "network rm")
     grep -qx "$last" stuck && exit 1
+    if [ -f removing ] && grep -qx "$last" removing; then
+        echo "$last" > pending-removal
+        echo 'removal of container is already in progress' >&2
+        exit 1
+    fi
     [ "$1" = container ] || ! grep -q '^container ' resources || exit 1
     [ -n "$force" ] || ! grep -qx "container $last .* running" resources || exit 1
     grep -v "^$1 $last " resources > remaining
@@ -761,6 +773,36 @@ esac
                 );
             }
         }
+    }
+
+    #[test]
+    fn hardware_cleanup_waits_for_concurrent_removal_before_continuing() {
+        let directory = tempfile::tempdir().unwrap();
+        let kept = format!("volume data {UID_LABEL}=a\ncontainer other {UID_LABEL}=b running\n");
+        let resources = format!(
+            "container removing {UID_LABEL}=a running\ncontainer next {UID_LABEL}=a running\n{kept}"
+        );
+        let docker = fake_docker(directory.path(), &resources, "", "");
+        fs::write(directory.path().join("removing"), "removing\n").unwrap();
+        live::remove_retained(&docker, &format!("label={UID_LABEL}=a"), true).unwrap();
+        assert_eq!(
+            fs::read_to_string(directory.path().join("resources")).unwrap(),
+            kept
+        );
+    }
+
+    #[test]
+    fn hardware_cleanup_keeps_an_unconfirmed_removal_failed() {
+        let directory = tempfile::tempdir().unwrap();
+        let resources = format!("container removing {UID_LABEL}=a running\n");
+        let docker = fake_docker(directory.path(), &resources, "", "");
+        fs::write(directory.path().join("removing"), "removing\n").unwrap();
+        fs::write(directory.path().join("lose-observation"), "").unwrap();
+        assert!(live::remove_retained(&docker, &format!("label={UID_LABEL}=a"), true).is_err());
+        assert_eq!(
+            fs::read_to_string(directory.path().join("resources")).unwrap(),
+            resources
+        );
     }
 
     #[test]

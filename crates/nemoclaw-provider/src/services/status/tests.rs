@@ -18,6 +18,7 @@ fn observed(kind: &str) -> RuntimeObservation {
         id: "binding".into(),
         container_id: "container".into(),
         data_path: "/data".into(),
+        storage_migration: String::new(),
         running: true,
         started_at: "2026-09-14T00:00:00Z".into(),
     }

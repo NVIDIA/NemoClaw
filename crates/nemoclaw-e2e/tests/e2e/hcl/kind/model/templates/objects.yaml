@@ -48,7 +48,6 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: {{ .Values.modelNamespace }}
-{{- else if eq .Values.part "workloads" }}
 {{- range $sandbox, $volume := .Values.agentStorage }}
 ---
 # Approved caller-owned storage, separate from the gateway's managed storage.
@@ -65,6 +64,9 @@ spec:
   resources:
     requests:
       storage: 256Mi
+{{- end }}
+{{- else if eq .Values.part "workloads" }}
+{{- range $sandbox, $volume := .Values.agentStorage }}
 ---
 # Prepare the subpaths as the sandbox identity, never as root. The volume
 # root gets fsGroup access before this Job creates its private children.

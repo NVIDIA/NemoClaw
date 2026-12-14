@@ -10,7 +10,7 @@
 | Managed Ollama on DGX Spark | [OpenClaw and Hermes](ollama/dgx-spark/README.md) |
 | Managed vLLM on DGX Spark | [One or several agents and model services](vllm/dgx-spark/README.md) |
 | Managed vLLM on DGX Station | [Qwen and Nemotron configurations](vllm/dgx-station/README.md) |
-| Managed vLLM on RTX Spark through WSL2 | [Nemotron variants](vllm/rtx-spark-wsl2/README.md) |
+| Managed vLLM on RTX Spark through WSL2 | [Qwen3.6 35B-A3B variants](vllm/rtx-spark-wsl2/README.md) |
 | Remote AMD64 vLLM with a local Docker gateway | [Three OpenClaw sandboxes and a shared policy](vllm/remote/amd64/README.md) |
 
 ## OpenClaw with Hosted Inference

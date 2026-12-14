@@ -11,7 +11,6 @@ For a managed gateway and hosted inference, start with the [Docker example](../p
 | Configuration | Purpose and additional setup |
 |---|---|
 | [fabric-openclaw.yaml](fabric-openclaw.yaml) | OpenClaw with one model route |
-| [local.yaml](local.yaml) | OpenClaw using an existing local endpoint |
 | [openclaw.yaml](openclaw.yaml) | OpenClaw with explicit Docker image inspection, Responses API, and an output-token limit |
 | [fabric-hermes.yaml](fabric-hermes.yaml) | Hermes with one model route; select a model and context size that meet the [Hermes requirements](../../docs/agents-inference/inference.md#sizing-the-context-for-hermes) |
 | [fabric.yaml](fabric.yaml) | LangChain Deep Agents with one model route |

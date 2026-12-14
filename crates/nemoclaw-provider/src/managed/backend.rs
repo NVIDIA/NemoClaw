@@ -87,6 +87,7 @@ impl ManagedBackend {
                 };
                 observed.map(|observed| {
                     result.insert("running".into(), observed.running.to_string());
+                    result.insert("storage_migration".into(), observed.storage_migration);
                     observed.id
                 })
             }

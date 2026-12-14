@@ -1,0 +1,283 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# This status complements the native installer hash check; both must pass.
+# Candidate files are API data. No candidate checkout or candidate code executes.
+name: Security / Candidate Upgrade Admission
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_run:
+    workflows: [Security / Candidate Review Signal]
+    types: [completed]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  candidate-upgrade-admission:
+    if: ${{ github.repository == 'NVIDIA/NemoClaw' && ((github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'v0' && github.event.pull_request.head.repo.full_name == 'NVIDIA/NemoClaw') || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_review' && github.event.workflow_run.head_repository.full_name == 'NVIDIA/NemoClaw')) }}
+    concurrency:
+      group: candidate-upgrade-admission-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+      queue: max
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    outputs:
+      pr_number: ${{ steps.identity.outputs.pr_number }}
+      head_sha: ${{ steps.identity.outputs.head_sha }}
+      base_sha: ${{ steps.identity.outputs.base_sha }}
+      base_ref: ${{ steps.identity.outputs.base_ref }}
+    steps:
+      - name: Invalidate candidate upgrade admission
+        id: identity
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        with:
+          script: |
+            if (context.repo.owner !== "NVIDIA" || context.repo.repo !== "NemoClaw") throw new Error("Unexpected upgrade repository");
+            if (!["pull_request_target", "workflow_run"].includes(context.eventName)) throw new Error("Unexpected upgrade event");
+            const signal = context.payload.workflow_run;
+            const eventSha = context.eventName === "workflow_run" ? signal?.head_sha : context.payload.pull_request?.head?.sha;
+            if (typeof eventSha !== "string" || !/^[a-f0-9]{40}$/.test(eventSha)) throw new Error("Invalid upgrade event commit");
+            let number = context.payload.pull_request?.number;
+            if (context.eventName === "workflow_run") {
+              if (signal?.event !== "pull_request_review" || signal?.name !== "Security / Candidate Review Signal" ||
+                  signal?.head_repository?.full_name !== "NVIDIA/NemoClaw" ||
+                  typeof signal?.head_branch !== "string" || !signal.head_branch)
+                throw new Error("Invalid candidate review signal");
+              // Review-triggered runs can omit pull_requests. Resolve the current upstream PR;
+              // the signal only requests reevaluation and supplies no approval authority.
+              const { data: prs } = await github.rest.pulls.list({ ...context.repo,
+                head: context.repo.owner + ":" + signal.head_branch, state: "open", per_page: 2 });
+              if (!Array.isArray(prs) || prs.length > 2) throw new Error("Ambiguous candidate review signal");
+              if (prs.length > 1) {
+                // Bind invalidation to the ambiguous snapshot, never a successor SHA.
+                const sha = prs[0]?.head?.sha;
+                const numbers = new Set(prs.map(pr => pr?.number));
+                if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha) || numbers.size !== prs.length ||
+                    prs.some(pr => !Number.isSafeInteger(pr?.number) || pr.number <= 0 || pr.state !== "open" ||
+                      pr.head?.sha !== sha || pr.head?.ref !== signal.head_branch ||
+                      pr.head?.repo?.full_name !== "NVIDIA/NemoClaw"))
+                  throw new Error("Ambiguous candidate review signal snapshot");
+                if (sha !== eventSha) throw new Error("Candidate upgrade event commit changed");
+                const { data: branch } = await github.rest.repos.getBranch({ ...context.repo,
+                  branch: signal.head_branch });
+                const currentSha = branch.commit?.sha;
+                if (typeof currentSha !== "string" || !/^[a-f0-9]{40}$/.test(currentSha)) throw new Error("Invalid review branch commit");
+                if (currentSha !== sha) throw new Error("Ambiguous candidate review signal changed commit");
+                for (const item of prs) {
+                  const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: item.number });
+                  if (current.number !== item.number || current.state !== "open" ||
+                      current.head?.sha !== sha || current.head?.ref !== signal.head_branch ||
+                      current.head?.repo?.full_name !== "NVIDIA/NemoClaw")
+                    throw new Error("Ambiguous candidate review signal snapshot changed");
+                }
+                await github.rest.repos.createCommitStatus({
+                  ...context.repo, sha, context: "check-hash", state: "failure",
+                  description: "Review signal matches multiple open PRs",
+                  target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+                });
+                throw new Error("Ambiguous candidate review signal");
+              }
+              if (prs.length === 0) return;
+              number = prs[0].number;
+            }
+            if (!Number.isSafeInteger(number) || number <= 0) throw new Error("Invalid upgrade PR number");
+            const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+            if (pr.state !== "open" || pr.base.ref !== "v0") return;
+            if (context.eventName === "workflow_run" && pr.head.ref !== signal.head_branch) throw new Error("Candidate review branch changed");
+            if (pr.head.repo?.full_name !== "NVIDIA/NemoClaw" || pr.base.repo?.full_name !== "NVIDIA/NemoClaw" || !["main", "v0"].includes(pr.base.ref)) throw new Error("Unsupported upgrade PR identity");
+            if (!/^[a-f0-9]{40}$/.test(pr.head.sha) || !/^[a-f0-9]{40}$/.test(pr.base.sha)) throw new Error("Invalid upgrade commits");
+            // Every status write must remain inside this event commit's concurrency group.
+            if (pr.head.sha !== eventSha) throw new Error("Candidate upgrade event commit changed");
+            // The SHA queue gives this job ownership of its attempted invalidation.
+            try {
+              await github.rest.repos.createCommitStatus({
+                ...context.repo, sha: pr.head.sha, context: "check-hash", state: "pending",
+                description: "Candidate upgrade trust is being checked",
+                target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+              });
+              // Statuses are shared by SHA, including across different source branches.
+              async function uniqueCandidatePr(candidateSha, expectedNumber) {
+                const seen = new Set();
+                let match;
+                for (let page = 1; page <= 20; page++) {
+                  const { data: prs } = await github.rest.pulls.list({ ...context.repo,
+                    state: "open", sort: "created", direction: "asc", per_page: 100, page });
+                  if (!Array.isArray(prs) || prs.length > 100) throw new Error("Ambiguous candidate upgrade PR listing");
+                  for (const item of prs) {
+                    if (!Number.isSafeInteger(item?.number) || item.number <= 0 || seen.has(item.number) ||
+                        !["open", "closed"].includes(item.state) || typeof item.head?.sha !== "string" ||
+                        !/^[a-f0-9]{40}$/.test(item.head.sha)) throw new Error("Ambiguous candidate upgrade PR listing");
+                    seen.add(item.number);
+                    if (item.state === "open" && item.head.sha === candidateSha) {
+                      if (match !== undefined) return false;
+                      match = item.number;
+                    }
+                  }
+                  if (prs.length < 100) return match === expectedNumber;
+                }
+                throw new Error("Candidate upgrade PR listing exceeds safety limit");
+              }
+              let unique = false;
+              let discoveryError;
+              try {
+                unique = await uniqueCandidatePr(pr.head.sha, number);
+              } catch (error) {
+                discoveryError = error;
+              }
+              const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: number });
+              if (current.number !== number || current.state !== "open" || current.head?.sha !== pr.head.sha ||
+                  current.head?.ref !== pr.head.ref || current.base?.sha !== pr.base.sha ||
+                  current.base?.ref !== pr.base.ref || current.head?.repo?.full_name !== "NVIDIA/NemoClaw" ||
+                  current.base?.repo?.full_name !== "NVIDIA/NemoClaw")
+                throw new Error("Candidate upgrade PR changed during discovery");
+              if (!unique) {
+                if (discoveryError) throw discoveryError;
+                throw new Error("Ambiguous candidate upgrade PR");
+              }
+              core.setOutput("pr_number", String(number));
+              core.setOutput("head_sha", pr.head.sha);
+              core.setOutput("base_sha", pr.base.sha);
+              core.setOutput("base_ref", pr.base.ref);
+            } catch (error) {
+              await github.rest.repos.createCommitStatus({
+                ...context.repo, sha: eventSha, context: "check-hash", state: "failure",
+                description: "Candidate upgrade admission failed after invalidation",
+                target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+              });
+              throw error;
+            }
+      - name: Check out trusted admission code
+        if: ${{ steps.identity.outputs.head_sha != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ steps.identity.outputs.base_sha }}
+          persist-credentials: false
+      - name: Set up trusted admission runtime
+        if: ${{ steps.identity.outputs.head_sha != '' }}
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.22.1
+      - name: Recheck candidate upgrade admission
+        id: admission
+        if: ${{ steps.identity.outputs.head_sha != '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CANDIDATE_REPOSITORY: NVIDIA/NemoClaw
+          CANDIDATE_SHA: ${{ steps.identity.outputs.head_sha }}
+          UPGRADE_PR_NUMBER: ${{ steps.identity.outputs.pr_number }}
+          UPGRADE_BASE_SHA: ${{ steps.identity.outputs.base_sha }}
+          UPGRADE_BASE_REF: ${{ steps.identity.outputs.base_ref }}
+        run: node --no-warnings tools/e2e/candidate-openshell-version.mts
+      - name: Report current candidate upgrade admission
+        if: ${{ always() && steps.identity.outputs.head_sha != '' }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+        env:
+          UPGRADE_PR_NUMBER: ${{ steps.identity.outputs.pr_number }}
+          UPGRADE_CANDIDATE_SHA: ${{ steps.identity.outputs.head_sha }}
+          UPGRADE_BASE_SHA: ${{ steps.identity.outputs.base_sha }}
+          UPGRADE_BASE_REF: ${{ steps.identity.outputs.base_ref }}
+          UPGRADE_OUTCOME: ${{ steps.admission.outcome }}
+        with:
+          script: |
+            async function uniqueCandidatePr(candidateSha, expectedNumber) {
+              const seen = new Set();
+              let match;
+              for (let page = 1; page <= 20; page++) {
+                const { data: prs } = await github.rest.pulls.list({ ...context.repo,
+                  state: "open", sort: "created", direction: "asc", per_page: 100, page });
+                if (!Array.isArray(prs) || prs.length > 100) throw new Error("Ambiguous candidate upgrade PR listing");
+                for (const item of prs) {
+                  if (!Number.isSafeInteger(item?.number) || item.number <= 0 || seen.has(item.number) ||
+                      !["open", "closed"].includes(item.state) || typeof item.head?.sha !== "string" ||
+                      !/^[a-f0-9]{40}$/.test(item.head.sha)) throw new Error("Ambiguous candidate upgrade PR listing");
+                  seen.add(item.number);
+                  if (item.state === "open" && item.head.sha === candidateSha) {
+                    if (match !== undefined) return false;
+                    match = item.number;
+                  }
+                }
+                if (prs.length < 100) return match === expectedNumber;
+              }
+              throw new Error("Candidate upgrade PR listing exceeds safety limit");
+            }
+            let passed = false;
+            let admissionError;
+            try {
+              const unique = await uniqueCandidatePr(process.env.UPGRADE_CANDIDATE_SHA, Number(process.env.UPGRADE_PR_NUMBER));
+              const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: Number(process.env.UPGRADE_PR_NUMBER) });
+              const current = pr.state === "open" && pr.head.sha === process.env.UPGRADE_CANDIDATE_SHA && pr.base.sha === process.env.UPGRADE_BASE_SHA && pr.base.ref === process.env.UPGRADE_BASE_REF;
+              if (!current) throw new Error("Upgrade admission did not pass");
+              if (!unique) throw new Error("Ambiguous candidate upgrade PR");
+              if (process.env.UPGRADE_OUTCOME !== "success") throw new Error("Upgrade admission did not pass");
+              passed = true;
+            } catch (error) {
+              admissionError = error;
+            }
+            // Settle this queued job's pending status even if its PR departed or reads failed.
+            await github.rest.repos.createCommitStatus({
+              ...context.repo, sha: process.env.UPGRADE_CANDIDATE_SHA, context: "check-hash",
+              state: passed ? "success" : "failure",
+              description: passed ? "Current candidate upgrade admission passed" : "Upgrade admission failed or did not complete",
+              target_url: context.serverUrl + "/" + context.repo.owner + "/" + context.repo.repo + "/actions/runs/" + context.runId,
+            });
+            if (!passed) throw admissionError ?? new Error("Upgrade admission did not pass");
+
+  candidate-sdk-package:
+    needs: candidate-upgrade-admission
+    if: ${{ needs.candidate-upgrade-admission.outputs.head_sha != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: read
+    steps:
+      - name: Check out trusted SDK producer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: NVIDIA/NemoClaw
+          ref: ${{ needs.candidate-upgrade-admission.outputs.base_sha }}
+          persist-credentials: false
+      - name: Set up trusted package runtime
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: 24.22.1
+          registry-url: https://npm.pkg.github.com
+          scope: "@nvidia"
+      - name: Install reviewed npm
+        uses: ./.github/actions/setup-reviewed-npm
+      - name: Package a newly admitted SDK
+        id: package
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NODE_AUTH_TOKEN: ${{ github.token }}
+          UPGRADE_PR_NUMBER: ${{ needs.candidate-upgrade-admission.outputs.pr_number }}
+          CANDIDATE_SHA: ${{ needs.candidate-upgrade-admission.outputs.head_sha }}
+          UPGRADE_BASE_SHA: ${{ needs.candidate-upgrade-admission.outputs.base_sha }}
+          UPGRADE_BASE_REF: ${{ needs.candidate-upgrade-admission.outputs.base_ref }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { appendFileSync } from 'node:fs';
+          import { join } from 'node:path';
+          import { packageCandidateOpenShellSdkIfRequired } from './scripts/checks/package-openshell-sdk-for-pr.mts';
+          import { githubRequest } from './tools/e2e/base-image-publication.mts';
+          const identity = { prNumber: Number(process.env.UPGRADE_PR_NUMBER), candidateSha: process.env.CANDIDATE_SHA, baseSha: process.env.UPGRADE_BASE_SHA, baseRef: process.env.UPGRADE_BASE_REF };
+          if (!["main", "v0"].includes(identity.baseRef)) throw new Error("Admitted SDK base branch is required");
+          const result = await packageCandidateOpenShellSdkIfRequired(join(process.env.RUNNER_TEMP, 'candidate-sdk'), identity, path => githubRequest(path, process.env.GITHUB_TOKEN));
+          appendFileSync(process.env.GITHUB_OUTPUT, `required=${result.required}\n`);
+          if (result.required) appendFileSync(process.env.GITHUB_OUTPUT, `bundle_name=${result.bundleName}\nartifact_name=${result.artifactName}\n`);
+          NODE
+      - name: Upload the verified candidate SDK
+        if: steps.package.outputs.required == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ${{ steps.package.outputs.bundle_name }}
+          path: ${{ runner.temp }}/candidate-sdk/${{ steps.package.outputs.artifact_name }}
+          if-no-files-found: error
+          retention-days: 7

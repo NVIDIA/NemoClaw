@@ -21,7 +21,7 @@ cargo ci live-kind
 
 The runner builds OpenClaw, exports its metadata bundle, loads it by digest, and installs the pinned Agent Sandbox prerequisite.
 Meanwhile, the node pulls the pinned OpenShell gateway, supervisor, and sandbox images and the development issuer's image, so that no scenario's time includes those pulls.
-It then runs two [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
+It then runs three [HCL E2E scenarios](#hcl-e2e-scenarios), one after the other, each in new namespaces.
 The cases use caller-provisioned PVC subpaths for `/sandbox/artifacts`, `/sandbox/workspace`, and `/sandbox/.cache`; they do not qualify OpenShell's default workspace volume.
 The default volume can expose a world-writable `/sandbox` without sticky protection, which OpenClaw 2026.11.13 refuses even with `TMPDIR=/tmp` when Fabric keeps agent state beneath it.
 
@@ -51,7 +51,7 @@ Before its first apply, the `tests/e2e/hcl/kind` module releases a chart twice w
 - The deployment's namespace, which holds the registry's image pull Secret. For `kind-kubernetes-oidc`, it also has the UID-range annotations its test file supplies, as OpenShift prepares a project, and holds the CA of the existing issuer.
 - One PVC per sandbox, bearing OpenShell's approval labels for the deployment's workspace. A non-root Job creates private subdirectories as the sandbox's UID, after Kubernetes grants that identity access to the volume root through `fsGroup`. On OpenShift, admission assigns the Job's identity and group. The agent mounts only the prepared subdirectories, leaving the image's `/sandbox` permissions intact.
 - A stub model server in its own namespace: the pinned `nginx-unprivileged` image that the development issuer runs, behind a Service named `model` on port 8000. It answers every `POST /v1/chat/completions` with the same streamed chat completion. The inference profile names that Service by its cluster DNS name, without a key, as [Using a Model Server in the Cluster](../../docs/build-deploy/kubernetes.md#using-a-model-server-in-the-cluster) describes.
-- For `kind-kubernetes-oidc`, an existing OIDC issuer in its own namespace: the SDK's development issuer objects, without the NetworkPolicy that admits only a gateway in the issuer's namespace.
+- For `kind-kubernetes-oidc` and `kind-kubernetes-external`, an existing OIDC issuer in its own namespace: the SDK's development issuer objects, without the NetworkPolicy that admits only a gateway in the issuer's namespace.
 
 `hcl_live::issuer` creates the issuer's key material and one token for the case's audience, which is the deployment UID; OpenTofu cannot sign a token.
 The token stays in a private credentials file in the run's `work` directory, which the `cli` and `verifier` modules export as the case's `token.env` variable.
@@ -59,9 +59,18 @@ The gateway uses the `oidc` authentication profile, so the apply and the replies
 The chart's NodePort Service [publishes](../../docs/build-deploy/kubernetes.md#publishing-the-gateway-outside-the-cluster) the gateway at the kind node's address.
 NemoClaw's operations still reach the gateway through the SDK's port-forward; the probe instead dials the node's address with the gateway's client certificate and the token, as another client would, and checks that the gateway's certificate names it.
 Each agent must answer from its recorded runtime with the stub's reply, a plan must report no changes, and destroy must keep only the gateway's storage.
-The test runner then uninstalls both releases, which deletes their namespaces; it does not wait for Kubernetes to finish deleting them.
+The test runner then uninstalls the releases, which deletes their namespaces; it does not wait for Kubernetes to finish deleting them.
+
+The `kind-kubernetes-external` scenario deploys one agent to an external gateway: the pinned OpenShell chart, which the `kind` module releases a third time, in the deployment's namespace, after the issuer is ready, as the gateway's operator would install it.
+The chart's PKI job signs the gateway's certificate for the node's address, the gateway accepts the issuer's tokens and requires no client certificate, as OpenShell's Kubernetes guide sets it up, and the chart's NodePort Service publishes it with its metrics port unpublished.
+Its settings name the pull Secret and allow the agent's prepared storage.
+`hcl_live::gateway_ca` reads the CA from the chart's client Secret, as an operator would hand it to clients, and writes it to a private file, whose path goes to the credentials file for the document's `tls.ca` variable; the issuer's token goes to the one for its `credential` variable.
+NemoClaw has no cluster access in this case: apply, the reply, the plan, and destroy reach the gateway only through its endpoint, verifying its certificate with that CA and sending the token.
+Destroy must keep nothing, because the operator owns the gateway and its storage.
+
 `cargo ci live-kind` binds each case in `cases/` to the cluster's context, a fresh UID and namespace, and the image in the registry.
-A case whose NodePort Service publishes the gateway, as `kind-kubernetes-oidc`'s does, gets the node's address in its `expose.endpoint`; a case without `expose` names no endpoint.
+A case with an external gateway names no context, and the stub model's namespace names the deployment's.
+A case whose NodePort Service publishes the gateway, as `kind-kubernetes-oidc`'s does, or whose external gateway's does, gets the node's address in its endpoint; a managed case without `expose` names no endpoint.
 Its node port stays as the case sets it, in the range's lower band, which Kubernetes leaves for Services that name their port.
 It passes the kubeconfig as `TF_VAR_kubeconfig` and the registry's fixture login as `TF_VAR_pull_credentials`.
 The kind OIDC scenario checks that sandbox commands run as the range's first UID and can write, read, and delete files in all three mounted directories. This does not qualify OpenShift security context constraints, which kind does not enforce.
@@ -124,16 +133,15 @@ Run blocks call these modules:
 
 | Case | Runner | Checks |
 |---|---|---|
-| `docker-openclaw-nvidia` | CI / Bundle's `E2E HCL CASE` | OpenClaw on NVIDIA hosted inference; any reply. |
 | `docker-openclaw-v0-parity` | CI / Bundle's `E2E HCL CASE`, and Live / Brev | The [hosted parity](#hosted-nvidia-parity) OpenClaw document; `FOUR`. |
 | `docker-hermes-v0-parity` | CI / Bundle's `E2E HCL CASE` | The hosted parity Hermes document; `FOUR`. |
-| `docker-openclaw-vllm` | Live / HCL, NVIDIA GPU runner | OpenClaw on a [vLLM model](#generic-models) the deployment serves; any reply. |
-| `docker-openclaw-vllm-shared` | Live / HCL, NVIDIA GPU runner | Two OpenClaw agents sharing one vLLM model with bearer authentication; any reply from each. |
+| `docker-openclaw-vllm-shared` | Live / HCL, NVIDIA GPU runner | Two OpenClaw agents sharing one [vLLM model](#generic-models) with bearer authentication; any reply from each. |
 | `docker-openclaw-hermes-ollama` | Live / HCL, NVIDIA GPU runner | OpenClaw on NVIDIA hosted inference, `FOUR`; Hermes on a managed Ollama model, any reply. |
-| `docker-openclaw-hermes-interfaces` | `cargo ci live-docker` | OpenClaw's Control UI and Hermes's API server and dashboard through the reported forward and token, and OpenClaw's and Hermes's terminal UIs through `openshell sandbox exec --tty`, on a stub model that requires the run's key, with replies that name the skills each harness offers from its mounted volumes, Hermes's dashboard opening a skill as its volume holds it, and Hermes's browser chat answering a prompt through `/api/pty`; no token from a token file in the deployment's state or apply's output; OpenClaw, and a second Hermes agent's API server, answering through an `anthropic` provider, which sends the key in `x-api-key`; in OpenClaw's sandbox and the first Hermes sandbox, a writable workspace, skill volumes that are writable or read-only as mounted, and no model key in the environment; in OpenClaw's sandbox, a granted endpoint reached and an undeclared host refused. Then one change to the `claw` and `hermes` agents' instructions replaces both their sandboxes: each agent answers from its new runtime, `hermes-messages` keeps its binding, and each new sandbox keeps the caller's volumes and, for Hermes, its kept native home with the terminal UI's prompt ([Agent Interfaces](#agent-interfaces)). |
+| `docker-openclaw-hermes-interfaces` | `cargo ci live-docker` | OpenClaw's Control UI and Hermes's API server and dashboard through the reported forward and token, and OpenClaw's and Hermes's terminal UIs through `openshell sandbox exec --tty`, on a stub model that requires the run's key, with replies that name the skills each harness offers from its mounted volumes, Hermes's dashboard opening a skill as its volume holds it, and Hermes's browser chat answering a prompt through `/api/pty`; no token from a token file in the deployment's state or apply's output; OpenClaw, and a second Hermes agent's API server, answering through an `anthropic` provider, which sends the key in `x-api-key`; in OpenClaw's sandbox and the first Hermes sandbox, a writable workspace, writable skill volumes, and no model key in the environment; in OpenClaw's sandbox, a granted endpoint reached. Then one change to the `claw` and `hermes` agents' instructions replaces both their sandboxes: each agent answers from its new runtime, `hermes-messages` keeps its binding, and each new sandbox keeps the caller's volumes and, for Hermes, its kept native home with the terminal UI's prompt ([Agent Interfaces](#agent-interfaces)). |
 | `docker-dummy` | `cargo ci live-docker` | The [dummy agent](#dummy-agent-lifecycle); its configured reply before and after a redeploy that reuses the gateway's storage, a workspace file on a named volume that survives the destroy and redeploy, and sandbox requests that an external middleware allows, denies, fails on (blocked by the fail-closed binding), or, for an excluded destination, never sees. |
 | `kind-kubernetes-development` | `cargo ci live-kind` | One agent with the `kubernetes` target and the development authentication profile [on kind](#kubernetes-gateway-without-the-helm-cli), applied with no `PATH`; it answers with the stub's reply before and after a redeploy that reuses the gateway's storage, and its sandbox's explicit policy lets `python3` reach the stub's `/health` and refuses an undeclared in-cluster address. |
 | `kind-kubernetes-oidc` | `cargo ci live-kind` | Two agents [on kind](#kubernetes-gateway-without-the-helm-cli) in a namespace with OpenShift's UID range, from a private registry's image, behind a gateway that accepts an existing OIDC issuer's tokens and that the chart's NodePort Service publishes at the node's address; apply goes through the port-forward, and each agent answers the stub's reply through the published address. |
+| `kind-kubernetes-external` | `cargo ci live-kind` | One agent [on kind](#kubernetes-gateway-without-the-helm-cli) on an external gateway that the pinned chart installs with its own PKI, an existing OIDC issuer's tokens, and a NodePort Service at the node's address; NemoClaw reaches it only through the endpoint, the chart's CA, and the token, the agent answers the stub's reply, and destroy keeps nothing. |
 | `openshift-oidc` | By hand on OpenShift | The same two agents with the `openshift` target [on OpenShift](#openshift-gateway), whose `restricted-v2` constraint assigns the gateway its UID and `fsGroup`, behind the chart's pass-through Route; each answers with the stub's reply through the Route's host. |
 
 Every scenario checks the same successful path:
@@ -203,7 +211,17 @@ For a reviewer-requested extra case, dispatch CI / Bundle with `suite=hcl` on th
 Build, inference, and cleanup failures fail the run visibly. An offline runner leaves its hardware job queued. A queued PR revision that becomes draft, closes, or is superseded cannot deploy when it reaches a runner; copying the newer head also cancels the superseded revision's automatic run.
 
 Colorunner must prepare Ubuntu 24.04 ARM64, the intended GPU (GB300 for Station or GB10 for Spark), Docker/Buildx, NVIDIA Container Toolkit, container GPU access, and the containerd image store. CI does not provision the host or manage its lease.
-Before Spark dispatch, complete the capacity checks in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934): record the SSA owner, admitted lease window, limits and recovery procedure; verify host identity and GPU access; and qualify the persistent runner with a manual smoke on its unique label. Keep the exact smoke commit, runner ID and run URL. Smoke runs `true` and proves job delivery only; capacity, inference and cleanup need their own evidence.
+Before Spark dispatch, complete the capacity checks in [#13934](https://github.com/NVIDIA/NemoClaw/issues/13934): record the SSA owner, admitted lease window, limits and recovery procedure; verify host identity and GPU access; and qualify the persistent runner with a manual smoke on its unique label. Keep the exact smoke commit, runner ID and run URL. The smoke confirms job delivery; capacity, inference, and cleanup need their own evidence.
+
+On controller-managed GB300 (`gb300-`), DGX Spark (`gb10-`), and RTX Spark
+(`rtx-spark-`) runners, the connectivity workflow also checks Linux ARM64
+identity and invokes the C compiler, make, jq, Python, Docker, and Buildx from
+the Actions job environment. GB300 and DGX Spark require native Linux; RTX Spark
+requires a WSL2 kernel. The shared checks apply to unique-label and shared-label
+dispatches, install nothing, and fail the job when identity or a required host
+tool is unavailable. Rust/Cargo and protoc belong to the repository's existing
+CI setup and are not required before that setup runs. GPU execution requires
+separate evidence.
 
 The shared HCL workflow downloads CI / Bundle's Linux ARM64 bundle, test executable, and images on the selected host, or pulls a v1 commit's pushed images when no image input changed since, and binds its existing GTC example to them, a fresh UID, state, and nonoverlapping subnet:
 
@@ -255,9 +273,9 @@ unchanged. The workflow does not configure host storage. Hosts without the
 helper keep the original acquisition path. The cache survives image replacement
 on an intact host, but does not provide cross-host persistence.
 
-RTX Spark is the separate ARM64 Windows/WSL target. Its existing Nemotron
+RTX Spark is the separate ARM64 Windows/WSL target. Its Qwen3.6
 [example](../../examples/platforms/docker/vllm/rtx-spark-wsl2/openclaw-windows-wsl2-rtx-spark.yaml)
-uses the same `super` service and cache protocol. Install the trusted helper
+uses the `qwen` service and keeps the original acquisition path rather than the `super`/Nemotron cache helper. When cache reuse is extended to RTX Spark, install the trusted helper
 inside its owned Linux guest with its Docker daemon. Automated rollout depends
 on authenticated Windows/WSL preparation and an RTX Spark E2E lane, neither of
 which this workflow enables. Track these prerequisites in
@@ -390,8 +408,8 @@ Qualification transfers the inference credential through a private temporary fil
 
 ## Generic Models
 
-The `docker-openclaw-vllm` [HCL E2E scenario](#hcl-e2e-scenarios) deploys a vLLM model service on the `Live / HCL` NVIDIA GPU runner.
-The agent must reply from the local model, and destroy must retain only gateway storage and the model cache volume.
+The `docker-openclaw-vllm-shared` [HCL E2E scenario](#hcl-e2e-scenarios) deploys a vLLM model service with bearer authentication on the `Live / HCL` NVIDIA GPU runner, and two OpenClaw agents that share it.
+Each agent must reply from the local model, and destroy must retain only gateway storage, the model cache volume, and the service's credential storage.
 The vLLM runtime's supervisor, memory guard, and storage reuse have their own tests; see [Run integration tests](integration-tests.md).
 
 Retained gateway storage includes its network, so a different deployment on the same host needs a different subnet.
@@ -484,17 +502,17 @@ The same module opens Hermes's terminal UI with the command apply reports for it
 It waits for the status line's `ready`, which Hermes shows once the agent has started, types a prompt that holds the stub's `tui` marker, and expects the stub's reply naming `notes` and `tui`, which shows that the reply answers this prompt; the command must exit 0 after Ctrl-D.
 Fabric's CI covers the attach helper's refusals, its file modes, and turns over the backend's JSON-RPC (`tests/adapters/test_hermes_terminal.py` and `tests/adapters/test_hermes_interfaces.py` at the pinned revision); [NVIDIA/NeMo-Fabric#656](https://github.com/NVIDIA/NeMo-Fabric/issues/656) tracks the terminal interface's stability criteria.
 The report holds those results and the exit status; the screen output and the token stay in `work`.
-Then the `tests/e2e/hcl/command` module runs three commands in each of the `claw` and `hermes` sandboxes: one writes a marker file in `/sandbox/workspace`, the workspace that the SDK's Fabric configuration sets, and reads it back as the agent image's user, UID 10001; one lists the environment, which must include the variable that the sandbox reads the model registration's key from, `NEMOCLAW_INFERENCE_MODEL_..._KEY`, but not the run's model key; and one creates a file in each of the sandbox's skill volumes, which every volume must accept except OpenClaw's read-only review skill, which must refuse it with `EROFS`.
-Two more commands in OpenClaw's sandbox check its network policy with `python3`, which the images have instead of curl.
+Then the `tests/e2e/hcl/command` module runs three commands in each of the `claw` and `hermes` sandboxes: one writes a marker file in `/sandbox/workspace`, the workspace that the SDK's Fabric configuration sets, and reads it back as the agent image's user, UID 10001; one lists the environment, which must include the variable that the sandbox reads the model registration's key from, `NEMOCLAW_INFERENCE_MODEL_..._KEY`, but not the run's model key; and one creates a file in each of the sandbox's writable skill volumes, which each must accept.
+One more command in OpenClaw's sandbox checks its network policy with `python3`, which the images have instead of curl.
 Each sandbox's managed inference grant already gives the image's executables, `python3` among them, the model's `/v1/**` paths, so only OpenClaw's document also grants `python3` the stub's `/health`.
 A request there must get the stub's 401, which shows that it reached the stub; without the grant, OpenShell's proxy answers 403.
-A connection to the managed gateway, at the gateway network's second address and its endpoint's port, must fail with `EACCES`, OpenShell's refusal: no grant names that host, and the sandbox's OpenShell proxy, which runs on the host network, can reach it.
-The stub's reply does not establish inference; `docker-openclaw-nvidia` covers hosted inference.
+The stub's reply does not establish inference; `docker-openclaw-v0-parity` covers hosted inference.
 
-Rejected interfaces, refused tokens, and a killed interface process are not checked live; these tests cover them:
+Rejected interfaces, refused tokens, a killed interface process, refused connections, and refused writes are not checked live; these tests cover them:
 
 - The SDK's `crates/nemoclaw-sdk/tests/fabric_compatibility.rs`, such as `planning_rejects_interfaces_and_fields_the_adapter_does_not_declare` and `a_rejected_interface_value_is_not_echoed`, covers interfaces and settings an adapter doesn't declare or its schema refuses.
 - NeMo Fabric's `tests/adapters/test_hermes_interfaces.py`, at the pinned revision: `test_hermes_serves_api_and_dashboard_with_the_configured_model` checks that Hermes's API server refuses a request without its token with 401, `test_terminal_backend_authentication_and_cleanup` that the terminal backend refuses a wrong token, and `test_sdk_invocation_preserves_native_runtime_health` that the runtime stays healthy after Hermes's API server process is killed.
+- The SDK's `multiple_providers::a_sandbox_attaches_the_union_of_selected_providers_with_bound_credentials` checks that a sandbox's policy holds one rule for each inference provider its agent uses and no other, and `compile::sandboxes_pass_driver_configuration_through` that a sandbox's driver configuration, with a read-only mount, reaches OpenShell unchanged. OpenShell refuses a connection that no rule allows, and Docker refuses a write to a read-only mount.
 
 Hermes and OpenClaw own their token checks, such as `/api/pty`'s 4401, so NemoClaw doesn't test them again.
 OpenClaw's Control UI chat is not checked live either: NemoClaw has no client for OpenClaw's Gateway protocol, and [NVIDIA/NeMo-Fabric#655](https://github.com/NVIDIA/NeMo-Fabric/issues/655) runs OpenClaw's native interface tests, Control UI chat among them, in Fabric's CI.

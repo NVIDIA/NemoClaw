@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# One agent on an external gateway in a kind cluster: the pinned OpenShell
+# chart, which the kind module installs as the gateway's operator would. The
+# chart's own PKI signs the gateway's certificate, the gateway accepts tokens
+# from an existing OIDC issuer, and the chart's NodePort Service publishes it
+# at its endpoint. NemoClaw manages no gateway and has no cluster access: it
+# dials the endpoint, verifies the gateway's certificate with the chart's CA,
+# and sends the issuer's token, as it would to a production gateway. The
+# sandbox runs in the gateway's namespace, which the stub model's namespace
+# names, with its image from a private registry through the pull Secret the
+# gateway's settings name, and with storage the platform prepared. cargo ci
+# live-kind gives each run a fresh identity, which is also the token
+# audience, namespace, registry, and agent image, and replaces the
+# endpoint's host with the node's address. The node port stays: it is in the
+# range's lower band, which Kubernetes leaves for Services that name their
+# port, and differs from kind-kubernetes-oidc's.
+apiVersion: nemoclaw.nvidia.com/v1alpha1
+kind: NemoClawConfig
+metadata:
+  name: hcl-kind-external
+  uid: 3f6d2b8e-1c4a-4e7f-9b2d-5a8c0e1f7d36
+spec:
+  gateway:
+    management: external
+    target:
+      kubernetes: {}
+    endpoint: https://192.0.2.1:30081
+    credential:
+      env: NEMOCLAW_TEST_OIDC_TOKEN
+    # The chart's CA, without a client certificate: the gateway authenticates
+    # clients by their tokens.
+    tls:
+      ca:
+        env: NEMOCLAW_TEST_GATEWAY_CA
+  inferenceProviders:
+    stub:
+      provider: openai
+      endpoint: http://model.nc-hcl-kind-model.svc.cluster.local:8000/v1
+  inferences:
+    chat:
+      routes:
+        - name: primary
+          providerRef: stub
+          overrides:
+            model: fixture-model
+            maxTokens: 2048
+  sandboxes:
+    assistant:
+      image:
+        ref: nc-registry:5000/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000
+        metadata:
+          env: NEMOCLAW_TEST_AGENT_METADATA
+      # The platform prepares private subdirectories; never mount the PVC root.
+      driverConfig:
+        kubernetes:
+          volumes:
+            - name: agent-data
+              persistent_volume_claim:
+                claim_name: assistant-data
+                read_only: false
+          containers:
+            agent:
+              volume_mounts:
+                - name: agent-data
+                  mount_path: /sandbox/artifacts
+                  sub_path: artifacts
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/workspace
+                  sub_path: workspace
+                  read_only: false
+                - name: agent-data
+                  mount_path: /sandbox/.cache
+                  sub_path: cache
+                  read_only: false
+      network:
+        tier: isolated
+      harness:
+        kind: nvidia.fabric.openclaw
+      agent:
+        name: main
+        inferenceRef: chat
