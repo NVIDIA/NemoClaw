@@ -544,7 +544,7 @@ Set the referenced variable on the applying host through your secret-management 
 NemoClaw registers the search API as an [`openshell_api`](../reference/provider.md#api-credentials) credential: a workspace-scoped provider profile and credential-bearing provider in OpenShell.
 The sandbox receives a placeholder, `BRAVE_API_KEY` or `TAVILY_API_KEY` even when the host reference has another name, and OpenShell substitutes the real key for authorized requests to the search API.
 Set `sandboxEnv` when the harness reads the key under another name.
-Hermes's Brave plugin, for example, reads `BRAVE_SEARCH_API_KEY`:
+Hermes's Brave plugin reads only `BRAVE_SEARCH_API_KEY`, so a Hermes agent searches with Brave only when the definition sets it:
 
 ```yaml
     search:
@@ -561,6 +561,7 @@ Apply registers a new value behind an unchanged reference and replaces the sandb
 Follow [credential retirement](../security/security.md#credentials-and-authentication) when replacing or revoking the key.
 
 The profile admits only the search requests the harness's executables make: Brave's `GET /res/v1/web/search`, or Tavily's `POST /search` and `POST /extract`.
+The grant follows the executable, not the tool: any process that runs one of the harness's executables, such as a script run with the Hermes image's Python, can send an admitted request with the key.
 Inference provider and `api` integration names can't use the reserved `brave-search` or `tavily-search` registration prefixes.
 Unused definitions create no resources or credentials.
 
@@ -570,6 +571,44 @@ NemoClaw doesn't install search plugins or configure harness-native search.
 OpenClaw's Brave and Tavily plugins can't be configured through Fabric's OpenClaw adapter ([#13361](https://github.com/NVIDIA/NemoClaw/issues/13361)).
 The [managed search tests](../../crates/nemoclaw-sdk/tests/web_search.rs) cover profile selection, grants, credentials, and authored scope.
 Native tool behavior, account quota, and live search results require separate qualification ([#12641](https://github.com/NVIDIA/NemoClaw/issues/12641)).
+
+### Verifying a Search
+
+Apply sends no search request, so a successful apply does not show that the agent can search.
+After apply, send a prompt that asks for a search, as [Running One Agent Request](#running-one-agent-request) describes.
+`web_search` is Hermes's search tool:
+
+```sh
+(umask 077; set -C; printf '%s\n' '"Use the web_search tool to find the Brave Search API documentation. Reply with the URL from the search result."' |
+  nemoclaw osh -- sandbox exec -n SANDBOX --no-tty -- fabric-agent-ctl invoke --agent NAME --runtime-id ID --input - > search.json)
+```
+
+Each search can incur charges with the search provider, and an agent can search several times for one prompt.
+Then read the sandbox's network decisions for the search host:
+
+```sh
+nemoclaw osh -- logs SANDBOX --source sandbox -n 200 | grep 'api.search.brave.com'
+```
+
+A Brave search that the harness sent with the gateway-held key appears as an allowed request under the search registration's policy:
+
+```output
+[1797232882.265] [sandbox] [OCSF ] [ocsf] HTTP:GET [INFO] ALLOWED GET https://api.search.brave.com/res/v1/web/search [policy:_provider_brave_search_8ff3a02278e7_d8fb77e5c8c7 engine:l7] [http_event_kind:decision request_sequence:1]
+```
+
+OpenShell denies and logs other uses of the key.
+A request with another path or method appears as `DENIED` with `not permitted by policy`, and a connection from an executable outside the harness appears as `NET:OPEN [MED] DENIED` with `transparent_tcp_policy_denied`.
+Sandbox logs can contain prompts and responses; review them before sharing.
+
+If no line names `api.search.brave.com`, the harness did not call Brave.
+Check which variable the sandbox received:
+
+```sh
+nemoclaw osh -- sandbox exec -n SANDBOX --no-tty -- env | cut -d= -f1 | grep BRAVE
+```
+
+A Hermes sandbox needs `BRAVE_SEARCH_API_KEY`.
+With only `BRAVE_API_KEY`, Hermes tries its other web search backends, and the sandbox's network policy can deny them.
 
 ## Pi Model Selection
 

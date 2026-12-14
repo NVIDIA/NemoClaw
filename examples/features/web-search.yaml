@@ -28,6 +28,9 @@ spec:
       provider: brave
       credential:
         env: BRAVE_API_KEY
+      # Hermes's Brave plugin reads the key from this variable; without it,
+      # Hermes doesn't select Brave.
+      sandboxEnv: BRAVE_SEARCH_API_KEY
   sandboxes:
     researcher:
       image:
