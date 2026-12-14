@@ -13,7 +13,7 @@ NemoClaw v0.0.148 improves OpenClaw and Hermes backup and upgrade recovery, fixe
   A later registry save writes the converted receipt and matching digest to disk; reading the registry does not modify stored receipts on its own.
   Malformed, noncanonical, digest-mismatched, or otherwise unsupported stored profiles remain rejected.
   Related change: [PR #15200](https://github.com/NVIDIA/NemoClaw/pull/15200).
-- Rebuilding or upgrading a legacy OpenClaw sandbox configured with `nvidia-prod` and no native NVIDIA provider attachment now stops before backup or deletion and directs you to onboard a new sandbox and transfer reviewed workspace files manually.
+- Rebuilding or upgrading a legacy OpenClaw sandbox configured with `nvidia-prod` and no native NVIDIA provider attachment now stops before the rebuild's own backup or deletion (an installer-driven upgrade can already have created its pre-upgrade backup) and directs you to onboard a new sandbox and transfer reviewed workspace files manually.
   Retained-backup recovery refusals explain when Docker runtime-ownership evidence is missing or inconsistent and name the preserved backup directory.
   Related change: [PR #15182](https://github.com/NVIDIA/NemoClaw/pull/15182).
 - Managed-image OpenClaw upgrades and rebuilds stage the one-shot backup-quiesce marker before releasing the managed startup hold.
