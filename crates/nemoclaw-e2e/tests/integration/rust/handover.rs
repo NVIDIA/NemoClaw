@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Handing a CLI deployment over to an OpenTofu project: plain OpenTofu plans
 //! no changes in the project, every operation refuses the old state
-//! directory, and the README's teardown removes the workloads. A handover
-//! while a creation is pending is refused.
+//! directory, which keeps its copy of the state, and the README's teardown
+//! removes the workloads. A handover while a creation is pending is refused.
 
 use nemoclaw_e2e::openshell::Fixture;
 use nemoclaw_sdk::{CancellationToken, Deployment, config::Document};
@@ -74,13 +74,11 @@ async fn a_handed_over_deployment_plans_no_changes_under_plain_opentofu_and_tear
         "{:?}",
         written.files.keys()
     );
-    assert!(
-        project.join("terraform.tfstate").is_file(),
-        "the state didn't move"
-    );
-    assert!(
-        !state.join("terraform.tfstate").exists(),
-        "the state stayed in the old directory"
+    let kept = fs::read(state.join("terraform.tfstate")).expect("the old directory lost its state");
+    assert_eq!(
+        fs::read(project.join("terraform.tfstate")).unwrap(),
+        kept,
+        "the project's state isn't a copy of the deployment's"
     );
 
     let refusal = deployment
@@ -197,6 +195,6 @@ async fn a_handover_is_refused_while_a_creation_is_pending() {
     assert_eq!(
         fs::read(state.join("terraform.tfstate")).unwrap(),
         saved,
-        "moved the state"
+        "changed the state"
     );
 }

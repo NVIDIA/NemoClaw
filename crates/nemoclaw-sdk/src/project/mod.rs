@@ -45,12 +45,6 @@ pub enum ProjectError {
     /// A handover's output directory exists and has files, so the handover
     /// stopped before it recorded the project.
     HandoverNotEmpty(PathBuf),
-    /// The project already has an OpenTofu state, `project`, that isn't a
-    /// copy of the deployment's, `state`, so a handover kept both.
-    StateConflict {
-        project: PathBuf,
-        state: PathBuf,
-    },
     Io {
         path: PathBuf,
         error: std::io::Error,
@@ -79,12 +73,6 @@ impl std::fmt::Display for ProjectError {
                 formatter,
                 "{} already has files, so nothing was handed over and NemoClaw still manages the deployment; hand it over to a new or empty directory",
                 path.display()
-            ),
-            Self::StateConflict { project, state } => write!(
-                formatter,
-                "{} already exists and isn't a copy of the deployment's OpenTofu state, so the handover kept it and {} with its backup; if the project's file is the deployment's state, changed since by OpenTofu, delete the state directory's copy and its backup; otherwise move the project's file away and hand the deployment over again",
-                project.display(),
-                state.display()
             ),
             Self::Io { path, error } => {
                 write!(formatter, "cannot write {}: {error}", path.display())

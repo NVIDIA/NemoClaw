@@ -22,7 +22,7 @@ Each command takes the following input and has the following result:
 | `nemoclaw apply FILE` | YAML path or `-` for stdin | Text result. Computes a checked plan and applies it. |
 | `nemoclaw export` | Retained state, without YAML | Observed YAML after configuration and ownership checks. |
 | `nemoclaw compile FILE --output DIR` | YAML path or `-` for stdin | A new OpenTofu project in HCL, written once to `DIR`, which must be new or empty. Reads no state and no target. |
-| `nemoclaw handover --output DIR` | Retained state, without YAML | The deployment's OpenTofu project in HCL, written once to `DIR`, which must be new or empty, with the deployment's OpenTofu state moved there. Every command then refuses the state directory. |
+| `nemoclaw handover --output DIR` | Retained state, without YAML | The deployment's OpenTofu project in HCL, written once to `DIR`, which must be new or empty, with a copy of the deployment's OpenTofu state. Every command then refuses the state directory. |
 | `nemoclaw destroy` | Retained state, without YAML | Text result. Removes owned workloads under the retention rules. |
 | `nemoclaw openshell [--] ARGS` (alias `osh`) | Retained state and any referenced TLS files | Runs the bundle's pinned OpenShell CLI against the saved gateway and workspace. Supports gateways with no authentication, mTLS, or OIDC. |
 
@@ -140,20 +140,18 @@ Loopback service ports must be free across deployments on that engine.
 ### Handing a Deployment Over to HCL
 
 `nemoclaw handover --output DIR` hands an existing deployment over, once, to an OpenTofu project that your team owns.
-It writes the project as `compile` does, from the deployment's saved configuration and ownership generations, and moves the deployment's OpenTofu state to `DIR/terraform.tfstate` under the same resource addresses, so OpenTofu manages the running resources instead of creating new ones.
+It writes the project as `compile` does, from the deployment's saved configuration and ownership generations, and copies the deployment's OpenTofu state to `DIR/terraform.tfstate` under the same resource addresses, so OpenTofu manages the running resources instead of creating new ones.
 `DIR` must be new or empty.
 
-The command refuses, without writing a project or moving the state, while an apply or a destroy is unfinished, after a destroy, or when the OpenTofu state doesn't hold the resource bindings that the saved configuration declares.
+The command refuses, without writing a project or copying the state, while an apply or a destroy is unfinished, after a destroy, or when the OpenTofu state doesn't hold the resource bindings that the saved configuration declares.
 It refuses the gateways that `compile` refuses.
 
-The handover records the project in the state directory once the project's files are written.
+The handover records the project in the state directory once the project's files and the copy of the state are written.
 If it stops before then, NemoClaw still manages the deployment; `DIR` can hold some of the files, so hand the deployment over again to a new or empty directory.
 Once the project is recorded, every command refuses the state directory and names the project, so the CLI and OpenTofu never manage the same resources.
 
-The handover then writes `DIR/terraform.tfstate` without replacing an existing file, and deletes the state directory's `terraform.tfstate` and its backup only after `DIR/terraform.tfstate` holds the same bytes.
-If it stops before that, commands report the handover as unfinished; run `nemoclaw handover --output DIR` again with the same state directory and `DIR` to finish it.
-If `DIR/terraform.tfstate` is anything else, such as another state or an empty file, the handover keeps both files and stops; if the project's file is the deployment's state, changed since by OpenTofu, delete the state directory's copy and its backup, and otherwise move the project's file away and hand the deployment over again.
-Afterwards, the state directory keeps the saved configuration but no OpenTofu state.
+The handover deletes nothing: the state directory keeps its copy of the OpenTofu state, which NemoClaw no longer uses.
+Delete the state directory once `tofu plan` in `DIR` reports no changes.
 
 ## Credential Resolution
 

@@ -4,10 +4,11 @@
 //! Handing a deployment over to an OpenTofu project in HCL, once. The project
 //! is the one `nemoclaw compile` writes, with the deployment's ownership
 //! generations, so the resource addresses and identities it declares are the
-//! ones the OpenTofu state binds. Recording the project in the intent record
-//! is the commit point: from then on every operation refuses this state
-//! directory, and the state moves to the project. A handover that stops in
-//! between finishes when it runs again with the same project.
+//! ones the OpenTofu state binds. The state is copied into the project, and
+//! recording the project in the intent record is the commit point: from then
+//! on every operation refuses this state directory, which keeps its copy
+//! until the user deletes it. Nothing is deleted, so a handover that stops
+//! before the commit point leaves the deployment with NemoClaw.
 
 use super::{Deployment, export};
 use crate::{
@@ -20,10 +21,8 @@ use std::{
     path::Path,
 };
 
-/// The OpenTofu state, and the backup of its previous version that OpenTofu
-/// keeps beside it.
+/// The OpenTofu state.
 const STATE: &str = "terraform.tfstate";
-const BACKUP: &str = "terraform.tfstate.backup";
 
 const REFUSALS: export::Refusals = export::Refusals {
     unsettled: "replacement cleanup is unfinished; apply again before handing the deployment over",
@@ -36,15 +35,15 @@ impl Deployment {
     /// Hand the deployment over, once, to a new OpenTofu project in HCL in
     /// `output`, which must be new or empty. The project is written from the
     /// saved configuration and ownership generations, and the deployment's
-    /// OpenTofu state moves to its `terraform.tfstate` under the same resource
-    /// addresses. Every operation then refuses this state directory and names
-    /// the project.
+    /// OpenTofu state is copied to its `terraform.tfstate` under the same
+    /// resource addresses. Every operation then refuses this state directory
+    /// and names the project; the directory keeps its copy of the state.
     ///
     /// Refused while an apply or a destroy is unfinished, after a destroy,
-    /// and when the state's bindings don't match the saved configuration.
-    /// Running it again with the same `output` finishes a handover that
-    /// stopped before the state moved; the returned project then has no
-    /// files, because they were written before.
+    /// after a handover, and when the state's bindings don't match the saved
+    /// configuration. A handover that stops before it records the project
+    /// leaves the deployment with NemoClaw, to hand over again to a new or
+    /// empty directory.
     pub async fn hand_over(
         &self,
         output: &Path,
@@ -55,16 +54,9 @@ impl Deployment {
             path: output.into(),
             error,
         })?;
-        let mut record = store.read()?.ok_or(Error::Conflict(
+        let mut record = store.load()?.ok_or(Error::Conflict(
             "no saved deployment configuration; apply a configuration before handing it over",
         ))?;
-        if let Some(owner) = record.handed_over() {
-            if owner != project {
-                return Err(store.handed_over_to(owner)?.into());
-            }
-            move_state(&store.directory, &project)?;
-            return Ok(Project::default());
-        }
         if record.pending() {
             return Err(Error::Conflict(
                 "cannot hand over while apply is unfinished; run apply again with the same configuration and state directory",
@@ -121,53 +113,38 @@ impl Deployment {
             cancel,
         )
         .await?;
+        copy_state(&store.directory, &project)?;
         // The commit point: from here on, the project owns the deployment.
         record.hand_over(&project);
         store.save(&record)?;
-        move_state(&store.directory, &project)?;
         Ok(written)
     }
 }
 
-/// Move the OpenTofu state from `state` to `project`. The state stays
-/// opaque: it is published to the project without replacing anything there,
-/// and the state directory's copy and its backup are deleted only once the
-/// project's `terraform.tfstate` is a regular file with the same bytes. Any
-/// other file there may be the only other copy of some state, so both sides
-/// stay as they are and the handover stops. The backup goes first: a stop
-/// before the state goes leaves the handover unfinished, so it runs again.
-fn move_state(state: &Path, project: &Path) -> Result<(), ProjectError> {
-    let io = |path: &Path| {
-        let path = path.to_path_buf();
-        move |error| ProjectError::Io { path, error }
-    };
+/// Copy the OpenTofu state from `state` to `project`, opaque. Anything
+/// already in its place in the project may be another state, so it stays as
+/// it is, and the deployment stays with NemoClaw.
+fn copy_state(state: &Path, project: &Path) -> Result<(), ProjectError> {
     let source = state.join(STATE);
-    let bytes = match fs::read(&source) {
-        Ok(bytes) => bytes,
-        // The state moved before.
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(io(&source)(error)),
-    };
+    let bytes = fs::read(&source).map_err(|error| ProjectError::Io {
+        path: source,
+        error,
+    })?;
     let target = project.join(STATE);
-    publish(&target, &bytes).map_err(io(&target))?;
-    if !holds(&target, &bytes).map_err(io(&target))? {
-        return Err(ProjectError::StateConflict {
-            project: target,
-            state: source,
-        });
-    }
-    for name in [BACKUP, STATE] {
-        let path = state.join(name);
-        match fs::remove_file(&path) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(io(&path)(error)),
-            _ => {}
+    match publish(&target, &bytes) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            Err(ProjectError::HandoverNotEmpty(project.into()))
         }
+        Err(error) => Err(ProjectError::Io {
+            path: target,
+            error,
+        }),
     }
-    Ok(())
 }
 
-/// Create `target` with `bytes` in one step, readable only by its owner,
-/// unless something is already there, which stays as it is.
+/// Create `target` with `bytes` in one step, readable only by its owner.
+/// Anything already there stays as it is, and is an `AlreadyExists` error.
 fn publish(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let directory = target.parent().unwrap_or(Path::new("."));
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
@@ -181,21 +158,15 @@ fn publish(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.as_file().sync_all()?;
     match file.persist_noclobber(target) {
         Ok(_) => {}
-        // Platforms report an existing target differently; compare it instead.
-        Err(_) if fs::symlink_metadata(target).is_ok() => return Ok(()),
+        // Platforms report an existing target differently.
+        Err(_) if fs::symlink_metadata(target).is_ok() => {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
         Err(error) => return Err(error.error),
     }
     #[cfg(unix)]
     fs::File::open(directory)?.sync_all()?;
     Ok(())
-}
-
-/// Whether `target` is a regular file that holds exactly `bytes`.
-fn holds(target: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-    if !fs::symlink_metadata(target)?.is_file() {
-        return Ok(false);
-    }
-    Ok(fs::read(target)? == bytes)
 }
 
 #[cfg(test)]
@@ -268,117 +239,40 @@ mod tests {
         }
     }
 
-    /// A handover that stopped after it named the project finishes when it
-    /// runs again with that project: the state and its backup leave the old
-    /// directory, which then refuses as handed over.
-    #[tokio::test]
-    async fn handing_over_again_finishes_moving_the_state() {
-        let bundle = super::super::tests::guard_bundle();
-        let state = tempfile::tempdir().unwrap();
-        let project = tempfile::tempdir().unwrap();
-        let mut record = Record::new(document()).unwrap();
-        record.hand_over(project.path());
-        Store::open(state.path()).unwrap().save(&record).unwrap();
-        fs::write(state.path().join("terraform.tfstate"), STATE).unwrap();
-        fs::write(state.path().join("terraform.tfstate.backup"), "{}").unwrap();
-        let deployment = Deployment::new(state.path(), bundle.path());
-        let cancel = CancellationToken::new();
-        deployment.hand_over(project.path(), &cancel).await.unwrap();
-        assert_eq!(
-            fs::read_to_string(project.path().join("terraform.tfstate")).unwrap(),
-            STATE,
-            "the project holds the deployment's state"
-        );
-        for name in ["terraform.tfstate", "terraform.tfstate.backup"] {
-            assert!(
-                !state.path().join(name).exists(),
-                "{name} stayed in the old directory"
-            );
-        }
-        let message = deployment
-            .export(&cancel)
-            .await
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
-        assert!(message.contains("handed over"), "{message:?}");
-    }
-
-    /// Finishing a handover deletes the state directory's state and backup
-    /// only when the project's `terraform.tfstate` is a regular file with the
-    /// same bytes. Any other file there may hold the only other copy, so the
-    /// retry fails, keeps both sides as they were, and names the project.
-    #[tokio::test]
-    async fn finishing_a_handover_keeps_both_states_unless_the_project_holds_the_same_bytes() {
-        let bundle = super::super::tests::guard_bundle();
+    /// Copying the state never replaces what the project already has in its
+    /// place, which may be another state: the copy is refused, says NemoClaw
+    /// still manages the deployment, and both sides stay as they were.
+    #[test]
+    fn copying_the_state_never_replaces_anything_in_the_project() {
         let other = r#"{"version":4,"serial":8,"lineage":"another"}"#;
         for destination in ["empty file", "directory", "other state"] {
             let state = tempfile::tempdir().unwrap();
             let project = tempfile::tempdir().unwrap();
-            let mut record = Record::new(document()).unwrap();
-            record.hand_over(project.path());
-            Store::open(state.path()).unwrap().save(&record).unwrap();
             fs::write(state.path().join("terraform.tfstate"), STATE).unwrap();
-            fs::write(state.path().join("terraform.tfstate.backup"), "{}").unwrap();
             let target = project.path().join("terraform.tfstate");
             match destination {
                 "empty file" => fs::write(&target, "").unwrap(),
                 "directory" => fs::create_dir(&target).unwrap(),
                 _ => fs::write(&target, other).unwrap(),
             }
-            let message = Deployment::new(state.path(), bundle.path())
-                .hand_over(project.path(), &CancellationToken::new())
-                .await
-                .map(|_| String::new())
-                .unwrap_or_else(|error| error.to_string());
+            let message = super::copy_state(state.path(), project.path())
+                .err()
+                .map(|error| error.to_string())
+                .unwrap_or_default();
             assert!(
-                message.contains(&project.path().display().to_string()),
+                message.contains("NemoClaw still manages the deployment"),
                 "{destination}: {message:?}"
             );
             assert_eq!(
-                fs::read_to_string(state.path().join("terraform.tfstate")).ok(),
-                Some(STATE.into()),
-                "{destination}: the state directory lost its state"
-            );
-            assert_eq!(
-                fs::read_to_string(state.path().join("terraform.tfstate.backup")).ok(),
-                Some("{}".into()),
-                "{destination}: the state directory lost its backup"
+                fs::read_to_string(state.path().join("terraform.tfstate")).unwrap(),
+                STATE,
+                "{destination}: changed the deployment's state"
             );
             match destination {
                 "empty file" => assert_eq!(fs::read_to_string(&target).unwrap(), ""),
                 "directory" => assert!(target.is_dir()),
                 _ => assert_eq!(fs::read_to_string(&target).unwrap(), other),
             }
-        }
-    }
-
-    /// A retry after the state reached the project, but before the state
-    /// directory's copies were deleted, finishes the handover.
-    #[tokio::test]
-    async fn finishing_a_handover_with_the_same_state_in_the_project_completes_it() {
-        let bundle = super::super::tests::guard_bundle();
-        let state = tempfile::tempdir().unwrap();
-        let project = tempfile::tempdir().unwrap();
-        let mut record = Record::new(document()).unwrap();
-        record.hand_over(project.path());
-        Store::open(state.path()).unwrap().save(&record).unwrap();
-        fs::write(state.path().join("terraform.tfstate"), STATE).unwrap();
-        fs::write(state.path().join("terraform.tfstate.backup"), "{}").unwrap();
-        fs::write(project.path().join("terraform.tfstate"), STATE).unwrap();
-        Deployment::new(state.path(), bundle.path())
-            .hand_over(project.path(), &CancellationToken::new())
-            .await
-            .unwrap();
-        assert_eq!(
-            fs::read_to_string(project.path().join("terraform.tfstate")).unwrap(),
-            STATE
-        );
-        for name in ["terraform.tfstate", "terraform.tfstate.backup"] {
-            assert!(
-                !state.path().join(name).exists(),
-                "{name} stayed in the old directory"
-            );
         }
     }
 
@@ -416,11 +310,11 @@ mod tests {
         );
     }
 
-    /// A deployment has one owner, so a handed-over deployment refuses a
-    /// second project, names the first, and, while the state hasn't moved
-    /// there, says the handover is unfinished.
+    /// A deployment has one owner, so a handed-over deployment refuses
+    /// another handover, to a second project or to the same one: the refusal
+    /// names the project, and nothing is written or copied.
     #[tokio::test]
-    async fn a_handed_over_deployment_refuses_another_project() {
+    async fn a_handed_over_deployment_refuses_another_handover() {
         let bundle = super::super::tests::guard_bundle();
         let state = tempfile::tempdir().unwrap();
         let first = tempfile::tempdir().unwrap();
@@ -430,26 +324,34 @@ mod tests {
         fs::write(state.path().join("terraform.tfstate"), STATE).unwrap();
         let scratch = tempfile::tempdir().unwrap();
         let second = scratch.path().join("second");
-        let message = Deployment::new(state.path(), bundle.path())
-            .hand_over(&second, &CancellationToken::new())
-            .await
-            .map(|_| String::new())
-            .unwrap_or_else(|error| error.to_string());
-        assert!(
-            message.contains(&first.path().display().to_string()),
-            "{message:?}"
-        );
-        assert!(message.contains("unfinished"), "{message:?}");
+        for output in [second.as_path(), first.path()] {
+            let message = Deployment::new(state.path(), bundle.path())
+                .hand_over(output, &CancellationToken::new())
+                .await
+                .map(|_| String::new())
+                .unwrap_or_else(|error| error.to_string());
+            assert!(
+                message.contains("handed over")
+                    && message.contains(&first.path().display().to_string()),
+                "{}: {message:?}",
+                output.display()
+            );
+        }
         assert!(!second.exists(), "wrote a second project");
+        assert!(
+            !first.path().join("terraform.tfstate").exists(),
+            "copied the state again"
+        );
         assert_eq!(
             fs::read_to_string(state.path().join("terraform.tfstate")).unwrap(),
             STATE,
-            "moved the state to a second project"
+            "changed the state directory's state"
         );
     }
 
     /// Every operation reads the state directory's record, so each refuses a
-    /// handed-over directory, names the project, and changes nothing.
+    /// handed-over directory, which keeps its copy of the state, names the
+    /// project, and changes nothing.
     #[tokio::test]
     async fn operations_refuse_a_handed_over_state_directory_and_name_the_project() {
         let bundle = super::super::tests::guard_bundle();
@@ -458,6 +360,7 @@ mod tests {
         let mut record = Record::new(document()).unwrap();
         record.hand_over(project.path());
         Store::open(state.path()).unwrap().save(&record).unwrap();
+        fs::write(state.path().join("terraform.tfstate"), STATE).unwrap();
         let intent = fs::read(state.path().join("intent.json")).unwrap();
         let deployment = Deployment::new(state.path(), bundle.path());
         let cancel = CancellationToken::new();
@@ -485,34 +388,9 @@ mod tests {
             );
         }
         assert_eq!(fs::read(state.path().join("intent.json")).unwrap(), intent);
-    }
-
-    /// A handover that stopped before the state moved leaves the state in
-    /// the old directory, so the refusal says the handover is unfinished.
-    #[tokio::test]
-    async fn an_unfinished_handover_is_refused_with_its_project() {
-        let bundle = super::super::tests::guard_bundle();
-        let state = tempfile::tempdir().unwrap();
-        let project = tempfile::tempdir().unwrap();
-        let mut record = Record::new(document()).unwrap();
-        record.hand_over(project.path());
-        Store::open(state.path()).unwrap().save(&record).unwrap();
-        fs::write(state.path().join("terraform.tfstate"), r#"{"version":4}"#).unwrap();
-        let deployment = Deployment::new(state.path(), bundle.path());
-        let message = deployment
-            .export(&CancellationToken::new())
-            .await
-            .map(|_| String::new())
-            .unwrap_or_else(|error| error.to_string());
-        assert!(
-            message.contains("unfinished")
-                && message.contains(&project.path().display().to_string()),
-            "{message:?}"
-        );
         assert_eq!(
             fs::read_to_string(state.path().join("terraform.tfstate")).unwrap(),
-            r#"{"version":4}"#,
-            "the refusal moves no state"
+            STATE
         );
     }
 }

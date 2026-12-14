@@ -207,24 +207,14 @@ fn compiled(output: &std::path::Path, files: &[String]) -> String {
     )
 }
 
-/// What `handover` wrote and moved, and that the state directory is no
-/// longer the deployment's. A rerun that only finished moving the state
-/// wrote no files.
+/// What `handover` wrote and copied, and that the state directory is no
+/// longer the deployment's.
 fn handed_over(output: &std::path::Path, files: &[String], context: &RenderContext) -> String {
     let directory = terminal_text(&output.display().to_string());
     let state = terminal_text(&context.state_dir.display().to_string());
-    let moved = if files.is_empty() {
-        format!(
-            "Finished handing the deployment over: moved its OpenTofu state to {directory}/terraform.tfstate.\n"
-        )
-    } else {
-        format!(
-            "Handed the deployment over to an OpenTofu project in {directory}: wrote {}, and moved the deployment's OpenTofu state to terraform.tfstate.\n",
-            files.join(", ")
-        )
-    };
     format!(
-        "{moved}NemoClaw no longer operates on {state}; run OpenTofu in {directory}. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n"
+        "Handed the deployment over to an OpenTofu project in {directory}: wrote {}, and copied the deployment's OpenTofu state to terraform.tfstate.\nNemoClaw no longer operates on {state}; run OpenTofu in {directory}, and delete {state} once OpenTofu plans no changes there. {directory}/README.md says how to install the providers, which credentials to set, and how to tear it down.\n",
+        files.join(", ")
     )
 }
 

@@ -21,8 +21,8 @@ pub(crate) enum CommandResult {
         output: std::path::PathBuf,
         files: Vec<String>,
     },
-    /// The project directory `handover` moved the deployment's state to, and
-    /// the files it wrote there; none when it only finished moving the state.
+    /// The project directory `handover` wrote, with the deployment's state
+    /// copied there, and the files it wrote.
     HandedOver {
         output: std::path::PathBuf,
         files: Vec<String>,

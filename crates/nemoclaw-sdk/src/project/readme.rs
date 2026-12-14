@@ -15,7 +15,7 @@ pub(crate) enum Origin<'a> {
     /// `nemoclaw compile`, from the document's file as the command named it.
     Compiled { source: &'a str },
     /// `nemoclaw handover`, from the deployment in a state directory, whose
-    /// OpenTofu state moved into the project.
+    /// OpenTofu state was copied into the project.
     HandedOver { state: &'a std::path::Path },
 }
 
@@ -68,7 +68,7 @@ pub(crate) fn readme(
             about.version
         ),
         Origin::HandedOver { state } => format!(
-            "`nemoclaw handover` wrote this OpenTofu project from the deployment in `{}` with NemoClaw {}, and moved the deployment's OpenTofu state to `terraform.tfstate`.\n",
+            "`nemoclaw handover` wrote this OpenTofu project from the deployment in `{}` with NemoClaw {}, and copied the deployment's OpenTofu state to `terraform.tfstate`.\n",
             state.display(),
             about.version
         ),

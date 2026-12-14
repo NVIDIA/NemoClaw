@@ -22,13 +22,6 @@ pub enum Error {
         .project.display()
     )]
     HandedOver { project: std::path::PathBuf },
-    /// A handover stopped after it named the project and before the
-    /// deployment's OpenTofu state moved there.
-    #[error(
-        "handing this deployment over to the OpenTofu project in {} is unfinished, and its OpenTofu state is still in this state directory; hand it over again to the same project to move the state there",
-        .project.display()
-    )]
-    HandoverUnfinished { project: std::path::PathBuf },
     #[error("{0}")]
     Conflict(&'static str),
     #[error(
