@@ -631,15 +631,7 @@ describe("PR merge conflict fixer", () => {
     );
     expect(run).toHaveBeenCalledWith(
       "openshell",
-      [
-        "inference",
-        "set",
-        "--provider",
-        "terra",
-        "--model",
-        "nvidia/nemotron-3-ultra-550b-a55b",
-        "--no-verify",
-      ],
+      ["inference", "set", "--provider", "terra", "--model", "openai/gpt-5.6-terra", "--no-verify"],
       expect.anything(),
     );
     expect(vi.mocked(tools.start)).toHaveBeenCalledWith(
@@ -721,7 +713,7 @@ describe("PR merge conflict fixer", () => {
         "/sandbox/repo",
         "PI_CODING_AGENT_DIR=/sandbox/pi-config",
         "--model",
-        "nvidia/nemotron-3-ultra-550b-a55b",
+        "openai/gpt-5.6-terra",
         "--no-context-files",
         "--no-skills",
         "--offline",
@@ -795,7 +787,7 @@ describe("PR merge conflict fixer", () => {
       api: "openai-completions",
       apiKey: "unused",
       baseUrl: "https://inference.local/v1",
-      models: [{ id: "nvidia/nemotron-3-ultra-550b-a55b" }],
+      models: [{ id: "openai/gpt-5.6-terra" }],
     });
     expect(resolverPrompt()).toContain("Stage every resolved conflict with Git.");
   });

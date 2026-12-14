@@ -157,7 +157,7 @@ describe("PR review advisor specialist prompts", () => {
     const expected = ADVISOR_SPECIALISTS.map(({ interest, label }) => ({
       interest,
       label,
-      model: "nvidia/nemotron-3-ultra-550b-a55b",
+      model: "openai/gpt-5.6-terra",
       artifact_dir: `pr-review-specialist-${interest}`,
       artifact_name: `pr-review-specialist-${interest}`,
     }));

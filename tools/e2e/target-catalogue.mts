@@ -539,7 +539,7 @@ export const E2E_TARGET_CATALOGUE: readonly E2eCatalogueTarget[] = [
     environment: {
       ...nonInteractive,
       NEMOCLAW_E2E_INFERENCE_MODE: "public-nvidia",
-      NEMOCLAW_MODEL: "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      NEMOCLAW_MODEL: "nvidia/nemotron-3-ultra-550b-a55b",
       OPENSHELL_GATEWAY: "nemoclaw",
     },
   }),

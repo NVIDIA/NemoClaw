@@ -22,7 +22,7 @@ import {
 import { type ConflictMatrixEntry, parseConflictMatrixEntry } from "./discover.mts";
 import { ConflictFixerError, prepareMerge, samePaths } from "./merge.mts";
 
-export const RESOLVER_MODEL_ID = "nvidia/nemotron-3-ultra-550b-a55b";
+export const RESOLVER_MODEL_ID = "openai/gpt-5.6-terra";
 
 const PI_COMMAND = [
   "/usr/bin/node",
