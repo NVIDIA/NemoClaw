@@ -393,14 +393,14 @@ jobs:
       - name: Install OpenShell
         id: install-openshell
         run: |
-          env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY \
+          env -u GITHUB_TOKEN -u GH_TOKEN -u PR_REVIEW_ADVISOR_API_KEY -u OPENROUTER_API_KEY \
             NEMOCLAW_NON_INTERACTIVE=1 \
             bash "$ADVISOR_DIR/scripts/install-openshell.sh"
 
       - name: Run advisor specialist lifecycle
         id: specialist-analysis
         env:
-          OPENAI_API_KEY: ${{ secrets.PR_REVIEW_ADVISOR_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: node --no-warnings "$ADVISOR_DIR/tools/pr-review-advisor/specialist-lifecycle.mts" analysis
 
       - name: Preserve specialist failure status
