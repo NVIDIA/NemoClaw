@@ -235,7 +235,7 @@ fn a_configuration_failure_lists_each_error_with_its_place() {
     let config = directory.path().join("input.yaml");
     // API-key auth whose provider has no credential, and a second sandbox
     // whose route names a provider that doesn't exist.
-    let text = include_str!("../../../examples/agents/local.yaml").replace(
+    let text = include_str!("../../../examples/agents/fabric-openclaw.yaml").replace(
         "        name: main\n",
         "        name: main\n        auth:\n          method: api-key\n",
     );

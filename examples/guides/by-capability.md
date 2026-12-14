@@ -27,10 +27,19 @@ Use the linked configuration's family README and the [shared run procedure](../R
 
 ## Inference Routing
 
-- [inference-tuning.yaml](../features/inference-tuning.yaml)
+- [openclaw.yaml](../agents/openclaw.yaml)
 - [inline-inference.yaml](../features/inline-inference.yaml)
 - [multiple-models.yaml](../features/multiple-models.yaml)
 - [multiple-providers.yaml](../features/multiple-providers.yaml)
+
+## MCP Servers and Plugins
+
+- [mcp.yaml](../features/mcp.yaml)
+- [plugins.yaml](../features/plugins.yaml)
+
+## Multi-Tenant Deployments
+
+- [multi-tenancy/deployment.yaml](../platforms/kubernetes/multi-tenancy/deployment.yaml)
 
 ## Policies and Multiple Sandboxes
 
@@ -38,6 +47,14 @@ Use the linked configuration's family README and the [shared run procedure](../R
 - [multiple-sandboxes.yaml](../features/multiple-sandboxes.yaml)
 - [shared-model.yaml](../platforms/docker/vllm/dgx-spark/shared-model.yaml)
 - [shared-model.yaml](../platforms/docker/vllm/dgx-station/shared-model.yaml)
+
+## Production Gateway
+
+- [platforms/kubernetes/external-gateway/README.md](../platforms/kubernetes/external-gateway/README.md)
+- [external-gateway/pod-disruption-budget.yaml](../platforms/kubernetes/external-gateway/pod-disruption-budget.yaml)
+- [external-gateway/pod-monitor.yaml](../platforms/kubernetes/external-gateway/pod-monitor.yaml)
+- [external-gateway/values-openshift.yaml](../platforms/kubernetes/external-gateway/values-openshift.yaml)
+- [external-gateway/values.yaml](../platforms/kubernetes/external-gateway/values.yaml)
 
 ## Storage and Placement
 

@@ -82,6 +82,13 @@ impl ProviderPreset {
         provider_profile(self)
     }
 
+    /// The provider kind and fixed endpoint of a vendor preset. Compatible
+    /// presets carry only a placeholder endpoint, so they have none.
+    pub fn vendor_endpoint(self) -> Option<(InferenceProviderKind, &'static str)> {
+        let profile = self.profile();
+        (!profile.custom_endpoint).then_some((profile.kind, profile.endpoint))
+    }
+
     /// Page where a user gets an API key for this preset, if the provider has one.
     pub fn key_url(self) -> Option<&'static str> {
         self.profile().key_url

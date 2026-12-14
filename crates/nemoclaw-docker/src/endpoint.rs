@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use nemoclaw_backend::ConfigError;
 
+/// Docker's default Unix socket engine endpoint.
+pub const DEFAULT_ENGINE: &str = "unix:///var/run/docker.sock";
+
 /// Validate an engine address without opening a platform-specific transport.
 pub fn validate_engine_endpoint(endpoint: &str) -> Result<(), ConfigError> {
     if endpoint.starts_with("ssh://") {

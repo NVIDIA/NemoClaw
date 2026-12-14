@@ -126,7 +126,7 @@ fn apply_and_destroy_send_one_record_and_plan_and_export_none() {
             continue;
         };
         assert_eq!(records.len(), 1, "{args:?}");
-        assert_eq!(records[0]["eventSchemaVer"], "5.0");
+        assert_eq!(records[0]["eventSchemaVer"], "5.1");
         let record = records[0]["events"][0]["parameters"].clone();
         assert_eq!(record["operation"], operation);
         assert_eq!(record["outcome"], "failed");

@@ -7,8 +7,6 @@
 # Each rule matches an exact advisory, package name, and version so newer
 # advisories on the same package remain blocking. Reassess before expiry.
 ignore:
-  # Python 3.14.10 inherited from official python:3.14 base image (#15045, expires 2026-12-10)
-  - { vulnerability: CVE-2026-119170, package: { name: "python", version: "3.14.10" } }
   # tar 7.5.22 bundled in Node 26.14.0 npm across hermes, openclaw, pi (#15045, expires 2026-12-10)
   - { vulnerability: GHSA-25mm-r35j-6hgm, package: { name: "tar", version: "7.5.22" } }
   - { vulnerability: GHSA-3wwj-8j6r-q339, package: { name: "tar", version: "7.5.22" } }
@@ -29,8 +27,14 @@ ignore:
   - { vulnerability: GHSA-rgjp-p5j7-w36x, package: { name: "tar", version: "7.5.22" } }
   - { vulnerability: GHSA-wpwg-r92p-fjjh, package: { name: "tar", version: "7.5.22" } }
   - { vulnerability: GHSA-xm6h-2993-3ch9, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-343g-5v7x-x325, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-5qxq-cgm8-6j7r, package: { name: "tar", version: "7.5.22" } }
+  - { vulnerability: GHSA-9239-v992-p74f, package: { name: "tar", version: "7.5.22" } }
   # OpenClaw 2026.11.13 /app npm bundle dependencies (#15045, expires 2026-12-10)
   - { vulnerability: GHSA-ghv9-86vm-4v8m, package: { name: "cross-spawn", version: "7.0.6" } }
+  - { vulnerability: GHSA-m6qr-m48x-3xhh, package: { name: "cross-spawn", version: "7.0.6" } }
+  - { vulnerability: GHSA-w3gc-668g-rf8f, package: { name: "cross-spawn", version: "7.0.6" } }
+  - { vulnerability: GHSA-hrxw-jjj6-2g2j, package: { name: "dompurify", version: "3.4.17" } }
   - { vulnerability: GHSA-4528-x5fx-h6hg, package: { name: "joi", version: "18.2.9" } }
   - { vulnerability: GHSA-2m5v-pch6-74hx, package: { name: "undici", version: "6.29.0" } }
   - { vulnerability: GHSA-qrxm-fqhp-jwvm, package: { name: "undici", version: "6.29.0" } }
@@ -59,6 +63,10 @@ ignore:
   - { vulnerability: GHSA-rgjp-p5j7-w36x, package: { name: "tar", version: "7.5.24" } }
   - { vulnerability: GHSA-wpwg-r92p-fjjh, package: { name: "tar", version: "7.5.24" } }
   - { vulnerability: GHSA-xm6h-2993-3ch9, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-343g-5v7x-x325, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-5qxq-cgm8-6j7r, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-9239-v992-p74f, package: { name: "tar", version: "7.5.24" } }
+  - { vulnerability: GHSA-w3gc-668g-rf8f, package: { name: "cross-spawn", version: "7.1.0" } }
   - { vulnerability: GHSA-mrhx-c7xc-m3w5, package: { name: "zod", version: "3.25.76" } }
   # Ollama 0.40.18 Go dependency (#15045, expires 2026-12-10)
   - { vulnerability: GO-2026-6860, package: { name: "golang.org/x/net", version: "v0.61.0" } }

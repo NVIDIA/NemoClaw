@@ -1,25 +1,9 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+pub use nemoclaw_openshell::profile::InferenceApi;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-/// Wire API used by the agent through OpenShell; no protocol conversion is implied.
-pub enum InferenceApi {
-    OpenaiCompletions,
-    OpenaiResponses,
-    AnthropicMessages,
-}
-impl InferenceApi {
-    /// Generic protocol default when no explicit API is authored.
-    pub fn for_provider(provider: InferenceProviderKind) -> Self {
-        match provider {
-            InferenceProviderKind::Anthropic => Self::AnthropicMessages,
-            InferenceProviderKind::Openai => Self::OpenaiCompletions,
-        }
-    }
-}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 /// Optional public model limits; planning checks bundled adapter field support.

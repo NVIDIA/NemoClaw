@@ -321,7 +321,7 @@ For the rest of the cluster procedure, refer to [Kubernetes deployment](kubernet
 
 ### Agent Image Contents
 
-Agent images share a Python 3.14.10 base without pip.
+Agent images share a Python 3.14.11 base without pip.
 Only OpenClaw, Hermes, and Pi add Node.js 26.14.0 LTS: OpenClaw's CLI and the Pi adapter run on it, and Hermes's browser tool and `npx`-launched MCP servers require it.
 Image qualification checks that interpreter against every Python adapter's declared version range in the pinned Fabric source.
 
@@ -406,7 +406,7 @@ A model that needs preparation tools or patches uses an image that its recipe's 
 Refer to [inline recipes](../agents-inference/recipes.md).
 
 The llama.cpp image is llama.cpp's CUDA 13.5 server image with the supervisor added.
-Its CUDA 13.5, like the vLLM image's CUDA 13.0, needs NVIDIA driver 580 or newer.
+Its CUDA 13.5, like the vLLM image's CUDA 13.2, needs NVIDIA driver 580 or newer.
 
 ## Retained Sources and Compatibility
 

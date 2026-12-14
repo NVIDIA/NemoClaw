@@ -57,12 +57,19 @@ struct Scenario {
     /// Whether a document it applies has a managed gateway on the fixture
     /// engine, which test files name by the fixed Unix socket's Docker alias.
     engine_socket: bool,
+    /// The `authorization` header the gateway requires, when a document it
+    /// applies names an external gateway's credential.
+    bearer: Option<String>,
 }
 
 /// What a prepared module needs from the scenarios that apply it.
 struct Prepared {
     credentials: Vec<String>,
     image_metadata: Vec<String>,
+    /// The external gateway's TLS variables, with the fixture files they name.
+    gateway_files: Vec<(String, PathBuf)>,
+    /// The variable holding the external gateway's token.
+    gateway_credential: Option<String>,
     engine_socket: bool,
     /// A document `nemoclaw compile` writes, with the graph the scenario
     /// applies and the providers it required before test adaptation.
@@ -349,6 +356,8 @@ fn prepare(
             return Prepared {
                 credentials: Vec::new(),
                 image_metadata,
+                gateway_files: Vec::new(),
+                gateway_credential: None,
                 engine_socket: false,
                 rendered: None,
             };
@@ -364,10 +373,23 @@ fn prepare(
             sandbox.image.ref_ = fixture_image.to_owned();
         }
     }
+    // An external gateway's TLS variables name the fixture's files; its
+    // token stays a fixture credential, which must not leak.
+    let gateway_files = fixtures.gateway_files(&document);
+    let gateway_credential = document
+        .spec
+        .gateway
+        .credential()
+        .map(|credential| credential.env.clone());
     let credentials = document
         .credential_names()
         .into_iter()
-        .filter(|credential| !image_metadata.iter().any(|variable| variable == credential))
+        .filter(|credential| {
+            !image_metadata.iter().any(|variable| variable == credential)
+                && !gateway_files
+                    .iter()
+                    .any(|(variable, _)| variable == credential)
+        })
         .map(str::to_owned)
         .collect();
     let engine_socket = document
@@ -400,6 +422,8 @@ fn prepare(
     Prepared {
         credentials,
         image_metadata,
+        gateway_files,
+        gateway_credential,
         engine_socket,
         rendered,
     }
@@ -454,6 +478,7 @@ async fn run_shard(shard: usize) {
                 environment: BTreeMap::new(),
                 credentials: BTreeMap::new(),
                 engine_socket: false,
+                bearer: None,
             };
             for module in references(&text) {
                 let prepared = prepared
@@ -469,6 +494,24 @@ async fn run_shard(shard: usize) {
                     scenario
                         .environment
                         .insert(variable.clone(), metadata.display().to_string());
+                }
+                for (variable, path) in &prepared.gateway_files {
+                    scenario
+                        .environment
+                        .insert(variable.clone(), path.display().to_string());
+                }
+                // The fixture gateway holds one expected token per scenario.
+                if let Some(variable) = &prepared.gateway_credential {
+                    let bearer = format!("Bearer {}", fixture_credential(variable));
+                    assert!(
+                        scenario
+                            .bearer
+                            .as_ref()
+                            .is_none_or(|other| *other == bearer),
+                        "{}: its documents name different gateway credentials",
+                        scenario.name
+                    );
+                    scenario.bearer = Some(bearer);
                 }
             }
             // An authored example reads the credentials its test file names.
@@ -573,7 +616,7 @@ async fn run_shard(shard: usize) {
             record(&name, "not run under Terraform");
             continue;
         }
-        fixtures.reset(scenario.credentials.clone());
+        fixtures.reset(scenario.credentials.clone(), scenario.bearer.clone());
         let mut environment = base.clone();
         environment.extend(scenario.environment.clone());
         // OpenTofu matches the filter against its own platform path, which

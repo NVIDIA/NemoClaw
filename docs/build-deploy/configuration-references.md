@@ -194,7 +194,7 @@ No single active configuration exercises every schema branch:
 | Alternative | Example or guide | Why separate |
 |---|---|---|
 | Inline provider or integration | [Inline provider](../../examples/features/inline-inference.yaml), [inline integration](../agents-inference/agents.md#web-search) | A consumer can't both inline and reference the same definition |
-| Managed Ollama or an existing endpoint | [Managed Ollama](../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml), [external endpoint](../../examples/features/inference-tuning.yaml) | Each provider selects one service connection; see the [Ollama deployment limits](../agents-inference/inference.md#combining-local-and-hosted-providers) |
+| Managed Ollama or an existing endpoint | [Managed Ollama](../../examples/platforms/docker/ollama/dgx-spark/managed-ollama.yaml), [external endpoint](../../examples/agents/openclaw.yaml) | Each provider selects one service connection; see the [Ollama deployment limits](../agents-inference/inference.md#combining-local-and-hosted-providers) |
 | Existing Ollama through an authenticated proxy | [Proxy guide](../agents-inference/inference.md#using-external-ollama-through-a-managed-proxy) | Alternative provider mode to managed vLLM |
 | Hermes provider authentication or Relay tracing | [Authentication](../../examples/features/hermes-auth.yaml), [Relay](../agents-inference/agents.md#hermes-relay-tracing) | The full-featured example selects OpenClaw |
 | Pi model extensions | [Pi example](../../examples/agents/fabric-pi.yaml) | Pi needs a context window for a model it doesn't ship |

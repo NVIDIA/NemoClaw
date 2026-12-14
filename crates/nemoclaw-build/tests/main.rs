@@ -24,6 +24,7 @@ mod dependency_sources;
 mod diagnostics;
 #[path = "docs.rs"]
 mod docs;
+mod example_guides;
 #[path = "fabric_cache.rs"]
 mod fabric_cache;
 #[cfg(feature = "sdk")]

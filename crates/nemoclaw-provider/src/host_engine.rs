@@ -4,8 +4,7 @@
 //! read of its API. It never runs a collector or a probe container.
 use crate::provider::ConfiguredBackend;
 use async_trait::async_trait;
-use nemoclaw_discovery::observe_host;
-use nemoclaw_sdk::discovery::ObservationStatus;
+use nemoclaw_discovery::{ObservationStatus, observe_host};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tf_provider::{

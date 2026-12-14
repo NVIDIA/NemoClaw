@@ -4,13 +4,10 @@
 //! Advertised model catalogs, not inference probes or sandbox reachability.
 //! Protocols: <https://platform.openai.com/docs/api-reference/models/list> and
 //! <https://platform.claude.com/docs/en/api/models/list>.
-use crate::{
-    Secrets,
-    config::InferenceApi,
-    discovery::ObservationStatus,
-    inference_discovery::{AuthenticationStatus, EndpointObservation, EndpointRequest},
-};
+use crate::inference::{AuthenticationStatus, EndpointObservation, EndpointRequest};
 use futures_util::StreamExt;
+use nemoclaw_backend::{ObservationStatus, Secrets};
+use nemoclaw_openshell::profile::InferenceApi;
 use std::{collections::BTreeSet, time::Duration};
 
 const MAX_BYTES: usize = 2 * 1024 * 1024;
@@ -33,6 +30,7 @@ pub async fn observe_endpoint(
         Err(_) => EndpointObservation::unknown("inference catalog observation timed out"),
     }
 }
+
 fn models_url(request: &EndpointRequest) -> Result<url::Url, ()> {
     let mut url = url::Url::parse(&request.endpoint).map_err(|_| ())?;
     let base = url.path().trim_end_matches('/');
@@ -47,6 +45,7 @@ fn models_url(request: &EndpointRequest) -> Result<url::Url, ()> {
     }
     Ok(url)
 }
+
 fn model_request(
     client: &reqwest::Client,
     url: url::Url,
@@ -65,7 +64,7 @@ fn model_request(
                 request
             }
         }
-        _ => {
+        InferenceApi::OpenaiCompletions | InferenceApi::OpenaiResponses => {
             if let Some(secret) = secret {
                 request.bearer_auth(secret)
             } else {
@@ -74,6 +73,7 @@ fn model_request(
         }
     }
 }
+
 /// Whether a request failed because the server presented a certificate the
 /// system trust store does not accept. TLS errors arrive inside nested I/O
 /// errors, whose `source` skips the error each one wraps.
@@ -241,6 +241,7 @@ async fn read_catalog(request: &EndpointRequest, secrets: &dyn Secrets) -> Endpo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nemoclaw_backend::EnvironmentSecrets;
 
     /// A server whose certificate no system trust store holds. It only needs
     /// to present the certificate; the client rejects it during the handshake.
@@ -281,7 +282,7 @@ mod tests {
             api: InferenceApi::OpenaiCompletions,
             credential_env: None,
         };
-        let observed = observe_endpoint(&request, &crate::EnvironmentSecrets).await;
+        let observed = observe_endpoint(&request, &EnvironmentSecrets).await;
         assert_eq!(observed.status, ObservationStatus::Unknown);
         let reason = observed.reason.unwrap();
         assert!(reason.contains("certificate is not trusted"), "{reason}");
@@ -296,7 +297,7 @@ mod tests {
             api: InferenceApi::OpenaiCompletions,
             credential_env: Some("not a credential name".into()),
         };
-        let observed = observe_endpoint(&request, &crate::EnvironmentSecrets).await;
+        let observed = observe_endpoint(&request, &EnvironmentSecrets).await;
         assert_eq!(observed.status, ObservationStatus::Unknown);
         assert!(
             tokio::time::timeout(Duration::from_millis(200), listener.accept())
@@ -304,6 +305,7 @@ mod tests {
                 .is_err()
         );
     }
+
     #[test]
     fn authentication_uses_protocol_headers_without_query_credentials() {
         let client = reqwest::Client::new();

@@ -156,6 +156,7 @@ resource openshell_podman_gateway (version 0)
   openshell_telemetry: string, optional, computed
   owner: string, optional, computed
   running: string, computed
+  storage_migration: string, computed
 
 resource openshell_sandbox (version 2)
   cpu: string, optional, computed

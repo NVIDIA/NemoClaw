@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The engines this machine may run sandboxes on, found from its environment.
-use nemoclaw_sdk::{
-    config::{ComputeDriver, GATEWAY_ENGINE, validate_engine_endpoint},
-    discovery::DiscoveryRequest,
-};
+use crate::DiscoveryRequest;
+use nemoclaw_docker::{DEFAULT_ENGINE, validate_engine_endpoint};
+use nemoclaw_openshell::ComputeDriver;
 
 /// Where this machine's Docker and Podman engines may listen: Docker where the
 /// Docker client would connect, when that is a Unix socket, otherwise its
@@ -81,7 +80,7 @@ fn local_engine_candidates_in(
             if windows {
                 "npipe:////./pipe/docker_engine".into()
             } else {
-                GATEWAY_ENGINE.into()
+                DEFAULT_ENGINE.into()
             }
         });
     let mut engines = vec![engine(docker, ComputeDriver::Docker)];
@@ -184,10 +183,10 @@ mod tests {
         ] {
             assert_eq!(
                 engines(&[("DOCKER_HOST", unsupported)])[0].0,
-                GATEWAY_ENGINE
+                DEFAULT_ENGINE
             );
         }
-        assert_eq!(engines(&[])[0].0, GATEWAY_ENGINE);
+        assert_eq!(engines(&[])[0].0, DEFAULT_ENGINE);
     }
 
     /// A Docker configuration directory whose `current` context, if any, is
@@ -263,7 +262,7 @@ mod tests {
         for config in [&remote, &missing, &default] {
             assert_eq!(
                 docker(&[("DOCKER_CONFIG", config.path().to_str().unwrap())]),
-                GATEWAY_ENGINE
+                DEFAULT_ENGINE
             );
         }
     }

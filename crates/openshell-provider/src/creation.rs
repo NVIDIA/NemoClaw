@@ -5,7 +5,7 @@
 //! the object the first one created, or runs it if the first never arrived.
 //! So a create whose reply is lost is sent again until the gateway confirms
 //! or refuses it, and OpenTofu records the object's identity.
-//! See OpenShell's [durable request admission](https://github.com/ai-openshell/openshell/blob/152c59d3178039e3fbb4a5595f9fff7216a6be92/docs/sdk/api-errors.mdx#durable-request-admission).
+//! See OpenShell's [durable request admission](https://github.com/ai-openshell/openshell/blob/2b9b535669d7348d109ca3193a8114eb30d53435/docs/sdk/api-errors.mdx#durable-request-admission).
 
 use nemoclaw_backend::ObservationError;
 use openshell_sdk::raw::proto;

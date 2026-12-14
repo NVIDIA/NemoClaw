@@ -3,6 +3,8 @@
 //! The openshell provider's contract fixtures are the OpenShell resources the
 //! SDK compiles for each example with an external gateway. This test fails
 //! when they differ; set NEMOCLAW_REGENERATE_FIXTURES=1 to rewrite them.
+//! Fixture basenames must be ASCII and unique ignoring case so they stay
+//! distinct on case-insensitive and Unicode-normalizing filesystems.
 
 use nemoclaw_sdk::{compile, config::Document};
 use serde_json::{Map, Value, json};
@@ -157,22 +159,131 @@ fn fixture(mut document: Document) -> Option<String> {
     Some(serde_json::to_string_pretty(&fixture).unwrap() + "\n")
 }
 
+fn collect_yaml(directory: &Path, paths: &mut Vec<std::path::PathBuf>) {
+    for entry in fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        let kind = entry.file_type().unwrap();
+        let path = entry.path();
+        if kind.is_dir() {
+            collect_yaml(&path, paths);
+        } else if kind.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "yaml")
+        {
+            paths.push(path);
+        }
+    }
+}
+
+#[test]
+fn finds_nested_yaml_without_following_directory_links() {
+    let root = tempfile::tempdir().unwrap();
+    let nested = root.path().join("nested");
+    fs::create_dir(&nested).unwrap();
+    let yaml = nested.join("example.yaml");
+    fs::write(&yaml, "").unwrap();
+    fs::write(nested.join("README.md"), "").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(root.path(), nested.join("loop")).unwrap();
+    let mut paths = Vec::new();
+    collect_yaml(root.path(), &mut paths);
+    assert_eq!(paths, [yaml]);
+}
+
+fn insert_fixture(expected: &mut BTreeMap<String, String>, path: &Path, fixture: String) {
+    let name = path.file_stem().unwrap().to_str().unwrap();
+    assert!(
+        name.is_ascii(),
+        "contract fixture name must be ASCII: {}",
+        path.display()
+    );
+    let name = format!("{name}.tf.json");
+    // These names share an output directory on case-insensitive filesystems.
+    assert!(
+        !expected
+            .keys()
+            .any(|existing| existing.eq_ignore_ascii_case(&name)),
+        "duplicate contract fixture {name} from {}",
+        path.display()
+    );
+    expected.insert(name, fixture);
+}
+
+#[test]
+#[should_panic(expected = "duplicate contract fixture example.tf.json")]
+fn rejects_same_fixture_name_across_directories() {
+    let mut expected = BTreeMap::new();
+    for path in ["agents/example.yaml", "features/nested/example.yaml"] {
+        insert_fixture(&mut expected, Path::new(path), String::new());
+    }
+}
+
+#[test]
+#[should_panic(expected = "duplicate contract fixture EXAMPLE.tf.json")]
+fn rejects_fixture_names_that_differ_only_in_ascii_case() {
+    let mut expected = BTreeMap::new();
+    for path in ["agents/example.yaml", "features/nested/EXAMPLE.yaml"] {
+        insert_fixture(&mut expected, Path::new(path), String::new());
+    }
+}
+
+#[test]
+fn rejects_non_ascii_fixture_names_without_changing_existing_fixtures() {
+    let original = BTreeMap::from([("existing.tf.json".into(), "original".into())]);
+    for path in [
+        "agents/Äpfel.yaml",
+        "features/nested/äpfel.yaml",
+        "agents/caf\u{e9}.yaml",
+        "features/nested/cafe\u{301}.yaml",
+    ] {
+        let mut expected = original.clone();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            insert_fixture(&mut expected, Path::new(path), String::new());
+        }));
+        assert!(
+            result.is_err(),
+            "non-ASCII fixture name was accepted: {path}"
+        );
+        assert_eq!(expected, original);
+    }
+}
+
+#[test]
+fn preserves_case_in_distinct_fixture_names() {
+    let mut expected = BTreeMap::new();
+    insert_fixture(
+        &mut expected,
+        Path::new("agents/Example.yaml"),
+        "first".into(),
+    );
+    insert_fixture(
+        &mut expected,
+        Path::new("features/nested/Other.yaml"),
+        "second".into(),
+    );
+    assert_eq!(
+        expected,
+        BTreeMap::from([
+            ("Example.tf.json".into(), "first".into()),
+            ("Other.tf.json".into(), "second".into()),
+        ])
+    );
+}
+
 #[test]
 fn openshell_contract_fixtures_match_what_the_sdk_compiles() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
     let mut expected = BTreeMap::new();
-    for entry in ["agents", "features"]
-        .into_iter()
-        .flat_map(|directory| fs::read_dir(examples.join(directory)).unwrap())
-    {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|extension| extension != "yaml") {
-            continue;
-        }
+    let mut paths = Vec::new();
+    for directory in ["agents", "features"] {
+        collect_yaml(&examples.join(directory), &mut paths);
+    }
+    paths.sort();
+    for path in paths {
         let document = Document::parse(fs::read(&path).unwrap().as_slice()).unwrap();
         if let Some(fixture) = fixture(document) {
-            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
-            expected.insert(format!("{name}.tf.json"), fixture);
+            insert_fixture(&mut expected, &path, fixture);
         }
     }
     if std::env::var_os("NEMOCLAW_REGENERATE_FIXTURES").is_some() {

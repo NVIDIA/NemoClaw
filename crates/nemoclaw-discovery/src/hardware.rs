@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Passive target inventory and explicitly requested, daemon-bound host measurements.
-use crate::discovery::ObservationStatus;
 use bollard_stubs::models::SystemInfo;
+use nemoclaw_backend::ObservationStatus;
 use serde::{Deserialize, Serialize};
 
 /// Advertised daemon features; missing fields do not imply lack of support.

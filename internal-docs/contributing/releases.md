@@ -17,7 +17,7 @@ A package that a workflow's token creates inherits this public repository's visi
 Before the first push, a maintainer creates each package as internal, which makes them its administrator, and grants this repository's Actions write access:
 
 - `v1-ci`, which holds per-commit images, recorded SBOMs, and staged release indexes before promotion. It must stay internal. Grant it the **Admin** role instead, so the image workflow can delete per-commit images older than the latest ten commits while keeping staged release indexes and their platforms.
-- `v1/<image>` for each agent image a release ships (`codex`, `deepagents`, `hermes`, `mini-swe-agent`, `nooa`, `nooa-bench`, `openclaw`, `opencode`, `pi`, `remote-agent`), and for `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`. Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
+- `v1/<image>` for each public release image (`deepagents`, `hermes`, `openclaw`, `ollama-proxy`, `vllm`, `ollama`, and `llama-cpp`). Once a `v1/<image>` package is made public for a stable release, it stays public and receives only verified final-release promotions.
 - Create a package by pushing any image to it with a personal token that has `write:packages`; it starts internal.
 - Then, in the package's settings under **Manage Actions access**, add `NVIDIA/NemoClaw` with the **Write** role.
 
@@ -44,9 +44,9 @@ The [staging workflow](../../.github/workflows/release.yml):
 
 Only users with push access see a draft release, staged candidate indexes stay internal in `v1-ci`, and public `v1/<image>` packages are preserved.
 
-Staging takes the agent images from the Bake file's `release-agents` group: every harness in `HARNESSES` except `claude`, which bundles Anthropic's proprietary Claude Code CLI ([image licenses](image-licenses.md#images-releases-dont-publish)).
-A release doesn't push, list, assess, attest, or publish the `claude` image, and staging doesn't need a `v1/claude` package.
-CI / Images still builds, checks, and pushes it to `v1-ci` with the other agent images.
+Staging takes the agent images from the Bake file's `release-agents` group (`deepagents`, `hermes`, and `openclaw`) and the runtime images from `runtimes` (`vllm`, `ollama`, and `llama-cpp`), alongside `ollama-proxy`.
+A release doesn't push, list, assess, attest, or publish the other harnesses, and staging doesn't need `v1/<image>` packages for them.
+CI / Images still builds, checks, and pushes the other agent images (including `claude`, which cannot be redistributed; see [image licenses](image-licenses.md#images-releases-dont-publish)) to `v1-ci`.
 
 ## CLI Bundles
 

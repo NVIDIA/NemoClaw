@@ -51,25 +51,8 @@ const ALLOWED_SDK_PATHS: &[AllowedPath] = &[
         issue: "#14991",
     },
     AllowedPath {
-        path: &["nemoclaw-discovery", "nemoclaw-sdk"],
-        issue: "#14992",
-    },
-    AllowedPath {
-        path: &["nemoclaw-provider", "nemoclaw-discovery", "nemoclaw-sdk"],
-        issue: "#14992",
-    },
-    AllowedPath {
         path: &["nemoclaw-provider", "nemoclaw-sdk"],
         issue: "#14993",
-    },
-    AllowedPath {
-        path: &[
-            "openshell-provider",
-            "nemoclaw-provider",
-            "nemoclaw-discovery",
-            "nemoclaw-sdk",
-        ],
-        issue: "#14992",
     },
     AllowedPath {
         path: &["openshell-provider", "nemoclaw-provider", "nemoclaw-sdk"],
@@ -81,17 +64,32 @@ const ALLOWED_SDK_PATHS: &[AllowedPath] = &[
     },
 ];
 
+fn host_triple() -> String {
+    let out = std::process::Command::new("rustc")
+        .arg("-vV")
+        .output()
+        .expect("run rustc -vV");
+    assert!(out.status.success(), "rustc -vV failed");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("host: "))
+        .expect("rustc -vV host line")
+        .trim()
+        .to_owned()
+}
+
 fn workspace_graph(dir: &Path, locked: bool) -> PackageGraph {
+    let host = host_triple();
     let mut command = MetadataCommand::new();
     command.cargo_path(env!("CARGO")).current_dir(dir);
-    let mut options = vec!["--offline"];
+    let mut options = vec!["--offline", "--filter-platform", &host];
     if locked {
         options.push("--locked");
     }
     command.other_options(options);
     command
         .build_graph()
-        .unwrap_or_else(|e| panic!("cargo metadata failed in {}: {e}", dir.display()))
+        .unwrap_or_else(|e| panic!("cargo metadata failed in {}: {e:?}", dir.display()))
 }
 
 fn sdk_paths(

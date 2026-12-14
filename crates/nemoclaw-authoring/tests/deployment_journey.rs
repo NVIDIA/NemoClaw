@@ -239,6 +239,11 @@ fn single_sandbox_examples_offer_existing_sdk_values_without_changing_them() {
                 continue;
             }
             let path = entry.path();
+            // The reference external gateway holds Helm values and Kubernetes manifests,
+            // not NemoClaw documents; the chart contract test renders them.
+            if path.ends_with("platforms/kubernetes/external-gateway") {
+                continue;
+            }
             if path.is_dir() {
                 files(&path, result);
             } else if path

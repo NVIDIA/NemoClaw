@@ -53,10 +53,8 @@ fn anthropic_compatible_endpoint_should_work() {
 
 #[test]
 fn openai_compatible_endpoint_with_tuning_should_work() {
-    let desired = DesiredState::from_yaml(include_bytes!(
-        "../../../examples/features/inference-tuning.yaml"
-    ))
-    .provider_credential("COMPATIBLE_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/agents/openclaw.yaml"))
+        .provider_credential("COMPATIBLE_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     let overrides =
@@ -75,11 +73,9 @@ fn openai_compatible_endpoint_with_tuning_should_work() {
 
 #[test]
 fn openai_endpoint_should_work() {
-    let desired = DesiredState::from_yaml(include_bytes!(
-        "../../../examples/features/inference-tuning.yaml"
-    ))
-    .provider_endpoint("https://api.openai.com/v1")
-    .provider_credential("OPENAI_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/agents/openclaw.yaml"))
+        .provider_endpoint("https://api.openai.com/v1")
+        .provider_credential("OPENAI_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     assert_eq!(
@@ -91,11 +87,9 @@ fn openai_endpoint_should_work() {
 
 #[test]
 fn openrouter_endpoint_should_work() {
-    let desired = DesiredState::from_yaml(include_bytes!(
-        "../../../examples/features/inference-tuning.yaml"
-    ))
-    .provider_endpoint("https://openrouter.ai/api/v1")
-    .provider_credential("OPENROUTER_API_KEY");
+    let desired = DesiredState::from_yaml(include_bytes!("../../../examples/agents/openclaw.yaml"))
+        .provider_endpoint("https://openrouter.ai/api/v1")
+        .provider_credential("OPENROUTER_API_KEY");
     let document = Document::parse(desired.yaml().as_bytes()).unwrap();
     let desired = normalized(&document);
     assert_eq!(

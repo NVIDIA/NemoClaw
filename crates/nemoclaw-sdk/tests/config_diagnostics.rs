@@ -184,12 +184,12 @@ fn a_missing_service_image_reports_the_digest_pin_rule_at_its_service() {
 
 fn local_yaml() -> String {
     std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/agents/local.yaml"),
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/config/local.yaml"),
     )
     .unwrap()
 }
 
-/// `examples/agents/local.yaml` after `edit`, which must change it.
+/// The local test fixture after `edit`, which must change it.
 fn edited(edit: impl FnOnce(String) -> String) -> String {
     let original = local_yaml();
     let text = edit(original.clone());
@@ -254,8 +254,8 @@ fn schema_rules_without_their_own_message_still_explain_the_failure() {
         (
             edited(|yaml| {
                 yaml.replace(
-                    "        ref: nc-fabric@sha256:",
-                    "        metadata:\n          env: IMAGE_METADATA\n        ref: nc-fabric@sha256:",
+                    "        ref: nc-multi-models@sha256:",
+                    "        metadata:\n          env: IMAGE_METADATA\n        ref: nc-multi-models@sha256:",
                 )
             }),
             "spec.sandboxes.assistant.image",
